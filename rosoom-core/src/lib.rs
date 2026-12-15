@@ -1,13 +1,62 @@
+// SPDX-License-Identifier: MPL-2.0
 //! GUI-independent drawing primitives. Coordinates use CSS pixels, origin at top left.
 mod formats;
 use anyhow::{Result, bail, ensure};
-use betteroffice_drawingml::{self as dml, GeometryPathCommand as C, PresetPathFill};
-pub use formats::parse;
+use betteroffice_drawingml::{self as dml, GeometryPathCommand as C};
+pub use dml::PresetPathFill;
+pub use formats::{office::parse_drawingml, parse, svg::max_scale};
+pub use usvg::tiny_skia_path::{LineCap, LineJoin};
+mod geometry;
+pub use geometry::{ConnectionSite, PresetGeometry, preset_geometry};
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Arrow {
+    #[default]
+    Triangle,
+    Open,
+    Stealth,
+    Diamond,
+    Oval,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum FillRule {
+    #[default]
+    Winding,
+    EvenOdd,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Align {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Anchor {
+    Top,
+    #[default]
+    Middle,
+    Bottom,
+}
+#[derive(Clone, Debug)]
+pub struct SvgTree(pub Arc<usvg::Tree>);
+impl std::ops::Deref for SvgTree {
+    type Target = usvg::Tree;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl PartialEq for SvgTree {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+            || self.to_string(&Default::default()) == other.to_string(&Default::default())
+    }
+}
+
 use std::sync::Arc;
 pub use usvg;
 pub use usvg::tiny_skia_path::{Path, PathBuilder, Transform};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Box2 {
     pub x: f32,
     pub y: f32,
@@ -28,9 +77,14 @@ impl Box2 {
 /// Straight RGBA in sRGB.
 pub type Color = [u8; 4];
 pub const INK: Color = [35, 57, 82, 255];
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Fill {
     Solid(Color),
+    Radial {
+        center: (f32, f32),
+        radius: f32,
+        stops: Vec<(f32, Color)>,
+    },
     Linear {
         start: (f32, f32),
         end: (f32, f32),
@@ -48,8 +102,16 @@ pub enum Fill {
         background: Color,
     },
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Stroke {
+    pub cap: LineCap,
+    pub join: LineJoin,
+    pub miter: f32,
+    pub dash_offset: f32,
+    pub start_kind: Arrow,
+    pub end_kind: Arrow,
+    /// Marker length in multiples of stroke width.
+    pub arrow_size: f32,
     pub color: Color,
     pub width: f32,
     pub dash: Vec<f32>,
@@ -61,31 +123,99 @@ impl Default for Stroke {
         Self {
             color: INK,
             width: 1.5,
+            cap: LineCap::Butt,
+            join: LineJoin::Miter,
+            miter: 4.,
+            dash_offset: 0.,
+            start_kind: Arrow::Triangle,
+            end_kind: Arrow::Triangle,
+            arrow_size: 7.,
             dash: vec![],
             start_arrow: false,
             end_arrow: false,
         }
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
+    pub role: PresetPathFill,
+    pub rule: FillRule,
     pub path: Path,
     pub fill: Option<Fill>,
     pub stroke: Option<Stroke>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextBox {
+    pub align: Align,
+    pub anchor: Anchor,
+    /// Left, top, right and bottom padding in page pixels.
+    pub insets: [f32; 4],
+    pub font: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub eastern_digits: bool,
     pub bounds: Box2,
     pub text: String,
     pub size: f32,
     pub color: Color,
     pub rtl: Option<bool>,
 }
+impl Default for TextBox {
+    fn default() -> Self {
+        Self {
+            align: Align::Center,
+            anchor: Anchor::Middle,
+            insets: [0.; 4],
+            font: String::new(),
+            bold: false,
+            italic: false,
+            eastern_digits: false,
+            bounds: Box2::default(),
+            text: String::new(),
+            size: 16.,
+            color: INK,
+            rtl: None,
+        }
+    }
+}
+impl Fill {
+    /// Linear gradient across the projected bounds, clockwise degrees from +x.
+    pub fn angled(b: Box2, degrees: f32, stops: Vec<(f32, Color)>) -> Self {
+        let (y, x) = degrees.to_radians().sin_cos();
+        let len = (b.w * x.abs() + b.h * y.abs()) / 2.;
+        let (a, c) = b.center();
+        Self::Linear {
+            start: (a - len * x, c - len * y),
+            end: (a + len * x, c + len * y),
+            stops,
+        }
+    }
+}
+impl Shape {
+    pub fn recolor(&mut self, c: Color) {
+        if self.fill.is_none() {
+            return;
+        }
+        let k = match self.role {
+            PresetPathFill::Lighten => 0.4,
+            PresetPathFill::LightenLess => 0.2,
+            PresetPathFill::Darken => -0.4,
+            PresetPathFill::DarkenLess => -0.2,
+            _ => 0.,
+        };
+        let mut rgb = c;
+        for v in &mut rgb[..3] {
+            let n = *v as f32;
+            *v = (n + k * if k > 0. { 255. - n } else { n }).round() as u8
+        }
+        self.fill = Some(Fill::Solid(rgb))
+    }
+}
 /// Return positioned glyph outlines or an equivalent vector subtree.
 pub trait TextEngine {
     fn layout(&self, text: &TextBox) -> Result<Vec<Item>>;
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Shape(Shape),
     Connector {
@@ -94,17 +224,18 @@ pub enum Item {
     },
     Text(TextBox),
     Group {
+        opacity: f32,
         transform: Transform,
         clip: Option<Path>,
         items: Vec<Item>,
     },
-    Svg(Arc<usvg::Tree>),
+    Svg(SvgTree),
     Placeholder {
         bounds: Box2,
         reference: String,
     },
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Page {
     pub name: String,
     pub width: f32,
@@ -130,7 +261,7 @@ impl Page {
             .map(|(_, s)| s.as_str())
     }
 }
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, PartialEq)]
 pub struct Document {
     pub pages: Vec<Page>,
     pub external: Vec<String>,
@@ -139,9 +270,13 @@ pub struct Document {
 /// Resolve a DrawingML prstGeom into paintable layers. Adjustments use raw
 /// DrawingML values (50000 = 50%, angles in 1/60000 degree).
 pub fn preset(name: &str, b: Box2, adjustments: &[(&str, f64)]) -> Result<Vec<Shape>> {
+    let line = matches!(name, "line" | "lineInv" | "straightConnector1")
+        || name.starts_with("bentConnector")
+        || name.starts_with("curvedConnector");
     ensure!(
-        b.w > 0.
-            && b.h > 0.
+        b.w >= 0.
+            && b.h >= 0.
+            && (line || b.w > 0. && b.h > 0.)
             && [b.x, b.y, b.w, b.h]
                 .iter()
                 .all(|n| n.is_finite() && n.abs() <= 100000.)
@@ -152,6 +287,9 @@ pub fn preset(name: &str, b: Box2, adjustments: &[(&str, f64)]) -> Result<Vec<Sh
     for &(k, v) in adjustments {
         ensure!(v.is_finite() && v.abs() <= 21600000., "invalid adjustment");
         adj.insert(k.to_owned(), v / 100000.);
+    }
+    if let Some(layers) = geometry::override_paths(name, b, adjustments)? {
+        return Ok(layers);
     }
     let ratio = f64::from(b.w) / f64::from(b.h);
     ensure!((0.00001..=100000.).contains(&ratio), "extreme aspect");
@@ -199,6 +337,8 @@ pub fn preset(name: &str, b: Box2, adjustments: &[(&str, f64)]) -> Result<Vec<Sh
                 _ => Some(Fill::Solid([213, 232, 250, 255])),
             };
             shapes.push(Shape {
+                role: layer.fill,
+                rule: FillRule::Winding,
                 path,
                 fill,
                 stroke: layer.stroke.then(Stroke::default),

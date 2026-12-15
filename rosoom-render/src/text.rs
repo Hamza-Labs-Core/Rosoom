@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use nosos_text::{
     Options, Span, Style,
@@ -47,13 +48,37 @@ impl OutlineBuilder for Outline<'_> {
 }
 impl TextEngine for LocalText {
     fn layout(&self, t: &TextBox) -> Result<Vec<Item>> {
-        ensure!(t.text.len() <= 4096 && t.bounds.h > 0., "invalid text box");
+        ensure!(t.size.is_finite() && t.size >= 1., "invalid text size");
+        let [l, top, r, bottom] = t.insets;
+        let b = Box2::new(
+            t.bounds.x + l,
+            t.bounds.y + top,
+            t.bounds.w - l - r,
+            t.bounds.h - top - bottom,
+        );
+        if b.w <= 0. || b.h <= 0. {
+            return Ok(vec![]);
+        }
+        let leading = t.size * 1.3;
+        let limit = (b.h / leading).ceil().clamp(1., 128.) as usize;
+        // Limit input before calling the paragraph shaper, even for one-character lines.
+        let columns = (b.w / t.size * 4.).ceil().clamp(1., 4096.) as usize;
+        let source = &t.text[..t.text.floor_char_boundary(4096)];
         let mut lines = vec![];
-        for paragraph in t.text.split('\n') {
+        for paragraph in source.split('\n') {
+            if lines.len() >= limit {
+                break;
+            }
+            let cap = (limit - lines.len()) * columns;
+            let paragraph = &paragraph[..paragraph
+                .char_indices()
+                .nth(cap)
+                .map_or(paragraph.len(), |(i, _)| i)];
             let spans = [Span {
                 range: 0..paragraph.len(),
                 style: Style {
                     size: t.size,
+                    font: nosos_text::Font::resolve(&t.font, t.bold, t.italic),
                     ..Default::default()
                 },
             }];
@@ -62,22 +87,31 @@ impl TextEngine for LocalText {
                     paragraph,
                     &spans,
                     Options {
-                        width: t.bounds.w,
+                        width: b.w,
+                        eastern_digits: t.eastern_digits,
                         rtl: t.rtl,
                         ..Default::default()
                     },
                 )
                 .map_err(anyhow::Error::msg)?,
             );
-            ensure!(lines.len() <= 512, "line limit");
+            lines.truncate(limit);
         }
-        let (cx, cy) = t.bounds.center();
-        let leading = t.size * 1.3;
-        let mut baseline = cy + t.size * 0.30 - (lines.len() as f32 - 1.) * leading * 0.5;
+        let (cx, cy) = b.center();
+        let extra = (lines.len() as f32 - 1.) * leading;
+        let mut baseline = match t.anchor {
+            Anchor::Top => b.y + t.size,
+            Anchor::Middle => cy + t.size * 0.30 - extra * 0.5,
+            Anchor::Bottom => b.y + b.h - t.size * 0.25 - extra,
+        };
         let mut items = vec![];
         for line in lines {
             let mut path = PathBuilder::new();
-            let left = cx - line.width / 2.;
+            let left = match t.align {
+                Align::Left => b.x,
+                Align::Center => cx - line.width / 2.,
+                Align::Right => b.x + b.w - line.width,
+            };
             for glyph in line.glyphs {
                 let face = glyph.font.face();
                 let mut outline = Outline {
@@ -90,6 +124,8 @@ impl TextEngine for LocalText {
             }
             if let Some(path) = path.finish() {
                 items.push(Item::Shape(Shape {
+                    role: PresetPathFill::Normal,
+                    rule: rosoom_core::FillRule::Winding,
                     path,
                     fill: Some(Fill::Solid(t.color)),
                     stroke: None,

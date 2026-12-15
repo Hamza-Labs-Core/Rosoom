@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use anyhow::Context;
 use roxmltree::{Document as Xml, Node};
@@ -6,7 +7,7 @@ use std::{
     io::{Cursor, Read},
 };
 mod drawio;
-mod office;
+pub(crate) mod office;
 pub(crate) mod svg;
 const MAX: usize = 8 * 1024 * 1024;
 const XML_LIMIT: usize = 2 * 1024 * 1024;
@@ -58,6 +59,15 @@ fn val(n: Node, k: &str, default: f32) -> Result<f32> {
 }
 fn color(v: &str) -> Option<Color> {
     let s = v.trim_start_matches('#');
+    if s.len() == 3 && s.is_ascii() {
+        let v = u16::from_str_radix(s, 16).ok()?;
+        return Some([
+            ((v >> 8) * 17) as u8,
+            (((v >> 4) & 15) * 17) as u8,
+            ((v & 15) * 17) as u8,
+            255,
+        ]);
+    }
     if s.len() != 6 {
         return None;
     }
@@ -65,17 +75,16 @@ fn color(v: &str) -> Option<Color> {
     Some([(x >> 16) as u8, (x >> 8) as u8, x as u8, 255])
 }
 fn label(page: &mut Page, bounds: Box2, text: &str, size: f32) -> Result<()> {
-    ensure!(
-        text.len() <= 4096 && (1.0..=512.).contains(&size),
-        "invalid label"
-    );
+    let text = &text[..text.floor_char_boundary(4096)];
+    let size = size.clamp(1., 512.);
+    let bounds = Box2::new(bounds.x, bounds.y, bounds.w.max(1.), bounds.h.max(size));
     if !text.trim().is_empty() {
         page.items.push(Item::Text(TextBox {
             bounds,
             text: text.to_owned(),
             size,
             color: INK,
-            rtl: None,
+            ..Default::default()
         }));
     }
     Ok(())
@@ -152,7 +161,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document> {
                 }
             }
             "mxfile" | "mxGraphModel" => drawio::load(&mut d, root)?,
-            "sp" | "cxnSp" | "spPr" | "prstGeom" | "grpSp" | "wsDr" | "spTree" => {
+            "sp" | "cxnSp" | "spPr" | "prstGeom" | "grpSp" | "wsDr" | "spTree" | "pic" => {
                 office::drawing(&mut d, root)?
             }
             "document-content" => office::odf(&mut d, root)?,
@@ -166,7 +175,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document> {
     );
     for p in &d.pages {
         ensure!(
-            p.width > 0. && p.height > 0. && p.width <= 100000. && p.height <= 100000.,
+            p.width >= 1. && p.height >= 1. && p.width <= 100000. && p.height <= 100000.,
             "invalid page size"
         )
     }

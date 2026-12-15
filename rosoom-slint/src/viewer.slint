@@ -32,24 +32,42 @@ export component RosoomViewer inherits Rectangle {
     in-out property <bool> dark;
     callback request-page(int);
     callback hit-link(float,float);
-    private property <float> zoom: 1;
+    in property <image> detail;
+    callback request-detail(float,float,float,float,float,float);
+    callback about;
+    out property <float> zoom: 1;
+    out property <float> pan-x: dx/1px;
+    out property <float> pan-y: dy/1px;
+    out property <float> sheet-height: sheet.height / 1px;
+    public function refresh() {
+        root.request-detail(sheet.x/1px, sheet.y/1px, sheet.width/1px, sheet.height/1px, canvas.width/1px, canvas.height/1px);
+    }
+    public function scroll(delta:float,x:float,y:float) {
+        if (delta != 0) {
+            root.scale-at(clamp(root.zoom * (delta > 0 ? 1.25 : 0.8),0.2,10)/root.zoom,x,y);
+        }
+    }
+    function scale-at(factor:float,x:float,y:float) {
+        root.dx = root.dx*factor + x*1px*(1 - factor);
+        root.dy = root.dy*factor + y*1px*(1 - factor);
+        root.zoom = clamp(root.zoom*factor,0.2,10);
+        root.refresh();
+    }
     private property <length> dx;
     private property <length> dy;
     private property <color> ink: dark ? #e3eaf1 : #203448;
     background: dark ? #202a36 : #ffffff;
-    public function fit() { zoom = 1; dx = 0px; dy = 0px; }
-    function scale(f: float) {
-        if (zoom*f >= 0.2 && zoom*f <= 10) { zoom *= f; dx *= f; dy *= f; }
-    }
+    public function fit() { zoom = 1; dx = 0px; dy = 0px; root.refresh(); }
     VerticalLayout {
         HorizontalLayout {
             height: 56px; padding: 11px; spacing: 4px;
             Tool { label: root.dark ? "فاتح" : "داكن"; dark: root.dark; activate => { root.dark = !root.dark; } }
+            Tool { label: "حول"; dark: root.dark; activate => { root.about(); } }
             Rectangle { horizontal-stretch: 1; }
             Tool { label: "ملاءمة"; dark: root.dark; activate => { root.fit(); } }
-            Tool { label: "−"; dark: root.dark; activate => { root.scale(0.8); } }
+            Tool { label: "−"; dark: root.dark; activate => { root.scroll(-1,0,0); } }
             Text { width: 56px; text: round(root.zoom*100) + "%"; color: root.ink; horizontal-alignment: center; vertical-alignment: center; }
-            Tool { label: "+"; dark: root.dark; activate => { root.scale(1.25); } }
+            Tool { label: "+"; dark: root.dark; activate => { root.scroll(1,0,0); } }
             Rectangle { horizontal-stretch: 1; }
             Text { text: root.title; color: root.ink; font-size: 19px; font-weight: 700; vertical-alignment: center; }
         }
@@ -57,31 +75,47 @@ export component RosoomViewer inherits Rectangle {
             clip: true;
             background: root.dark ? #121a23 : #e9eff2;
             vertical-stretch: 1;
-            property <float> ratio: root.frame.width / max(1,root.frame.height);
+            property <float> ratio: root.frame.width > 0 ? root.frame.width / max(1,root.frame.height) : 1;
+            changed width => { root.refresh(); }
+            changed height => { root.refresh(); }
             sheet := Image {
                 source: root.frame;
-                width: max(1px,min(canvas.width - 48px,(canvas.height - 48px)*canvas.ratio))*root.zoom;
+                width: root.frame.width == 0 ? 0px : max(1px,min(canvas.width - 48px,(canvas.height - 48px)*canvas.ratio))*root.zoom;
                 height: self.width / max(0.00001,canvas.ratio);
                 x: (canvas.width - self.width)/2 + root.dx;
                 y: (canvas.height - self.height)/2 + root.dy;
                 image-fit: fill;
             }
+            Rectangle {
+                clip: true;
+                x: sheet.x; y: sheet.y; width: sheet.width; height: sheet.height;
+                Image {
+                    x: 0px - sheet.x; y: 0px - sheet.y;
+                    width: canvas.width; height: canvas.height; source: root.detail;
+                    image-fit: fill;
+                }
+            }
             area := TouchArea {
+                property <bool> dragging;
+                property <bool> inside: self.mouse-x >= sheet.x && self.mouse-x < sheet.x + sheet.width && self.mouse-y >= sheet.y && self.mouse-y < sheet.y + sheet.height;
                 property <length> old-x;
                 property <length> old-y;
                 pointer-event(e) => {
-                    if (e.kind == PointerEventKind.down) { self.old-x = root.dx; self.old-y = root.dy; }
-                    if (e.kind == PointerEventKind.up && abs(self.mouse-x - self.pressed-x)<4px && abs(self.mouse-y - self.pressed-y)<4px) {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left && self.inside) { self.dragging = true; self.old-x = root.dx; self.old-y = root.dy; }
+                    if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.dragging && self.inside && abs(self.mouse-x - self.pressed-x)<4px && abs(self.mouse-y - self.pressed-y)<4px) {
                         root.hit-link((self.mouse-x - sheet.x)/sheet.width,(self.mouse-y - sheet.y)/sheet.height);
                     }
+                    if (e.kind == PointerEventKind.cancel || (e.kind == PointerEventKind.up && e.button == PointerEventButton.left)) { self.dragging = false; }
                 }
                 moved => {
-                    if (self.pressed) {
+                    if (self.pressed && self.dragging) {
                         root.dx = self.old-x+self.mouse-x - self.pressed-x;
                         root.dy = self.old-y+self.mouse-y - self.pressed-y;
+                        root.refresh();
                     }
                 }
-                scroll-event(e) => { root.scale(e.delta-y > 0px ? 1.25 : 0.8); return accept; }
+                scroll-event(e) => { if (e.delta-y == 0px || !self.inside) { return reject; }
+                    root.scroll(e.delta-y/1px,(self.mouse-x - canvas.width/2)/1px,(self.mouse-y - canvas.height/2)/1px); return accept; }
             }
         }
         HorizontalLayout {
@@ -90,18 +124,17 @@ export component RosoomViewer inherits Rectangle {
             tabs := Flickable {
                 content-height: self.height;
                 content-width: max(self.width, row.preferred-width);
-                content-x: self.width - self.content-width;
+                changed content-width => { self.content-x = self.width - self.content-width; }
                 row := HorizontalLayout {
                     x: tabs.content-width - self.preferred-width;
                     width: self.preferred-width;
                     spacing: 4px;
                     for name[index] in root.pages: Tool {
-                        label: name; dark: root.dark; active: root.page == root.pages.length - 1 - index;
-                        activate => { root.request-page(root.pages.length - 1 - index); root.fit(); }
+                        label: root.pages[root.pages.length - 1 - index]; dark: root.dark; active: root.page == root.pages.length - 1 - index;
+                        activate => { root.request-page(root.pages.length - 1 - index); }
                     }
                 }
             }
         }
     }
 }
-

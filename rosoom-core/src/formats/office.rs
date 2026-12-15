@@ -1,12 +1,16 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 
 pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
     let mut z = zip::ZipArchive::new(Cursor::new(bytes))?;
     ensure!(z.len() <= 512, "entry limit");
+    ensure!(!z.has_duplicate_names(), "duplicate ZIP entry");
+    ensure!(!z.has_overlapping_entries()?, "overlapping ZIP parts");
+
     let mut budget = MAX;
     let mut parts = vec![];
     for i in 0..z.len() {
-        let mut f = z.by_index(i)?;
+        let mut f = z.by_index_raw(i)?;
         let name = f.name()?.into_owned();
         ensure!(
             f.enclosed_name().is_some()
@@ -16,22 +20,71 @@ pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
             "unsafe entry"
         );
         ensure!(
-            f.size() <= budget as u64 && f.size() <= f.compressed_size().saturating_mul(150),
+            f.compressed_size() <= bytes.len() as u64
+                && f.size() <= budget as u64
+                && f.size() <= f.compressed_size().saturating_mul(150),
             "compression limit"
         );
         budget -= f.size() as usize;
 
+        // A claimed compressed length may include padding or central directory bytes.
+        let size = f.size() as usize;
+        let data = match f.compression() {
+            zip::CompressionMethod::Stored => {
+                ensure!(f.compressed_size() == f.size(), "stored size");
+                read_limit(&mut f, size)?
+            }
+            zip::CompressionMethod::Deflated => {
+                let declared = f.compressed_size();
+                let mut decoder = flate2::read::DeflateDecoder::new(&mut f);
+                let data = read_limit(&mut decoder, size)?;
+                ensure!(
+                    decoder.total_in() == declared && data.len() as u64 <= decoder.total_in() * 150,
+                    "actual compression ratio"
+                );
+                data
+            }
+            _ => bail!("unsupported compression"),
+        };
+        ensure!(
+            data.len() == size && crc32fast::hash(&data) == f.crc32(),
+            "ZIP checksum or size"
+        );
         if name == "content.xml"
             || name.ends_with(".rels")
             || name.starts_with("visio/pages/page") && name.ends_with(".xml")
         {
-            let size = f.size() as usize;
-            let s = String::from_utf8(read_limit(&mut f, size.min(XML_LIMIT))?)?;
-            ensure!(s.len() == size, "size mismatch");
+            ensure!(size <= XML_LIMIT, "XML size");
+            let s = String::from_utf8(data)?;
             parts.push((name, s))
         }
     }
     parts.sort_by_key(|(s, _)| (s.len(), s.clone()));
+    let mut sheets = Vec::new();
+    if let Some((_, src)) = parts
+        .iter()
+        .find(|(name, _)| name == "visio/pages/pages.xml")
+    {
+        let meta = xml(src)?;
+        for page in meta.descendants().filter(|n| tag(*n) == "Page") {
+            let cell = |key: &str, default: f32| -> Result<f32> {
+                page.descendants()
+                    .find(|n| field(*n, "N") == Some(key))
+                    .and_then(|n| field(n, "V"))
+                    .map(inches)
+                    .unwrap_or(Ok(default))
+            };
+            sheets.push((
+                field(page, "Name")
+                    .or_else(|| field(page, "NameU"))
+                    .unwrap_or("Page")
+                    .to_owned(),
+                cell("PageWidth", 816.)?,
+                cell("PageHeight", 1056.)?,
+            ))
+        }
+    }
+    let mut sheets = sheets.into_iter();
     for (name, s) in parts {
         let doc = xml(&s)?;
         let root = doc.root_element();
@@ -48,7 +101,8 @@ pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
                 }
             }
         } else if tag(root) == "PageContents" {
-            visio(d, root, &name)?
+            let (title, w, h) = sheets.next().unwrap_or((name, 816., 1056.));
+            visio_page(d, root, &title, w, h)?
         }
     }
     Ok(())
@@ -57,10 +111,68 @@ fn find<'a, 'b>(n: Node<'a, 'b>, k: &str) -> Option<Node<'a, 'b>> {
     n.descendants().find(|c| tag(*c) == k)
 }
 fn text(n: Node) -> String {
-    n.descendants()
-        .filter(Node::is_text)
-        .filter_map(|c| c.text())
-        .collect()
+    let mut out = String::new();
+    for c in n.descendants() {
+        if c.is_text() {
+            out.push_str(c.text().unwrap_or(""))
+        } else if matches!(tag(c), "p" | "pp" | "br" | "line-break")
+            && !out.is_empty()
+            && !out.ends_with('\n')
+        {
+            out.push('\n')
+        }
+    }
+    out
+}
+fn odf_transform(n: Node) -> Result<Transform> {
+    let mut t = Transform::identity();
+    for parent in n.ancestors() {
+        if let Some(spec) = field(parent, "transform") {
+            for cmd in spec.split(')') {
+                let Some((op, args)) = cmd.split_once('(') else {
+                    continue;
+                };
+                let v = args
+                    .split(|c: char| c == ',' || c.is_whitespace())
+                    .filter(|s| !s.is_empty())
+                    .map(num)
+                    .collect::<Result<Vec<_>>>()?;
+                let a = match (op.trim(), v.as_slice()) {
+                    ("rotate", [r]) => Transform::from_rotate(-r.to_degrees()),
+                    ("translate", [x, y]) => Transform::from_translate(*x, *y),
+                    ("translate", [x]) => Transform::from_translate(*x, 0.),
+                    ("scale", [x, y]) => Transform::from_scale(*x, *y),
+                    ("scale", [x]) => Transform::from_scale(*x, *x),
+                    ("matrix", [a, b, c, d, x, y]) => Transform::from_row(*a, *b, *c, *d, *x, *y),
+                    _ => continue,
+                };
+                t = a.pre_concat(t);
+            }
+        }
+    }
+    ensure!(
+        t.is_valid() && max_scale(t) <= 10000. && t.tx.abs() <= 100000. && t.ty.abs() <= 100000.,
+        "ODF transform"
+    );
+    Ok(t)
+}
+fn map(t: Transform, (x, y): (f32, f32)) -> (f32, f32) {
+    let mut pt = usvg::tiny_skia_path::Point::from_xy(x, y);
+    t.map_point(&mut pt);
+    (pt.x, pt.y)
+}
+fn mapped_bounds(b: Box2, t: Transform) -> Box2 {
+    let (x, y) = (b.x, b.y);
+    let (r, d) = (x + b.w, y + b.h);
+    let pts = [(x, y), (x, d), (r, y), (r, d)].map(|p| map(t, p));
+    let l = pts.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
+    let top = pts.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+    Box2::new(
+        l,
+        top,
+        pts.iter().map(|p| p.0 - l).fold(0., f32::max),
+        pts.iter().map(|p| p.1 - top).fold(0., f32::max),
+    )
 }
 fn add(p: &mut Page, kind: &str, b: Box2, fill: Option<Color>, adj: &[(&str, f64)]) -> Result<()> {
     for mut s in preset(kind, b, adj)? {
@@ -79,14 +191,32 @@ pub fn odf(d: &mut Document, root: Node) -> Result<()> {
         ensure!(d.pages.len() < 64, "page limit");
         let mut p = Page::new(field(page, "name").unwrap_or("Page"), 794., 1123.);
         for n in page.descendants().filter(Node::is_element) {
+            if !matches!(
+                tag(n),
+                "rect" | "ellipse" | "circle" | "custom-shape" | "frame" | "line" | "connector"
+            ) {
+                continue;
+            }
+            let t = odf_transform(n)?;
             let b = Box2::new(
                 val(n, "x", 0.)?,
                 val(n, "y", 0.)?,
                 val(n, "width", 96.)?,
                 val(n, "height", 48.)?,
             );
-            if let Some(url) = field(n, "href") {
-                reference(d, &mut p, b, url, tag(n) == "a")?
+            let mapped = mapped_bounds(b, t);
+            if let Some(url) = n
+                .ancestors()
+                .find(|a| tag(*a) == "a")
+                .and_then(|a| field(a, "href"))
+            {
+                reference(d, &mut p, mapped, url, true)?
+            }
+            if let Some(url) = find(n, "image")
+                .and_then(|a| field(a, "href"))
+                .filter(|s| s.contains(':') || s.starts_with('/') || s.starts_with("../"))
+            {
+                reference(d, &mut p, mapped, url, false)?
             }
             let kind = match tag(n) {
                 "rect" => "rect",
@@ -100,15 +230,15 @@ pub fn odf(d: &mut Document, root: Node) -> Result<()> {
                 },
                 "frame" => {
                     if let Some(t) = find(n, "text-box") {
-                        label(&mut p, b, &text(t), 16.)?
+                        label(&mut p, mapped, &text(t), 16.)?
                     }
                     continue;
                 }
                 "line" | "connector" => {
                     p.items.push(Item::Connector {
                         points: vec![
-                            (val(n, "x1", 0.)?, val(n, "y1", 0.)?),
-                            (val(n, "x2", 0.)?, val(n, "y2", 0.)?),
+                            map(t, (val(n, "x1", 0.)?, val(n, "y1", 0.)?)),
+                            map(t, (val(n, "x2", 0.)?, val(n, "y2", 0.)?)),
                         ],
                         stroke: Stroke {
                             end_arrow: tag(n) == "connector",
@@ -119,16 +249,38 @@ pub fn odf(d: &mut Document, root: Node) -> Result<()> {
                 }
                 _ => continue,
             };
+            let start = p.items.len();
+            if b.w <= 0. || b.h <= 0. {
+                continue;
+            }
             add(&mut p, kind, b, field(n, "fill-color").and_then(color), &[])?;
-            label(&mut p, b, &text(n), 16.)?;
+            for item in &mut p.items[start..] {
+                if let Item::Shape(s) = item {
+                    s.path = s.path.clone().transform(t).context("ODF path")?
+                }
+            }
+            label(&mut p, mapped, &text(n), 16.)?;
         }
         push_page(d, p)?
     }
     Ok(())
 }
+fn inches(v: &str) -> Result<f32> {
+    let val = if let Ok(n) = v.trim().parse::<f32>() {
+        n * 96.
+    } else {
+        num(v)?
+    };
+    ensure!(val.is_finite() && val.abs() <= 100000., "inch limit");
+    Ok(val)
+}
 pub fn visio(d: &mut Document, root: Node, name: &str) -> Result<()> {
+    visio_page(d, root, name, 816., 1056.)
+}
+fn visio_page(d: &mut Document, root: Node, name: &str, width: f32, height: f32) -> Result<()> {
     ensure!(d.pages.len() < 64, "page limit");
-    let mut p = Page::new(name, 816., 1056.);
+    let mut p = Page::new(name, width, height);
+    let mut offsets = HashMap::new();
     let mut geometry_work = 0usize;
     for n in root.descendants().filter(|n| tag(*n) == "Shape") {
         geometry_work += n.descendants().count();
@@ -138,18 +290,24 @@ pub fn visio(d: &mut Document, root: Node, name: &str) -> Result<()> {
             .filter_map(|c| Some((field(c, "N")?, field(c, "V")?)))
             .collect();
         let inch = |key: &str, fallback: f32| -> Result<f32> {
-            Ok(96.
-                * cells
-                    .get(key)
-                    .map(|s| num(s))
-                    .transpose()?
-                    .unwrap_or(fallback))
+            cells
+                .get(key)
+                .map(|v| inches(v))
+                .unwrap_or(Ok(fallback * 96.))
         };
+        let (ox, oy) = n
+            .ancestors()
+            .skip(1)
+            .find_map(|n| offsets.get(&n.id()).copied())
+            .unwrap_or((0., 0.));
         if cells.contains_key("BeginX") {
             p.items.push(Item::Connector {
                 points: vec![
-                    (inch("BeginX", 0.)?, p.height - inch("BeginY", 0.)?),
-                    (inch("EndX", 0.)?, p.height - inch("EndY", 0.)?),
+                    (
+                        ox + inch("BeginX", 0.)?,
+                        p.height - oy - inch("BeginY", 0.)?,
+                    ),
+                    (ox + inch("EndX", 0.)?, p.height - oy - inch("EndY", 0.)?),
                 ],
                 stroke: Stroke {
                     end_arrow: cells.get("EndArrow").is_some_and(|a| *a != "0"),
@@ -158,16 +316,18 @@ pub fn visio(d: &mut Document, root: Node, name: &str) -> Result<()> {
             });
             continue;
         }
+        let (w, h) = (inch("Width", 1.)?, inch("Height", 0.5)?);
+        let x = ox + inch("PinX", 1.)? - inch("LocPinX", w / 192.)?;
+        let y = oy + inch("PinY", 1.)? - inch("LocPinY", h / 192.)?;
+        ensure!(x.abs() <= 100000. && y.abs() <= 100000., "Visio placement");
         if field(n, "Type") == Some("Group") {
+            offsets.insert(n.id(), (x, y));
             continue;
         }
-        let (w, h) = (inch("Width", 1.)?, inch("Height", 0.5)?);
-        let b = Box2::new(
-            inch("PinX", 1.)? - w / 2.,
-            p.height - inch("PinY", 1.)? - h / 2.,
-            w,
-            h,
-        );
+        if w <= 0. || h <= 0. {
+            continue;
+        }
+        let b = Box2::new(x, p.height - y - h, w, h);
         let title = field(n, "NameU").unwrap_or("").to_ascii_lowercase();
         let k = if title.contains("decision") {
             "diamond"
@@ -196,119 +356,280 @@ fn emu(n: Option<Node>, key: &str, fallback: f32) -> Result<f32> {
     let Some(v) = n.and_then(|n| field(n, key)) else {
         return Ok(fallback);
     };
-    Ok(v.parse::<i64>()? as f32 / 9525.)
+    let x = v.parse::<i64>()? as f32 / 9525.;
+    ensure!(x.abs() <= 100000., "EMU limit");
+    Ok(x)
+}
+fn direct<'a, 'b>(n: Node<'a, 'b>, name: &str) -> Option<Node<'a, 'b>> {
+    n.children().find(|c| tag(*c) == name)
+}
+fn rgb(n: Node) -> Option<Color> {
+    find(n, "srgbClr")
+        .and_then(|n| field(n, "val"))
+        .and_then(color)
+}
+fn marker(n: Node, key: &str) -> Option<Arrow> {
+    match direct(n, key).and_then(|n| field(n, "type"))? {
+        "triangle" => Some(Arrow::Triangle),
+        "arrow" => Some(Arrow::Open),
+        "stealth" => Some(Arrow::Stealth),
+        "diamond" => Some(Arrow::Diamond),
+        "oval" => Some(Arrow::Oval),
+        _ => None,
+    }
+}
+fn gradient(n: Node, b: Box2) -> Option<Fill> {
+    let mut stops: Vec<_> = n
+        .descendants()
+        .filter(|c| tag(*c) == "gs")
+        .filter_map(|c| Some(((val(c, "pos", 0.).ok()? / 100000.).clamp(0., 1.), rgb(c)?)))
+        .take(256)
+        .collect();
+    if stops.is_empty() {
+        let mut colors = n
+            .descendants()
+            .filter(|c| tag(*c) == "srgbClr")
+            .filter_map(rgb);
+        stops = vec![(0., colors.next()?), (1., colors.next()?)]
+    }
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if direct(n, "path").is_some() {
+        Some(Fill::Radial {
+            center: b.center(),
+            radius: b.w.max(b.h) / 2.,
+            stops,
+        })
+    } else {
+        let angle = direct(n, "lin")
+            .and_then(|c| field(c, "ang"))
+            .and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or(0);
+        Some(Fill::angled(b, angle as f32 / 60000., stops))
+    }
+}
+/// Import a slide or worksheet shape fragment with its part's relationship XML.
+/// Only external URL relationships become clickable.
+pub fn parse_drawingml(bytes: &[u8], relationships: &[u8]) -> Result<Document> {
+    let rels = xml(std::str::from_utf8(relationships)?)?;
+    let mut targets = HashMap::new();
+    for r in rels
+        .descendants()
+        .filter(|r| field(*r, "TargetMode") == Some("External"))
+    {
+        if let (Some(id), Some(url)) = (field(r, "Id"), field(r, "Target")) {
+            targets.insert(id, url);
+        }
+    }
+    let doc = xml(std::str::from_utf8(bytes)?)?;
+    let mut d = Document::default();
+    shapes(&mut d, doc.root_element(), &targets)?;
+    Ok(d)
 }
 pub fn drawing(d: &mut Document, root: Node) -> Result<()> {
+    shapes(d, root, &HashMap::new())
+}
+fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()> {
     let mut p = Page::new("DrawingML", 320., 180.);
     let mut seen = std::collections::HashSet::new();
     for geom in root.descendants().filter(|n| tag(*n) == "prstGeom") {
         let n = geom
             .ancestors()
-            .find(|n| matches!(tag(*n), "sp" | "cxnSp"))
+            .find(|n| matches!(tag(*n), "sp" | "cxnSp" | "pic"))
+            .or_else(|| geom.parent_element())
             .unwrap_or(root);
-        ensure!(
-            seen.insert(n.id()) && seen.len() <= 2000,
-            "duplicate or excessive shape geometry"
-        );
-        let off = find(n, "off");
-        let ext = find(n, "ext");
+        if !seen.insert(n.id()) {
+            continue;
+        }
+        ensure!(seen.len() <= 2000, "shape count");
+        let props = direct(n, "spPr").unwrap_or(n);
+        let xfrm = direct(props, "xfrm");
+        let off = xfrm.and_then(|n| direct(n, "off"));
+        let ext = xfrm.and_then(|n| direct(n, "ext"));
         let b = Box2::new(
             emu(off, "x", 10.)?,
             emu(off, "y", 10.)?,
             emu(ext, "cx", 300.)?,
             emu(ext, "cy", 160.)?,
         );
-        p.width = p.width.max(b.x + b.w + 10.);
-        p.height = p.height.max(b.y + b.h + 10.);
+        ensure!(
+            (b.x + b.w).abs() <= 100000. && (b.y + b.h).abs() <= 100000.,
+            "extent limit"
+        );
+        p.width = p.width.max(b.x + b.w + 10.).min(100000.);
+        p.height = p.height.max(b.y + b.h + 10.).min(100000.);
         let mut adj = vec![];
         for g in geom.descendants().filter(|n| tag(*n) == "gd") {
-            let v = field(g, "fmla")
-                .and_then(|v| v.strip_prefix("val "))
-                .context("adjustment formula")?;
-            adj.push((field(g, "name").context("guide name")?, v.parse()?));
+            if let (Some(k), Some(v)) = (
+                field(g, "name"),
+                field(g, "fmla").and_then(|s| s.strip_prefix("val ")),
+            ) {
+                adj.push((k, v.parse()?))
+            }
         }
         let k = field(geom, "prst").context("preset name")?;
         let mut stroke = Stroke::default();
-        if let Some(ln) = find(n, "ln") {
-            stroke.width = emu(Some(ln), "w", 1.5)?;
-            stroke.start_arrow =
-                find(ln, "headEnd").is_some_and(|a| field(a, "type") != Some("none"));
-            stroke.end_arrow =
-                find(ln, "tailEnd").is_some_and(|a| field(a, "type") != Some("none"));
-            if find(ln, "prstDash").is_some_and(|a| field(a, "val") != Some("solid")) {
+        let ln = direct(props, "ln");
+        if let Some(ln) = ln {
+            stroke.width = emu(Some(ln), "w", 1.5)?.clamp(0.25, 512.);
+            stroke.color = direct(ln, "solidFill").and_then(rgb).unwrap_or(INK);
+            if let Some(a) = marker(ln, "headEnd") {
+                stroke.start_arrow = true;
+                stroke.start_kind = a
+            }
+            if let Some(a) = marker(ln, "tailEnd") {
+                stroke.end_arrow = true;
+                stroke.end_kind = a
+            }
+            if direct(ln, "prstDash")
+                .and_then(|a| field(a, "val"))
+                .is_some_and(|v| v != "solid")
+            {
                 stroke.dash = vec![6., 4.]
             }
         }
-        if k == "line" || k == "straightConnector1" {
-            p.items.push(Item::Connector {
-                points: vec![(b.x, b.y), (b.x + b.w, b.y + b.h)],
-                stroke,
-            });
+        let mut items = vec![];
+        let flip = |key: &str| {
+            if matches!(xfrm.and_then(|n| field(n, key)), Some("1" | "true")) {
+                -1.
+            } else {
+                1.
+            }
+        };
+        let (x, y) = b.center();
+        let rot = xfrm
+            .and_then(|n| field(n, "rot"))
+            .unwrap_or("0")
+            .parse::<i32>()? as f32
+            / 60000.;
+        let tr = Transform::from_rotate_at(rot, x, y)
+            .pre_translate(x, y)
+            .pre_scale(flip("flipH"), flip("flipV"))
+            .pre_translate(-x, -y);
+        let line = matches!(k, "line" | "straightConnector1");
+        let mut text_bounds = b;
+        if line {
+            let points = vec![map(tr, (b.x, b.y)), map(tr, (b.x + b.w, b.y + b.h))];
+            items.push(Item::Connector { points, stroke });
         } else {
-            let mut items = vec![];
-            let colors: Vec<_> = n
-                .descendants()
-                .filter(|c| tag(*c) == "srgbClr")
-                .filter_map(|c| field(c, "val").and_then(color))
-                .collect();
-            for mut s in preset(k, b, &adj)? {
+            let Ok(geometry) = preset_geometry(k, b, &adj) else {
+                continue;
+            };
+            text_bounds = geometry.text_rect;
+            let grad = direct(props, "gradFill").and_then(|g| gradient(g, b));
+            let solid = direct(props, "solidFill").and_then(rgb);
+            for mut s in geometry.layers {
                 if s.fill.is_some() {
-                    if find(n, "gradFill").is_some() && colors.len() >= 2 {
-                        s.fill = Some(Fill::Linear {
-                            start: (b.x, b.y),
-                            end: (b.x + b.w, b.y),
-                            stops: vec![(0., colors[0]), (1., colors[1])],
-                        })
-                    } else if find(n, "pattFill").is_some() {
+                    if direct(props, "noFill").is_some() {
+                        s.fill = None
+                    } else if let Some(ref grad) = grad {
+                        s.fill = Some(grad.clone())
+                    } else if direct(props, "pattFill").is_some() {
                         s.fill = Some(Fill::Hatch {
                             foreground: INK,
                             background: [255; 4],
                         })
-                    } else if let Some(c) = colors.first() {
-                        s.fill = Some(Fill::Solid(*c))
+                    } else if let Some(c) = solid {
+                        s.recolor(c)
                     }
                 }
                 if s.stroke.is_some() {
-                    s.stroke = Some(stroke.clone())
+                    s.stroke = if ln.and_then(|l| direct(l, "noFill")).is_some() {
+                        None
+                    } else {
+                        Some(stroke.clone())
+                    }
                 }
                 items.push(Item::Shape(s))
             }
-            let rot = find(n, "xfrm")
-                .and_then(|t| field(t, "rot"))
-                .unwrap_or("0")
-                .parse::<i32>()? as f32
-                / 60000.;
-            if rot == 0. {
-                p.items.extend(items)
-            } else {
-                let (x, y) = b.center();
+        }
+        let mapped = mapped_bounds(b, tr);
+        for c in n
+            .descendants()
+            .filter(|c| matches!(tag(*c), "blip" | "hlinkClick"))
+        {
+            if let Some(id) = field(c, "link").or_else(|| field(c, "id")) {
+                if let Some(url) = rels
+                    .get(id)
+                    .copied()
+                    .or_else(|| id.contains(':').then_some(id))
+                {
+                    reference(d, &mut p, mapped, url, tag(c) == "hlinkClick")?
+                }
+            }
+        }
+        let body = direct(n, "txBody").unwrap_or(n);
+        let mut content = String::new();
+        for el in body.descendants() {
+            match tag(el) {
+                "t" => content.push_str(el.text().unwrap_or("")),
+                "br" => content.push('\n'),
+                "p" if !content.is_empty() => content.push('\n'),
+                _ => (),
+            }
+        }
+        if !content.trim().is_empty() {
+            let mut t = TextBox {
+                bounds: text_bounds,
+                text: content[..content.floor_char_boundary(4096)].to_string(),
+                size: 20.,
+                ..Default::default()
+            };
+            if let Some(pr) = find(body, "pPr") {
+                t.rtl = field(pr, "rtl").map(|s| matches!(s, "1" | "true"));
+                t.align = match field(pr, "algn") {
+                    Some("l") => Align::Left,
+                    Some("r") => Align::Right,
+                    _ => Align::Center,
+                }
+            }
+            if let Some(pr) = find(body, "bodyPr") {
+                t.anchor = match field(pr, "anchor") {
+                    Some("t") => Anchor::Top,
+                    Some("b") => Anchor::Bottom,
+                    _ => Anchor::Middle,
+                };
+                for (i, key) in ["lIns", "tIns", "rIns", "bIns"].iter().enumerate() {
+                    t.insets[i] = emu(Some(pr), key, 0.)?
+                }
+            }
+            if let Some(pr) = find(body, "rPr") {
+                t.font = find(pr, "latin")
+                    .or_else(|| find(pr, "cs"))
+                    .and_then(|n| field(n, "typeface"))
+                    .unwrap_or("")
+                    .to_string();
+                t.bold = matches!(field(pr, "b"), Some("1" | "true"));
+                t.italic = matches!(field(pr, "i"), Some("1" | "true"));
+                t.size = (val(pr, "sz", 1500.)? / 75.).clamp(1., 512.);
+                t.color = rgb(pr).unwrap_or(INK);
+            }
+            if t.bounds.h < t.size {
+                t.bounds.y -= t.size / 2.;
+                t.bounds.h = t.size * 1.3;
+            }
+            if t.bounds.w < 1. {
+                t.bounds.x -= 40.;
+                t.bounds.w = 80.;
+            }
+            items.push(Item::Text(t))
+        }
+        if tr.is_identity() {
+            p.items.extend(items)
+        } else {
+            if line {
+                p.items.push(items.remove(0))
+            }
+            if !items.is_empty() {
                 p.items.push(Item::Group {
-                    transform: Transform::from_rotate_at(rot, x, y),
+                    opacity: 1.,
+                    transform: tr,
                     clip: None,
                     items,
                 })
             }
         }
-        for c in n
-            .descendants()
-            .filter(|c| matches!(tag(*c), "blip" | "hlinkClick"))
-        {
-            if let Some(s) = field(c, "link")
-                .or_else(|| field(c, "id"))
-                .or_else(|| field(c, "embed"))
-            {
-                reference(d, &mut p, b, s, tag(c) == "hlinkClick")?
-            }
-        }
-        let t: String = n
-            .descendants()
-            .filter(|c| tag(*c) == "t")
-            .filter_map(|c| c.text())
-            .collect();
-        label(&mut p, b, &t, 20.)?;
         ensure!(p.items.len() <= 10000, "shape limit");
     }
     ensure!(!p.items.is_empty(), "missing geometry");
-    push_page(d, p)?;
-    Ok(())
+    push_page(d, p)
 }

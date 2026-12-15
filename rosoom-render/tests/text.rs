@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use rosoom_core::{Box2, INK, Item, TextBox, TextEngine};
 use rosoom_render::LocalText;
 
@@ -9,6 +10,7 @@ fn direction_changes_mixed_run_order() {
         size: 20.,
         color: INK,
         rtl: Some(true),
+        ..Default::default()
     };
     let outlines = |t: &TextBox| {
         let items = LocalText.layout(t).unwrap();
@@ -30,6 +32,7 @@ fn wrapped_arabic() {
         size: 18.,
         color: INK,
         rtl: None,
+        ..Default::default()
     };
     assert!(LocalText.layout(&t).unwrap().len() > 1);
 }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::{DeflateDecoder, ZlibDecoder};
@@ -50,8 +51,16 @@ pub fn load(d: &mut Document, root: Node) -> Result<()> {
             let source = if text.starts_with('<') {
                 text.to_string()
             } else {
-                let z = STANDARD.decode(text)?;
-                decode(&expand(DeflateDecoder::new(&z[..]), z.len())?)?
+                let z = STANDARD.decode(text.split_whitespace().collect::<String>())?;
+                {
+                    let mut stream = DeflateDecoder::new(&z[..]);
+                    let data = expand(&mut stream, z.len())?;
+                    ensure!(
+                        data.len() as u64 <= stream.total_in() * 150,
+                        "draw.io expansion ratio"
+                    );
+                    decode(&data)?
+                }
             };
             total += source.len();
             ensure!(total <= MAX, "page expansion limit");
@@ -74,6 +83,133 @@ fn border(b: Box2, to: (f32, f32)) -> (f32, f32) {
     let k = (dx.abs() * 2. / b.w).max(dy.abs() * 2. / b.h).max(1.);
     (x + dx / k, y + dy / k)
 }
+type Style<'a> = HashMap<&'a str, &'a str>;
+fn style(s: &str) -> Style<'_> {
+    s.split(';')
+        .filter_map(|pair| pair.split_once('='))
+        .collect()
+}
+fn content(raw: &str, html: bool) -> String {
+    if !html {
+        return raw.to_owned();
+    }
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some((head, tail)) = rest.split_once('<') {
+        out.push_str(head);
+        let Some((tag, tail)) = tail.split_once('>') else {
+            out.push('<');
+            out.push_str(tail);
+            rest = "";
+            break;
+        };
+        let tag = tag
+            .trim()
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('/');
+        if tag.eq_ignore_ascii_case("br")
+            || ((tag.eq_ignore_ascii_case("div") || tag.eq_ignore_ascii_case("/div"))
+                && !out.is_empty()
+                && !out.ends_with('\n'))
+        {
+            out.push('\n')
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    out.trim_end_matches('\n')
+        .replace("&nbsp;", "\u{a0}")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
+    let text = content(raw, st.get("html") == Some(&"1"));
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    label(
+        p,
+        b,
+        &text,
+        st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.),
+    )?;
+    if let Some(Item::Text(t)) = p.items.last_mut() {
+        t.align = match st.get("align").copied() {
+            Some("left") => Align::Left,
+            Some("right") => Align::Right,
+            _ => Align::Center,
+        };
+        t.anchor = match st.get("verticalAlign").copied() {
+            Some("top") => Anchor::Top,
+            Some("bottom") => Anchor::Bottom,
+            _ => Anchor::Middle,
+        };
+        t.rtl = match st.get("textDirection").copied() {
+            Some("rtl") => Some(true),
+            Some("ltr") => Some(false),
+            _ => None,
+        };
+        t.font = st.get("fontFamily").copied().unwrap_or("").into();
+        let bits = st
+            .get("fontStyle")
+            .and_then(|s| s.parse::<u8>().ok())
+            .unwrap_or(0);
+        t.bold = bits & 1 != 0;
+        t.italic = bits & 2 != 0;
+        t.color = st.get("fontColor").and_then(|s| color(s)).unwrap_or(INK);
+        t.insets = [st.get("spacing").and_then(|s| num(s).ok()).unwrap_or(0.); 4];
+    }
+    Ok(())
+}
+fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
+    let length = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+    let mut left = pts.windows(2).map(length).sum::<f32>() * fraction.clamp(0., 1.);
+    for w in pts.windows(2) {
+        let len = length(w);
+        if len > 0. && left <= len {
+            let (dx, dy) = ((w[1].0 - w[0].0) / len, (w[1].1 - w[0].1) / len);
+            return (
+                w[0].0 + dx * left + dy * normal,
+                w[0].1 + dy * left - dx * normal,
+            );
+        }
+        left -= len
+    }
+    pts[pts.len() - 1]
+}
+fn edge_label(p: &mut Page, c: Node, points: &[(f32, f32)]) -> Result<()> {
+    let Some(raw) = field(c, "value") else {
+        return Ok(());
+    };
+    let g = c.children().find(|n| tag(*n) == "mxGeometry").unwrap_or(c);
+    let rel = field(g, "relative") == Some("1");
+    let (x, y) = (val(g, "x", 0.)?, val(g, "y", 0.)?);
+    let (mut a, mut b) = if rel {
+        edge_position(points, (x + 1.) / 2., y)
+    } else {
+        let (a, b) = edge_position(points, 0.5, 0.);
+        (a + x, b + y)
+    };
+    if let Some(o) = g.children().find(|n| field(*n, "as") == Some("offset")) {
+        a += val(o, "x", 0.)?;
+        b += val(o, "y", 0.)?
+    }
+    let (w, h) = (
+        val(g, "width", 100.)?.max(1.),
+        val(g, "height", 32.)?.max(1.),
+    );
+    caption(
+        p,
+        Box2::new(a - w / 2., b - h / 2., w, h),
+        raw,
+        &style(field(c, "style").unwrap_or("")),
+    )
+}
 fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
     let mut p = Page::new(
@@ -91,7 +227,17 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     );
     let mut boxes = HashMap::new();
     let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
+    let edge_ids: std::collections::HashSet<_> = cells
+        .clone()
+        .filter(|n| field(*n, "edge") == Some("1"))
+        .filter_map(|n| field(n, "id"))
+        .collect();
+    let mut labels: HashMap<&str, Vec<Node>> = HashMap::new();
     for c in cells.clone().filter(|n| field(*n, "vertex") == Some("1")) {
+        if let Some(id) = field(c, "parent").filter(|id| edge_ids.contains(id)) {
+            labels.entry(id).or_default().push(c);
+            continue;
+        }
         let g = c
             .children()
             .find(|n| tag(*n) == "mxGeometry")
@@ -102,8 +248,16 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             b.x += a.x;
             b.y += a.y;
         }
-        ensure!(b.w > 0. && b.h > 0., "invalid vertex");
-        let wrapper = c.parent_element().unwrap_or(c);
+        ensure!(
+            b.x.abs() <= 100000. && b.y.abs() <= 100000.,
+            "parent position"
+        );
+        b.w = b.w.max(1.);
+        b.h = b.h.max(1.);
+        let wrapper = c
+            .parent_element()
+            .filter(|n| matches!(tag(*n), "object" | "UserObject"))
+            .unwrap_or(c);
         if let Some(id) = field(c, "id").or_else(|| field(wrapper, "id")) {
             boxes.insert(id, b);
         }
@@ -131,9 +285,15 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         } else if key != "text" {
             for mut s in preset(kind, b, &[])? {
                 if let Some(v) = st.get("fillColor") {
-                    s.fill = color(v).map(Fill::Solid)
+                    if let Some(c) = color(v) {
+                        s.recolor(c)
+                    } else if *v == "none" {
+                        s.fill = None
+                    }
                 }
-                if let Some(end) = st.get("gradientColor").and_then(|s| color(s)) {
+                if s.fill.is_some()
+                    && let Some(end) = st.get("gradientColor").and_then(|s| color(s))
+                {
                     let start = match s.fill {
                         Some(Fill::Solid(c)) => c,
                         _ => [255; 4],
@@ -144,7 +304,9 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                         stops: vec![(0., start), (1., end)],
                     })
                 }
-                if let Some(v) = st.get("strokeColor") {
+                if s.stroke.is_some()
+                    && let Some(v) = st.get("strokeColor")
+                {
                     s.stroke = color(v).map(|color| Stroke {
                         color,
                         ..Default::default()
@@ -156,31 +318,13 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
         }
-        let mut inside = false;
-        let text: String = field(c, "value")
-            .or_else(|| field(wrapper, "label"))
-            .unwrap_or("")
-            .chars()
-            .filter(|ch| match ch {
-                '<' => {
-                    inside = true;
-                    false
-                }
-                '>' => {
-                    inside = false;
-                    false
-                }
-                _ => !inside,
-            })
-            .collect();
-        label(
+        caption(
             &mut p,
             b,
-            &text,
-            st.get("fontSize")
-                .map(|s| num(s))
-                .transpose()?
-                .unwrap_or(16.),
+            field(c, "value")
+                .or_else(|| field(wrapper, "label"))
+                .unwrap_or(""),
+            &st,
         )?;
         ensure!(p.items.len() < 10000, "shape limit");
     }
@@ -201,30 +345,63 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 0.001,
             ))
         };
-        let a = endpoint("source")?;
-        let b = endpoint("target")?;
+        let (Ok(a), Ok(b)) = (endpoint("source"), endpoint("target")) else {
+            continue;
+        };
         let st = field(c, "style").unwrap_or("");
-        let mut points = vec![border(a, b.center())];
+        let mut points = vec![a.center()];
         for pt in c
             .descendants()
             .filter(|n| tag(*n) == "mxPoint" && field(*n, "as").is_none())
         {
             points.push((val(pt, "x", 0.)?, val(pt, "y", 0.)?))
         }
-        points.push(border(b, a.center()));
-        p.items.push(Item::Connector {
-            points,
-            stroke: Stroke {
-                dash: if st.contains("dashed=1") {
-                    vec![6., 4.]
-                } else {
-                    vec![]
-                },
-                start_arrow: st.contains("startArrow=") && !st.contains("startArrow=none"),
-                end_arrow: !st.contains("endArrow=none"),
-                ..Default::default()
+        points.push(b.center());
+        let last = points.len() - 1;
+        points[0] = border(a, points[1]);
+        points[last] = border(b, points[last - 1]);
+        let st = style(st);
+        let mut stroke = Stroke {
+            width: st
+                .get("strokeWidth")
+                .and_then(|v| num(v).ok())
+                .unwrap_or(1.5)
+                .clamp(0.1, 512.),
+            color: st.get("strokeColor").and_then(|s| color(s)).unwrap_or(INK),
+            dash: if st.get("dashed") == Some(&"1") {
+                vec![6., 4.]
+            } else {
+                vec![]
             },
-        })
+            start_arrow: st.get("startArrow").is_some_and(|v| *v != "none"),
+            end_arrow: st.get("endArrow") != Some(&"none"),
+            ..Default::default()
+        };
+        let arrow = |k| match st.get(k).copied() {
+            Some("open") => Arrow::Open,
+            Some("diamond") => Arrow::Diamond,
+            Some("oval") => Arrow::Oval,
+            _ => Arrow::Triangle,
+        };
+        stroke.start_kind = arrow("startArrow");
+        stroke.end_kind = arrow("endArrow");
+        let id = field(c, "id").unwrap_or("");
+        let (x, y) = edge_position(&points, 0.5, 0.);
+        if !id.is_empty() {
+            boxes.insert(id, Box2::new(x, y, 0.001, 0.001));
+        }
+        let mut captions = Page::new("", 1., 1.);
+        edge_label(&mut captions, c, &points)?;
+        if let Some(children) = labels.remove(id) {
+            ensure!(children.len() * points.len() < 100000, "edge label work");
+            for child in children {
+                edge_label(&mut captions, child, &points)?
+            }
+        }
+        if st.get("strokeColor") != Some(&"none") {
+            p.items.push(Item::Connector { points, stroke })
+        }
+        p.items.extend(captions.items);
     }
     push_page(d, p)?;
     Ok(())

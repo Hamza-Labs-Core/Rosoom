@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 use rosoom_core::*;
 use std::io::{Cursor, Write};
 fn zip_file(name: &str, data: &str) -> Vec<u8> {
@@ -15,12 +16,24 @@ fn zip_file(name: &str, data: &str) -> Vec<u8> {
 fn odg() {
     let d=parse(&zip_file("content.xml","<document-content><page name='One'><ellipse x='1in' width='2cm'><p>رسم</p></ellipse></page><page name='Two'><line x2='1in'/></page></document-content>")).unwrap();
     assert_eq!(d.pages.len(), 2);
-    assert!(matches!(d.pages[0].items[1], Item::Text(_)));
+    let Item::Shape(s) = &d.pages[0].items[0] else {
+        panic!()
+    };
+    assert_eq!(s.path.bounds().left(), 96.);
+    assert!((s.path.bounds().width() - 192. / 2.54).abs() < 0.01);
+    assert!(matches!(&d.pages[0].items[1],Item::Text(t) if t.text=="رسم"));
 }
 #[test]
 fn vsdx() {
     let d=parse(&zip_file("visio/pages/page1.xml","<PageContents><Shapes><Shape><Cell N='PinX' V='2'/><Cell N='PinY' V='5'/><Text>رسم</Text></Shape></Shapes></PageContents>")).unwrap();
-    assert_eq!(d.pages[0].items.len(), 2);
+    let Item::Shape(s) = &d.pages[0].items[0] else {
+        panic!()
+    };
+    let b = s.path.bounds();
+    assert_eq!(
+        (b.left(), b.top(), b.width(), b.height()),
+        (144., 552., 96., 48.)
+    );
 }
 #[test]
 fn zip_safety() {
