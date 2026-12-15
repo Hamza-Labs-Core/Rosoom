@@ -8,6 +8,7 @@ publish=false
 rosoom-core={path="../rosoom-core"}
 resvg={version="0.49",default-features=false,features=["text"]}
 anyhow="1"
+nosos-text={git="https://github.com/Hamza-Labs-Core/Nosos",rev="6dc2ed8c713b40e14b829b0e297054fa046e28ff"}
 [dev-dependencies]
 flate2="1"
 base64="0.22"

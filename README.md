@@ -18,7 +18,7 @@ Omit the filename for the built-in example. Drag to pan, use the wheel or ± to 
 ## Architecture
 
 * **rosoom-core** owns the parsers and the ordered display list. `parse(&[u8])` returns a `Document` with pages and inert external references. Page coordinates are CSS pixels measured from the top left. Items can be paths, connectors, text, transformed groups, unresolved resources or validated usvg trees. There is no windowing dependency.
-* **rosoom-render** paints onto tiny-skia pixmaps. It delegates SVG subtrees to resvg. `render` fits the page and `viewport` accepts a device transform for a fixed-size surface. `TextEngine::layout` returns positioned vector items. `LocalText` uses usvg's bidi and OpenType shaping with installed fonts. Use a system font with Arabic coverage. The shared nosos-text Git dependency is pending a published Nosos revision.
+* **rosoom-render** paints onto tiny-skia pixmaps. It delegates SVG subtrees to resvg. `render` fits the page and `viewport` accepts a device transform for a fixed-size surface. `TextEngine::layout` returns positioned vector items. `LocalText` uses the pinned nosos-text Git dependency for bidirectional layout, shaping, wrapping and glyph outlines from its bundled fonts. SVG text uses usvg with installed fonts.
 * **rosoom-slint** uses Slint 1.19.1 with the software renderer. Call `viewer(document)` and register `on_link`, or import [RosoomViewer](rosoom-slint/src/viewer.slint) in a host component. Supply `frame(page)`, zero-based `page`, and page labels in reverse order for right-to-left tabs. Respond to `request-page` and map normalized `hit-link` coordinates through `Page::hit`. Treat all returned strings as untrusted. Cached frames stay visible during pan and zoom. High zoom magnifies the cached image. The demo renders page changes synchronously.
 
 ## Shape API for Shara2e7 and Jadawel
@@ -63,5 +63,5 @@ Run `cargo +nightly fuzz run attachment` with cargo-fuzz on a supported sanitize
 
 ## License
 
-Rosoom is licensed under [MPL-2.0](LICENSE). Slint is used under its royalty-free license. Applications embedding rosoom-slint must comply with Slint’s license terms. Dependencies retain their own licenses. The optional license choices for r-efi include MIT and Apache-2.0. Rosoom uses the permissive option.
+Rosoom is licensed under [MPL-2.0](LICENSE). Slint is used under its royalty-free license. Applications embedding rosoom-slint must comply with Slint’s license terms. Dependencies retain their own licenses. Include the [SIL Open Font License notices](docs/font-licenses) for the fonts bundled by nosos-text when distributing the viewer. The optional license choices for r-efi include MIT and Apache-2.0. Rosoom uses the permissive option.
 

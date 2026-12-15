@@ -7,10 +7,11 @@ pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
     let mut parts = vec![];
     for i in 0..z.len() {
         let mut f = z.by_index(i)?;
+        let name = f.name()?.into_owned();
         ensure!(
             f.enclosed_name().is_some()
-                && !f.name().contains(['\\', ':'])
-                && !f.name().split('/').any(|x| x == "..")
+                && !name.contains(['\\', ':'])
+                && !name.split('/').any(|x| x == "..")
                 && !f.is_symlink(),
             "unsafe entry"
         );
@@ -19,7 +20,7 @@ pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
             "compression limit"
         );
         budget -= f.size() as usize;
-        let name = f.name().to_owned();
+
         if name == "content.xml"
             || name.ends_with(".rels")
             || name.starts_with("visio/pages/page") && name.ends_with(".xml")
