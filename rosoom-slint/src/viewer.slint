@@ -32,6 +32,10 @@ export component RosoomViewer inherits Rectangle {
     in-out property <bool> dark;
     callback request-page(int);
     callback hit-link(float,float);
+    in property <float> detail-x;
+    in property <float> detail-y;
+    in property <float> detail-width;
+    in property <float> detail-height;
     in property <image> detail;
     callback request-detail(float,float,float,float,float,float);
     callback about;
@@ -90,8 +94,8 @@ export component RosoomViewer inherits Rectangle {
                 clip: true;
                 x: sheet.x; y: sheet.y; width: sheet.width; height: sheet.height;
                 Image {
-                    x: 0px - sheet.x; y: 0px - sheet.y;
-                    width: canvas.width; height: canvas.height; source: root.detail;
+                    x: root.detail-x * sheet.width; y: root.detail-y * sheet.height;
+                    width: root.detail-width * sheet.width; height: root.detail-height * sheet.height; source: root.detail;
                     image-fit: fill;
                 }
             }

@@ -24,7 +24,10 @@ pub fn options() -> usvg::Options<'static> {
     }
 }
 fn validate(g: &usvg::Group, budget: &mut usize) -> Result<()> {
-    ensure!(!g.should_isolate(), "SVG compositing layer disabled");
+    ensure!(
+        g.blend_mode() == usvg::BlendMode::Normal,
+        "unsupported blend"
+    );
     for n in g.children() {
         let t = n.abs_transform();
         let scale = max_scale(t);
@@ -74,7 +77,12 @@ fn numbers(v: &str) -> Result<()> {
     while i < b.len() {
         if b[i] == b'#' {
             i += 1;
-            while i < b.len() && b[i].is_ascii_hexdigit() {
+            while i < b.len()
+                && !matches!(
+                    b[i],
+                    b')' | b'\'' | b'"' | b';' | b',' | b' ' | b'\t' | b'\n'
+                )
+            {
                 i += 1
             }
             continue;
@@ -150,11 +158,59 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
         s.len() <= 32768 && root.descendants().count() <= 2000,
         "SVG size limit"
     );
-    let ids: HashMap<_, _> = root
-        .descendants()
-        .filter_map(|n| Some((field(n, "id")?, n)))
-        .collect();
+    let mut ids = HashMap::new();
+    for n in root.descendants().filter(Node::is_element) {
+        for a in n.attributes().filter(|a| a.name() == "id") {
+            ensure!(ids.insert(a.value(), n).is_none(), "duplicate SVG id");
+        }
+    }
+    // Validate every reference before handing the document to usvg.
     expansion(root, &ids, 0, &mut 4000, &mut 262144)?;
+    // Remove unsupported resources before resource resolution, including their
+    // descendants. Substitute a neutral paint for a referenced pattern.
+    let effect = |n: Node| matches!(tag(n), "clipPath" | "mask" | "pattern" | "marker");
+    if root.descendants().any(effect) {
+        let mut edits = Vec::new();
+        for n in root.descendants().filter(Node::is_element) {
+            if n.ancestors().skip(1).any(effect) {
+                continue;
+            }
+            if effect(n) {
+                let replacement = if tag(n) == "pattern" {
+                    let id = field(n, "id")
+                        .context("missing pattern id")?
+                        .replace('&', "&amp;")
+                        .replace('"', "&quot;")
+                        .replace('<', "&lt;");
+                    format!(
+                        r#"<linearGradient xmlns="http://www.w3.org/2000/svg" id="{id}"><stop stop-color="gray"/></linearGradient>"#
+                    )
+                } else {
+                    String::new()
+                };
+                edits.push((n.range(), replacement));
+            } else {
+                for a in n.attributes().filter(|a| {
+                    matches!(
+                        a.name(),
+                        "mask"
+                            | "clip-path"
+                            | "marker"
+                            | "marker-start"
+                            | "marker-mid"
+                            | "marker-end"
+                    )
+                }) {
+                    edits.push((a.range(), String::new()))
+                }
+            }
+        }
+        let mut clean = s.to_owned();
+        for (range, value) in edits.into_iter().rev() {
+            clean.replace_range(range, &value)
+        }
+        return load(d, &clean, xml(&clean)?.root_element());
+    }
     if let Some(v) = field(root, "viewBox") {
         let values = v
             .split(|c: char| c == ',' || c.is_ascii_whitespace())
@@ -232,6 +288,11 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
                     | "stroke-width"
                     | "stroke-miterlimit"
                     | "font-size"
+                    | "rotate"
+                    | "baseline-shift"
+                    | "letter-spacing"
+                    | "word-spacing"
+                    | "textLength"
             ) {
                 numbers(&v)?;
             }
@@ -241,8 +302,28 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
                     && a.name() != "stroke-dasharray",
                 "unsafe SVG style"
             );
-            if v.contains("url(") && !v.contains("url(#") {
-                reference(d, &mut p, Box2::new(0., 0., 24., 24.), a.value(), false)?
+            if a.name() == "gradientTransform" {
+                let t = a.value().parse::<svgtypes::Transform>()?;
+                let t =
+                    Transform::from_row(t.a as _, t.b as _, t.c as _, t.d as _, t.e as _, t.f as _);
+                ensure!(
+                    t.is_valid()
+                        && max_scale(t) <= 10000.
+                        && t.tx.abs() <= 100000.
+                        && t.ty.abs() <= 100000.,
+                    "gradient transform"
+                );
+            }
+            for (i, _) in v.match_indices("url(") {
+                let url = a.value()[i + 4..]
+                    .split(')')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .trim_matches(['\'', '"']);
+                if !url.starts_with('#') {
+                    reference(d, &mut p, Box2::new(0., 0., 24., 24.), url, false)?
+                }
             }
             if a.name() == "href" {
                 if matches!(tag(n), "use" | "linearGradient" | "radialGradient") {
@@ -254,11 +335,23 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
                 } else {
                     n
                 };
+                let coord = |key, axis, fallback| {
+                    field(target, key)
+                        .and_then(|v| {
+                            if let Some(pct) = v.strip_suffix('%') {
+                                Some(num(pct).ok()? * val(root, axis, 100.).ok()? / 100.)
+                            } else {
+                                num(v).ok()
+                            }
+                        })
+                        .unwrap_or(fallback)
+                        .clamp(-100000., 100000.)
+                };
                 let b = Box2::new(
-                    val(target, "x", 0.)?,
-                    val(target, "y", 0.)?,
-                    val(target, "width", 24.)?,
-                    val(target, "height", 24.)?,
+                    coord("x", "width", 0.),
+                    coord("y", "height", 0.),
+                    coord("width", "width", 24.).max(0.),
+                    coord("height", "height", 24.).max(0.),
                 );
                 reference(d, &mut p, b, a.value(), tag(n) == "a")?;
             }

@@ -39,6 +39,7 @@ pub fn viewport_cancellable(
     text: &dyn TextEngine,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Pixmap> {
+    // Panic containment requires panic=unwind in the embedding application.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         ensure!(
             w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= PIXELS && tr.is_valid(),
@@ -50,8 +51,9 @@ pub fn viewport_cancellable(
             pix: &mut pix,
             text,
             budget: 2_000_000,
-            coverage: 256_000_000,
-            mask_pixels: 256_000_000,
+            coverage: 256_000_000.max(w as usize * h as usize * 36),
+            clip_depth: 0,
+            layers: 0,
             cancel,
         };
         painter.draw(&p.items, tr, None, 0)?;
@@ -64,7 +66,8 @@ struct Painter<'a> {
     text: &'a dyn TextEngine,
     budget: usize,
     coverage: usize,
-    mask_pixels: usize,
+    clip_depth: u8,
+    layers: u8,
     cancel: &'a dyn Fn() -> bool,
 }
 impl Painter<'_> {
@@ -75,36 +78,177 @@ impl Painter<'_> {
             .context("render coverage limit")?;
         Ok(())
     }
-    fn svg_work(&mut self, g: &usvg::Group, tr: Transform) -> Result<()> {
-        ensure!(!g.should_isolate(), "isolated SVG layer");
+    fn visible(&self, b: sk::Rect, r: f32) -> Option<sk::Rect> {
+        sk::Rect::from_ltrb(
+            (b.left() - r).max(0.),
+            (b.top() - r).max(0.),
+            (b.right() + r).min(self.pix.width() as f32),
+            (b.bottom() + r).min(self.pix.height() as f32),
+        )
+        .filter(|r| r.width() > 0. && r.height() > 0.)
+    }
+    // Count overdraw as well as coverage. Wide caps, joins and very short
+    // dashes can revisit the same pixels thousands of times in one call.
+    fn outline(&mut self, path: &Path, tr: Transform, width: f32, dashes: &[f32]) -> Result<bool> {
+        let scale = max_scale(tr);
+        let mut length = 0.;
+        let mut joins = 0.;
+        let mut start = Point::default();
+        let mut prev = start;
+        use usvg::tiny_skia_path::PathSegment::*;
+        for seg in path.segments() {
+            let mut line = |p: Point| {
+                let mut a = prev;
+                let mut b = p;
+                prev = p;
+                tr.map_point(&mut a);
+                tr.map_point(&mut b);
+                let x = |x: f32| x.clamp(-width, self.pix.width() as f32 + width);
+                let y = |y: f32| y.clamp(-width, self.pix.height() as f32 + width);
+                let dist = (x(a.x) - x(b.x)).hypot(y(a.y) - y(b.y));
+                length += dist;
+                if dist > 0. {
+                    joins += 1.
+                }
+            };
+            match seg {
+                MoveTo(p) => {
+                    start = p;
+                    prev = p
+                }
+                LineTo(p) => line(p),
+                QuadTo(a, b) => {
+                    line(a);
+                    line(b)
+                }
+                CubicTo(a, b, c) => {
+                    line(a);
+                    line(b);
+                    line(c)
+                }
+                Close => line(start),
+            }
+        }
+        let cost = length * width + joins * width * width;
+        ensure!(cost <= 24_000_000., "single stroke work limit");
+        self.charge(cost)?;
+        if dashes.is_empty() {
+            return Ok(false);
+        }
+        let count = (length / (dashes.iter().sum::<f32>() * scale)).ceil() * dashes.len() as f32;
+        let extra = count * width * width;
+        if extra + cost > 24_000_000. || extra > self.coverage as f32 || count > 16384. {
+            return Ok(false);
+        }
+        self.charge(extra)?;
+        Ok(true)
+    }
+    // Preflight the whole SVG before spending raster time. On the second
+    // walk render individual leaves so a superseded viewport can stop early.
+    fn svg(&mut self, g: &usvg::Group, parent: Transform, paint: bool, depth: u8) -> Result<()> {
+        let tr = parent.pre_concat(g.transform());
+        let opacity = g.opacity().get();
+        if opacity == 0. {
+            return Ok(());
+        }
+        let isolated = opacity < 1.;
+        let mut layer = None;
+        if isolated {
+            let bounds = g
+                .stroke_bounding_box()
+                .transform(tr)
+                .context("SVG layer bounds")?;
+            if self.visible(bounds, 0.).is_none() {
+                return Ok(());
+            }
+            ensure!(depth + self.layers < 4, "SVG layer limit");
+            if paint {
+                let mut tmp =
+                    Pixmap::new(self.pix.width(), self.pix.height()).context("SVG layer")?;
+                std::mem::swap(self.pix, &mut tmp);
+                layer = Some(tmp)
+            } else {
+                self.charge(self.pix.width() as f32 * self.pix.height() as f32)?
+            }
+        }
+        let depth = depth + u8::from(isolated);
         for n in g.children() {
             ensure!(!(self.cancel)(), "cancelled");
-            self.budget = self.budget.checked_sub(10).context("node budget")?;
             match n {
-                usvg::Node::Group(g) => self.svg_work(g, tr)?,
-                usvg::Node::Text(t) => self.svg_work(t.flattened(), tr)?,
+                usvg::Node::Group(child) => self.svg(child, tr, paint, depth)?,
+                usvg::Node::Text(t) => self.svg(t.flattened(), tr, paint, depth)?,
                 usvg::Node::Path(p) => {
-                    self.budget = self
-                        .budget
-                        .checked_sub(p.data().points().len())
-                        .context("SVG path budget")?;
-                    let b = n
-                        .abs_stroke_bounding_box()
+                    let scale = max_scale(tr);
+                    let width = p.stroke().map_or(0., |s| (s.width().get() * scale).max(1.));
+                    ensure!(scale <= 100000. && width <= 8192., "device stroke scale");
+                    let b = p
+                        .stroke_bounding_box()
                         .transform(tr)
                         .context("device SVG bounds")?;
-                    let scale = max_scale(tr.pre_concat(n.abs_transform()));
-                    ensure!(
-                        scale <= 100000.
-                            && p.stroke().is_none_or(|s| s.width().get() * scale <= 8192.),
-                        "device stroke scale"
-                    );
-                    self.charge(
-                        b.width().ceil().max(1.).min(self.pix.width() as f32)
-                            * b.height().ceil().max(1.).min(self.pix.height() as f32),
-                    )?
+                    let Some(b) = self.visible(b, 0.) else {
+                        continue;
+                    };
+                    if paint {
+                        if let Some(bb) = n.abs_layer_bounding_box() {
+                            // render_node translates the layer origin to zero.
+                            let base = tr.pre_translate(bb.x(), bb.y());
+                            if b.width() * b.height() > 1_048_576.
+                                && p.data().points().len() <= 4096
+                            {
+                                // Cap the number of shaded pixels between cancellation checks.
+                                // Borrow row bands directly from the destination without copying.
+                                let width = self.pix.width();
+                                let rows = 1_048_576 / width;
+                                let stride = width as usize * 4;
+                                for (i, bytes) in self
+                                    .pix
+                                    .data_mut()
+                                    .chunks_mut(stride * rows as usize)
+                                    .enumerate()
+                                {
+                                    let y = (i as u32 * rows) as f32;
+                                    if y >= b.bottom() || y + rows as f32 <= b.top() {
+                                        continue;
+                                    }
+                                    ensure!(!(self.cancel)(), "cancelled");
+                                    let h = (bytes.len() / stride) as u32;
+                                    let mut band = sk::PixmapMut::from_bytes(bytes, width, h)
+                                        .context("SVG band")?;
+                                    resvg::render_node(n, base.post_translate(0., -y), &mut band);
+                                }
+                            } else {
+                                resvg::render_node(n, base, &mut self.pix.as_mut());
+                            }
+                        }
+                    } else {
+                        self.budget = self
+                            .budget
+                            .checked_sub(10 + p.data().points().len())
+                            .context("SVG path budget")?;
+                        if p.fill().is_some() {
+                            self.charge(b.width().ceil() * b.height().ceil())?
+                        }
+                        if p.stroke().is_some() {
+                            self.outline(p.data(), tr, width, &[])?;
+                        }
+                    }
                 }
                 usvg::Node::Image(_) => anyhow::bail!("external SVG image"),
             }
+        }
+        if let Some(mut tmp) = layer {
+            std::mem::swap(self.pix, &mut tmp);
+            self.pix.draw_pixmap(
+                0,
+                0,
+                tmp.as_ref(),
+                &sk::PixmapPaint {
+                    opacity,
+                    ..Default::default()
+                },
+                Transform::identity(),
+                None,
+            );
         }
         Ok(())
     }
@@ -121,7 +265,7 @@ impl Painter<'_> {
             self.budget = self.budget.checked_sub(10).context("item limit")?;
             match i {
                 Item::Svg(t) => {
-                    self.svg_work(t.root(), tr)?;
+                    self.svg(t.root(), tr, false, 0)?;
                     ensure!(
                         t.patterns().is_empty()
                             && t.filters().is_empty()
@@ -132,7 +276,9 @@ impl Painter<'_> {
                     if let Some(m) = mask {
                         let mut layer =
                             Pixmap::new(self.pix.width(), self.pix.height()).context("layer")?;
-                        resvg::render(t, tr, &mut layer.as_mut());
+                        std::mem::swap(self.pix, &mut layer);
+                        self.svg(t.root(), tr, true, 0)?;
+                        std::mem::swap(self.pix, &mut layer);
                         self.pix.draw_pixmap(
                             0,
                             0,
@@ -142,7 +288,7 @@ impl Painter<'_> {
                             Some(m),
                         );
                     } else {
-                        resvg::render(t, tr, &mut self.pix.as_mut())
+                        self.svg(t.root(), tr, true, 0)?
                     }
                 }
                 Item::Group {
@@ -156,7 +302,8 @@ impl Painter<'_> {
                         if *opacity <= 0. {
                             continue;
                         }
-                        ensure!(depth < 4, "layer limit");
+                        ensure!(self.layers < 4, "layer limit");
+                        self.layers += 1;
                         self.charge(self.pix.width() as f32 * self.pix.height() as f32)?;
                         let mut layer = Pixmap::new(self.pix.width(), self.pix.height())
                             .context("opacity layer")?;
@@ -169,6 +316,7 @@ impl Painter<'_> {
                         };
                         let result = self.draw(&[group], tr, None, depth + 1);
                         std::mem::swap(&mut layer, self.pix);
+                        self.layers -= 1;
                         result?;
                         self.pix.draw_pixmap(
                             0,
@@ -184,7 +332,9 @@ impl Painter<'_> {
                         continue;
                     }
                     if let Some(path) = clip {
-                        ensure!(depth < 4, "clip memory budget");
+                        ensure!(self.clip_depth < 4, "clip memory budget");
+                        self.clip_depth += 1;
+                        self.charge(self.pix.width() as f32 * self.pix.height() as f32)?;
                         let mut m = if let Some(m) = mask {
                             m.clone()
                         } else {
@@ -194,7 +344,8 @@ impl Painter<'_> {
                             m
                         };
                         m.intersect_path(path, FillRule::Winding, true, t);
-                        self.draw(items, t, Some(&m), depth + 1)?
+                        self.draw(items, t, Some(&m), depth + 1)?;
+                        self.clip_depth -= 1;
                     } else {
                         self.draw(items, t, mask, depth + 1)?
                     }
@@ -215,22 +366,41 @@ impl Painter<'_> {
                         _ => true,
                     });
                     if exceeds {
-                        // Account separately for the full-surface clip masks allocated by tiny-skia.
-                        // Skip excess clipped labels without losing the rest of the diagram.
-                        let mask_size = self.pix.width() as usize * self.pix.height() as usize;
-                        let Some(left) = self.mask_pixels.checked_sub(mask_size) else {
+                        let Some(rect) = sk::Rect::from_xywh(b.x, b.y, b.w, b.h) else {
                             continue;
                         };
-                        self.mask_pixels = left;
-                        if let Some(rect) = sk::Rect::from_xywh(b.x, b.y, b.w, b.h) {
-                            let group = Item::Group {
-                                items: outlines,
-                                transform: Transform::identity(),
-                                clip: Some(PathBuilder::from_rect(rect)),
-                                opacity: 1.,
-                            };
-                            self.draw(&[group], tr, mask, depth + 1)?
-                        }
+                        let Some(device) = rect.transform(tr).and_then(|r| self.visible(r, 0.))
+                        else {
+                            continue;
+                        };
+                        let x = device.left().floor();
+                        let y = device.top().floor();
+                        let (w, h) = (
+                            (device.right().ceil() - x) as u32,
+                            (device.bottom().ceil() - y) as u32,
+                        );
+                        self.charge(w as f32 * h as f32)?;
+                        let local = tr.post_translate(-x, -y);
+                        let mut clip = Mask::new(w, h).context("text clip")?;
+                        clip.fill_path(
+                            &PathBuilder::from_rect(rect),
+                            FillRule::Winding,
+                            true,
+                            local,
+                        );
+                        let mut tile = Pixmap::new(w, h).context("text tile")?;
+                        std::mem::swap(self.pix, &mut tile);
+                        let result = self.draw(&outlines, local, Some(&clip), depth + 1);
+                        std::mem::swap(self.pix, &mut tile);
+                        result?;
+                        self.pix.draw_pixmap(
+                            x as i32,
+                            y as i32,
+                            tile.as_ref(),
+                            &Default::default(),
+                            Transform::identity(),
+                            mask,
+                        );
                     } else {
                         self.draw(&outlines, tr, mask, depth + 1)?
                     }
@@ -297,7 +467,7 @@ impl Painter<'_> {
             .bounds()
             .transform(tr)
             .context("invalid device bounds")?;
-        let (cw, ch) = (self.pix.width() as f32, self.pix.height() as f32);
+
         let scale = max_scale(tr);
         let width = stroke.map_or(0., |s| (s.width * scale).max(1.));
         ensure!(width.is_finite() && width <= 65536., "device stroke width");
@@ -308,21 +478,22 @@ impl Painter<'_> {
                 width / 2.
             }
         });
-        let (w, h) = (
-            (b.width() + 2. * radius).ceil().min(cw),
-            (b.height() + 2. * radius).ceil().min(ch),
-        );
-        // Hollow frames only touch a strip around the perimeter. A horizontal or
-        // vertical stroke still covers its entire inflated box.
-        let area = if fill.is_none()
-            && path.points().len() == 4
-            && path.verbs().last() == Some(&usvg::tiny_skia_path::PathVerb::Close)
-        {
-            (2. * (w + h) * width.max(1.)).min(w * h)
-        } else {
-            w * h
+        let Some(visible) = self.visible(
+            b,
+            radius.max(stroke.map_or(0., |s| width * s.miter.clamp(1., 32.) / 2.)),
+        ) else {
+            return Ok(());
         };
-        self.charge(area)?;
+        if fill.is_some() {
+            self.charge(visible.width().ceil() * visible.height().ceil())?
+        }
+        let mut dashed = false;
+        if let Some(s) = stroke {
+            dashed = self.outline(path, tr, width, &s.dash)?;
+            if s.start_arrow || s.end_arrow {
+                self.charge((2. * radius * radius).min(visible.width() * visible.height()))?
+            }
+        }
         let mut paint = Paint::default();
         let tile;
         if let Some(f) = fill {
@@ -437,7 +608,7 @@ impl Painter<'_> {
             );
             let pts = path.points();
             let mut dash = None;
-            if !s.dash.is_empty() {
+            if dashed {
                 let length: f32 = pts
                     .windows(2)
                     .map(|a| (a[0].x - a[1].x).hypot(a[0].y - a[1].y))

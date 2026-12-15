@@ -425,8 +425,9 @@ dependencies = [
 [[package]]
 name = "nosos-text"
 version = "0.1.0"
-source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=6dc2ed8c713b40e14b829b0e297054fa046e28ff#6dc2ed8c713b40e14b829b0e297054fa046e28ff"
+source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=8f77d80466b5157323957d68b8969c7dc1ed5aa3#8f77d80466b5157323957d68b8969c7dc1ed5aa3"
 dependencies = [
+ "fontdb",
  "hyphenation",
  "rustybuzz",
  "unicode-bidi",
@@ -560,6 +561,7 @@ dependencies = [
  "flate2",
  "percent-encoding",
  "roxmltree",
+ "svgtypes",
  "usvg",
  "zip",
 ]

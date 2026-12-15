@@ -28,6 +28,19 @@ fn worker_keeps_previous_page_on_error_and_fits_on_success() {
         match state.get() {
             0 if ui.get_frame().size().width > 0 => {
                 ui.invoke_scroll(1., 0., 0.);
+                ui.set_status("old error".into());
+                ui.invoke_request_detail(0., 0., 900., 485., 500., 400.);
+                state.set(4);
+            }
+            4 if ui.get_detail().size().width > 0 => {
+                assert!(ui.get_status().is_empty(), "stale detail status");
+                ui.invoke_scroll(1., 0., 0.);
+                assert!(ui.get_detail().size().width > 0, "detail cleared on zoom");
+                ui.set_status("old detail error".into());
+                ui.invoke_fit();
+                assert!(ui.get_status().is_empty());
+                assert_eq!(ui.get_detail().size().width, 0);
+                ui.invoke_scroll(1., 0., 0.);
                 ui.invoke_request_page(2);
                 state.set(1);
             }

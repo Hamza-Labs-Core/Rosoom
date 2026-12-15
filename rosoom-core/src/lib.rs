@@ -270,6 +270,18 @@ pub struct Document {
 /// Resolve a DrawingML prstGeom into paintable layers. Adjustments use raw
 /// DrawingML values (50000 = 50%, angles in 1/60000 degree).
 pub fn preset(name: &str, b: Box2, adjustments: &[(&str, f64)]) -> Result<Vec<Shape>> {
+    let layers = build_preset(name, b, adjustments)?;
+    ensure!(
+        layers.iter().all(|l| l
+            .path
+            .points()
+            .iter()
+            .all(|p| p.x.abs() <= 100000. && p.y.abs() <= 100000.)),
+        "preset output bounds"
+    );
+    Ok(layers)
+}
+fn build_preset(name: &str, b: Box2, adjustments: &[(&str, f64)]) -> Result<Vec<Shape>> {
     let line = matches!(name, "line" | "lineInv" | "straightConnector1")
         || name.starts_with("bentConnector")
         || name.starts_with("curvedConnector");

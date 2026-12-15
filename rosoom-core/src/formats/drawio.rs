@@ -26,7 +26,13 @@ pub fn png(mut b: &[u8]) -> Result<String> {
                 b"tEXt" => return decode(body),
                 b"zTXt" => {
                     let z = body.strip_prefix(&[0]).context("PNG compression")?;
-                    return decode(&expand(ZlibDecoder::new(z), z.len())?);
+                    let mut stream = ZlibDecoder::new(z);
+                    let data = expand(&mut stream, z.len())?;
+                    ensure!(
+                        data.len() as u64 <= stream.total_in() * 150,
+                        "PNG expansion ratio"
+                    );
+                    return decode(&data);
                 }
                 _ => (),
             }
@@ -238,20 +244,21 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             labels.entry(id).or_default().push(c);
             continue;
         }
-        let g = c
+        let Some(mut b) = c
             .children()
             .find(|n| tag(*n) == "mxGeometry")
-            .context("missing vertex geometry")?;
-        let mut b = bounds(g)?;
+            .and_then(|g| bounds(g).ok())
+        else {
+            continue;
+        };
         if let Some(parent) = field(c, "parent").and_then(|id| boxes.get(id)).copied() {
             let a: Box2 = parent;
             b.x += a.x;
             b.y += a.y;
         }
-        ensure!(
-            b.x.abs() <= 100000. && b.y.abs() <= 100000.,
-            "parent position"
-        );
+        if b.x.abs() > 100000. || b.y.abs() > 100000. {
+            continue;
+        }
         b.w = b.w.max(1.);
         b.h = b.h.max(1.);
         let wrapper = c
@@ -283,7 +290,10 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
             reference(d, &mut p, b, key, false)?
         } else if key != "text" {
-            for mut s in preset(kind, b, &[])? {
+            let Ok(shapes) = preset(kind, b, &[]) else {
+                continue;
+            };
+            for mut s in shapes {
                 if let Some(v) = st.get("fillColor") {
                     if let Some(c) = color(v) {
                         s.recolor(c)
@@ -354,7 +364,9 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             .descendants()
             .filter(|n| tag(*n) == "mxPoint" && field(*n, "as").is_none())
         {
-            points.push((val(pt, "x", 0.)?, val(pt, "y", 0.)?))
+            if let (Ok(x), Ok(y)) = (val(pt, "x", 0.), val(pt, "y", 0.)) {
+                points.push((x, y))
+            }
         }
         points.push(b.center());
         let last = points.len() - 1;
@@ -391,11 +403,11 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             boxes.insert(id, Box2::new(x, y, 0.001, 0.001));
         }
         let mut captions = Page::new("", 1., 1.);
-        edge_label(&mut captions, c, &points)?;
+        let _ = edge_label(&mut captions, c, &points);
         if let Some(children) = labels.remove(id) {
             ensure!(children.len() * points.len() < 100000, "edge label work");
             for child in children {
-                edge_label(&mut captions, child, &points)?
+                let _ = edge_label(&mut captions, child, &points);
             }
         }
         if st.get("strokeColor") != Some(&"none") {

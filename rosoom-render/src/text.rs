@@ -61,42 +61,27 @@ impl TextEngine for LocalText {
         }
         let leading = t.size * 1.3;
         let limit = (b.h / leading).ceil().clamp(1., 128.) as usize;
-        // Limit input before calling the paragraph shaper, even for one-character lines.
-        let columns = (b.w / t.size * 4.).ceil().clamp(1., 4096.) as usize;
         let source = &t.text[..t.text.floor_char_boundary(4096)];
-        let mut lines = vec![];
-        for paragraph in source.split('\n') {
-            if lines.len() >= limit {
-                break;
-            }
-            let cap = (limit - lines.len()) * columns;
-            let paragraph = &paragraph[..paragraph
-                .char_indices()
-                .nth(cap)
-                .map_or(paragraph.len(), |(i, _)| i)];
-            let spans = [Span {
-                range: 0..paragraph.len(),
-                style: Style {
-                    size: t.size,
-                    font: nosos_text::Font::resolve(&t.font, t.bold, t.italic),
-                    ..Default::default()
-                },
-            }];
-            lines.extend(
-                nosos_text::layout(
-                    paragraph,
-                    &spans,
-                    Options {
-                        width: b.w,
-                        eastern_digits: t.eastern_digits,
-                        rtl: t.rtl,
-                        ..Default::default()
-                    },
-                )
-                .map_err(anyhow::Error::msg)?,
-            );
-            lines.truncate(limit);
-        }
+        let spans = [Span {
+            range: 0..source.len(),
+            style: Style {
+                size: t.size,
+                font: nosos_text::Font::resolve(&t.font, t.bold, t.italic),
+                ..Default::default()
+            },
+        }];
+        let lines = nosos_text::layout(
+            source,
+            &spans,
+            Options {
+                max_lines: limit,
+                width: b.w,
+                eastern_digits: t.eastern_digits,
+                rtl: t.rtl,
+                ..Default::default()
+            },
+        )
+        .map_err(anyhow::Error::msg)?;
         let (cx, cy) = b.center();
         let extra = (lines.len() as f32 - 1.) * leading;
         let mut baseline = match t.anchor {

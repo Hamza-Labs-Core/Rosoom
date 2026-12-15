@@ -159,12 +159,16 @@ fn odf_transform(n: Node) -> Result<Transform> {
 fn map(t: Transform, (x, y): (f32, f32)) -> (f32, f32) {
     let mut pt = usvg::tiny_skia_path::Point::from_xy(x, y);
     t.map_point(&mut pt);
-    (pt.x, pt.y)
+    (pt.x.clamp(-100000., 100000.), pt.y.clamp(-100000., 100000.))
 }
 fn mapped_bounds(b: Box2, t: Transform) -> Box2 {
     let (x, y) = (b.x, b.y);
     let (r, d) = (x + b.w, y + b.h);
-    let pts = [(x, y), (x, d), (r, y), (r, d)].map(|p| map(t, p));
+    let pts = [(x, y), (x, d), (r, y), (r, d)].map(|(x, y)| {
+        let mut p = usvg::tiny_skia_path::Point::from_xy(x, y);
+        t.map_point(&mut p);
+        (p.x, p.y)
+    });
     let l = pts.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
     let top = pts.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
     Box2::new(
@@ -175,7 +179,10 @@ fn mapped_bounds(b: Box2, t: Transform) -> Box2 {
     )
 }
 fn add(p: &mut Page, kind: &str, b: Box2, fill: Option<Color>, adj: &[(&str, f64)]) -> Result<()> {
-    for mut s in preset(kind, b, adj)? {
+    let Ok(layers) = preset(kind, b, adj) else {
+        return Ok(());
+    };
+    for mut s in layers {
         if let Some(c) = fill {
             if s.fill.is_some() {
                 s.fill = Some(Fill::Solid(c))
@@ -197,14 +204,20 @@ pub fn odf(d: &mut Document, root: Node) -> Result<()> {
             ) {
                 continue;
             }
-            let t = odf_transform(n)?;
+            let Ok(t) = odf_transform(n) else { continue };
             let b = Box2::new(
-                val(n, "x", 0.)?,
-                val(n, "y", 0.)?,
-                val(n, "width", 96.)?,
-                val(n, "height", 48.)?,
+                val(n, "x", 0.).unwrap_or(0.),
+                val(n, "y", 0.).unwrap_or(0.),
+                val(n, "width", 96.).unwrap_or(96.),
+                val(n, "height", 48.).unwrap_or(48.),
             );
             let mapped = mapped_bounds(b, t);
+            if ![mapped.x, mapped.y, mapped.x + mapped.w, mapped.y + mapped.h]
+                .iter()
+                .all(|v| v.abs() <= 100000.)
+            {
+                continue;
+            }
             if let Some(url) = n
                 .ancestors()
                 .find(|a| tag(*a) == "a")
@@ -237,8 +250,20 @@ pub fn odf(d: &mut Document, root: Node) -> Result<()> {
                 "line" | "connector" => {
                     p.items.push(Item::Connector {
                         points: vec![
-                            map(t, (val(n, "x1", 0.)?, val(n, "y1", 0.)?)),
-                            map(t, (val(n, "x2", 0.)?, val(n, "y2", 0.)?)),
+                            map(
+                                t,
+                                (
+                                    val(n, "x1", 0.).unwrap_or(0.),
+                                    val(n, "y1", 0.).unwrap_or(0.),
+                                ),
+                            ),
+                            map(
+                                t,
+                                (
+                                    val(n, "x2", 0.).unwrap_or(0.),
+                                    val(n, "y2", 0.).unwrap_or(0.),
+                                ),
+                            ),
                         ],
                         stroke: Stroke {
                             end_arrow: tag(n) == "connector",
@@ -254,11 +279,13 @@ pub fn odf(d: &mut Document, root: Node) -> Result<()> {
                 continue;
             }
             add(&mut p, kind, b, field(n, "fill-color").and_then(color), &[])?;
-            for item in &mut p.items[start..] {
-                if let Item::Shape(s) = item {
-                    s.path = s.path.clone().transform(t).context("ODF path")?
+            p.items[start..].iter_mut().for_each(|item| {
+                if let Item::Shape(s) = item
+                    && let Some(path) = s.path.clone().transform(t)
+                {
+                    s.path = path
                 }
-            }
+            });
             label(&mut p, mapped, &text(n), 16.)?;
         }
         push_page(d, p)?
@@ -280,7 +307,7 @@ pub fn visio(d: &mut Document, root: Node, name: &str) -> Result<()> {
 fn visio_page(d: &mut Document, root: Node, name: &str, width: f32, height: f32) -> Result<()> {
     ensure!(d.pages.len() < 64, "page limit");
     let mut p = Page::new(name, width, height);
-    let mut offsets = HashMap::new();
+    let mut offsets: HashMap<_, (f32, f32)> = HashMap::new();
     let mut geometry_work = 0usize;
     for n in root.descendants().filter(|n| tag(*n) == "Shape") {
         geometry_work += n.descendants().count();
@@ -289,11 +316,11 @@ fn visio_page(d: &mut Document, root: Node, name: &str, width: f32, height: f32)
             .children()
             .filter_map(|c| Some((field(c, "N")?, field(c, "V")?)))
             .collect();
-        let inch = |key: &str, fallback: f32| -> Result<f32> {
+        let inch = |key: &str, fallback: f32| {
             cells
                 .get(key)
-                .map(|v| inches(v))
-                .unwrap_or(Ok(fallback * 96.))
+                .and_then(|v| inches(v).ok())
+                .unwrap_or(fallback * 96.)
         };
         let (ox, oy) = n
             .ancestors()
@@ -301,14 +328,18 @@ fn visio_page(d: &mut Document, root: Node, name: &str, width: f32, height: f32)
             .find_map(|n| offsets.get(&n.id()).copied())
             .unwrap_or((0., 0.));
         if cells.contains_key("BeginX") {
+            let points = vec![
+                (ox + inch("BeginX", 0.), p.height - oy - inch("BeginY", 0.)),
+                (ox + inch("EndX", 0.), p.height - oy - inch("EndY", 0.)),
+            ];
+            if points
+                .iter()
+                .any(|(x, y)| x.abs() > 100000. || y.abs() > 100000.)
+            {
+                continue;
+            }
             p.items.push(Item::Connector {
-                points: vec![
-                    (
-                        ox + inch("BeginX", 0.)?,
-                        p.height - oy - inch("BeginY", 0.)?,
-                    ),
-                    (ox + inch("EndX", 0.)?, p.height - oy - inch("EndY", 0.)?),
-                ],
+                points,
                 stroke: Stroke {
                     end_arrow: cells.get("EndArrow").is_some_and(|a| *a != "0"),
                     ..Default::default()
@@ -316,10 +347,12 @@ fn visio_page(d: &mut Document, root: Node, name: &str, width: f32, height: f32)
             });
             continue;
         }
-        let (w, h) = (inch("Width", 1.)?, inch("Height", 0.5)?);
-        let x = ox + inch("PinX", 1.)? - inch("LocPinX", w / 192.)?;
-        let y = oy + inch("PinY", 1.)? - inch("LocPinY", h / 192.)?;
-        ensure!(x.abs() <= 100000. && y.abs() <= 100000., "Visio placement");
+        let (w, h) = (inch("Width", 1.), inch("Height", 0.5));
+        let x = ox + inch("PinX", 1.) - inch("LocPinX", w / 192.);
+        let y = oy + inch("PinY", 1.) - inch("LocPinY", h / 192.);
+        if x.abs() > 100000. || y.abs() > 100000. {
+            continue;
+        }
         if field(n, "Type") == Some("Group") {
             offsets.insert(n.id(), (x, y));
             continue;
@@ -430,6 +463,7 @@ pub fn drawing(d: &mut Document, root: Node) -> Result<()> {
 }
 fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()> {
     let mut p = Page::new("DrawingML", 320., 180.);
+    let mut valid = false;
     let mut seen = std::collections::HashSet::new();
     for geom in root.descendants().filter(|n| tag(*n) == "prstGeom") {
         let n = geom
@@ -445,16 +479,18 @@ fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()
         let xfrm = direct(props, "xfrm");
         let off = xfrm.and_then(|n| direct(n, "off"));
         let ext = xfrm.and_then(|n| direct(n, "ext"));
-        let b = Box2::new(
-            emu(off, "x", 10.)?,
-            emu(off, "y", 10.)?,
-            emu(ext, "cx", 300.)?,
-            emu(ext, "cy", 160.)?,
-        );
-        ensure!(
-            (b.x + b.w).abs() <= 100000. && (b.y + b.h).abs() <= 100000.,
-            "extent limit"
-        );
+        let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
+            emu(off, "x", 10.),
+            emu(off, "y", 10.),
+            emu(ext, "cx", 300.),
+            emu(ext, "cy", 160.),
+        ) else {
+            continue;
+        };
+        let b = Box2::new(x, y, w, h);
+        if (x + w).abs() > 100000. || (y + h).abs() > 100000. {
+            continue;
+        }
         p.width = p.width.max(b.x + b.w + 10.).min(100000.);
         p.height = p.height.max(b.y + b.h + 10.).min(100000.);
         let mut adj = vec![];
@@ -463,14 +499,18 @@ fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()
                 field(g, "name"),
                 field(g, "fmla").and_then(|s| s.strip_prefix("val ")),
             ) {
-                adj.push((k, v.parse()?))
+                if let Ok(value) = v.parse() {
+                    adj.push((k, value))
+                }
             }
         }
-        let k = field(geom, "prst").context("preset name")?;
+        let Some(k) = field(geom, "prst") else {
+            continue;
+        };
         let mut stroke = Stroke::default();
         let ln = direct(props, "ln");
         if let Some(ln) = ln {
-            stroke.width = emu(Some(ln), "w", 1.5)?.clamp(0.25, 512.);
+            stroke.width = emu(Some(ln), "w", 1.5).unwrap_or(1.5).clamp(0.25, 512.);
             stroke.color = direct(ln, "solidFill").and_then(rgb).unwrap_or(INK);
             if let Some(a) = marker(ln, "headEnd") {
                 stroke.start_arrow = true;
@@ -499,17 +539,23 @@ fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()
         let rot = xfrm
             .and_then(|n| field(n, "rot"))
             .unwrap_or("0")
-            .parse::<i32>()? as f32
+            .parse::<f32>()
+            .ok()
+            .filter(|r| r.is_finite())
+            .unwrap_or(0.)
             / 60000.;
         let tr = Transform::from_rotate_at(rot, x, y)
             .pre_translate(x, y)
             .pre_scale(flip("flipH"), flip("flipV"))
             .pre_translate(-x, -y);
         let line = matches!(k, "line" | "straightConnector1");
+        let visible_line = line && ln.and_then(|n| direct(n, "noFill")).is_none();
         let mut text_bounds = b;
         if line {
             let points = vec![map(tr, (b.x, b.y)), map(tr, (b.x + b.w, b.y + b.h))];
-            items.push(Item::Connector { points, stroke });
+            if visible_line {
+                items.push(Item::Connector { points, stroke });
+            }
         } else {
             let Ok(geometry) = preset_geometry(k, b, &adj) else {
                 continue;
@@ -589,7 +635,7 @@ fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()
                     _ => Anchor::Middle,
                 };
                 for (i, key) in ["lIns", "tIns", "rIns", "bIns"].iter().enumerate() {
-                    t.insets[i] = emu(Some(pr), key, 0.)?
+                    t.insets[i] = emu(Some(pr), key, 0.).unwrap_or(0.)
                 }
             }
             if let Some(pr) = find(body, "rPr") {
@@ -600,7 +646,7 @@ fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()
                     .to_string();
                 t.bold = matches!(field(pr, "b"), Some("1" | "true"));
                 t.italic = matches!(field(pr, "i"), Some("1" | "true"));
-                t.size = (val(pr, "sz", 1500.)? / 75.).clamp(1., 512.);
+                t.size = (val(pr, "sz", 1500.).unwrap_or(1500.) / 75.).clamp(1., 512.);
                 t.color = rgb(pr).unwrap_or(INK);
             }
             if t.bounds.h < t.size {
@@ -613,10 +659,11 @@ fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()
             }
             items.push(Item::Text(t))
         }
+        valid = true;
         if tr.is_identity() {
             p.items.extend(items)
         } else {
-            if line {
+            if visible_line {
                 p.items.push(items.remove(0))
             }
             if !items.is_empty() {
@@ -630,6 +677,6 @@ fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()
         }
         ensure!(p.items.len() <= 10000, "shape limit");
     }
-    ensure!(!p.items.is_empty(), "missing geometry");
+    ensure!(valid, "missing geometry");
     push_page(d, p)
 }

@@ -134,6 +134,20 @@ pub fn preset_geometry(name: &str, b: Box2, adj: &[(&str, f64)]) -> Result<Prese
             }
         }
     }
+    ensure!(
+        [
+            text_rect.x,
+            text_rect.y,
+            text_rect.x + text_rect.w,
+            text_rect.y + text_rect.h
+        ]
+        .iter()
+        .all(|v| v.abs() <= 100000.)
+            && sites
+                .iter()
+                .all(|s| s.x.abs() <= 100000. && s.y.abs() <= 100000. && s.degrees.is_finite()),
+        "preset guide bounds"
+    );
     Ok(PresetGeometry {
         layers,
         text_rect,

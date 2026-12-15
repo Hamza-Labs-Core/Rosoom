@@ -23,3 +23,16 @@ fn forged_size() {
         "forged compressed size accepted"
     )
 }
+#[test]
+fn padded_png() {
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), Default::default());
+    write!(z, "<mxGraphModel>{}</mxGraphModel>", " ".repeat(100000)).unwrap();
+    let mut chunk = b"zTXtmxfile\0\0".to_vec();
+    chunk.extend(z.finish().unwrap());
+    chunk.resize(1200, 0);
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend(((chunk.len() - 4) as u32).to_be_bytes());
+    png.extend(&chunk);
+    png.extend(crc32fast::hash(&chunk).to_be_bytes());
+    assert!(rosoom_core::parse(&png).is_err(), "padded zTXt accepted")
+}

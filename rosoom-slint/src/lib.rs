@@ -26,6 +26,10 @@ slint::slint! {
     callback request-page(int);
     callback hit-link(float,float);
     callback link(string);
+    in property <float> detail-x;
+    in property <float> detail-y;
+    in property <float> detail-width;
+    in property <float> detail-height;
     in property <image> detail;
     out property <float> zoom: view.zoom;
     out property <float> pan-x: view.pan-x;
@@ -36,6 +40,10 @@ slint::slint! {
     view := RosoomViewer {
         about => { dialog.show(); }
         detail:root.detail;
+detail-x:root.detail-x;
+detail-y:root.detail-y;
+detail-width:root.detail-width;
+detail-height:root.detail-height;
         request-detail(x,y,w,h,cw,ch) => {root.request-detail(x,y,w,h,cw,ch);}
         frame: root.frame; pages: root.pages; page: root.page;
         dark <=> root.dark; status: root.status;
@@ -166,12 +174,18 @@ pub fn viewer(doc: Document) -> Result<ViewerWindow> {
                         match result {
                             Ok(pixels) => {
                                 let image = Image::from_rgba8_premultiplied(pixels);
-                                if detail.is_some() {
+                                ui.set_status("".into());
+                                if let Some(v) = detail {
+                                    // Keep the last sharp tile attached to the same page coordinates during motion.
+                                    ui.set_detail_x(-v.x / v.w);
+                                    ui.set_detail_y(-v.y / v.h);
+                                    ui.set_detail_width(v.cw / v.w);
+                                    ui.set_detail_height(v.ch / v.h);
                                     ui.set_detail(image)
                                 } else {
+                                    ui.set_detail(Image::default());
                                     ui.set_frame(image);
                                     ui.set_page(index as i32);
-                                    ui.set_status("".into());
                                     ui.invoke_fit()
                                 }
                             }
@@ -205,7 +219,6 @@ pub fn viewer(doc: Document) -> Result<ViewerWindow> {
     let weak = ui.as_weak();
     ui.on_request_detail(move |x, y, w, h, cw, ch| {
         if let Some(ui) = weak.upgrade() {
-            ui.set_detail(Image::default());
             if loading.load(Ordering::Acquire) {
                 return;
             }
@@ -213,6 +226,10 @@ pub fn viewer(doc: Document) -> Result<ViewerWindow> {
                 send(ui.get_page() as usize, Some(View { x, y, w, h, cw, ch }))
             } else {
                 invalidate.fetch_add(1, Ordering::AcqRel);
+                if ui.get_zoom() <= 1. {
+                    ui.set_detail(Image::default());
+                    ui.set_status("".into());
+                }
             }
         }
     });
