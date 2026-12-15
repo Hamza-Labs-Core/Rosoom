@@ -1,0 +1,174 @@
+use super::*;
+use anyhow::Context;
+use roxmltree::{Document as Xml, Node};
+use std::{
+    collections::HashMap,
+    io::{Cursor, Read},
+};
+mod drawio;
+mod office;
+pub(crate) mod svg;
+const MAX: usize = 8 * 1024 * 1024;
+const XML_LIMIT: usize = 2 * 1024 * 1024;
+fn xml(s: &str) -> Result<Xml<'_>> {
+    ensure!(s.len() <= XML_LIMIT, "XML too large");
+    let d = Xml::parse_with_options(
+        s,
+        roxmltree::ParsingOptions {
+            nodes_limit: 30000,
+            allow_dtd: false,
+            ..Default::default()
+        },
+    )?;
+    for n in d.descendants() {
+        ensure!(n.ancestors().take(66).count() <= 65, "XML too deep")
+    }
+    Ok(d)
+}
+fn read_limit(r: impl Read, limit: usize) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    r.take(limit as u64 + 1).read_to_end(&mut out)?;
+    ensure!(out.len() <= limit, "expanded size limit");
+    Ok(out)
+}
+fn tag<'a>(n: Node<'a, '_>) -> &'a str {
+    n.tag_name().name()
+}
+fn field<'a>(n: Node<'a, '_>, key: &str) -> Option<&'a str> {
+    n.attributes().find(|a| a.name() == key).map(|a| a.value())
+}
+fn num(v: &str) -> Result<f32> {
+    let v = v.trim();
+    let (s, f) = [
+        ("cm", 96. / 2.54),
+        ("mm", 96. / 25.4),
+        ("in", 96.),
+        ("pt", 96. / 72.),
+        ("px", 1.),
+    ]
+    .into_iter()
+    .find_map(|(u, k)| v.strip_suffix(u).map(|s| (s, k)))
+    .unwrap_or((v, 1.));
+    let a = s.parse::<f32>()? * f;
+    ensure!(a.is_finite() && a.abs() <= 100000., "invalid number");
+    Ok(a)
+}
+fn val(n: Node, k: &str, default: f32) -> Result<f32> {
+    field(n, k).map(num).unwrap_or(Ok(default))
+}
+fn color(v: &str) -> Option<Color> {
+    let s = v.trim_start_matches('#');
+    if s.len() != 6 {
+        return None;
+    }
+    let x = u32::from_str_radix(s, 16).ok()?;
+    Some([(x >> 16) as u8, (x >> 8) as u8, x as u8, 255])
+}
+fn label(page: &mut Page, bounds: Box2, text: &str, size: f32) -> Result<()> {
+    ensure!(
+        text.len() <= 4096 && (1.0..=512.).contains(&size),
+        "invalid label"
+    );
+    if !text.trim().is_empty() {
+        page.items.push(Item::Text(TextBox {
+            bounds,
+            text: text.to_owned(),
+            size,
+            color: INK,
+            rtl: None,
+        }));
+    }
+    Ok(())
+}
+fn reference(d: &mut Document, p: &mut Page, b: Box2, s: &str, link: bool) -> Result<()> {
+    ensure!(
+        s.len() <= 4096 && d.external.len() < 1024,
+        "reference limit"
+    );
+    ensure!(b.w >= 0. && b.h >= 0., "invalid resource bounds");
+    d.external.push(s.into());
+    if link {
+        p.links.push((b, s.into()))
+    } else {
+        let b = Box2::new(b.x, b.y, b.w.max(1.), b.h.max(1.));
+        p.items.push(Item::Placeholder {
+            bounds: b,
+            reference: s.into(),
+        })
+    }
+    Ok(())
+}
+// Charge expanded geometry, including groups, before retaining another page.
+fn push_page(d: &mut Document, p: Page) -> Result<()> {
+    fn cost(items: &[Item]) -> usize {
+        items
+            .iter()
+            .map(|i| {
+                32 + match i {
+                    Item::Text(t) => t.text.len() * 4,
+                    Item::Shape(s) => s.path.points().len(),
+                    Item::Connector { points, .. } => points.len(),
+                    Item::Group { items, .. } => cost(items),
+                    _ => 0,
+                }
+            })
+            .sum()
+    }
+    ensure!(
+        d.pages.len() < 64
+            && d.pages
+                .iter()
+                .chain([&p])
+                .map(|p| cost(&p.items))
+                .sum::<usize>()
+                <= 600000,
+        "expanded scene limit"
+    );
+    d.pages.push(p);
+    Ok(())
+}
+/// Sniff a bounded attachment. References are inert and untrusted.
+pub fn parse(bytes: &[u8]) -> Result<Document> {
+    ensure!(bytes.len() <= MAX, "attachment too large");
+    let mut d = Document::default();
+    if bytes.starts_with(b"PK") {
+        office::package(&mut d, bytes)?
+    } else {
+        let png;
+        let s = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            png = drawio::png(bytes)?;
+            &png
+        } else {
+            std::str::from_utf8(bytes)?
+        };
+        let doc = xml(s)?;
+        let root = doc.root_element();
+        match tag(root) {
+            "svg" => {
+                if let Some(content) = field(root, "content") {
+                    drawio::load(&mut d, xml(content)?.root_element())?
+                } else {
+                    svg::load(&mut d, s, root)?
+                }
+            }
+            "mxfile" | "mxGraphModel" => drawio::load(&mut d, root)?,
+            "sp" | "cxnSp" | "spPr" | "prstGeom" | "grpSp" | "wsDr" | "spTree" => {
+                office::drawing(&mut d, root)?
+            }
+            "document-content" => office::odf(&mut d, root)?,
+            "PageContents" => office::visio(&mut d, root, "Page")?,
+            _ => bail!("unsupported drawing"),
+        }
+    }
+    ensure!(
+        !d.pages.is_empty() && d.pages.len() <= 64,
+        "invalid page count"
+    );
+    for p in &d.pages {
+        ensure!(
+            p.width > 0. && p.height > 0. && p.width <= 100000. && p.height <= 100000.,
+            "invalid page size"
+        )
+    }
+    Ok(d)
+}

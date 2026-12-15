@@ -1,0 +1,67 @@
+# Rosoom · رسوم
+
+رسوم means “drawings”. Rosoom is a Rust drawing and diagram viewer for Arabic and mixed-direction documents. The first host is Bareed desktop. The roadmap continues with a mobile attachment viewer for Bareed Mobile, then an editor. The scene model is shared with slide and chart consumers.
+
+![Rosoom showing an Arabic review flow in light mode](docs/light.png)
+[Dark mode](docs/dark.png) · [Sample diagram](docs/example.drawio)
+
+## Run
+
+```sh
+cargo build --release --locked -j 4
+cargo test --release --locked -j 4
+cargo run --release --locked --bin rosoom -- docs/example.drawio
+```
+
+Omit the filename for the built-in example. Drag to pan, use the wheel or ± to zoom, and select ملاءمة to fit. Tabs switch pages. The demo displays clicked link targets without navigating. To capture the window, append an output PNG path and optionally `dark`.
+
+## Architecture
+
+* **rosoom-core** owns the parsers and the ordered display list. `parse(&[u8])` returns a `Document` with pages and inert external references. Page coordinates are CSS pixels measured from the top left. Items can be paths, connectors, text, transformed groups, unresolved resources or validated usvg trees. There is no windowing dependency.
+* **rosoom-render** paints onto tiny-skia pixmaps. It delegates SVG subtrees to resvg. `render` fits the page and `viewport` accepts a device transform for a fixed-size surface. `TextEngine::layout` returns positioned vector items. `LocalText` uses usvg's bidi and OpenType shaping with installed fonts. Use a system font with Arabic coverage. The shared nosos-text Git dependency is pending a published Nosos revision.
+* **rosoom-slint** uses Slint 1.19.1 with the software renderer. Call `viewer(document)` and register `on_link`, or import [RosoomViewer](rosoom-slint/src/viewer.slint) in a host component. Supply `frame(page)`, zero-based `page`, and page labels in reverse order for right-to-left tabs. Respond to `request-page` and map normalized `hit-link` coordinates through `Page::hit`. Treat all returned strings as untrusted. Cached frames stay visible during pan and zoom. High zoom magnifies the cached image. The demo renders page changes synchronously.
+
+## Shape API for Shara2e7 and Jadawel
+
+Use `rosoom-core` alone for geometry. Preset names are case-sensitive DrawingML tokens. Keep all layers in order, including detail strokes. The [catalogue fixture](rosoom-render/tests/presets.txt) covers 187 names. The geometry evaluator is betteroffice-drawingml. Adjustments are raw DrawingML guide values. For example, 25000 means 25% on a fractional guide. Distances in Office XML convert at 9525 EMU per pixel.
+
+```rust
+use rosoom_core::{Box2, Fill, Item, Page, preset};
+
+fn slide() -> anyhow::Result<Page> {
+    let mut page = Page::new("مخطط", 960., 540.);
+    let bounds = Box2::new(64., 84., 240., 90.);
+    for mut layer in preset("roundRect", bounds, &[("adj", 25000.)])? {
+        if layer.fill.is_some() {
+            layer.fill = Some(Fill::Solid([194, 236, 226, 255]));
+        }
+        page.items.push(Item::Shape(layer));
+    }
+    Ok(page)
+}
+```
+
+Use `Item::Connector` with endpoints and intermediate points for routed lines. `Stroke` controls dash lengths, width and triangular end markers. `Fill` supports solid RGBA, linear gradients, hatching and premultiplied RGBA images, tiled or stretched. Wrap children in `Item::Group` to apply an affine transform and optional path clip. For imported slide or spreadsheet content, pass a namespace-complete shape XML fragment to `parse`. The host owns package relationships and theme resolution.
+
+## Format coverage
+
+| Input | Working subset | Limits |
+|---|---|---|
+| SVG | usvg paths, basic geometry, transforms, text, linear and radial gradients, basic rectangular link bounds | Strict allowlist. No stylesheets, filters, patterns, masks, isolated layers, clip paths, dashed strokes, use elements or nested viewports. Images become placeholders. |
+| draw.io | mxGraphModel, mxfile, multiple pages, raw DEFLATE + Base64, embedded SVG content and PNG mxfile tEXt/zTXt chunks, common vertices, labels, links, gradients, dashed edges, arrows and waypoints | HTML stripped to text. Approximate perimeter routing, limited group offsets and style support. Unknown stencils can become placeholders. |
+| Visio VSDX | ZIP page XML, inch-based pins, basic boxes, ellipses, decisions, text and line endpoints | Default letter page, file order by numbered part, no master inheritance, custom geometry, formula evaluation or group transforms. |
+| ODG | ZIP content.xml or flat document-content, pages, metric dimensions, basic shapes, lines, connectors and text | Default A4 page, basic direct colors, limited custom shapes. No style cascade or embedded media decoding. |
+| DrawingML | prstGeom, sp, cxnSp, spPr, grpSp, spTree and wsDr fragments, val adjustments, extents, simple rotation, sRGB fills, two-stop gradients, hatch and arrows | No custom paths from custGeom, inherited themes, rich runs, complete group transforms or full PPTX/XLSX import. Some styles and preset shading are approximated. |
+
+## Attachment boundaries
+
+Inputs are capped at 8 MiB. XML has a 2 MiB, 30,000-node, 64-level budget with DTDs disabled. Standalone SVG has a 32 KiB, 2,000-node profile. Both usvg image resolvers are disabled. No referenced file, remote font, stencil or URL is fetched. The host can inspect `Document::external`, `Item::Placeholder` and page links. Unsupported active content is rejected.
+
+ZIP entries stay in memory. Limits include 512 entries, 8 MiB expanded, 150:1 compression and 64 pages. Absolute paths, parent traversal, backslashes, symlinks and drive prefixes are rejected. The renderer limits a surface to 8,388,608 pixels and either side to 8192. It bounds clip nesting, tile sizes, path work and coverage. Imported SVG filters and blur are disabled. Hosts should parse and rasterize attachments off the UI thread. Public scene constructors are for trusted application code.
+
+Run `cargo +nightly fuzz run attachment` with cargo-fuzz on a supported sanitizer platform. The target parses bytes and renders bounded previews. The PNG goldens use synthetic XML and no fonts. Set `ROSOOM_BLESS=1` only when intentionally refreshing them. CI builds and tests on Windows, macOS and Linux.
+
+## License
+
+Rosoom is licensed under [MPL-2.0](LICENSE). Slint is used under its royalty-free license. Applications embedding rosoom-slint must comply with Slint’s license terms. Dependencies retain their own licenses. The optional license choices for r-efi include MIT and Apache-2.0. Rosoom uses the permissive option.
+

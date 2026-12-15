@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: MPL-2.0
+component Tool inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> dark;
+    callback activate;
+    min-width: 38px;
+    preferred-width: max(38px, caption.preferred-width + 24px);
+    height: 34px;
+    border-radius: 6px;
+    background: active ? #17665b : hit.has-hover ? (dark ? #394656 : #e1e9ec) : transparent;
+    caption := Text {
+        text: root.label;
+        color: root.active ? white : root.dark ? #e3eaf1 : #203448;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: 15px;
+    }
+    hit := TouchArea { clicked => { root.activate(); } }
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.activate(); }
+}
+
+// Page pixels are owned by the host. Link coordinates are normalized.
+export component RosoomViewer inherits Rectangle {
+    in property <image> frame;
+    in property <[string]> pages;
+    in property <int> page;
+    in property <string> title: "رسوم";
+    in property <string> status;
+    in-out property <bool> dark;
+    callback request-page(int);
+    callback hit-link(float,float);
+    private property <float> zoom: 1;
+    private property <length> dx;
+    private property <length> dy;
+    private property <color> ink: dark ? #e3eaf1 : #203448;
+    background: dark ? #202a36 : #ffffff;
+    public function fit() { zoom = 1; dx = 0px; dy = 0px; }
+    function scale(f: float) {
+        if (zoom*f >= 0.2 && zoom*f <= 10) { zoom *= f; dx *= f; dy *= f; }
+    }
+    VerticalLayout {
+        HorizontalLayout {
+            height: 56px; padding: 11px; spacing: 4px;
+            Tool { label: root.dark ? "فاتح" : "داكن"; dark: root.dark; activate => { root.dark = !root.dark; } }
+            Rectangle { horizontal-stretch: 1; }
+            Tool { label: "ملاءمة"; dark: root.dark; activate => { root.fit(); } }
+            Tool { label: "−"; dark: root.dark; activate => { root.scale(0.8); } }
+            Text { width: 56px; text: round(root.zoom*100) + "%"; color: root.ink; horizontal-alignment: center; vertical-alignment: center; }
+            Tool { label: "+"; dark: root.dark; activate => { root.scale(1.25); } }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: root.title; color: root.ink; font-size: 19px; font-weight: 700; vertical-alignment: center; }
+        }
+        canvas := Rectangle {
+            clip: true;
+            background: root.dark ? #121a23 : #e9eff2;
+            vertical-stretch: 1;
+            property <float> ratio: root.frame.width / max(1,root.frame.height);
+            sheet := Image {
+                source: root.frame;
+                width: max(1px,min(canvas.width - 48px,(canvas.height - 48px)*canvas.ratio))*root.zoom;
+                height: self.width / max(0.00001,canvas.ratio);
+                x: (canvas.width - self.width)/2 + root.dx;
+                y: (canvas.height - self.height)/2 + root.dy;
+                image-fit: fill;
+            }
+            area := TouchArea {
+                property <length> old-x;
+                property <length> old-y;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) { self.old-x = root.dx; self.old-y = root.dy; }
+                    if (e.kind == PointerEventKind.up && abs(self.mouse-x - self.pressed-x)<4px && abs(self.mouse-y - self.pressed-y)<4px) {
+                        root.hit-link((self.mouse-x - sheet.x)/sheet.width,(self.mouse-y - sheet.y)/sheet.height);
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        root.dx = self.old-x+self.mouse-x - self.pressed-x;
+                        root.dy = self.old-y+self.mouse-y - self.pressed-y;
+                    }
+                }
+                scroll-event(e) => { root.scale(e.delta-y > 0px ? 1.25 : 0.8); return accept; }
+            }
+        }
+        HorizontalLayout {
+            height: 50px; padding: 8px; spacing: 8px;
+            Text { text: root.status; color: root.ink; overflow: elide; max-width: 220px; vertical-alignment: center; }
+            tabs := Flickable {
+                content-height: self.height;
+                content-width: max(self.width, row.preferred-width);
+                content-x: self.width - self.content-width;
+                row := HorizontalLayout {
+                    x: tabs.content-width - self.preferred-width;
+                    width: self.preferred-width;
+                    spacing: 4px;
+                    for name[index] in root.pages: Tool {
+                        label: name; dark: root.dark; active: root.page == root.pages.length - 1 - index;
+                        activate => { root.request-page(root.pages.length - 1 - index); root.fit(); }
+                    }
+                }
+            }
+        }
+    }
+}
+

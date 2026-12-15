@@ -1,0 +1,16 @@
+[package]
+name="rosoom-core"
+version="0.1.0"
+edition="2024"
+license = "MPL-2.0"
+publish=false
+[dependencies]
+betteroffice_drawingml={package="betteroffice-drawingml",version="0.6"}
+usvg="0.49"
+roxmltree="0.21"
+flate2="1"
+base64="0.22"
+percent-encoding="2"
+zip={version="6",default-features=false,features=["deflate-flate2-zlib-rs"]}
+anyhow="1"
+crc32fast="1"

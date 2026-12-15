@@ -1,0 +1,11 @@
+[package]
+name="rosoom-slint"
+version="0.1.0"
+edition="2024"
+license = "MPL-2.0"
+publish=false
+[dependencies]
+rosoom-core={path="../rosoom-core"}
+rosoom-render={path="../rosoom-render"}
+slint={version="=1.19.1",default-features=false,features=["std","backend-winit","renderer-software","compat-1-2"]}
+anyhow="1"

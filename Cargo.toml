@@ -1,0 +1,7 @@
+[workspace]
+members=["rosoom-core","rosoom-render","rosoom-slint"]
+exclude=["fuzz"]
+resolver="3"
+[profile.release]
+opt-level=2
+
