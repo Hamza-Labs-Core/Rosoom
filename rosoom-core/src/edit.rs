@@ -352,39 +352,43 @@ fn outward_stub_point(
     const EPS: f32 = 0.25;
     match dir {
         PortDir::East => {
-            let mut x = own_box.map_or(pt.0 + stub, |b| (b.x + b.w + stub).max(pt.0 + stub));
+            let edge = own_box.map_or(pt.0, |b| (b.x + b.w).max(pt.0));
+            let mut x = edge + stub;
             if let Some(ob) = other_box {
-                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob.x > pt.0 + EPS && x >= ob.x {
-                    x = (pt.0 + ob.x) * 0.5;
+                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob.x > edge + EPS && x >= ob.x {
+                    x = (edge + ob.x) * 0.5;
                 }
             }
             (x, pt.1)
         }
         PortDir::West => {
-            let mut x = own_box.map_or(pt.0 - stub, |b| (b.x - stub).min(pt.0 - stub));
+            let edge = own_box.map_or(pt.0, |b| b.x.min(pt.0));
+            let mut x = edge - stub;
             if let Some(ob) = other_box {
                 let ob_r = ob.x + ob.w;
-                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob_r < pt.0 - EPS && x <= ob_r {
-                    x = (pt.0 + ob_r) * 0.5;
+                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob_r < edge - EPS && x <= ob_r {
+                    x = (edge + ob_r) * 0.5;
                 }
             }
             (x, pt.1)
         }
         PortDir::South => {
-            let mut y = own_box.map_or(pt.1 + stub, |b| (b.y + b.h + stub).max(pt.1 + stub));
+            let edge = own_box.map_or(pt.1, |b| (b.y + b.h).max(pt.1));
+            let mut y = edge + stub;
             if let Some(ob) = other_box {
-                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob.y > pt.1 + EPS && y >= ob.y {
-                    y = (pt.1 + ob.y) * 0.5;
+                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob.y > edge + EPS && y >= ob.y {
+                    y = (edge + ob.y) * 0.5;
                 }
             }
             (pt.0, y)
         }
         PortDir::North => {
-            let mut y = own_box.map_or(pt.1 - stub, |b| (b.y - stub).min(pt.1 - stub));
+            let edge = own_box.map_or(pt.1, |b| b.y.min(pt.1));
+            let mut y = edge - stub;
             if let Some(ob) = other_box {
                 let ob_b = ob.y + ob.h;
-                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob_b < pt.1 - EPS && y <= ob_b {
-                    y = (pt.1 + ob_b) * 0.5;
+                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob_b < edge - EPS && y <= ob_b {
+                    y = (edge + ob_b) * 0.5;
                 }
             }
             (pt.0, y)
@@ -398,6 +402,15 @@ fn dir_index(d: PortDir) -> usize {
         PortDir::West => 1,
         PortDir::South => 2,
         PortDir::North => 3,
+    }
+}
+
+fn dir_from_index(idx: usize) -> PortDir {
+    match idx {
+        0 => PortDir::East,
+        1 => PortDir::West,
+        2 => PortDir::South,
+        _ => PortDir::North,
     }
 }
 
@@ -422,6 +435,7 @@ pub(crate) fn orthogonal_elbows(
 ) -> Vec<(f32, f32)> {
     const STUB: f32 = 24.0;
     const BEND_PENALTY: f32 = 12.0;
+    const ALL_DIRS: [PortDir; 4] = [PortDir::East, PortDir::West, PortDir::South, PortDir::North];
 
     // 1. Fast path: try clean direct 1-elbow (L) and 2-elbow (Z) candidates first.
     let mid_x = (s.0 + e.0) * 0.5;
@@ -439,16 +453,55 @@ pub(crate) fn orthogonal_elbows(
         }
     }
 
-    // 2. General path: exact deterministic orthogonal visibility-grid shortest path from `s1` to `e1`.
-    let s1 = start_dir
-        .map(|d| outward_stub_point(s, d, start_box, end_box, STUB))
-        .unwrap_or(s);
-    let e1 = end_dir
-        .map(|d| outward_stub_point(e, d, end_box, start_box, STUB))
-        .unwrap_or(e);
+    // 2. Build terminal escape/approach candidates (including all 4 cardinal escapes for Center ports).
+    let start_entries: Vec<((f32, f32), Option<PortDir>, f32)> = match start_dir {
+        Some(d) => {
+            let s1 = outward_stub_point(s, d, start_box, end_box, STUB);
+            let len = (s1.0 - s.0).abs() + (s1.1 - s.1).abs();
+            vec![(s1, Some(d), len)]
+        }
+        None if start_box.is_some() => ALL_DIRS
+            .into_iter()
+            .filter_map(|d| {
+                let s1 = outward_stub_point(s, d, start_box, end_box, STUB);
+                if end_box.is_none_or(|eb| segment_clears_box(s, s1, eb)) {
+                    let len = (s1.0 - s.0).abs() + (s1.1 - s.1).abs();
+                    Some((s1, Some(d), len))
+                } else {
+                    None
+                }
+            })
+            .collect(),
+        None => vec![(s, None, 0.0)],
+    };
+    let end_entries: Vec<((f32, f32), Option<PortDir>, f32)> = match end_dir {
+        Some(d) => {
+            let e1 = outward_stub_point(e, d, end_box, start_box, STUB);
+            let len = (e1.0 - e.0).abs() + (e1.1 - e.1).abs();
+            vec![(e1, Some(d), len)]
+        }
+        None if end_box.is_some() => ALL_DIRS
+            .into_iter()
+            .filter_map(|d| {
+                let e1 = outward_stub_point(e, d, end_box, start_box, STUB);
+                if start_box.is_none_or(|sb| segment_clears_box(e1, e, sb)) {
+                    let len = (e1.0 - e.0).abs() + (e1.1 - e.1).abs();
+                    Some((e1, Some(d), len))
+                } else {
+                    None
+                }
+            })
+            .collect(),
+        None => vec![(e, None, 0.0)],
+    };
 
-    let mut xs = vec![s.0, e.0, s1.0, e1.0, mid_x];
-    let mut ys = vec![s.1, e.1, s1.1, e1.1, mid_y];
+    // 3. Exact deterministic visibility-grid Dijkstra (preserve exact terminal coordinates!).
+    let mut xs = vec![s.0, e.0, mid_x];
+    let mut ys = vec![s.1, e.1, mid_y];
+    for &(pt, _, _) in start_entries.iter().chain(end_entries.iter()) {
+        xs.push(pt.0);
+        ys.push(pt.1);
+    }
     for b in [start_box, end_box].into_iter().flatten() {
         xs.push(b.x - STUB);
         xs.push(b.x + b.w + STUB);
@@ -471,7 +524,7 @@ pub(crate) fn orthogonal_elbows(
         v.sort_by(|a, b| a.total_cmp(b));
         let mut out: Vec<f32> = Vec::with_capacity(v.len());
         for x in v {
-            if out.last().is_none_or(|&prev| (x - prev).abs() > 0.25) {
+            if out.last().is_none_or(|&prev| (x - prev).abs() > 1e-4) {
                 out.push(x);
             }
         }
@@ -488,10 +541,11 @@ pub(crate) fn orthogonal_elbows(
             .map(|(i, _)| i)
             .unwrap_or(0)
     };
-    let sx = find_idx(&xs, s1.0);
-    let sy = find_idx(&ys, s1.1);
-    let ex = find_idx(&xs, e1.0);
-    let ey = find_idx(&ys, e1.1);
+
+    let goal_nodes: Vec<(usize, usize, Option<PortDir>, f32)> = end_entries
+        .iter()
+        .map(|&(pt, d, len)| (find_idx(&xs, pt.0), find_idx(&ys, pt.1), d, len))
+        .collect();
 
     // State index: ((iy * nx + ix) * 5 + d_state), where d_state 0..4 = PortDir, 4 = none.
     let total_states = nx * ny * 5;
@@ -500,12 +554,16 @@ pub(crate) fn orthogonal_elbows(
     let mut parent = vec![usize::MAX; total_states];
     let mut visited = vec![false; total_states];
 
-    let init_d = start_dir.map(dir_index).unwrap_or(4);
-    let start_state = state_id(sx, sy, init_d);
-    dist[start_state] = 0.0;
+    for &(pt, d_opt, stub_len) in &start_entries {
+        let sx = find_idx(&xs, pt.0);
+        let sy = find_idx(&ys, pt.1);
+        let init_d = d_opt.map(dir_index).unwrap_or(4);
+        let st = state_id(sx, sy, init_d);
+        if stub_len < dist[st] {
+            dist[st] = stub_len;
+        }
+    }
 
-    // Tiny <= 500-state Dijkstra (O(V^2) with V <= 500 is < 10us and deterministic).
-    let entry_move_dir = end_dir.map(opposite_dir);
     let mut best_goal: Option<(f32, usize)> = None;
 
     for _ in 0..total_states {
@@ -526,28 +584,22 @@ pub(crate) fn orthogonal_elbows(
         let ix = node % nx;
         let iy = node / nx;
 
-        if ix == ex && iy == ey {
-            // Check arrival into `e` doesn't reverse the last grid step.
-            let arrival_ok = match (last_d, entry_move_dir) {
-                (0..=3, Some(emd)) => {
-                    let prev_dir = match last_d {
-                        0 => PortDir::East,
-                        1 => PortDir::West,
-                        2 => PortDir::South,
-                        _ => PortDir::North,
-                    };
-                    prev_dir != opposite_dir(emd)
-                }
-                _ => true,
-            };
-            if arrival_ok {
-                let extra_bend = match (last_d, entry_move_dir) {
-                    (0..=3, Some(emd)) if last_d != dir_index(emd) => BEND_PENALTY,
-                    _ => 0.0,
+        for &(gx, gy, gdir, gstub_len) in &goal_nodes {
+            if ix == gx && iy == gy {
+                let entry_move = gdir.map(opposite_dir);
+                let arrival_ok = match (last_d, entry_move) {
+                    (0..=3, Some(emd)) => dir_from_index(last_d) != opposite_dir(emd),
+                    _ => true,
                 };
-                let total_cost = best_d + extra_bend;
-                if best_goal.is_none_or(|(c, _)| total_cost < c) {
-                    best_goal = Some((total_cost, u));
+                if arrival_ok {
+                    let extra_bend = match (last_d, entry_move) {
+                        (0..=3, Some(emd)) if last_d != dir_index(emd) => BEND_PENALTY,
+                        _ => 0.0,
+                    };
+                    let total_cost = best_d + gstub_len + extra_bend;
+                    if best_goal.is_none_or(|(c, _)| total_cost < c) {
+                        best_goal = Some((total_cost, u));
+                    }
                 }
             }
         }
@@ -564,13 +616,7 @@ pub(crate) fn orthogonal_elbows(
                 continue;
             }
             let nd = dir_index(ndir);
-            // Forbid immediate 180-degree reversal.
-            if last_d < 4 && nd == dir_index(opposite_dir(match last_d {
-                0 => PortDir::East,
-                1 => PortDir::West,
-                2 => PortDir::South,
-                _ => PortDir::North,
-            })) {
+            if last_d < 4 && nd == dir_index(opposite_dir(dir_from_index(last_d))) {
                 continue;
             }
             let next_pt = (xs[nix], ys[niy]);
@@ -608,18 +654,12 @@ pub(crate) fn orthogonal_elbows(
             cur = parent[cur];
         }
         grid_pts.reverse();
-        let mut mids = Vec::with_capacity(grid_pts.len() + 2);
-        if start_dir.is_some() {
-            mids.push(s1);
-        }
-        mids.extend(grid_pts);
-        if end_dir.is_some() {
-            mids.push(e1);
-        }
-        return simplify_orthogonal(s, e, mids);
+        return simplify_orthogonal(s, e, grid_pts);
     }
 
-    // Fallback (only reached if start/end boxes completely enclose one another).
+    // Fallback (only if both boxes completely overlap so no obstacle-free path exists).
+    let s1 = start_entries.first().map(|&(p, _, _)| p).unwrap_or(s);
+    let e1 = end_entries.first().map(|&(p, _, _)| p).unwrap_or(e);
     let clear_y = [start_box, end_box]
         .into_iter()
         .flatten()

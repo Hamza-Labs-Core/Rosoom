@@ -914,6 +914,76 @@ mod tests {
         }
         assert_clean_ortho(&rr_pts[1..], &[rot_box, Box2::new(60.0, 100.0, 80.0, 60.0)]);
 
+        // 4f. Rotated East->East where port sits inside its own rotated AABB:
+        //     source (160,120,80,160) rotated 30°, target (285,190,100,60).
+        let mut ree = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let ree_src = ree
+            .add_node(0, NodeKind::Rectangle, Box2::new(160.0, 120.0, 80.0, 160.0), "")
+            .unwrap();
+        ree.rotate_node(0, ree_src, 30.0).unwrap();
+        let ree_dst = ree
+            .add_node(0, NodeKind::Rectangle, Box2::new(285.0, 190.0, 100.0, 60.0), "")
+            .unwrap();
+        let e_ree = ree
+            .add_edge(0, (ree_src, Port::East), (ree_dst, Port::East), true, "")
+            .unwrap();
+        let ree_pts = ree.resolve_edge_points(0, e_ree).unwrap();
+        for w in ree_pts.windows(3) {
+            let v1 = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+            let v2 = (w[2].0 - w[1].0, w[2].1 - w[1].1);
+            assert!(
+                !((v1.0 * v2.1 - v1.1 * v2.0).abs() < 1e-2 && v1.0 * v2.0 + v1.1 * v2.1 < -1e-2),
+                "reversal in rotated East->East route: {ree_pts:?}"
+            );
+        }
+        assert_clean_ortho(&ree_pts[1..], &[rot_box, Box2::new(285.0, 190.0, 100.0, 60.0)]);
+
+        // 4g. Near-aligned East->East (0.125px grid separation):
+        //     source (20,100,80,60), target (147.875,100,100,60) — must have zero reversal.
+        let mut na = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let na_src = na
+            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 100.0, 80.0, 60.0), "")
+            .unwrap();
+        let na_dst = na
+            .add_node(0, NodeKind::Rectangle, Box2::new(147.875, 100.0, 100.0, 60.0), "")
+            .unwrap();
+        let e_na = na
+            .add_edge(0, (na_src, Port::East), (na_dst, Port::East), true, "")
+            .unwrap();
+        let na_pts = na.resolve_edge_points(0, e_na).unwrap();
+        assert_clean_ortho(
+            &na_pts,
+            &[Box2::new(20.0, 100.0, 80.0, 60.0), Box2::new(147.875, 100.0, 100.0, 60.0)],
+        );
+
+        // 4h. Port::Center -> Port::South:
+        //     source (20,100,80,60), target (220,100,80,60) — zero reversal and zero target crossing.
+        let mut cs = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let cs_src = cs
+            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 100.0, 80.0, 60.0), "")
+            .unwrap();
+        let cs_dst = cs
+            .add_node(0, NodeKind::Rectangle, Box2::new(220.0, 100.0, 80.0, 60.0), "")
+            .unwrap();
+        let e_cs = cs
+            .add_edge(0, (cs_src, Port::Center), (cs_dst, Port::South), true, "")
+            .unwrap();
+        let cs_pts = cs.resolve_edge_points(0, e_cs).unwrap();
+        for w in cs_pts.windows(3) {
+            let v1 = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+            let v2 = (w[2].0 - w[1].0, w[2].1 - w[1].1);
+            assert!(
+                !((v1.0 * v2.1 - v1.1 * v2.0).abs() < 1e-2 && v1.0 * v2.0 + v1.1 * v2.1 < -1e-2),
+                "reversal in Center->South route: {cs_pts:?}"
+            );
+        }
+        assert_clean_ortho(
+            &cs_pts[1..],
+            &[Box2::new(20.0, 100.0, 80.0, 60.0), Box2::new(220.0, 100.0, 80.0, 60.0)],
+        );
+        // First segment (Center -> escape stub) must also clear target box.
+        assert_clean_ortho(&cs_pts[..2], &[Box2::new(220.0, 100.0, 80.0, 60.0)]);
+
         // Verify node spacing=6 survives .drawio round-trip!
         let bp_xml = write_drawio(&bp).unwrap();
         let bp_doc = crate::parse(bp_xml.as_bytes()).unwrap();
