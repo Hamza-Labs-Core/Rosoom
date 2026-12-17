@@ -390,7 +390,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
         let st = style(field(c, "style").unwrap_or(""));
         let resolve_end = |key: &str, x_key: &str, y_key: &str|
-            -> Result<((f32, f32), Option<(Box2, f32)>, bool, Option<bool>)>
+            -> Result<((f32, f32), Option<(Box2, f32)>, bool, Option<crate::edit::PortDir>)>
         {
             if let Some(id) = field(c, key)
                 && let Some(&b) = boxes.get(id)
@@ -408,8 +408,8 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                     } else {
                         local
                     };
-                    let horiz = crate::edit::port_exit_is_horizontal(rx, ry, rot);
-                    return Ok((pt, Some((b, rot)), true, horiz));
+                    let dir = crate::edit::port_exit_dir(rx, ry, rot);
+                    return Ok((pt, Some((b, rot)), true, dir));
                 }
                 return Ok((b.center(), Some((b, rot)), false, None));
             }
@@ -511,7 +511,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 let _ = edge_label(&mut captions, child, &points);
             }
         }
-        if st.get("strokeColor") != Some(&"none") {
+        if st.get("strokeColor") != Some(&"none") && stroke.width > 0.0 {
             p.items.push(Item::Connector { points, stroke })
         }
         p.items.extend(captions.items);

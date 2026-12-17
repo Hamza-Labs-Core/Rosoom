@@ -206,15 +206,15 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
         } else {
             ""
         };
-        out.push_str(&format!(
-            "<polyline points=\"{pts_str}\" fill=\"none\" stroke=\"{sh}\" stroke-opacity=\"{sa:.3}\" stroke-width=\"{}\"{end_m}/>\n",
-            edge.stroke.width
-        ));
+        if edge.stroke.width > 0.0 {
+            out.push_str(&format!(
+                "<polyline points=\"{pts_str}\" fill=\"none\" stroke=\"{sh}\" stroke-opacity=\"{sa:.3}\" stroke-width=\"{}\"{end_m}/>\n",
+                edge.stroke.width
+            ));
+        }
         if !edge.label.is_empty() {
-            let mid = pts[pts.len() / 2];
-            let prev = pts[(pts.len() / 2).saturating_sub(1)];
-            let mx = (mid.0 + prev.0) * 0.5;
-            let my = (mid.1 + prev.1) * 0.5 - 6.0;
+            let (mx, my) = crate::edit::polyline_midpoint(&pts);
+            let my = my - 6.0;
             let dir = match resolved_rtl(edge.rtl, &edge.label) {
                 Some(true) => " direction=\"rtl\"",
                 Some(false) => " direction=\"ltr\"",
@@ -301,12 +301,12 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             let (sh, sa) = hex_rgba(edge.stroke.color);
             let mut edge_style = if edge.orthogonal {
                 format!(
-                    "edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;strokeColor={sh};strokeWidth={};",
+                    "edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;strokeColor={sh};strokeWidth={};fontSize=12;fontColor={sh};",
                     edge.stroke.width
                 )
             } else {
                 format!(
-                    "html=0;strokeColor={sh};strokeWidth={};",
+                    "html=0;strokeColor={sh};strokeWidth={};fontSize=12;fontColor={sh};",
                     edge.stroke.width
                 )
             };
@@ -340,7 +340,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             escape_xml_attr(&edge.label, &mut out);
             out.push_str(&format!(
                 "\" style=\"{edge_style}\" edge=\"1\" parent=\"1\"{src_attr}{tgt_attr}>\n\
-                 <mxGeometry relative=\"1\" as=\"geometry\">\n"
+                 <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
             ));
             if edge.from_node.is_none()
                 && let Some((sx, sy)) = edge.from_point
@@ -691,5 +691,102 @@ mod tests {
         );
         // Verify full 128 KiB session still serializes cleanly and passes reader validation!
         assert!(write_drawio(&bs).is_ok());
+    }
+
+    #[test]
+    fn round4_regressions_signed_port_normals_label_midpoint_and_zero_width_connector() {
+        // 1. Same-facing East->East ports route outward past the target's right edge (never through interior).
+        let mut s = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let left = s
+            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 20.0, 80.0, 60.0), "")
+            .unwrap();
+        let right = s
+            .add_node(0, NodeKind::Rectangle, Box2::new(300.0, 20.0, 100.0, 60.0), "")
+            .unwrap();
+        let e = s
+            .add_edge(0, (left, Port::East), (right, Port::East), true, "")
+            .unwrap();
+        let pts = s.resolve_edge_points(0, e).unwrap();
+        // Starts at (100, 50) going East (+x), ends at (400, 50) arriving from right (>400)!
+        assert!(pts.len() >= 4, "same-facing East->East must route around: {pts:?}");
+        assert!(pts[1].0 > pts[0].0, "first segment must exit East: {pts:?}");
+        assert!(
+            pts[pts.len() - 2].0 > pts[pts.len() - 1].0,
+            "final segment must enter East port from right (>400), not through interior: {pts:?}"
+        );
+        // Reopened .drawio matches exact points!
+        let xml = write_drawio(&s).unwrap();
+        let doc = crate::parse(xml.as_bytes()).unwrap();
+        let reloaded = doc.pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                crate::Item::Connector { points, .. } => Some(points.clone()),
+                _ => None,
+            })
+            .expect("connector reloaded");
+        assert_eq!(reloaded.len(), pts.len());
+        for (a, b) in reloaded.iter().zip(pts.iter()) {
+            assert!((a.0 - b.0).abs() < 0.1 && (a.1 - b.1).abs() < 0.1);
+        }
+
+        // 2. Connector label center, box dimensions, and font size match across editor and .drawio round-trip.
+        let mut ls = DiagramSession::new_blank(1000.0, 800.0).unwrap();
+        let a = ls
+            .add_node(0, NodeKind::Rectangle, Box2::new(100.0, 100.0, 120.0, 60.0), "")
+            .unwrap();
+        let b = ls
+            .add_node(0, NodeKind::Rectangle, Box2::new(360.0, 260.0, 120.0, 60.0), "")
+            .unwrap();
+        ls.add_edge(0, (a, Port::East), (b, Port::North), true, "رابط")
+            .unwrap();
+        let ed_doc = ls.to_document().unwrap();
+        let ed_tb = ed_doc.pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                crate::Item::Text(tb) if tb.text == "رابط" => Some(tb),
+                _ => None,
+            })
+            .expect("editor edge label");
+        let rt_xml = write_drawio(&ls).unwrap();
+        let rt_doc = crate::parse(rt_xml.as_bytes()).unwrap();
+        let rt_tb = rt_doc.pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                crate::Item::Text(tb) if tb.text == "رابط" => Some(tb),
+                _ => None,
+            })
+            .expect("reloaded edge label");
+        assert!((ed_tb.bounds.center().0 - rt_tb.bounds.center().0).abs() < 0.5);
+        assert!((ed_tb.bounds.center().1 - rt_tb.bounds.center().1).abs() < 0.5);
+        assert!((ed_tb.bounds.w - rt_tb.bounds.w).abs() < 0.5);
+        assert!((ed_tb.bounds.h - rt_tb.bounds.h).abs() < 0.5);
+        assert!((ed_tb.size - rt_tb.size).abs() < 0.1);
+
+        // 3. Zero-width connector suppresses connector paint while preserving its label.
+        let zero_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<mxfile><diagram id="p1" name="P1"><mxGraphModel pageWidth="400" pageHeight="300"><root>
+<mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="e1" value="ZeroEdge" style="html=0;strokeColor=#000000;strokeWidth=0;" edge="1" parent="1">
+<mxGeometry relative="1" as="geometry"><mxPoint x="20" y="20" as="sourcePoint"/><mxPoint x="200" y="100" as="targetPoint"/></mxGeometry>
+</mxCell>
+</root></mxGraphModel></diagram></mxfile>"#;
+        let zdoc = crate::parse(zero_xml.as_bytes()).unwrap();
+        assert!(
+            !zdoc.pages[0]
+                .items
+                .iter()
+                .any(|i| matches!(i, crate::Item::Connector { .. })),
+            "zero-width connector must not emit a paintable Connector item"
+        );
+        assert!(
+            zdoc.pages[0]
+                .items
+                .iter()
+                .any(|i| matches!(i, crate::Item::Text(tb) if tb.text == "ZeroEdge")),
+            "zero-width connector label must still be preserved"
+        );
     }
 }

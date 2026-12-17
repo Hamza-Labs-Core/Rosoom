@@ -119,10 +119,47 @@ pub(crate) fn rotate_point(pt: (f32, f32), center: (f32, f32), deg: f32) -> (f32
     (center.0 + dx * c - dy * s, center.1 + dx * s + dy * c)
 }
 
-/// Determine whether a normalized port `(rx, ry)` in `[0, 1]^2` on a node rotated by `rot_deg`
-/// exits/enters along a predominantly horizontal axis (`Some(true)`), vertical axis (`Some(false)`),
-/// or is centered/unconstrained (`None`).
-pub(crate) fn port_exit_is_horizontal(rx: f32, ry: f32, rot_deg: f32) -> Option<bool> {
+/// Cardinal outward normal direction for an attached port after node rotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PortDir {
+    East,
+    West,
+    South,
+    North,
+}
+
+impl PortDir {
+    fn is_horizontal(self) -> bool {
+        matches!(self, Self::East | Self::West)
+    }
+
+    fn unit(self) -> (f32, f32) {
+        match self {
+            Self::East => (1.0, 0.0),
+            Self::West => (-1.0, 0.0),
+            Self::South => (0.0, 1.0),
+            Self::North => (0.0, -1.0),
+        }
+    }
+
+    fn leaves_forward(self, dx: f32, dy: f32) -> bool {
+        match self {
+            Self::East => dx > 0.0,
+            Self::West => dx < 0.0,
+            Self::South => dy > 0.0,
+            Self::North => dy < 0.0,
+        }
+    }
+
+    fn enters_forward(self, dx: f32, dy: f32) -> bool {
+        // Entering port `self` from outside means approaching opposite its outward normal.
+        self.leaves_forward(-dx, -dy)
+    }
+}
+
+/// Determine the signed cardinal outward normal for a normalized port `(rx, ry)` in `[0, 1]^2`
+/// on a node rotated by `rot_deg`, or `None` for centered/unconstrained ports.
+pub(crate) fn port_exit_dir(rx: f32, ry: f32, rot_deg: f32) -> Option<PortDir> {
     let dx = rx - 0.5;
     let dy = ry - 0.5;
     if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
@@ -132,30 +169,139 @@ pub(crate) fn port_exit_is_horizontal(rx: f32, ry: f32, rot_deg: f32) -> Option<
     let (s, c) = rad.sin_cos();
     let nx = dx * c - dy * s;
     let ny = dx * s + dy * c;
-    Some(nx.abs() >= ny.abs())
+    if nx.abs() >= ny.abs() {
+        Some(if nx >= 0.0 {
+            PortDir::East
+        } else {
+            PortDir::West
+        })
+    } else {
+        Some(if ny >= 0.0 {
+            PortDir::South
+        } else {
+            PortDir::North
+        })
+    }
 }
 
-/// Compute intermediate orthogonal elbow points between `s` and `e`, respecting both start and end
-/// port exit/entry orientations (including rotated ports).
+/// Compute intermediate orthogonal elbow points between `s` and `e`, preserving signed port
+/// normal directions and generating outward clearance stubs when ports face the same direction
+/// or away from each other.
 pub(crate) fn orthogonal_elbows(
     s: (f32, f32),
     e: (f32, f32),
-    start_horiz: Option<bool>,
-    end_horiz: Option<bool>,
+    start_dir: Option<PortDir>,
+    end_dir: Option<PortDir>,
 ) -> Vec<(f32, f32)> {
-    match (start_horiz, end_horiz) {
-        (Some(true), Some(false)) => vec![(e.0, s.1)],
-        (Some(false), Some(true)) => vec![(s.0, e.1)],
-        (Some(true), Some(true)) | (Some(true), None) | (None, Some(true)) => {
-            let mid_x = (s.0 + e.0) * 0.5;
-            vec![(mid_x, s.1), (mid_x, e.1)]
+    const STUB: f32 = 24.0;
+    let dx = e.0 - s.0;
+    let dy = e.1 - s.1;
+    let raw = match (start_dir, end_dir) {
+        (Some(sd), Some(ed)) => {
+            if sd.is_horizontal() && !ed.is_horizontal() {
+                if sd.leaves_forward(dx, dy) && ed.enters_forward(dx, dy) {
+                    vec![(e.0, s.1)]
+                } else {
+                    let (svx, _) = sd.unit();
+                    let (_, evy) = ed.unit();
+                    let s1 = (s.0 + svx * STUB, s.1);
+                    let e1 = (e.0, e.1 + evy * STUB);
+                    if (sd == PortDir::East && e1.0 >= s1.0)
+                        || (sd == PortDir::West && e1.0 <= s1.0)
+                    {
+                        vec![(e1.0, s.1), e1]
+                    } else {
+                        vec![s1, (s1.0, e1.1), e1]
+                    }
+                }
+            } else if !sd.is_horizontal() && ed.is_horizontal() {
+                if sd.leaves_forward(dx, dy) && ed.enters_forward(dx, dy) {
+                    vec![(s.0, e.1)]
+                } else {
+                    let (_, svy) = sd.unit();
+                    let (evx, _) = ed.unit();
+                    let s1 = (s.0, s.1 + svy * STUB);
+                    let e1 = (e.0 + evx * STUB, e.1);
+                    if (sd == PortDir::South && e1.1 >= s1.1)
+                        || (sd == PortDir::North && e1.1 <= s1.1)
+                    {
+                        vec![(s.0, e1.1), e1]
+                    } else {
+                        vec![s1, (e1.0, s1.1), e1]
+                    }
+                }
+            } else if sd.is_horizontal() && ed.is_horizontal() {
+                if sd != ed && sd.leaves_forward(dx, dy) && ed.enters_forward(dx, dy) {
+                    let mid_x = (s.0 + e.0) * 0.5;
+                    vec![(mid_x, s.1), (mid_x, e.1)]
+                } else {
+                    let (svx, _) = sd.unit();
+                    let (evx, _) = ed.unit();
+                    let s1 = (s.0 + svx * STUB, s.1);
+                    let e1 = (e.0 + evx * STUB, e.1);
+                    let mid_y = if (s.1 - e.1).abs() >= STUB {
+                        (s.1 + e.1) * 0.5
+                    } else {
+                        s.1.min(e.1) - STUB
+                    };
+                    vec![s1, (s1.0, mid_y), (e1.0, mid_y), e1]
+                }
+            } else if sd != ed && sd.leaves_forward(dx, dy) && ed.enters_forward(dx, dy) {
+                let mid_y = (s.1 + e.1) * 0.5;
+                vec![(s.0, mid_y), (e.0, mid_y)]
+            } else {
+                let (_, svy) = sd.unit();
+                let (_, evy) = ed.unit();
+                let s1 = (s.0, s.1 + svy * STUB);
+                let e1 = (e.0, e.1 + evy * STUB);
+                let mid_x = if (s.0 - e.0).abs() >= STUB {
+                    (s.0 + e.0) * 0.5
+                } else {
+                    s.0.min(e.0) - STUB
+                };
+                vec![s1, (mid_x, s1.1), (mid_x, e1.1), e1]
+            }
         }
-        (Some(false), Some(false)) | (Some(false), None) | (None, Some(false)) => {
-            let mid_y = (s.1 + e.1) * 0.5;
-            vec![(s.0, mid_y), (e.0, mid_y)]
+        (Some(sd), None) => {
+            if sd.is_horizontal() {
+                if sd.leaves_forward(dx, dy) {
+                    let mid_x = (s.0 + e.0) * 0.5;
+                    vec![(mid_x, s.1), (mid_x, e.1)]
+                } else {
+                    let (svx, _) = sd.unit();
+                    let s1 = (s.0 + svx * STUB, s.1);
+                    vec![s1, (s1.0, e.1)]
+                }
+            } else if sd.leaves_forward(dx, dy) {
+                let mid_y = (s.1 + e.1) * 0.5;
+                vec![(s.0, mid_y), (e.0, mid_y)]
+            } else {
+                let (_, svy) = sd.unit();
+                let s1 = (s.0, s.1 + svy * STUB);
+                vec![s1, (e.0, s1.1)]
+            }
+        }
+        (None, Some(ed)) => {
+            if ed.is_horizontal() {
+                if ed.enters_forward(dx, dy) {
+                    let mid_x = (s.0 + e.0) * 0.5;
+                    vec![(mid_x, s.1), (mid_x, e.1)]
+                } else {
+                    let (evx, _) = ed.unit();
+                    let e1 = (e.0 + evx * STUB, e.1);
+                    vec![(e1.0, s.1), e1]
+                }
+            } else if ed.enters_forward(dx, dy) {
+                let mid_y = (s.1 + e.1) * 0.5;
+                vec![(s.0, mid_y), (e.0, mid_y)]
+            } else {
+                let (_, evy) = ed.unit();
+                let e1 = (e.0, e.1 + evy * STUB);
+                vec![(s.0, e1.1), e1]
+            }
         }
         (None, None) => {
-            if (e.0 - s.0).abs() >= (e.1 - s.1).abs() {
+            if dx.abs() >= dy.abs() {
                 let mid_x = (s.0 + e.0) * 0.5;
                 vec![(mid_x, s.1), (mid_x, e.1)]
             } else {
@@ -163,7 +309,44 @@ pub(crate) fn orthogonal_elbows(
                 vec![(s.0, mid_y), (e.0, mid_y)]
             }
         }
+    };
+    let mut out: Vec<(f32, f32)> = Vec::with_capacity(raw.len());
+    let mut prev = s;
+    for pt in raw {
+        if (pt.0 - prev.0).abs() > 1e-3 || (pt.1 - prev.1).abs() > 1e-3 {
+            out.push(pt);
+            prev = pt;
+        }
     }
+    while let Some(&last) = out.last() {
+        if (last.0 - e.0).abs() <= 1e-3 && (last.1 - e.1).abs() <= 1e-3 {
+            out.pop();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Arc-length midpoint of a polyline (matches `formats::drawio::edge_position(pts, 0.5, 0.0)`).
+pub(crate) fn polyline_midpoint(pts: &[(f32, f32)]) -> (f32, f32) {
+    if pts.is_empty() {
+        return (0.0, 0.0);
+    }
+    let seg_len = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+    let mut left = pts.windows(2).map(seg_len).sum::<f32>() * 0.5;
+    for w in pts.windows(2) {
+        let len = seg_len(w);
+        if len > 0.0 && left <= len {
+            let t = left / len;
+            return (
+                w[0].0 + (w[1].0 - w[0].0) * t,
+                w[0].1 + (w[1].1 - w[0].1) * t,
+            );
+        }
+        left -= len;
+    }
+    pts[pts.len() - 1]
 }
 
 /// Alignment axis for [`DiagramSession::align_nodes`].
@@ -819,15 +1002,14 @@ impl DiagramSession {
             for edge in &dp.edges {
                 let pts = compute_edge_points(dp, edge);
                 if pts.len() >= 2 {
-                    page.items.push(Item::Connector {
-                        points: pts.clone(),
-                        stroke: edge.stroke.clone(),
-                    });
+                    if edge.stroke.width > 0.0 {
+                        page.items.push(Item::Connector {
+                            points: pts.clone(),
+                            stroke: edge.stroke.clone(),
+                        });
+                    }
                     if !edge.label.is_empty() {
-                        let mid = pts[pts.len() / 2];
-                        let prev = pts[(pts.len() / 2).saturating_sub(1)];
-                        let mx = (mid.0 + prev.0) * 0.5;
-                        let my = (mid.1 + prev.1) * 0.5;
+                        let (mx, my) = polyline_midpoint(&pts);
                         page.items.push(Item::Text(TextBox {
                             align: Align::Center,
                             anchor: Anchor::Middle,
@@ -853,7 +1035,7 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
             let (rx, ry) = port.drawio_ratio();
             (
                 port.anchor_on_node(n),
-                port_exit_is_horizontal(rx, ry, n.rotation_deg),
+                port_exit_dir(rx, ry, n.rotation_deg),
             )
         })
     });
@@ -862,7 +1044,7 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
             let (rx, ry) = port.drawio_ratio();
             (
                 port.anchor_on_node(n),
-                port_exit_is_horizontal(rx, ry, n.rotation_deg),
+                port_exit_dir(rx, ry, n.rotation_deg),
             )
         })
     });
@@ -874,9 +1056,9 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     }
     if edge.orthogonal && edge.waypoints.is_empty() {
         if let (Some(s), Some(e)) = (start, end) {
-            let start_horiz = start_info.and_then(|(_, h)| h);
-            let end_horiz = end_info.and_then(|(_, h)| h);
-            pts.extend(orthogonal_elbows(s, e, start_horiz, end_horiz));
+            let start_dir = start_info.and_then(|(_, d)| d);
+            let end_dir = end_info.and_then(|(_, d)| d);
+            pts.extend(orthogonal_elbows(s, e, start_dir, end_dir));
         }
     } else {
         pts.extend_from_slice(&edge.waypoints);
