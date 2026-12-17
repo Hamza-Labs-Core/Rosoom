@@ -72,10 +72,7 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
     let mut out = String::with_capacity(2048);
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">\n\
-         <defs><marker id=\"arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\">\
-         <path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#233952\"/></marker>\
-         <marker id=\"start\" viewBox=\"0 0 10 10\" refX=\"1\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 10 0 L 0 5 L 10 10 z\" fill=\"#233952\"/></marker></defs>\n",
+         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">\n",
         page.width, page.height, page.width, page.height
     ));
 
@@ -202,19 +199,39 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
             }
             pts_str.push_str(&format!("{px},{py}"));
         }
-        let start_m = if edge.stroke.start_arrow {
-            " marker-start=\"url(#start)\""
-        } else {
-            ""
-        };
-        let end_m = if edge.stroke.end_arrow {
-            " marker-end=\"url(#arrow)\""
-        } else {
-            ""
-        };
-        if edge.stroke.width > 0.0 {
+        if edge.stroke.width > 0. {
+            let mut markers = String::new();
+            for (end, enabled, kind) in [
+                ("start", edge.stroke.start_arrow, edge.stroke.start_kind),
+                ("end", edge.stroke.end_arrow, edge.stroke.end_kind),
+            ] {
+                if !enabled {
+                    continue;
+                }
+                let id = format!("e{}-{end}", edge.id);
+                let transform = if end == "start" {
+                    "rotate(180 5 5)"
+                } else {
+                    "rotate(0)"
+                };
+                let reference = if end == "start" { 1 } else { 9 };
+                let shape = match kind {
+                    crate::Arrow::Triangle => "<path d=\"M0 0 L10 5 L0 10 Z\"/>".to_owned(),
+                    crate::Arrow::Stealth => "<path d=\"M0 0 L10 5 L0 10 L3 5 Z\"/>".to_owned(),
+                    crate::Arrow::Open => format!(
+                        "<path d=\"M1 1 L9 5 L1 9\" fill=\"none\" stroke=\"{sh}\" stroke-width=\"1.5\"/>"
+                    ),
+                    crate::Arrow::Diamond => "<path d=\"M0 5 L5 0 L10 5 L5 10 Z\"/>".to_owned(),
+                    crate::Arrow::Oval => "<circle cx=\"5\" cy=\"5\" r=\"5\"/>".to_owned(),
+                };
+                out.push_str(&format!("<defs><marker id=\"{id}\" viewBox=\"0 0 10 10\" refX=\"{reference}\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><g transform=\"{transform}\" fill=\"{sh}\" opacity=\"{sa:.3}\">{shape}</g></marker></defs>\n"));
+                markers.push_str(&format!(" marker-{end}=\"url(#{id})\""));
+            }
+            if !edge.stroke.dash.is_empty() {
+                markers.push_str(" stroke-dasharray=\"6 4\"");
+            }
             out.push_str(&format!(
-                "<polyline points=\"{pts_str}\" fill=\"none\" stroke=\"{sh}\" stroke-opacity=\"{sa:.3}\" stroke-width=\"{}\"{start_m}{end_m}/>\n",
+                "<polyline points=\"{pts_str}\" fill=\"none\" stroke=\"{sh}\" stroke-opacity=\"{sa:.3}\" stroke-width=\"{}\"{markers}/>\n",
                 edge.stroke.width
             ));
         }

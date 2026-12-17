@@ -9,7 +9,7 @@ export struct PointView { x: float, y: float, length: float, angle: float }
 export struct Selection {
     node: bool, edge: bool, left: float, top: float, w: float, h: float, angle: float,
     label: string, rtl: bool, fill: color, stroke: color, ink: color, weight: float,
-    start-arrow: bool, end-arrow: bool
+    start-arrow: bool, end-arrow: bool, start-kind: int, end-kind: int
 }
 
 component Inspector inherits Rectangle {
@@ -22,7 +22,7 @@ component Inspector inherits Rectangle {
     Flickable {
         content-width: self.width; content-height: max(self.height, sections.preferred-height);
         sections := VerticalLayout {
-            width: parent.width; height: self.preferred-height;
+            x: 0px; y: 0px; width: parent.width; height: self.preferred-height;
             VerticalLayout {
                 padding: 14px; spacing: 10px;
                 Caption { text: root.item.edge ? (Skin.rtl ? "تسمية الموصل" : "Connector label") : (Skin.rtl ? "تسمية الشكل" : "Shape label"); }
@@ -69,8 +69,8 @@ component Inspector inherits Rectangle {
                 Caption { text: Skin.rtl ? "رؤوس الأسهم" : "Arrowheads"; }
                 HorizontalLayout {
                     spacing: 8px;
-                    Tool { width: 104px; label: Skin.rtl ? "البداية ←" : "← Start"; active: root.item.start-arrow; clicked => { root.command(Command.start-arrow); } }
-                    Tool { width: 104px; label: Skin.rtl ? "النهاية →" : "End →"; active: root.item.end-arrow; clicked => { root.command(Command.end-arrow); } }
+                    Tool { width: 104px; label: ["—","◀","〈","◆","●"][root.item.start-kind] + (Skin.rtl ? "  البداية" : "  Start"); active: root.item.start-arrow; clicked => { root.command(Command.start-arrow); } }
+                    Tool { width: 104px; label: (Skin.rtl ? "النهاية  " : "End  ") + ["—","▶","〉","◆","●"][root.item.end-kind]; active: root.item.end-arrow; clicked => { root.command(Command.end-arrow); } }
                 }
             }
         }
@@ -84,7 +84,7 @@ export component EditorWindow inherits Window {
     min-width: 1024px; min-height: 540px;
     background: Skin.page;
     in-out property <bool> rtl <=> Skin.rtl;
-    in-out property <bool> dark <=> Skin.dark;
+    out property <bool> dark <=> Skin.dark;
     in-out property <bool> rail-open: true;
     in-out property <bool> inspector-open: true;
     in-out property <bool> grid;
@@ -126,7 +126,8 @@ export component EditorWindow inherits Window {
     callback switch-page(int);
     callback write-file(string,bool);
     public function toggle-language() { root.rtl = !root.rtl; }
-    public function toggle-theme() { root.dark = !root.dark; }
+    callback refresh-theme;
+    public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); }
     public function toggle-rail() { root.rail-open = !root.rail-open; }
     public function toggle-inspector() { root.inspector-open = !root.inspector-open; }
     function file-dialog(exporting: bool) {
@@ -173,7 +174,7 @@ export component EditorWindow inherits Window {
         main := Rectangle {
             x: root.rtl ? 0px : 48px; width: parent.width - 48px;
             Rectangle {
-                height: 46px;
+                y: 0px; height: 46px;
                 Rectangle { y: parent.height - 1px; height: 1px; background: Skin.outer; }
                 FlexboxLayout {
                     flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap;
@@ -184,7 +185,7 @@ export component EditorWindow inherits Window {
                         Text { text: "مكتب  Maktab"; color: Skin.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; horizontal-alignment: center; }
                     }
                     Text {
-                        width: 272px; text: root.doc-name != "" ? root.doc-name : root.rtl ? "رسم بلا عنوان" : "Untitled diagram";
+                        width: 298px; text: root.doc-name != "" ? root.doc-name : root.rtl ? "رسم بلا عنوان" : "Untitled diagram";
                         horizontal-alignment: root.rtl ? right : left; overflow: elide;
                         font-size: 13.5px; font-weight: 600; color: Skin.ink;
                     }
@@ -276,11 +277,11 @@ export component EditorWindow inherits Window {
                         width: root.doc-width * root.scale * 1px; height: root.doc-height * root.scale * 1px;
                         background: Skin.page; border-width: 1px; border-color: Skin.outer; border-radius: 10px;
                         clip: true;
-                        Image { source: root.frame; image-fit: fill; }
+                        Image { x: 0px; y: 0px; width: 100%; height: 100%; source: root.frame; image-fit: fill; }
                         if root.grid: Rectangle {
                             property <length> step: max(10px,20px * root.scale);
-                            for i in min(500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: #0000000d; }
-                            for i in min(500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: #0000000d; }
+                            for i in min(500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: Skin.dark ? #ffffff14 : #0000000d; }
+                            for i in min(500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: Skin.dark ? #ffffff14 : #0000000d; }
                         }
                     }
                     for b in root.boxes: Rectangle {
@@ -346,7 +347,7 @@ export component EditorWindow inherits Window {
 
             Rectangle {
                 y: parent.height - 32px; height: 32px;
-                Rectangle { height: 1px; background: Skin.outer; }
+                Rectangle { y: 0px; height: 1px; background: Skin.outer; }
                 FlexboxLayout {
                     flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap; alignment: stretch; cross-axis-alignment: center;
                     padding-left: 14px; padding-right: 14px; spacing: 8px;

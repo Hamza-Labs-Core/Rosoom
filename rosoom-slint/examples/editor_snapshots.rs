@@ -19,7 +19,9 @@ fn main() -> Result<()> {
             ("english", false, false),
         ] {
             ui.set_rtl(rtl);
-            ui.set_dark(dark);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
             let snap = ui.window().take_snapshot().expect("capture editor");
             let size = rosoom_render::sk::IntSize::from_wh(snap.width(), snap.height())
                 .expect("nonempty snapshot");

@@ -1372,6 +1372,26 @@ impl DiagramSession {
         Ok(())
     }
 
+    pub fn set_arrowhead(
+        &mut self,
+        page: usize,
+        id: u64,
+        start: bool,
+        kind: Option<crate::Arrow>,
+    ) -> Result<()> {
+        let index = self.edge_index(page, id)?;
+        self.checkpoint();
+        let stroke = &mut self.pages[page].edges[index].stroke;
+        if start {
+            stroke.start_arrow = kind.is_some();
+            stroke.start_kind = kind.unwrap_or_default();
+        } else {
+            stroke.end_arrow = kind.is_some();
+            stroke.end_kind = kind.unwrap_or_default();
+        }
+        Ok(())
+    }
+
     /// Resolve the live polyline points of `edge` on `page_idx` (dynamically tracking moved/rotated nodes).
     pub fn resolve_edge_points(&self, page_idx: usize, edge_id: u64) -> Option<Vec<(f32, f32)>> {
         let page = self.pages.get(page_idx)?;

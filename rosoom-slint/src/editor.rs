@@ -2,7 +2,7 @@
 //! Desktop editor. The UI owns view preferences, the session owns all saved data.
 use anyhow::{Context, Result, bail, ensure};
 use rosoom_core::{
-    Box2, Color,
+    Arrow, Box2, Color,
     edit::{AlignOp, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port},
     write,
 };
@@ -18,6 +18,21 @@ use std::{
 slint::slint! {
     #[edition = "1.19"]
     export { EditorWindow, Command, Gesture, Field, Selection, BoxView, PointView } from "src/editor.slint";
+}
+
+const ARROWS: [Option<Arrow>; 5] = [
+    None,
+    Some(Arrow::Triangle),
+    Some(Arrow::Open),
+    Some(Arrow::Diamond),
+    Some(Arrow::Oval),
+];
+fn arrow_index(enabled: bool, kind: Arrow) -> i32 {
+    if enabled {
+        ARROWS.iter().position(|a| *a == Some(kind)).unwrap_or(1) as i32
+    } else {
+        0
+    }
 }
 
 const PRESETS: [NodeKind; 7] = [
@@ -98,7 +113,7 @@ struct Editor {
     session: DiagramSession,
     page: usize,
     cursor: Cursor,
-    rendered: Option<(u64, usize)>,
+    rendered: Option<(u64, usize, bool)>,
     saved: Option<(PathBuf, Vec<u8>)>,
 }
 
@@ -117,6 +132,60 @@ fn box_view(b: Box2, angle: f32) -> BoxView {
         h: b.h,
         angle,
     }
+}
+
+fn label_rtl(direction: Option<bool>, text: &str) -> bool {
+    direction.unwrap_or_else(|| {
+        text.chars()
+            .find(|c| c.is_alphabetic())
+            .is_some_and(|c| matches!(c as u32,0x0590..=0x08ff|0xfb1d..=0xfdff|0xfe70..=0xfeff))
+    })
+}
+
+/// Apply the dark paper and contrast to the preview only. Keep user-selected
+/// colors and all exported pixels independent of the application theme.
+fn dark_paper(page: &mut rosoom_core::Page, source: &DiagramPage) -> Result<()> {
+    use rosoom_core::{INK, Item};
+    const LIGHT: Color = [242, 242, 242, 255];
+    let on_fill = source
+        .nodes
+        .iter()
+        .filter(|n| n.fill.is_some())
+        .map(|n| {
+            let b = n.bounds;
+            [b.x, b.y, b.w, b.h].map(f32::to_bits)
+        })
+        .collect::<std::collections::HashSet<_>>();
+    fn contrast(items: &mut [Item], filled: &std::collections::HashSet<[u32; 4]>) {
+        for item in items {
+            match item {
+                Item::Connector { stroke, .. } if stroke.color == INK => stroke.color = LIGHT,
+                Item::Text(t) if t.color == INK => {
+                    let b = t.bounds;
+                    if !filled.contains(&[b.x, b.y, b.w, b.h].map(f32::to_bits)) {
+                        t.color = LIGHT;
+                    }
+                }
+                Item::Shape(s) if s.fill.is_none() => {
+                    if let Some(stroke) = &mut s.stroke
+                        && stroke.color == INK
+                    {
+                        stroke.color = LIGHT;
+                    }
+                }
+                Item::Group { items, .. } => contrast(items, filled),
+                _ => {}
+            }
+        }
+    }
+    contrast(&mut page.items, &on_fill);
+    let mut paper = rosoom_core::preset("rect", Box2::new(0., 0., page.width, page.height), &[])?;
+    for shape in &mut paper {
+        shape.stroke = None;
+        shape.recolor([20, 20, 20, 255]);
+    }
+    page.items.splice(0..0, paper.into_iter().map(Item::Shape));
+    Ok(())
 }
 
 impl Editor {
@@ -138,7 +207,7 @@ impl Editor {
                 h: b.h,
                 angle: n.rotation_deg,
                 label: n.label.as_str().into(),
-                rtl: n.rtl.unwrap_or(false),
+                rtl: label_rtl(n.rtl, &n.label),
                 fill: color(n.fill.unwrap_or_default()),
                 stroke: color(n.stroke),
                 ink: color(n.text_color),
@@ -154,9 +223,11 @@ impl Editor {
             Selection {
                 edge: true,
                 label: edge.label.as_str().into(),
-                rtl: edge.rtl.unwrap_or(false),
+                rtl: label_rtl(edge.rtl, &edge.label),
                 stroke: color(edge.stroke.color),
                 weight: edge.stroke.width,
+                start_kind: arrow_index(edge.stroke.start_arrow, edge.stroke.start_kind),
+                end_kind: arrow_index(edge.stroke.end_arrow, edge.stroke.end_kind),
                 start_arrow: edge.stroke.start_arrow,
                 end_arrow: edge.stroke.end_arrow,
                 ..Default::default()
@@ -222,14 +293,17 @@ impl Editor {
                 angle: (v - y).atan2(u - x).to_degrees(),
             }
         })));
-        let key = (self.session.revision(), self.page);
+        let key = (self.session.revision(), self.page, ui.get_dark());
         if self.rendered != Some(key) {
             ui.set_pages(model(
                 self.session.pages().iter().map(|p| p.name.as_str().into()),
             ));
             ui.set_frame(Image::default());
-            let doc = self.session.to_document()?;
-            let p = &doc.pages[self.page];
+            let mut doc = self.session.to_document()?;
+            let p = &mut doc.pages[self.page];
+            if ui.get_dark() {
+                dark_paper(p, page)?;
+            }
             let scale = (2048. / page.width.max(page.height)).min(2.);
             let w = (page.width * scale).round().max(1.) as u32;
             let h = (page.height * scale).round().max(1.) as u32;
@@ -333,16 +407,14 @@ impl Editor {
             }
             StartArrow | EndArrow => {
                 let s = self.selection();
-                let id = self.cursor.edge.context("select edge")?;
-                self.session.set_edge_style(
+                let start = cmd == StartArrow;
+                let current = if start { s.start_kind } else { s.end_kind };
+                let kind = ARROWS[(current as usize + 1) % ARROWS.len()];
+                self.session.set_arrowhead(
                     page,
-                    id,
-                    rgba(s.stroke),
-                    s.weight,
-                    (
-                        s.start_arrow ^ (cmd == StartArrow),
-                        s.end_arrow ^ (cmd == EndArrow),
-                    ),
+                    self.cursor.edge.context("select edge")?,
+                    start,
+                    kind,
                 )?;
             }
             _ => {
@@ -654,7 +726,7 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
     state.borrow_mut().sync(&ui)?;
 
     macro_rules! bind {
-        ($callback:ident,|$state:ident,$window:ident,$($arg:ident),*| $body:expr)=>{
+        ($callback:ident,|$state:ident,$window:ident$(,$arg:ident)*| $body:expr)=>{
             {
                 let weak=ui.as_weak();
                 let state=state.clone();
@@ -671,6 +743,7 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
             }
         };
     }
+    bind!(on_refresh_theme, |s, w| Ok(()));
     bind!(on_command, |s, w, cmd| s.command(cmd));
     bind!(on_insert, |s, w, index| s.insert(index, w.get_rtl()));
     bind!(on_edit, |s, w, field, value| s.edit(field, &value));

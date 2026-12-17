@@ -205,3 +205,49 @@ fn import_sample_and_edit_style() {
     ui.invoke_command(Command::Undo);
     assert_eq!(ui.get_selection().weight, 1.5);
 }
+
+#[test]
+fn connector_style_survives_drawio_and_svg() {
+    use rosoom_core::{
+        Arrow, Box2,
+        edit::{DiagramSession, NodeKind, Port},
+        write,
+    };
+    let mut session = DiagramSession::new_blank(640., 480.).unwrap();
+    let a = session
+        .add_node(0, NodeKind::Rectangle, Box2::new(20., 20., 80., 50.), "A")
+        .unwrap();
+    let b = session
+        .add_node(0, NodeKind::Ellipse, Box2::new(220., 140., 80., 50.), "B")
+        .unwrap();
+    let e = session
+        .add_edge(0, (a, Port::East), (b, Port::West), true, "نعم")
+        .unwrap();
+    session
+        .set_edge_style(0, e, [38, 134, 235, 255], 3., (false, true))
+        .unwrap();
+    session
+        .set_arrowhead(0, e, true, Some(Arrow::Diamond))
+        .unwrap();
+    session
+        .set_arrowhead(0, e, false, Some(Arrow::Open))
+        .unwrap();
+    let xml = write::write_drawio(&session).unwrap();
+    let reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let edge = &reopened.pages()[0].edges[0];
+    assert_eq!(edge.stroke, session.pages()[0].edges[0].stroke);
+    assert_eq!(edge.from_node, Some((a, Port::East)));
+    assert_eq!(edge.to_node, Some((b, Port::West)));
+    assert_eq!(
+        session.resolve_edge_points(0, e),
+        reopened.resolve_edge_points(0, edge.id)
+    );
+    let svg = write::write_svg(&reopened, 0).unwrap();
+    assert!(
+        svg.contains("marker-start=") && svg.contains("marker-end=") && svg.contains("#2686eb")
+    );
+    session.delete_node(0, a).unwrap();
+    let detached = write::write_drawio(&session).unwrap();
+    let restored = DiagramSession::from_drawio(detached.as_bytes()).unwrap();
+    assert_eq!(restored.pages()[0].edges[0].from_point, Some((100., 45.)));
+}
