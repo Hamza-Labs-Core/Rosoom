@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Deterministic, injection-safe `.svg` and multi-page `.drawio` (`<mxfile>`) serializers.
 
-use crate::edit::{compute_edge_points, DiagramSession, NodeKind};
 use crate::Color;
+use crate::edit::{DiagramSession, NodeKind, compute_edge_points};
 use anyhow::{Context, Result, bail, ensure};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -495,8 +495,8 @@ fn paths_alias(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::{DiagramSession, NodeKind, Port};
     use crate::Box2;
+    use crate::edit::{DiagramSession, NodeKind, Port};
 
     #[test]
     fn svg_and_drawio_writers_escape_xml_and_round_trip_through_parser() {
@@ -512,7 +512,12 @@ mod tests {
         s.set_node_label(0, n1, "بداية <script> & \"اختبار\"", Some(true))
             .unwrap();
         let n2 = s
-            .add_node(0, NodeKind::Ellipse, Box2::new(360.0, 80.0, 140.0, 70.0), "نهاية")
+            .add_node(
+                0,
+                NodeKind::Ellipse,
+                Box2::new(360.0, 80.0, 140.0, 70.0),
+                "نهاية",
+            )
             .unwrap();
         s.add_edge(0, (n1, Port::East), (n2, Port::West), true, "تدفق")
             .unwrap();
@@ -535,7 +540,9 @@ mod tests {
         );
         // Verify html=0 preserves literal `<script>` verbatim when reparsed by Rosoom!
         let has_literal_script = parsed_drawio.pages[0].items.iter().any(|item| match item {
-            crate::Item::Text(tb) => tb.text == "بداية <script> & \"اختبار\"" && tb.rtl == Some(true),
+            crate::Item::Text(tb) => {
+                tb.text == "بداية <script> & \"اختبار\"" && tb.rtl == Some(true)
+            }
             _ => false,
         });
         assert!(
@@ -560,14 +567,24 @@ mod tests {
         // Verify branching dirty state (save rev 1 -> undo -> new edit stays dirty).
         let mut ds = DiagramSession::new_blank(800.0, 600.0).unwrap();
         let a = ds
-            .add_node(0, NodeKind::Parallelogram, Box2::new(40.0, 40.0, 120.0, 60.0), "سطر ١\nسطر ٢")
+            .add_node(
+                0,
+                NodeKind::Parallelogram,
+                Box2::new(40.0, 40.0, 120.0, 60.0),
+                "سطر ١\nسطر ٢",
+            )
             .unwrap();
         ds.mark_saved();
         assert!(!ds.is_dirty());
         assert!(ds.undo());
         assert!(ds.is_dirty());
-        ds.add_node(0, NodeKind::Rectangle, Box2::new(10.0, 10.0, 80.0, 40.0), "alt")
-            .unwrap();
+        ds.add_node(
+            0,
+            NodeKind::Rectangle,
+            Box2::new(10.0, 10.0, 80.0, 40.0),
+            "alt",
+        )
+        .unwrap();
         assert!(ds.is_dirty());
         let _ = a;
 
@@ -590,10 +607,20 @@ mod tests {
         // 1. East-to-North perpendicular orthogonal elbow + rotated node ports round-trip exact points!
         let mut s = DiagramSession::new_blank(1000.0, 800.0).unwrap();
         let a = s
-            .add_node(0, NodeKind::Rectangle, Box2::new(100.0, 100.0, 120.0, 60.0), "A")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(100.0, 100.0, 120.0, 60.0),
+                "A",
+            )
             .unwrap();
         let b = s
-            .add_node(0, NodeKind::Rectangle, Box2::new(360.0, 260.0, 120.0, 60.0), "B")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(360.0, 260.0, 120.0, 60.0),
+                "B",
+            )
             .unwrap();
         let e1 = s
             .add_edge(0, (a, Port::East), (b, Port::North), true, "")
@@ -609,7 +636,11 @@ mod tests {
         // Rotate A by 90 degrees so its East port now points South (vertical!) and moves to (160, 190).
         s.rotate_node(0, a, 90.0).unwrap();
         let pts_rot = s.resolve_edge_points(0, e1).unwrap();
-        assert_eq!(pts_rot.len(), 4, "rotated South-to-North should form V-H-V elbow");
+        assert_eq!(
+            pts_rot.len(),
+            4,
+            "rotated South-to-North should form V-H-V elbow"
+        );
         assert!((pts_rot[0].0 - 160.0).abs() < 0.1 && (pts_rot[0].1 - 190.0).abs() < 0.1);
         assert!((pts_rot[1].0 - 160.0).abs() < 0.1); // vertical first segment
 
@@ -635,7 +666,12 @@ mod tests {
         // 2. Semi-transparent fillOpacity & zero-width stroke round-trip faithfully!
         let mut st_s = DiagramSession::new_blank(600.0, 400.0).unwrap();
         let n = st_s
-            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 20.0, 100.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(20.0, 20.0, 100.0, 60.0),
+                "",
+            )
             .unwrap();
         st_s.set_node_style(
             0,
@@ -657,17 +693,28 @@ mod tests {
             .expect("reloaded shape");
         match &sh.fill {
             Some(crate::Fill::Solid([10, 20, 30, alpha])) => {
-                assert!((*alpha as i16 - 128).abs() <= 2, "expected ~50% alpha, got {alpha}");
+                assert!(
+                    (*alpha as i16 - 128).abs() <= 2,
+                    "expected ~50% alpha, got {alpha}"
+                );
             }
             other => panic!("unexpected reloaded fill: {other:?}"),
         }
-        assert!(sh.stroke.is_none(), "zero-width stroke must round-trip as no stroke");
+        assert!(
+            sh.stroke.is_none(),
+            "zero-width stroke must round-trip as no stroke"
+        );
 
         // 3. Label > 4,096 bytes rejected and add_page enforces aggregate session text budget.
         let mut bs = DiagramSession::new_blank(600.0, 400.0).unwrap();
         assert!(
-            bs.add_node(0, NodeKind::Rectangle, Box2::new(0.0, 0.0, 50.0, 50.0), "a".repeat(4097))
-                .is_err()
+            bs.add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(0.0, 0.0, 50.0, 50.0),
+                "a".repeat(4097)
+            )
+            .is_err()
         );
         // Fill nearly all of MAX_SESSION_TEXT_BYTES, then verify add_page cannot exceed it.
         let chunk = "x".repeat(4096);
@@ -683,10 +730,16 @@ mod tests {
         // Remaining budget < 4096; add exact filler to leave < 20 bytes remaining.
         let used = 6 + 31 * 4096; // "Page 1" (6) + 31 * 4096
         let fill_len = crate::edit::MAX_SESSION_TEXT_BYTES - used - 5;
-        bs.add_node(0, NodeKind::Rectangle, Box2::new(0.0, 40.0, 20.0, 20.0), "y".repeat(fill_len))
-            .unwrap();
+        bs.add_node(
+            0,
+            NodeKind::Rectangle,
+            Box2::new(0.0, 40.0, 20.0, 20.0),
+            "y".repeat(fill_len),
+        )
+        .unwrap();
         assert!(
-            bs.add_page("PageNameExceedingBudget", 600.0, 400.0).is_err(),
+            bs.add_page("PageNameExceedingBudget", 600.0, 400.0)
+                .is_err(),
             "add_page must enforce aggregate session text budget"
         );
         // Verify full 128 KiB session still serializes cleanly and passes reader validation!
@@ -698,17 +751,30 @@ mod tests {
         // 1. Same-facing East->East ports route outward past the target's right edge (never through interior).
         let mut s = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let left = s
-            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 20.0, 80.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(20.0, 20.0, 80.0, 60.0),
+                "",
+            )
             .unwrap();
         let right = s
-            .add_node(0, NodeKind::Rectangle, Box2::new(300.0, 20.0, 100.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(300.0, 20.0, 100.0, 60.0),
+                "",
+            )
             .unwrap();
         let e = s
             .add_edge(0, (left, Port::East), (right, Port::East), true, "")
             .unwrap();
         let pts = s.resolve_edge_points(0, e).unwrap();
         // Starts at (100, 50) going East (+x), ends at (400, 50) arriving from right (>400)!
-        assert!(pts.len() >= 4, "same-facing East->East must route around: {pts:?}");
+        assert!(
+            pts.len() >= 4,
+            "same-facing East->East must route around: {pts:?}"
+        );
         assert!(pts[1].0 > pts[0].0, "first segment must exit East: {pts:?}");
         assert!(
             pts[pts.len() - 2].0 > pts[pts.len() - 1].0,
@@ -733,10 +799,20 @@ mod tests {
         // 2. Connector label center, box dimensions, and font size match across editor and .drawio round-trip.
         let mut ls = DiagramSession::new_blank(1000.0, 800.0).unwrap();
         let a = ls
-            .add_node(0, NodeKind::Rectangle, Box2::new(100.0, 100.0, 120.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(100.0, 100.0, 120.0, 60.0),
+                "",
+            )
             .unwrap();
         let b = ls
-            .add_node(0, NodeKind::Rectangle, Box2::new(360.0, 260.0, 120.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(360.0, 260.0, 120.0, 60.0),
+                "",
+            )
             .unwrap();
         ls.add_edge(0, (a, Port::East), (b, Port::North), true, "رابط")
             .unwrap();
@@ -838,16 +914,29 @@ mod tests {
         // 4a. Same-facing East->East clears target box interior completely!
         assert_clean_ortho(
             &pts,
-            &[Box2::new(20.0, 20.0, 80.0, 60.0), Box2::new(300.0, 20.0, 100.0, 60.0)],
+            &[
+                Box2::new(20.0, 20.0, 80.0, 60.0),
+                Box2::new(300.0, 20.0, 100.0, 60.0),
+            ],
         );
 
         // 4b. Backward perpendicular East (100,200) -> North (400,100) has zero reversals & crossings.
         let mut bp = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let n_src = bp
-            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 170.0, 80.0, 60.0), "S")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(20.0, 170.0, 80.0, 60.0),
+                "S",
+            )
             .unwrap();
         let n_dst = bp
-            .add_node(0, NodeKind::Rectangle, Box2::new(340.0, 100.0, 120.0, 60.0), "T")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(340.0, 100.0, 120.0, 60.0),
+                "T",
+            )
             .unwrap();
         let e_bp = bp
             .add_edge(0, (n_src, Port::East), (n_dst, Port::North), true, "")
@@ -855,16 +944,29 @@ mod tests {
         let bp_pts = bp.resolve_edge_points(0, e_bp).unwrap();
         assert_clean_ortho(
             &bp_pts,
-            &[Box2::new(20.0, 170.0, 80.0, 60.0), Box2::new(340.0, 100.0, 120.0, 60.0)],
+            &[
+                Box2::new(20.0, 170.0, 80.0, 60.0),
+                Box2::new(340.0, 100.0, 120.0, 60.0),
+            ],
         );
 
         // 4c. Closely-spaced East->East (10px gap): (20,100,80,60) -> (110,100,100,60).
         let mut ce = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let c1 = ce
-            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 100.0, 80.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(20.0, 100.0, 80.0, 60.0),
+                "",
+            )
             .unwrap();
         let c2 = ce
-            .add_node(0, NodeKind::Rectangle, Box2::new(110.0, 100.0, 100.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(110.0, 100.0, 100.0, 60.0),
+                "",
+            )
             .unwrap();
         let ec = ce
             .add_edge(0, (c1, Port::East), (c2, Port::East), true, "")
@@ -872,16 +974,29 @@ mod tests {
         let ce_pts = ce.resolve_edge_points(0, ec).unwrap();
         assert_clean_ortho(
             &ce_pts,
-            &[Box2::new(20.0, 100.0, 80.0, 60.0), Box2::new(110.0, 100.0, 100.0, 60.0)],
+            &[
+                Box2::new(20.0, 100.0, 80.0, 60.0),
+                Box2::new(110.0, 100.0, 100.0, 60.0),
+            ],
         );
 
         // 4d. East->North where e1.y coincides with s.y: (220,70,80,60) -> (60,124,80,60).
         let mut en2 = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let s_en = en2
-            .add_node(0, NodeKind::Rectangle, Box2::new(220.0, 70.0, 80.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(220.0, 70.0, 80.0, 60.0),
+                "",
+            )
             .unwrap();
         let t_en = en2
-            .add_node(0, NodeKind::Rectangle, Box2::new(60.0, 124.0, 80.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(60.0, 124.0, 80.0, 60.0),
+                "",
+            )
             .unwrap();
         let e_en2 = en2
             .add_edge(0, (s_en, Port::East), (t_en, Port::North), true, "")
@@ -889,17 +1004,30 @@ mod tests {
         let en2_pts = en2.resolve_edge_points(0, e_en2).unwrap();
         assert_clean_ortho(
             &en2_pts,
-            &[Box2::new(220.0, 70.0, 80.0, 60.0), Box2::new(60.0, 124.0, 80.0, 60.0)],
+            &[
+                Box2::new(220.0, 70.0, 80.0, 60.0),
+                Box2::new(60.0, 124.0, 80.0, 60.0),
+            ],
         );
 
         // 4e. 30-degree rotated tall rectangle (160,120,80,160) East -> North (60,100,80,60).
         let mut rr = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let r_src = rr
-            .add_node(0, NodeKind::Rectangle, Box2::new(160.0, 120.0, 80.0, 160.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(160.0, 120.0, 80.0, 160.0),
+                "",
+            )
             .unwrap();
         rr.rotate_node(0, r_src, 30.0).unwrap();
         let r_dst = rr
-            .add_node(0, NodeKind::Rectangle, Box2::new(60.0, 100.0, 80.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(60.0, 100.0, 80.0, 60.0),
+                "",
+            )
             .unwrap();
         let e_rr = rr
             .add_edge(0, (r_src, Port::East), (r_dst, Port::North), true, "")
@@ -910,7 +1038,9 @@ mod tests {
         for w in rr_pts.windows(3) {
             let v1 = (w[1].0 - w[0].0, w[1].1 - w[0].1);
             let v2 = (w[2].0 - w[1].0, w[2].1 - w[1].1);
-            assert!(!((v1.0 * v2.1 - v1.1 * v2.0).abs() < 1e-2 && v1.0 * v2.0 + v1.1 * v2.1 < -1e-2));
+            assert!(
+                !((v1.0 * v2.1 - v1.1 * v2.0).abs() < 1e-2 && v1.0 * v2.0 + v1.1 * v2.1 < -1e-2)
+            );
         }
         assert_clean_ortho(&rr_pts[1..], &[rot_box, Box2::new(60.0, 100.0, 80.0, 60.0)]);
 
@@ -918,11 +1048,21 @@ mod tests {
         //     source (160,120,80,160) rotated 30°, target (285,190,100,60).
         let mut ree = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let ree_src = ree
-            .add_node(0, NodeKind::Rectangle, Box2::new(160.0, 120.0, 80.0, 160.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(160.0, 120.0, 80.0, 160.0),
+                "",
+            )
             .unwrap();
         ree.rotate_node(0, ree_src, 30.0).unwrap();
         let ree_dst = ree
-            .add_node(0, NodeKind::Rectangle, Box2::new(285.0, 190.0, 100.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(285.0, 190.0, 100.0, 60.0),
+                "",
+            )
             .unwrap();
         let e_ree = ree
             .add_edge(0, (ree_src, Port::East), (ree_dst, Port::East), true, "")
@@ -936,16 +1076,29 @@ mod tests {
                 "reversal in rotated East->East route: {ree_pts:?}"
             );
         }
-        assert_clean_ortho(&ree_pts[1..], &[rot_box, Box2::new(285.0, 190.0, 100.0, 60.0)]);
+        assert_clean_ortho(
+            &ree_pts[1..],
+            &[rot_box, Box2::new(285.0, 190.0, 100.0, 60.0)],
+        );
 
         // 4g. Near-aligned East->East (0.125px grid separation):
         //     source (20,100,80,60), target (147.875,100,100,60) — must have zero reversal.
         let mut na = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let na_src = na
-            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 100.0, 80.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(20.0, 100.0, 80.0, 60.0),
+                "",
+            )
             .unwrap();
         let na_dst = na
-            .add_node(0, NodeKind::Rectangle, Box2::new(147.875, 100.0, 100.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(147.875, 100.0, 100.0, 60.0),
+                "",
+            )
             .unwrap();
         let e_na = na
             .add_edge(0, (na_src, Port::East), (na_dst, Port::East), true, "")
@@ -953,17 +1106,30 @@ mod tests {
         let na_pts = na.resolve_edge_points(0, e_na).unwrap();
         assert_clean_ortho(
             &na_pts,
-            &[Box2::new(20.0, 100.0, 80.0, 60.0), Box2::new(147.875, 100.0, 100.0, 60.0)],
+            &[
+                Box2::new(20.0, 100.0, 80.0, 60.0),
+                Box2::new(147.875, 100.0, 100.0, 60.0),
+            ],
         );
 
         // 4h. Port::Center -> Port::South:
         //     source (20,100,80,60), target (220,100,80,60) — zero reversal and zero target crossing.
         let mut cs = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let cs_src = cs
-            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 100.0, 80.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(20.0, 100.0, 80.0, 60.0),
+                "",
+            )
             .unwrap();
         let cs_dst = cs
-            .add_node(0, NodeKind::Rectangle, Box2::new(220.0, 100.0, 80.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(220.0, 100.0, 80.0, 60.0),
+                "",
+            )
             .unwrap();
         let e_cs = cs
             .add_edge(0, (cs_src, Port::Center), (cs_dst, Port::South), true, "")
@@ -979,7 +1145,10 @@ mod tests {
         }
         assert_clean_ortho(
             &cs_pts[1..],
-            &[Box2::new(20.0, 100.0, 80.0, 60.0), Box2::new(220.0, 100.0, 80.0, 60.0)],
+            &[
+                Box2::new(20.0, 100.0, 80.0, 60.0),
+                Box2::new(220.0, 100.0, 80.0, 60.0),
+            ],
         );
         // First segment (Center -> escape stub) must also clear target box.
         assert_clean_ortho(&cs_pts[..2], &[Box2::new(220.0, 100.0, 80.0, 60.0)]);
@@ -988,11 +1157,21 @@ mod tests {
         //     target (274.75,190,100,60) — stub must clamp inside the narrow positive gap.
         let mut ng = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let ng_src = ng
-            .add_node(0, NodeKind::Rectangle, Box2::new(160.0, 120.0, 80.0, 160.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(160.0, 120.0, 80.0, 160.0),
+                "",
+            )
             .unwrap();
         ng.rotate_node(0, ng_src, 30.0).unwrap();
         let ng_dst = ng
-            .add_node(0, NodeKind::Rectangle, Box2::new(274.75, 190.0, 100.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(274.75, 190.0, 100.0, 60.0),
+                "",
+            )
             .unwrap();
         let e_ng = ng
             .add_edge(0, (ng_src, Port::East), (ng_dst, Port::East), true, "")
@@ -1006,11 +1185,15 @@ mod tests {
                 "reversal in narrow-gap rotated East->East route: {ng_pts:?}"
             );
         }
-        assert_clean_ortho(&ng_pts[1..], &[rot_box, Box2::new(274.75, 190.0, 100.0, 60.0)]);
+        assert_clean_ortho(
+            &ng_pts[1..],
+            &[rot_box, Box2::new(274.75, 190.0, 100.0, 60.0)],
+        );
 
         // 4j. East -> Center across 30px gap (aligned AND unaligned): zero self-overlap, zero loop.
         let assert_no_self_overlap = |pts: &[(f32, f32)]| {
-            let segs: Vec<((f32, f32), (f32, f32))> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+            let segs: Vec<((f32, f32), (f32, f32))> =
+                pts.windows(2).map(|w| (w[0], w[1])).collect();
             for i in 0..segs.len() {
                 for j in (i + 2)..segs.len() {
                     let (a0, a1) = segs[i];
@@ -1020,11 +1203,13 @@ mod tests {
                     let a_v = (a0.0 - a1.0).abs() < 1e-2;
                     let b_v = (b0.0 - b1.0).abs() < 1e-2;
                     if a_h && b_h && (a0.1 - b0.1).abs() < 1e-2 {
-                        let ov = a0.0.min(a1.0).max(b0.0.min(b1.0)) < a0.0.max(a1.0).min(b0.0.max(b1.0)) - 1e-2;
+                        let ov = a0.0.min(a1.0).max(b0.0.min(b1.0))
+                            < a0.0.max(a1.0).min(b0.0.max(b1.0)) - 1e-2;
                         assert!(!ov, "collinear horizontal self-overlap in {pts:?}");
                     }
                     if a_v && b_v && (a0.0 - b0.0).abs() < 1e-2 {
-                        let ov = a0.1.min(a1.1).max(b0.1.min(b1.1)) < a0.1.max(a1.1).min(b0.1.max(b1.1)) - 1e-2;
+                        let ov = a0.1.min(a1.1).max(b0.1.min(b1.1))
+                            < a0.1.max(a1.1).min(b0.1.max(b1.1)) - 1e-2;
                         assert!(!ov, "collinear vertical self-overlap in {pts:?}");
                     }
                 }
@@ -1032,24 +1217,48 @@ mod tests {
         };
         let mut ec_a = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let ec_s = ec_a
-            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 100.0, 80.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(20.0, 100.0, 80.0, 60.0),
+                "",
+            )
             .unwrap();
         let ec_t = ec_a
-            .add_node(0, NodeKind::Rectangle, Box2::new(130.0, 10.0, 80.0, 240.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(130.0, 10.0, 80.0, 240.0),
+                "",
+            )
             .unwrap();
         let e_ec = ec_a
             .add_edge(0, (ec_s, Port::East), (ec_t, Port::Center), true, "")
             .unwrap();
         let ec_pts = ec_a.resolve_edge_points(0, e_ec).unwrap();
-        assert_eq!(ec_pts.len(), 2, "aligned East->Center should be a clean straight segment: {ec_pts:?}");
+        assert_eq!(
+            ec_pts.len(),
+            2,
+            "aligned East->Center should be a clean straight segment: {ec_pts:?}"
+        );
         assert_no_self_overlap(&ec_pts);
 
         let mut ec_u = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let ecu_s = ec_u
-            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 100.0, 80.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(20.0, 100.0, 80.0, 60.0),
+                "",
+            )
             .unwrap();
         let ecu_t = ec_u
-            .add_node(0, NodeKind::Rectangle, Box2::new(130.0, 0.0, 80.0, 240.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(130.0, 0.0, 80.0, 240.0),
+                "",
+            )
             .unwrap();
         let e_ecu = ec_u
             .add_edge(0, (ecu_s, Port::East), (ecu_t, Port::Center), true, "")
@@ -1058,30 +1267,48 @@ mod tests {
         assert_no_self_overlap(&ecu_pts);
         assert_clean_ortho(
             &ecu_pts[..ecu_pts.len() - 1],
-            &[Box2::new(20.0, 100.0, 80.0, 60.0), Box2::new(130.0, 0.0, 80.0, 240.0)],
+            &[
+                Box2::new(20.0, 100.0, 80.0, 60.0),
+                Box2::new(130.0, 0.0, 80.0, 240.0),
+            ],
         );
 
         // 4k. Rotated East -> Center where source port x nearly matches target center x:
         //     source (160,120,80,160) rotated 36.87°, target (192,20,80,60) — must exit East, not cut North!
         let mut rc = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let rc_s = rc
-            .add_node(0, NodeKind::Rectangle, Box2::new(160.0, 120.0, 80.0, 160.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(160.0, 120.0, 80.0, 160.0),
+                "",
+            )
             .unwrap();
         rc.rotate_node(0, rc_s, 36.87).unwrap();
         let rc_t = rc
-            .add_node(0, NodeKind::Rectangle, Box2::new(192.0, 20.0, 80.0, 60.0), "")
+            .add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(192.0, 20.0, 80.0, 60.0),
+                "",
+            )
             .unwrap();
         let e_rc = rc
             .add_edge(0, (rc_s, Port::East), (rc_t, Port::Center), true, "")
             .unwrap();
         let rc_pts = rc.resolve_edge_points(0, e_rc).unwrap();
         assert!(
-            rc_pts.len() >= 3 && (rc_pts[1].0 - rc_pts[0].0) > 1.0 && (rc_pts[1].1 - rc_pts[0].1).abs() < 1e-2,
+            rc_pts.len() >= 3
+                && (rc_pts[1].0 - rc_pts[0].0) > 1.0
+                && (rc_pts[1].1 - rc_pts[0].1).abs() < 1e-2,
             "rotated East->Center must leave strictly East, got: {rc_pts:?}"
         );
         let rc_rot_box = crate::edit::rotated_aabb(Box2::new(160.0, 120.0, 80.0, 160.0), 36.87);
         assert_no_self_overlap(&rc_pts);
-        assert_clean_ortho(&rc_pts[1..rc_pts.len() - 1], &[rc_rot_box, Box2::new(192.0, 20.0, 80.0, 60.0)]);
+        assert_clean_ortho(
+            &rc_pts[1..rc_pts.len() - 1],
+            &[rc_rot_box, Box2::new(192.0, 20.0, 80.0, 60.0)],
+        );
 
         // Verify node spacing=6 survives .drawio round-trip!
         let bp_xml = write_drawio(&bp).unwrap();
@@ -1094,6 +1321,9 @@ mod tests {
                 _ => None,
             })
             .expect("node S label");
-        assert_eq!(s_tb.insets, [6.0; 4], "node spacing=6 must round-trip faithfully");
+        assert_eq!(
+            s_tb.insets, [6.0; 4],
+            "node spacing=6 must round-trip faithfully"
+        );
     }
 }

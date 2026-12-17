@@ -3,9 +3,9 @@
 //! z-order/alignment/grouping operations, and lowering to paintable [`crate::Document`].
 
 use crate::{
-    preset, Align, Anchor, Box2, Color, Document, Item, Page, Stroke, TextBox, Transform, INK,
+    Align, Anchor, Box2, Color, Document, INK, Item, Page, Stroke, TextBox, Transform, preset,
 };
-use anyhow::{bail, ensure, Result};
+use anyhow::{Result, bail, ensure};
 use std::collections::VecDeque;
 
 /// Maximum undo/redo snapshots retained per session.
@@ -206,7 +206,12 @@ pub(crate) fn rotated_aabb(b: Box2, rot_deg: f32) -> Box2 {
         .iter()
         .map(|p| p.1)
         .fold(f32::NEG_INFINITY, f32::max);
-    Box2::new(min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0))
+    Box2::new(
+        min_x,
+        min_y,
+        (max_x - min_x).max(1.0),
+        (max_y - min_y).max(1.0),
+    )
 }
 
 fn segment_clears_box(a: (f32, f32), b: (f32, f32), r: Box2) -> bool {
@@ -981,7 +986,10 @@ impl DiagramSession {
     ) -> Result<u64> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
         let label = label.into();
-        ensure!(label.len() <= MAX_LABEL_BYTES, "node label exceeds size limit");
+        ensure!(
+            label.len() <= MAX_LABEL_BYTES,
+            "node label exceeds size limit"
+        );
         ensure!(
             self.pages[page_idx].nodes.len() + self.pages[page_idx].edges.len()
                 < MAX_CELLS_PER_PAGE,
@@ -1080,7 +1088,10 @@ impl DiagramSession {
     ) -> Result<()> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
         let label = label.into();
-        ensure!(label.len() <= MAX_LABEL_BYTES, "node label exceeds size limit");
+        ensure!(
+            label.len() <= MAX_LABEL_BYTES,
+            "node label exceeds size limit"
+        );
         let pos = self.pages[page_idx]
             .nodes
             .iter()
@@ -1116,7 +1127,10 @@ impl DiagramSession {
             .position(|n| n.id == node_id)
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         if let Some(sw) = stroke_width {
-            ensure!(sw.is_finite() && (0.0..=64.0).contains(&sw), "invalid stroke width");
+            ensure!(
+                sw.is_finite() && (0.0..=64.0).contains(&sw),
+                "invalid stroke width"
+            );
         }
         self.checkpoint();
         let node = &mut self.pages[page_idx].nodes[pos];
@@ -1201,12 +1215,18 @@ impl DiagramSession {
             return Ok(());
         }
         let nodes = &self.pages[page_idx].nodes;
-        let min_x = targets.iter().map(|&i| nodes[i].bounds.x).fold(f32::INFINITY, f32::min);
+        let min_x = targets
+            .iter()
+            .map(|&i| nodes[i].bounds.x)
+            .fold(f32::INFINITY, f32::min);
         let max_x = targets
             .iter()
             .map(|&i| nodes[i].bounds.x + nodes[i].bounds.w)
             .fold(f32::NEG_INFINITY, f32::max);
-        let min_y = targets.iter().map(|&i| nodes[i].bounds.y).fold(f32::INFINITY, f32::min);
+        let min_y = targets
+            .iter()
+            .map(|&i| nodes[i].bounds.y)
+            .fold(f32::INFINITY, f32::min);
         let max_y = targets
             .iter()
             .map(|&i| nodes[i].bounds.y + nodes[i].bounds.h)
@@ -1246,7 +1266,10 @@ impl DiagramSession {
     ) -> Result<u64> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
         let label = label.into();
-        ensure!(label.len() <= MAX_LABEL_BYTES, "edge label exceeds size limit");
+        ensure!(
+            label.len() <= MAX_LABEL_BYTES,
+            "edge label exceeds size limit"
+        );
         ensure!(
             self.pages[page_idx].nodes.len() + self.pages[page_idx].edges.len()
                 < MAX_CELLS_PER_PAGE,
@@ -1497,10 +1520,20 @@ mod tests {
     fn diagram_session_nodes_port_connectors_align_zorder_and_undo_redo() {
         let mut s = DiagramSession::new_blank(1200.0, 800.0).unwrap();
         let a = s
-            .add_node(0, NodeKind::RoundedRect, Box2::new(100.0, 100.0, 160.0, 80.0), "البداية")
+            .add_node(
+                0,
+                NodeKind::RoundedRect,
+                Box2::new(100.0, 100.0, 160.0, 80.0),
+                "البداية",
+            )
             .unwrap();
         let b = s
-            .add_node(0, NodeKind::Diamond, Box2::new(400.0, 120.0, 140.0, 100.0), "قرار")
+            .add_node(
+                0,
+                NodeKind::Diamond,
+                Box2::new(400.0, 120.0, 140.0, 100.0),
+                "قرار",
+            )
             .unwrap();
         let e = s
             .add_edge(0, (a, Port::East), (b, Port::West), true, "نعم")
@@ -1530,7 +1563,10 @@ mod tests {
         assert!(doc.pages[0].items.len() >= 4);
 
         // Rejects NaN / Inf geometry cleanly.
-        assert!(s.resize_node(0, a, Box2::new(0.0, 0.0, f32::NAN, 50.0)).is_err());
+        assert!(
+            s.resize_node(0, a, Box2::new(0.0, 0.0, f32::NAN, 50.0))
+                .is_err()
+        );
 
         // Undo & redo work cleanly.
         assert!(s.undo());

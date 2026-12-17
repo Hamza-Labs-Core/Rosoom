@@ -274,10 +274,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             .get("rotation")
             .and_then(|v| num(v).ok())
             .filter(|r| r.is_finite() && r.abs() > 0.01);
-        if let (Some(id), Some(r)) = (
-            field(c, "id").or_else(|| field(wrapper, "id")),
-            rot,
-        ) {
+        if let (Some(id), Some(r)) = (field(c, "id").or_else(|| field(wrapper, "id")), rot) {
             rotations.insert(id, r);
         }
         let apply_opacity = |mut col: Color, key: &str| -> Color {
@@ -389,9 +386,15 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     }
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
         let st = style(field(c, "style").unwrap_or(""));
-        let resolve_end = |key: &str, x_key: &str, y_key: &str|
-            -> Result<((f32, f32), Option<(Box2, f32)>, bool, Option<crate::edit::PortDir>)>
-        {
+        let resolve_end = |key: &str,
+                           x_key: &str,
+                           y_key: &str|
+         -> Result<(
+            (f32, f32),
+            Option<(Box2, f32)>,
+            bool,
+            Option<crate::edit::PortDir>,
+        )> {
             if let Some(id) = field(c, key)
                 && let Some(&b) = boxes.get(id)
             {
@@ -435,7 +438,11 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 waypoints.push((x, y))
             }
         }
-        let clip_vertex = |v: Option<(Box2, f32)>, pinned: bool, pt: (f32, f32), toward: (f32, f32)| -> (f32, f32) {
+        let clip_vertex = |v: Option<(Box2, f32)>,
+                           pinned: bool,
+                           pt: (f32, f32),
+                           toward: (f32, f32)|
+         -> (f32, f32) {
             if pinned {
                 return pt;
             }
