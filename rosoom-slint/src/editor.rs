@@ -1008,7 +1008,6 @@ mod tests {
         let cy = 100.0 - half_w * rad.sin();
         let b = Box2::new(cx - half_w, cy - 20.0, half_w * 2.0, 40.0);
         let drag = Drag {
-            node: 1,
             bounds: b,
             angle,
             origin: (100.0, 100.0),
