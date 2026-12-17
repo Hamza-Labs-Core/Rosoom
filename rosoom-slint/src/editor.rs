@@ -316,9 +316,6 @@ impl Editor {
         })));
         let key = (self.session.revision(), self.page, ui.get_dark());
         if self.rendered != Some(key) {
-            ui.set_pages(model(
-                self.session.pages().iter().map(|p| p.name.as_str().into()),
-            ));
             // Keep the last good frame and its matching key until rendering succeeds.
             let mut p = lower(page)?;
             if ui.get_dark() {
@@ -336,6 +333,9 @@ impl Editor {
                 &|| false,
             )?;
             ensure!(!frame.partial, "incomplete preview");
+            ui.set_pages(model(
+                self.session.pages().iter().map(|p| p.name.as_str().into()),
+            ));
             ui.set_frame(Image::from_rgba8_premultiplied(
                 SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
             ));

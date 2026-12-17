@@ -508,7 +508,15 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
 }
 
 fn edge_stroke(st: &Style) -> Stroke {
-    let mut edge_color = st.get("strokeColor").and_then(|s| color(s)).unwrap_or(INK);
+    // The editor uses the stroke color for the label even when the line
+    // itself is hidden. Keep the original label color in that case.
+    let mut edge_color = if st.get("strokeColor") == Some(&"none") {
+        st.get("fontColor")
+    } else {
+        st.get("strokeColor")
+    }
+    .and_then(|s| color(s))
+    .unwrap_or(INK);
     if let Some(pct) = st
         .get("strokeOpacity")
         .or_else(|| st.get("opacity"))
@@ -536,7 +544,6 @@ fn edge_stroke(st: &Style) -> Stroke {
         ..Default::default()
     };
     let arrow = |k| match st.get(k).copied() {
-        Some("classic") => Arrow::Stealth,
         Some("open") => Arrow::Open,
         Some("diamond") => Arrow::Diamond,
         Some("oval") => Arrow::Oval,
@@ -579,7 +586,15 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         // Index first so parent offsets are independent of XML order. Bound
         // ancestor work even for cyclic or adversarial parent references.
         let mut indexed = HashMap::new();
+        let mut layers = 0;
         for c in cells.clone() {
+            if field(c, "parent") == Some("0")
+                && field(c, "vertex") != Some("1")
+                && field(c, "edge") != Some("1")
+            {
+                layers += 1;
+                simplified |= layers > 1;
+            }
             if let Some(id) = cell_id(c) {
                 ensure!(indexed.insert(id, c).is_none(), "duplicate cell id");
             }
@@ -590,8 +605,8 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     "links require the viewer"
                 );
                 ensure!(
-                    field(object, "locked") != Some("1")
-                        && st.get("locked") != Some(&"1")
+                    !matches!(field(object, "locked"), Some("1" | "true"))
+                        && !matches!(st.get("locked").copied(), Some("1" | "true"))
                         && st.get("movable") != Some(&"0")
                         && st.get("editable") != Some(&"0"),
                     "locked objects require the viewer"
@@ -651,6 +666,15 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
             ensure!(!st.contains_key("image"), "unsupported image");
             if key == "group" {
+                let geom = c
+                    .children()
+                    .find(|n| tag(*n) == "mxGeometry")
+                    .context("missing group geometry")?;
+                ensure!(
+                    field(geom, "relative") != Some("1"),
+                    "relative group geometry"
+                );
+                parent_offset(c)?;
                 ensure!(
                     cell_label(c).is_empty() && !st.contains_key("rotation"),
                     "unsupported group content"

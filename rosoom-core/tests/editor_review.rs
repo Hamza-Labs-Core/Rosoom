@@ -47,6 +47,11 @@ fn nested_wrappers_flatten_with_warning_and_keep_labels_and_attachments() {
           <mxGeometry><Array><mxPoint x="15" y="25"/></Array></mxGeometry>
         </mxCell></object>"#).unwrap();
     assert!(s.import_simplified());
+    assert!(
+        import(r#"<mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="0"/>"#)
+            .unwrap()
+            .import_simplified()
+    );
     let restored = reopen(&s);
     let page = &restored.pages()[0];
     assert_eq!(page.nodes.len(), 2);
@@ -157,7 +162,7 @@ fn dashed_arrows_use_viewer_geometry() {
 
 #[test]
 fn hidden_connectors_keep_the_label_only() {
-    let s = connector("strokeColor=none;strokeWidth=4;");
+    let s = connector("strokeColor=none;strokeWidth=4;fontColor=#225588;");
     let xml = write_drawio(&s).unwrap();
     assert!(xml.contains("strokeColor=none;"));
     for p in [
@@ -165,7 +170,9 @@ fn hidden_connectors_keep_the_label_only() {
         reopen(&s).pages()[0].lower().unwrap(),
         parse(xml.as_bytes()).unwrap().pages.remove(0),
     ] {
-        assert!(matches!(&p.items[..], [Item::Text(t)] if t.text == "Review طلب"));
+        assert!(
+            matches!(&p.items[..], [Item::Text(t)] if t.text == "Review طلب" && t.color == [34,85,136,255])
+        );
     }
 }
 
