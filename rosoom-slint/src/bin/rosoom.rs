@@ -3,8 +3,7 @@ use anyhow::Result;
 use slint::ComponentHandle;
 use std::io::Read;
 fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
-    let mut args = args.peekable();
+    let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "edit" || a == "--edit") {
         args.next();
         let input = args.next().map(std::path::PathBuf::from);

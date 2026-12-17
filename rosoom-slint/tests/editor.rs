@@ -141,3 +141,54 @@ fn save_reopen_and_protect_input() {
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+/// Exercise Slint focus and event dispatch as well as the Rust callbacks.
+#[test]
+fn keyboard_shortcuts_and_tools() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    let chord = |keys: &[slint::SharedString]| {
+        for text in keys {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        }
+        for text in keys.iter().rev() {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
+        }
+    };
+    chord(&["r".into()]);
+    assert_eq!(ui.get_nodes(), 1);
+    chord(&[Key::Control.into(), "z".into()]);
+    assert_eq!(ui.get_nodes(), 0);
+    chord(&[Key::Control.into(), Key::Shift.into(), "Z".into()]);
+    assert_eq!(ui.get_nodes(), 1);
+    chord(&[Key::Control.into(), "z".into()]);
+    chord(&[Key::Control.into(), "y".into()]);
+    assert_eq!(ui.get_nodes(), 1);
+    chord(&[Key::Control.into(), "s".into()]);
+    assert!(ui.get_dialog_open());
+    chord(&[Key::Escape.into()]);
+    assert!(!ui.get_dialog_open());
+}
+
+#[test]
+fn import_sample_and_edit_style() {
+    i_slint_backend_testing::init_no_event_loop();
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/example.drawio");
+    let ui = editor(Some(&file)).unwrap();
+    assert_eq!(ui.get_pages().row_count(), 2);
+    assert_eq!((ui.get_nodes(), ui.get_edges()), (8, 5));
+    assert!(!ui.get_dirty() && !ui.get_can_undo());
+    click(&ui, 510., 200., false);
+    assert_eq!(ui.get_selection().label.as_str(), "مراجعة الملف");
+    let ink = slint::Color::from_rgb_u8(38, 134, 235);
+    ui.invoke_paint(Field::Fill, ink);
+    ui.invoke_paint(Field::Stroke, ink);
+    ui.invoke_paint(Field::Ink, ink);
+    ui.invoke_edit(Field::Weight, "3.5".into());
+    let s = ui.get_selection();
+    assert_eq!((s.fill, s.stroke, s.ink, s.weight), (ink, ink, ink, 3.5));
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_selection().weight, 1.5);
+}
