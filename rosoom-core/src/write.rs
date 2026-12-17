@@ -42,24 +42,110 @@ fn escape_xml_attr(s: &str, out: &mut String) {
     }
 }
 
-fn contains_arabic(s: &str) -> bool {
-    s.chars().any(|c| {
-        matches!(
-            c as u32,
-            0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF
-        )
-    })
-}
-
-fn resolved_rtl(explicit: Option<bool>, text: &str) -> Option<bool> {
-    explicit.or_else(|| contains_arabic(text).then_some(true))
-}
-
 fn hex_rgba(c: Color) -> (String, f32) {
     (
         format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]),
         f32::from(c[3]) / 255.0,
     )
+}
+
+// Emit geometry directly. The viewer deliberately disables markers and
+// dashed strokes. Keep the dash phase continuous across bends.
+fn svg_connector(
+    out: &mut String,
+    pts: &[(f32, f32)],
+    stroke: &crate::Stroke,
+    color: &str,
+    alpha: f32,
+) -> Result<()> {
+    use usvg::tiny_skia_path::{PathSegment, StrokeDash};
+    let line = format!(
+        r#"fill="none" stroke="{color}" stroke-opacity="{alpha:.3}" stroke-width="{}""#,
+        stroke.width
+    );
+    let fill = format!(r#"fill="{color}" fill-opacity="{alpha:.3}""#);
+    let mut path = crate::PathBuilder::new();
+    path.move_to(pts[0].0, pts[0].1);
+    for &(x, y) in &pts[1..] {
+        path.line_to(x, y);
+    }
+    let mut path = path.finish().context("invalid connector")?;
+    if !stroke.dash.is_empty() {
+        let length: f32 = pts
+            .windows(2)
+            .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+            .sum();
+        ensure!(length <= 100_000. && out.len() <= 32_768, "SVG dash budget");
+        let dash =
+            StrokeDash::new(stroke.dash.clone(), stroke.dash_offset).context("invalid dash")?;
+        path = path.dash(&dash, 1.).context("invalid dashed path")?;
+    }
+    out.push_str("<path d=\"");
+    for segment in path.segments() {
+        match segment {
+            PathSegment::MoveTo(p) => out.push_str(&format!("M{} {} ", p.x, p.y)),
+            PathSegment::LineTo(p) => out.push_str(&format!("L{} {} ", p.x, p.y)),
+            _ => bail!("unexpected connector curve"),
+        }
+    }
+    out.push_str(&format!("\" {line}/>\n"));
+
+    let last = pts[pts.len() - 1];
+    for (enabled, kind, tip, neighbor) in [
+        (
+            stroke.start_arrow,
+            stroke.start_kind,
+            pts[0],
+            pts.iter().find(|&&p| p != pts[0]),
+        ),
+        (
+            stroke.end_arrow,
+            stroke.end_kind,
+            last,
+            pts.iter().rev().find(|&&p| p != last),
+        ),
+    ] {
+        if !enabled {
+            continue;
+        }
+        let Some(&(x, y)) = neighbor else { continue };
+        let (sin, cos) = (tip.1 - y).atan2(tip.0 - x).sin_cos();
+        let size = stroke.arrow_size.clamp(0.5, 32.) * stroke.width;
+        let at = |u: f32, v: f32| {
+            (
+                tip.0 + size * (u * cos - v * sin),
+                tip.1 + size * (u * sin + v * cos),
+            )
+        };
+        if kind == crate::Arrow::Oval {
+            let (cx, cy) = at(-0.5, 0.);
+            out.push_str(&format!(
+                "<circle cx=\"{cx}\" cy=\"{cy}\" r=\"{}\" {fill}/>\n",
+                size / 2.
+            ));
+            continue;
+        }
+        let (a, b) = at(-0.43f32.cos(), 0.43f32.sin());
+        let (c, d) = at(-0.43f32.cos(), -0.43f32.sin());
+        let mut points = format!("{a},{b} {},{} {c},{d}", tip.0, tip.1);
+        if matches!(kind, crate::Arrow::Diamond | crate::Arrow::Stealth) {
+            let (x, y) = at(
+                if kind == crate::Arrow::Diamond {
+                    -1.8
+                } else {
+                    -0.65
+                },
+                0.,
+            );
+            points.push_str(&format!(" {x},{y}"));
+        }
+        if kind == crate::Arrow::Open {
+            out.push_str(&format!("<polyline points=\"{points}\" {line}/>\n"));
+        } else {
+            out.push_str(&format!("<polygon points=\"{points}\" {fill}/>\n"));
+        }
+    }
+    Ok(())
 }
 
 /// Serialize page `page_idx` of `session` into a sanitized standalone SVG 1.1 document
@@ -171,10 +257,10 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
         }
         if !node.label.is_empty() {
             let (th, ta) = hex_rgba(node.text_color);
-            let dir = match resolved_rtl(node.rtl, &node.label) {
-                Some(true) => " direction=\"rtl\"",
-                Some(false) => " direction=\"ltr\"",
-                None => "",
+            let dir = if crate::edit::label_rtl(node.rtl, &node.label) {
+                " direction=\"rtl\""
+            } else {
+                " direction=\"ltr\""
             };
             out.push_str(&format!(
                 "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}>",
@@ -192,56 +278,16 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
             continue;
         }
         let (sh, sa) = hex_rgba(edge.stroke.color);
-        let mut pts_str = String::new();
-        for (idx, (px, py)) in pts.iter().enumerate() {
-            if idx > 0 {
-                pts_str.push(' ');
-            }
-            pts_str.push_str(&format!("{px},{py}"));
-        }
         if edge.stroke.width > 0. {
-            let mut markers = String::new();
-            for (end, enabled, kind) in [
-                ("start", edge.stroke.start_arrow, edge.stroke.start_kind),
-                ("end", edge.stroke.end_arrow, edge.stroke.end_kind),
-            ] {
-                if !enabled {
-                    continue;
-                }
-                let id = format!("e{}-{end}", edge.id);
-                let transform = if end == "start" {
-                    "rotate(180 5 5)"
-                } else {
-                    "rotate(0)"
-                };
-                let reference = if end == "start" { 1 } else { 9 };
-                let shape = match kind {
-                    crate::Arrow::Triangle => "<path d=\"M0 0 L10 5 L0 10 Z\"/>".to_owned(),
-                    crate::Arrow::Stealth => "<path d=\"M0 0 L10 5 L0 10 L3 5 Z\"/>".to_owned(),
-                    crate::Arrow::Open => format!(
-                        "<path d=\"M1 1 L9 5 L1 9\" fill=\"none\" stroke=\"{sh}\" stroke-width=\"1.5\"/>"
-                    ),
-                    crate::Arrow::Diamond => "<path d=\"M0 5 L5 0 L10 5 L5 10 Z\"/>".to_owned(),
-                    crate::Arrow::Oval => "<circle cx=\"5\" cy=\"5\" r=\"5\"/>".to_owned(),
-                };
-                out.push_str(&format!("<defs><marker id=\"{id}\" viewBox=\"0 0 10 10\" refX=\"{reference}\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><g transform=\"{transform}\" fill=\"{sh}\" opacity=\"{sa:.3}\">{shape}</g></marker></defs>\n"));
-                markers.push_str(&format!(" marker-{end}=\"url(#{id})\""));
-            }
-            if !edge.stroke.dash.is_empty() {
-                markers.push_str(" stroke-dasharray=\"6 4\"");
-            }
-            out.push_str(&format!(
-                "<polyline points=\"{pts_str}\" fill=\"none\" stroke=\"{sh}\" stroke-opacity=\"{sa:.3}\" stroke-width=\"{}\"{markers}/>\n",
-                edge.stroke.width
-            ));
+            svg_connector(&mut out, &pts, &edge.stroke, &sh, sa)?;
         }
         if !edge.label.is_empty() {
             let (mx, my) = crate::edit::polyline_midpoint(&pts);
             let my = my - 6.0;
-            let dir = match resolved_rtl(edge.rtl, &edge.label) {
-                Some(true) => " direction=\"rtl\"",
-                Some(false) => " direction=\"ltr\"",
-                None => "",
+            let dir = if crate::edit::label_rtl(edge.rtl, &edge.label) {
+                " direction=\"rtl\""
+            } else {
+                " direction=\"ltr\""
             };
             out.push_str(&format!(
                 "<text x=\"{mx}\" y=\"{my}\" text-anchor=\"middle\" font-size=\"12\" fill=\"{sh}\"{dir}>"
@@ -252,6 +298,7 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
     }
 
     out.push_str("</svg>\n");
+    crate::parse(out.as_bytes()).context("SVG exceeds viewer limits")?;
     Ok(out)
 }
 
@@ -297,7 +344,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             }
             let (th, _) = hex_rgba(node.text_color);
             style.push_str(&format!("fontColor={th};"));
-            if let Some(rtl) = resolved_rtl(node.rtl, &node.label) {
+            if let Some(rtl) = node.rtl {
                 style.push_str(if rtl {
                     "textDirection=rtl;"
                 } else {
@@ -322,14 +369,15 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 "edge label exceeds reader 4,096-byte cap"
             );
             let (sh, sa) = hex_rgba(edge.stroke.color);
+            let stroke_color = if edge.stroke.width == 0. { "none" } else { &sh };
             let mut edge_style = if edge.orthogonal {
                 format!(
-                    "edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;strokeColor={sh};strokeWidth={};fontSize=12;fontColor={sh};",
+                    "edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;strokeColor={stroke_color};strokeWidth={};fontSize=12;fontColor={sh};",
                     edge.stroke.width
                 )
             } else {
                 format!(
-                    "html=0;strokeColor={sh};strokeWidth={};fontSize=12;fontColor={sh};",
+                    "html=0;strokeColor={stroke_color};strokeWidth={};fontSize=12;fontColor={sh};",
                     edge.stroke.width
                 )
             };
@@ -365,7 +413,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 let (nx, ny) = port.drawio_ratio();
                 edge_style.push_str(&format!("entryX={nx};entryY={ny};entryDx=0;entryDy=0;"));
             }
-            if let Some(rtl) = resolved_rtl(edge.rtl, &edge.label) {
+            if let Some(rtl) = edge.rtl {
                 edge_style.push_str(if rtl {
                     "textDirection=rtl;"
                 } else {
@@ -426,19 +474,17 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     Ok(out)
 }
 
-/// Atomically save a [`DiagramSession`] as `.drawio`, refusing to silently clobber
-/// `protected_input` when provided.
+/// Atomically publish a new .drawio file. Existing paths are never replaced.
 pub fn save_drawio_atomic(
     session: &DiagramSession,
     target: &Path,
     protected_input: Option<&Path>,
 ) -> Result<()> {
     let xml = write_drawio(session)?;
-    write_atomic(xml.as_bytes(), target, protected_input, true)
+    write_atomic(xml.as_bytes(), target, protected_input)
 }
 
-/// Atomically save one page of a [`DiagramSession`] as sanitized SVG 1.1, refusing to silently
-/// clobber `protected_input` when provided.
+/// Atomically publish a new SVG file. Existing paths are never replaced.
 pub fn save_svg_atomic(
     session: &DiagramSession,
     page_idx: usize,
@@ -446,21 +492,16 @@ pub fn save_svg_atomic(
     protected_input: Option<&Path>,
 ) -> Result<()> {
     let svg = write_svg(session, page_idx)?;
-    write_atomic(svg.as_bytes(), target, protected_input, true)
+    write_atomic(svg.as_bytes(), target, protected_input)
 }
 
 /// Publish a new file without replacing any existing directory entry, even if
 /// another process creates it while the temporary file is being written.
 pub fn create_atomic(content: &[u8], target: &Path) -> Result<()> {
-    write_atomic(content, target, None, false)
+    write_atomic(content, target, None)
 }
 
-fn write_atomic(
-    content: &[u8],
-    target: &Path,
-    protected_input: Option<&Path>,
-    replace: bool,
-) -> Result<()> {
+fn write_atomic(content: &[u8], target: &Path, protected_input: Option<&Path>) -> Result<()> {
     ensure!(
         !protected_input.is_some_and(|src| paths_alias(src, target)),
         "refusing to overwrite protected input diagram"
@@ -475,7 +516,6 @@ fn write_atomic(
         .unwrap_or("diagram");
     let pid = std::process::id();
     let mut created: Option<(std::path::PathBuf, fs::File)> = None;
-    let existing_perms = fs::metadata(target).ok().map(|m| m.permissions());
     for attempt in 0u32..64 {
         let candidate = parent.join(format!(".{stem}.tmp.{pid}.{attempt}"));
         let mut opts = OpenOptions::new();
@@ -497,26 +537,14 @@ fn write_atomic(
     let Some((temp, mut file)) = created else {
         bail!("failed to allocate unique temporary diagram file");
     };
-    let write_res = file
-        .write_all(content)
-        .and_then(|_| {
-            if let Some(perms) = existing_perms {
-                file.set_permissions(perms)?;
-            }
-            Ok(())
-        })
-        .and_then(|_| file.sync_all());
+    let write_res = file.write_all(content).and_then(|_| file.sync_all());
     if let Err(err) = write_res {
         drop(file);
         let _ = fs::remove_file(&temp);
         return Err(err).context("write temporary diagram");
     }
     drop(file);
-    let publish = if replace {
-        fs::rename(&temp, target)
-    } else {
-        fs::hard_link(&temp, target).and_then(|()| fs::remove_file(&temp))
-    };
+    let publish = fs::hard_link(&temp, target).and_then(|()| fs::remove_file(&temp));
     if let Err(err) = publish {
         let _ = fs::remove_file(&temp);
         return Err(err).context("commit saved diagram");

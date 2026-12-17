@@ -7,7 +7,7 @@ export enum Field { label, direction, x, y, width, height, rotation, weight, fil
 export struct BoxView { left: float, top: float, w: float, h: float, angle: float }
 export struct PointView { x: float, y: float, length: float, angle: float }
 export struct Selection {
-    node: bool, edge: bool, left: float, top: float, w: float, h: float, angle: float,
+    node: bool, edge: bool, text-box: bool, left: float, top: float, w: float, h: float, angle: float,
     label: string, rtl: bool, fill: color, stroke: color, ink: color, weight: float,
     start-arrow: bool, end-arrow: bool, start-kind: int, end-kind: int
 }
@@ -15,6 +15,8 @@ export struct Selection {
 component Inspector inherits Rectangle {
     in property <Selection> item;
     callback edit(Field,string);
+    callback stage-edit(Field,string);
+    callback commit;
     callback paint(Field,color);
     callback command(Command);
     background: Skin.page;
@@ -39,30 +41,30 @@ component Inspector inherits Rectangle {
                 Caption { text: Skin.rtl ? "الأبعاد والموضع" : "Geometry"; }
                 HorizontalLayout {
                     spacing: 8px;
-                    Entry { width: 104px; label: "X"; value: "" + root.item.left; enabled: root.item.node; submit(v) => { root.edit(Field.x,v); } }
-                    Entry { width: 104px; label: "Y"; value: "" + root.item.top; enabled: root.item.node; submit(v) => { root.edit(Field.y,v); } }
+                    Entry { width: 104px; label: "X"; value: "" + root.item.left; enabled: root.item.node; submit(v) => { root.stage-edit(Field.x,v); } commit => { root.commit(); } }
+                    Entry { width: 104px; label: "Y"; value: "" + root.item.top; enabled: root.item.node; submit(v) => { root.stage-edit(Field.y,v); } commit => { root.commit(); } }
                 }
                 HorizontalLayout {
                     spacing: 8px;
-                    Entry { width: 104px; label: "W"; value: "" + root.item.w; enabled: root.item.node; submit(v) => { root.edit(Field.width,v); } }
-                    Entry { width: 104px; label: "H"; value: "" + root.item.h; enabled: root.item.node; submit(v) => { root.edit(Field.height,v); } }
+                    Entry { width: 104px; label: "W"; value: "" + root.item.w; enabled: root.item.node; submit(v) => { root.stage-edit(Field.width,v); } commit => { root.commit(); } }
+                    Entry { width: 104px; label: "H"; value: "" + root.item.h; enabled: root.item.node; submit(v) => { root.stage-edit(Field.height,v); } commit => { root.commit(); } }
                 }
-                Entry { label: Skin.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: root.item.node; submit(v) => { root.edit(Field.rotation,v); } }
+                Entry { label: Skin.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: root.item.node; submit(v) => { root.stage-edit(Field.rotation,v); } commit => { root.commit(); } }
             }
             if !root.item.edge: Rule {}
             if !root.item.edge: VerticalLayout {
                 padding: 14px; spacing: 10px;
-                Caption { text: Skin.rtl ? "التعبئة" : "Fill"; }
-                Swatches { fill-row: true; selected: root.item.fill; picked(c) => { if root.item.node { root.paint(Field.fill,c); } } }
+                if !root.item.text-box: Caption { text: Skin.rtl ? "التعبئة" : "Fill"; }
+                if !root.item.text-box: Swatches { fill-row: true; selected: root.item.fill; picked(c) => { if root.item.node { root.paint(Field.fill,c); } } }
                 Caption { text: Skin.rtl ? "لون النص" : "Ink"; }
                 Swatches { selected: root.item.ink; picked(c) => { if root.item.node { root.paint(Field.ink,c); } } }
             }
-            Rule {}
-            VerticalLayout {
+            if !root.item.text-box: Rule {}
+            if !root.item.text-box: VerticalLayout {
                 padding: 14px; spacing: 10px;
                 Caption { text: Skin.rtl ? "الحدود" : "Stroke"; }
                 Swatches { selected: root.item.stroke; picked(c) => { if root.item.node || root.item.edge { root.paint(Field.stroke,c); } } }
-                Entry { label: Skin.rtl ? "السُمك" : "Width"; value: "" + root.item.weight; enabled: root.item.node || root.item.edge; submit(v) => { root.edit(Field.weight,v); } }
+                Entry { label: Skin.rtl ? "السُمك" : "Width"; value: "" + root.item.weight; enabled: root.item.node || root.item.edge; submit(v) => { root.stage-edit(Field.weight,v); } commit => { root.commit(); } }
             }
             if root.item.edge: VerticalLayout {
                 padding: 14px; spacing: 10px;
@@ -93,7 +95,10 @@ export component EditorWindow inherits Window {
     callback discard;
     in-out property <string> error;
     in property <string> doc-name;
-    in property <string> destination;
+    in property <bool> simplified;
+    out property <float> grid-spacing: 20;
+    callback stage-edit(Field,string);
+    callback flush() -> bool;
     in property <bool> dirty;
     in property <bool> can-undo;
     in property <bool> can-redo;
@@ -116,8 +121,8 @@ export component EditorWindow inherits Window {
     private property <length> end-size: inspector-open ? 244px : 0px;
     private property <bool> page-tab;
     private property <bool> exporting;
-    private property <length> pan-x;
-    private property <length> pan-y;
+    out property <length> pan-x;
+    out property <length> pan-y;
     callback command(Command);
     callback pointer(Gesture,float,float,bool);
     callback insert(int);
@@ -129,16 +134,16 @@ export component EditorWindow inherits Window {
     callback refresh-theme;
     public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); }
     public function toggle-rail() { root.rail-open = !root.rail-open; }
-    public function toggle-inspector() { root.inspector-open = !root.inspector-open; }
+    public function toggle-inspector() { if root.flush() { root.inspector-open = !root.inspector-open; } }
     function file-dialog(exporting: bool) {
-        root.exporting = exporting;
-        root.error = "";
-        root.dialog-open = true;
+        if root.flush() {
+            keys.focus();
+            root.exporting = exporting;
+            root.error = "";
+            root.dialog-open = true;
+        }
     }
-    function save() {
-        if root.destination == "" { root.file-dialog(false); }
-        else { root.write-file(root.destination,false); }
-    }
+    public function save-as() { root.file-dialog(false); }
     function fit() { root.zoom = 1; root.pan-x = 0px; root.pan-y = 0px; }
     changed page => { root.fit(); }
     forward-focus: keys;
@@ -146,7 +151,7 @@ export component EditorWindow inherits Window {
         capture-key-pressed(e) => {
             if e.text == Key.Escape { root.confirm-close = false; root.dialog-open = false; root.command(Command.select); self.focus(); return accept; }
             if root.confirm-close || root.dialog-open || !e.modifiers.control { return reject; }
-            if e.text == "s" || e.text == "S" { self.focus(); root.save(); return accept; }
+            if e.text == "s" || e.text == "S" { root.save-as(); return accept; }
             if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
             if e.text == "z" || e.text == "Z" { root.command(Command.undo); return accept; }
             return reject;
@@ -196,7 +201,7 @@ export component EditorWindow inherits Window {
                         Text { font-size: 11.5px; color: Skin.muted; text: root.dirty ? (root.rtl ? "غير محفوظ" : "Unsaved") : (root.rtl ? "محفوظ" : "Saved"); }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    Tool { width: 68px; label: root.rtl ? "حفظ" : "Save"; ghost: true; enabled: root.dirty || root.destination == ""; clicked => { keys.focus(); root.save(); } }
+                    Tool { width: 94px; label: root.rtl ? "حفظ باسم" : "Save As…"; ghost: true; clicked => { root.save-as(); } }
                     Tool { width: 92px; label: root.rtl ? "تصدير  ⇩" : "⇩  Export"; primary: true; clicked => { keys.focus(); root.file-dialog(true); } }
                 }
             }
@@ -265,6 +270,8 @@ export component EditorWindow inherits Window {
                     width: 244px; x: root.rtl ? 0px : parent.width - self.width;
                     item: root.selection;
                     edit(f,v) => { root.edit(f,v); }
+                    stage-edit(f,v) => { root.stage-edit(f,v); }
+                    commit => { root.flush(); }
                     paint(f,c) => { root.paint(f,c); }
                     command(c) => { root.command(c); }
                 }
@@ -279,9 +286,9 @@ export component EditorWindow inherits Window {
                         clip: true;
                         Image { x: 0px; y: 0px; width: 100%; height: 100%; source: root.frame; image-fit: fill; }
                         if root.grid: Rectangle {
-                            property <length> step: max(10px,20px * root.scale);
-                            for i in min(500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: Skin.dark ? #ffffff14 : #0000000d; }
-                            for i in min(500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: Skin.dark ? #ffffff14 : #0000000d; }
+                            property <length> step: root.grid-spacing * root.scale * 1px;
+                            for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: Skin.dark ? #ffffff14 : #0000000d; }
+                            for i in min(2500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: Skin.dark ? #ffffff14 : #0000000d; }
                         }
                     }
                     for b in root.boxes: Rectangle {
@@ -311,24 +318,36 @@ export component EditorWindow inherits Window {
                     canvas := TouchArea {
                         property <float> px: (self.mouse-x - sheet.x)/1px/root.scale;
                         property <float> py: (self.mouse-y - sheet.y)/1px/root.scale;
-                        property <bool> pan;
-                        property <length> old-x;
-                        property <length> old-y;
+                        property <PointerEventButton> button: PointerEventButton.other;
+                        property <length> origin-x;
+                        property <length> origin-y;
                         mouse-cursor: root.connecting ? crosshair : default;
                         pointer-event(e) => {
-                            if e.kind == PointerEventKind.down {
+                            if e.kind == PointerEventKind.down && self.button == PointerEventButton.other {
                                 keys.focus();
-                                self.pan = e.button == PointerEventButton.middle || e.button == PointerEventButton.right;
-                                self.old-x = root.pan-x; self.old-y = root.pan-y;
-                                if !self.pan { root.pointer(Gesture.down,self.px,self.py,e.modifiers.shift); }
+                                if e.button == PointerEventButton.middle || e.button == PointerEventButton.right {
+                                    self.button = e.button;
+                                    self.origin-x = self.mouse-x - root.pan-x;
+                                    self.origin-y = self.mouse-y - root.pan-y;
+                                } else if e.button == PointerEventButton.left {
+                                    self.button = e.button;
+                                    root.pointer(Gesture.down,self.px,self.py,e.modifiers.shift);
+                                }
                             }
-                            if e.kind == PointerEventKind.up && !self.pan { root.pointer(Gesture.up,self.px,self.py,e.modifiers.shift); }
-                            if e.kind == PointerEventKind.cancel { root.pointer(Gesture.cancel,0,0,false); }
+                            if e.kind == PointerEventKind.up && e.button == self.button {
+                                if self.button == PointerEventButton.left { root.pointer(Gesture.up,self.px,self.py,e.modifiers.shift); }
+                                self.button = PointerEventButton.other;
+                            }
+                            if e.kind == PointerEventKind.cancel {
+                                self.button = PointerEventButton.other;
+                                root.pointer(Gesture.cancel,0,0,false);
+                            }
                         }
                         moved => {
-                            if self.pressed {
-                                if self.pan { root.pan-x = self.old-x + self.mouse-x - self.pressed-x; root.pan-y = self.old-y + self.mouse-y - self.pressed-y; }
-                                else { root.pointer(Gesture.drag,self.px,self.py,false); }
+                            if self.button == PointerEventButton.left { root.pointer(Gesture.drag,self.px,self.py,false); }
+                            else if self.button == PointerEventButton.middle || self.button == PointerEventButton.right {
+                                root.pan-x = self.mouse-x - self.origin-x;
+                                root.pan-y = self.mouse-y - self.origin-y;
                             }
                         }
                         scroll-event(e) => { root.zoom = clamp(root.zoom + (e.delta-y > 0px ? 0.1 : -0.1),0.25,4); return accept; }
@@ -404,7 +423,9 @@ export component EditorWindow inherits Window {
                     }
                     Text {
                         font-size: 12px; color: Skin.muted; wrap: word-wrap; horizontal-alignment: root.rtl ? right : left;
-                        text: root.error != "" ? root.error : root.rtl ? "أدخل مسار ملف جديد. لن يتم استبدال أي ملف موجود." : "Enter a new file path. Existing files are protected.";
+                        text: root.error != "" ? root.error : root.simplified
+                            ? (root.rtl ? "يُحفظ الرسم بنسخة مبسّطة دون مجموعات أو بيانات وصفية وبأنماط مبسّطة. اختر مسارًا جديدًا." : "This copy flattens groups, omits metadata and simplifies styles. Choose a new path.")
+                            : (root.rtl ? "أدخل مسار ملف جديد. لن يتم استبدال أي ملف موجود." : "Enter a new file path. Existing files are protected.");
                     }
                     HorizontalLayout {
                         alignment: end; spacing: 8px;

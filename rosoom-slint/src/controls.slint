@@ -86,6 +86,7 @@ export component Entry inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> live;
     callback submit(string);
+    callback commit;
     height: 30px;
     background: Skin.subtle; border-radius: 6px;
     border-width: 1px; border-color: input.has-focus ? Skin.cursor : Skin.line;
@@ -102,9 +103,9 @@ export component Entry inherits Rectangle {
             enabled: root.enabled;
             vertical-alignment: center;
             horizontal-alignment: root.rtl ? right : left;
-            edited => { if root.live { root.submit(self.text); } }
-            changed has-focus => { if !self.has-focus && self.text != root.value { root.submit(self.text); self.text = root.value; } }
-            accepted => { if self.text != root.value { root.submit(self.text); self.text = root.value; } }
+            edited => { root.submit(self.text); }
+            changed has-focus => { if !self.has-focus && !root.live { root.commit(); self.text = root.value; } }
+            accepted => { if !root.live { root.commit(); self.text = root.value; } }
         }
     }
 }

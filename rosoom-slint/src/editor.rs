@@ -3,17 +3,11 @@
 use anyhow::{Context, Result, bail, ensure};
 use rosoom_core::{
     Arrow, Box2, Color,
-    edit::{AlignOp, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port},
+    edit::{AlignOp, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port, label_rtl},
     write,
 };
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
-use std::{
-    cell::RefCell,
-    fs,
-    io::Read,
-    path::{Path, PathBuf},
-    rc::Rc,
-};
+use std::{cell::RefCell, fs, io::Read, path::Path, rc::Rc};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -84,15 +78,27 @@ impl Drag {
         }
     }
 
-    fn preview(self, p: Point, grid: bool) -> Box2 {
-        let snap = |v: f32| if grid { (v / 10.).round() * 10. } else { v };
-        let delta = (snap(p.0 - self.origin.0), snap(p.1 - self.origin.1));
+    fn preview(self, p: Point, step: f32) -> Box2 {
         let b = self.bounds;
-        if self.handle == (0., 0.) {
-            return Box2::new(b.x + delta.0, b.y + delta.1, b.w, b.h);
+        if p == self.origin {
+            return b;
         }
-        let (dx, dy) = rotate(delta, -self.angle);
+        let snap = |v: f32| {
+            if step > 0. {
+                (v / step).round() * step
+            } else {
+                v
+            }
+        };
+        let delta = (p.0 - self.origin.0, p.1 - self.origin.1);
+        if self.handle == (0., 0.) {
+            return Box2::new(snap(b.x + delta.0), snap(b.y + delta.1), b.w, b.h);
+        }
         let (hx, hy) = self.handle;
+        let (cx, cy) = b.center();
+        let (u, v) = rotate((b.w * hx / 2., b.h * hy / 2.), self.angle);
+        let (x, y) = (cx + u, cy + v);
+        let (dx, dy) = rotate((snap(x + delta.0) - x, snap(y + delta.1) - y), -self.angle);
         let w = (b.w + hx * dx).max(8.);
         let h = (b.h + hy * dy).max(8.);
         let (sx, sy) = rotate(((w - b.w) * hx / 2., (h - b.h) * hy / 2.), self.angle);
@@ -109,12 +115,18 @@ struct Cursor {
     drag: Option<Drag>,
 }
 
+struct PendingEdit {
+    origin: (usize, u64),
+    field: Field,
+    value: slint::SharedString,
+}
+
 struct Editor {
     session: DiagramSession,
     page: usize,
     cursor: Cursor,
     rendered: Option<(u64, usize, bool)>,
-    saved: Option<(PathBuf, Vec<u8>)>,
+    pending: Option<PendingEdit>,
 }
 
 fn model<T: Clone + 'static>(items: impl Iterator<Item = T>) -> ModelRc<T> {
@@ -134,12 +146,12 @@ fn box_view(b: Box2, angle: f32) -> BoxView {
     }
 }
 
-fn label_rtl(direction: Option<bool>, text: &str) -> bool {
-    direction.unwrap_or_else(|| {
-        text.chars()
-            .find(|c| c.is_alphabetic())
-            .is_some_and(|c| matches!(c as u32,0x0590..=0x08ff|0xfb1d..=0xfdff|0xfe70..=0xfeff))
-    })
+fn grid_step(ui: &EditorWindow) -> f32 {
+    if ui.get_grid() {
+        ui.get_grid_spacing()
+    } else {
+        0.
+    }
 }
 
 /// Apply the dark paper and contrast to the preview only. Keep user-selected
@@ -201,6 +213,7 @@ impl Editor {
             let b = n.bounds;
             Selection {
                 node: true,
+                text_box: n.kind == NodeKind::TextBox,
                 left: b.x,
                 top: b.y,
                 w: b.w,
@@ -238,6 +251,14 @@ impl Editor {
     }
 
     fn sync(&mut self, ui: &EditorWindow) -> Result<()> {
+        self.sync_with(ui, DiagramPage::lower)
+    }
+
+    fn sync_with(
+        &mut self,
+        ui: &EditorWindow,
+        lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
+    ) -> Result<()> {
         self.page = self.page.min(self.session.pages().len() - 1);
         let page = &self.session.pages()[self.page];
         self.cursor
@@ -298,17 +319,16 @@ impl Editor {
             ui.set_pages(model(
                 self.session.pages().iter().map(|p| p.name.as_str().into()),
             ));
-            ui.set_frame(Image::default());
-            let mut doc = self.session.to_document()?;
-            let p = &mut doc.pages[self.page];
+            // Keep the last good frame and its matching key until rendering succeeds.
+            let mut p = lower(page)?;
             if ui.get_dark() {
-                dark_paper(p, page)?;
+                dark_paper(&mut p, page)?;
             }
             let scale = (2048. / page.width.max(page.height)).min(2.);
             let w = (page.width * scale).round().max(1.) as u32;
             let h = (page.height * scale).round().max(1.) as u32;
             let frame = rosoom_render::viewport_report(
-                p,
+                &p,
                 w,
                 h,
                 rosoom_core::Transform::from_scale(scale, scale),
@@ -390,9 +410,7 @@ impl Editor {
                 if let Some(id) = self.cursor.edge {
                     self.session.delete_edge(page, id)?;
                 } else {
-                    for id in &self.cursor.nodes {
-                        self.session.delete_node(page, *id)?;
-                    }
+                    self.session.delete_nodes(page, &self.cursor.nodes)?;
                 }
                 self.cursor = Cursor::default();
             }
@@ -433,6 +451,22 @@ impl Editor {
         Ok(())
     }
 
+    fn origin(&self) -> Option<(usize, u64)> {
+        self.cursor
+            .edge
+            .or_else(|| self.cursor.nodes.last().copied())
+            .map(|id| (self.page, id))
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        if let Some(edit) = self.pending.take()
+            && Some(edit.origin) == self.origin()
+        {
+            self.edit(edit.field, &edit.value)?;
+        }
+        Ok(())
+    }
+
     fn edit(&mut self, field: Field, value: &str) -> Result<()> {
         let page = self.page;
         let s = self.selection();
@@ -461,6 +495,7 @@ impl Editor {
                 rtl,
             );
         }
+        ensure!(!s.text_box || field != Field::Weight, "text has no stroke");
         let num = value.trim().parse::<f32>()?;
         ensure!(num.is_finite(), "finite number required");
         if let Some(id) = self.cursor.edge {
@@ -500,7 +535,12 @@ impl Editor {
                 (s.start_arrow, s.end_arrow),
             );
         }
-        let id = self.node().context("select node")?.id;
+        let node = self.node().context("select node")?;
+        ensure!(
+            node.kind != NodeKind::TextBox || field == Field::Ink,
+            "text only supports ink"
+        );
+        let id = node.id;
         match field {
             Field::Fill => {
                 self.session
@@ -597,7 +637,7 @@ impl Editor {
                 if let Some(drag) = self.cursor.drag.take()
                     && let Some(&id) = self.cursor.nodes.last()
                 {
-                    let b = drag.preview(p, ui.get_grid());
+                    let b = drag.preview(p, grid_step(ui));
                     if b != drag.bounds {
                         if drag.handle == (0., 0.) {
                             self.session.move_node(
@@ -626,10 +666,9 @@ impl Editor {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
             "svg" if export => write::write_svg(&self.session, self.page)?.into_bytes(),
             "png" if export => {
-                let doc = self.session.to_document()?;
-                let p = &doc.pages[self.page];
+                let p = self.active().lower()?;
                 let preview = rosoom_render::viewport_report(
-                    p,
+                    &p,
                     p.width.ceil() as u32,
                     p.height.ceil() as u32,
                     rosoom_core::Transform::identity(),
@@ -641,24 +680,11 @@ impl Editor {
             }
             _ => bail!("unsupported extension"),
         };
-        // Imported inputs and exports are never replaced. Only a subsequent Save
-        // to an unchanged file created in this editor session may replace it.
-        if !export
-            && let Some((owned, previous)) = &self.saved
-            && path == owned
-        {
-            ensure!(
-                fs::symlink_metadata(path)?.is_file() && read_file(path)? == *previous,
-                "file changed on disk"
-            );
-            write::save_drawio_atomic(&self.session, path, None)?;
-        } else {
-            write::create_atomic(&bytes, path)?;
-        }
+        // No portable compare-and-replace primitive guards an existing path.
+        // Publish the exact bytes we validated once, always to a fresh name.
+        write::create_atomic(&bytes, path)?;
         if !export {
-            self.saved = Some((path.to_owned(), bytes));
             self.session.mark_saved();
-            ui.set_destination(path.to_string_lossy().as_ref().into());
             ui.set_doc_name(file_name(path).into());
         }
         ui.set_dialog_open(false);
@@ -695,7 +721,7 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
     let weak = ui.as_weak();
     ui.window().on_close_requested(move || {
         if let Some(w) = weak.upgrade()
-            && w.get_dirty()
+            && (!w.invoke_flush() || w.get_dirty())
         {
             w.set_dialog_open(false);
             w.set_confirm_close(true);
@@ -716,14 +742,68 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
     } else {
         DiagramSession::new_blank(960., 640.)?
     };
+    ui.set_simplified(session.import_simplified());
     let state = Rc::new(RefCell::new(Editor {
         session,
         page: 0,
         cursor: Cursor::default(),
         rendered: None,
-        saved: None,
+        pending: None,
     }));
     state.borrow_mut().sync(&ui)?;
+
+    // Capture the identity synchronously on input. A delayed focus callback
+    // can only request a flush, never submit text against a new selection.
+    let weak = ui.as_weak();
+    let drafts = state.clone();
+    ui.on_stage_edit(move |field, value| {
+        let mut s = drafts.borrow_mut();
+        if let Some(origin) = s.origin()
+            && let Some(w) = weak.upgrade()
+        {
+            if s.pending.as_ref().is_some_and(|e| e.field != field) && s.flush().is_err() {
+                w.set_error(
+                    if w.get_rtl() {
+                        "قيمة غير صالحة"
+                    } else {
+                        "Invalid value"
+                    }
+                    .into(),
+                );
+            }
+            s.pending = Some(PendingEdit {
+                origin,
+                field,
+                value,
+            });
+            w.set_dirty(true);
+            w.set_can_undo(true);
+        }
+    });
+    let weak = ui.as_weak();
+    let drafts = state.clone();
+    ui.on_flush(move || {
+        let Some(w) = weak.upgrade() else {
+            return false;
+        };
+        let mut s = drafts.borrow_mut();
+        if s.pending.is_none() {
+            return true;
+        }
+        let result = s.flush();
+        if s.sync(&w).is_err() || result.is_err() {
+            w.set_error(
+                if w.get_rtl() {
+                    "قيمة غير صالحة"
+                } else {
+                    "Invalid value"
+                }
+                .into(),
+            );
+            return false;
+        }
+        true
+    });
 
     macro_rules! bind {
         ($callback:ident,|$state:ident,$window:ident$(,$arg:ident)*| $body:expr)=>{
@@ -734,7 +814,7 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
                     if let Some($window)=weak.upgrade(){
                         let $state=&mut *state.borrow_mut();
                         $window.set_error(Default::default());
-                        let result:Result<()>=$body;
+                        let result:Result<()>=match $state.flush() { Ok(()) => $body, Err(e) => Err(e) };
                         if $state.sync(&$window).is_err()||result.is_err(){
                             $window.set_error(if $window.get_rtl(){"تعذر تنفيذ العملية. تحقق من القيم أو اختر اسم ملف جديدًا."}else{"Could not complete the action. Check the values or choose a new filename."}.into());
                         }
@@ -767,14 +847,14 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
             if phase == Gesture::Drag {
                 if let Some(d) = s.cursor.drag {
                     w.set_boxes(model(std::iter::once(box_view(
-                        d.preview((x, y), w.get_grid()),
+                        d.preview((x, y), grid_step(&w)),
                         d.angle,
                     ))));
                 }
                 return;
             }
             w.set_error(Default::default());
-            let result = s.pointer(&w, phase, (x, y), shift);
+            let result = s.flush().and_then(|()| s.pointer(&w, phase, (x, y), shift));
             if s.sync(&w).is_err() || result.is_err() {
                 w.set_error(
                     if w.get_rtl() {
@@ -788,4 +868,40 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
         }
     });
     Ok(ui)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_preview_survives_failed_revision_and_undo() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        let mut session = DiagramSession::new_blank(800., 600.).unwrap();
+        session.add_page("active", 200., 150.).unwrap();
+        let mut editor = Editor {
+            session,
+            page: 1,
+            cursor: Cursor::default(),
+            pending: None,
+            rendered: None,
+        };
+        editor
+            .sync_with(&ui, |p| {
+                assert_eq!(p.name, "active");
+                p.lower()
+            })
+            .unwrap();
+        let before = ui.get_frame().size();
+        assert!(before.width > 0);
+        editor.insert(0, false).unwrap();
+        assert!(editor.sync_with(&ui, |_| bail!("preview failed")).is_err());
+        assert_eq!(ui.get_frame().size(), before);
+        editor.command(Command::Undo).unwrap();
+        editor
+            .sync_with(&ui, |_| panic!("previous frame should still be cached"))
+            .unwrap();
+        assert_eq!(ui.get_frame().size(), before);
+    }
 }

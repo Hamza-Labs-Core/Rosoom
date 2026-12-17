@@ -6,7 +6,16 @@ use crate::{
     Align, Anchor, Box2, Color, Document, INK, Item, Page, Stroke, TextBox, Transform, preset,
 };
 use anyhow::{Result, bail, ensure};
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
+
+/// Resolve automatic direction from the first alphabetic character.
+pub fn label_rtl(direction: Option<bool>, text: &str) -> bool {
+    direction.unwrap_or_else(|| {
+        text.chars()
+            .find(|c| c.is_alphabetic())
+            .is_some_and(|c| matches!(c as u32, 0x0590..=0x08ff|0xfb1d..=0xfdff|0xfe70..=0xfeff))
+    })
+}
 
 /// Maximum undo/redo snapshots retained per session.
 pub const MAX_UNDO_STEPS: usize = 128;
@@ -752,6 +761,7 @@ pub struct DiagramSession {
     revision: u64,
     next_revision: u64,
     saved_revision: u64,
+    import_simplified: bool,
     undo_stack: VecDeque<Snapshot>,
     redo_stack: VecDeque<Snapshot>,
     history_bytes: usize,
@@ -773,6 +783,7 @@ impl DiagramSession {
             revision: 0,
             next_revision: 1,
             saved_revision: 0,
+            import_simplified: false,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             history_bytes: 0,
@@ -781,7 +792,7 @@ impl DiagramSession {
 
     /// Import the supported diagrams.net subset without creating undo checkpoints.
     pub fn from_drawio(bytes: &[u8]) -> Result<Self> {
-        let pages = crate::formats::drawio::editable(bytes)?;
+        let (pages, simplified) = crate::formats::drawio::editable(bytes)?;
         ensure!(
             !pages.is_empty() && pages.len() <= MAX_PAGES,
             "invalid page count"
@@ -814,8 +825,14 @@ impl DiagramSession {
             }
             session.next_id += (page.nodes.len() + page.edges.len()) as u64;
         }
+        session.import_simplified = simplified;
         session.pages = pages;
         Ok(session)
+    }
+
+    /// Whether import flattened hierarchy, metadata or presentation.
+    pub fn import_simplified(&self) -> bool {
+        self.import_simplified
     }
 
     pub fn pages(&self) -> &[DiagramPage] {
@@ -1152,28 +1169,40 @@ impl DiagramSession {
 
     /// Delete node `node_id` and detach any connected edges (preserving their last anchor coords).
     pub fn delete_node(&mut self, page_idx: usize, node_id: u64) -> Result<()> {
+        self.delete_nodes(page_idx, &[node_id])
+    }
+
+    /// Validate the entire selection before creating a single undo checkpoint.
+    pub fn delete_nodes(&mut self, page_idx: usize, node_ids: &[u64]) -> Result<()> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
-        let pos = self.pages[page_idx]
+        if node_ids.is_empty() {
+            return Ok(());
+        }
+        let ids: HashSet<_> = node_ids.iter().copied().collect();
+        let positions: HashMap<_, _> = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id)
-            .ok_or_else(|| anyhow::anyhow!("node not found"))?;
+            .enumerate()
+            .filter(|(_, n)| ids.contains(&n.id) && !n.locked)
+            .map(|(i, n)| (n.id, i))
+            .collect();
+        ensure!(positions.len() == ids.len(), "missing or locked node");
         self.checkpoint();
-        let removed = self.pages[page_idx].nodes.remove(pos);
-        for edge in &mut self.pages[page_idx].edges {
-            if let Some((nid, port)) = edge.from_node
-                && nid == node_id
-            {
-                edge.from_node = None;
-                edge.from_point = Some(port.anchor_on_node(&removed));
-            }
-            if let Some((nid, port)) = edge.to_node
-                && nid == node_id
-            {
-                edge.to_node = None;
-                edge.to_point = Some(port.anchor_on_node(&removed));
+        let page = &mut self.pages[page_idx];
+        for edge in &mut page.edges {
+            for (terminal, point) in [
+                (&mut edge.from_node, &mut edge.from_point),
+                (&mut edge.to_node, &mut edge.to_point),
+            ] {
+                if let Some((id, port)) = *terminal
+                    && let Some(&pos) = positions.get(&id)
+                {
+                    *point = Some(port.anchor_on_node(&page.nodes[pos]));
+                    *terminal = None;
+                }
             }
         }
+        page.nodes.retain(|n| !ids.contains(&n.id));
         Ok(())
     }
 
@@ -1420,85 +1449,93 @@ impl DiagramSession {
     pub fn to_document(&self) -> Result<Document> {
         let mut doc = Document::default();
         for dp in &self.pages {
-            let mut page = Page::new(&dp.name, dp.width, dp.height);
-            // 1. Render shapes & labels in z-order.
-            for node in &dp.nodes {
-                let mut group_items = Vec::new();
-                if node.kind != NodeKind::TextBox {
-                    let mut shapes = preset(node.kind.preset_name(), node.bounds, &[])?;
-                    for sh in &mut shapes {
-                        match node.fill {
-                            Some(c) => sh.recolor(c),
-                            None => sh.fill = None,
-                        }
-                        if sh.stroke.is_some() {
-                            sh.stroke = if node.stroke_width > 0.0 {
-                                Some(Stroke {
-                                    color: node.stroke,
-                                    width: node.stroke_width,
-                                    ..Stroke::default()
-                                })
-                            } else {
-                                None
-                            };
-                        }
-                        group_items.push(Item::Shape(sh.clone()));
+            doc.pages.push(dp.lower()?);
+        }
+        Ok(doc)
+    }
+}
+
+impl DiagramPage {
+    /// Lower just this page, independent of the rest of the session.
+    pub fn lower(&self) -> Result<Page> {
+        let dp = self;
+        let mut page = Page::new(&dp.name, dp.width, dp.height);
+        // 1. Render shapes & labels in z-order.
+        for node in &dp.nodes {
+            let mut group_items = Vec::new();
+            if node.kind != NodeKind::TextBox {
+                let mut shapes = preset(node.kind.preset_name(), node.bounds, &[])?;
+                for sh in &mut shapes {
+                    match node.fill {
+                        Some(c) => sh.recolor(c),
+                        None => sh.fill = None,
                     }
+                    if sh.stroke.is_some() {
+                        sh.stroke = if node.stroke_width > 0.0 {
+                            Some(Stroke {
+                                color: node.stroke,
+                                width: node.stroke_width,
+                                ..Stroke::default()
+                            })
+                        } else {
+                            None
+                        };
+                    }
+                    group_items.push(Item::Shape(sh.clone()));
                 }
-                if !node.label.is_empty() {
-                    group_items.push(Item::Text(TextBox {
+            }
+            if !node.label.is_empty() {
+                group_items.push(Item::Text(TextBox {
+                    align: Align::Center,
+                    anchor: Anchor::Middle,
+                    insets: [6.0; 4],
+                    bounds: node.bounds,
+                    text: node.label.clone(),
+                    size: node.font_size,
+                    color: node.text_color,
+                    rtl: node.rtl,
+                    ..TextBox::default()
+                }));
+            }
+            if node.rotation_deg.abs() > 0.01 {
+                let (cx, cy) = node.bounds.center();
+                let tf = Transform::from_rotate_at(node.rotation_deg, cx, cy);
+                page.items.push(Item::Group {
+                    opacity: 1.0,
+                    transform: tf,
+                    clip: None,
+                    items: group_items,
+                });
+            } else {
+                page.items.extend(group_items);
+            }
+        }
+        // 2. Render connectors & edge labels.
+        for edge in &dp.edges {
+            let pts = compute_edge_points(dp, edge);
+            if pts.len() >= 2 {
+                if edge.stroke.width > 0.0 {
+                    page.items.push(Item::Connector {
+                        points: pts.clone(),
+                        stroke: edge.stroke.clone(),
+                    });
+                }
+                if !edge.label.is_empty() {
+                    let (mx, my) = polyline_midpoint(&pts);
+                    page.items.push(Item::Text(TextBox {
                         align: Align::Center,
                         anchor: Anchor::Middle,
-                        insets: [6.0; 4],
-                        bounds: node.bounds,
-                        text: node.label.clone(),
-                        size: node.font_size,
-                        color: node.text_color,
-                        rtl: node.rtl,
+                        bounds: Box2::new(mx - 60.0, my - 14.0, 120.0, 28.0),
+                        text: edge.label.clone(),
+                        size: 12.0,
+                        color: edge.stroke.color,
+                        rtl: edge.rtl,
                         ..TextBox::default()
                     }));
                 }
-                if node.rotation_deg.abs() > 0.01 {
-                    let (cx, cy) = node.bounds.center();
-                    let tf = Transform::from_rotate_at(node.rotation_deg, cx, cy);
-                    page.items.push(Item::Group {
-                        opacity: 1.0,
-                        transform: tf,
-                        clip: None,
-                        items: group_items,
-                    });
-                } else {
-                    page.items.extend(group_items);
-                }
             }
-            // 2. Render connectors & edge labels.
-            for edge in &dp.edges {
-                let pts = compute_edge_points(dp, edge);
-                if pts.len() >= 2 {
-                    if edge.stroke.width > 0.0 {
-                        page.items.push(Item::Connector {
-                            points: pts.clone(),
-                            stroke: edge.stroke.clone(),
-                        });
-                    }
-                    if !edge.label.is_empty() {
-                        let (mx, my) = polyline_midpoint(&pts);
-                        page.items.push(Item::Text(TextBox {
-                            align: Align::Center,
-                            anchor: Anchor::Middle,
-                            bounds: Box2::new(mx - 60.0, my - 14.0, 120.0, 28.0),
-                            text: edge.label.clone(),
-                            size: 12.0,
-                            color: edge.stroke.color,
-                            rtl: edge.rtl,
-                            ..TextBox::default()
-                        }));
-                    }
-                }
-            }
-            doc.pages.push(page);
         }
-        Ok(doc)
+        Ok(page)
     }
 }
 

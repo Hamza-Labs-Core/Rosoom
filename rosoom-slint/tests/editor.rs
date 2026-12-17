@@ -123,20 +123,27 @@ fn save_reopen_and_protect_input() {
     ui.invoke_edit(Field::Label, "طلب & <A>".into());
     ui.invoke_write_file(path(), false);
     assert!(!ui.get_dirty());
-    ui.invoke_edit(Field::Rotation, "30".into());
+    let first = fs::read(&file).unwrap();
+    ui.invoke_stage_edit(Field::Rotation, "30".into());
+    ui.invoke_save_as();
+    assert!(ui.get_dialog_open());
     ui.invoke_write_file(path(), false);
-    assert!(!ui.get_dirty());
-    let bytes = fs::read(&file).unwrap();
+    assert!(ui.get_dirty() && ui.get_dialog_open());
+    assert_eq!(fs::read(&file).unwrap(), first);
+    let next = dir.join("revision.drawio");
+    ui.invoke_write_file(next.to_str().unwrap().into(), false);
+    assert!(!ui.get_dirty() && !ui.get_dialog_open());
+    let bytes = fs::read(&next).unwrap();
     let saved = rosoom_core::edit::DiagramSession::from_drawio(&bytes).unwrap();
     assert_eq!(saved.pages()[0].nodes[0].rotation_deg, 30.);
     assert_eq!(saved.pages()[0].nodes[0].label, "طلب & <A>");
     assert_eq!(rosoom_core::parse(&bytes).unwrap().pages.len(), 1);
-    let reopened = editor(Some(&file)).unwrap();
+    let reopened = editor(Some(&next)).unwrap();
     assert_eq!(reopened.get_nodes(), 1);
     reopened.invoke_insert(0);
-    reopened.invoke_write_file(path(), false);
+    reopened.invoke_write_file(next.to_str().unwrap().into(), false);
     assert!(!reopened.get_error().is_empty() && reopened.get_dirty());
-    assert_eq!(fs::read(&file).unwrap(), bytes);
+    assert_eq!(fs::read(&next).unwrap(), bytes);
     for ext in ["svg", "png", "drawio"] {
         let target = dir.join(format!("copy.{ext}"));
         reopened.invoke_write_file(target.to_str().unwrap().into(), true);
@@ -144,11 +151,17 @@ fn save_reopen_and_protect_input() {
         assert!(fs::metadata(&target).unwrap().len() > 50);
         fs::remove_file(target).unwrap();
     }
-    fs::write(&file, b"external change").unwrap();
+    fs::write(&next, b"external change").unwrap();
     ui.invoke_insert(2);
-    ui.invoke_write_file(path(), false);
-    assert!(ui.get_dirty() && !ui.get_error().is_empty());
-    assert_eq!(fs::read(&file).unwrap(), b"external change");
+    ui.invoke_save_as();
+    ui.invoke_write_file(next.to_str().unwrap().into(), false);
+    assert!(ui.get_dirty() && !ui.get_error().is_empty() && ui.get_dialog_open());
+    let recovered = dir.join("recovered.drawio");
+    ui.invoke_write_file(recovered.to_str().unwrap().into(), false);
+    assert!(!ui.get_dirty() && recovered.exists());
+    assert_eq!(fs::read(&next).unwrap(), b"external change");
+    fs::remove_file(recovered).unwrap();
+    fs::remove_file(next).unwrap();
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
 }
@@ -177,8 +190,11 @@ fn keyboard_shortcuts_and_tools() {
     chord(&[Key::Control.into(), "z".into()]);
     chord(&[Key::Control.into(), "y".into()]);
     assert_eq!(ui.get_nodes(), 1);
+    ui.invoke_insert(0);
+    ui.invoke_stage_edit(Field::X, "135".into());
     chord(&[Key::Control.into(), "s".into()]);
     assert!(ui.get_dialog_open());
+    assert_eq!(ui.get_selection().left, 135.);
     chord(&[Key::Escape.into()]);
     assert!(!ui.get_dialog_open());
     ui.window().dispatch_event(WindowEvent::CloseRequested);
@@ -190,6 +206,7 @@ fn import_sample_and_edit_style() {
     i_slint_backend_testing::init_no_event_loop();
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/example.drawio");
     let ui = editor(Some(&file)).unwrap();
+    assert!(ui.get_simplified());
     assert_eq!(ui.get_pages().row_count(), 2);
     assert_eq!((ui.get_nodes(), ui.get_edges()), (8, 5));
     assert!(!ui.get_dirty() && !ui.get_can_undo());
@@ -243,9 +260,8 @@ fn connector_style_survives_drawio_and_svg() {
         reopened.resolve_edge_points(0, edge.id)
     );
     let svg = write::write_svg(&reopened, 0).unwrap();
-    assert!(
-        svg.contains("marker-start=") && svg.contains("marker-end=") && svg.contains("#2686eb")
-    );
+    assert!(svg.contains("<polygon ") && svg.contains("<polyline ") && svg.contains("#2686eb"));
+    rosoom_core::parse(svg.as_bytes()).unwrap();
     session.delete_node(0, a).unwrap();
     let detached = write::write_drawio(&session).unwrap();
     let restored = DiagramSession::from_drawio(detached.as_bytes()).unwrap();
@@ -289,4 +305,122 @@ fn window_pointer_mapping_tracks_the_mirrored_rails() {
     assert_eq!(ui.get_nodes(), 2);
     drag(24., 163., 0., 0.);
     assert!(!ui.get_inspector_open());
+}
+
+#[test]
+fn drafts_commit_once_before_selection_history_page_change_and_close() {
+    use slint::platform::WindowEvent;
+    let ui = window();
+    ui.invoke_insert(0);
+    let a = ui.get_selection();
+    ui.invoke_insert(0);
+    let b = ui.get_selection();
+    ui.invoke_stage_edit(Field::Width, "92".into());
+    click(&ui, a.left + 30., a.top + 20., false);
+    assert!(ui.invoke_flush()); // delayed blur
+    assert_eq!(ui.get_selection().w, a.w);
+    click(&ui, b.left + 30., b.top + 20., false);
+    assert_eq!(ui.get_selection().w, 92.);
+    ui.invoke_stage_edit(Field::Width, "111".into());
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_selection().w, 92.);
+    ui.invoke_command(Command::Redo);
+    assert_eq!(ui.get_selection().w, 111.);
+    ui.invoke_stage_edit(Field::Height, "82".into());
+    ui.invoke_command(Command::AddPage);
+    ui.invoke_insert(0);
+    assert_eq!(ui.get_selection().h, 80.);
+    ui.invoke_stage_edit(Field::Height, "97".into());
+    ui.invoke_switch_page(0);
+    click(&ui, b.left + 30., b.top + 20., false);
+    assert_eq!(ui.get_selection().h, 82.);
+    ui.invoke_stage_edit(Field::Rotation, "51".into());
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(ui.get_confirm_close());
+    assert_eq!(ui.get_selection().angle, 51.);
+}
+
+#[test]
+fn pan_tracks_each_non_left_button_and_stops_on_release() {
+    use slint::{
+        LogicalPosition, LogicalSize,
+        platform::{PointerEventButton, WindowEvent},
+    };
+    let ui = window();
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    ui.invoke_insert(0);
+    for button in [PointerEventButton::Right, PointerEventButton::Middle] {
+        let (x, y) = (ui.get_pan_x(), ui.get_pan_y());
+        let position = LogicalPosition::new(610., 420.);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        let position = LogicalPosition::new(646., 403.);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        assert_eq!((ui.get_pan_x(), ui.get_pan_y()), (x + 36., y - 17.));
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        ui.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(650., 400.),
+        });
+        assert_eq!((ui.get_pan_x(), ui.get_pan_y()), (x + 36., y - 17.));
+        assert!(ui.get_selection().node);
+    }
+}
+
+#[test]
+fn selection_delete_is_one_history_step() {
+    let ui = window();
+    ui.invoke_insert(0);
+    let a = ui.get_selection();
+    ui.invoke_insert(2);
+    click(&ui, a.left + 20., a.top + 20., true);
+    ui.invoke_command(Command::Remove);
+    assert_eq!(ui.get_nodes(), 0);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 2);
+}
+
+#[test]
+fn text_box_allows_ink_only() {
+    let ui = window();
+    ui.invoke_insert(6);
+    assert!(ui.get_selection().text_box);
+    let ink = slint::Color::from_rgb_u8(38, 134, 235);
+    for field in [Field::Fill, Field::Stroke] {
+        ui.invoke_paint(field, ink);
+        assert!(!ui.get_error().is_empty());
+    }
+    ui.invoke_edit(Field::Weight, "4".into());
+    assert_eq!(ui.get_selection().weight, 0.);
+    ui.invoke_paint(Field::Ink, ink);
+    assert_eq!(ui.get_selection().ink, ink);
+    ui.invoke_insert(0);
+    assert!(!ui.get_selection().text_box);
+}
+
+#[test]
+fn snap_uses_absolute_grid_coordinates_and_click_is_stationary() {
+    let ui = window();
+    ui.invoke_insert(0);
+    ui.invoke_edit(Field::X, "13".into());
+    ui.invoke_edit(Field::Y, "27".into());
+    ui.set_grid(true);
+    click(&ui, 43., 57., false);
+    assert_eq!(ui.get_selection().left, 13.);
+    ui.invoke_pointer(Gesture::Down, 43., 57., false);
+    ui.invoke_pointer(Gesture::Drag, 61., 69., false);
+    let step = ui.get_grid_spacing();
+    let preview = ui.get_boxes().row_data(0).unwrap();
+    assert_eq!((preview.left, preview.top), (2. * step, 2. * step));
+    ui.invoke_pointer(Gesture::Up, 61., 69., false);
+    let n = ui.get_selection();
+    assert_eq!((n.left, n.top), (preview.left, preview.top));
+    ui.invoke_pointer(Gesture::Down, n.left + n.w, n.top + n.h, false);
+    ui.invoke_pointer(Gesture::Up, n.left + n.w + 13., n.top + n.h + 12., false);
+    let resized = ui.get_selection();
+    assert_eq!(
+        (resized.left + resized.w, resized.top + resized.h),
+        (200., 140.)
+    );
 }

@@ -220,6 +220,22 @@ fn edge_label(p: &mut Page, c: Node, points: &[(f32, f32)]) -> Result<()> {
         &style(field(c, "style").unwrap_or("")),
     )
 }
+fn wrapper<'a, 'b>(cell: Node<'a, 'b>) -> Node<'a, 'b> {
+    cell.parent_element()
+        .filter(|n| matches!(tag(*n), "object" | "UserObject"))
+        .unwrap_or(cell)
+}
+
+fn cell_id<'a>(cell: Node<'a, '_>) -> Option<&'a str> {
+    field(cell, "id").or_else(|| field(wrapper(cell), "id"))
+}
+
+fn cell_label<'a>(cell: Node<'a, '_>) -> &'a str {
+    field(cell, "value")
+        .or_else(|| field(wrapper(cell), "label"))
+        .unwrap_or_default()
+}
+
 type Endpoint = (
     (f32, f32),
     Option<(Box2, f32)>,
@@ -272,10 +288,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         }
         b.w = b.w.max(1.);
         b.h = b.h.max(1.);
-        let wrapper = c
-            .parent_element()
-            .filter(|n| matches!(tag(*n), "object" | "UserObject"))
-            .unwrap_or(c);
+        let wrapper = wrapper(c);
         if let Some(id) = field(c, "id").or_else(|| field(wrapper, "id")) {
             boxes.insert(id, b);
         }
@@ -373,14 +386,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
         }
-        caption(
-            &mut p,
-            b,
-            field(c, "value")
-                .or_else(|| field(wrapper, "label"))
-                .unwrap_or(""),
-            &st,
-        )?;
+        caption(&mut p, b, cell_label(c), &st)?;
         if let Some(rot) = rot {
             let items = p.items.split_off(item_start);
             if !items.is_empty() {
@@ -492,7 +498,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 let _ = edge_label(&mut captions, child, &points);
             }
         }
-        if st.get("strokeColor") != Some(&"none") && stroke.width > 0.0 {
+        if stroke.width > 0.0 {
             p.items.push(Item::Connector { points, stroke })
         }
         p.items.extend(captions.items);
@@ -511,11 +517,14 @@ fn edge_stroke(st: &Style) -> Stroke {
         edge_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
     }
     let mut stroke = Stroke {
-        width: st
-            .get("strokeWidth")
-            .and_then(|v| num(v).ok())
-            .unwrap_or(1.5)
-            .clamp(0.0, 512.),
+        width: if st.get("strokeColor") == Some(&"none") {
+            0.
+        } else {
+            st.get("strokeWidth")
+                .and_then(|v| num(v).ok())
+                .unwrap_or(1.5)
+                .clamp(0.0, 512.)
+        },
         color: edge_color,
         dash: if st.get("dashed") == Some(&"1") {
             vec![6., 4.]
@@ -527,6 +536,7 @@ fn edge_stroke(st: &Style) -> Stroke {
         ..Default::default()
     };
     let arrow = |k| match st.get(k).copied() {
+        Some("classic") => Arrow::Stealth,
         Some("open") => Arrow::Open,
         Some("diamond") => Arrow::Diamond,
         Some("oval") => Arrow::Oval,
@@ -549,7 +559,9 @@ fn direction(st: &Style) -> Option<bool> {
 
 /// Reuse the bounded XML/decompression path, but retain cell IDs and attachments
 /// that would otherwise be lost when lowering to display items.
-pub(crate) fn editable(bytes: &[u8]) -> Result<Vec<DiagramPage>> {
+pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
+    let mut simplified = false;
+    let mut remaining = SCENE_LIMIT;
     let doc = xml(std::str::from_utf8(bytes)?)?;
     let mut pages = Vec::new();
     let mut next_id = 2;
@@ -564,6 +576,71 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<Vec<DiagramPage>> {
             nodes: vec![],
             edges: vec![],
         };
+        // Index first so parent offsets are independent of XML order. Bound
+        // ancestor work even for cyclic or adversarial parent references.
+        let mut indexed = HashMap::new();
+        for c in cells.clone() {
+            if let Some(id) = cell_id(c) {
+                ensure!(indexed.insert(id, c).is_none(), "duplicate cell id");
+            }
+            let st = style(field(c, "style").unwrap_or_default());
+            for object in [c, wrapper(c)] {
+                ensure!(
+                    field(object, "link").is_none() && !st.contains_key("link"),
+                    "links require the viewer"
+                );
+                ensure!(
+                    field(object, "locked") != Some("1")
+                        && st.get("locked") != Some(&"1")
+                        && st.get("movable") != Some(&"0")
+                        && st.get("editable") != Some(&"0"),
+                    "locked objects require the viewer"
+                );
+                ensure!(
+                    field(object, "visible") != Some("0")
+                        && field(object, "collapsed") != Some("1"),
+                    "hidden or collapsed content requires the viewer"
+                );
+            }
+            simplified |= wrapper(c) != c
+                || st.get("html") == Some(&"1")
+                || st.keys().any(|k| {
+                    matches!(
+                        *k,
+                        "gradientColor" | "fontFamily" | "fontStyle" | "shadow" | "curved"
+                    )
+                })
+                || st.get("align").is_some_and(|v| *v != "center")
+                || st.get("verticalAlign").is_some_and(|v| *v != "middle")
+                || (field(c, "vertex") != Some("1")
+                    && field(c, "edge") != Some("1")
+                    && !cell_label(c).is_empty());
+        }
+        let parent_offset = |cell: Node| -> Result<(f32, f32)> {
+            let mut parent = field(cell, "parent");
+            let (mut x, mut y) = (0., 0.);
+            for _ in 0..64 {
+                let Some(id) = parent else { return Ok((x, y)) };
+                let Some(&p) = indexed.get(id) else {
+                    ensure!(matches!(id, "0" | "1"), "missing parent");
+                    return Ok((x, y));
+                };
+                ensure!(
+                    field(p, "edge") != Some("1"),
+                    "edge children require the viewer"
+                );
+                if field(p, "vertex") == Some("1") {
+                    let geom = p
+                        .children()
+                        .find(|n| tag(*n) == "mxGeometry")
+                        .context("missing parent geometry")?;
+                    x += val(geom, "x", 0.)?;
+                    y += val(geom, "y", 0.)?;
+                }
+                parent = field(p, "parent");
+            }
+            bail!("cyclic or deeply nested parents")
+        };
         let mut ids = HashMap::new();
         for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
             let raw = field(c, "style").unwrap_or_default();
@@ -573,6 +650,14 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<Vec<DiagramPage>> {
                 .copied()
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
             ensure!(!st.contains_key("image"), "unsupported image");
+            if key == "group" {
+                ensure!(
+                    cell_label(c).is_empty() && !st.contains_key("rotation"),
+                    "unsupported group content"
+                );
+                simplified = true;
+                continue;
+            }
             let kind = match key {
                 "text" => NodeKind::TextBox,
                 "ellipse" => NodeKind::Ellipse,
@@ -593,12 +678,14 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<Vec<DiagramPage>> {
                 .find(|n| tag(*n) == "mxGeometry")
                 .context("missing geometry")?;
             ensure!(field(geom, "relative") != Some("1"), "relative geometry");
-            let b = bounds(geom)?;
-            ensure!(
-                ids.insert(field(c, "id").context("missing id")?, (next_id, b))
-                    .is_none(),
-                "duplicate id"
-            );
+            let mut b = bounds(geom)?;
+            let (dx, dy) = parent_offset(c)?;
+            b.x += dx;
+            b.y += dy;
+            simplified |= field(c, "parent")
+                .and_then(|id| indexed.get(id))
+                .is_some_and(|p| field(*p, "vertex") == Some("1"));
+            ids.insert(cell_id(c).context("missing id")?, (next_id, b));
             let paint = |key: &str, opacity: &str, default: Color| {
                 let mut rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
                 if let Some(pct) = st
@@ -616,10 +703,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<Vec<DiagramPage>> {
                 kind,
                 bounds: b,
                 rotation_deg: number("rotation", 0.)?,
-                label: content(
-                    field(c, "value").unwrap_or_default(),
-                    st.get("html") == Some(&"1"),
-                ),
+                label: content(cell_label(c), st.get("html") == Some(&"1")),
                 rtl: direction(&st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
                     .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
@@ -639,7 +723,12 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<Vec<DiagramPage>> {
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             let st = style(field(c, "style").unwrap_or_default());
-            let point = |pt: Node| -> Result<_> { Ok((val(pt, "x", 0.)?, val(pt, "y", 0.)?)) };
+            let (dx, dy) = parent_offset(c)?;
+            simplified |= field(c, "parent")
+                .and_then(|id| indexed.get(id))
+                .is_some_and(|p| field(*p, "vertex") == Some("1"));
+            let point =
+                |pt: Node| -> Result<_> { Ok((dx + val(pt, "x", 0.)?, dy + val(pt, "y", 0.)?)) };
             let endpoint =
                 |key: &str, terminal: &str, x: &str, y: &str, other: &str| -> Result<_> {
                     if let Some(id) = field(c, key) {
@@ -691,18 +780,20 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<Vec<DiagramPage>> {
                 from_point,
                 to_point,
                 waypoints,
-                label: content(
-                    field(c, "value").unwrap_or_default(),
-                    st.get("html") == Some(&"1"),
-                ),
+                label: content(cell_label(c), st.get("html") == Some(&"1")),
                 rtl: direction(&st),
                 stroke: edge_stroke(&st),
                 orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
             });
             next_id += 1;
         }
+        // Charge expanded geometry before retaining the page or decompressing
+        // another. Drop the temporary scene immediately.
+        remaining = remaining
+            .checked_sub(scene_cost(&page.lower()?.items))
+            .context("expanded scene limit")?;
         pages.push(page);
         Ok(())
     })?;
-    Ok(pages)
+    Ok((pages, simplified))
 }
