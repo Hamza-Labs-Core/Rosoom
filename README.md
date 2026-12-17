@@ -23,8 +23,8 @@ Omit the filename for the built-in example. Drag to pan, use the wheel or ± to 
 
 Run `rosoom edit` for a blank diagram or `rosoom --edit docs/example.drawio` to edit a copy. Bare filenames still open in the read-only viewer.
 
-* Click a preset to insert it. Drag the selection or one of its eight handles, or enter precise values in the inspector. Press Enter to commit a field. Shift-click additional shapes to align them.
-* Choose **Connect** and click a source port and a target port. Click the line to change its stroke, label or arrowheads. The orthogonal router accounts for both endpoint boxes. Other shapes may intersect the route.
+* Click a preset to insert it. Drag the selection or one of its eight handles, or enter precise values in the inspector. Labels update as you type. Press Enter to commit a numeric field. Shift-click additional shapes to align them.
+* Choose **Connect** and click a source port and a target port. Click the line to change its stroke, label or arrowheads. Click either arrowhead control to cycle through none, triangle, open, diamond and oval. The orthogonal router accounts for both endpoint boxes. Other shapes may intersect the route.
 * Use **V** to select, **C** to connect, **R/O/D/T** to add a rectangle, ellipse, diamond or text box, and **Delete** to remove a selection. Use **Ctrl+Z** and **Ctrl+Y** or **Ctrl+Shift+Z** for history.
 * The rail toggles the shape and page library, grid and inspector. Use the wheel or zoom stepper to zoom, then click the percentage to fit. The status bar switches language and theme.
 * **Ctrl+S** saves all pages to a new `.drawio` path. Further saves update that copy while it remains unchanged on disk. **Export** creates a new file and leaves the dirty state alone. Choose a `.drawio` extension for the whole diagram or `.svg` or `.png` for the current page. Relative paths use the working directory.

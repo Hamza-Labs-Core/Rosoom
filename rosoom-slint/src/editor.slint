@@ -26,7 +26,7 @@ component Inspector inherits Rectangle {
             VerticalLayout {
                 padding: 14px; spacing: 10px;
                 Caption { text: root.item.edge ? (Skin.rtl ? "تسمية الموصل" : "Connector label") : (Skin.rtl ? "تسمية الشكل" : "Shape label"); }
-                Entry { value: root.item.label; rtl: root.item.rtl; enabled: root.item.node || root.item.edge; submit(v) => { root.edit(Field.label,v); } }
+                Entry { live: true; value: root.item.label; rtl: root.item.rtl; enabled: root.item.node || root.item.edge; submit(v) => { root.edit(Field.label,v); } }
                 Rectangle {
                     height: 28px; background: Skin.subtle; border-radius: 6px;
                     Tool { x: 2px; y: 2px; width: 105px; tab: true; active: !root.item.rtl; label: "English · LTR"; enabled: root.item.node || root.item.edge; clicked => { root.edit(Field.direction,"ltr"); } }
@@ -196,8 +196,8 @@ export component EditorWindow inherits Window {
                         Text { font-size: 11.5px; color: Skin.muted; text: root.dirty ? (root.rtl ? "غير محفوظ" : "Unsaved") : (root.rtl ? "محفوظ" : "Saved"); }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    Tool { label: root.rtl ? "حفظ" : "Save"; ghost: true; enabled: root.dirty || root.destination == ""; clicked => { keys.focus(); root.save(); } }
-                    Tool { label: root.rtl ? "تصدير  ⇩" : "⇩  Export"; primary: true; clicked => { keys.focus(); root.file-dialog(true); } }
+                    Tool { width: 68px; label: root.rtl ? "حفظ" : "Save"; ghost: true; enabled: root.dirty || root.destination == ""; clicked => { keys.focus(); root.save(); } }
+                    Tool { width: 92px; label: root.rtl ? "تصدير  ⇩" : "⇩  Export"; primary: true; clicked => { keys.focus(); root.file-dialog(true); } }
                 }
             }
             Rectangle {

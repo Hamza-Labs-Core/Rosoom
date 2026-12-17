@@ -251,3 +251,42 @@ fn connector_style_survives_drawio_and_svg() {
     let restored = DiagramSession::from_drawio(detached.as_bytes()).unwrap();
     assert_eq!(restored.pages()[0].edges[0].from_point, Some((100., 45.)));
 }
+
+#[test]
+fn window_pointer_mapping_tracks_the_mirrored_rails() {
+    use slint::{
+        LogicalPosition, LogicalSize,
+        platform::{PointerEventButton, WindowEvent},
+    };
+    let ui = window();
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    let button = PointerEventButton::Left;
+    let drag = |x: f32, y: f32, dx: f32, dy: f32| {
+        let position = LogicalPosition::new(x, y);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        let position = LogicalPosition::new(x + dx, y + dy);
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    drag(1200., 172., 0., 0.);
+    assert_eq!(ui.get_nodes(), 1);
+    let scale = ui.get_scale();
+    let node = ui.get_selection();
+    let cx = 666. + (node.left + node.w / 2. - 480.) * scale;
+    let cy = 449. + (node.top + node.h / 2. - 320.) * scale;
+    drag(cx, cy, 50. * scale, 30. * scale);
+    assert!((ui.get_selection().left - node.left - 50.).abs() < 0.01);
+    assert!((ui.get_selection().top - node.top - 30.).abs() < 0.01);
+    drag(1336., 79., 0., 0.);
+    assert!(!ui.get_rail_open());
+    ui.invoke_toggle_language();
+    drag(24., 79., 0., 0.);
+    assert!(ui.get_rail_open());
+    drag(130., 216., 0., 0.);
+    assert_eq!(ui.get_nodes(), 2);
+    drag(24., 163., 0., 0.);
+    assert!(!ui.get_inspector_open());
+}

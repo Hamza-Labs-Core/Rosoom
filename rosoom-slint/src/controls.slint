@@ -84,11 +84,12 @@ export component Entry inherits Rectangle {
     in property <string> value;
     in property <bool> rtl;
     in property <bool> enabled: true;
+    in property <bool> live;
     callback submit(string);
     height: 30px;
     background: Skin.subtle; border-radius: 6px;
     border-width: 1px; border-color: input.has-focus ? Skin.cursor : Skin.line;
-    changed value => { input.text = root.value; }
+    changed value => { if input.text != root.value { input.text = root.value; } }
     HorizontalLayout {
         padding-left: 8px; padding-right: 8px; spacing: 4px;
         Text {
@@ -101,6 +102,7 @@ export component Entry inherits Rectangle {
             enabled: root.enabled;
             vertical-alignment: center;
             horizontal-alignment: root.rtl ? right : left;
+            edited => { if root.live { root.submit(self.text); } }
             changed has-focus => { if !self.has-focus && self.text != root.value { root.submit(self.text); self.text = root.value; } }
             accepted => { if self.text != root.value { root.submit(self.text); self.text = root.value; } }
         }
