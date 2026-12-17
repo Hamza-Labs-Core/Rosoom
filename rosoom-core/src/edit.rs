@@ -244,7 +244,7 @@ fn simplify_orthogonal(s: (f32, f32), e: (f32, f32), mids: Vec<(f32, f32)>) -> V
         }
     }
     // Collapse consecutive collinear points (keeping only true corners).
-    let mut out = Vec::with_capacity(full.len());
+    let mut out: Vec<(f32, f32)> = Vec::with_capacity(full.len());
     for pt in full {
         while out.len() >= 2 {
             let a = out[out.len() - 2];
