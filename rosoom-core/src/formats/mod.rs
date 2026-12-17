@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     io::{Cursor, Read},
 };
-mod drawio;
+pub(crate) mod drawio;
 pub(crate) mod office;
 pub(crate) mod svg;
 const MAX: usize = 8 * 1024 * 1024;

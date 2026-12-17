@@ -42,16 +42,21 @@ pub fn png(mut b: &[u8]) -> Result<String> {
     bail!("no draw.io PNG metadata")
 }
 pub fn load(d: &mut Document, root: Node) -> Result<()> {
+    visit_models(root, |m, name| model(d, m, name))
+}
+
+fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> Result<()> {
     if tag(root) == "mxGraphModel" {
-        return model(d, root, "1");
+        return visit(root, "1");
     }
     ensure!(tag(root) == "mxfile", "expected mxfile");
     let mut total = 0;
-    for n in root.children().filter(|n| tag(*n) == "diagram") {
-        ensure!(d.pages.len() < 64, "page limit");
+    for (index, n) in root.children().filter(|n| tag(*n) == "diagram").enumerate() {
+        ensure!(index < 64, "page limit");
+
         let name = field(n, "name").unwrap_or("Diagram");
         if let Some(m) = n.first_element_child() {
-            model(d, m, name)?
+            visit(m, name)?
         } else {
             let text = n.text().context("empty diagram")?.trim();
             let source = if text.starts_with('<') {
@@ -70,7 +75,7 @@ pub fn load(d: &mut Document, root: Node) -> Result<()> {
             };
             total += source.len();
             ensure!(total <= MAX, "page expansion limit");
-            model(d, xml(&source)?.root_element(), name)?
+            visit(xml(&source)?.root_element(), name)?
         }
     }
     Ok(())
@@ -215,6 +220,12 @@ fn edge_label(p: &mut Page, c: Node, points: &[(f32, f32)]) -> Result<()> {
         &style(field(c, "style").unwrap_or("")),
     )
 }
+type Endpoint = (
+    (f32, f32),
+    Option<(Box2, f32)>,
+    bool,
+    Option<crate::edit::PortDir>,
+);
 fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
     let mut p = Page::new(
@@ -386,15 +397,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     }
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
         let st = style(field(c, "style").unwrap_or(""));
-        let resolve_end = |key: &str,
-                           x_key: &str,
-                           y_key: &str|
-         -> Result<(
-            (f32, f32),
-            Option<(Box2, f32)>,
-            bool,
-            Option<crate::edit::PortDir>,
-        )> {
+        let resolve_end = |key: &str, x_key: &str, y_key: &str| -> Result<Endpoint> {
             if let Some(id) = field(c, key)
                 && let Some(&b) = boxes.get(id)
             {
@@ -475,38 +478,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             points.extend_from_slice(&waypoints);
             points.push(clip_vertex(dst.1, dst.2, dst.0, last_toward));
         }
-        let mut edge_color = st.get("strokeColor").and_then(|s| color(s)).unwrap_or(INK);
-        if let Some(pct) = st
-            .get("strokeOpacity")
-            .or_else(|| st.get("opacity"))
-            .and_then(|v| num(v).ok())
-        {
-            edge_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
-        }
-        let mut stroke = Stroke {
-            width: st
-                .get("strokeWidth")
-                .and_then(|v| num(v).ok())
-                .unwrap_or(1.5)
-                .clamp(0.0, 512.),
-            color: edge_color,
-            dash: if st.get("dashed") == Some(&"1") {
-                vec![6., 4.]
-            } else {
-                vec![]
-            },
-            start_arrow: st.get("startArrow").is_some_and(|v| *v != "none"),
-            end_arrow: st.get("endArrow") != Some(&"none"),
-            ..Default::default()
-        };
-        let arrow = |k| match st.get(k).copied() {
-            Some("open") => Arrow::Open,
-            Some("diamond") => Arrow::Diamond,
-            Some("oval") => Arrow::Oval,
-            _ => Arrow::Triangle,
-        };
-        stroke.start_kind = arrow("startArrow");
-        stroke.end_kind = arrow("endArrow");
+        let stroke = edge_stroke(&st);
         let id = field(c, "id").unwrap_or("");
         let (x, y) = edge_position(&points, 0.5, 0.);
         if !id.is_empty() {
@@ -527,4 +499,210 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     }
     push_page(d, p)?;
     Ok(())
+}
+
+fn edge_stroke(st: &Style) -> Stroke {
+    let mut edge_color = st.get("strokeColor").and_then(|s| color(s)).unwrap_or(INK);
+    if let Some(pct) = st
+        .get("strokeOpacity")
+        .or_else(|| st.get("opacity"))
+        .and_then(|v| num(v).ok())
+    {
+        edge_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+    }
+    let mut stroke = Stroke {
+        width: st
+            .get("strokeWidth")
+            .and_then(|v| num(v).ok())
+            .unwrap_or(1.5)
+            .clamp(0.0, 512.),
+        color: edge_color,
+        dash: if st.get("dashed") == Some(&"1") {
+            vec![6., 4.]
+        } else {
+            vec![]
+        },
+        start_arrow: st.get("startArrow").is_some_and(|v| *v != "none"),
+        end_arrow: st.get("endArrow") != Some(&"none"),
+        ..Default::default()
+    };
+    let arrow = |k| match st.get(k).copied() {
+        Some("open") => Arrow::Open,
+        Some("diamond") => Arrow::Diamond,
+        Some("oval") => Arrow::Oval,
+        _ => Arrow::Triangle,
+    };
+    stroke.start_kind = arrow("startArrow");
+    stroke.end_kind = arrow("endArrow");
+    stroke
+}
+
+use crate::edit::{DiagramEdge, DiagramNode, DiagramPage, NodeKind, Port};
+
+fn direction(st: &Style) -> Option<bool> {
+    match st.get("textDirection").copied() {
+        Some("rtl") => Some(true),
+        Some("ltr") => Some(false),
+        _ => None,
+    }
+}
+
+/// Reuse the bounded XML/decompression path, but retain cell IDs and attachments
+/// that would otherwise be lost when lowering to display items.
+pub(crate) fn editable(bytes: &[u8]) -> Result<Vec<DiagramPage>> {
+    let doc = xml(std::str::from_utf8(bytes)?)?;
+    let mut pages = Vec::new();
+    let mut next_id = 2;
+    visit_models(doc.root_element(), |m, name| {
+        ensure!(tag(m) == "mxGraphModel", "expected graph");
+        let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
+        ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
+        let mut page = DiagramPage {
+            name: name.to_owned(),
+            width: val(m, "pageWidth", 850.)?,
+            height: val(m, "pageHeight", 1100.)?,
+            nodes: vec![],
+            edges: vec![],
+        };
+        let mut ids = HashMap::new();
+        for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
+            let raw = field(c, "style").unwrap_or_default();
+            let st = style(raw);
+            let key = st
+                .get("shape")
+                .copied()
+                .unwrap_or(raw.split(';').next().unwrap_or_default());
+            ensure!(!st.contains_key("image"), "unsupported image");
+            let kind = match key {
+                "text" => NodeKind::TextBox,
+                "ellipse" => NodeKind::Ellipse,
+                "rhombus" => NodeKind::Diamond,
+                "parallelogram" => NodeKind::Parallelogram,
+                "cylinder" | "cylinder3" => NodeKind::Cylinder,
+                "" | "rectangle" | "rect" => NodeKind::Rectangle,
+                s if s.contains('=') => NodeKind::Rectangle,
+                _ => bail!("unsupported shape"),
+            };
+            let kind = if kind == NodeKind::Rectangle && st.get("rounded") == Some(&"1") {
+                NodeKind::RoundedRect
+            } else {
+                kind
+            };
+            let geom = c
+                .children()
+                .find(|n| tag(*n) == "mxGeometry")
+                .context("missing geometry")?;
+            ensure!(field(geom, "relative") != Some("1"), "relative geometry");
+            let b = bounds(geom)?;
+            ensure!(
+                ids.insert(field(c, "id").context("missing id")?, (next_id, b))
+                    .is_none(),
+                "duplicate id"
+            );
+            let paint = |key: &str, opacity: &str, default: Color| {
+                let mut rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
+                if let Some(pct) = st
+                    .get(opacity)
+                    .or_else(|| st.get("opacity"))
+                    .and_then(|v| num(v).ok())
+                {
+                    rgba[3] = (pct.clamp(0., 100.) * 2.55).round() as u8;
+                }
+                rgba
+            };
+            let number = |key: &str, default: f32| st.get(key).map_or(Ok(default), |v| num(v));
+            page.nodes.push(DiagramNode {
+                id: next_id,
+                kind,
+                bounds: b,
+                rotation_deg: number("rotation", 0.)?,
+                label: content(
+                    field(c, "value").unwrap_or_default(),
+                    st.get("html") == Some(&"1"),
+                ),
+                rtl: direction(&st),
+                fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
+                    .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
+                stroke: paint("strokeColor", "strokeOpacity", INK),
+                stroke_width: if kind == NodeKind::TextBox || st.get("strokeColor") == Some(&"none")
+                {
+                    0.
+                } else {
+                    number("strokeWidth", 1.5)?
+                },
+                font_size: number("fontSize", 16.)?,
+                text_color: st.get("fontColor").and_then(|v| color(v)).unwrap_or(INK),
+                locked: false,
+                group_id: None,
+            });
+            next_id += 1;
+        }
+        for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
+            let st = style(field(c, "style").unwrap_or_default());
+            let point = |pt: Node| -> Result<_> { Ok((val(pt, "x", 0.)?, val(pt, "y", 0.)?)) };
+            let endpoint =
+                |key: &str, terminal: &str, x: &str, y: &str, other: &str| -> Result<_> {
+                    if let Some(id) = field(c, key) {
+                        let &(node, b) = ids.get(id).context("missing endpoint")?;
+                        let port = if let (Some(rx), Some(ry)) = (st.get(x), st.get(y)) {
+                            match (num(rx)?, num(ry)?) {
+                                (0.5, 0.) => Port::North,
+                                (0.5, 1.) => Port::South,
+                                (0., 0.5) => Port::West,
+                                (1., 0.5) => Port::East,
+                                (0.5, 0.5) => Port::Center,
+                                _ => bail!("unsupported anchor"),
+                            }
+                        } else if let Some((_, target)) = field(c, other).and_then(|v| ids.get(v)) {
+                            let dx = target.center().0 - b.center().0;
+                            let dy = target.center().1 - b.center().1;
+                            if dx.abs() >= dy.abs() {
+                                if dx >= 0. { Port::East } else { Port::West }
+                            } else if dy >= 0. {
+                                Port::South
+                            } else {
+                                Port::North
+                            }
+                        } else {
+                            Port::Center
+                        };
+                        Ok((Some((node, port)), None))
+                    } else {
+                        let pt = c
+                            .descendants()
+                            .find(|n| field(*n, "as") == Some(terminal))
+                            .context("missing terminal")?;
+                        Ok((None, Some(point(pt)?)))
+                    }
+                };
+            let (from_node, from_point) =
+                endpoint("source", "sourcePoint", "exitX", "exitY", "target")?;
+            let (to_node, to_point) =
+                endpoint("target", "targetPoint", "entryX", "entryY", "source")?;
+            let waypoints = c
+                .descendants()
+                .filter(|n| tag(*n) == "mxPoint" && field(*n, "as").is_none())
+                .map(point)
+                .collect::<Result<Vec<_>>>()?;
+            page.edges.push(DiagramEdge {
+                id: next_id,
+                from_node,
+                to_node,
+                from_point,
+                to_point,
+                waypoints,
+                label: content(
+                    field(c, "value").unwrap_or_default(),
+                    st.get("html") == Some(&"1"),
+                ),
+                rtl: direction(&st),
+                stroke: edge_stroke(&st),
+                orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
+            });
+            next_id += 1;
+        }
+        pages.push(page);
+        Ok(())
+    })?;
+    Ok(pages)
 }

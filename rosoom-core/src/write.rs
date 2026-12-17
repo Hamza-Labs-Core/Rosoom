@@ -74,7 +74,8 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">\n\
          <defs><marker id=\"arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\">\
-         <path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#233952\"/></marker></defs>\n",
+         <path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#233952\"/></marker>\
+         <marker id=\"start\" viewBox=\"0 0 10 10\" refX=\"1\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M 10 0 L 0 5 L 10 10 z\" fill=\"#233952\"/></marker></defs>\n",
         page.width, page.height, page.width, page.height
     ));
 
@@ -201,6 +202,11 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
             }
             pts_str.push_str(&format!("{px},{py}"));
         }
+        let start_m = if edge.stroke.start_arrow {
+            " marker-start=\"url(#start)\""
+        } else {
+            ""
+        };
         let end_m = if edge.stroke.end_arrow {
             " marker-end=\"url(#arrow)\""
         } else {
@@ -208,7 +214,7 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
         };
         if edge.stroke.width > 0.0 {
             out.push_str(&format!(
-                "<polyline points=\"{pts_str}\" fill=\"none\" stroke=\"{sh}\" stroke-opacity=\"{sa:.3}\" stroke-width=\"{}\"{end_m}/>\n",
+                "<polyline points=\"{pts_str}\" fill=\"none\" stroke=\"{sh}\" stroke-opacity=\"{sa:.3}\" stroke-width=\"{}\"{start_m}{end_m}/>\n",
                 edge.stroke.width
             ));
         }
@@ -310,6 +316,27 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                     edge.stroke.width
                 )
             };
+            let marker = |enabled, kind| {
+                if !enabled {
+                    "none"
+                } else {
+                    match kind {
+                        crate::Arrow::Open => "open",
+                        crate::Arrow::Diamond => "diamond",
+                        crate::Arrow::Oval => "oval",
+                        crate::Arrow::Stealth => "classic",
+                        crate::Arrow::Triangle => "block",
+                    }
+                }
+            };
+            edge_style.push_str(&format!(
+                "startArrow={};endArrow={};",
+                marker(edge.stroke.start_arrow, edge.stroke.start_kind),
+                marker(edge.stroke.end_arrow, edge.stroke.end_kind)
+            ));
+            if !edge.stroke.dash.is_empty() {
+                edge_style.push_str("dashed=1;");
+            }
             if edge.stroke.color[3] < 255 {
                 edge_style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
             }
@@ -390,7 +417,7 @@ pub fn save_drawio_atomic(
     protected_input: Option<&Path>,
 ) -> Result<()> {
     let xml = write_drawio(session)?;
-    write_atomic_text(&xml, target, protected_input)
+    write_atomic(xml.as_bytes(), target, protected_input, true)
 }
 
 /// Atomically save one page of a [`DiagramSession`] as sanitized SVG 1.1, refusing to silently
@@ -402,10 +429,21 @@ pub fn save_svg_atomic(
     protected_input: Option<&Path>,
 ) -> Result<()> {
     let svg = write_svg(session, page_idx)?;
-    write_atomic_text(&svg, target, protected_input)
+    write_atomic(svg.as_bytes(), target, protected_input, true)
 }
 
-fn write_atomic_text(content: &str, target: &Path, protected_input: Option<&Path>) -> Result<()> {
+/// Publish a new file without replacing any existing directory entry, even if
+/// another process creates it while the temporary file is being written.
+pub fn create_atomic(content: &[u8], target: &Path) -> Result<()> {
+    write_atomic(content, target, None, false)
+}
+
+fn write_atomic(
+    content: &[u8],
+    target: &Path,
+    protected_input: Option<&Path>,
+    replace: bool,
+) -> Result<()> {
     ensure!(
         !protected_input.is_some_and(|src| paths_alias(src, target)),
         "refusing to overwrite protected input diagram"
@@ -443,7 +481,7 @@ fn write_atomic_text(content: &str, target: &Path, protected_input: Option<&Path
         bail!("failed to allocate unique temporary diagram file");
     };
     let write_res = file
-        .write_all(content.as_bytes())
+        .write_all(content)
         .and_then(|_| {
             if let Some(perms) = existing_perms {
                 file.set_permissions(perms)?;
@@ -457,7 +495,12 @@ fn write_atomic_text(content: &str, target: &Path, protected_input: Option<&Path
         return Err(err).context("write temporary diagram");
     }
     drop(file);
-    if let Err(err) = fs::rename(&temp, target) {
+    let publish = if replace {
+        fs::rename(&temp, target)
+    } else {
+        fs::hard_link(&temp, target).and_then(|()| fs::remove_file(&temp))
+    };
+    if let Err(err) = publish {
         let _ = fs::remove_file(&temp);
         return Err(err).context("commit saved diagram");
     }

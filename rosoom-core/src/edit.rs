@@ -129,19 +129,6 @@ pub(crate) enum PortDir {
 }
 
 impl PortDir {
-    fn is_horizontal(self) -> bool {
-        matches!(self, Self::East | Self::West)
-    }
-
-    fn unit(self) -> (f32, f32) {
-        match self {
-            Self::East => (1.0, 0.0),
-            Self::West => (-1.0, 0.0),
-            Self::South => (0.0, 1.0),
-            Self::North => (0.0, -1.0),
-        }
-    }
-
     fn leaves_forward(self, dx: f32, dy: f32) -> bool {
         match self {
             Self::East => dx > 1e-2 && dy.abs() <= 1e-2,
@@ -236,16 +223,11 @@ fn segment_clears_box(a: (f32, f32), b: (f32, f32), r: Box2) -> bool {
 fn simplify_orthogonal(s: (f32, f32), e: (f32, f32), mids: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     let mut full = Vec::with_capacity(mids.len() + 2);
     full.push(s);
-    for pt in mids {
-        if let Some(&last) = full.last() {
-            if (pt.0 - last.0).abs() > 1e-3 || (pt.1 - last.1).abs() > 1e-3 {
-                full.push(pt);
-            }
-        }
-    }
-    if let Some(&last) = full.last() {
-        if (e.0 - last.0).abs() > 1e-3 || (e.1 - last.1).abs() > 1e-3 {
-            full.push(e);
+    for pt in mids.into_iter().chain([e]) {
+        if let Some(&last) = full.last()
+            && ((pt.0 - last.0).abs() > 1e-3 || (pt.1 - last.1).abs() > 1e-3)
+        {
+            full.push(pt);
         }
     }
     // Collapse consecutive collinear points (keeping only true corners).
@@ -323,31 +305,10 @@ fn route_is_clean(
         }
         let is_first = idx == 0;
         let is_last = idx + 2 == pts.len();
-        if let Some(sb) = start_box {
-            if !is_first && !segment_clears_box(seg[0], seg[1], sb) {
-                return false;
-            }
-        }
-        if let Some(eb) = end_box {
-            if !is_last && !segment_clears_box(seg[0], seg[1], eb) {
-                return false;
-            }
-        }
-        // Even first/last segments must not cross the *opposite* box (unless the entire
-        // route is a single straight segment directly connecting the two ports).
-        if is_first && !is_last {
-            if let Some(eb) = end_box {
-                if !segment_clears_box(seg[0], seg[1], eb) {
-                    return false;
-                }
-            }
-        }
-        if is_last && !is_first {
-            if let Some(sb) = start_box {
-                if !segment_clears_box(seg[0], seg[1], sb) {
-                    return false;
-                }
-            }
+        if (!is_first && start_box.is_some_and(|b| !segment_clears_box(seg[0], seg[1], b)))
+            || (!is_last && end_box.is_some_and(|b| !segment_clears_box(seg[0], seg[1], b)))
+        {
+            return false;
         }
     }
     true
@@ -365,12 +326,14 @@ fn outward_stub_point(
         PortDir::East => {
             let edge = own_box.map_or(pt.0, |b| (b.x + b.w).max(pt.0));
             let mut x = edge + stub;
-            if let Some(ob) = other_box {
-                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob.x > edge {
-                    let mid = (edge + ob.x) * 0.5;
-                    if x > mid {
-                        x = mid;
-                    }
+            if let Some(ob) = other_box
+                && pt.1 > ob.y + EPS
+                && pt.1 < ob.y + ob.h - EPS
+                && ob.x > edge
+            {
+                let mid = (edge + ob.x) * 0.5;
+                if x > mid {
+                    x = mid;
                 }
             }
             (x, pt.1)
@@ -392,12 +355,14 @@ fn outward_stub_point(
         PortDir::South => {
             let edge = own_box.map_or(pt.1, |b| (b.y + b.h).max(pt.1));
             let mut y = edge + stub;
-            if let Some(ob) = other_box {
-                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob.y > edge {
-                    let mid = (edge + ob.y) * 0.5;
-                    if y > mid {
-                        y = mid;
-                    }
+            if let Some(ob) = other_box
+                && pt.0 > ob.x + EPS
+                && pt.0 < ob.x + ob.w - EPS
+                && ob.y > edge
+            {
+                let mid = (edge + ob.y) * 0.5;
+                if y > mid {
+                    y = mid;
                 }
             }
             (pt.0, y)
@@ -643,15 +608,15 @@ pub(crate) fn orthogonal_elbows(
                 continue;
             }
             let next_pt = (xs[nix], ys[niy]);
-            if let Some(sb) = start_box {
-                if !segment_clears_box(cur_pt, next_pt, sb) {
-                    continue;
-                }
+            if let Some(sb) = start_box
+                && !segment_clears_box(cur_pt, next_pt, sb)
+            {
+                continue;
             }
-            if let Some(eb) = end_box {
-                if !segment_clears_box(cur_pt, next_pt, eb) {
-                    continue;
-                }
+            if let Some(eb) = end_box
+                && !segment_clears_box(cur_pt, next_pt, eb)
+            {
+                continue;
             }
             let step_len = (next_pt.0 - cur_pt.0).abs() + (next_pt.1 - cur_pt.1).abs();
             let bend = if last_d < 4 && last_d != nd {
@@ -812,6 +777,45 @@ impl DiagramSession {
             redo_stack: VecDeque::new(),
             history_bytes: 0,
         })
+    }
+
+    /// Import the supported diagrams.net subset without creating undo checkpoints.
+    pub fn from_drawio(bytes: &[u8]) -> Result<Self> {
+        let pages = crate::formats::drawio::editable(bytes)?;
+        ensure!(
+            !pages.is_empty() && pages.len() <= MAX_PAGES,
+            "invalid page count"
+        );
+        ensure!(
+            session_text_bytes(&pages) <= MAX_SESSION_TEXT_BYTES,
+            "text limit"
+        );
+        let mut session = Self::new_blank(1., 1.)?;
+        for page in &pages {
+            validate_size(page.width, page.height)?;
+            ensure!(
+                page.name.len() <= 128 && page.nodes.len() + page.edges.len() <= MAX_CELLS_PER_PAGE,
+                "page limit"
+            );
+            for node in &page.nodes {
+                validate_box(node.bounds)?;
+                ensure!(
+                    node.label.len() <= MAX_LABEL_BYTES
+                        && (1.0..=512.).contains(&node.font_size)
+                        && (0.0..=64.).contains(&node.stroke_width),
+                    "invalid node"
+                );
+            }
+            for edge in &page.edges {
+                ensure!(
+                    edge.label.len() <= MAX_LABEL_BYTES && (0.0..=64.).contains(&edge.stroke.width),
+                    "invalid edge"
+                );
+            }
+            session.next_id += (page.nodes.len() + page.edges.len()) as u64;
+        }
+        session.pages = pages;
+        Ok(session)
     }
 
     pub fn pages(&self) -> &[DiagramPage] {
@@ -1284,8 +1288,10 @@ impl DiagramSession {
         ensure!(has_from && has_to, "connector endpoint node not found");
         self.checkpoint();
         let id = self.alloc_id();
-        let mut stroke = Stroke::default();
-        stroke.end_arrow = true;
+        let stroke = Stroke {
+            end_arrow: true,
+            ..Default::default()
+        };
         self.pages[page_idx].edges.push(DiagramEdge {
             id,
             from_node: Some(from),
@@ -1299,6 +1305,71 @@ impl DiagramSession {
             orthogonal,
         });
         Ok(id)
+    }
+
+    pub fn set_node_ink(&mut self, page: usize, id: u64, ink: Color) -> Result<()> {
+        let index = self
+            .pages
+            .get(page)
+            .and_then(|p| p.nodes.iter().position(|n| n.id == id))
+            .ok_or_else(|| anyhow::anyhow!("node not found"))?;
+        self.checkpoint();
+        self.pages[page].nodes[index].text_color = ink;
+        Ok(())
+    }
+
+    fn edge_index(&self, page: usize, id: u64) -> Result<usize> {
+        self.pages
+            .get(page)
+            .and_then(|p| p.edges.iter().position(|e| e.id == id))
+            .ok_or_else(|| anyhow::anyhow!("edge not found"))
+    }
+
+    pub fn delete_edge(&mut self, page: usize, id: u64) -> Result<()> {
+        let index = self.edge_index(page, id)?;
+        self.checkpoint();
+        self.pages[page].edges.remove(index);
+        Ok(())
+    }
+
+    pub fn set_edge_label(
+        &mut self,
+        page: usize,
+        id: u64,
+        label: String,
+        rtl: Option<bool>,
+    ) -> Result<()> {
+        let index = self.edge_index(page, id)?;
+        ensure!(
+            label.len() <= MAX_LABEL_BYTES
+                && session_text_bytes(&self.pages) - self.pages[page].edges[index].label.len()
+                    + label.len()
+                    <= MAX_SESSION_TEXT_BYTES,
+            "text limit"
+        );
+        self.checkpoint();
+        let edge = &mut self.pages[page].edges[index];
+        edge.label = label;
+        edge.rtl = rtl;
+        Ok(())
+    }
+
+    pub fn set_edge_style(
+        &mut self,
+        page: usize,
+        id: u64,
+        color: Color,
+        width: f32,
+        arrows: (bool, bool),
+    ) -> Result<()> {
+        let index = self.edge_index(page, id)?;
+        ensure!((0.0..=64.).contains(&width), "invalid width");
+        self.checkpoint();
+        let stroke = &mut self.pages[page].edges[index].stroke;
+        stroke.color = color;
+        stroke.width = width;
+        (stroke.start_arrow, stroke.end_arrow) = arrows;
+        Ok(())
     }
 
     /// Resolve the live polyline points of `edge` on `page_idx` (dynamically tracking moved/rotated nodes).
