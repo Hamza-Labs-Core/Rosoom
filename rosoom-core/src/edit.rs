@@ -754,7 +754,7 @@ struct Snapshot {
 
 /// Interactive diagram editing session with bounded undo/redo, port-attached routing, and
 /// lowering to paintable [`crate::Document`].
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DiagramSession {
     pages: Vec<DiagramPage>,
     next_id: u64,
@@ -1497,17 +1497,19 @@ impl DiagramPage {
                     ..TextBox::default()
                 }));
             }
-            if node.rotation_deg.abs() > 0.01 {
-                let (cx, cy) = node.bounds.center();
-                let tf = Transform::from_rotate_at(node.rotation_deg, cx, cy);
-                page.items.push(Item::Group {
-                    opacity: 1.0,
-                    transform: tf,
-                    clip: None,
-                    items: group_items,
-                });
-            } else {
-                page.items.extend(group_items);
+            if !group_items.is_empty() {
+                if node.rotation_deg.abs() > 0.01 {
+                    let (cx, cy) = node.bounds.center();
+                    let tf = Transform::from_rotate_at(node.rotation_deg, cx, cy);
+                    page.items.push(Item::Group {
+                        opacity: 1.0,
+                        transform: tf,
+                        clip: None,
+                        items: group_items,
+                    });
+                } else {
+                    page.items.extend(group_items);
+                }
             }
         }
         // 2. Render connectors & edge labels.

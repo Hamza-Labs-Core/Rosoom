@@ -762,6 +762,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .is_some_and(|p| field(*p, "vertex") == Some("1"));
             let edge_label_text = content(cell_label(c), st.get("html") == Some(&"1"));
             if !edge_label_text.trim().is_empty() {
+                let hidden_stroke = st.get("strokeColor") == Some(&"none");
                 let has_label_overrides = [
                     "labelPosition",
                     "verticalLabelPosition",
@@ -771,16 +772,38 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     "labelBorderColor",
                     "fontStyle",
                     "fontFamily",
-                    "fontSize",
-                    "fontColor",
+                    "whiteSpace",
+                    "overflow",
                 ]
                 .iter()
                 .any(|k| st.contains_key(k))
+                    || [
+                        "spacing",
+                        "spacingTop",
+                        "spacingBottom",
+                        "spacingLeft",
+                        "spacingRight",
+                    ]
+                    .iter()
+                    .any(|k| st.get(k).is_some_and(|v| num(v).ok() != Some(0.0)))
+                    || st
+                        .get("fontSize")
+                        .is_some_and(|v| num(v).ok() != Some(12.0))
+                    || (!hidden_stroke
+                        && st.get("fontColor").is_some_and(|v| {
+                            color(v) != st.get("strokeColor").and_then(|s| color(s))
+                        }))
+                    || (!hidden_stroke
+                        && st
+                            .get("textOpacity")
+                            .is_some_and(|v| num(v).ok() != Some(100.0)))
                     || c.children()
                         .find(|n| tag(*n) == "mxGeometry")
                         .is_some_and(|g| {
-                            field(g, "x").is_some()
-                                || field(g, "y").is_some()
+                            field(g, "x").is_some_and(|v| num(v).ok() != Some(0.0))
+                                || field(g, "y").is_some_and(|v| num(v).ok() != Some(0.0))
+                                || field(g, "width").is_some_and(|v| num(v).ok() != Some(120.0))
+                                || field(g, "height").is_some_and(|v| num(v).ok() != Some(28.0))
                                 || g.children().any(|n| field(n, "as") == Some("offset"))
                         });
                 simplified |= has_label_overrides;

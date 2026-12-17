@@ -403,7 +403,12 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 edge_style.push_str("dashed=1;");
             }
             if edge.stroke.color[3] < 255 {
-                edge_style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
+                let opacity = (sa * 100.0).round() as u32;
+                if edge.stroke.width == 0. {
+                    edge_style.push_str(&format!("textOpacity={opacity};"));
+                } else {
+                    edge_style.push_str(&format!("strokeOpacity={opacity};"));
+                }
             }
             if let Some((_, port)) = edge.from_node {
                 let (ex, ey) = port.drawio_ratio();

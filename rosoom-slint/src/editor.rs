@@ -409,6 +409,28 @@ impl Editor {
         Ok(())
     }
 
+    fn execute_command_with(
+        &mut self,
+        ui: &EditorWindow,
+        cmd: Command,
+        lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
+    ) -> Result<()> {
+        let prev_session = self.session.clone();
+        let prev_page = self.page;
+        let prev_cursor = self.cursor.clone();
+        let outcome = self.command(cmd).and_then(|()| self.sync_with(ui, lower));
+        if outcome.is_err() {
+            self.session = prev_session;
+            self.page = prev_page;
+            self.cursor = prev_cursor;
+            ui.set_page(self.page as i32);
+            ui.set_dirty(self.session.is_dirty());
+            ui.set_can_undo(self.session.can_undo());
+            ui.set_can_redo(self.session.can_redo());
+        }
+        outcome
+    }
+
     fn command(&mut self, cmd: Command) -> Result<()> {
         use Command::*;
         let page = self.page;
@@ -421,6 +443,7 @@ impl Editor {
                 } else {
                     self.session.redo();
                 }
+                self.page = self.page.min(self.session.pages().len() - 1);
                 self.cursor.source = None;
                 if count != self.session.pages().len() {
                     self.cursor = Cursor::default();
@@ -440,6 +463,7 @@ impl Editor {
             }
             DeletePage => {
                 self.session.delete_page(page)?;
+                self.page = self.page.min(self.session.pages().len() - 1);
                 self.cursor = Cursor::default();
             }
             Remove => {
@@ -860,7 +884,29 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
         };
     }
     bind!(on_refresh_theme, |s, w| Ok(()));
-    bind!(on_command, |s, w, cmd| s.command(cmd));
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_command(move |cmd| {
+            if let Some(w) = weak.upgrade() {
+                let s = &mut *state.borrow_mut();
+                w.set_error(Default::default());
+                let result = s
+                    .flush()
+                    .and_then(|()| s.execute_command_with(&w, cmd, DiagramPage::lower));
+                if result.is_err() {
+                    w.set_error(
+                        if w.get_rtl() {
+                            "تعذر تنفيذ العملية. تحقق من القيم أو اختر اسم ملف جديدًا."
+                        } else {
+                            "Could not complete the action. Check the values or choose a new filename."
+                        }
+                        .into(),
+                    );
+                }
+            }
+        });
+    }
     bind!(on_insert, |s, w, index| s.insert(index, w.get_rtl()));
     bind!(on_edit, |s, w, field, value| s.edit(field, &value));
     bind!(on_paint, |s, w, field, c| s.paint(field, rgba(c)));
@@ -1041,16 +1087,74 @@ mod tests {
             [0x11, 0x22, 0x33, 255]
         );
 
-        // P1-3: whitespace-only labels emit no Item::Text, matching draw.io viewer accounting.
+        // P1-3: whitespace-only labels (even rotated) emit no Item::Text or empty rotation group.
         let mut ws_session = DiagramSession::new_blank(800., 600.).unwrap();
         let nid = ws_session
             .add_node(0, NodeKind::TextBox, Box2::new(10., 10., 80., 30.), "   ")
             .unwrap();
-        let _ = nid;
+        ws_session.rotate_node(0, nid, 45.0).unwrap();
         let lowered = ws_session.pages()[0].lower().unwrap();
         assert!(
             lowered.items.is_empty(),
-            "whitespace-only label must not emit Item::Text or charge extra scene units"
+            "rotated whitespace-only label must not emit Item::Text or empty Group"
         );
+
+        // P2 (r3): hidden-edge textOpacity survives save + reopen without false simplification warning.
+        let hidden_op_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Label" style="strokeColor=none;strokeOpacity=0;fontColor=#112233;textOpacity=50;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let hidden_op = DiagramSession::from_drawio(hidden_op_xml.as_bytes()).unwrap();
+        assert_eq!(hidden_op.pages()[0].edges[0].stroke.color[3], 128);
+        let saved_hidden = rosoom_core::write::write_drawio(&hidden_op).unwrap();
+        let reopened_hidden = DiagramSession::from_drawio(saved_hidden.as_bytes()).unwrap();
+        assert_eq!(
+            reopened_hidden.pages()[0].edges[0].stroke.color[3],
+            128,
+            "hidden-edge label opacity must survive save and reopen"
+        );
+        assert!(
+            !reopened_hidden.import_simplified(),
+            "Rosoom's own saved labeled edge must reopen without false simplification warning"
+        );
+
+        // P2 (r3): custom edge-label spacing and geometry dimensions trigger simplification warning.
+        let spaced_edge_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Spaced" style="spacing=12;" edge="1" parent="1"><mxGeometry width="240" height="70" relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let spaced_session = DiagramSession::from_drawio(spaced_edge_xml.as_bytes()).unwrap();
+        assert!(
+            spaced_session.import_simplified(),
+            "custom edge-label spacing/geometry must trigger simplification warning"
+        );
+    }
+
+    #[test]
+    fn failed_render_after_page_delete_rolls_back_session_and_active_page() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        let mut session = DiagramSession::new_blank(800., 600.).unwrap();
+        session.add_page("Page 2", 800., 600.).unwrap();
+        session.add_page("Page 3", 800., 600.).unwrap();
+        session.mark_saved();
+        let mut editor = Editor {
+            session,
+            page: 2,
+            cursor: Cursor::default(),
+            rendered: None,
+            pending: None,
+        };
+        editor.sync(&ui).unwrap();
+        assert_eq!(editor.page, 2);
+        assert!(!ui.get_dirty());
+
+        // Deleting page 2 fails when rendering page 1 fails: session, active page, and dirty roll back.
+        assert!(
+            editor
+                .execute_command_with(&ui, Command::DeletePage, |_| bail!("render budget"))
+                .is_err()
+        );
+        assert_eq!(editor.session.pages().len(), 3);
+        assert_eq!(editor.page, 2);
+        assert!(!editor.session.is_dirty());
+        assert!(!ui.get_dirty());
+        // Subsequent insert into active page 2 must succeed without out-of-bounds panic.
+        editor.insert(0, false).unwrap();
+        assert_eq!(editor.session.pages()[2].nodes.len(), 1);
     }
 }
