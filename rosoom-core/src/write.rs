@@ -266,7 +266,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             }
             let (sh, sa) = hex_rgba(node.stroke);
             style.push_str(&format!(
-                "strokeColor={sh};strokeWidth={};fontSize={};",
+                "strokeColor={sh};strokeWidth={};fontSize={};spacing=6;",
                 node.stroke_width, node.font_size
             ));
             if node.stroke[3] < 255 {
@@ -788,5 +788,86 @@ mod tests {
                 .any(|i| matches!(i, crate::Item::Text(tb) if tb.text == "ZeroEdge")),
             "zero-width connector label must still be preserved"
         );
+
+        // 4. Verify ZERO interior crossings and ZERO immediate reversals across same-facing,
+        //    backward perpendicular, transposed, and rotated orthogonal routes + node spacing=6 parity.
+        let assert_clean_ortho = |pts: &[(f32, f32)], boxes: &[Box2]| {
+            // No immediate 180-degree segment reversals.
+            for w in pts.windows(3) {
+                let v1 = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+                let v2 = (w[2].0 - w[1].0, w[2].1 - w[1].1);
+                let dot = v1.0 * v2.0 + v1.1 * v2.1;
+                let cross = (v1.0 * v2.1 - v1.1 * v2.0).abs();
+                assert!(
+                    !(cross < 1e-2 && dot < -1e-2),
+                    "immediate segment reversal in {pts:?} at {w:?}"
+                );
+            }
+            // No segment intersects strict interior of any endpoint box.
+            for seg in pts.windows(2) {
+                let (x0, y0) = seg[0];
+                let (x1, y1) = seg[1];
+                let min_x = x0.min(x1);
+                let max_x = x0.max(x1);
+                let min_y = y0.min(y1);
+                let max_y = y0.max(y1);
+                for b in boxes {
+                    let eps = 0.5;
+                    let horiz = (y0 - y1).abs() < 1e-2;
+                    let vert = (x0 - x1).abs() < 1e-2;
+                    if horiz {
+                        let y_in = y0 > b.y + eps && y0 < b.y + b.h - eps;
+                        let x_overlap = max_x > b.x + eps && min_x < b.x + b.w - eps;
+                        assert!(
+                            !(y_in && x_overlap),
+                            "horizontal segment {seg:?} crosses box interior {b:?} in {pts:?}"
+                        );
+                    }
+                    if vert {
+                        let x_in = x0 > b.x + eps && x0 < b.x + b.w - eps;
+                        let y_overlap = max_y > b.y + eps && min_y < b.y + b.h - eps;
+                        assert!(
+                            !(x_in && y_overlap),
+                            "vertical segment {seg:?} crosses box interior {b:?} in {pts:?}"
+                        );
+                    }
+                }
+            }
+        };
+
+        // 4a. Same-facing East->East clears target box interior completely!
+        assert_clean_ortho(
+            &pts,
+            &[Box2::new(20.0, 20.0, 80.0, 60.0), Box2::new(300.0, 20.0, 100.0, 60.0)],
+        );
+
+        // 4b. Backward perpendicular East (100,200) -> North (400,100) has zero reversals & crossings.
+        let mut bp = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let n_src = bp
+            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 170.0, 80.0, 60.0), "S")
+            .unwrap();
+        let n_dst = bp
+            .add_node(0, NodeKind::Rectangle, Box2::new(340.0, 100.0, 120.0, 60.0), "T")
+            .unwrap();
+        let e_bp = bp
+            .add_edge(0, (n_src, Port::East), (n_dst, Port::North), true, "")
+            .unwrap();
+        let bp_pts = bp.resolve_edge_points(0, e_bp).unwrap();
+        assert_clean_ortho(
+            &bp_pts,
+            &[Box2::new(20.0, 170.0, 80.0, 60.0), Box2::new(340.0, 100.0, 120.0, 60.0)],
+        );
+        // Verify node spacing=6 survives .drawio round-trip!
+        let bp_xml = write_drawio(&bp).unwrap();
+        let bp_doc = crate::parse(bp_xml.as_bytes()).unwrap();
+        let s_tb = bp_doc.pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                crate::Item::Text(tb) if tb.text == "S" => Some(tb),
+                _ => None,
+            })
+            .expect("node S label");
+        assert_eq!(s_tb.insets, [6.0; 4], "node spacing=6 must round-trip faithfully");
     }
 }

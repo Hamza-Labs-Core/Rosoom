@@ -184,82 +184,236 @@ pub(crate) fn port_exit_dir(rx: f32, ry: f32, rot_deg: f32) -> Option<PortDir> {
     }
 }
 
+/// Axis-aligned bounding box enclosing `b` after rotating by `rot_deg` around its center.
+pub(crate) fn rotated_aabb(b: Box2, rot_deg: f32) -> Box2 {
+    if rot_deg.abs() <= 0.01 {
+        return b;
+    }
+    let c = b.center();
+    let corners = [
+        rotate_point((b.x, b.y), c, rot_deg),
+        rotate_point((b.x + b.w, b.y), c, rot_deg),
+        rotate_point((b.x + b.w, b.y + b.h), c, rot_deg),
+        rotate_point((b.x, b.y + b.h), c, rot_deg),
+    ];
+    let min_x = corners.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
+    let max_x = corners
+        .iter()
+        .map(|p| p.0)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let min_y = corners.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+    let max_y = corners
+        .iter()
+        .map(|p| p.1)
+        .fold(f32::NEG_INFINITY, f32::max);
+    Box2::new(min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0))
+}
+
+fn pick_clear_y(s: (f32, f32), e: (f32, f32), sb: Option<Box2>, eb: Option<Box2>, stub: f32) -> f32 {
+    if let (Some(a), Some(b)) = (sb, eb) {
+        if a.y + a.h + 2.0 < b.y {
+            return (a.y + a.h + b.y) * 0.5;
+        }
+        if b.y + b.h + 2.0 < a.y {
+            return (b.y + b.h + a.y) * 0.5;
+        }
+    }
+    let mut min_y = s.1.min(e.1);
+    let mut max_y = s.1.max(e.1);
+    for b in [sb, eb].into_iter().flatten() {
+        min_y = min_y.min(b.y);
+        max_y = max_y.max(b.y + b.h);
+    }
+    let top = min_y - stub;
+    let bot = max_y + stub;
+    let mid = (s.1 + e.1) * 0.5;
+    if (mid - top).abs() <= (bot - mid).abs() {
+        top
+    } else {
+        bot
+    }
+}
+
+fn pick_clear_x(s: (f32, f32), e: (f32, f32), sb: Option<Box2>, eb: Option<Box2>, stub: f32) -> f32 {
+    if let (Some(a), Some(b)) = (sb, eb) {
+        if a.x + a.w + 2.0 < b.x {
+            return (a.x + a.w + b.x) * 0.5;
+        }
+        if b.x + b.w + 2.0 < a.x {
+            return (b.x + b.w + a.x) * 0.5;
+        }
+    }
+    let mut min_x = s.0.min(e.0);
+    let mut max_x = s.0.max(e.0);
+    for b in [sb, eb].into_iter().flatten() {
+        min_x = min_x.min(b.x);
+        max_x = max_x.max(b.x + b.w);
+    }
+    let left = min_x - stub;
+    let right = max_x + stub;
+    let mid = (s.0 + e.0) * 0.5;
+    if (mid - left).abs() <= (right - mid).abs() {
+        left
+    } else {
+        right
+    }
+}
+
 /// Compute intermediate orthogonal elbow points between `s` and `e`, preserving signed port
-/// normal directions and generating outward clearance stubs when ports face the same direction
-/// or away from each other.
+/// normal directions and routing outside endpoint bounding boxes without reversals or interior crossings.
 pub(crate) fn orthogonal_elbows(
     s: (f32, f32),
     e: (f32, f32),
     start_dir: Option<PortDir>,
     end_dir: Option<PortDir>,
+    start_box: Option<Box2>,
+    end_box: Option<Box2>,
 ) -> Vec<(f32, f32)> {
     const STUB: f32 = 24.0;
     let dx = e.0 - s.0;
     let dy = e.1 - s.1;
+    let x_inside = |x: f32, b: Option<Box2>| b.is_some_and(|r| x > r.x + 1e-3 && x < r.x + r.w - 1e-3);
+    let y_inside = |y: f32, b: Option<Box2>| b.is_some_and(|r| y > r.y + 1e-3 && y < r.y + r.h - 1e-3);
     let raw = match (start_dir, end_dir) {
         (Some(sd), Some(ed)) => {
             if sd.is_horizontal() && !ed.is_horizontal() {
-                if sd.leaves_forward(dx, dy) && ed.enters_forward(dx, dy) {
+                if sd.leaves_forward(dx, dy)
+                    && ed.enters_forward(dx, dy)
+                    && !x_inside(e.0, start_box)
+                    && !y_inside(s.1, end_box)
+                {
                     vec![(e.0, s.1)]
                 } else {
                     let (svx, _) = sd.unit();
                     let (_, evy) = ed.unit();
                     let s1 = (s.0 + svx * STUB, s.1);
                     let e1 = (e.0, e.1 + evy * STUB);
-                    if (sd == PortDir::East && e1.0 >= s1.0)
-                        || (sd == PortDir::West && e1.0 <= s1.0)
-                    {
-                        vec![(e1.0, s.1), e1]
-                    } else {
+                    if !x_inside(s1.0, end_box) && (s1.0 - e1.0).abs() > 1e-3 {
                         vec![s1, (s1.0, e1.1), e1]
+                    } else {
+                        let mut min_x = s1.0.min(e1.0);
+                        let mut max_x = s1.0.max(e1.0);
+                        for b in [start_box, end_box].into_iter().flatten() {
+                            min_x = min_x.min(b.x);
+                            max_x = max_x.max(b.x + b.w);
+                        }
+                        let cx = if sd == PortDir::East {
+                            max_x + STUB
+                        } else {
+                            min_x - STUB
+                        };
+                        if !y_inside(s.1, end_box) {
+                            vec![(cx, s.1), (cx, e1.1), e1]
+                        } else {
+                            let cy = pick_clear_y(s1, e1, start_box, end_box, STUB);
+                            vec![s1, (s1.0, cy), (cx, cy), (cx, e1.1), e1]
+                        }
                     }
                 }
             } else if !sd.is_horizontal() && ed.is_horizontal() {
-                if sd.leaves_forward(dx, dy) && ed.enters_forward(dx, dy) {
+                if sd.leaves_forward(dx, dy)
+                    && ed.enters_forward(dx, dy)
+                    && !y_inside(e.1, start_box)
+                    && !x_inside(s.0, end_box)
+                {
                     vec![(s.0, e.1)]
                 } else {
                     let (_, svy) = sd.unit();
                     let (evx, _) = ed.unit();
                     let s1 = (s.0, s.1 + svy * STUB);
                     let e1 = (e.0 + evx * STUB, e.1);
-                    if (sd == PortDir::South && e1.1 >= s1.1)
-                        || (sd == PortDir::North && e1.1 <= s1.1)
-                    {
-                        vec![(s.0, e1.1), e1]
-                    } else {
+                    if !y_inside(s1.1, end_box) && (s1.1 - e1.1).abs() > 1e-3 {
                         vec![s1, (e1.0, s1.1), e1]
+                    } else {
+                        let mut min_y = s1.1.min(e1.1);
+                        let mut max_y = s1.1.max(e1.1);
+                        for b in [start_box, end_box].into_iter().flatten() {
+                            min_y = min_y.min(b.y);
+                            max_y = max_y.max(b.y + b.h);
+                        }
+                        let cy = if sd == PortDir::South {
+                            max_y + STUB
+                        } else {
+                            min_y - STUB
+                        };
+                        if !x_inside(s.0, end_box) {
+                            vec![(s.0, cy), (e1.0, cy), e1]
+                        } else {
+                            let cx = pick_clear_x(s1, e1, start_box, end_box, STUB);
+                            vec![s1, (cx, s1.1), (cx, cy), (e1.0, cy), e1]
+                        }
                     }
                 }
             } else if sd.is_horizontal() && ed.is_horizontal() {
-                if sd != ed && sd.leaves_forward(dx, dy) && ed.enters_forward(dx, dy) {
-                    let mid_x = (s.0 + e.0) * 0.5;
+                let mid_x = (s.0 + e.0) * 0.5;
+                if sd != ed
+                    && sd.leaves_forward(dx, dy)
+                    && ed.enters_forward(dx, dy)
+                    && !x_inside(mid_x, start_box)
+                    && !x_inside(mid_x, end_box)
+                {
                     vec![(mid_x, s.1), (mid_x, e.1)]
                 } else {
                     let (svx, _) = sd.unit();
                     let (evx, _) = ed.unit();
-                    let s1 = (s.0 + svx * STUB, s.1);
-                    let e1 = (e.0 + evx * STUB, e.1);
-                    let mid_y = if (s.1 - e.1).abs() >= STUB {
-                        (s.1 + e.1) * 0.5
-                    } else {
-                        s.1.min(e.1) - STUB
-                    };
-                    vec![s1, (s1.0, mid_y), (e1.0, mid_y), e1]
+                    let mut s1 = (s.0 + svx * STUB, s.1);
+                    let mut e1 = (e.0 + evx * STUB, e.1);
+                    if x_inside(s1.0, end_box) {
+                        if let Some(eb) = end_box {
+                            s1.0 = if sd == PortDir::East {
+                                eb.x + eb.w + STUB
+                            } else {
+                                eb.x - STUB
+                            };
+                        }
+                    }
+                    if x_inside(e1.0, start_box) {
+                        if let Some(sb) = start_box {
+                            e1.0 = if ed == PortDir::East {
+                                sb.x + sb.w + STUB
+                            } else {
+                                sb.x - STUB
+                            };
+                        }
+                    }
+                    let clear_y = pick_clear_y(s1, e1, start_box, end_box, STUB);
+                    vec![s1, (s1.0, clear_y), (e1.0, clear_y), e1]
                 }
-            } else if sd != ed && sd.leaves_forward(dx, dy) && ed.enters_forward(dx, dy) {
-                let mid_y = (s.1 + e.1) * 0.5;
-                vec![(s.0, mid_y), (e.0, mid_y)]
             } else {
-                let (_, svy) = sd.unit();
-                let (_, evy) = ed.unit();
-                let s1 = (s.0, s.1 + svy * STUB);
-                let e1 = (e.0, e.1 + evy * STUB);
-                let mid_x = if (s.0 - e.0).abs() >= STUB {
-                    (s.0 + e.0) * 0.5
+                let mid_y = (s.1 + e.1) * 0.5;
+                if sd != ed
+                    && sd.leaves_forward(dx, dy)
+                    && ed.enters_forward(dx, dy)
+                    && !y_inside(mid_y, start_box)
+                    && !y_inside(mid_y, end_box)
+                {
+                    vec![(s.0, mid_y), (e.0, mid_y)]
                 } else {
-                    s.0.min(e.0) - STUB
-                };
-                vec![s1, (mid_x, s1.1), (mid_x, e1.1), e1]
+                    let (_, svy) = sd.unit();
+                    let (_, evy) = ed.unit();
+                    let mut s1 = (s.0, s.1 + svy * STUB);
+                    let mut e1 = (e.0, e.1 + evy * STUB);
+                    if y_inside(s1.1, end_box) {
+                        if let Some(eb) = end_box {
+                            s1.1 = if sd == PortDir::South {
+                                eb.y + eb.h + STUB
+                            } else {
+                                eb.y - STUB
+                            };
+                        }
+                    }
+                    if y_inside(e1.1, start_box) {
+                        if let Some(sb) = start_box {
+                            e1.1 = if ed == PortDir::South {
+                                sb.y + sb.h + STUB
+                            } else {
+                                sb.y - STUB
+                            };
+                        }
+                    }
+                    let clear_x = pick_clear_x(s1, e1, start_box, end_box, STUB);
+                    vec![s1, (clear_x, s1.1), (clear_x, e1.1), e1]
+                }
             }
         }
         (Some(sd), None) => {
@@ -270,7 +424,12 @@ pub(crate) fn orthogonal_elbows(
                 } else {
                     let (svx, _) = sd.unit();
                     let s1 = (s.0 + svx * STUB, s.1);
-                    vec![s1, (s1.0, e.1)]
+                    let clear_y = pick_clear_y(s1, e, start_box, None, STUB);
+                    if y_inside(e.1, start_box) {
+                        vec![s1, (s1.0, clear_y), (e.0, clear_y)]
+                    } else {
+                        vec![s1, (s1.0, e.1)]
+                    }
                 }
             } else if sd.leaves_forward(dx, dy) {
                 let mid_y = (s.1 + e.1) * 0.5;
@@ -278,7 +437,12 @@ pub(crate) fn orthogonal_elbows(
             } else {
                 let (_, svy) = sd.unit();
                 let s1 = (s.0, s.1 + svy * STUB);
-                vec![s1, (e.0, s1.1)]
+                let clear_x = pick_clear_x(s1, e, start_box, None, STUB);
+                if x_inside(e.0, start_box) {
+                    vec![s1, (clear_x, s1.1), (clear_x, e.1)]
+                } else {
+                    vec![s1, (e.0, s1.1)]
+                }
             }
         }
         (None, Some(ed)) => {
@@ -289,7 +453,12 @@ pub(crate) fn orthogonal_elbows(
                 } else {
                     let (evx, _) = ed.unit();
                     let e1 = (e.0 + evx * STUB, e.1);
-                    vec![(e1.0, s.1), e1]
+                    let clear_y = pick_clear_y(s, e1, None, end_box, STUB);
+                    if y_inside(s.1, end_box) {
+                        vec![(s.0, clear_y), (e1.0, clear_y), e1]
+                    } else {
+                        vec![(e1.0, s.1), e1]
+                    }
                 }
             } else if ed.enters_forward(dx, dy) {
                 let mid_y = (s.1 + e.1) * 0.5;
@@ -297,7 +466,12 @@ pub(crate) fn orthogonal_elbows(
             } else {
                 let (_, evy) = ed.unit();
                 let e1 = (e.0, e.1 + evy * STUB);
-                vec![(s.0, e1.1), e1]
+                let clear_x = pick_clear_x(s, e1, None, end_box, STUB);
+                if x_inside(s.0, end_box) {
+                    vec![(clear_x, s.1), (clear_x, e1.1), e1]
+                } else {
+                    vec![(s.0, e1.1), e1]
+                }
             }
         }
         (None, None) => {
@@ -1036,6 +1210,7 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
             (
                 port.anchor_on_node(n),
                 port_exit_dir(rx, ry, n.rotation_deg),
+                rotated_aabb(n.bounds, n.rotation_deg),
             )
         })
     });
@@ -1045,20 +1220,25 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
             (
                 port.anchor_on_node(n),
                 port_exit_dir(rx, ry, n.rotation_deg),
+                rotated_aabb(n.bounds, n.rotation_deg),
             )
         })
     });
-    let start = start_info.map(|(pt, _)| pt).or(edge.from_point);
-    let end = end_info.map(|(pt, _)| pt).or(edge.to_point);
+    let start = start_info.map(|(pt, _, _)| pt).or(edge.from_point);
+    let end = end_info.map(|(pt, _, _)| pt).or(edge.to_point);
     let mut pts = Vec::new();
     if let Some(s) = start {
         pts.push(s);
     }
     if edge.orthogonal && edge.waypoints.is_empty() {
         if let (Some(s), Some(e)) = (start, end) {
-            let start_dir = start_info.and_then(|(_, d)| d);
-            let end_dir = end_info.and_then(|(_, d)| d);
-            pts.extend(orthogonal_elbows(s, e, start_dir, end_dir));
+            let start_dir = start_info.and_then(|(_, d, _)| d);
+            let end_dir = end_info.and_then(|(_, d, _)| d);
+            let start_box = start_info.map(|(_, _, b)| b);
+            let end_box = end_info.map(|(_, _, b)| b);
+            pts.extend(orthogonal_elbows(
+                s, e, start_dir, end_dir, start_box, end_box,
+            ));
         }
     } else {
         pts.extend_from_slice(&edge.waypoints);

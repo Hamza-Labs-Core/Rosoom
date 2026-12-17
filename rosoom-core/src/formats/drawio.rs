@@ -454,9 +454,11 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         if waypoints.is_empty() && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle") {
             let start_pt = clip_vertex(src.1, src.2, src.0, dst.0);
             let end_pt = clip_vertex(dst.1, dst.2, dst.0, src.0);
+            let start_box = src.1.map(|(b, r)| crate::edit::rotated_aabb(b, r));
+            let end_box = dst.1.map(|(b, r)| crate::edit::rotated_aabb(b, r));
             points.push(start_pt);
             points.extend(crate::edit::orthogonal_elbows(
-                start_pt, end_pt, src.3, dst.3,
+                start_pt, end_pt, src.3, dst.3, start_box, end_box,
             ));
             points.push(end_pt);
         } else {
