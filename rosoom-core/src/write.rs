@@ -3,7 +3,9 @@
 
 use crate::edit::{compute_edge_points, DiagramSession, NodeKind};
 use crate::Color;
-use anyhow::{ensure, Result};
+use anyhow::{Context, Result, ensure};
+use std::fs;
+use std::path::Path;
 
 fn escape_xml(s: &str, out: &mut String) {
     for ch in s.chars() {
@@ -262,6 +264,64 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     Ok(out)
 }
 
+/// Atomically save a [`DiagramSession`] as `.drawio`, refusing to silently clobber
+/// `protected_input` when provided.
+pub fn save_drawio_atomic(
+    session: &DiagramSession,
+    target: &Path,
+    protected_input: Option<&Path>,
+) -> Result<()> {
+    let xml = write_drawio(session)?;
+    write_atomic_text(&xml, target, protected_input)
+}
+
+/// Atomically save one page of a [`DiagramSession`] as sanitized SVG 1.1, refusing to silently
+/// clobber `protected_input` when provided.
+pub fn save_svg_atomic(
+    session: &DiagramSession,
+    page_idx: usize,
+    target: &Path,
+    protected_input: Option<&Path>,
+) -> Result<()> {
+    let svg = write_svg(session, page_idx)?;
+    write_atomic_text(&svg, target, protected_input)
+}
+
+fn write_atomic_text(content: &str, target: &Path, protected_input: Option<&Path>) -> Result<()> {
+    ensure!(
+        !protected_input.is_some_and(|src| paths_alias(src, target)),
+        "refusing to overwrite protected input diagram"
+    );
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let stem = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("diagram");
+    let pid = std::process::id();
+    let mut temp = parent.join(format!(".{stem}.tmp.{pid}"));
+    let mut attempt = 0u32;
+    while temp.exists() && attempt < 64 {
+        attempt += 1;
+        temp = parent.join(format!(".{stem}.tmp.{pid}.{attempt}"));
+    }
+    fs::write(&temp, content.as_bytes()).context("write temporary diagram")?;
+    if let Err(err) = fs::rename(&temp, target) {
+        let _ = fs::remove_file(&temp);
+        return Err(err).context("commit saved diagram");
+    }
+    Ok(())
+}
+
+fn paths_alias(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    if let (Ok(ca), Ok(cb)) = (fs::canonicalize(a), fs::canonicalize(b)) {
+        return ca == cb;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,5 +363,18 @@ mod tests {
             parsed_drawio.pages[0].items.len() >= 2,
             "reparsed drawio must contain emitted shapes/connectors"
         );
+
+        // Atomic save protects source file from clobbering and round-trips both formats.
+        let dir = std::env::temp_dir().join(format!("rosoom-save-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let drawio_path = dir.join("flow.drawio");
+        let svg_path = dir.join("flow.svg");
+        save_drawio_atomic(&s, &drawio_path, None).unwrap();
+        assert!(save_drawio_atomic(&s, &drawio_path, Some(&drawio_path)).is_err());
+        save_svg_atomic(&s, 0, &svg_path, Some(&drawio_path)).unwrap();
+        assert!(fs::read_to_string(&svg_path).unwrap().contains("<svg"));
+        let _ = fs::remove_file(&drawio_path);
+        let _ = fs::remove_file(&svg_path);
+        let _ = fs::remove_dir(&dir);
     }
 }
