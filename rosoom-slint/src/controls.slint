@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: MPL-2.0
+export global Skin {
+    in-out property <bool> dark;
+    in-out property <bool> rtl: true;
+    out property <color> page: dark ? #141414 : #ffffff;
+    out property <color> subtle: dark ? #1a1a1a : #fafafa;
+    out property <color> stage: dark ? #0d0d0d : #f5f5f5;
+    out property <color> hover: dark ? #222222 : #f5f3f5;
+    out property <color> chip: dark ? #202020 : #f4f4f4;
+    out property <color> ink: dark ? #f2f2f2 : #080808;
+    out property <color> strong: dark ? #ffffff : #000000;
+    out property <color> icon: dark ? #e5e5e5 : #111111;
+    out property <color> muted: dark ? #9a9a9a : #777777;
+    out property <color> caption: dark ? #7a7a7a : #888888;
+    out property <color> outer: dark ? #262626 : #e8e8e8;
+    out property <color> line: dark ? #232323 : #eeeeee;
+    out property <color> inner: dark ? #2e2e2e : #dddddd;
+    out property <color> blue: #2686eb;
+    out property <color> cursor: #2f6fe4;
+    out property <color> info: dark ? #17273b : #e7f0fd;
+    out property <color> info-ink: dark ? #6ea8f7 : #2768b6;
+    out property <color> ready: dark ? #1c2d20 : #e8f4e8;
+    out property <color> ready-ink: dark ? #6cbf86 : #3f8f52;
+}
+
+export component Caption inherits Text {
+    color: Skin.caption; font-weight: 600; font-size: 11px;
+    horizontal-alignment: Skin.rtl ? right : left;
+    vertical-alignment: center;
+}
+
+export component Tool inherits Rectangle {
+    in property <string> label;
+    in property <string> hint: label;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    in property <bool> rail;
+    in property <bool> primary;
+    in property <bool> ghost;
+    in property <bool> tab;
+    in property <bool> quiet;
+    in property <bool> glyph;
+    callback clicked;
+    height: rail ? 34px : tab ? 24px : 30px;
+    width: rail ? 34px : max(30px,txt.preferred-width + (primary ? 24px : ghost ? 20px : 12px));
+    border-radius: tab ? 4px : primary || ghost ? 6px : 8px;
+    opacity: enabled ? 1 : 0.4;
+    border-width: ghost ? 1px : 0px; border-color: Skin.line;
+    background: rail ? (active || hit.has-hover ? #ffffff29 : transparent)
+        : primary ? (Skin.dark ? #ffffff : #080808)
+        : active ? (tab ? Skin.page : Skin.chip)
+        : hit.has-hover ? Skin.hover : ghost ? Skin.subtle : transparent;
+    txt := Text {
+        text: root.label;
+        font-size: root.glyph ? 17px : root.quiet || root.tab ? 11.5px : 12.5px;
+        font-weight: root.primary || (root.tab && root.active) ? 600 : 500;
+        color: root.rail ? (root.active ? #ffffff : #ffffff9e)
+            : root.primary ? (Skin.dark ? #080808 : #ffffff)
+            : root.tab ? (root.active ? Skin.ink : Skin.muted)
+            : root.active ? Skin.blue : root.quiet ? Skin.muted : Skin.icon;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    if rail && active: Rectangle {
+        x: Skin.rtl ? parent.width + 4px : -7px; y: 8px;
+        width: 3px; height: 18px; background: Skin.blue;
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: hint;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+}
+
+export component Divider inherits Rectangle {
+    width: 13px; height: 20px;
+    Rectangle { x: 6px; width: 1px; background: Skin.inner; }
+}
+
+export component Entry inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> rtl;
+    in property <bool> enabled: true;
+    callback submit(string);
+    height: 30px;
+    background: Skin.subtle; border-radius: 6px;
+    border-width: 1px; border-color: input.has-focus ? Skin.cursor : Skin.line;
+    changed value => { input.text = root.value; }
+    HorizontalLayout {
+        padding-left: 8px; padding-right: 8px; spacing: 4px;
+        Text {
+            text: root.label; font-size: 11px; color: Skin.muted;
+            vertical-alignment: center;
+        }
+        input := TextInput {
+            horizontal-stretch: 1; min-width: 0px;
+            text: root.value; font-size: 12px; color: Skin.ink;
+            enabled: root.enabled;
+            vertical-alignment: center;
+            horizontal-alignment: root.rtl ? right : left;
+            changed has-focus => { if !self.has-focus && self.text != root.value { root.submit(self.text); self.text = root.value; } }
+            accepted => { if self.text != root.value { root.submit(self.text); self.text = root.value; } }
+        }
+    }
+}
+
+export component Swatches inherits Rectangle {
+    in property <color> selected;
+    in property <bool> fill-row;
+    callback picked(color);
+    height: 28px;
+    for shade[i] in [#080808, #555555, #2686eb, #705bea, #3f8f52, #e37435, #ffffff, transparent]: Rectangle {
+        x: Skin.rtl ? parent.width - 26px - i * 27px : i * 27px;
+        width: 26px; height: 26px; y: 1px;
+        visible: i != 7 || root.fill-row;
+        border-radius: 13px;
+        border-width: 2px; border-color: root.selected == shade ? Skin.blue : transparent;
+        Rectangle {
+            width: 20px; height: 20px; x: 3px; y: 3px;
+            background: shade; border-radius: 10px;
+            border-width: 1.5px; border-color: Skin.inner;
+            if i == 7: Text { text: "∕"; color: Skin.muted; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        TouchArea { mouse-cursor: pointer; clicked => { root.picked(shade); } }
+    }
+}
+
+export component Rule inherits Rectangle { height: 1px; background: Skin.line; }
+
+export component Preset inherits Rectangle {
+    in property <int> index;
+    in property <string> label;
+    callback clicked;
+    height: 42px; border-radius: 6px;
+    background: hit.has-hover ? Skin.hover : transparent;
+    Rectangle {
+        x: Skin.rtl ? parent.width - 41px : 9px; width: 32px; height: 24px; y: 9px;
+        if root.index < 3: Rectangle {
+            y: 2px; height: 20px; border-radius: root.index == 2 ? 10px : root.index == 1 ? 5px : 0px;
+            border-width: 1.5px; border-color: Skin.icon;
+        }
+        if root.index == 3: Path { stroke: Skin.icon; stroke-width: 1.5px; commands: "M16 1 L31 12 L16 23 L1 12 Z"; }
+        if root.index == 4: Path { stroke: Skin.icon; stroke-width: 1.5px; commands: "M3 5 C3 0 29 0 29 5 L29 19 C29 24 3 24 3 19 Z M3 5 C3 10 29 10 29 5"; }
+        if root.index == 5: Path { stroke: Skin.icon; stroke-width: 1.5px; commands: "M7 2 H31 L25 22 H1 Z"; }
+        if root.index == 6: Text { text: "T"; font-size: 18px; color: Skin.icon; horizontal-alignment: center; }
+    }
+    Text {
+        x: Skin.rtl ? 9px : 53px; width: parent.width - 62px;
+        text: root.label; font-size: 12px; color: Skin.ink;
+        horizontal-alignment: Skin.rtl ? right : left; vertical-alignment: center;
+    }
+    hit := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}

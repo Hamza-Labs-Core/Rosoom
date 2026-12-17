@@ -1,0 +1,700 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Desktop editor. The UI owns view preferences, the session owns all saved data.
+use anyhow::{Context, Result, bail, ensure};
+use rosoom_core::{
+    Box2, Color,
+    edit::{AlignOp, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port},
+    write,
+};
+use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
+use std::{
+    cell::RefCell,
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+slint::slint! {
+    #[edition = "1.19"]
+    export { EditorWindow, Command, Gesture, Field, Selection, BoxView, PointView } from "src/editor.slint";
+}
+
+const PRESETS: [NodeKind; 7] = [
+    NodeKind::Rectangle,
+    NodeKind::RoundedRect,
+    NodeKind::Ellipse,
+    NodeKind::Diamond,
+    NodeKind::Cylinder,
+    NodeKind::Parallelogram,
+    NodeKind::TextBox,
+];
+type Point = (f32, f32);
+
+#[derive(Clone, Copy)]
+struct Drag {
+    origin: Point,
+    bounds: Box2,
+    angle: f32,
+    handle: Point,
+}
+
+fn rotate((x, y): Point, angle: f32) -> Point {
+    let (s, c) = angle.to_radians().sin_cos();
+    (x * c - y * s, x * s + y * c)
+}
+
+impl Drag {
+    fn begin(n: &DiagramNode, origin: Point, tolerance: f32) -> Self {
+        let bounds = n.bounds;
+        let angle = n.rotation_deg;
+        let (cx, cy) = bounds.center();
+        let (x, y) = rotate((origin.0 - cx, origin.1 - cy), -angle);
+        let axis = |p: f32, size: f32| {
+            if (p.abs() - size / 2.).abs() <= tolerance {
+                p.signum()
+            } else {
+                0.
+            }
+        };
+        let mut handle = (axis(x, bounds.w), axis(y, bounds.h));
+        if (handle.0 == 0. && x.abs() > tolerance) || (handle.1 == 0. && y.abs() > tolerance) {
+            handle = (0., 0.);
+        }
+        Self {
+            origin,
+            bounds,
+            angle,
+            handle,
+        }
+    }
+
+    fn preview(self, p: Point, grid: bool) -> Box2 {
+        let snap = |v: f32| if grid { (v / 10.).round() * 10. } else { v };
+        let delta = (snap(p.0 - self.origin.0), snap(p.1 - self.origin.1));
+        let b = self.bounds;
+        if self.handle == (0., 0.) {
+            return Box2::new(b.x + delta.0, b.y + delta.1, b.w, b.h);
+        }
+        let (dx, dy) = rotate(delta, -self.angle);
+        let (hx, hy) = self.handle;
+        let w = (b.w + hx * dx).max(8.);
+        let h = (b.h + hy * dy).max(8.);
+        let (sx, sy) = rotate(((w - b.w) * hx / 2., (h - b.h) * hy / 2.), self.angle);
+        Box2::new(b.x + sx + (b.w - w) / 2., b.y + sy + (b.h - h) / 2., w, h)
+    }
+}
+
+#[derive(Default)]
+struct Cursor {
+    nodes: Vec<u64>,
+    edge: Option<u64>,
+    connecting: bool,
+    source: Option<(u64, Port)>,
+    drag: Option<Drag>,
+}
+
+struct Editor {
+    session: DiagramSession,
+    page: usize,
+    cursor: Cursor,
+    rendered: Option<(u64, usize)>,
+    saved: Option<(PathBuf, Vec<u8>)>,
+}
+
+fn model<T: Clone + 'static>(items: impl Iterator<Item = T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items.collect::<Vec<_>>()))
+}
+
+fn color([r, g, b, a]: Color) -> slint::Color {
+    slint::Color::from_argb_u8(a, r, g, b)
+}
+fn box_view(b: Box2, angle: f32) -> BoxView {
+    BoxView {
+        left: b.x,
+        top: b.y,
+        w: b.w,
+        h: b.h,
+        angle,
+    }
+}
+
+impl Editor {
+    fn active(&self) -> &DiagramPage {
+        &self.session.pages()[self.page]
+    }
+    fn node(&self) -> Option<&DiagramNode> {
+        let id = self.cursor.nodes.last()?;
+        self.active().nodes.iter().find(|n| n.id == *id)
+    }
+    fn selection(&self) -> Selection {
+        if let Some(n) = self.node() {
+            let b = n.bounds;
+            Selection {
+                node: true,
+                left: b.x,
+                top: b.y,
+                w: b.w,
+                h: b.h,
+                angle: n.rotation_deg,
+                label: n.label.as_str().into(),
+                rtl: n.rtl.unwrap_or(false),
+                fill: color(n.fill.unwrap_or_default()),
+                stroke: color(n.stroke),
+                ink: color(n.text_color),
+                weight: n.stroke_width,
+                ..Default::default()
+            }
+        } else if let Some(edge) = self
+            .active()
+            .edges
+            .iter()
+            .find(|e| Some(e.id) == self.cursor.edge)
+        {
+            Selection {
+                edge: true,
+                label: edge.label.as_str().into(),
+                rtl: edge.rtl.unwrap_or(false),
+                stroke: color(edge.stroke.color),
+                weight: edge.stroke.width,
+                start_arrow: edge.stroke.start_arrow,
+                end_arrow: edge.stroke.end_arrow,
+                ..Default::default()
+            }
+        } else {
+            Selection::default()
+        }
+    }
+
+    fn sync(&mut self, ui: &EditorWindow) -> Result<()> {
+        self.page = self.page.min(self.session.pages().len() - 1);
+        let page = &self.session.pages()[self.page];
+        self.cursor
+            .nodes
+            .retain(|id| page.nodes.iter().any(|n| n.id == *id));
+        self.cursor.edge = self
+            .cursor
+            .edge
+            .filter(|id| page.edges.iter().any(|e| e.id == *id));
+        ui.set_page(self.page as i32);
+        ui.set_nodes(page.nodes.len() as i32);
+        ui.set_edges(page.edges.len() as i32);
+        ui.set_doc_width(page.width);
+        ui.set_doc_height(page.height);
+        ui.set_can_undo(self.session.can_undo());
+        ui.set_can_redo(self.session.can_redo());
+        ui.set_dirty(self.session.is_dirty());
+        ui.set_connecting(self.cursor.connecting);
+        ui.set_awaiting_target(self.cursor.source.is_some());
+        ui.set_selection(self.selection());
+        ui.set_boxes(model(
+            page.nodes
+                .iter()
+                .filter(|n| self.cursor.nodes.contains(&n.id))
+                .map(|n| box_view(n.bounds, n.rotation_deg)),
+        ));
+        ui.set_ports(model(
+            page.nodes
+                .iter()
+                .filter(|_| self.cursor.connecting)
+                .flat_map(|n| {
+                    PORTS.map(|port| {
+                        let (x, y) = port.anchor_on_node(n);
+                        PointView {
+                            x,
+                            y,
+                            ..Default::default()
+                        }
+                    })
+                }),
+        ));
+        let route = self
+            .cursor
+            .edge
+            .and_then(|id| self.session.resolve_edge_points(self.page, id))
+            .unwrap_or_default();
+        ui.set_route(model(route.iter().enumerate().map(|(i, &(x, y))| {
+            let &(u, v) = route.get(i + 1).unwrap_or(&(x, y));
+            PointView {
+                x,
+                y,
+                length: (u - x).hypot(v - y),
+                angle: (v - y).atan2(u - x).to_degrees(),
+            }
+        })));
+        let key = (self.session.revision(), self.page);
+        if self.rendered != Some(key) {
+            ui.set_pages(model(
+                self.session.pages().iter().map(|p| p.name.as_str().into()),
+            ));
+            ui.set_frame(Image::default());
+            let doc = self.session.to_document()?;
+            let p = &doc.pages[self.page];
+            let scale = (2048. / page.width.max(page.height)).min(2.);
+            let w = (page.width * scale).round().max(1.) as u32;
+            let h = (page.height * scale).round().max(1.) as u32;
+            let frame = rosoom_render::viewport_report(
+                p,
+                w,
+                h,
+                rosoom_core::Transform::from_scale(scale, scale),
+                &rosoom_render::LocalText,
+                &|| false,
+            )?;
+            ensure!(!frame.partial, "incomplete preview");
+            ui.set_frame(Image::from_rgba8_premultiplied(
+                SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
+            ));
+            self.rendered = Some(key);
+        }
+        Ok(())
+    }
+
+    fn insert(&mut self, index: i32, rtl: bool) -> Result<()> {
+        let kind = *PRESETS.get(index as usize).context("unknown preset")?;
+        let page = self.active();
+        let w = 140f32.min(page.width * 0.3);
+        let h = 80f32.min(page.height * 0.3);
+        let cols = (page.width / (w + 48.)).floor().max(1.) as usize;
+        let rows = (page.height / (h + 48.)).floor().max(1.) as usize;
+        let slot = page.nodes.len() % (cols * rows);
+        let x = (slot % cols) as f32;
+        let y = (slot / cols) as f32;
+        let b = Box2::new(
+            (x + 0.5) * page.width / cols as f32 - w / 2.,
+            (y + 0.5) * page.height / rows as f32 - h / 2.,
+            w,
+            h,
+        );
+        let label = if kind == NodeKind::TextBox {
+            if rtl { "نص" } else { "Text" }
+        } else {
+            ""
+        };
+        let id = self.session.add_node(self.page, kind, b, label)?;
+        self.cursor = Cursor {
+            nodes: vec![id],
+            ..Default::default()
+        };
+        Ok(())
+    }
+
+    fn command(&mut self, cmd: Command) -> Result<()> {
+        use Command::*;
+        let page = self.page;
+        self.cursor.drag = None;
+        match cmd {
+            Undo | Redo => {
+                let count = self.session.pages().len();
+                if cmd == Undo {
+                    self.session.undo();
+                } else {
+                    self.session.redo();
+                }
+                self.cursor.source = None;
+                if count != self.session.pages().len() {
+                    self.cursor = Cursor::default();
+                }
+            }
+            Select | Connect => {
+                self.cursor = Cursor {
+                    connecting: cmd == Connect,
+                    ..Default::default()
+                }
+            }
+            AddPage => {
+                let p = self.active();
+                let name = format!("Page {}", self.session.pages().len() + 1);
+                self.page = self.session.add_page(&name, p.width, p.height)?;
+                self.cursor = Cursor::default();
+            }
+            DeletePage => {
+                self.session.delete_page(page)?;
+                self.cursor = Cursor::default();
+            }
+            Remove => {
+                if let Some(id) = self.cursor.edge {
+                    self.session.delete_edge(page, id)?;
+                } else {
+                    for id in &self.cursor.nodes {
+                        self.session.delete_node(page, *id)?;
+                    }
+                }
+                self.cursor = Cursor::default();
+            }
+            Front | Back => {
+                if let Some(&id) = self.cursor.nodes.last() {
+                    if cmd == Front {
+                        self.session.bring_to_front(page, id)?;
+                    } else {
+                        self.session.send_to_back(page, id)?;
+                    }
+                }
+            }
+            StartArrow | EndArrow => {
+                let s = self.selection();
+                let id = self.cursor.edge.context("select edge")?;
+                self.session.set_edge_style(
+                    page,
+                    id,
+                    rgba(s.stroke),
+                    s.weight,
+                    (
+                        s.start_arrow ^ (cmd == StartArrow),
+                        s.end_arrow ^ (cmd == EndArrow),
+                    ),
+                )?;
+            }
+            _ => {
+                let op = match cmd {
+                    Left => AlignOp::Left,
+                    Center => AlignOp::CenterH,
+                    Right => AlignOp::Right,
+                    Top => AlignOp::Top,
+                    Middle => AlignOp::MiddleV,
+                    Bottom => AlignOp::Bottom,
+                    _ => bail!("unknown command"),
+                };
+                self.session.align_nodes(page, &self.cursor.nodes, op)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn edit(&mut self, field: Field, value: &str) -> Result<()> {
+        let page = self.page;
+        let s = self.selection();
+        if matches!(field, Field::Label | Field::Direction) {
+            let (label, rtl) = if field == Field::Label {
+                let rtl = if let Some(n) = self.node() {
+                    n.rtl
+                } else {
+                    self.active()
+                        .edges
+                        .iter()
+                        .find(|e| Some(e.id) == self.cursor.edge)
+                        .and_then(|e| e.rtl)
+                };
+                (value.to_owned(), rtl)
+            } else {
+                (s.label.to_string(), Some(value == "rtl"))
+            };
+            if let Some(id) = self.cursor.edge {
+                return self.session.set_edge_label(page, id, label, rtl);
+            }
+            return self.session.set_node_label(
+                page,
+                self.node().context("select node")?.id,
+                label,
+                rtl,
+            );
+        }
+        let num = value.trim().parse::<f32>()?;
+        ensure!(num.is_finite(), "finite number required");
+        if let Some(id) = self.cursor.edge {
+            ensure!(field == Field::Weight, "invalid edge property");
+            return self.session.set_edge_style(
+                page,
+                id,
+                rgba(s.stroke),
+                num,
+                (s.start_arrow, s.end_arrow),
+            );
+        }
+        let n = self.node().context("select node")?;
+        let id = n.id;
+        let mut b = n.bounds;
+        match field {
+            Field::X => b.x = num,
+            Field::Y => b.y = num,
+            Field::Width => b.w = num,
+            Field::Height => b.h = num,
+            Field::Rotation => return self.session.rotate_node(page, id, num),
+            Field::Weight => return self.session.set_node_style(page, id, None, None, Some(num)),
+            _ => bail!("unknown field"),
+        }
+        self.session.resize_node(page, id, b)
+    }
+
+    fn paint(&mut self, field: Field, c: Color) -> Result<()> {
+        let page = self.page;
+        if let Some(id) = self.cursor.edge {
+            let s = self.selection();
+            return self.session.set_edge_style(
+                page,
+                id,
+                c,
+                s.weight,
+                (s.start_arrow, s.end_arrow),
+            );
+        }
+        let id = self.node().context("select node")?.id;
+        match field {
+            Field::Fill => {
+                self.session
+                    .set_node_style(page, id, Some((c[3] > 0).then_some(c)), None, None)
+            }
+            Field::Stroke => self.session.set_node_style(page, id, None, Some(c), None),
+            Field::Ink => self.session.set_node_ink(page, id, c),
+            _ => bail!("unknown swatch"),
+        }
+    }
+
+    fn pointer(&mut self, ui: &EditorWindow, phase: Gesture, p: Point, shift: bool) -> Result<()> {
+        let page = self.page;
+        let tolerance = 6. / ui.get_scale().max(0.05);
+        match phase {
+            Gesture::Down => {
+                let hit = self.session.hit_test_node(page, p.0, p.1);
+                if self.cursor.connecting {
+                    let anchor = self.active().nodes.iter().rev().find_map(|n| {
+                        let (distance, port) = PORTS
+                            .into_iter()
+                            .map(|port| {
+                                let (x, y) = port.anchor_on_node(n);
+                                ((x - p.0).hypot(y - p.1), port)
+                            })
+                            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+                        (distance <= tolerance || hit == Some(n.id)).then_some((n.id, port))
+                    });
+                    if let Some(to) = anchor {
+                        if let Some(from) = self.cursor.source {
+                            if from.0 != to.0 {
+                                let edge = self.session.add_edge(page, from, to, true, "")?;
+                                self.cursor = Cursor {
+                                    edge: Some(edge),
+                                    ..Default::default()
+                                };
+                            }
+                        } else {
+                            self.cursor.source = Some(to);
+                            self.cursor.nodes = vec![to.0];
+                        }
+                    }
+                    return Ok(());
+                }
+                if !shift && let Some(n) = self.node() {
+                    let drag = Drag::begin(n, p, tolerance);
+                    if drag.handle != (0., 0.) {
+                        self.cursor.drag = Some(drag);
+                        return Ok(());
+                    }
+                }
+                if !shift {
+                    self.cursor = Cursor::default();
+                }
+                self.cursor.edge = None;
+                if let Some(id) = hit {
+                    if shift && self.cursor.nodes.contains(&id) {
+                        self.cursor.nodes.retain(|v| *v != id);
+                    } else {
+                        self.cursor.nodes.push(id);
+                        if !shift && let Some(n) = self.node() {
+                            self.cursor.drag = Some(Drag {
+                                handle: (0., 0.),
+                                ..Drag::begin(n, p, tolerance)
+                            });
+                        }
+                    }
+                } else if !shift {
+                    self.cursor.edge = self
+                        .active()
+                        .edges
+                        .iter()
+                        .rev()
+                        .find(|edge| {
+                            self.session
+                                .resolve_edge_points(page, edge.id)
+                                .is_some_and(|route| {
+                                    route.windows(2).any(|w| {
+                                        let (x, y) = w[0];
+                                        let (dx, dy) = (w[1].0 - x, w[1].1 - y);
+                                        let t = (((p.0 - x) * dx + (p.1 - y) * dy)
+                                            / (dx * dx + dy * dy).max(0.001))
+                                        .clamp(0., 1.);
+                                        (p.0 - x - dx * t).hypot(p.1 - y - dy * t) <= tolerance
+                                    })
+                                })
+                        })
+                        .map(|e| e.id);
+                }
+            }
+            Gesture::Drag => {}
+            Gesture::Cancel => self.cursor.drag = None,
+            Gesture::Up => {
+                if let Some(drag) = self.cursor.drag.take()
+                    && let Some(&id) = self.cursor.nodes.last()
+                {
+                    let b = drag.preview(p, ui.get_grid());
+                    if b != drag.bounds {
+                        if drag.handle == (0., 0.) {
+                            self.session.move_node(
+                                page,
+                                id,
+                                b.x - drag.bounds.x,
+                                b.y - drag.bounds.y,
+                            )?;
+                        } else {
+                            self.session.resize_node(page, id, b)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, ui: &EditorWindow, path: &Path, export: bool) -> Result<()> {
+        let extension = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let bytes = match extension.as_str() {
+            "drawio" => write::write_drawio(&self.session)?.into_bytes(),
+            "svg" if export => write::write_svg(&self.session, self.page)?.into_bytes(),
+            "png" if export => {
+                let doc = self.session.to_document()?;
+                let p = &doc.pages[self.page];
+                let preview = rosoom_render::viewport_report(
+                    p,
+                    p.width.ceil() as u32,
+                    p.height.ceil() as u32,
+                    rosoom_core::Transform::identity(),
+                    &rosoom_render::LocalText,
+                    &|| false,
+                )?;
+                ensure!(!preview.partial, "partial render");
+                preview.pixmap.encode_png()?
+            }
+            _ => bail!("unsupported extension"),
+        };
+        // Imported inputs and exports are never replaced. Only a subsequent Save
+        // to an unchanged file created in this editor session may replace it.
+        if !export
+            && let Some((owned, previous)) = &self.saved
+            && path == owned
+        {
+            ensure!(
+                fs::symlink_metadata(path)?.is_file() && read_file(path)? == *previous,
+                "file changed on disk"
+            );
+            write::save_drawio_atomic(&self.session, path, None)?;
+        } else {
+            write::create_atomic(&bytes, path)?;
+        }
+        if !export {
+            self.saved = Some((path.to_owned(), bytes));
+            self.session.mark_saved();
+            ui.set_destination(path.to_string_lossy().as_ref().into());
+            ui.set_doc_name(file_name(path).into());
+        }
+        ui.set_dialog_open(false);
+        Ok(())
+    }
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = vec![];
+    fs::File::open(path)?
+        .take(2 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+fn file_name(path: &Path) -> &str {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+}
+fn rgba(c: slint::Color) -> Color {
+    [c.red(), c.green(), c.blue(), c.alpha()]
+}
+const PORTS: [Port; 5] = [
+    Port::North,
+    Port::East,
+    Port::South,
+    Port::West,
+    Port::Center,
+];
+
+/// Open a blank editor or import a diagrams.net file. The input stays protected.
+pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
+    let ui = EditorWindow::new()?;
+    let session = if let Some(file) = input {
+        ui.set_doc_name(file_name(file).into());
+        DiagramSession::from_drawio(&read_file(file)?)?
+    } else {
+        DiagramSession::new_blank(960., 640.)?
+    };
+    let state = Rc::new(RefCell::new(Editor {
+        session,
+        page: 0,
+        cursor: Cursor::default(),
+        rendered: None,
+        saved: None,
+    }));
+    state.borrow_mut().sync(&ui)?;
+
+    macro_rules! bind {
+        ($callback:ident,|$state:ident,$window:ident,$($arg:ident),*| $body:expr)=>{
+            {
+                let weak=ui.as_weak();
+                let state=state.clone();
+                ui.$callback(move |$($arg),*|{
+                    if let Some($window)=weak.upgrade(){
+                        let $state=&mut *state.borrow_mut();
+                        $window.set_error(Default::default());
+                        let result:Result<()>=$body;
+                        if $state.sync(&$window).is_err()||result.is_err(){
+                            $window.set_error(if $window.get_rtl(){"تعذر تنفيذ العملية. تحقق من القيم أو اختر اسم ملف جديدًا."}else{"Could not complete the action. Check the values or choose a new filename."}.into());
+                        }
+                    }
+                });
+            }
+        };
+    }
+    bind!(on_command, |s, w, cmd| s.command(cmd));
+    bind!(on_insert, |s, w, index| s.insert(index, w.get_rtl()));
+    bind!(on_edit, |s, w, field, value| s.edit(field, &value));
+    bind!(on_paint, |s, w, field, c| s.paint(field, rgba(c)));
+    bind!(on_switch_page, |s, w, index| {
+        if (index as usize) < s.session.pages().len() {
+            s.page = index as usize;
+            s.cursor = Cursor::default();
+        }
+        Ok(())
+    });
+    bind!(on_write_file, |s, w, path, export| s.write(
+        &w,
+        Path::new(path.as_str()),
+        export
+    ));
+    let weak = ui.as_weak();
+    ui.on_pointer(move |phase, x, y, shift| {
+        if let Some(w) = weak.upgrade() {
+            let mut s = state.borrow_mut();
+            if phase == Gesture::Drag {
+                if let Some(d) = s.cursor.drag {
+                    w.set_boxes(model(std::iter::once(box_view(
+                        d.preview((x, y), w.get_grid()),
+                        d.angle,
+                    ))));
+                }
+                return;
+            }
+            w.set_error(Default::default());
+            let result = s.pointer(&w, phase, (x, y), shift);
+            if s.sync(&w).is_err() || result.is_err() {
+                w.set_error(
+                    if w.get_rtl() {
+                        "تعذر تعديل الرسم"
+                    } else {
+                        "Unable to edit diagram"
+                    }
+                    .into(),
+                );
+            }
+        }
+    });
+    Ok(ui)
+}

@@ -316,7 +316,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                     edge.stroke.width
                 )
             };
-            let marker = |enabled, kind| {
+            let marker = |enabled: bool, kind: crate::Arrow| {
                 if !enabled {
                     "none"
                 } else {
