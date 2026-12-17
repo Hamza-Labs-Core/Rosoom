@@ -857,6 +857,63 @@ mod tests {
             &bp_pts,
             &[Box2::new(20.0, 170.0, 80.0, 60.0), Box2::new(340.0, 100.0, 120.0, 60.0)],
         );
+
+        // 4c. Closely-spaced East->East (10px gap): (20,100,80,60) -> (110,100,100,60).
+        let mut ce = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let c1 = ce
+            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 100.0, 80.0, 60.0), "")
+            .unwrap();
+        let c2 = ce
+            .add_node(0, NodeKind::Rectangle, Box2::new(110.0, 100.0, 100.0, 60.0), "")
+            .unwrap();
+        let ec = ce
+            .add_edge(0, (c1, Port::East), (c2, Port::East), true, "")
+            .unwrap();
+        let ce_pts = ce.resolve_edge_points(0, ec).unwrap();
+        assert_clean_ortho(
+            &ce_pts,
+            &[Box2::new(20.0, 100.0, 80.0, 60.0), Box2::new(110.0, 100.0, 100.0, 60.0)],
+        );
+
+        // 4d. East->North where e1.y coincides with s.y: (220,70,80,60) -> (60,124,80,60).
+        let mut en2 = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let s_en = en2
+            .add_node(0, NodeKind::Rectangle, Box2::new(220.0, 70.0, 80.0, 60.0), "")
+            .unwrap();
+        let t_en = en2
+            .add_node(0, NodeKind::Rectangle, Box2::new(60.0, 124.0, 80.0, 60.0), "")
+            .unwrap();
+        let e_en2 = en2
+            .add_edge(0, (s_en, Port::East), (t_en, Port::North), true, "")
+            .unwrap();
+        let en2_pts = en2.resolve_edge_points(0, e_en2).unwrap();
+        assert_clean_ortho(
+            &en2_pts,
+            &[Box2::new(220.0, 70.0, 80.0, 60.0), Box2::new(60.0, 124.0, 80.0, 60.0)],
+        );
+
+        // 4e. 30-degree rotated tall rectangle (160,120,80,160) East -> North (60,100,80,60).
+        let mut rr = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let r_src = rr
+            .add_node(0, NodeKind::Rectangle, Box2::new(160.0, 120.0, 80.0, 160.0), "")
+            .unwrap();
+        rr.rotate_node(0, r_src, 30.0).unwrap();
+        let r_dst = rr
+            .add_node(0, NodeKind::Rectangle, Box2::new(60.0, 100.0, 80.0, 60.0), "")
+            .unwrap();
+        let e_rr = rr
+            .add_edge(0, (r_src, Port::East), (r_dst, Port::North), true, "")
+            .unwrap();
+        let rr_pts = rr.resolve_edge_points(0, e_rr).unwrap();
+        let rot_box = crate::edit::rotated_aabb(Box2::new(160.0, 120.0, 80.0, 160.0), 30.0);
+        // Every non-terminal segment clears BOTH rotated AABB and target box, and zero reversals!
+        for w in rr_pts.windows(3) {
+            let v1 = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+            let v2 = (w[2].0 - w[1].0, w[2].1 - w[1].1);
+            assert!(!((v1.0 * v2.1 - v1.1 * v2.0).abs() < 1e-2 && v1.0 * v2.0 + v1.1 * v2.1 < -1e-2));
+        }
+        assert_clean_ortho(&rr_pts[1..], &[rot_box, Box2::new(60.0, 100.0, 80.0, 60.0)]);
+
         // Verify node spacing=6 survives .drawio round-trip!
         let bp_xml = write_drawio(&bp).unwrap();
         let bp_doc = crate::parse(bp_xml.as_bytes()).unwrap();

@@ -209,58 +209,209 @@ pub(crate) fn rotated_aabb(b: Box2, rot_deg: f32) -> Box2 {
     Box2::new(min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0))
 }
 
-fn pick_clear_y(s: (f32, f32), e: (f32, f32), sb: Option<Box2>, eb: Option<Box2>, stub: f32) -> f32 {
-    if let (Some(a), Some(b)) = (sb, eb) {
-        if a.y + a.h + 2.0 < b.y {
-            return (a.y + a.h + b.y) * 0.5;
-        }
-        if b.y + b.h + 2.0 < a.y {
-            return (b.y + b.h + a.y) * 0.5;
-        }
-    }
-    let mut min_y = s.1.min(e.1);
-    let mut max_y = s.1.max(e.1);
-    for b in [sb, eb].into_iter().flatten() {
-        min_y = min_y.min(b.y);
-        max_y = max_y.max(b.y + b.h);
-    }
-    let top = min_y - stub;
-    let bot = max_y + stub;
-    let mid = (s.1 + e.1) * 0.5;
-    if (mid - top).abs() <= (bot - mid).abs() {
-        top
+fn segment_clears_box(a: (f32, f32), b: (f32, f32), r: Box2) -> bool {
+    const EPS: f32 = 0.25;
+    let min_x = a.0.min(b.0);
+    let max_x = a.0.max(b.0);
+    let min_y = a.1.min(b.1);
+    let max_y = a.1.max(b.1);
+    if (a.1 - b.1).abs() <= 1e-2 {
+        let y_in = a.1 > r.y + EPS && a.1 < r.y + r.h - EPS;
+        let x_overlap = max_x > r.x + EPS && min_x < r.x + r.w - EPS;
+        !(y_in && x_overlap)
+    } else if (a.0 - b.0).abs() <= 1e-2 {
+        let x_in = a.0 > r.x + EPS && a.0 < r.x + r.w - EPS;
+        let y_overlap = max_y > r.y + EPS && min_y < r.y + r.h - EPS;
+        !(x_in && y_overlap)
     } else {
-        bot
+        true
     }
 }
 
-fn pick_clear_x(s: (f32, f32), e: (f32, f32), sb: Option<Box2>, eb: Option<Box2>, stub: f32) -> f32 {
-    if let (Some(a), Some(b)) = (sb, eb) {
-        if a.x + a.w + 2.0 < b.x {
-            return (a.x + a.w + b.x) * 0.5;
-        }
-        if b.x + b.w + 2.0 < a.x {
-            return (b.x + b.w + a.x) * 0.5;
+fn simplify_orthogonal(s: (f32, f32), e: (f32, f32), mids: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
+    let mut full = Vec::with_capacity(mids.len() + 2);
+    full.push(s);
+    for pt in mids {
+        if let Some(&last) = full.last() {
+            if (pt.0 - last.0).abs() > 1e-3 || (pt.1 - last.1).abs() > 1e-3 {
+                full.push(pt);
+            }
         }
     }
-    let mut min_x = s.0.min(e.0);
-    let mut max_x = s.0.max(e.0);
-    for b in [sb, eb].into_iter().flatten() {
-        min_x = min_x.min(b.x);
-        max_x = max_x.max(b.x + b.w);
+    if let Some(&last) = full.last() {
+        if (e.0 - last.0).abs() > 1e-3 || (e.1 - last.1).abs() > 1e-3 {
+            full.push(e);
+        }
     }
-    let left = min_x - stub;
-    let right = max_x + stub;
-    let mid = (s.0 + e.0) * 0.5;
-    if (mid - left).abs() <= (right - mid).abs() {
-        left
+    // Collapse consecutive collinear points (keeping only true corners).
+    let mut out = Vec::with_capacity(full.len());
+    for pt in full {
+        while out.len() >= 2 {
+            let a = out[out.len() - 2];
+            let b = out[out.len() - 1];
+            let v1 = (b.0 - a.0, b.1 - a.1);
+            let v2 = (pt.0 - b.0, pt.1 - b.1);
+            let cross = (v1.0 * v2.1 - v1.1 * v2.0).abs();
+            let dot = v1.0 * v2.0 + v1.1 * v2.1;
+            if cross <= 1e-2 && dot >= 0.0 {
+                out.pop();
+            } else {
+                break;
+            }
+        }
+        out.push(pt);
+    }
+    if out.len() <= 2 {
+        Vec::new()
     } else {
-        right
+        out[1..out.len() - 1].to_vec()
+    }
+}
+
+fn has_reversal(pts: &[(f32, f32)]) -> bool {
+    for w in pts.windows(3) {
+        let v1 = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+        let v2 = (w[2].0 - w[1].0, w[2].1 - w[1].1);
+        let dot = v1.0 * v2.0 + v1.1 * v2.1;
+        let cross = (v1.0 * v2.1 - v1.1 * v2.0).abs();
+        if cross <= 1e-2 && dot < -1e-2 {
+            return true;
+        }
+    }
+    false
+}
+
+fn route_is_clean(
+    s: (f32, f32),
+    e: (f32, f32),
+    mids: &[(f32, f32)],
+    start_dir: Option<PortDir>,
+    end_dir: Option<PortDir>,
+    start_box: Option<Box2>,
+    end_box: Option<Box2>,
+) -> bool {
+    let mut pts = Vec::with_capacity(mids.len() + 2);
+    pts.push(s);
+    pts.extend_from_slice(mids);
+    pts.push(e);
+    if pts.len() < 2 || has_reversal(&pts) {
+        return false;
+    }
+    if let Some(sd) = start_dir {
+        let (dx, dy) = (pts[1].0 - pts[0].0, pts[1].1 - pts[0].1);
+        if !sd.leaves_forward(dx, dy) {
+            return false;
+        }
+    }
+    if let Some(ed) = end_dir {
+        let n = pts.len();
+        let (dx, dy) = (pts[n - 1].0 - pts[n - 2].0, pts[n - 1].1 - pts[n - 2].1);
+        if !ed.enters_forward(dx, dy) {
+            return false;
+        }
+    }
+    for (idx, seg) in pts.windows(2).enumerate() {
+        let is_first = idx == 0;
+        let is_last = idx + 2 == pts.len();
+        if let Some(sb) = start_box {
+            if !is_first && !segment_clears_box(seg[0], seg[1], sb) {
+                return false;
+            }
+        }
+        if let Some(eb) = end_box {
+            if !is_last && !segment_clears_box(seg[0], seg[1], eb) {
+                return false;
+            }
+        }
+        // Even first/last segments must not cross the *opposite* box.
+        if is_first {
+            if let Some(eb) = end_box {
+                if !segment_clears_box(seg[0], seg[1], eb) {
+                    return false;
+                }
+            }
+        }
+        if is_last {
+            if let Some(sb) = start_box {
+                if !segment_clears_box(seg[0], seg[1], sb) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn outward_stub_point(
+    pt: (f32, f32),
+    dir: PortDir,
+    own_box: Option<Box2>,
+    other_box: Option<Box2>,
+    stub: f32,
+) -> (f32, f32) {
+    const EPS: f32 = 0.25;
+    match dir {
+        PortDir::East => {
+            let mut x = own_box.map_or(pt.0 + stub, |b| (b.x + b.w + stub).max(pt.0 + stub));
+            if let Some(ob) = other_box {
+                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob.x > pt.0 + EPS && x >= ob.x {
+                    x = (pt.0 + ob.x) * 0.5;
+                }
+            }
+            (x, pt.1)
+        }
+        PortDir::West => {
+            let mut x = own_box.map_or(pt.0 - stub, |b| (b.x - stub).min(pt.0 - stub));
+            if let Some(ob) = other_box {
+                let ob_r = ob.x + ob.w;
+                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob_r < pt.0 - EPS && x <= ob_r {
+                    x = (pt.0 + ob_r) * 0.5;
+                }
+            }
+            (x, pt.1)
+        }
+        PortDir::South => {
+            let mut y = own_box.map_or(pt.1 + stub, |b| (b.y + b.h + stub).max(pt.1 + stub));
+            if let Some(ob) = other_box {
+                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob.y > pt.1 + EPS && y >= ob.y {
+                    y = (pt.1 + ob.y) * 0.5;
+                }
+            }
+            (pt.0, y)
+        }
+        PortDir::North => {
+            let mut y = own_box.map_or(pt.1 - stub, |b| (b.y - stub).min(pt.1 - stub));
+            if let Some(ob) = other_box {
+                let ob_b = ob.y + ob.h;
+                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob_b < pt.1 - EPS && y <= ob_b {
+                    y = (pt.1 + ob_b) * 0.5;
+                }
+            }
+            (pt.0, y)
+        }
+    }
+}
+
+fn dir_index(d: PortDir) -> usize {
+    match d {
+        PortDir::East => 0,
+        PortDir::West => 1,
+        PortDir::South => 2,
+        PortDir::North => 3,
+    }
+}
+
+fn opposite_dir(d: PortDir) -> PortDir {
+    match d {
+        PortDir::East => PortDir::West,
+        PortDir::West => PortDir::East,
+        PortDir::South => PortDir::North,
+        PortDir::North => PortDir::South,
     }
 }
 
 /// Compute intermediate orthogonal elbow points between `s` and `e`, preserving signed port
-/// normal directions and routing outside endpoint bounding boxes without reversals or interior crossings.
+/// normal directions and routing strictly outside endpoint AABBs with zero reversals or crossings.
 pub(crate) fn orthogonal_elbows(
     s: (f32, f32),
     e: (f32, f32),
@@ -270,236 +421,212 @@ pub(crate) fn orthogonal_elbows(
     end_box: Option<Box2>,
 ) -> Vec<(f32, f32)> {
     const STUB: f32 = 24.0;
-    let dx = e.0 - s.0;
-    let dy = e.1 - s.1;
-    let x_inside = |x: f32, b: Option<Box2>| b.is_some_and(|r| x > r.x + 1e-3 && x < r.x + r.w - 1e-3);
-    let y_inside = |y: f32, b: Option<Box2>| b.is_some_and(|r| y > r.y + 1e-3 && y < r.y + r.h - 1e-3);
-    let raw = match (start_dir, end_dir) {
-        (Some(sd), Some(ed)) => {
-            if sd.is_horizontal() && !ed.is_horizontal() {
-                if sd.leaves_forward(dx, dy)
-                    && ed.enters_forward(dx, dy)
-                    && !x_inside(e.0, start_box)
-                    && !y_inside(s.1, end_box)
-                {
-                    vec![(e.0, s.1)]
-                } else {
-                    let (svx, _) = sd.unit();
-                    let (_, evy) = ed.unit();
-                    let s1 = (s.0 + svx * STUB, s.1);
-                    let e1 = (e.0, e.1 + evy * STUB);
-                    if !x_inside(s1.0, end_box) && (s1.0 - e1.0).abs() > 1e-3 {
-                        vec![s1, (s1.0, e1.1), e1]
-                    } else {
-                        let mut min_x = s1.0.min(e1.0);
-                        let mut max_x = s1.0.max(e1.0);
-                        for b in [start_box, end_box].into_iter().flatten() {
-                            min_x = min_x.min(b.x);
-                            max_x = max_x.max(b.x + b.w);
-                        }
-                        let cx = if sd == PortDir::East {
-                            max_x + STUB
-                        } else {
-                            min_x - STUB
-                        };
-                        if !y_inside(s.1, end_box) {
-                            vec![(cx, s.1), (cx, e1.1), e1]
-                        } else {
-                            let cy = pick_clear_y(s1, e1, start_box, end_box, STUB);
-                            vec![s1, (s1.0, cy), (cx, cy), (cx, e1.1), e1]
-                        }
-                    }
-                }
-            } else if !sd.is_horizontal() && ed.is_horizontal() {
-                if sd.leaves_forward(dx, dy)
-                    && ed.enters_forward(dx, dy)
-                    && !y_inside(e.1, start_box)
-                    && !x_inside(s.0, end_box)
-                {
-                    vec![(s.0, e.1)]
-                } else {
-                    let (_, svy) = sd.unit();
-                    let (evx, _) = ed.unit();
-                    let s1 = (s.0, s.1 + svy * STUB);
-                    let e1 = (e.0 + evx * STUB, e.1);
-                    if !y_inside(s1.1, end_box) && (s1.1 - e1.1).abs() > 1e-3 {
-                        vec![s1, (e1.0, s1.1), e1]
-                    } else {
-                        let mut min_y = s1.1.min(e1.1);
-                        let mut max_y = s1.1.max(e1.1);
-                        for b in [start_box, end_box].into_iter().flatten() {
-                            min_y = min_y.min(b.y);
-                            max_y = max_y.max(b.y + b.h);
-                        }
-                        let cy = if sd == PortDir::South {
-                            max_y + STUB
-                        } else {
-                            min_y - STUB
-                        };
-                        if !x_inside(s.0, end_box) {
-                            vec![(s.0, cy), (e1.0, cy), e1]
-                        } else {
-                            let cx = pick_clear_x(s1, e1, start_box, end_box, STUB);
-                            vec![s1, (cx, s1.1), (cx, cy), (e1.0, cy), e1]
-                        }
-                    }
-                }
-            } else if sd.is_horizontal() && ed.is_horizontal() {
-                let mid_x = (s.0 + e.0) * 0.5;
-                if sd != ed
-                    && sd.leaves_forward(dx, dy)
-                    && ed.enters_forward(dx, dy)
-                    && !x_inside(mid_x, start_box)
-                    && !x_inside(mid_x, end_box)
-                {
-                    vec![(mid_x, s.1), (mid_x, e.1)]
-                } else {
-                    let (svx, _) = sd.unit();
-                    let (evx, _) = ed.unit();
-                    let mut s1 = (s.0 + svx * STUB, s.1);
-                    let mut e1 = (e.0 + evx * STUB, e.1);
-                    if x_inside(s1.0, end_box) {
-                        if let Some(eb) = end_box {
-                            s1.0 = if sd == PortDir::East {
-                                eb.x + eb.w + STUB
-                            } else {
-                                eb.x - STUB
-                            };
-                        }
-                    }
-                    if x_inside(e1.0, start_box) {
-                        if let Some(sb) = start_box {
-                            e1.0 = if ed == PortDir::East {
-                                sb.x + sb.w + STUB
-                            } else {
-                                sb.x - STUB
-                            };
-                        }
-                    }
-                    let clear_y = pick_clear_y(s1, e1, start_box, end_box, STUB);
-                    vec![s1, (s1.0, clear_y), (e1.0, clear_y), e1]
-                }
-            } else {
-                let mid_y = (s.1 + e.1) * 0.5;
-                if sd != ed
-                    && sd.leaves_forward(dx, dy)
-                    && ed.enters_forward(dx, dy)
-                    && !y_inside(mid_y, start_box)
-                    && !y_inside(mid_y, end_box)
-                {
-                    vec![(s.0, mid_y), (e.0, mid_y)]
-                } else {
-                    let (_, svy) = sd.unit();
-                    let (_, evy) = ed.unit();
-                    let mut s1 = (s.0, s.1 + svy * STUB);
-                    let mut e1 = (e.0, e.1 + evy * STUB);
-                    if y_inside(s1.1, end_box) {
-                        if let Some(eb) = end_box {
-                            s1.1 = if sd == PortDir::South {
-                                eb.y + eb.h + STUB
-                            } else {
-                                eb.y - STUB
-                            };
-                        }
-                    }
-                    if y_inside(e1.1, start_box) {
-                        if let Some(sb) = start_box {
-                            e1.1 = if ed == PortDir::South {
-                                sb.y + sb.h + STUB
-                            } else {
-                                sb.y - STUB
-                            };
-                        }
-                    }
-                    let clear_x = pick_clear_x(s1, e1, start_box, end_box, STUB);
-                    vec![s1, (clear_x, s1.1), (clear_x, e1.1), e1]
-                }
-            }
-        }
-        (Some(sd), None) => {
-            if sd.is_horizontal() {
-                if sd.leaves_forward(dx, dy) {
-                    let mid_x = (s.0 + e.0) * 0.5;
-                    vec![(mid_x, s.1), (mid_x, e.1)]
-                } else {
-                    let (svx, _) = sd.unit();
-                    let s1 = (s.0 + svx * STUB, s.1);
-                    let clear_y = pick_clear_y(s1, e, start_box, None, STUB);
-                    if y_inside(e.1, start_box) {
-                        vec![s1, (s1.0, clear_y), (e.0, clear_y)]
-                    } else {
-                        vec![s1, (s1.0, e.1)]
-                    }
-                }
-            } else if sd.leaves_forward(dx, dy) {
-                let mid_y = (s.1 + e.1) * 0.5;
-                vec![(s.0, mid_y), (e.0, mid_y)]
-            } else {
-                let (_, svy) = sd.unit();
-                let s1 = (s.0, s.1 + svy * STUB);
-                let clear_x = pick_clear_x(s1, e, start_box, None, STUB);
-                if x_inside(e.0, start_box) {
-                    vec![s1, (clear_x, s1.1), (clear_x, e.1)]
-                } else {
-                    vec![s1, (e.0, s1.1)]
-                }
-            }
-        }
-        (None, Some(ed)) => {
-            if ed.is_horizontal() {
-                if ed.enters_forward(dx, dy) {
-                    let mid_x = (s.0 + e.0) * 0.5;
-                    vec![(mid_x, s.1), (mid_x, e.1)]
-                } else {
-                    let (evx, _) = ed.unit();
-                    let e1 = (e.0 + evx * STUB, e.1);
-                    let clear_y = pick_clear_y(s, e1, None, end_box, STUB);
-                    if y_inside(s.1, end_box) {
-                        vec![(s.0, clear_y), (e1.0, clear_y), e1]
-                    } else {
-                        vec![(e1.0, s.1), e1]
-                    }
-                }
-            } else if ed.enters_forward(dx, dy) {
-                let mid_y = (s.1 + e.1) * 0.5;
-                vec![(s.0, mid_y), (e.0, mid_y)]
-            } else {
-                let (_, evy) = ed.unit();
-                let e1 = (e.0, e.1 + evy * STUB);
-                let clear_x = pick_clear_x(s, e1, None, end_box, STUB);
-                if x_inside(s.0, end_box) {
-                    vec![(clear_x, s.1), (clear_x, e1.1), e1]
-                } else {
-                    vec![(s.0, e1.1), e1]
-                }
-            }
-        }
-        (None, None) => {
-            if dx.abs() >= dy.abs() {
-                let mid_x = (s.0 + e.0) * 0.5;
-                vec![(mid_x, s.1), (mid_x, e.1)]
-            } else {
-                let mid_y = (s.1 + e.1) * 0.5;
-                vec![(s.0, mid_y), (e.0, mid_y)]
-            }
-        }
-    };
-    let mut out: Vec<(f32, f32)> = Vec::with_capacity(raw.len());
-    let mut prev = s;
-    for pt in raw {
-        if (pt.0 - prev.0).abs() > 1e-3 || (pt.1 - prev.1).abs() > 1e-3 {
-            out.push(pt);
-            prev = pt;
+    const BEND_PENALTY: f32 = 12.0;
+
+    // 1. Fast path: try clean direct 1-elbow (L) and 2-elbow (Z) candidates first.
+    let mid_x = (s.0 + e.0) * 0.5;
+    let mid_y = (s.1 + e.1) * 0.5;
+    let direct_candidates: [Vec<(f32, f32)>; 4] = [
+        vec![(e.0, s.1)],
+        vec![(s.0, e.1)],
+        vec![(mid_x, s.1), (mid_x, e.1)],
+        vec![(s.0, mid_y), (e.0, mid_y)],
+    ];
+    for cand in direct_candidates {
+        let simp = simplify_orthogonal(s, e, cand);
+        if route_is_clean(s, e, &simp, start_dir, end_dir, start_box, end_box) {
+            return simp;
         }
     }
-    while let Some(&last) = out.last() {
-        if (last.0 - e.0).abs() <= 1e-3 && (last.1 - e.1).abs() <= 1e-3 {
-            out.pop();
-        } else {
+
+    // 2. General path: exact deterministic orthogonal visibility-grid shortest path from `s1` to `e1`.
+    let s1 = start_dir
+        .map(|d| outward_stub_point(s, d, start_box, end_box, STUB))
+        .unwrap_or(s);
+    let e1 = end_dir
+        .map(|d| outward_stub_point(e, d, end_box, start_box, STUB))
+        .unwrap_or(e);
+
+    let mut xs = vec![s.0, e.0, s1.0, e1.0, mid_x];
+    let mut ys = vec![s.1, e.1, s1.1, e1.1, mid_y];
+    for b in [start_box, end_box].into_iter().flatten() {
+        xs.push(b.x - STUB);
+        xs.push(b.x + b.w + STUB);
+        ys.push(b.y - STUB);
+        ys.push(b.y + b.h + STUB);
+    }
+    if let (Some(a), Some(b)) = (start_box, end_box) {
+        if a.x + a.w + 1.0 < b.x {
+            xs.push((a.x + a.w + b.x) * 0.5);
+        } else if b.x + b.w + 1.0 < a.x {
+            xs.push((b.x + b.w + a.x) * 0.5);
+        }
+        if a.y + a.h + 1.0 < b.y {
+            ys.push((a.y + a.h + b.y) * 0.5);
+        } else if b.y + b.h + 1.0 < a.y {
+            ys.push((b.y + b.h + a.y) * 0.5);
+        }
+    }
+    let dedup_sorted = |mut v: Vec<f32>| -> Vec<f32> {
+        v.sort_by(|a, b| a.total_cmp(b));
+        let mut out: Vec<f32> = Vec::with_capacity(v.len());
+        for x in v {
+            if out.last().is_none_or(|&prev| (x - prev).abs() > 0.25) {
+                out.push(x);
+            }
+        }
+        out
+    };
+    let xs = dedup_sorted(xs);
+    let ys = dedup_sorted(ys);
+    let nx = xs.len();
+    let ny = ys.len();
+    let find_idx = |arr: &[f32], target: f32| -> usize {
+        arr.iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| (*a - target).abs().total_cmp(&(*b - target).abs()))
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    };
+    let sx = find_idx(&xs, s1.0);
+    let sy = find_idx(&ys, s1.1);
+    let ex = find_idx(&xs, e1.0);
+    let ey = find_idx(&ys, e1.1);
+
+    // State index: ((iy * nx + ix) * 5 + d_state), where d_state 0..4 = PortDir, 4 = none.
+    let total_states = nx * ny * 5;
+    let state_id = |ix: usize, iy: usize, d: usize| (iy * nx + ix) * 5 + d;
+    let mut dist = vec![f32::INFINITY; total_states];
+    let mut parent = vec![usize::MAX; total_states];
+    let mut visited = vec![false; total_states];
+
+    let init_d = start_dir.map(dir_index).unwrap_or(4);
+    let start_state = state_id(sx, sy, init_d);
+    dist[start_state] = 0.0;
+
+    // Tiny <= 500-state Dijkstra (O(V^2) with V <= 500 is < 10us and deterministic).
+    let entry_move_dir = end_dir.map(opposite_dir);
+    let mut best_goal: Option<(f32, usize)> = None;
+
+    for _ in 0..total_states {
+        let mut u = usize::MAX;
+        let mut best_d = f32::INFINITY;
+        for i in 0..total_states {
+            if !visited[i] && dist[i] < best_d {
+                best_d = dist[i];
+                u = i;
+            }
+        }
+        if u == usize::MAX {
             break;
         }
+        visited[u] = true;
+        let node = u / 5;
+        let last_d = u % 5;
+        let ix = node % nx;
+        let iy = node / nx;
+
+        if ix == ex && iy == ey {
+            // Check arrival into `e` doesn't reverse the last grid step.
+            let arrival_ok = match (last_d, entry_move_dir) {
+                (0..=3, Some(emd)) => {
+                    let prev_dir = match last_d {
+                        0 => PortDir::East,
+                        1 => PortDir::West,
+                        2 => PortDir::South,
+                        _ => PortDir::North,
+                    };
+                    prev_dir != opposite_dir(emd)
+                }
+                _ => true,
+            };
+            if arrival_ok {
+                let extra_bend = match (last_d, entry_move_dir) {
+                    (0..=3, Some(emd)) if last_d != dir_index(emd) => BEND_PENALTY,
+                    _ => 0.0,
+                };
+                let total_cost = best_d + extra_bend;
+                if best_goal.is_none_or(|(c, _)| total_cost < c) {
+                    best_goal = Some((total_cost, u));
+                }
+            }
+        }
+
+        let cur_pt = (xs[ix], ys[iy]);
+        let neighbors = [
+            (ix + 1 < nx, ix.wrapping_add(1), iy, PortDir::East),
+            (ix > 0, ix.wrapping_sub(1), iy, PortDir::West),
+            (iy + 1 < ny, ix, iy.wrapping_add(1), PortDir::South),
+            (iy > 0, ix, iy.wrapping_sub(1), PortDir::North),
+        ];
+        for (ok, nix, niy, ndir) in neighbors {
+            if !ok {
+                continue;
+            }
+            let nd = dir_index(ndir);
+            // Forbid immediate 180-degree reversal.
+            if last_d < 4 && nd == dir_index(opposite_dir(match last_d {
+                0 => PortDir::East,
+                1 => PortDir::West,
+                2 => PortDir::South,
+                _ => PortDir::North,
+            })) {
+                continue;
+            }
+            let next_pt = (xs[nix], ys[niy]);
+            if let Some(sb) = start_box {
+                if !segment_clears_box(cur_pt, next_pt, sb) {
+                    continue;
+                }
+            }
+            if let Some(eb) = end_box {
+                if !segment_clears_box(cur_pt, next_pt, eb) {
+                    continue;
+                }
+            }
+            let step_len = (next_pt.0 - cur_pt.0).abs() + (next_pt.1 - cur_pt.1).abs();
+            let bend = if last_d < 4 && last_d != nd {
+                BEND_PENALTY
+            } else {
+                0.0
+            };
+            let cand_cost = best_d + step_len + bend;
+            let v = state_id(nix, niy, nd);
+            if cand_cost < dist[v] {
+                dist[v] = cand_cost;
+                parent[v] = u;
+            }
+        }
     }
-    out
+
+    if let Some((_, goal_state)) = best_goal {
+        let mut grid_pts = Vec::new();
+        let mut cur = goal_state;
+        while cur != usize::MAX {
+            let node = cur / 5;
+            grid_pts.push((xs[node % nx], ys[node / nx]));
+            cur = parent[cur];
+        }
+        grid_pts.reverse();
+        let mut mids = Vec::with_capacity(grid_pts.len() + 2);
+        if start_dir.is_some() {
+            mids.push(s1);
+        }
+        mids.extend(grid_pts);
+        if end_dir.is_some() {
+            mids.push(e1);
+        }
+        return simplify_orthogonal(s, e, mids);
+    }
+
+    // Fallback (only reached if start/end boxes completely enclose one another).
+    let clear_y = [start_box, end_box]
+        .into_iter()
+        .flatten()
+        .map(|b| b.y)
+        .fold(s.1.min(e.1), f32::min)
+        - STUB;
+    simplify_orthogonal(s, e, vec![s1, (s1.0, clear_y), (e1.0, clear_y), e1])
 }
 
 /// Arc-length midpoint of a polyline (matches `formats::drawio::edge_position(pts, 0.5, 0.0)`).
