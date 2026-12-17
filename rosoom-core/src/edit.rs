@@ -144,10 +144,10 @@ impl PortDir {
 
     fn leaves_forward(self, dx: f32, dy: f32) -> bool {
         match self {
-            Self::East => dx > 0.0,
-            Self::West => dx < 0.0,
-            Self::South => dy > 0.0,
-            Self::North => dy < 0.0,
+            Self::East => dx > 1e-2 && dy.abs() <= 1e-2,
+            Self::West => dx < -1e-2 && dy.abs() <= 1e-2,
+            Self::South => dy > 1e-2 && dx.abs() <= 1e-2,
+            Self::North => dy < -1e-2 && dx.abs() <= 1e-2,
         }
     }
 
@@ -311,6 +311,11 @@ fn route_is_clean(
         }
     }
     for (idx, seg) in pts.windows(2).enumerate() {
+        let seg_dx = (seg[1].0 - seg[0].0).abs();
+        let seg_dy = (seg[1].1 - seg[0].1).abs();
+        if seg_dx > 1e-2 && seg_dy > 1e-2 {
+            return false;
+        }
         let is_first = idx == 0;
         let is_last = idx + 2 == pts.len();
         if let Some(sb) = start_box {

@@ -1061,6 +1061,28 @@ mod tests {
             &[Box2::new(20.0, 100.0, 80.0, 60.0), Box2::new(130.0, 0.0, 80.0, 240.0)],
         );
 
+        // 4k. Rotated East -> Center where source port x nearly matches target center x:
+        //     source (160,120,80,160) rotated 36.87°, target (192,20,80,60) — must exit East, not cut North!
+        let mut rc = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let rc_s = rc
+            .add_node(0, NodeKind::Rectangle, Box2::new(160.0, 120.0, 80.0, 160.0), "")
+            .unwrap();
+        rc.rotate_node(0, rc_s, 36.87).unwrap();
+        let rc_t = rc
+            .add_node(0, NodeKind::Rectangle, Box2::new(192.0, 20.0, 80.0, 60.0), "")
+            .unwrap();
+        let e_rc = rc
+            .add_edge(0, (rc_s, Port::East), (rc_t, Port::Center), true, "")
+            .unwrap();
+        let rc_pts = rc.resolve_edge_points(0, e_rc).unwrap();
+        assert!(
+            rc_pts.len() >= 3 && (rc_pts[1].0 - rc_pts[0].0) > 1.0 && (rc_pts[1].1 - rc_pts[0].1).abs() < 1e-2,
+            "rotated East->Center must leave strictly East, got: {rc_pts:?}"
+        );
+        let rc_rot_box = crate::edit::rotated_aabb(Box2::new(160.0, 120.0, 80.0, 160.0), 36.87);
+        assert_no_self_overlap(&rc_pts);
+        assert_clean_ortho(&rc_pts[1..rc_pts.len() - 1], &[rc_rot_box, Box2::new(192.0, 20.0, 80.0, 60.0)]);
+
         // Verify node spacing=6 survives .drawio round-trip!
         let bp_xml = write_drawio(&bp).unwrap();
         let bp_doc = crate::parse(bp_xml.as_bytes()).unwrap();
