@@ -172,6 +172,13 @@ fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
         t.bold = bits & 1 != 0;
         t.italic = bits & 2 != 0;
         t.color = st.get("fontColor").and_then(|s| color(s)).unwrap_or(INK);
+        if let Some(pct) = st
+            .get("textOpacity")
+            .or_else(|| st.get("opacity"))
+            .and_then(|v| num(v).ok())
+        {
+            t.color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+        }
         t.insets = [st.get("spacing").and_then(|s| num(s).ok()).unwrap_or(0.); 4];
     }
     Ok(())
@@ -763,6 +770,18 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             let edge_label_text = content(cell_label(c), st.get("html") == Some(&"1"));
             if !edge_label_text.trim().is_empty() {
                 let hidden_stroke = st.get("strokeColor") == Some(&"none");
+                let eff_text_op = st
+                    .get("textOpacity")
+                    .or_else(|| st.get("opacity"))
+                    .and_then(|v| num(v).ok())
+                    .unwrap_or(100.0)
+                    .clamp(0.0, 100.0);
+                let eff_stroke_op = st
+                    .get("strokeOpacity")
+                    .or_else(|| st.get("opacity"))
+                    .and_then(|v| num(v).ok())
+                    .unwrap_or(100.0)
+                    .clamp(0.0, 100.0);
                 let has_label_overrides = [
                     "labelPosition",
                     "verticalLabelPosition",
@@ -793,10 +812,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                         && st.get("fontColor").is_some_and(|v| {
                             color(v) != st.get("strokeColor").and_then(|s| color(s))
                         }))
-                    || (!hidden_stroke
-                        && st
-                            .get("textOpacity")
-                            .is_some_and(|v| num(v).ok() != Some(100.0)))
+                    || (!hidden_stroke && (eff_text_op - eff_stroke_op).abs() > 0.5)
                     || c.children()
                         .find(|n| tag(*n) == "mxGeometry")
                         .is_some_and(|g| {

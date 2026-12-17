@@ -895,6 +895,10 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
                     .flush()
                     .and_then(|()| s.execute_command_with(&w, cmd, DiagramPage::lower));
                 if result.is_err() {
+                    let _ = s.sync(&w);
+                    w.set_dirty(s.session.is_dirty());
+                    w.set_can_undo(s.session.can_undo());
+                    w.set_can_redo(s.session.can_redo());
                     w.set_error(
                         if w.get_rtl() {
                             "تعذر تنفيذ العملية. تحقق من القيم أو اختر اسم ملف جديدًا."
@@ -930,6 +934,10 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
                 if result.is_err() {
                     s.page = prev_page;
                     s.cursor = prev_cursor;
+                    let _ = s.sync(&w);
+                    w.set_dirty(s.session.is_dirty());
+                    w.set_can_undo(s.session.can_undo());
+                    w.set_can_redo(s.session.can_redo());
                     w.set_error(
                         if w.get_rtl() {
                             "تعذر عرض الصفحة المحددة."
@@ -1114,6 +1122,28 @@ mod tests {
             !reopened_hidden.import_simplified(),
             "Rosoom's own saved labeled edge must reopen without false simplification warning"
         );
+        // Viewer parse() must also preserve hidden-edge label textOpacity (alpha 128).
+        let viewer_doc = rosoom_core::parse(saved_hidden.as_bytes()).unwrap();
+        let viewer_text = viewer_doc.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(t) => Some(t),
+                _ => None,
+            })
+            .expect("viewer must emit labeled edge text");
+        assert_eq!(
+            viewer_text.color[3], 128,
+            "viewer parse() must preserve hidden-edge textOpacity"
+        );
+
+        // P2 (r4): conflicting strokeOpacity=0 and textOpacity=100 on visible labeled edge warns simplified.
+        let conflict_op_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Visible" style="strokeColor=#112233;fontColor=#112233;strokeOpacity=0;textOpacity=100;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let conflict_session = DiagramSession::from_drawio(conflict_op_xml.as_bytes()).unwrap();
+        assert!(
+            conflict_session.import_simplified(),
+            "conflicting strokeOpacity and textOpacity must trigger simplification warning"
+        );
 
         // P2 (r3): custom edge-label spacing and geometry dimensions trigger simplification warning.
         let spaced_edge_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Spaced" style="spacing=12;" edge="1" parent="1"><mxGeometry width="240" height="70" relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
@@ -1156,5 +1186,39 @@ mod tests {
         // Subsequent insert into active page 2 must succeed without out-of-bounds panic.
         editor.insert(0, false).unwrap();
         assert_eq!(editor.session.pages()[2].nodes.len(), 1);
+    }
+
+    #[test]
+    fn failed_draft_flush_on_command_resets_dirty_and_undo_controls() {
+        i_slint_backend_testing::init_no_event_loop();
+        let xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n2" value="Box" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="100" y="100" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let path = std::env::temp_dir().join(format!(
+            "rosoom-r4-draft-{}-{}.drawio",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, xml).unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(!ui.get_dirty());
+        assert!(!ui.get_can_undo());
+        // Select the imported node, stage an invalid width, then invoke Command::Select.
+        ui.invoke_pointer(Gesture::Down, 150., 130., false);
+        ui.invoke_pointer(Gesture::Up, 150., 130., false);
+        assert!(ui.get_selection().node);
+        ui.invoke_stage_edit(Field::Width, "-1".into());
+        assert!(ui.get_dirty());
+        ui.invoke_command(Command::Select);
+        assert!(
+            !ui.get_dirty(),
+            "failed draft flush during command must reset stale dirty state"
+        );
+        assert!(
+            !ui.get_can_undo(),
+            "failed draft flush during command must reset stale undo state"
+        );
     }
 }

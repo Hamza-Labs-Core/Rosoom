@@ -407,7 +407,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 if edge.stroke.width == 0. {
                     edge_style.push_str(&format!("textOpacity={opacity};"));
                 } else {
-                    edge_style.push_str(&format!("strokeOpacity={opacity};"));
+                    edge_style.push_str(&format!("strokeOpacity={opacity};textOpacity={opacity};"));
                 }
             }
             if let Some((_, port)) = edge.from_node {
