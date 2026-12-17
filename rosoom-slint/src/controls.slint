@@ -112,7 +112,7 @@ export component Swatches inherits Rectangle {
     in property <bool> fill-row;
     callback picked(color);
     height: 28px;
-    for shade[i] in [#080808, #555555, #2686eb, #705bea, #3f8f52, #e37435, #ffffff, transparent]: Rectangle {
+    for shade[i] in [#080808, #555555, #2686eb, #705bea, #3f8f52, #e37435, #ffffff, #00000000]: Rectangle {
         x: Skin.rtl ? parent.width - 26px - i * 27px : i * 27px;
         width: 26px; height: 26px; y: 1px;
         visible: i != 7 || root.fill-row;
