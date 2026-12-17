@@ -219,3 +219,17 @@ fn adjusted() {
     }
     assert!(bad.is_empty(), "ignored adjustments {bad:?}");
 }
+
+#[test]
+fn zero_width_drawio_connector_renders_cleanly() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<mxfile><diagram id="p1" name="P1"><mxGraphModel pageWidth="400" pageHeight="300"><root>
+<mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="e1" value="ZeroEdge" style="html=0;strokeColor=#000000;strokeWidth=0;" edge="1" parent="1">
+<mxGeometry relative="1" as="geometry"><mxPoint x="20" y="20" as="sourcePoint"/><mxPoint x="200" y="100" as="targetPoint"/></mxGeometry>
+</mxCell>
+</root></mxGraphModel></diagram></mxfile>"#;
+    let doc = parse(xml.as_bytes()).expect("parse zero-width connector drawio");
+    render(&doc.pages[0], 256, 192, &LocalText)
+        .expect("page with zero-width connector must render without invalid stroke error");
+}

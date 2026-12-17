@@ -231,6 +231,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         "cell limit"
     );
     let mut boxes = HashMap::new();
+    let mut rotations: HashMap<&str, f32> = HashMap::new();
     let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
     let edge_ids: std::collections::HashSet<_> = cells
         .clone()
@@ -269,6 +270,27 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         }
         let raw = field(c, "style").unwrap_or("");
         let st: HashMap<_, _> = raw.split(';').filter_map(|s| s.split_once('=')).collect();
+        let rot = st
+            .get("rotation")
+            .and_then(|v| num(v).ok())
+            .filter(|r| r.is_finite() && r.abs() > 0.01);
+        if let (Some(id), Some(r)) = (
+            field(c, "id").or_else(|| field(wrapper, "id")),
+            rot,
+        ) {
+            rotations.insert(id, r);
+        }
+        let apply_opacity = |mut col: Color, key: &str| -> Color {
+            if let Some(pct) = st
+                .get(key)
+                .or_else(|| st.get("opacity"))
+                .and_then(|v| num(v).ok())
+            {
+                let a = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+                col[3] = a;
+            }
+            col
+        };
         let key = st
             .get("shape")
             .copied()
@@ -280,10 +302,12 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             "hexagon" => "hexagon",
             "cloud" => "cloud",
             "cylinder" | "cylinder3" => "can",
+            "parallelogram" => "parallelogram",
             "arrow" => "rightArrow",
             _ if st.get("rounded") == Some(&"1") => "roundRect",
             _ => "rect",
         };
+        let item_start = p.items.len();
         if let Some(url) = st.get("image") {
             reference(d, &mut p, b, url, false)?
         } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
@@ -292,13 +316,20 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             let Ok(shapes) = preset(kind, b, &[]) else {
                 continue;
             };
+            let stroke_w = st
+                .get("strokeWidth")
+                .and_then(|v| num(v).ok())
+                .unwrap_or(1.5)
+                .clamp(0.0, 512.);
             for mut s in shapes {
                 if let Some(v) = st.get("fillColor") {
                     if let Some(c) = color(v) {
-                        s.recolor(c)
+                        s.recolor(apply_opacity(c, "fillOpacity"))
                     } else if *v == "none" {
                         s.fill = None
                     }
+                } else if let Some(Fill::Solid(c)) = s.fill {
+                    s.fill = Some(Fill::Solid(apply_opacity(c, "fillOpacity")));
                 }
                 if s.fill.is_some()
                     && let Some(end) = st.get("gradientColor").and_then(|s| color(s))
@@ -307,19 +338,26 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                         Some(Fill::Solid(c)) => c,
                         _ => [255; 4],
                     };
+                    let end = apply_opacity(end, "fillOpacity");
                     s.fill = Some(Fill::Linear {
                         start: (b.x, b.y),
                         end: (b.x, b.y + b.h),
                         stops: vec![(0., start), (1., end)],
                     })
                 }
-                if s.stroke.is_some()
-                    && let Some(v) = st.get("strokeColor")
-                {
-                    s.stroke = color(v).map(|color| Stroke {
-                        color,
-                        ..Default::default()
-                    })
+                if s.stroke.is_some() {
+                    if stroke_w == 0.0 || st.get("strokeColor") == Some(&"none") {
+                        s.stroke = None;
+                    } else if let Some(v) = st.get("strokeColor") {
+                        s.stroke = color(v).map(|c| Stroke {
+                            color: apply_opacity(c, "strokeOpacity"),
+                            width: stroke_w,
+                            ..Default::default()
+                        });
+                    } else if let Some(ref mut sk) = s.stroke {
+                        sk.width = stroke_w;
+                        sk.color = apply_opacity(sk.color, "strokeOpacity");
+                    }
                 }
                 p.items.push(Item::Shape(s))
             }
@@ -335,50 +373,116 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 .unwrap_or(""),
             &st,
         )?;
+        if let Some(rot) = rot {
+            let items = p.items.split_off(item_start);
+            if !items.is_empty() {
+                let (cx, cy) = b.center();
+                p.items.push(Item::Group {
+                    opacity: 1.0,
+                    transform: Transform::from_rotate_at(rot, cx, cy),
+                    clip: None,
+                    items,
+                });
+            }
+        }
         ensure!(p.items.len() < 10000, "shape limit");
     }
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
-        let endpoint = |key: &str| -> Result<Box2> {
-            if let Some(b) = field(c, key).and_then(|id| boxes.get(id)) {
-                return Ok(*b);
+        let st = style(field(c, "style").unwrap_or(""));
+        let resolve_end = |key: &str, x_key: &str, y_key: &str|
+            -> Result<((f32, f32), Option<(Box2, f32)>, bool, Option<crate::edit::PortDir>)>
+        {
+            if let Some(id) = field(c, key)
+                && let Some(&b) = boxes.get(id)
+            {
+                let rot = rotations.get(id).copied().unwrap_or(0.0);
+                if let (Some(rx), Some(ry)) = (
+                    st.get(x_key).and_then(|v| num(v).ok()),
+                    st.get(y_key).and_then(|v| num(v).ok()),
+                ) && (0.0..=1.0).contains(&rx)
+                    && (0.0..=1.0).contains(&ry)
+                {
+                    let local = (b.x + b.w * rx, b.y + b.h * ry);
+                    let pt = if rot.abs() > 0.01 {
+                        crate::edit::rotate_point(local, b.center(), rot)
+                    } else {
+                        local
+                    };
+                    let dir = crate::edit::port_exit_dir(rx, ry, rot);
+                    return Ok((pt, Some((b, rot)), true, dir));
+                }
+                return Ok((b.center(), Some((b, rot)), false, None));
             }
             let attr = format!("{key}Point");
             let pt = c
                 .descendants()
                 .find(|n| field(*n, "as") == Some(&attr))
                 .context("missing endpoint")?;
-            Ok(Box2::new(
-                val(pt, "x", 0.)?,
-                val(pt, "y", 0.)?,
-                0.001,
-                0.001,
-            ))
+            Ok(((val(pt, "x", 0.)?, val(pt, "y", 0.)?), None, true, None))
         };
-        let (Ok(a), Ok(b)) = (endpoint("source"), endpoint("target")) else {
+        let (Ok(src), Ok(dst)) = (
+            resolve_end("source", "exitX", "exitY"),
+            resolve_end("target", "entryX", "entryY"),
+        ) else {
             continue;
         };
-        let st = field(c, "style").unwrap_or("");
-        let mut points = vec![a.center()];
+        let mut waypoints = Vec::new();
         for pt in c
             .descendants()
             .filter(|n| tag(*n) == "mxPoint" && field(*n, "as").is_none())
         {
             if let (Ok(x), Ok(y)) = (val(pt, "x", 0.), val(pt, "y", 0.)) {
-                points.push((x, y))
+                waypoints.push((x, y))
             }
         }
-        points.push(b.center());
-        let last = points.len() - 1;
-        points[0] = border(a, points[1]);
-        points[last] = border(b, points[last - 1]);
-        let st = style(st);
+        let clip_vertex = |v: Option<(Box2, f32)>, pinned: bool, pt: (f32, f32), toward: (f32, f32)| -> (f32, f32) {
+            if pinned {
+                return pt;
+            }
+            let Some((b, rot)) = v else {
+                return pt;
+            };
+            if rot.abs() > 0.01 {
+                let local_toward = crate::edit::rotate_point(toward, b.center(), -rot);
+                let clipped = border(b, local_toward);
+                crate::edit::rotate_point(clipped, b.center(), rot)
+            } else {
+                border(b, toward)
+            }
+        };
+        let mut points = Vec::new();
+        if waypoints.is_empty() && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle") {
+            let start_pt = clip_vertex(src.1, src.2, src.0, dst.0);
+            let end_pt = clip_vertex(dst.1, dst.2, dst.0, src.0);
+            let start_box = src.1.map(|(b, r)| crate::edit::rotated_aabb(b, r));
+            let end_box = dst.1.map(|(b, r)| crate::edit::rotated_aabb(b, r));
+            points.push(start_pt);
+            points.extend(crate::edit::orthogonal_elbows(
+                start_pt, end_pt, src.3, dst.3, start_box, end_box,
+            ));
+            points.push(end_pt);
+        } else {
+            let first_toward = waypoints.first().copied().unwrap_or(dst.0);
+            let last_toward = waypoints.last().copied().unwrap_or(src.0);
+            points.push(clip_vertex(src.1, src.2, src.0, first_toward));
+            points.extend_from_slice(&waypoints);
+            points.push(clip_vertex(dst.1, dst.2, dst.0, last_toward));
+        }
+        let mut edge_color = st.get("strokeColor").and_then(|s| color(s)).unwrap_or(INK);
+        if let Some(pct) = st
+            .get("strokeOpacity")
+            .or_else(|| st.get("opacity"))
+            .and_then(|v| num(v).ok())
+        {
+            edge_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+        }
         let mut stroke = Stroke {
             width: st
                 .get("strokeWidth")
                 .and_then(|v| num(v).ok())
                 .unwrap_or(1.5)
-                .clamp(0.1, 512.),
-            color: st.get("strokeColor").and_then(|s| color(s)).unwrap_or(INK),
+                .clamp(0.0, 512.),
+            color: edge_color,
             dash: if st.get("dashed") == Some(&"1") {
                 vec![6., 4.]
             } else {
@@ -409,7 +513,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 let _ = edge_label(&mut captions, child, &points);
             }
         }
-        if st.get("strokeColor") != Some(&"none") {
+        if st.get("strokeColor") != Some(&"none") && stroke.width > 0.0 {
             p.items.push(Item::Connector { points, stroke })
         }
         p.items.extend(captions.items);
