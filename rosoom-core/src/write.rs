@@ -655,9 +655,9 @@ mod tests {
                 _ => None,
             })
             .expect("reloaded shape");
-        match sh.fill {
+        match &sh.fill {
             Some(crate::Fill::Solid([10, 20, 30, alpha])) => {
-                assert!((alpha as i16 - 128).abs() <= 2, "expected ~50% alpha, got {alpha}");
+                assert!((*alpha as i16 - 128).abs() <= 2, "expected ~50% alpha, got {alpha}");
             }
             other => panic!("unexpected reloaded fill: {other:?}"),
         }

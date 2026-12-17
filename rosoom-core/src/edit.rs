@@ -3,7 +3,7 @@
 //! z-order/alignment/grouping operations, and lowering to paintable [`crate::Document`].
 
 use crate::{
-    preset, Align, Anchor, Box2, Color, Document, Fill, Item, Page, Stroke, TextBox, Transform, INK,
+    preset, Align, Anchor, Box2, Color, Document, Item, Page, Stroke, TextBox, Transform, INK,
 };
 use anyhow::{bail, ensure, Result};
 use std::collections::VecDeque;
