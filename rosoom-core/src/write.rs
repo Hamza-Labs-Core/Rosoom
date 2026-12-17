@@ -8,7 +8,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
-fn escape_xml(s: &str, out: &mut String) {
+fn escape_xml_text(s: &str, out: &mut String) {
     for ch in s.chars() {
         match ch {
             '&' => out.push_str("&amp;"),
@@ -17,9 +17,42 @@ fn escape_xml(s: &str, out: &mut String) {
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
             c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
+            '\u{FFFE}' | '\u{FFFF}' => {}
             c => out.push(c),
         }
     }
+}
+
+/// XML attribute escaping that also encodes `\n`, `\r`, `\t` as numeric character references
+/// so XML attribute-value normalization never collapses multiline labels.
+fn escape_xml_attr(s: &str, out: &mut String) {
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            '\t' => out.push_str("&#9;"),
+            c if (c as u32) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => {}
+            c => out.push(c),
+        }
+    }
+}
+
+fn contains_arabic(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF
+        )
+    })
+}
+
+fn resolved_rtl(explicit: Option<bool>, text: &str) -> Option<bool> {
+    explicit.or_else(|| contains_arabic(text).then_some(true))
 }
 
 fn hex_rgba(c: Color) -> (String, f32) {
@@ -40,7 +73,7 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">\n\
-         <defs><marker id=\"arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto-start-reverse\">\
+         <defs><marker id=\"arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\">\
          <path d=\"M 0 0 L 10 5 L 0 10 z\" fill=\"#233952\"/></marker></defs>\n",
         page.width, page.height, page.width, page.height
     ));
@@ -139,17 +172,17 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
             NodeKind::TextBox => {}
         }
         if !node.label.is_empty() {
-            let (th, _) = hex_rgba(node.text_color);
-            let dir = match node.rtl {
+            let (th, ta) = hex_rgba(node.text_color);
+            let dir = match resolved_rtl(node.rtl, &node.label) {
                 Some(true) => " direction=\"rtl\"",
                 Some(false) => " direction=\"ltr\"",
                 None => "",
             };
             out.push_str(&format!(
-                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\"{dir}>",
+                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}>",
                 node.font_size
             ));
-            escape_xml(&node.label, &mut out);
+            escape_xml_text(&node.label, &mut out);
             out.push_str("</text>");
         }
         out.push_str("</g>\n");
@@ -182,10 +215,15 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
             let prev = pts[(pts.len() / 2).saturating_sub(1)];
             let mx = (mid.0 + prev.0) * 0.5;
             let my = (mid.1 + prev.1) * 0.5 - 6.0;
+            let dir = match resolved_rtl(edge.rtl, &edge.label) {
+                Some(true) => " direction=\"rtl\"",
+                Some(false) => " direction=\"ltr\"",
+                None => "",
+            };
             out.push_str(&format!(
-                "<text x=\"{mx}\" y=\"{my}\" text-anchor=\"middle\" font-size=\"12\" fill=\"{sh}\">"
+                "<text x=\"{mx}\" y=\"{my}\" text-anchor=\"middle\" font-size=\"12\" fill=\"{sh}\"{dir}>"
             ));
-            escape_xml(&edge.label, &mut out);
+            escape_xml_text(&edge.label, &mut out);
             out.push_str("</text>\n");
         }
     }
@@ -201,7 +239,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
     for (p_idx, page) in session.pages().iter().enumerate() {
         out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
-        escape_xml(&page.name, &mut out);
+        escape_xml_attr(&page.name, &mut out);
         out.push_str(&format!(
             "\">\n    <mxGraphModel pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
              <mxCell id=\"0\"/>\n\
@@ -211,21 +249,36 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
         for node in &page.nodes {
             let mut style = node.kind.drawio_style().to_string();
             if let Some(fill) = node.fill {
-                let (h, _) = hex_rgba(fill);
+                let (h, a) = hex_rgba(fill);
                 style.push_str(&format!("fillColor={h};"));
+                if fill[3] < 255 {
+                    style.push_str(&format!("fillOpacity={};", (a * 100.0).round() as u32));
+                }
             } else {
                 style.push_str("fillColor=none;");
             }
-            let (sh, _) = hex_rgba(node.stroke);
+            let (sh, sa) = hex_rgba(node.stroke);
             style.push_str(&format!(
                 "strokeColor={sh};strokeWidth={};fontSize={};",
                 node.stroke_width, node.font_size
             ));
+            if node.stroke[3] < 255 {
+                style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
+            }
+            let (th, _) = hex_rgba(node.text_color);
+            style.push_str(&format!("fontColor={th};"));
+            if let Some(rtl) = resolved_rtl(node.rtl, &node.label) {
+                style.push_str(if rtl {
+                    "textDirection=rtl;"
+                } else {
+                    "textDirection=ltr;"
+                });
+            }
             if node.rotation_deg.abs() > 0.01 {
                 style.push_str(&format!("rotation={};", node.rotation_deg));
             }
             out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
-            escape_xml(&node.label, &mut out);
+            escape_xml_attr(&node.label, &mut out);
             out.push_str(&format!(
                 "\" style=\"{style}\" vertex=\"1\" parent=\"1\">\n\
                  <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
@@ -234,15 +287,36 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             ));
         }
         for edge in &page.edges {
-            let (sh, _) = hex_rgba(edge.stroke.color);
-            let edge_style = if edge.orthogonal {
+            let (sh, sa) = hex_rgba(edge.stroke.color);
+            let mut edge_style = if edge.orthogonal {
                 format!(
-                    "edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor={sh};strokeWidth={};",
+                    "edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;strokeColor={sh};strokeWidth={};",
                     edge.stroke.width
                 )
             } else {
-                format!("strokeColor={sh};strokeWidth={};", edge.stroke.width)
+                format!(
+                    "html=0;strokeColor={sh};strokeWidth={};",
+                    edge.stroke.width
+                )
             };
+            if edge.stroke.color[3] < 255 {
+                edge_style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
+            }
+            if let Some((_, port)) = edge.from_node {
+                let (ex, ey) = port.drawio_ratio();
+                edge_style.push_str(&format!("exitX={ex};exitY={ey};exitDx=0;exitDy=0;"));
+            }
+            if let Some((_, port)) = edge.to_node {
+                let (nx, ny) = port.drawio_ratio();
+                edge_style.push_str(&format!("entryX={nx};entryY={ny};entryDx=0;entryDy=0;"));
+            }
+            if let Some(rtl) = resolved_rtl(edge.rtl, &edge.label) {
+                edge_style.push_str(if rtl {
+                    "textDirection=rtl;"
+                } else {
+                    "textDirection=ltr;"
+                });
+            }
             let src_attr = edge
                 .from_node
                 .map(|(nid, _)| format!(" source=\"n{nid}\""))
@@ -252,12 +326,33 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 .map(|(nid, _)| format!(" target=\"n{nid}\""))
                 .unwrap_or_default();
             out.push_str(&format!("        <mxCell id=\"e{}\" value=\"", edge.id));
-            escape_xml(&edge.label, &mut out);
+            escape_xml_attr(&edge.label, &mut out);
             out.push_str(&format!(
                 "\" style=\"{edge_style}\" edge=\"1\" parent=\"1\"{src_attr}{tgt_attr}>\n\
-                 <mxGeometry relative=\"1\" as=\"geometry\"/>\n\
-                 </mxCell>\n"
+                 <mxGeometry relative=\"1\" as=\"geometry\">\n"
             ));
+            if edge.from_node.is_none()
+                && let Some((sx, sy)) = edge.from_point
+            {
+                out.push_str(&format!(
+                    "          <mxPoint x=\"{sx}\" y=\"{sy}\" as=\"sourcePoint\"/>\n"
+                ));
+            }
+            if edge.to_node.is_none()
+                && let Some((tx, ty)) = edge.to_point
+            {
+                out.push_str(&format!(
+                    "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
+                ));
+            }
+            if !edge.waypoints.is_empty() {
+                out.push_str("          <Array as=\"points\">\n");
+                for &(wx, wy) in &edge.waypoints {
+                    out.push_str(&format!("            <mxPoint x=\"{wx}\" y=\"{wy}\"/>\n"));
+                }
+                out.push_str("          </Array>\n");
+            }
+            out.push_str("        </mxGeometry>\n        </mxCell>\n");
         }
         out.push_str("      </root>\n    </mxGraphModel>\n  </diagram>\n");
     }
@@ -300,9 +395,17 @@ fn write_atomic_text(content: &str, target: &Path, protected_input: Option<&Path
         .unwrap_or("diagram");
     let pid = std::process::id();
     let mut created: Option<(std::path::PathBuf, fs::File)> = None;
+    let existing_perms = fs::metadata(target).ok().map(|m| m.permissions());
     for attempt in 0u32..64 {
         let candidate = parent.join(format!(".{stem}.tmp.{pid}.{attempt}"));
-        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
             Ok(file) => {
                 created = Some((candidate, file));
                 break;
@@ -319,10 +422,17 @@ fn write_atomic_text(content: &str, target: &Path, protected_input: Option<&Path
         let _ = fs::remove_file(&temp);
         return Err(err).context("write temporary diagram");
     }
+    if let Some(perms) = existing_perms {
+        let _ = file.set_permissions(perms);
+    }
     drop(file);
     if let Err(err) = fs::rename(&temp, target) {
         let _ = fs::remove_file(&temp);
         return Err(err).context("commit saved diagram");
+    }
+    #[cfg(unix)]
+    if let Ok(dir) = fs::File::open(parent) {
+        let _ = dir.sync_all();
     }
     Ok(())
 }
@@ -390,6 +500,43 @@ mod tests {
             parsed_drawio.pages[0].items.len() >= 2,
             "reparsed drawio must contain emitted shapes/connectors"
         );
+        // Verify html=0 preserves literal `<script>` verbatim when reparsed by Rosoom!
+        let has_literal_script = parsed_drawio.pages[0].items.iter().any(|item| match item {
+            crate::Item::Text(tb) => tb.text == "بداية <script> & \"اختبار\"" && tb.rtl == Some(true),
+            _ => false,
+        });
+        assert!(
+            has_literal_script,
+            "drawio round-trip must preserve literal <script> text and RTL flag verbatim"
+        );
+
+        // Verify detached connector survives drawio round-trip via sourcePoint/targetPoint!
+        s.delete_node(0, n1).unwrap();
+        let detached_drawio = write_drawio(&s).expect("write detached drawio");
+        assert!(detached_drawio.contains("as=\"sourcePoint\""));
+        let reparsed_detached =
+            crate::parse(detached_drawio.as_bytes()).expect("reparse detached drawio");
+        assert!(
+            reparsed_detached.pages[0]
+                .items
+                .iter()
+                .any(|item| matches!(item, crate::Item::Connector { .. })),
+            "detached connector must survive .drawio save and reopen"
+        );
+
+        // Verify branching dirty state (save rev 1 -> undo -> new edit stays dirty).
+        let mut ds = DiagramSession::new_blank(800.0, 600.0).unwrap();
+        let a = ds
+            .add_node(0, NodeKind::Parallelogram, Box2::new(40.0, 40.0, 120.0, 60.0), "سطر ١\nسطر ٢")
+            .unwrap();
+        ds.mark_saved();
+        assert!(!ds.is_dirty());
+        assert!(ds.undo());
+        assert!(ds.is_dirty());
+        ds.add_node(0, NodeKind::Rectangle, Box2::new(10.0, 10.0, 80.0, 40.0), "alt")
+            .unwrap();
+        assert!(ds.is_dirty());
+        let _ = a;
 
         // Atomic save protects source file from clobbering and round-trips both formats.
         let dir = std::env::temp_dir().join(format!("rosoom-save-test-{}", std::process::id()));

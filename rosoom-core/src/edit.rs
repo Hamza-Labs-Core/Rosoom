@@ -10,12 +10,20 @@ use std::collections::VecDeque;
 
 /// Maximum undo/redo snapshots retained per session.
 pub const MAX_UNDO_STEPS: usize = 128;
-/// Maximum pages allowed per diagram.
-pub const MAX_PAGES: usize = 128;
+/// Maximum cumulative memory retained across undo + redo history (16 MiB).
+pub const MAX_HISTORY_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum pages allowed per diagram (matches Rosoom `.drawio` reader cap of 64).
+pub const MAX_PAGES: usize = 64;
+/// Maximum combined nodes + edges per page (fits Rosoom's 5,000-cell cap with structural cells 0/1).
+pub const MAX_CELLS_PER_PAGE: usize = 4_998;
 /// Maximum nodes per page.
-pub const MAX_NODES_PER_PAGE: usize = 10_000;
+pub const MAX_NODES_PER_PAGE: usize = MAX_CELLS_PER_PAGE;
 /// Maximum edges per page.
-pub const MAX_EDGES_PER_PAGE: usize = 20_000;
+pub const MAX_EDGES_PER_PAGE: usize = MAX_CELLS_PER_PAGE;
+/// Maximum UTF-8 bytes permitted in a single node or edge label.
+pub const MAX_LABEL_BYTES: usize = 16 * 1024;
+/// Maximum aggregate text bytes across all labels and page names in a session (4 MiB).
+pub const MAX_SESSION_TEXT_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum canvas coordinate extent (CSS px).
 pub const MAX_COORD: f32 = 50_000.0;
 
@@ -45,13 +53,13 @@ impl NodeKind {
 
     pub fn drawio_style(self) -> &'static str {
         match self {
-            Self::Rectangle => "rounded=0;whiteSpace=wrap;html=1;",
-            Self::RoundedRect => "rounded=1;whiteSpace=wrap;html=1;",
-            Self::Ellipse => "ellipse;whiteSpace=wrap;html=1;",
-            Self::Diamond => "rhombus;whiteSpace=wrap;html=1;",
-            Self::Cylinder => "shape=cylinder3;whiteSpace=wrap;html=1;",
-            Self::Parallelogram => "shape=parallelogram;whiteSpace=wrap;html=1;",
-            Self::TextBox => "text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;",
+            Self::Rectangle => "rounded=0;whiteSpace=wrap;html=0;",
+            Self::RoundedRect => "rounded=1;whiteSpace=wrap;html=0;",
+            Self::Ellipse => "ellipse;whiteSpace=wrap;html=0;",
+            Self::Diamond => "rhombus;whiteSpace=wrap;html=0;",
+            Self::Cylinder => "shape=cylinder3;whiteSpace=wrap;html=0;",
+            Self::Parallelogram => "shape=parallelogram;whiteSpace=wrap;html=0;",
+            Self::TextBox => "text;html=0;align=center;verticalAlign=middle;whiteSpace=wrap;",
         }
     }
 }
@@ -76,6 +84,39 @@ impl Port {
             Self::Center => b.center(),
         }
     }
+
+    /// Anchor point taking the node's rotation around its center into account.
+    pub fn anchor_on_node(self, node: &DiagramNode) -> (f32, f32) {
+        let pt = self.anchor_point(node.bounds);
+        if node.rotation_deg.abs() > 0.01 {
+            rotate_point(pt, node.bounds.center(), node.rotation_deg)
+        } else {
+            pt
+        }
+    }
+
+    /// Normalized `(x, y)` constraint coordinates in `[0, 1]` for `.drawio` `exitX`/`exitY`/`entryX`/`entryY`.
+    pub fn drawio_ratio(self) -> (f32, f32) {
+        match self {
+            Self::North => (0.5, 0.0),
+            Self::South => (0.5, 1.0),
+            Self::East => (1.0, 0.5),
+            Self::West => (0.0, 0.5),
+            Self::Center => (0.5, 0.5),
+        }
+    }
+
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Self::North | Self::South)
+    }
+}
+
+fn rotate_point(pt: (f32, f32), center: (f32, f32), deg: f32) -> (f32, f32) {
+    let rad = deg.to_radians();
+    let (s, c) = rad.sin_cos();
+    let dx = pt.0 - center.0;
+    let dy = pt.1 - center.1;
+    (center.0 + dx * c - dy * s, center.1 + dx * s + dy * c)
 }
 
 /// Alignment axis for [`DiagramSession::align_nodes`].
@@ -107,12 +148,17 @@ pub struct DiagramNode {
     pub group_id: Option<u64>,
 }
 
-/// Editable connector edge between two ports or explicit waypoints.
+/// Editable connector edge between two ports or explicit terminal coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramEdge {
     pub id: u64,
     pub from_node: Option<(u64, Port)>,
     pub to_node: Option<(u64, Port)>,
+    /// Detached source coordinates (preserved when `from_node` is deleted or detached).
+    pub from_point: Option<(f32, f32)>,
+    /// Detached target coordinates (preserved when `to_node` is deleted or detached).
+    pub to_point: Option<(f32, f32)>,
+    /// Intermediate control waypoints between start and end terminals.
     pub waypoints: Vec<(f32, f32)>,
     pub label: String,
     pub rtl: Option<bool>,
@@ -135,6 +181,7 @@ struct Snapshot {
     pages: Vec<DiagramPage>,
     next_id: u64,
     revision: u64,
+    approx_bytes: usize,
 }
 
 /// Interactive diagram editing session with bounded undo/redo, port-attached routing, and
@@ -144,9 +191,11 @@ pub struct DiagramSession {
     pages: Vec<DiagramPage>,
     next_id: u64,
     revision: u64,
+    next_revision: u64,
     saved_revision: u64,
     undo_stack: VecDeque<Snapshot>,
     redo_stack: VecDeque<Snapshot>,
+    history_bytes: usize,
 }
 
 impl DiagramSession {
@@ -163,9 +212,11 @@ impl DiagramSession {
             }],
             next_id: 2,
             revision: 0,
+            next_revision: 1,
             saved_revision: 0,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
+            history_bytes: 0,
         })
     }
 
@@ -197,18 +248,21 @@ impl DiagramSession {
         let Some(prev) = self.undo_stack.pop_back() else {
             return false;
         };
-        let cur = Snapshot {
-            pages: self.pages.clone(),
-            next_id: self.next_id,
-            revision: self.revision,
-        };
-        if self.redo_stack.len() >= MAX_UNDO_STEPS {
-            self.redo_stack.pop_front();
+        self.history_bytes = self.history_bytes.saturating_sub(prev.approx_bytes);
+        let cur_bytes = approx_pages_bytes(&self.pages);
+        if cur_bytes <= MAX_HISTORY_BYTES {
+            self.history_bytes = self.history_bytes.saturating_add(cur_bytes);
+            self.redo_stack.push_back(Snapshot {
+                pages: self.pages.clone(),
+                next_id: self.next_id,
+                revision: self.revision,
+                approx_bytes: cur_bytes,
+            });
         }
-        self.redo_stack.push_back(cur);
         self.pages = prev.pages;
         self.next_id = prev.next_id;
         self.revision = prev.revision;
+        self.trim_history();
         true
     }
 
@@ -216,32 +270,68 @@ impl DiagramSession {
         let Some(next) = self.redo_stack.pop_back() else {
             return false;
         };
-        let cur = Snapshot {
-            pages: self.pages.clone(),
-            next_id: self.next_id,
-            revision: self.revision,
-        };
-        if self.undo_stack.len() >= MAX_UNDO_STEPS {
-            self.undo_stack.pop_front();
+        self.history_bytes = self.history_bytes.saturating_sub(next.approx_bytes);
+        let cur_bytes = approx_pages_bytes(&self.pages);
+        if cur_bytes <= MAX_HISTORY_BYTES {
+            self.history_bytes = self.history_bytes.saturating_add(cur_bytes);
+            self.undo_stack.push_back(Snapshot {
+                pages: self.pages.clone(),
+                next_id: self.next_id,
+                revision: self.revision,
+                approx_bytes: cur_bytes,
+            });
         }
-        self.undo_stack.push_back(cur);
         self.pages = next.pages;
         self.next_id = next.next_id;
         self.revision = next.revision;
+        self.trim_history();
         true
     }
 
-    fn checkpoint(&mut self) {
-        if self.undo_stack.len() >= MAX_UNDO_STEPS {
-            self.undo_stack.pop_front();
+    fn alloc_revision(&mut self) -> u64 {
+        let rev = self.next_revision;
+        self.next_revision = self.next_revision.saturating_add(1);
+        rev
+    }
+
+    fn trim_history(&mut self) {
+        while self.undo_stack.len() > MAX_UNDO_STEPS {
+            if let Some(ev) = self.undo_stack.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
+            }
         }
-        self.undo_stack.push_back(Snapshot {
-            pages: self.pages.clone(),
-            next_id: self.next_id,
-            revision: self.revision,
-        });
-        self.redo_stack.clear();
-        self.revision = self.revision.wrapping_add(1);
+        while self.redo_stack.len() > MAX_UNDO_STEPS {
+            if let Some(ev) = self.redo_stack.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
+            }
+        }
+        while self.history_bytes > MAX_HISTORY_BYTES {
+            if let Some(ev) = self.redo_stack.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
+            } else if let Some(ev) = self.undo_stack.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn checkpoint(&mut self) {
+        for ev in self.redo_stack.drain(..) {
+            self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
+        }
+        let cur_bytes = approx_pages_bytes(&self.pages);
+        if cur_bytes <= MAX_HISTORY_BYTES {
+            self.history_bytes = self.history_bytes.saturating_add(cur_bytes);
+            self.undo_stack.push_back(Snapshot {
+                pages: self.pages.clone(),
+                next_id: self.next_id,
+                revision: self.revision,
+                approx_bytes: cur_bytes,
+            });
+            self.trim_history();
+        }
+        self.revision = self.alloc_revision();
     }
 
     fn alloc_id(&mut self) -> u64 {
@@ -284,9 +374,16 @@ impl DiagramSession {
         label: impl Into<String>,
     ) -> Result<u64> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
+        let label = label.into();
+        ensure!(label.len() <= MAX_LABEL_BYTES, "node label exceeds size limit");
         ensure!(
-            self.pages[page_idx].nodes.len() < MAX_NODES_PER_PAGE,
-            "node limit exceeded"
+            self.pages[page_idx].nodes.len() + self.pages[page_idx].edges.len()
+                < MAX_CELLS_PER_PAGE,
+            "page cell limit exceeded"
+        );
+        ensure!(
+            session_text_bytes(&self.pages).saturating_add(label.len()) <= MAX_SESSION_TEXT_BYTES,
+            "session text budget exceeded"
         );
         validate_box(bounds)?;
         self.checkpoint();
@@ -302,7 +399,7 @@ impl DiagramSession {
             kind,
             bounds,
             rotation_deg: 0.0,
-            label: label.into(),
+            label,
             rtl: None,
             fill,
             stroke: INK,
@@ -376,13 +473,23 @@ impl DiagramSession {
         rtl: Option<bool>,
     ) -> Result<()> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
+        let label = label.into();
+        ensure!(label.len() <= MAX_LABEL_BYTES, "node label exceeds size limit");
         let pos = self.pages[page_idx]
             .nodes
             .iter()
             .position(|n| n.id == node_id)
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
+        let old_len = self.pages[page_idx].nodes[pos].label.len();
+        let next_total = session_text_bytes(&self.pages)
+            .saturating_sub(old_len)
+            .saturating_add(label.len());
+        ensure!(
+            next_total <= MAX_SESSION_TEXT_BYTES,
+            "session text budget exceeded"
+        );
         self.checkpoint();
-        self.pages[page_idx].nodes[pos].label = label.into();
+        self.pages[page_idx].nodes[pos].label = label;
         self.pages[page_idx].nodes[pos].rtl = rtl;
         Ok(())
     }
@@ -430,17 +537,17 @@ impl DiagramSession {
         self.checkpoint();
         let removed = self.pages[page_idx].nodes.remove(pos);
         for edge in &mut self.pages[page_idx].edges {
-            if let Some((nid, port)) = edge.from_node {
-                if nid == node_id {
-                    edge.from_node = None;
-                    edge.waypoints.insert(0, port.anchor_point(removed.bounds));
-                }
+            if let Some((nid, port)) = edge.from_node
+                && nid == node_id
+            {
+                edge.from_node = None;
+                edge.from_point = Some(port.anchor_on_node(&removed));
             }
-            if let Some((nid, port)) = edge.to_node {
-                if nid == node_id {
-                    edge.to_node = None;
-                    edge.waypoints.push(port.anchor_point(removed.bounds));
-                }
+            if let Some((nid, port)) = edge.to_node
+                && nid == node_id
+            {
+                edge.to_node = None;
+                edge.to_point = Some(port.anchor_on_node(&removed));
             }
         }
         Ok(())
@@ -499,10 +606,9 @@ impl DiagramSession {
             .map(|&i| nodes[i].bounds.y + nodes[i].bounds.h)
             .fold(f32::NEG_INFINITY, f32::max);
 
-        self.checkpoint();
-        let nodes = &mut self.pages[page_idx].nodes;
-        for i in targets {
-            let b = &mut nodes[i].bounds;
+        let mut proposed: Vec<(usize, Box2)> = Vec::with_capacity(targets.len());
+        for &i in &targets {
+            let mut b = nodes[i].bounds;
             match op {
                 AlignOp::Left => b.x = min_x,
                 AlignOp::CenterH => b.x = (min_x + max_x) * 0.5 - b.w * 0.5,
@@ -511,6 +617,14 @@ impl DiagramSession {
                 AlignOp::MiddleV => b.y = (min_y + max_y) * 0.5 - b.h * 0.5,
                 AlignOp::Bottom => b.y = max_y - b.h,
             }
+            validate_box(b)?;
+            proposed.push((i, b));
+        }
+
+        self.checkpoint();
+        let nodes = &mut self.pages[page_idx].nodes;
+        for (i, b) in proposed {
+            nodes[i].bounds = b;
         }
         Ok(())
     }
@@ -525,9 +639,16 @@ impl DiagramSession {
         label: impl Into<String>,
     ) -> Result<u64> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
+        let label = label.into();
+        ensure!(label.len() <= MAX_LABEL_BYTES, "edge label exceeds size limit");
         ensure!(
-            self.pages[page_idx].edges.len() < MAX_EDGES_PER_PAGE,
-            "edge limit exceeded"
+            self.pages[page_idx].nodes.len() + self.pages[page_idx].edges.len()
+                < MAX_CELLS_PER_PAGE,
+            "page cell limit exceeded"
+        );
+        ensure!(
+            session_text_bytes(&self.pages).saturating_add(label.len()) <= MAX_SESSION_TEXT_BYTES,
+            "session text budget exceeded"
         );
         let has_from = self.pages[page_idx].nodes.iter().any(|n| n.id == from.0);
         let has_to = self.pages[page_idx].nodes.iter().any(|n| n.id == to.0);
@@ -540,8 +661,10 @@ impl DiagramSession {
             id,
             from_node: Some(from),
             to_node: Some(to),
+            from_point: None,
+            to_point: None,
             waypoints: Vec::new(),
-            label: label.into(),
+            label,
             rtl: None,
             stroke,
             orthogonal,
@@ -549,20 +672,27 @@ impl DiagramSession {
         Ok(id)
     }
 
-    /// Resolve the live polyline points of `edge` on `page_idx` (dynamically tracking moved nodes!).
+    /// Resolve the live polyline points of `edge` on `page_idx` (dynamically tracking moved/rotated nodes).
     pub fn resolve_edge_points(&self, page_idx: usize, edge_id: u64) -> Option<Vec<(f32, f32)>> {
         let page = self.pages.get(page_idx)?;
         let edge = page.edges.iter().find(|e| e.id == edge_id)?;
         Some(compute_edge_points(page, edge))
     }
 
-    /// Topmost node hit-test at canvas coordinates `(x, y)`.
+    /// Topmost node hit-test at canvas coordinates `(x, y)` (rotation-aware).
     pub fn hit_test_node(&self, page_idx: usize, x: f32, y: f32) -> Option<u64> {
         let page = self.pages.get(page_idx)?;
         page.nodes
             .iter()
             .rev()
-            .find(|n| n.bounds.contains(x, y))
+            .find(|n| {
+                let (lx, ly) = if n.rotation_deg.abs() > 0.01 {
+                    rotate_point((x, y), n.bounds.center(), -n.rotation_deg)
+                } else {
+                    (x, y)
+                };
+                n.bounds.contains(lx, ly)
+            })
             .map(|n| n.id)
     }
 
@@ -577,16 +707,21 @@ impl DiagramSession {
                 if node.kind != NodeKind::TextBox {
                     let mut shapes = preset(node.kind.preset_name(), node.bounds, &[])?;
                     for sh in &mut shapes {
-                        sh.fill = node.fill.map(Fill::Solid);
-                        sh.stroke = if node.stroke_width > 0.0 {
-                            Some(Stroke {
-                                color: node.stroke,
-                                width: node.stroke_width,
-                                ..Stroke::default()
-                            })
-                        } else {
-                            None
-                        };
+                        match node.fill {
+                            Some(c) => sh.recolor(c),
+                            None => sh.fill = None,
+                        }
+                        if sh.stroke.is_some() {
+                            sh.stroke = if node.stroke_width > 0.0 {
+                                Some(Stroke {
+                                    color: node.stroke,
+                                    width: node.stroke_width,
+                                    ..Stroke::default()
+                                })
+                            } else {
+                                None
+                            };
+                        }
                         group_items.push(Item::Shape(sh.clone()));
                     }
                 }
@@ -649,27 +784,44 @@ impl DiagramSession {
 }
 
 pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec<(f32, f32)> {
-    let start = edge.from_node.and_then(|(nid, port)| {
-        page.nodes
-            .iter()
-            .find(|n| n.id == nid)
-            .map(|n| port.anchor_point(n.bounds))
-    });
-    let end = edge.to_node.and_then(|(nid, port)| {
-        page.nodes
-            .iter()
-            .find(|n| n.id == nid)
-            .map(|n| port.anchor_point(n.bounds))
-    });
+    let start = edge
+        .from_node
+        .and_then(|(nid, port)| {
+            page.nodes
+                .iter()
+                .find(|n| n.id == nid)
+                .map(|n| port.anchor_on_node(n))
+        })
+        .or(edge.from_point);
+    let end = edge
+        .to_node
+        .and_then(|(nid, port)| {
+            page.nodes
+                .iter()
+                .find(|n| n.id == nid)
+                .map(|n| port.anchor_on_node(n))
+        })
+        .or(edge.to_point);
     let mut pts = Vec::new();
     if let Some(s) = start {
         pts.push(s);
     }
     if edge.orthogonal && edge.waypoints.is_empty() {
         if let (Some(s), Some(e)) = (start, end) {
-            let mid_x = (s.0 + e.0) * 0.5;
-            pts.push((mid_x, s.1));
-            pts.push((mid_x, e.1));
+            let vertical_first = edge
+                .from_node
+                .map(|(_, p)| p.is_vertical())
+                .or_else(|| edge.to_node.map(|(_, p)| p.is_vertical()))
+                .unwrap_or(false);
+            if vertical_first {
+                let mid_y = (s.1 + e.1) * 0.5;
+                pts.push((s.0, mid_y));
+                pts.push((e.0, mid_y));
+            } else {
+                let mid_x = (s.0 + e.0) * 0.5;
+                pts.push((mid_x, s.1));
+                pts.push((mid_x, e.1));
+            }
         }
     } else {
         pts.extend_from_slice(&edge.waypoints);
@@ -678,6 +830,40 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
         pts.push(e);
     }
     pts
+}
+
+fn session_text_bytes(pages: &[DiagramPage]) -> usize {
+    pages
+        .iter()
+        .map(|p| {
+            p.name.len()
+                + p.nodes
+                    .iter()
+                    .map(|n| n.label.len())
+                    .fold(0usize, usize::saturating_add)
+                + p.edges
+                    .iter()
+                    .map(|e| e.label.len())
+                    .fold(0usize, usize::saturating_add)
+        })
+        .fold(0usize, usize::saturating_add)
+}
+
+fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
+    pages
+        .iter()
+        .map(|p| {
+            128 + p.name.len()
+                + p.nodes
+                    .iter()
+                    .map(|n| 192 + n.label.len())
+                    .fold(0usize, usize::saturating_add)
+                + p.edges
+                    .iter()
+                    .map(|e| 160 + e.label.len() + e.waypoints.len() * 8)
+                    .fold(0usize, usize::saturating_add)
+        })
+        .fold(256usize, usize::saturating_add)
 }
 
 fn validate_size(w: f32, h: f32) -> Result<()> {

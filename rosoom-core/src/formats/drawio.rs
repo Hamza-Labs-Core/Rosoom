@@ -280,10 +280,12 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             "hexagon" => "hexagon",
             "cloud" => "cloud",
             "cylinder" | "cylinder3" => "can",
+            "parallelogram" => "parallelogram",
             "arrow" => "rightArrow",
             _ if st.get("rounded") == Some(&"1") => "roundRect",
             _ => "rect",
         };
+        let item_start = p.items.len();
         if let Some(url) = st.get("image") {
             reference(d, &mut p, b, url, false)?
         } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
@@ -292,6 +294,11 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             let Ok(shapes) = preset(kind, b, &[]) else {
                 continue;
             };
+            let stroke_w = st
+                .get("strokeWidth")
+                .and_then(|v| num(v).ok())
+                .unwrap_or(1.5)
+                .clamp(0.1, 512.);
             for mut s in shapes {
                 if let Some(v) = st.get("fillColor") {
                     if let Some(c) = color(v) {
@@ -318,6 +325,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 {
                     s.stroke = color(v).map(|color| Stroke {
                         color,
+                        width: stroke_w,
                         ..Default::default()
                     })
                 }
@@ -335,6 +343,22 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 .unwrap_or(""),
             &st,
         )?;
+        if let Some(rot) = st
+            .get("rotation")
+            .and_then(|v| num(v).ok())
+            .filter(|r| r.is_finite() && r.abs() > 0.01)
+        {
+            let items = p.items.split_off(item_start);
+            if !items.is_empty() {
+                let (cx, cy) = b.center();
+                p.items.push(Item::Group {
+                    opacity: 1.0,
+                    transform: Transform::from_rotate_at(rot, cx, cy),
+                    clip: None,
+                    items,
+                });
+            }
+        }
         ensure!(p.items.len() < 10000, "shape limit");
     }
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
