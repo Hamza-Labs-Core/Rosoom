@@ -4,7 +4,7 @@
 
 [![Made with Slint](https://slint.dev/logo/MadeWithSlint-logo-light.svg)](https://slint.dev)
 
-رسوم means “drawings”. Rosoom is a Rust drawing and diagram viewer for Arabic and mixed-direction documents. The first host is Bareed desktop. The roadmap continues with a mobile attachment viewer for Bareed Mobile, then an editor. The scene model is shared with slide and chart consumers.
+رسوم means “drawings”. Rosoom is a Rust diagram editor and attachment viewer for Arabic and mixed-direction documents. The first host is Bareed desktop. The attachment viewer is also designed for Bareed Mobile. The scene model is shared with slide and chart consumers.
 
 ![Rosoom showing an Arabic review flow in light mode](docs/light.png)
 [Dark mode](docs/dark.png) · [Sample diagram](docs/example.drawio)
@@ -18,6 +18,18 @@ cargo run --release --locked --bin rosoom -- docs/example.drawio
 ```
 
 Omit the filename for the built-in example. Drag to pan, use the wheel or ± to zoom, and select ملاءمة to fit. Tabs switch pages. The demo displays clicked link targets without navigating. To capture the window, append an output PNG path and optionally `dark`.
+
+## Desktop editor
+
+Run `rosoom edit` for a blank diagram or `rosoom --edit docs/example.drawio` to edit a copy. Bare filenames still open in the read-only viewer.
+
+* Click a preset to insert it. Drag the selection or one of its eight handles, or enter precise values in the inspector. Press Enter to commit a field. Shift-click additional shapes to align them.
+* Choose **Connect** and click a source port and a target port. Click the line to change its stroke, label or arrowheads. The orthogonal router accounts for both endpoint boxes. Other shapes may intersect the route.
+* Use **V** to select, **C** to connect, **R/O/D/T** to add a rectangle, ellipse, diamond or text box, and **Delete** to remove a selection. Use **Ctrl+Z** and **Ctrl+Y** or **Ctrl+Shift+Z** for history.
+* The rail toggles the shape and page library, grid and inspector. Use the wheel or zoom stepper to zoom, then click the percentage to fit. The status bar switches language and theme.
+* **Ctrl+S** saves all pages to a new `.drawio` path. Further saves update that copy while it remains unchanged on disk. **Export** creates a new file and leaves the dirty state alone. Choose a `.drawio` extension for the whole diagram or `.svg` or `.png` for the current page. Relative paths use the working directory.
+
+Editable import accepts diagrams.net XML with supported presets, including compressed pages. HTML labels become plain text, gradient fills use their base color and unconstrained endpoints attach to nearby cardinal ports. Unsupported shapes and anchors can prevent editing. Use the viewer for broader format support. New files require a filesystem that supports hard links for atomic publication without overwriting existing entries.
 
 ## Architecture
 

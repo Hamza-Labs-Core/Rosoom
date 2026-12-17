@@ -123,7 +123,13 @@ fn save_reopen_and_protect_input() {
     ui.invoke_edit(Field::Label, "طلب & <A>".into());
     ui.invoke_write_file(path(), false);
     assert!(!ui.get_dirty());
+    ui.invoke_edit(Field::Rotation, "30".into());
+    ui.invoke_write_file(path(), false);
+    assert!(!ui.get_dirty());
     let bytes = fs::read(&file).unwrap();
+    let saved = rosoom_core::edit::DiagramSession::from_drawio(&bytes).unwrap();
+    assert_eq!(saved.pages()[0].nodes[0].rotation_deg, 30.);
+    assert_eq!(saved.pages()[0].nodes[0].label, "طلب & <A>");
     assert_eq!(rosoom_core::parse(&bytes).unwrap().pages.len(), 1);
     let reopened = editor(Some(&file)).unwrap();
     assert_eq!(reopened.get_nodes(), 1);
@@ -138,6 +144,11 @@ fn save_reopen_and_protect_input() {
         assert!(fs::metadata(&target).unwrap().len() > 50);
         fs::remove_file(target).unwrap();
     }
+    fs::write(&file, b"external change").unwrap();
+    ui.invoke_insert(2);
+    ui.invoke_write_file(path(), false);
+    assert!(ui.get_dirty() && !ui.get_error().is_empty());
+    assert_eq!(fs::read(&file).unwrap(), b"external change");
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
 }
@@ -170,6 +181,8 @@ fn keyboard_shortcuts_and_tools() {
     assert!(ui.get_dialog_open());
     chord(&[Key::Escape.into()]);
     assert!(!ui.get_dialog_open());
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(ui.get_confirm_close());
 }
 
 #[test]

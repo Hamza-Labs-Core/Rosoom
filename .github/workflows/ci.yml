@@ -26,7 +26,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-dejavu-core fonts-noto-core xvfb xauth libxkbcommon-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-dejavu-core fonts-noto-core xvfb xauth libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev
       - run: cargo build --release --locked -j 4
       - run: cargo test --release --locked -j 4
 

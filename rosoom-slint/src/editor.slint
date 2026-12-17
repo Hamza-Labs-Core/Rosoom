@@ -89,6 +89,8 @@ export component EditorWindow inherits Window {
     in-out property <bool> inspector-open: true;
     in-out property <bool> grid;
     in-out property <bool> dialog-open;
+    in-out property <bool> confirm-close;
+    callback discard;
     in-out property <string> error;
     in property <string> doc-name;
     in property <string> destination;
@@ -141,15 +143,15 @@ export component EditorWindow inherits Window {
     forward-focus: keys;
     keys := FocusScope {
         capture-key-pressed(e) => {
-            if e.text == Key.Escape { root.dialog-open = false; root.command(Command.select); self.focus(); return accept; }
-            if root.dialog-open || !e.modifiers.control { return reject; }
+            if e.text == Key.Escape { root.confirm-close = false; root.dialog-open = false; root.command(Command.select); self.focus(); return accept; }
+            if root.confirm-close || root.dialog-open || !e.modifiers.control { return reject; }
             if e.text == "s" || e.text == "S" { self.focus(); root.save(); return accept; }
             if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
             if e.text == "z" || e.text == "Z" { root.command(Command.undo); return accept; }
             return reject;
         }
         key-pressed(e) => {
-            if root.dialog-open || e.modifiers.control { return reject; }
+            if root.confirm-close || root.dialog-open || e.modifiers.control { return reject; }
             if e.text == Key.Delete { root.command(Command.remove); return accept; }
             if e.text == "v" { root.command(Command.select); return accept; }
             if e.text == "c" { root.command(Command.connect); return accept; }
@@ -358,6 +360,27 @@ export component EditorWindow inherits Window {
                         Tool { label: "+"; quiet: true; clicked => { root.zoom = min(4,root.zoom + 0.1); } }
                     }
                     Tool { quiet: true; label: root.dark ? (root.rtl ? "فاتح ☼" : "☼ Light") : (root.rtl ? "داكن ☾" : "☾ Dark"); clicked => { root.toggle-theme(); } }
+                }
+            }
+        }
+        if root.confirm-close: Rectangle {
+            background: #00000029;
+            TouchArea {}
+            Rectangle {
+                width: 384px; height: 128px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+                background: Skin.page; border-color: Skin.outer; border-width: 1px; border-radius: 10px;
+                VerticalLayout {
+                    padding: 16px; spacing: 12px;
+                    Text {
+                        font-size: 13.5px; font-weight: 600; color: Skin.ink;
+                        horizontal-alignment: root.rtl ? right : left;
+                        text: root.rtl ? "إغلاق الرسم دون حفظ التغييرات؟" : "Discard unsaved changes?";
+                    }
+                    HorizontalLayout {
+                        alignment: end; spacing: 8px;
+                        Tool { ghost: true; label: root.rtl ? "تجاهل" : "Discard"; clicked => { root.discard(); } }
+                        Tool { primary: true; label: root.rtl ? "متابعة التحرير" : "Keep editing"; clicked => { root.confirm-close = false; keys.focus(); } }
+                    }
                 }
             }
         }

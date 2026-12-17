@@ -620,6 +620,24 @@ const PORTS: [Port; 5] = [
 /// Open a blank editor or import a diagrams.net file. The input stays protected.
 pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
+    let weak = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        if let Some(w) = weak.upgrade()
+            && w.get_dirty()
+        {
+            w.set_dialog_open(false);
+            w.set_confirm_close(true);
+            slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_discard(move || {
+        if let Some(w) = weak.upgrade() {
+            let _ = w.hide();
+        }
+    });
     let session = if let Some(file) = input {
         ui.set_doc_name(file_name(file).into());
         DiagramSession::from_drawio(&read_file(file)?)?
