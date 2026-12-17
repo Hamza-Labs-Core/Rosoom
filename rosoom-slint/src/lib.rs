@@ -125,7 +125,7 @@ pub fn frame(page: &Page) -> Result<Image> {
 }
 /// Build a [`ViewerWindow`] directly from a live [`rosoom_core::edit::DiagramSession`].
 pub fn viewer_from_session(session: &rosoom_core::edit::DiagramSession) -> Result<ViewerWindow> {
-    viewer(session.to_document())
+    viewer(session.to_document()?)
 }
 
 /// Attach one serial raster worker. A newer generation cancels old work and

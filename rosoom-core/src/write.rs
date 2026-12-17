@@ -3,8 +3,9 @@
 
 use crate::edit::{compute_edge_points, DiagramSession, NodeKind};
 use crate::Color;
-use anyhow::{Context, Result, ensure};
-use std::fs;
+use anyhow::{Context, Result, bail, ensure};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::Path;
 
 fn escape_xml(s: &str, out: &mut String) {
@@ -298,13 +299,27 @@ fn write_atomic_text(content: &str, target: &Path, protected_input: Option<&Path
         .and_then(|s| s.to_str())
         .unwrap_or("diagram");
     let pid = std::process::id();
-    let mut temp = parent.join(format!(".{stem}.tmp.{pid}"));
-    let mut attempt = 0u32;
-    while temp.exists() && attempt < 64 {
-        attempt += 1;
-        temp = parent.join(format!(".{stem}.tmp.{pid}.{attempt}"));
+    let mut created: Option<(std::path::PathBuf, fs::File)> = None;
+    for attempt in 0u32..64 {
+        let candidate = parent.join(format!(".{stem}.tmp.{pid}.{attempt}"));
+        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err).context("create temporary diagram"),
+        }
     }
-    fs::write(&temp, content.as_bytes()).context("write temporary diagram")?;
+    let Some((temp, mut file)) = created else {
+        bail!("failed to allocate unique temporary diagram file");
+    };
+    if let Err(err) = file.write_all(content.as_bytes()).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&temp);
+        return Err(err).context("write temporary diagram");
+    }
+    drop(file);
     if let Err(err) = fs::rename(&temp, target) {
         let _ = fs::remove_file(&temp);
         return Err(err).context("commit saved diagram");
@@ -316,8 +331,20 @@ fn paths_alias(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
     }
-    if let (Ok(ca), Ok(cb)) = (fs::canonicalize(a), fs::canonicalize(b)) {
-        return ca == cb;
+    if let (Ok(ca), Ok(cb)) = (fs::canonicalize(a), fs::canonicalize(b))
+        && ca == cb
+    {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(ma), Ok(mb)) = (fs::metadata(a), fs::metadata(b))
+            && ma.dev() == mb.dev()
+            && ma.ino() == mb.ino()
+        {
+            return true;
+        }
     }
     false
 }
