@@ -13,6 +13,260 @@ fn rgba([r, g, b, a]: Color) -> sk::Color {
 fn point((x, y): (f32, f32)) -> Point {
     Point::from_xy(x, y)
 }
+/// The complete or partial attachment preview. A partial raster omits the
+/// items whose work exceeded the remaining preview allowance.
+#[derive(Debug)]
+pub struct Preview {
+    pub pixmap: Pixmap,
+    pub partial: bool,
+}
+
+#[derive(Debug)]
+struct WorkLimit;
+impl std::fmt::Display for WorkLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("preview work limit")
+    }
+}
+impl std::error::Error for WorkLimit {}
+
+// Work is counted in nominal nanoseconds, measured on an optimized build:
+// per-sample shader cost, per-scanline active edges and per-call path setup.
+const WORK: f64 = 8.0e8;
+// Largest amount of work between two cancellation polls.
+const BAND: f32 = 6.0e6;
+// Each band walks the whole path again.
+const POINTS: usize = 150_000;
+const POINT: f32 = 120.;
+const SOLID: f32 = 2.;
+const BLEND: f32 = 15.;
+const PATTERN: f32 = 20.;
+const IMAGE: f32 = 60.;
+const COMPOSITE: f32 = 22.;
+const HAIRLINE: f32 = 550.;
+// Shaping and outlining one byte of label text.
+const LAYOUT: f64 = 20000.;
+const STOPS: usize = 256;
+fn gradient_cost(stops: usize, conical: bool) -> f32 {
+    28. + stops as f32 * if conical { 1.3 } else { 0.3 }
+}
+// Keep the end stops and an even selection of the others.
+fn sample<T: Copy>(stops: &[T], limit: usize) -> Vec<T> {
+    if stops.len() <= limit {
+        return stops.to_vec();
+    }
+    (0..limit)
+        .map(|i| stops[i * (stops.len() - 1) / (limit - 1)])
+        .collect()
+}
+// Levels of gradient detail, tried in turn until one fits the allowance:
+// all stops up to the cap, a coarse selection, then one flat colour.
+const DETAIL: [usize; 3] = [STOPS, 16, 0];
+fn svg_cost(p: &usvg::Paint, alpha: f32, detail: usize) -> f32 {
+    let base = |g: &usvg::BaseGradient, conical| {
+        if detail == 0 {
+            BLEND
+        } else {
+            gradient_cost(g.stops().len().min(detail), conical)
+        }
+    };
+    match p {
+        usvg::Paint::LinearGradient(g) => base(g, false),
+        usvg::Paint::RadialGradient(g) => base(
+            g,
+            g.fr().get() != 0. || g.fx() != g.cx() || g.fy() != g.cy(),
+        ),
+        usvg::Paint::Color(_) if alpha >= 1. => SOLID,
+        usvg::Paint::Color(_) => BLEND,
+        usvg::Paint::Pattern(_) => PATTERN,
+    }
+}
+// Translate usvg's resolved user-space paints to tiny-skia, preserving the
+// paint order, antialiasing, gradient coordinates and stop alpha used by resvg.
+fn svg_paint(
+    value: &usvg::Paint,
+    alpha: usvg::Opacity,
+    aa: bool,
+    fold: f32,
+    detail: usize,
+) -> Option<Paint<'static>> {
+    let mut paint = Paint {
+        anti_alias: aa,
+        ..Default::default()
+    };
+    let stop = |s: &usvg::Stop| {
+        let c = s.color();
+        rgba([c.red, c.green, c.blue, (s.opacity() * alpha).to_u8()])
+    };
+    let gradient = |g: &usvg::BaseGradient| {
+        let spread = match g.spread_method() {
+            usvg::SpreadMethod::Pad => SpreadMode::Pad,
+            usvg::SpreadMethod::Repeat => SpreadMode::Repeat,
+            usvg::SpreadMethod::Reflect => SpreadMode::Reflect,
+        };
+        let stops = sample(g.stops(), detail.max(2))
+            .iter()
+            .map(|s| sk::GradientStop::new(s.offset().get(), stop(s)))
+            .collect::<Vec<_>>();
+        (spread, stops)
+    };
+    match value {
+        usvg::Paint::Color(c) => paint.set_color_rgba8(c.red, c.green, c.blue, alpha.to_u8()),
+        usvg::Paint::LinearGradient(g) if detail == 0 => {
+            paint.set_color(stop(g.stops().get(g.stops().len() / 2)?))
+        }
+        usvg::Paint::RadialGradient(g) if detail == 0 => {
+            paint.set_color(stop(g.stops().get(g.stops().len() / 2)?))
+        }
+        usvg::Paint::LinearGradient(g) => {
+            let (mode, stops) = gradient(g);
+            paint.shader = sk::LinearGradient::new(
+                point((g.x1(), g.y1())),
+                point((g.x2(), g.y2())),
+                stops,
+                mode,
+                g.transform(),
+            )?;
+        }
+        usvg::Paint::RadialGradient(g) => {
+            let (mode, stops) = gradient(g);
+            paint.shader = sk::RadialGradient::new(
+                point((g.fx(), g.fy())),
+                g.fr().get(),
+                point((g.cx(), g.cy())),
+                g.r().get(),
+                stops,
+                mode,
+                g.transform(),
+            )?;
+        }
+        usvg::Paint::Pattern(_) => return None,
+    }
+    paint.shader.apply_opacity(fold);
+    Some(paint)
+}
+// tiny-skia draws these strokes with its hairline rasterizer.
+fn hairline(aa: bool, width: f32, mut t: Transform) -> bool {
+    if width == 0. {
+        return true;
+    }
+    if !aa {
+        return false;
+    }
+    t.tx = 0.;
+    t.ty = 0.;
+    let mut p = [Point::from_xy(width, 0.), Point::from_xy(0., width)];
+    t.map_points(&mut p);
+    let len = |p: Point| {
+        let (x, y) = (p.x.abs(), p.y.abs());
+        x.max(y) + x.min(y) / 2.
+    };
+    len(p[0]) <= 1. && len(p[1]) <= 1.
+}
+// Visit each segment with its start point and control polygon.
+fn walk(path: &Path, mut f: impl FnMut(&[Point])) {
+    use usvg::tiny_skia_path::PathSegment::*;
+    let mut start = Point::default();
+    let mut prev = start;
+    for seg in path.segments() {
+        match seg {
+            MoveTo(p) => {
+                start = p;
+                prev = p
+            }
+            LineTo(p) => {
+                f(&[prev, p]);
+                prev = p
+            }
+            QuadTo(a, b) => {
+                f(&[prev, a, b]);
+                prev = b
+            }
+            CubicTo(a, b, c) => {
+                f(&[prev, a, b, c]);
+                prev = c
+            }
+            Close => {
+                f(&[prev, start]);
+                prev = start
+            }
+        }
+    }
+}
+// A source of per-scanline work.
+enum Load<'a> {
+    // Edges that stay active on every scanline they cross.
+    Edges(&'a Path),
+    // Ink along a path: cost per device pixel of length and per segment.
+    Ink {
+        path: &'a Path,
+        length: f32,
+        join: f32,
+        pad: f32,
+    },
+}
+fn box_rect(b: Box2) -> Option<sk::Rect> {
+    sk::Rect::from_xywh(b.x, b.y, b.w, b.h)
+}
+fn group_bounds(items: &[Item], tr: Transform, depth: u8) -> Option<sk::Rect> {
+    if depth > 64 {
+        return None;
+    }
+    let mut out: Option<sk::Rect> = None;
+    for i in items {
+        let stroke_bounds = |r: sk::Rect, s: &Stroke| {
+            let pad = s.width
+                * s.miter.clamp(1., 32.).max(if s.start_arrow || s.end_arrow {
+                    2. * s.arrow_size
+                } else {
+                    1.
+                });
+            sk::Rect::from_ltrb(
+                r.left() - pad,
+                r.top() - pad,
+                r.right() + pad,
+                r.bottom() + pad,
+            )
+        };
+        let r = match i {
+            Item::Text(t) => box_rect(t.bounds),
+            Item::Placeholder { bounds, .. } => box_rect(*bounds),
+            Item::Svg(t) => Some(t.root().stroke_bounding_box()),
+            Item::Group {
+                items, transform, ..
+            } => group_bounds(items, *transform, depth + 1),
+            Item::Shape(s) => {
+                let r = s.path.bounds();
+                if let Some(st) = &s.stroke {
+                    stroke_bounds(r, st)
+                } else {
+                    Some(r)
+                }
+            }
+            Item::Connector { points, stroke } => {
+                let mut l = f32::INFINITY;
+                let mut top = l;
+                let mut r = -l;
+                let mut b = r;
+                for &(x, y) in points {
+                    l = l.min(x);
+                    top = top.min(y);
+                    r = r.max(x);
+                    b = b.max(y)
+                }
+                sk::Rect::from_ltrb(l, top, r, b).and_then(|r| stroke_bounds(r, stroke))
+            }
+        };
+        if let Some(b) = r.and_then(|b| b.transform(tr)) {
+            out = Some(if let Some(a) = out {
+                a.join(&b).unwrap_or(a)
+            } else {
+                b
+            })
+        }
+    }
+    out
+}
 /// Fit a page, centering it on an opaque white canvas.
 pub fn render(p: &Page, w: u32, h: u32, text: &dyn TextEngine) -> Result<Pixmap> {
     let scale = (w as f32 / p.width).min(h as f32 / p.height);
@@ -39,6 +293,17 @@ pub fn viewport_cancellable(
     text: &dyn TextEngine,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Pixmap> {
+    Ok(viewport_report(p, w, h, tr, text, cancel)?.pixmap)
+}
+/// Render with a visible truncation signal. Cancellation remains an error.
+pub fn viewport_report(
+    p: &Page,
+    w: u32,
+    h: u32,
+    tr: Transform,
+    text: &dyn TextEngine,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Preview> {
     // Panic containment requires panic=unwind in the embedding application.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         ensure!(
@@ -51,13 +316,20 @@ pub fn viewport_cancellable(
             pix: &mut pix,
             text,
             budget: 2_000_000,
-            coverage: 256_000_000.max(w as usize * h as usize * 36),
+            work: WORK,
+            partial: false,
             clip_depth: 0,
             layers: 0,
+            alpha: 1.,
             cancel,
         };
         painter.draw(&p.items, tr, None, 0)?;
-        Ok(pix)
+        let partial = painter.partial;
+        ensure!(!cancel(), "cancelled");
+        Ok(Preview {
+            pixmap: pix,
+            partial,
+        })
     }))
     .map_err(|_| anyhow::anyhow!("rasterizer rejected geometry"))?
 }
@@ -65,17 +337,19 @@ struct Painter<'a> {
     pix: &'a mut Pixmap,
     text: &'a dyn TextEngine,
     budget: usize,
-    coverage: usize,
+    work: f64,
+    partial: bool,
     clip_depth: u8,
     layers: u8,
+    alpha: f32,
     cancel: &'a dyn Fn() -> bool,
 }
 impl Painter<'_> {
-    fn charge(&mut self, area: f32) -> Result<()> {
-        self.coverage = self
-            .coverage
-            .checked_sub(area.ceil() as usize)
-            .context("render coverage limit")?;
+    fn charge(&mut self, work: f64) -> Result<()> {
+        if work.is_nan() || work > self.work {
+            return Err(WorkLimit.into());
+        }
+        self.work -= work;
         Ok(())
     }
     fn visible(&self, b: sk::Rect, r: f32) -> Option<sk::Rect> {
@@ -87,170 +361,489 @@ impl Painter<'_> {
         )
         .filter(|r| r.width() > 0. && r.height() > 0.)
     }
-    // Count overdraw as well as coverage. Wide caps, joins and very short
-    // dashes can revisit the same pixels thousands of times in one call.
-    fn outline(&mut self, path: &Path, tr: Transform, width: f32, dashes: &[f32]) -> Result<bool> {
-        let scale = max_scale(tr);
-        let mut length = 0.;
-        let mut joins = 0.;
-        let mut start = Point::default();
-        let mut prev = start;
-        use usvg::tiny_skia_path::PathSegment::*;
-        for seg in path.segments() {
-            let mut line = |p: Point| {
-                let mut a = prev;
-                let mut b = p;
-                prev = p;
-                tr.map_point(&mut a);
-                tr.map_point(&mut b);
-                let x = |x: f32| x.clamp(-width, self.pix.width() as f32 + width);
-                let y = |y: f32| y.clamp(-width, self.pix.height() as f32 + width);
-                let dist = (x(a.x) - x(b.x)).hypot(y(a.y) - y(b.y));
-                length += dist;
-                if dist > 0. {
-                    joins += 1.
-                }
+    fn check(&self) -> Result<()> {
+        ensure!(!(self.cancel)(), "cancelled");
+        Ok(())
+    }
+    fn solid(&self, alpha: u8) -> f32 {
+        if alpha == 255 && self.alpha >= 1. {
+            SOLID
+        } else {
+            BLEND
+        }
+    }
+    // Estimate the work of each device scanline inside `v`. An antialiased
+    // scanline costs the square of its active edges, so a comb of vertical
+    // edges is far more expensive than its area suggests.
+    fn rows(
+        &mut self,
+        v: sk::Rect,
+        tr: Transform,
+        aa: bool,
+        flat: f32,
+        cap: f32,
+        loads: &[Load],
+    ) -> (usize, Vec<f32>) {
+        let top = v.top().floor().max(0.) as usize;
+        let bottom = (v.bottom().ceil() as usize)
+            .min(self.pix.height() as usize)
+            .max(top + 1);
+        let n = bottom - top;
+        let (first, last) = (top as f32, bottom as f32);
+        let (cw, ch) = (self.pix.width() as f32, self.pix.height() as f32);
+        let mut active = vec![0f32; n + 1];
+        let mut ink = vec![0f32; n + 1];
+        let mut points = 0;
+        for load in loads {
+            let (path, length, join, pad, edges) = match load {
+                Load::Edges(path) => (*path, 0., 0., 0., true),
+                Load::Ink {
+                    path,
+                    length,
+                    join,
+                    pad,
+                } => (*path, *length, *join, *pad, false),
             };
-            match seg {
-                MoveTo(p) => {
-                    start = p;
-                    prev = p
+            points += path.len();
+            walk(path, |p| {
+                let mut q = [Point::default(); 4];
+                let q = &mut q[..p.len()];
+                q.copy_from_slice(p);
+                tr.map_points(q);
+                let (mut y0, mut y1, mut x0) = (f32::INFINITY, -f32::INFINITY, f32::INFINITY);
+                for p in q.iter() {
+                    y0 = y0.min(p.y);
+                    y1 = y1.max(p.y);
+                    x0 = x0.min(p.x)
                 }
-                LineTo(p) => line(p),
-                QuadTo(a, b) => {
-                    line(a);
-                    line(b)
+                let (y0, y1) = (y0 - pad, y1 + pad);
+                // The comparison also rejects non-finite coordinates.
+                if !(y1 > first && y0 < last && x0 - pad < cw) {
+                    return;
                 }
-                CubicTo(a, b, c) => {
-                    line(a);
-                    line(b);
-                    line(c)
+                let i = (y0.max(first) as usize - top).min(n - 1);
+                let j = (y1.min(last).ceil() as usize)
+                    .saturating_sub(top)
+                    .clamp(i + 1, n);
+                if edges {
+                    active[i] += 1.;
+                    active[j] -= 1.
+                } else {
+                    let x = |x: f32| x.clamp(-pad, cw + pad);
+                    let y = |y: f32| y.clamp(-pad, ch + pad);
+                    let dist: f32 = q
+                        .windows(2)
+                        .map(|a| (x(a[0].x) - x(a[1].x)).hypot(y(a[0].y) - y(a[1].y)))
+                        .sum();
+                    let work = (dist * length + join) / (j - i) as f32;
+                    ink[i] += work;
+                    ink[j] -= work
                 }
-                Close => line(start),
+            })
+        }
+        // Estimating is work too, also when the item is then skipped.
+        self.work -= n as f64 * 2. + points as f64 * 20.;
+        let (mut a, mut k) = (0f32, 0f32);
+        let cost = (0..n)
+            .map(|r| {
+                a += active[r];
+                k += ink[r];
+                let a = a.max(0.);
+                let scan = if aa {
+                    60. * a + 0.17 * a * a
+                } else {
+                    20. * a + 0.0005 * a * a
+                };
+                scan + flat + k.max(0.).min(cap)
+            })
+            .collect();
+        (top, cost)
+    }
+    // Run `draw` over consecutive row bands of the destination, each within
+    // the polling interval. A band borrows its rows without copying pixels;
+    // `draw` receives the translation into the band.
+    fn bands(
+        &mut self,
+        top: usize,
+        cost: &[f32],
+        points: usize,
+        prepaid: bool,
+        mask: Option<&Mask>,
+        mut draw: impl FnMut(&mut sk::PixmapMut, Transform, Option<&Mask>),
+    ) -> Result<()> {
+        let setup = 2000. + points as f32 * POINT;
+        let mut plan = vec![];
+        let (mut start, mut sum, mut total) = (0, 0f32, 0f64);
+        for (r, c) in cost.iter().enumerate() {
+            if c.is_nan() || *c > BAND {
+                return Err(WorkLimit.into());
+            }
+            sum += c;
+            total += f64::from(*c);
+            if sum >= BAND {
+                plan.push((start, r + 1));
+                start = r + 1;
+                sum = 0.
             }
         }
-        let cost = length * width + joins * width * width;
-        ensure!(cost <= 24_000_000., "single stroke work limit");
-        self.charge(cost)?;
-        if dashes.is_empty() {
-            return Ok(false);
+        if start < cost.len() {
+            plan.push((start, cost.len()))
         }
-        let count = (length / (dashes.iter().sum::<f32>() * scale)).ceil() * dashes.len() as f32;
-        let extra = count * width * width;
-        if extra + cost > 24_000_000. || extra > self.coverage as f32 || count > 16384. {
-            return Ok(false);
+        if !prepaid {
+            self.charge(total + plan.len() as f64 * f64::from(setup))?
         }
-        self.charge(extra)?;
-        Ok(true)
+        let width = self.pix.width();
+        let stride = width as usize;
+        for (a, b) in plan {
+            self.check()?;
+            let (y, h) = (top + a, b - a);
+            let data = &mut self.pix.data_mut()[4 * stride * y..4 * stride * (y + h)];
+            let mut band =
+                sk::PixmapMut::from_bytes(data, width, h as u32).context("raster band")?;
+            let clip = if let Some(mask) = mask {
+                Some(
+                    Mask::from_vec(
+                        mask.data()[y * stride..(y + h) * stride].to_vec(),
+                        sk::IntSize::from_wh(width, h as u32).context("clip size")?,
+                    )
+                    .context("clip band")?,
+                )
+            } else {
+                None
+            };
+            draw(
+                &mut band,
+                Transform::from_translate(0., -(y as f32)),
+                clip.as_ref(),
+            )
+        }
+        self.check()
     }
-    // Preflight the whole SVG before spending raster time. On the second
-    // walk render individual leaves so a superseded viewport can stop early.
-    fn svg(&mut self, g: &usvg::Group, parent: Transform, paint: bool, depth: u8) -> Result<()> {
+    fn fill(
+        &mut self,
+        path: &Path,
+        paint: &Paint,
+        px: f32,
+        rule: FillRule,
+        tr: Transform,
+        mask: Option<&Mask>,
+    ) -> Result<()> {
+        let Some(v) = path
+            .bounds()
+            .transform(tr)
+            .and_then(|b| self.visible(b, 1.))
+        else {
+            return Ok(());
+        };
+        if path.len() > POINTS {
+            return Err(WorkLimit.into());
+        }
+        let px = if mask.is_some() { px.max(BLEND) } else { px };
+        let (top, cost) = self.rows(
+            v,
+            tr,
+            paint.anti_alias,
+            v.width().ceil() * px,
+            0.,
+            &[Load::Edges(path)],
+        );
+        self.bands(top, &cost, path.len(), false, mask, |pix, t, m| {
+            pix.fill_path(path, paint, rule, tr.post_concat(t), m)
+        })
+    }
+    // Stroke exactly as tiny-skia does, but dash and outline the path once
+    // and fill the outline in bands.
+    fn stroke(
+        &mut self,
+        path: &Path,
+        paint: &Paint,
+        px: f32,
+        stroke: &sk::Stroke,
+        tr: Transform,
+        mask: Option<&Mask>,
+    ) -> Result<()> {
+        let device = stroke.width * max_scale(tr);
+        if !(device.is_finite() && stroke.width >= 0.) {
+            return Ok(());
+        }
+        let pad = device * stroke.miter_limit.clamp(1.5, 32.) / 2. + 2.;
+        let Some(v) = path
+            .bounds()
+            .transform(tr)
+            .and_then(|b| self.visible(b, pad))
+        else {
+            return Ok(());
+        };
+        if path.len() > POINTS {
+            return Err(WorkLimit.into());
+        }
+        let res = usvg::tiny_skia_path::PathStroker::compute_resolution_scale(&tr);
+        let mut plain = stroke.clone();
+        let dashed;
+        let path = if let Some(dash) = plain.dash.take() {
+            self.charge(path.len() as f64 * 300.)?;
+            let Some(p) = path.dash(&dash, res) else {
+                return Ok(());
+            };
+            self.charge(p.len() as f64 * 200.)?;
+            if p.len() > POINTS {
+                return Err(WorkLimit.into());
+            }
+            dashed = p;
+            &dashed
+        } else {
+            path
+        };
+        let px = if mask.is_some() { px.max(BLEND) } else { px };
+        if hairline(paint.anti_alias, plain.width, tr) {
+            let (top, cost) = self.rows(
+                v,
+                tr,
+                true,
+                0.,
+                f32::INFINITY,
+                &[Load::Ink {
+                    path,
+                    length: HAIRLINE,
+                    join: 0.,
+                    pad: 1.,
+                }],
+            );
+            return self.bands(top, &cost, path.len(), false, mask, |pix, t, m| {
+                pix.stroke_path(path, paint, &plain, tr.post_concat(t), m)
+            });
+        }
+        self.charge(path.len() as f64 * 400.)?;
+        let Some(outline) = path.stroke(&plain, res) else {
+            return Ok(());
+        };
+        if outline.len() > 4 * POINTS {
+            return Err(WorkLimit.into());
+        }
+        let (top, cost) = self.rows(
+            v,
+            tr,
+            paint.anti_alias,
+            0.,
+            v.width().ceil() * px,
+            &[
+                Load::Edges(&outline),
+                Load::Ink {
+                    path,
+                    length: device * px,
+                    join: device * device * px,
+                    pad: pad - 2.,
+                },
+            ],
+        );
+        self.bands(top, &cost, outline.len(), false, mask, |pix, t, m| {
+            pix.fill_path(&outline, paint, FillRule::Winding, tr.post_concat(t), m)
+        })
+    }
+    // Composite a prepaid tile whose top-left device corner is (x, y).
+    fn composite(
+        &mut self,
+        tile: &Pixmap,
+        x: f32,
+        y: f32,
+        opacity: f32,
+        mask: Option<&Mask>,
+    ) -> Result<()> {
+        let cost = vec![tile.width() as f32 * COMPOSITE; tile.height() as usize];
+        self.bands(y as usize, &cost, 0, true, mask, |pix, t, m| {
+            pix.draw_pixmap(
+                x as i32,
+                y as i32,
+                tile.as_ref(),
+                &sk::PixmapPaint {
+                    opacity,
+                    ..Default::default()
+                },
+                t,
+                m,
+            )
+        })
+    }
+    // Isolate overlapping children in a surface the size of their visible
+    // device bounds. Past the depth or work allowance, fold the opacity into
+    // the leaf paints instead of failing.
+    fn layer(
+        &mut self,
+        b: sk::Rect,
+        tr: Transform,
+        opacity: f32,
+        mask: Option<&Mask>,
+        draw: impl FnOnce(&mut Self, Transform, Option<&Mask>) -> Result<()>,
+    ) -> Result<()> {
+        let Some(b) = self.visible(b, 1.) else {
+            return Ok(());
+        };
+        let x = b.left().floor();
+        let y = b.top().floor();
+        let w = (b.right().ceil() - x) as u32;
+        let h = (b.bottom().ceil() - y) as u32;
+        // Allocation, clearing and the final composite.
+        let work = f64::from(w) * f64::from(h) * f64::from(COMPOSITE + 4.);
+        if self.layers >= 4 || work > self.work / 2. {
+            let old = self.alpha;
+            self.alpha *= opacity;
+            let result = draw(self, tr, mask);
+            self.alpha = old;
+            return result;
+        }
+        self.charge(work)?;
+        self.check()?;
+        let mut tile = Pixmap::new(w, h).context("opacity tile")?;
+        self.check()?;
+        let old = self.alpha;
+        self.alpha = 1.;
+        std::mem::swap(self.pix, &mut tile);
+        self.layers += 1;
+        let result = draw(self, tr.post_translate(-x, -y), None);
+        self.layers -= 1;
+        std::mem::swap(self.pix, &mut tile);
+        self.alpha = old;
+        result?;
+        self.composite(&tile, x, y, opacity * self.alpha, mask)
+    }
+    fn svg(&mut self, g: &usvg::Group, parent: Transform, mask: Option<&Mask>) -> Result<()> {
         let tr = parent.pre_concat(g.transform());
         let opacity = g.opacity().get();
         if opacity == 0. {
             return Ok(());
         }
-        let isolated = opacity < 1.;
-        let mut layer = None;
-        if isolated {
-            let bounds = g
-                .stroke_bounding_box()
-                .transform(tr)
-                .context("SVG layer bounds")?;
-            if self.visible(bounds, 0.).is_none() {
+        if opacity < 1. {
+            let Some(bounds) = g.stroke_bounding_box().transform(tr) else {
+                return Ok(());
+            };
+            return self.layer(bounds, tr, opacity, mask, |p, t, m| p.svg_children(g, t, m));
+        }
+        self.svg_children(g, tr, mask)
+    }
+    fn svg_children(&mut self, g: &usvg::Group, tr: Transform, mask: Option<&Mask>) -> Result<()> {
+        for n in g.children() {
+            self.check()?;
+            if self.work <= 0. || self.budget < 10 {
+                self.partial = true;
                 return Ok(());
             }
-            ensure!(depth + self.layers < 4, "SVG layer limit");
-            if paint {
-                let mut tmp =
-                    Pixmap::new(self.pix.width(), self.pix.height()).context("SVG layer")?;
-                std::mem::swap(self.pix, &mut tmp);
-                layer = Some(tmp)
-            } else {
-                self.charge(self.pix.width() as f32 * self.pix.height() as f32)?
+            self.budget -= 10;
+            match self.svg_node(n, tr, mask) {
+                Err(e) if e.is::<WorkLimit>() => self.partial = true,
+                r => r?,
             }
-        }
-        let depth = depth + u8::from(isolated);
-        for n in g.children() {
-            ensure!(!(self.cancel)(), "cancelled");
-            match n {
-                usvg::Node::Group(child) => self.svg(child, tr, paint, depth)?,
-                usvg::Node::Text(t) => self.svg(t.flattened(), tr, paint, depth)?,
-                usvg::Node::Path(p) => {
-                    let scale = max_scale(tr);
-                    let width = p.stroke().map_or(0., |s| (s.width().get() * scale).max(1.));
-                    ensure!(scale <= 100000. && width <= 8192., "device stroke scale");
-                    let b = p
-                        .stroke_bounding_box()
-                        .transform(tr)
-                        .context("device SVG bounds")?;
-                    let Some(b) = self.visible(b, 0.) else {
-                        continue;
-                    };
-                    if paint {
-                        if let Some(bb) = n.abs_layer_bounding_box() {
-                            // render_node translates the layer origin to zero.
-                            let base = tr.pre_translate(bb.x(), bb.y());
-                            if b.width() * b.height() > 1_048_576.
-                                && p.data().points().len() <= 4096
-                            {
-                                // Cap the number of shaded pixels between cancellation checks.
-                                // Borrow row bands directly from the destination without copying.
-                                let width = self.pix.width();
-                                let rows = 1_048_576 / width;
-                                let stride = width as usize * 4;
-                                for (i, bytes) in self
-                                    .pix
-                                    .data_mut()
-                                    .chunks_mut(stride * rows as usize)
-                                    .enumerate()
-                                {
-                                    let y = (i as u32 * rows) as f32;
-                                    if y >= b.bottom() || y + rows as f32 <= b.top() {
-                                        continue;
-                                    }
-                                    ensure!(!(self.cancel)(), "cancelled");
-                                    let h = (bytes.len() / stride) as u32;
-                                    let mut band = sk::PixmapMut::from_bytes(bytes, width, h)
-                                        .context("SVG band")?;
-                                    resvg::render_node(n, base.post_translate(0., -y), &mut band);
-                                }
-                            } else {
-                                resvg::render_node(n, base, &mut self.pix.as_mut());
-                            }
-                        }
-                    } else {
-                        self.budget = self
-                            .budget
-                            .checked_sub(10 + p.data().points().len())
-                            .context("SVG path budget")?;
-                        if p.fill().is_some() {
-                            self.charge(b.width().ceil() * b.height().ceil())?
-                        }
-                        if p.stroke().is_some() {
-                            self.outline(p.data(), tr, width, &[])?;
-                        }
-                    }
-                }
-                usvg::Node::Image(_) => anyhow::bail!("external SVG image"),
-            }
-        }
-        if let Some(mut tmp) = layer {
-            std::mem::swap(self.pix, &mut tmp);
-            self.pix.draw_pixmap(
-                0,
-                0,
-                tmp.as_ref(),
-                &sk::PixmapPaint {
-                    opacity,
-                    ..Default::default()
-                },
-                Transform::identity(),
-                None,
-            );
         }
         Ok(())
+    }
+    // Paint with less gradient detail when the full paint does not fit.
+    fn graded(
+        &mut self,
+        gradient: bool,
+        mut draw: impl FnMut(&mut Self, usize) -> Result<()>,
+    ) -> Result<()> {
+        for detail in DETAIL {
+            match draw(self, detail) {
+                Err(e) if gradient && detail > 0 && e.is::<WorkLimit>() => self.partial = true,
+                r => return r,
+            }
+        }
+        Ok(())
+    }
+    fn svg_node(&mut self, n: &usvg::Node, tr: Transform, mask: Option<&Mask>) -> Result<()> {
+        match n {
+            usvg::Node::Group(child) => self.svg(child, tr, mask),
+            usvg::Node::Text(t) => self.svg(t.flattened(), tr, mask),
+            usvg::Node::Path(p) => {
+                if !p.is_visible() {
+                    return Ok(());
+                }
+                self.budget = self.budget.checked_sub(p.data().len()).ok_or(WorkLimit)?;
+                let aa = p.rendering_mode().use_shape_antialiasing();
+                let gradient = |p: &usvg::Paint| {
+                    matches!(
+                        p,
+                        usvg::Paint::LinearGradient(_) | usvg::Paint::RadialGradient(_)
+                    )
+                };
+                for fill_first in [true, false] {
+                    if fill_first == (p.paint_order() == usvg::PaintOrder::FillAndStroke) {
+                        let Some(f) = p.fill() else { continue };
+                        // A horizontal or vertical line has no area to fill.
+                        let b = p.data().bounds();
+                        if b.width() == 0. || b.height() == 0. {
+                            continue;
+                        }
+                        let rule = if f.rule() == usvg::FillRule::NonZero {
+                            FillRule::Winding
+                        } else {
+                            FillRule::EvenOdd
+                        };
+                        self.graded(gradient(f.paint()), |me, detail| {
+                            let Some(paint) =
+                                svg_paint(f.paint(), f.opacity(), aa, me.alpha, detail)
+                            else {
+                                return Ok(());
+                            };
+                            let px = svg_cost(f.paint(), f.opacity().get() * me.alpha, detail);
+                            me.fill(p.data(), &paint, px, rule, tr, mask)
+                        })?
+                    } else if let Some(s) = p.stroke() {
+                        let stroke = s.to_tiny_skia();
+                        self.graded(gradient(s.paint()), |me, detail| {
+                            let Some(paint) =
+                                svg_paint(s.paint(), s.opacity(), aa, me.alpha, detail)
+                            else {
+                                return Ok(());
+                            };
+                            let px = svg_cost(s.paint(), s.opacity().get() * me.alpha, detail);
+                            me.stroke(p.data(), &paint, px, &stroke, tr, mask)
+                        })?
+                    }
+                }
+                Ok(())
+            }
+            usvg::Node::Image(_) => anyhow::bail!("SVG image"),
+        }
+    }
+    fn children(
+        &mut self,
+        items: &[Item],
+        tr: Transform,
+        clip: Option<&Path>,
+        mask: Option<&Mask>,
+        depth: u8,
+    ) -> Result<()> {
+        let Some(path) = clip else {
+            return self.draw(items, tr, mask, depth + 1);
+        };
+        let (w, h) = (self.pix.width(), self.pix.height());
+        let Some(all) = sk::Rect::from_xywh(0., 0., w as f32, h as f32) else {
+            return Ok(());
+        };
+        if self.clip_depth >= 4 || path.len() > POINTS {
+            return Err(WorkLimit.into());
+        }
+        // The mask is rasterized in one call.
+        let (_, cost) = self.rows(all, tr, true, w as f32 * 3., 0., &[Load::Edges(path)]);
+        let work: f64 = cost.iter().map(|c| f64::from(*c)).sum();
+        if work.is_nan() || work > f64::from(BAND) * 4. {
+            return Err(WorkLimit.into());
+        }
+        self.charge(work)?;
+        self.check()?;
+        let mut m = if let Some(m) = mask {
+            m.clone()
+        } else {
+            let mut m = Mask::new(w, h).context("mask")?;
+            m.data_mut().fill(255);
+            m
+        };
+        self.check()?;
+        m.intersect_path(path, FillRule::Winding, true, tr);
+        self.clip_depth += 1;
+        let result = self.draw(items, tr, Some(&m), depth + 1);
+        self.clip_depth -= 1;
+        result
     }
     fn draw(
         &mut self,
@@ -259,196 +852,150 @@ impl Painter<'_> {
         mask: Option<&Mask>,
         depth: u8,
     ) -> Result<()> {
-        ensure!(depth <= 16 && tr.is_valid(), "transform depth");
+        ensure!(depth <= 64 && tr.is_valid(), "transform depth");
         for i in items {
-            ensure!(!(self.cancel)(), "cancelled");
-            self.budget = self.budget.checked_sub(10).context("item limit")?;
-            match i {
-                Item::Svg(t) => {
-                    self.svg(t.root(), tr, false, 0)?;
-                    ensure!(
-                        t.patterns().is_empty()
-                            && t.filters().is_empty()
-                            && t.masks().is_empty()
-                            && t.clip_paths().is_empty(),
-                        "unsupported SVG resources"
-                    );
-                    if let Some(m) = mask {
-                        let mut layer =
-                            Pixmap::new(self.pix.width(), self.pix.height()).context("layer")?;
-                        std::mem::swap(self.pix, &mut layer);
-                        self.svg(t.root(), tr, true, 0)?;
-                        std::mem::swap(self.pix, &mut layer);
-                        self.pix.draw_pixmap(
-                            0,
-                            0,
-                            layer.as_ref(),
-                            &Default::default(),
-                            Transform::identity(),
-                            Some(m),
-                        );
-                    } else {
-                        self.svg(t.root(), tr, true, 0)?
-                    }
-                }
-                Item::Group {
-                    items,
-                    transform,
-                    clip,
-                    opacity,
-                } => {
-                    let t = tr.pre_concat(*transform);
-                    if *opacity < 1. {
-                        if *opacity <= 0. {
-                            continue;
-                        }
-                        ensure!(self.layers < 4, "layer limit");
-                        self.layers += 1;
-                        self.charge(self.pix.width() as f32 * self.pix.height() as f32)?;
-                        let mut layer = Pixmap::new(self.pix.width(), self.pix.height())
-                            .context("opacity layer")?;
-                        std::mem::swap(&mut layer, self.pix);
-                        let group = Item::Group {
-                            items: items.clone(),
-                            transform: *transform,
-                            clip: clip.clone(),
-                            opacity: 1.,
-                        };
-                        let result = self.draw(&[group], tr, None, depth + 1);
-                        std::mem::swap(&mut layer, self.pix);
-                        self.layers -= 1;
-                        result?;
-                        self.pix.draw_pixmap(
-                            0,
-                            0,
-                            layer.as_ref(),
-                            &sk::PixmapPaint {
-                                opacity: *opacity,
-                                ..Default::default()
-                            },
-                            Transform::identity(),
-                            mask,
-                        );
-                        continue;
-                    }
-                    if let Some(path) = clip {
-                        ensure!(self.clip_depth < 4, "clip memory budget");
-                        self.clip_depth += 1;
-                        self.charge(self.pix.width() as f32 * self.pix.height() as f32)?;
-                        let mut m = if let Some(m) = mask {
-                            m.clone()
-                        } else {
-                            let mut m =
-                                Mask::new(self.pix.width(), self.pix.height()).context("mask")?;
-                            m.data_mut().fill(255);
-                            m
-                        };
-                        m.intersect_path(path, FillRule::Winding, true, t);
-                        self.draw(items, t, Some(&m), depth + 1)?;
-                        self.clip_depth -= 1;
-                    } else {
-                        self.draw(items, t, mask, depth + 1)?
-                    }
-                }
-                Item::Text(txt) => {
-                    let Ok(outlines) = self.text.layout(txt) else {
-                        continue;
-                    };
-                    let b = txt.bounds;
-                    let exceeds = outlines.iter().any(|i| match i {
-                        Item::Shape(s) => {
-                            let r = s.path.bounds();
-                            r.left() < b.x
-                                || r.top() < b.y
-                                || r.right() > b.x + b.w
-                                || r.bottom() > b.y + b.h
-                        }
-                        _ => true,
-                    });
-                    if exceeds {
-                        let Some(rect) = sk::Rect::from_xywh(b.x, b.y, b.w, b.h) else {
-                            continue;
-                        };
-                        let Some(device) = rect.transform(tr).and_then(|r| self.visible(r, 0.))
-                        else {
-                            continue;
-                        };
-                        let x = device.left().floor();
-                        let y = device.top().floor();
-                        let (w, h) = (
-                            (device.right().ceil() - x) as u32,
-                            (device.bottom().ceil() - y) as u32,
-                        );
-                        self.charge(w as f32 * h as f32)?;
-                        let local = tr.post_translate(-x, -y);
-                        let mut clip = Mask::new(w, h).context("text clip")?;
-                        clip.fill_path(
-                            &PathBuilder::from_rect(rect),
-                            FillRule::Winding,
-                            true,
-                            local,
-                        );
-                        let mut tile = Pixmap::new(w, h).context("text tile")?;
-                        std::mem::swap(self.pix, &mut tile);
-                        let result = self.draw(&outlines, local, Some(&clip), depth + 1);
-                        std::mem::swap(self.pix, &mut tile);
-                        result?;
-                        self.pix.draw_pixmap(
-                            x as i32,
-                            y as i32,
-                            tile.as_ref(),
-                            &Default::default(),
-                            Transform::identity(),
-                            mask,
-                        );
-                    } else {
-                        self.draw(&outlines, tr, mask, depth + 1)?
-                    }
-                }
-                Item::Placeholder { bounds, .. } => {
-                    for s in preset("rect", *bounds, &[])? {
-                        self.paint(
-                            &s.path,
-                            Some(&Fill::Hatch {
-                                foreground: [176, 185, 196, 255],
-                                background: [240, 243, 247, 255],
-                            }),
-                            s.stroke.as_ref(),
-                            s.rule,
-                            tr,
-                            mask,
-                        )?
-                    }
-                }
-                Item::Shape(s) => self.paint(
-                    &s.path,
-                    s.fill.as_ref(),
-                    s.stroke.as_ref(),
-                    s.rule,
-                    tr,
-                    mask,
-                )?,
-                Item::Connector { points, stroke } => {
-                    ensure!(points.len() >= 2, "connector endpoints");
-                    let mut p = PathBuilder::new();
-                    p.move_to(points[0].0, points[0].1);
-                    for &(x, y) in &points[1..] {
-                        p.line_to(x, y)
-                    }
-                    if let Some(path) = p.finish() {
-                        self.paint(
-                            &path,
-                            None,
-                            Some(stroke),
-                            rosoom_core::FillRule::Winding,
-                            tr,
-                            mask,
-                        )?
-                    }
-                }
+            self.check()?;
+            if self.work <= 0. || self.budget < 10 {
+                self.partial = true;
+                return Ok(());
+            }
+            self.budget -= 10;
+            // Skip the item that does not fit and keep the rest of the page.
+            match self.item(i, tr, mask, depth) {
+                Err(e) if e.is::<WorkLimit>() => self.partial = true,
+                r => r?,
             }
         }
         Ok(())
+    }
+    fn item(&mut self, i: &Item, tr: Transform, mask: Option<&Mask>, depth: u8) -> Result<()> {
+        match i {
+            Item::Svg(t) => {
+                ensure!(
+                    t.patterns().is_empty()
+                        && t.filters().is_empty()
+                        && t.masks().is_empty()
+                        && t.clip_paths().is_empty(),
+                    "unsupported SVG resources"
+                );
+                self.svg(t.root(), tr, mask)
+            }
+            Item::Group {
+                items,
+                transform,
+                clip,
+                opacity,
+            } => {
+                let t = tr.pre_concat(*transform);
+                if *opacity <= 0. {
+                    return Ok(());
+                }
+                if *opacity < 1. {
+                    // Cull before any layer is charged or allocated.
+                    let Some(b) = group_bounds(items, t, depth) else {
+                        return Ok(());
+                    };
+                    self.layer(b, t, *opacity, mask, |p, t, m| {
+                        p.children(items, t, clip.as_ref(), m, depth)
+                    })
+                } else {
+                    self.children(items, t, clip.as_ref(), mask, depth)
+                }
+            }
+            Item::Text(txt) => {
+                // Shape only the labels that reach the viewport.
+                let b = txt.bounds;
+                let Some(rect) = box_rect(b) else {
+                    return Ok(());
+                };
+                let Some(device) = rect.transform(tr).and_then(|r| self.visible(r, 0.)) else {
+                    return Ok(());
+                };
+                self.charge(20000. + txt.text.len().min(4096) as f64 * LAYOUT)?;
+                let Ok(outlines) = self.text.layout(txt) else {
+                    return Ok(());
+                };
+                self.check()?;
+                let exceeds = outlines.iter().any(|i| match i {
+                    Item::Shape(s) => {
+                        let r = s.path.bounds();
+                        r.left() < b.x
+                            || r.top() < b.y
+                            || r.right() > b.x + b.w
+                            || r.bottom() > b.y + b.h
+                    }
+                    _ => true,
+                });
+                if !exceeds {
+                    return self.draw(&outlines, tr, mask, depth + 1);
+                }
+                let x = device.left().floor();
+                let y = device.top().floor();
+                let (w, h) = (
+                    (device.right().ceil() - x) as u32,
+                    (device.bottom().ceil() - y) as u32,
+                );
+                self.charge(f64::from(w) * f64::from(h) * f64::from(COMPOSITE + 6.))?;
+                let local = tr.post_translate(-x, -y);
+                let mut clip = Mask::new(w, h).context("text clip")?;
+                clip.fill_path(
+                    &PathBuilder::from_rect(rect),
+                    FillRule::Winding,
+                    true,
+                    local,
+                );
+                let mut tile = Pixmap::new(w, h).context("text tile")?;
+                self.check()?;
+                std::mem::swap(self.pix, &mut tile);
+                let result = self.draw(&outlines, local, Some(&clip), depth + 1);
+                std::mem::swap(self.pix, &mut tile);
+                result?;
+                self.composite(&tile, x, y, 1., mask)
+            }
+            Item::Placeholder { bounds, .. } => {
+                for s in preset("rect", *bounds, &[])? {
+                    self.paint(
+                        &s.path,
+                        Some(&Fill::Hatch {
+                            foreground: [176, 185, 196, 255],
+                            background: [240, 243, 247, 255],
+                        }),
+                        s.stroke.as_ref(),
+                        s.rule,
+                        tr,
+                        mask,
+                    )?
+                }
+                Ok(())
+            }
+            Item::Shape(s) => self.paint(
+                &s.path,
+                s.fill.as_ref(),
+                s.stroke.as_ref(),
+                s.rule,
+                tr,
+                mask,
+            ),
+            Item::Connector { points, stroke } => {
+                ensure!(points.len() >= 2, "connector endpoints");
+                let mut p = PathBuilder::new();
+                p.move_to(points[0].0, points[0].1);
+                for &(x, y) in &points[1..] {
+                    p.line_to(x, y)
+                }
+                let Some(path) = p.finish() else {
+                    return Ok(());
+                };
+                self.paint(
+                    &path,
+                    None,
+                    Some(stroke),
+                    rosoom_core::FillRule::Winding,
+                    tr,
+                    mask,
+                )
+            }
+        }
     }
     fn paint(
         &mut self,
@@ -459,242 +1006,233 @@ impl Painter<'_> {
         tr: Transform,
         mask: Option<&Mask>,
     ) -> Result<()> {
-        self.budget = self
-            .budget
-            .checked_sub(path.points().len())
-            .context("path budget")?;
-        let b = path
-            .bounds()
-            .transform(tr)
-            .context("invalid device bounds")?;
-
-        let scale = max_scale(tr);
-        let width = stroke.map_or(0., |s| (s.width * scale).max(1.));
-        ensure!(width.is_finite() && width <= 65536., "device stroke width");
-        let radius = stroke.map_or(0., |s| {
-            if s.start_arrow || s.end_arrow {
-                width * s.arrow_size.clamp(0.5, 32.)
+        self.budget = self.budget.checked_sub(path.len()).ok_or(WorkLimit)?;
+        ensure!(
+            path.bounds().transform(tr).is_some(),
+            "invalid device bounds"
+        );
+        if let Some(f) = fill {
+            let tile = if let Fill::Hatch {
+                foreground,
+                background,
+            } = f
+            {
+                let mut pix = Pixmap::new(8, 8).context("tile")?;
+                pix.fill(rgba(*background));
+                for a in 0..8 {
+                    pix.pixels_mut()[a * 9] = rgba(*foreground).premultiply().to_color_u8();
+                }
+                Some(pix)
             } else {
-                width / 2.
+                None
+            };
+            let rule = match rule {
+                rosoom_core::FillRule::EvenOdd => FillRule::EvenOdd,
+                _ => FillRule::Winding,
+            };
+            let gradient = matches!(f, Fill::Linear { .. } | Fill::Radial { .. });
+            let result = self.graded(gradient, |me, detail| {
+                let mut paint = Paint::default();
+                let stop = |stops: &[(f32, Color)]| {
+                    sample(stops, detail.max(2))
+                        .iter()
+                        .map(|(x, c)| sk::GradientStop::new(*x, rgba(*c)))
+                        .collect::<Vec<_>>()
+                };
+                let px = match f {
+                    Fill::Solid(c) => {
+                        paint.set_color(rgba(*c));
+                        me.solid(c[3])
+                    }
+                    Fill::Linear { stops, .. } | Fill::Radial { stops, .. } if detail == 0 => {
+                        let Some((_, c)) = stops.get(stops.len() / 2) else {
+                            return Ok(());
+                        };
+                        paint.set_color(rgba(*c));
+                        me.solid(c[3])
+                    }
+                    Fill::Radial {
+                        center,
+                        radius,
+                        stops,
+                    } => {
+                        let Some(shader) = sk::RadialGradient::new(
+                            point(*center),
+                            0.,
+                            point(*center),
+                            *radius,
+                            stop(stops),
+                            SpreadMode::Pad,
+                            Transform::identity(),
+                        ) else {
+                            return Ok(());
+                        };
+                        paint.shader = shader;
+                        gradient_cost(stops.len().min(detail), false)
+                    }
+                    Fill::Linear { start, end, stops } => {
+                        let Some(shader) = sk::LinearGradient::new(
+                            point(*start),
+                            point(*end),
+                            stop(stops),
+                            SpreadMode::Pad,
+                            Transform::identity(),
+                        ) else {
+                            return Ok(());
+                        };
+                        paint.shader = shader;
+                        gradient_cost(stops.len().min(detail), false)
+                    }
+                    Fill::Image {
+                        width,
+                        height,
+                        rgba,
+                        repeat,
+                    } => {
+                        ensure!(
+                            *width <= 4096
+                                && *height <= 4096
+                                && u64::from(*width) * u64::from(*height) <= 4194304,
+                            "image limit"
+                        );
+                        let img = sk::PixmapRef::from_bytes(rgba, *width, *height)
+                            .context("invalid image buffer")?;
+                        let b = path.bounds();
+                        let (spread, t) = if *repeat {
+                            (SpreadMode::Repeat, Transform::identity())
+                        } else {
+                            (
+                                SpreadMode::Pad,
+                                Transform::from_row(
+                                    b.width() / *width as f32,
+                                    0.,
+                                    0.,
+                                    b.height() / *height as f32,
+                                    b.x(),
+                                    b.y(),
+                                ),
+                            )
+                        };
+                        paint.shader =
+                            sk::Pattern::new(img, spread, sk::FilterQuality::Bilinear, 1., t);
+                        IMAGE
+                    }
+                    Fill::Hatch { .. } => {
+                        let Some(tile) = &tile else { return Ok(()) };
+                        paint.shader = sk::Pattern::new(
+                            tile.as_ref(),
+                            SpreadMode::Repeat,
+                            sk::FilterQuality::Nearest,
+                            1.,
+                            Transform::identity(),
+                        );
+                        PATTERN
+                    }
+                };
+                paint.shader.apply_opacity(me.alpha);
+                me.fill(path, &paint, px, rule, tr, mask)
+            });
+            // Keep the outline of a shape whose fill does not fit.
+            match result {
+                Err(e) if stroke.is_some() && e.is::<WorkLimit>() => self.partial = true,
+                r => r?,
             }
-        });
-        let Some(visible) = self.visible(
-            b,
-            radius.max(stroke.map_or(0., |s| width * s.miter.clamp(1., 32.) / 2.)),
-        ) else {
+        }
+        let Some(s) = stroke else {
             return Ok(());
         };
-        if fill.is_some() {
-            self.charge(visible.width().ceil() * visible.height().ceil())?
-        }
-        let mut dashed = false;
-        if let Some(s) = stroke {
-            dashed = self.outline(path, tr, width, &s.dash)?;
-            if s.start_arrow || s.end_arrow {
-                self.charge((2. * radius * radius).min(visible.width() * visible.height()))?
+        ensure!(
+            s.width > 0.
+                && s.width <= 512.
+                && s.dash.len() <= 64
+                && s.dash.iter().all(|v| *v >= 0.5 && v.is_finite()),
+            "invalid stroke"
+        );
+        let pts = path.points();
+        let mut dash = None;
+        if !s.dash.is_empty() {
+            // Fall back to a continuous line when dashing is too much work.
+            let length: f32 = pts
+                .windows(2)
+                .map(|a| (a[0].x - a[1].x).hypot(a[0].y - a[1].y))
+                .sum();
+            let count = length / s.dash.iter().sum::<f32>() * s.dash.len() as f32;
+            if length < 100000. && count <= 16384. && f64::from(count) * 1000. < self.work {
+                dash = sk::StrokeDash::new(s.dash.clone(), s.dash_offset);
             }
         }
+        let st = sk::Stroke {
+            width: s.width,
+            dash,
+            line_cap: s.cap,
+            line_join: s.join,
+            miter_limit: s.miter.clamp(1., 32.),
+        };
         let mut paint = Paint::default();
-        let tile;
-        if let Some(f) = fill {
-            match f {
-                Fill::Solid(c) => paint.set_color(rgba(*c)),
-                Fill::Radial {
-                    center,
-                    radius,
-                    stops,
-                } => {
-                    ensure!(stops.len() <= 256, "gradient limit");
-                    paint.shader = sk::RadialGradient::new(
-                        point(*center),
-                        0.,
-                        point(*center),
-                        *radius,
-                        stops
-                            .iter()
-                            .map(|(x, c)| sk::GradientStop::new(*x, rgba(*c)))
-                            .collect(),
-                        SpreadMode::Pad,
-                        Transform::identity(),
-                    )
-                    .context("radial gradient")?
-                }
-                Fill::Linear { start, end, stops } => {
-                    ensure!(stops.len() <= 256, "gradient limit");
-                    paint.shader = sk::LinearGradient::new(
-                        point(*start),
-                        point(*end),
-                        stops
-                            .iter()
-                            .map(|(t, c)| sk::GradientStop::new(*t, rgba(*c)))
-                            .collect(),
-                        SpreadMode::Pad,
-                        Transform::identity(),
-                    )
-                    .context("gradient")?
-                }
-                Fill::Image {
-                    width,
-                    height,
-                    rgba,
-                    repeat,
-                } => {
-                    ensure!(
-                        *width <= 4096
-                            && *height <= 4096
-                            && u64::from(*width) * u64::from(*height) <= 4194304,
-                        "image limit"
-                    );
-                    let img = sk::PixmapRef::from_bytes(rgba, *width, *height)
-                        .context("invalid image buffer")?;
-                    let b = path.bounds();
-                    let (spread, t) = if *repeat {
-                        (SpreadMode::Repeat, Transform::identity())
-                    } else {
-                        (
-                            SpreadMode::Pad,
-                            Transform::from_row(
-                                b.width() / *width as f32,
-                                0.,
-                                0.,
-                                b.height() / *height as f32,
-                                b.x(),
-                                b.y(),
-                            ),
-                        )
-                    };
-                    paint.shader =
-                        sk::Pattern::new(img, spread, sk::FilterQuality::Bilinear, 1., t);
-                }
-                Fill::Hatch {
-                    foreground,
-                    background,
-                } => {
-                    tile = {
-                        let mut pix = Pixmap::new(8, 8).context("tile")?;
-                        pix.fill(rgba(*background));
-                        for a in 0..8 {
-                            pix.pixels_mut()[a * 9] = rgba(*foreground).premultiply().to_color_u8();
-                        }
-                        pix
-                    };
-                    paint.shader = sk::Pattern::new(
-                        tile.as_ref(),
-                        SpreadMode::Repeat,
-                        sk::FilterQuality::Nearest,
-                        1.,
-                        Transform::identity(),
-                    )
-                }
-            }
-            self.pix.fill_path(
-                path,
-                &paint,
-                match rule {
-                    rosoom_core::FillRule::EvenOdd => FillRule::EvenOdd,
-                    _ => FillRule::Winding,
-                },
-                tr,
-                mask,
-            );
+        paint.set_color(rgba(s.color));
+        paint.shader.apply_opacity(self.alpha);
+        let px = self.solid(s.color[3]);
+        self.stroke(path, &paint, px, &st, tr, mask)?;
+        if pts.len() < 2 {
+            return Ok(());
         }
-        if let Some(s) = stroke {
-            ensure!(
-                s.width > 0.
-                    && s.width <= 512.
-                    && s.dash.len() <= 64
-                    && s.dash.iter().all(|v| *v >= 0.5 && v.is_finite()),
-                "invalid stroke"
-            );
-            let pts = path.points();
-            let mut dash = None;
-            if dashed {
-                let length: f32 = pts
-                    .windows(2)
-                    .map(|a| (a[0].x - a[1].x).hypot(a[0].y - a[1].y))
-                    .sum();
-                if length < 100000. && length as usize <= self.budget {
-                    self.budget -= length as usize;
-                    dash = sk::StrokeDash::new(s.dash.clone(), s.dash_offset);
-                }
+        // At a Bezier endpoint the derivative is proportional to the
+        // first non-zero difference in the control polygon.
+        for (draw, kind, b, neighbor) in [
+            (
+                s.start_arrow,
+                s.start_kind,
+                pts[0],
+                pts.iter().find(|&&p| p != pts[0]),
+            ),
+            (
+                s.end_arrow,
+                s.end_kind,
+                pts[pts.len() - 1],
+                pts.iter().rev().find(|&&p| p != pts[pts.len() - 1]),
+            ),
+        ] {
+            if !draw {
+                continue;
             }
-            let st = sk::Stroke {
-                width: s.width,
-                dash,
-                line_cap: s.cap,
-                line_join: s.join,
-                miter_limit: s.miter.clamp(1., 32.),
+            let Some(a) = neighbor else { continue };
+            let angle = (b.y - a.y).atan2(b.x - a.x);
+            let size = s.arrow_size.clamp(0.5, 32.) * s.width;
+            let mut arrow = PathBuilder::new();
+            let at = |x: f32, y: f32| {
+                (
+                    b.x + size * (x * angle.cos() - y * angle.sin()),
+                    b.y + size * (x * angle.sin() + y * angle.cos()),
+                )
             };
-            paint.set_color(rgba(s.color));
-            self.pix.stroke_path(path, &paint, &st, tr, mask);
-            if pts.len() >= 2 {
-                // At a Bezier endpoint the derivative is proportional to the
-                // first non-zero difference in the control polygon.
-                for (draw, kind, b, neighbor) in [
-                    (
-                        s.start_arrow,
-                        s.start_kind,
-                        pts[0],
-                        pts.iter().find(|&&p| p != pts[0]),
-                    ),
-                    (
-                        s.end_arrow,
-                        s.end_kind,
-                        pts[pts.len() - 1],
-                        pts.iter().rev().find(|&&p| p != pts[pts.len() - 1]),
-                    ),
-                ] {
-                    if !draw {
-                        continue;
-                    }
-                    let Some(a) = neighbor else { continue };
-                    let angle = (b.y - a.y).atan2(b.x - a.x);
-                    let size = s.arrow_size.clamp(0.5, 32.) * s.width;
-                    let mut arrow = PathBuilder::new();
-                    let at = |x: f32, y: f32| {
-                        (
-                            b.x + size * (x * angle.cos() - y * angle.sin()),
-                            b.y + size * (x * angle.sin() + y * angle.cos()),
-                        )
-                    };
-
-                    if kind == Arrow::Oval {
-                        let (x, y) = at(-0.5, 0.);
-                        if let Some(c) = PathBuilder::from_circle(x, y, size / 2.) {
-                            self.pix.fill_path(&c, &paint, FillRule::Winding, tr, mask)
-                        }
-                        continue;
-                    }
-                    let (x, y) = at(-0.43f32.cos(), 0.43f32.sin());
-                    arrow.move_to(x, y);
-                    arrow.line_to(b.x, b.y);
-                    let (x, y) = at(-0.43f32.cos(), -0.43f32.sin());
-                    arrow.line_to(x, y);
-                    if matches!(kind, Arrow::Diamond | Arrow::Stealth) {
-                        let (x, y) = at(if kind == Arrow::Diamond { -1.8 } else { -0.65 }, 0.);
-                        arrow.line_to(x, y)
-                    }
-                    if kind != Arrow::Open {
-                        arrow.close()
-                    }
-                    if let Some(path) = arrow.finish() {
-                        if kind == Arrow::Open {
-                            self.pix.stroke_path(
-                                &path,
-                                &paint,
-                                &sk::Stroke {
-                                    width: s.width,
-                                    ..Default::default()
-                                },
-                                tr,
-                                mask,
-                            )
-                        } else {
-                            self.pix
-                                .fill_path(&path, &paint, FillRule::Winding, tr, mask)
-                        }
-                    }
+            if kind == Arrow::Oval {
+                let (x, y) = at(-0.5, 0.);
+                if let Some(c) = PathBuilder::from_circle(x, y, size / 2.) {
+                    self.fill(&c, &paint, px, FillRule::Winding, tr, mask)?
                 }
+                continue;
+            }
+            let (x, y) = at(-0.43f32.cos(), 0.43f32.sin());
+            arrow.move_to(x, y);
+            arrow.line_to(b.x, b.y);
+            let (x, y) = at(-0.43f32.cos(), -0.43f32.sin());
+            arrow.line_to(x, y);
+            if matches!(kind, Arrow::Diamond | Arrow::Stealth) {
+                let (x, y) = at(if kind == Arrow::Diamond { -1.8 } else { -0.65 }, 0.);
+                arrow.line_to(x, y)
+            }
+            if kind != Arrow::Open {
+                arrow.close()
+            }
+            let Some(path) = arrow.finish() else { continue };
+            if kind == Arrow::Open {
+                let open = sk::Stroke {
+                    width: s.width,
+                    ..Default::default()
+                };
+                self.stroke(&path, &paint, px, &open, tr, mask)?
+            } else {
+                self.fill(&path, &paint, px, FillRule::Winding, tr, mask)?
             }
         }
         Ok(())

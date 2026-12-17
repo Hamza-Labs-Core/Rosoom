@@ -50,10 +50,19 @@ fn svg_local() {
 }
 #[test]
 fn svg_work() {
-    let s = svg(&"<rect width='100' height='100'/>".repeat(270));
+    let s = svg(&"<rect width='100' height='100' fill-opacity='.5'/>".repeat(270));
     let p = parse(s.as_bytes()).unwrap();
     assert!(
-        render(&p.pages[0], 1000, 1000, &LocalText).is_err(),
+        viewport_report(
+            &p.pages[0],
+            1000,
+            1000,
+            Transform::from_scale(10., 10.),
+            &LocalText,
+            &|| false
+        )
+        .unwrap()
+        .partial,
         "uncharged SVG coverage"
     )
 }
@@ -62,7 +71,16 @@ fn thick_lines() {
     let body="<cxnSp><spPr><xfrm><off x='0' y='4762500'/><ext cx='9525000' cy='0'/></xfrm><prstGeom prst='line'/><ln w='4800600'/></spPr></cxnSp>".repeat(600);
     let p = parse(format!("<spTree>{body}</spTree>").as_bytes()).unwrap();
     assert!(
-        render(&p.pages[0], 1024, 1024, &LocalText).is_err(),
+        viewport_report(
+            &p.pages[0],
+            2800,
+            2800,
+            Transform::from_scale(2.8, 2.8),
+            &LocalText,
+            &|| false
+        )
+        .unwrap()
+        .partial,
         "uncharged horizontal strokes"
     )
 }
@@ -86,10 +104,10 @@ fn coordinates() {
     let p = preview(
         "<cxnSp><xfrm><off x='-9000000000000000000'/><ext cx='9000000000000000000' cy='0'/></xfrm><prstGeom prst='line'/></cxnSp>",
     );
-    if let Ok(p) = p {
-        if let Item::Connector { points, .. } = &p.items[0] {
-            assert!(points[0].0.abs() <= 100000., "extreme EMU")
-        }
+    if let Ok(p) = p
+        && let Item::Connector { points, .. } = &p.items[0]
+    {
+        assert!(points[0].0.abs() <= 100000., "extreme EMU")
     }
     let cells=(1..=20).map(|i|format!("<mxCell id='{i}' parent='{}' vertex='1' style='text' value='x'><mxGeometry x='100000'/></mxCell>",i-1)).collect::<String>();
     if let Ok(p) = preview(&format!("<mxGraphModel>{cells}</mxGraphModel>")) {

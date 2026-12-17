@@ -97,6 +97,20 @@ impl TextEngine for LocalText {
                 Align::Center => cx - line.width / 2.,
                 Align::Right => b.x + b.w - line.width,
             };
+            // One path for a whole line keeps hundreds of edges active on each
+            // scanline. Split at spaces, and inside very long words.
+            let mut count = 0;
+            let mut flush = |path: &mut PathBuilder| {
+                if let Some(path) = std::mem::replace(path, PathBuilder::new()).finish() {
+                    items.push(Item::Shape(Shape {
+                        role: PresetPathFill::Normal,
+                        rule: rosoom_core::FillRule::Winding,
+                        path,
+                        fill: Some(Fill::Solid(t.color)),
+                        stroke: None,
+                    }))
+                }
+            };
             for glyph in line.glyphs {
                 let face = glyph.font.face();
                 let mut outline = Outline {
@@ -105,17 +119,16 @@ impl TextEngine for LocalText {
                     y: baseline + glyph.y,
                     scale: glyph.size / f32::from(face.units_per_em()),
                 };
-                face.outline_glyph(GlyphId(glyph.id), &mut outline);
+                let space = face
+                    .outline_glyph(GlyphId(glyph.id), &mut outline)
+                    .is_none();
+                count += 1;
+                if count >= 48 || (space && count >= 8) {
+                    count = 0;
+                    flush(&mut path)
+                }
             }
-            if let Some(path) = path.finish() {
-                items.push(Item::Shape(Shape {
-                    role: PresetPathFill::Normal,
-                    rule: rosoom_core::FillRule::Winding,
-                    path,
-                    fill: Some(Fill::Solid(t.color)),
-                    stroke: None,
-                }))
-            }
+            flush(&mut path);
             baseline += leading;
         }
         Ok(items)

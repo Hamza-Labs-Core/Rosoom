@@ -278,7 +278,16 @@ fn wide_stroke() {
         "<mxGraphModel pageWidth='1000' pageHeight='1000'>{edge}</mxGraphModel>"
     ));
     assert!(
-        render(&p, 2800, 2800, &LocalText).is_err(),
+        viewport_report(
+            &p,
+            2800,
+            2800,
+            Transform::from_scale(2.8, 2.8),
+            &LocalText,
+            &|| false
+        )
+        .unwrap()
+        .partial,
         "wide zigzag work unbounded"
     );
 }

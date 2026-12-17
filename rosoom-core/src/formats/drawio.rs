@@ -110,7 +110,6 @@ fn content(raw: &str, html: bool) -> String {
             break;
         };
         let tag = tag
-            .trim()
             .split_whitespace()
             .next()
             .unwrap_or("")

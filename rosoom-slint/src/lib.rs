@@ -2,7 +2,7 @@
 //! Import RosoomViewer from src/viewer.slint in the host or use ViewerWindow.
 use anyhow::{Context, Result};
 use rosoom_core::{Document, Page};
-use rosoom_render::{LocalText, viewport_cancellable};
+use rosoom_render::{LocalText, viewport_report};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::sync::{
     Arc,
@@ -22,6 +22,7 @@ slint::slint! {
     in property <[string]> pages;
     in property <int> page;
     in property <string> status;
+    in property <bool> page-partial;
     in-out property <bool> dark;
     callback request-page(int);
     callback hit-link(float,float);
@@ -63,6 +64,13 @@ detail-height:root.detail-height;
     }
  }
 }
+fn preview_status(partial: bool) -> slint::SharedString {
+    if partial {
+        "معاينة جزئية بسبب تعقيد الرسم".into()
+    } else {
+        Default::default()
+    }
+}
 type Buffer = SharedPixelBuffer<Rgba8Pixel>;
 #[derive(Clone, Copy)]
 struct View {
@@ -78,7 +86,7 @@ struct Request {
     serial: usize,
     detail: Option<View>,
 }
-fn raster(page: &Page, detail: Option<View>, cancel: &dyn Fn() -> bool) -> Result<Buffer> {
+fn raster(page: &Page, detail: Option<View>, cancel: &dyn Fn() -> bool) -> Result<(Buffer, bool)> {
     anyhow::ensure!(page.width >= 1. && page.height >= 1., "empty page");
     let fit = 2800. / page.width.max(page.height);
     let (w, h, tr) = if let Some(View { x, y, w, h, cw, ch }) = detail {
@@ -103,16 +111,17 @@ fn raster(page: &Page, detail: Option<View>, cancel: &dyn Fn() -> bool) -> Resul
         )
     };
     let (w, h) = (w.max(1.) as u32, h.max(1.) as u32);
-    let pix = viewport_cancellable(page, w, h, tr, &LocalText, cancel)?;
-    Ok(Buffer::clone_from_slice(pix.data(), w, h))
+    let preview = viewport_report(page, w, h, tr, &LocalText, cancel)?;
+    Ok((
+        Buffer::clone_from_slice(preview.pixmap.data(), w, h),
+        preview.partial,
+    ))
 }
 /// Synchronous helper for callers who already manage a raster worker.
 pub fn frame(page: &Page) -> Result<Image> {
-    Ok(Image::from_rgba8_premultiplied(raster(
-        page,
-        None,
-        &|| false,
-    )?))
+    Ok(Image::from_rgba8_premultiplied(
+        raster(page, None, &|| false)?.0,
+    ))
 }
 /// Attach one serial raster worker. A newer generation cancels old work and
 /// supersedes queued output, including results already posted to the event loop.
@@ -172,9 +181,9 @@ pub fn viewer(doc: Document) -> Result<ViewerWindow> {
                         }
                         busy.store(false, Ordering::Release);
                         match result {
-                            Ok(pixels) => {
+                            Ok((pixels, partial)) => {
                                 let image = Image::from_rgba8_premultiplied(pixels);
-                                ui.set_status("".into());
+                                ui.set_status(preview_status(partial));
                                 if let Some(v) = detail {
                                     // Keep the last sharp tile attached to the same page coordinates during motion.
                                     ui.set_detail_x(-v.x / v.w);
@@ -184,6 +193,7 @@ pub fn viewer(doc: Document) -> Result<ViewerWindow> {
                                     ui.set_detail(image)
                                 } else {
                                     ui.set_detail(Image::default());
+                                    ui.set_page_partial(partial);
                                     ui.set_frame(image);
                                     ui.set_page(index as i32);
                                     ui.invoke_fit()
@@ -228,7 +238,7 @@ pub fn viewer(doc: Document) -> Result<ViewerWindow> {
                 invalidate.fetch_add(1, Ordering::AcqRel);
                 if ui.get_zoom() <= 1. {
                     ui.set_detail(Image::default());
-                    ui.set_status("".into());
+                    ui.set_status(preview_status(ui.get_page_partial()));
                 }
             }
         }

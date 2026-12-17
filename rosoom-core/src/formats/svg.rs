@@ -71,7 +71,24 @@ fn validate(g: &usvg::Group, budget: &mut usize) -> Result<()> {
 pub fn max_scale(t: Transform) -> f32 {
     ((t.sx + t.sy).hypot(t.kx - t.ky) + (t.sx - t.sy).hypot(t.kx + t.ky)) * 0.5
 }
+// Replace CSS comments with a space, as a CSS tokenizer does. An unclosed
+// comment runs to the end of the value.
+fn uncomment(v: &str) -> std::borrow::Cow<'_, str> {
+    if !v.contains("/*") {
+        return v.into();
+    }
+    let mut out = String::with_capacity(v.len());
+    let mut rest = v;
+    while let Some(i) = rest.find("/*") {
+        out.push_str(&rest[..i]);
+        out.push(' ');
+        rest = rest[i + 2..].find("*/").map_or("", |j| &rest[i + j + 4..]);
+    }
+    out.push_str(rest);
+    out.into()
+}
 fn numbers(v: &str) -> Result<()> {
+    let v = &*uncomment(v);
     let b = v.as_bytes();
     let mut i = 0;
     while i < b.len() {
@@ -125,13 +142,21 @@ fn expansion<'a, 'b>(
     depth: usize,
     left: &mut usize,
     bytes: &mut usize,
+    chars: &mut usize,
 ) -> Result<()> {
     ensure!(depth <= 64 && *left > 0, "SVG expansion depth or count");
     *left -= 1;
+    for child in n.children().filter(Node::is_text) {
+        let value = child.text().unwrap_or_default();
+        *chars = chars
+            .checked_sub(value.chars().count())
+            .context("SVG text expansion limit")?;
+        *bytes = bytes
+            .checked_sub(value.len())
+            .context("SVG expansion bytes")?;
+    }
     *bytes = bytes
-        .checked_sub(
-            n.attributes().map(|a| a.value().len()).sum::<usize>() + n.text().map_or(0, str::len),
-        )
+        .checked_sub(n.attributes().map(|a| a.value().len()).sum::<usize>())
         .context("SVG expansion bytes")?;
     if matches!(tag(n), "use" | "linearGradient" | "radialGradient") {
         ensure!(
@@ -145,11 +170,11 @@ fn expansion<'a, 'b>(
                 tag(n) == "use" || matches!(tag(target), "linearGradient" | "radialGradient"),
                 "gradient target"
             );
-            expansion(target, ids, depth + 1, left, bytes)?;
+            expansion(target, ids, depth + 1, left, bytes, chars)?;
         }
     }
     for child in n.children().filter(Node::is_element) {
-        expansion(child, ids, depth + 1, left, bytes)?
+        expansion(child, ids, depth + 1, left, bytes, chars)?
     }
     Ok(())
 }
@@ -165,52 +190,7 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
         }
     }
     // Validate every reference before handing the document to usvg.
-    expansion(root, &ids, 0, &mut 4000, &mut 262144)?;
-    // Remove unsupported resources before resource resolution, including their
-    // descendants. Substitute a neutral paint for a referenced pattern.
-    let effect = |n: Node| matches!(tag(n), "clipPath" | "mask" | "pattern" | "marker");
-    if root.descendants().any(effect) {
-        let mut edits = Vec::new();
-        for n in root.descendants().filter(Node::is_element) {
-            if n.ancestors().skip(1).any(effect) {
-                continue;
-            }
-            if effect(n) {
-                let replacement = if tag(n) == "pattern" {
-                    let id = field(n, "id")
-                        .context("missing pattern id")?
-                        .replace('&', "&amp;")
-                        .replace('"', "&quot;")
-                        .replace('<', "&lt;");
-                    format!(
-                        r#"<linearGradient xmlns="http://www.w3.org/2000/svg" id="{id}"><stop stop-color="gray"/></linearGradient>"#
-                    )
-                } else {
-                    String::new()
-                };
-                edits.push((n.range(), replacement));
-            } else {
-                for a in n.attributes().filter(|a| {
-                    matches!(
-                        a.name(),
-                        "mask"
-                            | "clip-path"
-                            | "marker"
-                            | "marker-start"
-                            | "marker-mid"
-                            | "marker-end"
-                    )
-                }) {
-                    edits.push((a.range(), String::new()))
-                }
-            }
-        }
-        let mut clean = s.to_owned();
-        for (range, value) in edits.into_iter().rev() {
-            clean.replace_range(range, &value)
-        }
-        return load(d, &clean, xml(&clean)?.root_element());
-    }
+    expansion(root, &ids, 0, &mut 4000, &mut 262144, &mut 16384)?;
     if let Some(v) = field(root, "viewBox") {
         let values = v
             .split(|c: char| c == ',' || c.is_ascii_whitespace())
@@ -227,7 +207,13 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
         }
     }
     let mut p = Page::new("SVG", 1., 1.);
+    let effect = |n: Node| matches!(tag(n), "clipPath" | "mask" | "pattern" | "marker");
+    // Check and report the original tree: the effects removed below can hold
+    // scripts and external references too.
     for n in root.descendants().filter(Node::is_element) {
+        // A resource inside an effect is reported without a place on the page.
+        let mut hidden = Page::new("", 1., 1.);
+        let inside = n.ancestors().any(effect);
         ensure!(
             matches!(
                 tag(n),
@@ -253,6 +239,10 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
                     | "image"
                     | "a"
                     | "metadata"
+                    | "clipPath"
+                    | "mask"
+                    | "pattern"
+                    | "marker"
             ),
             "unsupported SVG element {}",
             tag(n)
@@ -322,7 +312,8 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
                     .trim()
                     .trim_matches(['\'', '"']);
                 if !url.starts_with('#') {
-                    reference(d, &mut p, Box2::new(0., 0., 24., 24.), url, false)?
+                    let page = if inside { &mut hidden } else { &mut p };
+                    reference(d, page, Box2::new(0., 0., 24., 24.), url, false)?
                 }
             }
             if a.name() == "href" {
@@ -353,7 +344,8 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
                     coord("width", "width", 24.).max(0.),
                     coord("height", "height", 24.).max(0.),
                 );
-                reference(d, &mut p, b, a.value(), tag(n) == "a")?;
+                let page = if inside { &mut hidden } else { &mut p };
+                reference(d, page, b, a.value(), tag(n) == "a")?;
             }
         }
     }
@@ -362,7 +354,65 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
             .is_none_or(|w| !matches!(w, "0" | "0px")),
         "empty SVG"
     );
-    let t = usvg::Tree::from_xmltree(root.document(), &options())?;
+    // Remove unsupported resources before resource resolution, including their
+    // descendants. Substitute a neutral paint for a referenced pattern.
+    let clean;
+    let document;
+    let source = if root.descendants().any(effect) {
+        let mut edits = Vec::new();
+        for n in root.descendants().filter(Node::is_element) {
+            if n.ancestors().skip(1).any(effect) {
+                continue;
+            }
+            if tag(n) == "use"
+                && field(n, "href")
+                    .and_then(|v| v.strip_prefix('#'))
+                    .and_then(|id| ids.get(id))
+                    .is_some_and(|target| target.ancestors().any(effect))
+            {
+                edits.push((n.range(), String::new()));
+                continue;
+            }
+            if effect(n) {
+                let replacement = if let Some(id) = field(n, "id").filter(|_| tag(n) == "pattern") {
+                    let id = id
+                        .replace('&', "&amp;")
+                        .replace('"', "&quot;")
+                        .replace('<', "&lt;");
+                    format!(
+                        r#"<linearGradient xmlns="http://www.w3.org/2000/svg" id="{id}"><stop stop-color="gray" stop-opacity=".22"/></linearGradient>"#
+                    )
+                } else {
+                    String::new()
+                };
+                edits.push((n.range(), replacement));
+            } else {
+                for a in n.attributes().filter(|a| {
+                    matches!(
+                        a.name(),
+                        "mask"
+                            | "clip-path"
+                            | "marker"
+                            | "marker-start"
+                            | "marker-mid"
+                            | "marker-end"
+                    )
+                }) {
+                    edits.push((a.range(), String::new()))
+                }
+            }
+        }
+        let mut rewritten = s.to_owned();
+        for (range, value) in edits.into_iter().rev() {
+            rewritten.replace_range(range, &value)
+        }
+        clean = rewritten;
+        document = xml(&clean)?;
+        &document
+    } else {
+        root.document()
+    };
+    let t = usvg::Tree::from_xmltree(source, &options())?;
     ensure!(
         t.size().width() <= 10000.
             && t.size().height() <= 10000.

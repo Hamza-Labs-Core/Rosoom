@@ -36,3 +36,24 @@ fn padded_png() {
     png.extend(crc32fast::hash(&chunk).to_be_bytes());
     assert!(rosoom_core::parse(&png).is_err(), "padded zTXt accepted")
 }
+
+#[test]
+fn formula_dimensions() {
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, body) in [
+        (
+            "pages",
+            "<Pages><Page><Cell N='PageWidth' V='=GUARD(8.5)'/><Cell N='PageHeight' V='=GUARD(11)'/></Page></Pages>",
+        ),
+        ("page1", "<PageContents><Shape/></PageContents>"),
+    ] {
+        z.start_file(
+            format!("visio/pages/{name}.xml"),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        z.write_all(body.as_bytes()).unwrap()
+    }
+    let d = rosoom_core::parse(&z.finish().unwrap().into_inner()).unwrap();
+    assert_eq!((d.pages[0].width, d.pages[0].height), (816., 1056.))
+}
