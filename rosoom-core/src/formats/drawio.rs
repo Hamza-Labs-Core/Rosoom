@@ -736,7 +736,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 kind,
                 bounds: b,
                 rotation_deg: number("rotation", 0.)?,
-                label: edge_label_text,
+                label: content(cell_label(c), st.get("html") == Some(&"1")),
                 rtl: direction(&st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
                     .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
@@ -772,6 +772,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     "fontStyle",
                     "fontFamily",
                     "fontSize",
+                    "fontColor",
                 ]
                 .iter()
                 .any(|k| st.contains_key(k))
