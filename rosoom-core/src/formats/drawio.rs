@@ -755,7 +755,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     number("strokeWidth", 1.5)?
                 },
                 font_size: number("fontSize", 16.)?,
-                text_color: st.get("fontColor").and_then(|v| color(v)).unwrap_or(INK),
+                text_color: paint("fontColor", "textOpacity", INK),
                 locked: false,
                 group_id: None,
             });

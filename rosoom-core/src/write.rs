@@ -342,8 +342,11 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             if node.stroke[3] < 255 {
                 style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
             }
-            let (th, _) = hex_rgba(node.text_color);
+            let (th, ta) = hex_rgba(node.text_color);
             style.push_str(&format!("fontColor={th};"));
+            if node.text_color[3] < 255 {
+                style.push_str(&format!("textOpacity={};", (ta * 100.0).round() as u32));
+            }
             if let Some(rtl) = node.rtl {
                 style.push_str(if rtl {
                     "textDirection=rtl;"

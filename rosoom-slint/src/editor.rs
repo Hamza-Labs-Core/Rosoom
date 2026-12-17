@@ -1145,6 +1145,39 @@ mod tests {
             "conflicting strokeOpacity and textOpacity must trigger simplification warning"
         );
 
+        // P2 (r5): vertex textOpacity round-trips across viewer -> editor -> save -> viewer.
+        for (pct, expected_alpha) in [(0, 0u8), (50, 128u8)] {
+            let node_op_xml = format!(
+                r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n2" value="Ghost" style="rounded=0;html=0;fontColor=#112233;textOpacity={pct};" vertex="1" parent="1"><mxGeometry x="20" y="20" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#
+            );
+            let before_viewer = rosoom_core::parse(node_op_xml.as_bytes()).unwrap();
+            let before_alpha = before_viewer.pages[0]
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    rosoom_core::Item::Text(t) => Some(t.color[3]),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(before_alpha, expected_alpha);
+            let node_session = DiagramSession::from_drawio(node_op_xml.as_bytes()).unwrap();
+            assert_eq!(
+                node_session.pages()[0].nodes[0].text_color[3],
+                expected_alpha
+            );
+            let saved_node = rosoom_core::write::write_drawio(&node_session).unwrap();
+            let after_viewer = rosoom_core::parse(saved_node.as_bytes()).unwrap();
+            let after_alpha = after_viewer.pages[0]
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    rosoom_core::Item::Text(t) => Some(t.color[3]),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(after_alpha, expected_alpha);
+        }
+
         // P2 (r3): custom edge-label spacing and geometry dimensions trigger simplification warning.
         let spaced_edge_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Spaced" style="spacing=12;" edge="1" parent="1"><mxGeometry width="240" height="70" relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
         let spaced_session = DiagramSession::from_drawio(spaced_edge_xml.as_bytes()).unwrap();
