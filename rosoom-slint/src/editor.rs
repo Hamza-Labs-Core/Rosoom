@@ -1128,7 +1128,7 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Text(t) => Some(t),
+                rosoom_core::Item::Text(t) => Some(t),
                 _ => None,
             })
             .expect("viewer must emit labeled edge text");
