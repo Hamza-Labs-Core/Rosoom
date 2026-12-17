@@ -3,6 +3,18 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
   viewer:
     strategy:
       fail-fast: false
@@ -14,9 +26,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-dejavu-core libxkbcommon-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-dejavu-core fonts-noto-core xvfb xauth libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev
       - run: cargo build --release --locked -j 4
       - run: cargo test --release --locked -j 4
+
+      - name: Capture editor in Arabic and English
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" cargo run --release --locked --example editor_snapshots
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        with:
+          name: editor-snapshots
+          path: editor-*.png
+          if-no-files-found: error
 
   fuzz:
     runs-on: ubuntu-latest

@@ -42,16 +42,21 @@ pub fn png(mut b: &[u8]) -> Result<String> {
     bail!("no draw.io PNG metadata")
 }
 pub fn load(d: &mut Document, root: Node) -> Result<()> {
+    visit_models(root, |m, name| model(d, m, name))
+}
+
+fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> Result<()> {
     if tag(root) == "mxGraphModel" {
-        return model(d, root, "1");
+        return visit(root, "1");
     }
     ensure!(tag(root) == "mxfile", "expected mxfile");
     let mut total = 0;
-    for n in root.children().filter(|n| tag(*n) == "diagram") {
-        ensure!(d.pages.len() < 64, "page limit");
+    for (index, n) in root.children().filter(|n| tag(*n) == "diagram").enumerate() {
+        ensure!(index < 64, "page limit");
+
         let name = field(n, "name").unwrap_or("Diagram");
         if let Some(m) = n.first_element_child() {
-            model(d, m, name)?
+            visit(m, name)?
         } else {
             let text = n.text().context("empty diagram")?.trim();
             let source = if text.starts_with('<') {
@@ -70,7 +75,7 @@ pub fn load(d: &mut Document, root: Node) -> Result<()> {
             };
             total += source.len();
             ensure!(total <= MAX, "page expansion limit");
-            model(d, xml(&source)?.root_element(), name)?
+            visit(xml(&source)?.root_element(), name)?
         }
     }
     Ok(())
@@ -167,6 +172,13 @@ fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
         t.bold = bits & 1 != 0;
         t.italic = bits & 2 != 0;
         t.color = st.get("fontColor").and_then(|s| color(s)).unwrap_or(INK);
+        if let Some(pct) = st
+            .get("textOpacity")
+            .or_else(|| st.get("opacity"))
+            .and_then(|v| num(v).ok())
+        {
+            t.color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+        }
         t.insets = [st.get("spacing").and_then(|s| num(s).ok()).unwrap_or(0.); 4];
     }
     Ok(())
@@ -215,6 +227,28 @@ fn edge_label(p: &mut Page, c: Node, points: &[(f32, f32)]) -> Result<()> {
         &style(field(c, "style").unwrap_or("")),
     )
 }
+fn wrapper<'a, 'b>(cell: Node<'a, 'b>) -> Node<'a, 'b> {
+    cell.parent_element()
+        .filter(|n| matches!(tag(*n), "object" | "UserObject"))
+        .unwrap_or(cell)
+}
+
+fn cell_id<'a>(cell: Node<'a, '_>) -> Option<&'a str> {
+    field(cell, "id").or_else(|| field(wrapper(cell), "id"))
+}
+
+fn cell_label<'a>(cell: Node<'a, '_>) -> &'a str {
+    field(cell, "value")
+        .or_else(|| field(wrapper(cell), "label"))
+        .unwrap_or_default()
+}
+
+type Endpoint = (
+    (f32, f32),
+    Option<(Box2, f32)>,
+    bool,
+    Option<crate::edit::PortDir>,
+);
 fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
     let mut p = Page::new(
@@ -261,10 +295,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         }
         b.w = b.w.max(1.);
         b.h = b.h.max(1.);
-        let wrapper = c
-            .parent_element()
-            .filter(|n| matches!(tag(*n), "object" | "UserObject"))
-            .unwrap_or(c);
+        let wrapper = wrapper(c);
         if let Some(id) = field(c, "id").or_else(|| field(wrapper, "id")) {
             boxes.insert(id, b);
         }
@@ -274,10 +305,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             .get("rotation")
             .and_then(|v| num(v).ok())
             .filter(|r| r.is_finite() && r.abs() > 0.01);
-        if let (Some(id), Some(r)) = (
-            field(c, "id").or_else(|| field(wrapper, "id")),
-            rot,
-        ) {
+        if let (Some(id), Some(r)) = (field(c, "id").or_else(|| field(wrapper, "id")), rot) {
             rotations.insert(id, r);
         }
         let apply_opacity = |mut col: Color, key: &str| -> Color {
@@ -365,14 +393,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
         }
-        caption(
-            &mut p,
-            b,
-            field(c, "value")
-                .or_else(|| field(wrapper, "label"))
-                .unwrap_or(""),
-            &st,
-        )?;
+        caption(&mut p, b, cell_label(c), &st)?;
         if let Some(rot) = rot {
             let items = p.items.split_off(item_start);
             if !items.is_empty() {
@@ -389,9 +410,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     }
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
         let st = style(field(c, "style").unwrap_or(""));
-        let resolve_end = |key: &str, x_key: &str, y_key: &str|
-            -> Result<((f32, f32), Option<(Box2, f32)>, bool, Option<crate::edit::PortDir>)>
-        {
+        let resolve_end = |key: &str, x_key: &str, y_key: &str| -> Result<Endpoint> {
             if let Some(id) = field(c, key)
                 && let Some(&b) = boxes.get(id)
             {
@@ -435,7 +454,11 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 waypoints.push((x, y))
             }
         }
-        let clip_vertex = |v: Option<(Box2, f32)>, pinned: bool, pt: (f32, f32), toward: (f32, f32)| -> (f32, f32) {
+        let clip_vertex = |v: Option<(Box2, f32)>,
+                           pinned: bool,
+                           pt: (f32, f32),
+                           toward: (f32, f32)|
+         -> (f32, f32) {
             if pinned {
                 return pt;
             }
@@ -468,38 +491,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             points.extend_from_slice(&waypoints);
             points.push(clip_vertex(dst.1, dst.2, dst.0, last_toward));
         }
-        let mut edge_color = st.get("strokeColor").and_then(|s| color(s)).unwrap_or(INK);
-        if let Some(pct) = st
-            .get("strokeOpacity")
-            .or_else(|| st.get("opacity"))
-            .and_then(|v| num(v).ok())
-        {
-            edge_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
-        }
-        let mut stroke = Stroke {
-            width: st
-                .get("strokeWidth")
-                .and_then(|v| num(v).ok())
-                .unwrap_or(1.5)
-                .clamp(0.0, 512.),
-            color: edge_color,
-            dash: if st.get("dashed") == Some(&"1") {
-                vec![6., 4.]
-            } else {
-                vec![]
-            },
-            start_arrow: st.get("startArrow").is_some_and(|v| *v != "none"),
-            end_arrow: st.get("endArrow") != Some(&"none"),
-            ..Default::default()
-        };
-        let arrow = |k| match st.get(k).copied() {
-            Some("open") => Arrow::Open,
-            Some("diamond") => Arrow::Diamond,
-            Some("oval") => Arrow::Oval,
-            _ => Arrow::Triangle,
-        };
-        stroke.start_kind = arrow("startArrow");
-        stroke.end_kind = arrow("endArrow");
+        let stroke = edge_stroke(&st);
         let id = field(c, "id").unwrap_or("");
         let (x, y) = edge_position(&points, 0.5, 0.);
         if !id.is_empty() {
@@ -513,11 +505,399 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 let _ = edge_label(&mut captions, child, &points);
             }
         }
-        if st.get("strokeColor") != Some(&"none") && stroke.width > 0.0 {
+        if stroke.width > 0.0 {
             p.items.push(Item::Connector { points, stroke })
         }
         p.items.extend(captions.items);
     }
     push_page(d, p)?;
     Ok(())
+}
+
+fn edge_stroke(st: &Style) -> Stroke {
+    // The editor uses the stroke color for the label even when the line
+    // itself is hidden. Keep the original label color in that case without
+    // letting `strokeOpacity` hide visible text.
+    let hidden_stroke = st.get("strokeColor") == Some(&"none");
+    let mut edge_color = if hidden_stroke {
+        st.get("fontColor")
+    } else {
+        st.get("strokeColor")
+    }
+    .and_then(|s| color(s))
+    .unwrap_or(INK);
+    let opacity_pct = if hidden_stroke {
+        st.get("textOpacity")
+    } else {
+        st.get("strokeOpacity")
+    }
+    .or_else(|| st.get("opacity"))
+    .and_then(|v| num(v).ok());
+    if let Some(pct) = opacity_pct {
+        edge_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+    }
+    let mut stroke = Stroke {
+        width: if hidden_stroke {
+            0.
+        } else {
+            st.get("strokeWidth")
+                .and_then(|v| num(v).ok())
+                .unwrap_or(1.5)
+                .clamp(0.0, 512.)
+        },
+        color: edge_color,
+        dash: if st.get("dashed") == Some(&"1") {
+            vec![6., 4.]
+        } else {
+            vec![]
+        },
+        start_arrow: st.get("startArrow").is_some_and(|v| *v != "none"),
+        end_arrow: st.get("endArrow") != Some(&"none"),
+        ..Default::default()
+    };
+    let arrow = |k| match st.get(k).copied() {
+        Some("open") => Arrow::Open,
+        Some("diamond") => Arrow::Diamond,
+        Some("oval") => Arrow::Oval,
+        _ => Arrow::Triangle,
+    };
+    stroke.start_kind = arrow("startArrow");
+    stroke.end_kind = arrow("endArrow");
+    stroke
+}
+
+use crate::edit::{DiagramEdge, DiagramNode, DiagramPage, NodeKind, Port};
+
+fn direction(st: &Style) -> Option<bool> {
+    match st.get("textDirection").copied() {
+        Some("rtl") => Some(true),
+        Some("ltr") => Some(false),
+        _ => None,
+    }
+}
+
+/// Reuse the bounded XML/decompression path, but retain cell IDs and attachments
+/// that would otherwise be lost when lowering to display items.
+pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
+    let mut simplified = false;
+    let mut remaining = SCENE_LIMIT;
+    let doc = xml(std::str::from_utf8(bytes)?)?;
+    let mut pages = Vec::new();
+    let mut next_id = 2;
+    visit_models(doc.root_element(), |m, name| {
+        ensure!(tag(m) == "mxGraphModel", "expected graph");
+        let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
+        ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
+        let mut page = DiagramPage {
+            name: name.to_owned(),
+            width: val(m, "pageWidth", 850.)?,
+            height: val(m, "pageHeight", 1100.)?,
+            nodes: vec![],
+            edges: vec![],
+        };
+        // Index first so parent offsets are independent of XML order. Bound
+        // ancestor work even for cyclic or adversarial parent references.
+        let mut indexed = HashMap::new();
+        let mut layers = 0;
+        for c in cells.clone() {
+            if field(c, "parent") == Some("0")
+                && field(c, "vertex") != Some("1")
+                && field(c, "edge") != Some("1")
+            {
+                layers += 1;
+                simplified |= layers > 1;
+            }
+            if let Some(id) = cell_id(c) {
+                ensure!(indexed.insert(id, c).is_none(), "duplicate cell id");
+            }
+            let st = style(field(c, "style").unwrap_or_default());
+            for object in [c, wrapper(c)] {
+                ensure!(
+                    field(object, "link").is_none() && !st.contains_key("link"),
+                    "links require the viewer"
+                );
+                ensure!(
+                    !matches!(field(object, "locked"), Some("1" | "true"))
+                        && !matches!(st.get("locked").copied(), Some("1" | "true"))
+                        && st.get("movable") != Some(&"0")
+                        && st.get("editable") != Some(&"0"),
+                    "locked objects require the viewer"
+                );
+                ensure!(
+                    field(object, "visible") != Some("0")
+                        && field(object, "collapsed") != Some("1"),
+                    "hidden or collapsed content requires the viewer"
+                );
+            }
+            simplified |= wrapper(c) != c
+                || st.get("html") == Some(&"1")
+                || st.keys().any(|k| {
+                    matches!(
+                        *k,
+                        "gradientColor" | "fontFamily" | "fontStyle" | "shadow" | "curved"
+                    )
+                })
+                || st.get("align").is_some_and(|v| *v != "center")
+                || st.get("verticalAlign").is_some_and(|v| *v != "middle")
+                || (field(c, "vertex") != Some("1")
+                    && field(c, "edge") != Some("1")
+                    && !cell_label(c).is_empty());
+        }
+        let parent_offset = |cell: Node| -> Result<(f32, f32)> {
+            let mut parent = field(cell, "parent");
+            let (mut x, mut y) = (0., 0.);
+            for _ in 0..64 {
+                let Some(id) = parent else { return Ok((x, y)) };
+                let Some(&p) = indexed.get(id) else {
+                    ensure!(matches!(id, "0" | "1"), "missing parent");
+                    return Ok((x, y));
+                };
+                ensure!(
+                    field(p, "edge") != Some("1"),
+                    "edge children require the viewer"
+                );
+                if field(p, "vertex") == Some("1") {
+                    let geom = p
+                        .children()
+                        .find(|n| tag(*n) == "mxGeometry")
+                        .context("missing parent geometry")?;
+                    x += val(geom, "x", 0.)?;
+                    y += val(geom, "y", 0.)?;
+                }
+                parent = field(p, "parent");
+            }
+            bail!("cyclic or deeply nested parents")
+        };
+        let mut ids = HashMap::new();
+        for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
+            let raw = field(c, "style").unwrap_or_default();
+            let st = style(raw);
+            let key = st
+                .get("shape")
+                .copied()
+                .unwrap_or(raw.split(';').next().unwrap_or_default());
+            ensure!(!st.contains_key("image"), "unsupported image");
+            if key == "group" {
+                let geom = c
+                    .children()
+                    .find(|n| tag(*n) == "mxGeometry")
+                    .context("missing group geometry")?;
+                ensure!(
+                    field(geom, "relative") != Some("1"),
+                    "relative group geometry"
+                );
+                parent_offset(c)?;
+                ensure!(
+                    cell_label(c).is_empty() && !st.contains_key("rotation"),
+                    "unsupported group content"
+                );
+                simplified = true;
+                continue;
+            }
+            let kind = match key {
+                "text" => NodeKind::TextBox,
+                "ellipse" => NodeKind::Ellipse,
+                "rhombus" => NodeKind::Diamond,
+                "parallelogram" => NodeKind::Parallelogram,
+                "cylinder" | "cylinder3" => NodeKind::Cylinder,
+                "" | "rectangle" | "rect" => NodeKind::Rectangle,
+                s if s.contains('=') => NodeKind::Rectangle,
+                _ => bail!("unsupported shape"),
+            };
+            let kind = if kind == NodeKind::Rectangle && st.get("rounded") == Some(&"1") {
+                NodeKind::RoundedRect
+            } else {
+                kind
+            };
+            let geom = c
+                .children()
+                .find(|n| tag(*n) == "mxGeometry")
+                .context("missing geometry")?;
+            ensure!(field(geom, "relative") != Some("1"), "relative geometry");
+            let mut b = bounds(geom)?;
+            let (dx, dy) = parent_offset(c)?;
+            b.x += dx;
+            b.y += dy;
+            ensure!(
+                b.x.is_finite() && b.y.is_finite() && b.x.abs() <= 100000. && b.y.abs() <= 100000.,
+                "coordinate range"
+            );
+            simplified |= field(c, "parent")
+                .and_then(|id| indexed.get(id))
+                .is_some_and(|p| field(*p, "vertex") == Some("1"));
+            ids.insert(cell_id(c).context("missing id")?, (next_id, b));
+            let paint = |key: &str, opacity: &str, default: Color| {
+                let mut rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
+                if let Some(pct) = st
+                    .get(opacity)
+                    .or_else(|| st.get("opacity"))
+                    .and_then(|v| num(v).ok())
+                {
+                    rgba[3] = (pct.clamp(0., 100.) * 2.55).round() as u8;
+                }
+                rgba
+            };
+            let number = |key: &str, default: f32| st.get(key).map_or(Ok(default), |v| num(v));
+            page.nodes.push(DiagramNode {
+                id: next_id,
+                kind,
+                bounds: b,
+                rotation_deg: number("rotation", 0.)?,
+                label: content(cell_label(c), st.get("html") == Some(&"1")),
+                rtl: direction(&st),
+                fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
+                    .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
+                stroke: paint("strokeColor", "strokeOpacity", INK),
+                stroke_width: if kind == NodeKind::TextBox || st.get("strokeColor") == Some(&"none")
+                {
+                    0.
+                } else {
+                    number("strokeWidth", 1.5)?
+                },
+                font_size: number("fontSize", 16.)?,
+                text_color: paint("fontColor", "textOpacity", INK),
+                locked: false,
+                group_id: None,
+            });
+            next_id += 1;
+        }
+        for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
+            let st = style(field(c, "style").unwrap_or_default());
+            let (dx, dy) = parent_offset(c)?;
+            simplified |= field(c, "parent")
+                .and_then(|id| indexed.get(id))
+                .is_some_and(|p| field(*p, "vertex") == Some("1"));
+            let edge_label_text = content(cell_label(c), st.get("html") == Some(&"1"));
+            if !edge_label_text.trim().is_empty() {
+                let hidden_stroke = st.get("strokeColor") == Some(&"none");
+                let eff_text_op = st
+                    .get("textOpacity")
+                    .or_else(|| st.get("opacity"))
+                    .and_then(|v| num(v).ok())
+                    .unwrap_or(100.0)
+                    .clamp(0.0, 100.0);
+                let eff_stroke_op = st
+                    .get("strokeOpacity")
+                    .or_else(|| st.get("opacity"))
+                    .and_then(|v| num(v).ok())
+                    .unwrap_or(100.0)
+                    .clamp(0.0, 100.0);
+                let has_label_overrides = [
+                    "labelPosition",
+                    "verticalLabelPosition",
+                    "align",
+                    "verticalAlign",
+                    "labelBackgroundColor",
+                    "labelBorderColor",
+                    "fontStyle",
+                    "fontFamily",
+                    "whiteSpace",
+                    "overflow",
+                ]
+                .iter()
+                .any(|k| st.contains_key(k))
+                    || [
+                        "spacing",
+                        "spacingTop",
+                        "spacingBottom",
+                        "spacingLeft",
+                        "spacingRight",
+                    ]
+                    .iter()
+                    .any(|k| st.get(k).is_some_and(|v| num(v).ok() != Some(0.0)))
+                    || st
+                        .get("fontSize")
+                        .is_some_and(|v| num(v).ok() != Some(12.0))
+                    || (!hidden_stroke
+                        && st.get("fontColor").is_some_and(|v| {
+                            color(v) != st.get("strokeColor").and_then(|s| color(s))
+                        }))
+                    || (!hidden_stroke && (eff_text_op - eff_stroke_op).abs() > 0.5)
+                    || c.children()
+                        .find(|n| tag(*n) == "mxGeometry")
+                        .is_some_and(|g| {
+                            field(g, "x").is_some_and(|v| num(v).ok() != Some(0.0))
+                                || field(g, "y").is_some_and(|v| num(v).ok() != Some(0.0))
+                                || field(g, "width").is_some_and(|v| num(v).ok() != Some(120.0))
+                                || field(g, "height").is_some_and(|v| num(v).ok() != Some(28.0))
+                                || g.children().any(|n| field(n, "as") == Some("offset"))
+                        });
+                simplified |= has_label_overrides;
+            }
+            let point = |pt: Node| -> Result<_> {
+                let x = dx + val(pt, "x", 0.)?;
+                let y = dy + val(pt, "y", 0.)?;
+                ensure!(
+                    x.is_finite() && y.is_finite() && x.abs() <= 100000. && y.abs() <= 100000.,
+                    "coordinate range"
+                );
+                Ok((x, y))
+            };
+            let endpoint =
+                |key: &str, terminal: &str, x: &str, y: &str, other: &str| -> Result<_> {
+                    if let Some(id) = field(c, key) {
+                        let &(node, b) = ids.get(id).context("missing endpoint")?;
+                        let port = if let (Some(rx), Some(ry)) = (st.get(x), st.get(y)) {
+                            match (num(rx)?, num(ry)?) {
+                                (0.5, 0.) => Port::North,
+                                (0.5, 1.) => Port::South,
+                                (0., 0.5) => Port::West,
+                                (1., 0.5) => Port::East,
+                                (0.5, 0.5) => Port::Center,
+                                _ => bail!("unsupported anchor"),
+                            }
+                        } else if let Some((_, target)) = field(c, other).and_then(|v| ids.get(v)) {
+                            let dx = target.center().0 - b.center().0;
+                            let dy = target.center().1 - b.center().1;
+                            if dx.abs() >= dy.abs() {
+                                if dx >= 0. { Port::East } else { Port::West }
+                            } else if dy >= 0. {
+                                Port::South
+                            } else {
+                                Port::North
+                            }
+                        } else {
+                            Port::Center
+                        };
+                        Ok((Some((node, port)), None))
+                    } else {
+                        let pt = c
+                            .descendants()
+                            .find(|n| field(*n, "as") == Some(terminal))
+                            .context("missing terminal")?;
+                        Ok((None, Some(point(pt)?)))
+                    }
+                };
+            let (from_node, from_point) =
+                endpoint("source", "sourcePoint", "exitX", "exitY", "target")?;
+            let (to_node, to_point) =
+                endpoint("target", "targetPoint", "entryX", "entryY", "source")?;
+            let waypoints = c
+                .descendants()
+                .filter(|n| tag(*n) == "mxPoint" && field(*n, "as").is_none())
+                .map(point)
+                .collect::<Result<Vec<_>>>()?;
+            page.edges.push(DiagramEdge {
+                id: next_id,
+                from_node,
+                to_node,
+                from_point,
+                to_point,
+                waypoints,
+                label: edge_label_text,
+                rtl: direction(&st),
+                stroke: edge_stroke(&st),
+                orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
+            });
+            next_id += 1;
+        }
+        // Charge expanded geometry before retaining the page or decompressing
+        // another. Drop the temporary scene immediately.
+        remaining = remaining
+            .checked_sub(scene_cost(&page.lower()?.items))
+            .context("expanded scene limit")?;
+        pages.push(page);
+        Ok(())
+    })?;
+    Ok((pages, simplified))
 }

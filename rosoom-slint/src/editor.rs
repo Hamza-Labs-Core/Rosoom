@@ -1,0 +1,1257 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Desktop editor. The UI owns view preferences, the session owns all saved data.
+use anyhow::{Context, Result, bail, ensure};
+use rosoom_core::{
+    Arrow, Box2, Color,
+    edit::{AlignOp, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port, label_rtl},
+    write,
+};
+use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
+use std::{cell::RefCell, fs, io::Read, path::Path, rc::Rc};
+
+slint::slint! {
+    #[edition = "1.19"]
+    export { EditorWindow, Command, Gesture, Field, Selection, BoxView, PointView } from "src/editor.slint";
+}
+
+const ARROWS: [Option<Arrow>; 5] = [
+    None,
+    Some(Arrow::Triangle),
+    Some(Arrow::Open),
+    Some(Arrow::Diamond),
+    Some(Arrow::Oval),
+];
+fn arrow_index(enabled: bool, kind: Arrow) -> i32 {
+    if enabled {
+        ARROWS.iter().position(|a| *a == Some(kind)).unwrap_or(1) as i32
+    } else {
+        0
+    }
+}
+
+const PRESETS: [NodeKind; 7] = [
+    NodeKind::Rectangle,
+    NodeKind::RoundedRect,
+    NodeKind::Ellipse,
+    NodeKind::Diamond,
+    NodeKind::Cylinder,
+    NodeKind::Parallelogram,
+    NodeKind::TextBox,
+];
+type Point = (f32, f32);
+
+#[derive(Clone, Copy)]
+struct Drag {
+    origin: Point,
+    bounds: Box2,
+    angle: f32,
+    handle: Point,
+}
+
+fn rotate((x, y): Point, angle: f32) -> Point {
+    let (s, c) = angle.to_radians().sin_cos();
+    (x * c - y * s, x * s + y * c)
+}
+
+impl Drag {
+    fn begin(n: &DiagramNode, origin: Point, tolerance: f32) -> Self {
+        let bounds = n.bounds;
+        let angle = n.rotation_deg;
+        let (cx, cy) = bounds.center();
+        let (x, y) = rotate((origin.0 - cx, origin.1 - cy), -angle);
+        let axis = |p: f32, size: f32| {
+            if (p.abs() - size / 2.).abs() <= tolerance {
+                p.signum()
+            } else {
+                0.
+            }
+        };
+        let mut handle = (axis(x, bounds.w), axis(y, bounds.h));
+        if (handle.0 == 0. && x.abs() > tolerance) || (handle.1 == 0. && y.abs() > tolerance) {
+            handle = (0., 0.);
+        }
+        Self {
+            origin,
+            bounds,
+            angle,
+            handle,
+        }
+    }
+
+    fn preview(self, p: Point, step: f32) -> Box2 {
+        let b = self.bounds;
+        if p == self.origin {
+            return b;
+        }
+        let snap = |v: f32| {
+            if step > 0. {
+                (v / step).round() * step
+            } else {
+                v
+            }
+        };
+        let delta = (p.0 - self.origin.0, p.1 - self.origin.1);
+        if self.handle == (0., 0.) {
+            return Box2::new(snap(b.x + delta.0), snap(b.y + delta.1), b.w, b.h);
+        }
+        let (hx, hy) = self.handle;
+        let (cx, cy) = b.center();
+        let (u, v) = rotate((b.w * hx / 2., b.h * hy / 2.), self.angle);
+        let (x, y) = (cx + u, cy + v);
+        let (w, h) = if hx == 0. || hy == 0. {
+            // Project side-handle drag onto the outward resize axis, then snap along that
+            // ray onto the nearest vertical or horizontal grid line so rotated handles stay on-grid.
+            let (ux, uy) = rotate((hx, hy), self.angle);
+            let raw_t = delta.0 * ux + delta.1 * uy;
+            let best_t = if step > 0. {
+                let raw_x = x + raw_t * ux;
+                let raw_y = y + raw_t * uy;
+                let mut candidates = Vec::with_capacity(2);
+                if ux.abs() > 1e-4 {
+                    candidates.push((snap(raw_x) - x) / ux);
+                }
+                if uy.abs() > 1e-4 {
+                    candidates.push((snap(raw_y) - y) / uy);
+                }
+                candidates
+                    .into_iter()
+                    .min_by(|a, b| (a - raw_t).abs().total_cmp(&(b - raw_t).abs()))
+                    .unwrap_or(raw_t)
+            } else {
+                raw_t
+            };
+            if hx != 0. {
+                ((b.w + best_t).max(8.), b.h)
+            } else {
+                (b.w, (b.h + best_t).max(8.))
+            }
+        } else {
+            let (dx, dy) = rotate((snap(x + delta.0) - x, snap(y + delta.1) - y), -self.angle);
+            ((b.w + hx * dx).max(8.), (b.h + hy * dy).max(8.))
+        };
+        let (sx, sy) = rotate(((w - b.w) * hx / 2., (h - b.h) * hy / 2.), self.angle);
+        Box2::new(b.x + sx + (b.w - w) / 2., b.y + sy + (b.h - h) / 2., w, h)
+    }
+}
+
+#[derive(Clone, Default)]
+struct Cursor {
+    nodes: Vec<u64>,
+    edge: Option<u64>,
+    connecting: bool,
+    source: Option<(u64, Port)>,
+    drag: Option<Drag>,
+}
+
+struct PendingEdit {
+    origin: (usize, u64),
+    field: Field,
+    value: slint::SharedString,
+}
+
+struct Editor {
+    session: DiagramSession,
+    page: usize,
+    cursor: Cursor,
+    rendered: Option<(u64, usize, bool)>,
+    pending: Option<PendingEdit>,
+}
+
+fn model<T: Clone + 'static>(items: impl Iterator<Item = T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items.collect::<Vec<_>>()))
+}
+
+fn color([r, g, b, a]: Color) -> slint::Color {
+    slint::Color::from_argb_u8(a, r, g, b)
+}
+fn box_view(b: Box2, angle: f32) -> BoxView {
+    BoxView {
+        left: b.x,
+        top: b.y,
+        w: b.w,
+        h: b.h,
+        angle,
+    }
+}
+
+fn grid_step(ui: &EditorWindow) -> f32 {
+    if ui.get_grid() {
+        ui.get_grid_spacing()
+    } else {
+        0.
+    }
+}
+
+/// Apply the dark paper and contrast to the preview only. Keep user-selected
+/// colors and all exported pixels independent of the application theme.
+fn dark_paper(page: &mut rosoom_core::Page, source: &DiagramPage) -> Result<()> {
+    use rosoom_core::{INK, Item};
+    const LIGHT: Color = [242, 242, 242, 255];
+    let on_fill = source
+        .nodes
+        .iter()
+        .filter(|n| n.fill.is_some())
+        .map(|n| {
+            let b = n.bounds;
+            [b.x, b.y, b.w, b.h].map(f32::to_bits)
+        })
+        .collect::<std::collections::HashSet<_>>();
+    fn contrast(items: &mut [Item], filled: &std::collections::HashSet<[u32; 4]>) {
+        for item in items {
+            match item {
+                Item::Connector { stroke, .. } if stroke.color == INK => stroke.color = LIGHT,
+                Item::Text(t) if t.color == INK => {
+                    let b = t.bounds;
+                    if !filled.contains(&[b.x, b.y, b.w, b.h].map(f32::to_bits)) {
+                        t.color = LIGHT;
+                    }
+                }
+                Item::Shape(s) if s.fill.is_none() => {
+                    if let Some(stroke) = &mut s.stroke
+                        && stroke.color == INK
+                    {
+                        stroke.color = LIGHT;
+                    }
+                }
+                Item::Group { items, .. } => contrast(items, filled),
+                _ => {}
+            }
+        }
+    }
+    contrast(&mut page.items, &on_fill);
+    let mut paper = rosoom_core::preset("rect", Box2::new(0., 0., page.width, page.height), &[])?;
+    for shape in &mut paper {
+        shape.stroke = None;
+        shape.recolor([20, 20, 20, 255]);
+    }
+    page.items.splice(0..0, paper.into_iter().map(Item::Shape));
+    Ok(())
+}
+
+impl Editor {
+    fn active(&self) -> &DiagramPage {
+        &self.session.pages()[self.page]
+    }
+    fn node(&self) -> Option<&DiagramNode> {
+        let id = self.cursor.nodes.last()?;
+        self.active().nodes.iter().find(|n| n.id == *id)
+    }
+    fn selection(&self) -> Selection {
+        if let Some(n) = self.node() {
+            let b = n.bounds;
+            Selection {
+                node: true,
+                text_box: n.kind == NodeKind::TextBox,
+                left: b.x,
+                top: b.y,
+                w: b.w,
+                h: b.h,
+                angle: n.rotation_deg,
+                label: n.label.as_str().into(),
+                rtl: label_rtl(n.rtl, &n.label),
+                fill: color(n.fill.unwrap_or_default()),
+                stroke: color(n.stroke),
+                ink: color(n.text_color),
+                weight: n.stroke_width,
+                ..Default::default()
+            }
+        } else if let Some(edge) = self
+            .active()
+            .edges
+            .iter()
+            .find(|e| Some(e.id) == self.cursor.edge)
+        {
+            Selection {
+                edge: true,
+                label: edge.label.as_str().into(),
+                rtl: label_rtl(edge.rtl, &edge.label),
+                stroke: color(edge.stroke.color),
+                weight: edge.stroke.width,
+                start_kind: arrow_index(edge.stroke.start_arrow, edge.stroke.start_kind),
+                end_kind: arrow_index(edge.stroke.end_arrow, edge.stroke.end_kind),
+                start_arrow: edge.stroke.start_arrow,
+                end_arrow: edge.stroke.end_arrow,
+                ..Default::default()
+            }
+        } else {
+            Selection::default()
+        }
+    }
+
+    fn sync(&mut self, ui: &EditorWindow) -> Result<()> {
+        self.sync_with(ui, DiagramPage::lower)
+    }
+
+    fn sync_with(
+        &mut self,
+        ui: &EditorWindow,
+        lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
+    ) -> Result<()> {
+        let target_page = self.page.min(self.session.pages().len() - 1);
+        let page = &self.session.pages()[target_page];
+        let key = (self.session.revision(), target_page, ui.get_dark());
+        let new_frame = if self.rendered != Some(key) {
+            // Render the candidate page before mutating any UI page/selection state so
+            // failed switches or edits never pair old pixels with new page controls.
+            let mut p = lower(page)?;
+            if ui.get_dark() {
+                dark_paper(&mut p, page)?;
+            }
+            let scale = (2048. / page.width.max(page.height)).min(2.);
+            let w = (page.width * scale).round().max(1.) as u32;
+            let h = (page.height * scale).round().max(1.) as u32;
+            let frame = rosoom_render::viewport_report(
+                &p,
+                w,
+                h,
+                rosoom_core::Transform::from_scale(scale, scale),
+                &rosoom_render::LocalText,
+                &|| false,
+            )?;
+            ensure!(!frame.partial, "incomplete preview");
+            Some(Image::from_rgba8_premultiplied(
+                SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
+            ))
+        } else {
+            None
+        };
+        self.page = target_page;
+        let page = &self.session.pages()[self.page];
+        self.cursor
+            .nodes
+            .retain(|id| page.nodes.iter().any(|n| n.id == *id));
+        self.cursor.edge = self
+            .cursor
+            .edge
+            .filter(|id| page.edges.iter().any(|e| e.id == *id));
+        ui.set_page(self.page as i32);
+        ui.set_nodes(page.nodes.len() as i32);
+        ui.set_edges(page.edges.len() as i32);
+        ui.set_doc_width(page.width);
+        ui.set_doc_height(page.height);
+        ui.set_can_undo(self.session.can_undo());
+        ui.set_can_redo(self.session.can_redo());
+        ui.set_dirty(self.session.is_dirty());
+        ui.set_connecting(self.cursor.connecting);
+        ui.set_awaiting_target(self.cursor.source.is_some());
+        ui.set_selection(self.selection());
+        ui.set_boxes(model(
+            page.nodes
+                .iter()
+                .filter(|n| self.cursor.nodes.contains(&n.id))
+                .map(|n| box_view(n.bounds, n.rotation_deg)),
+        ));
+        ui.set_ports(model(
+            page.nodes
+                .iter()
+                .filter(|_| self.cursor.connecting)
+                .flat_map(|n| {
+                    PORTS.map(|port| {
+                        let (x, y) = port.anchor_on_node(n);
+                        PointView {
+                            x,
+                            y,
+                            ..Default::default()
+                        }
+                    })
+                }),
+        ));
+        let route = self
+            .cursor
+            .edge
+            .and_then(|id| self.session.resolve_edge_points(self.page, id))
+            .unwrap_or_default();
+        ui.set_route(model(route.iter().enumerate().map(|(i, &(x, y))| {
+            let &(u, v) = route.get(i + 1).unwrap_or(&(x, y));
+            PointView {
+                x,
+                y,
+                length: (u - x).hypot(v - y),
+                angle: (v - y).atan2(u - x).to_degrees(),
+            }
+        })));
+        if let Some(frame) = new_frame {
+            ui.set_pages(model(
+                self.session.pages().iter().map(|p| p.name.as_str().into()),
+            ));
+            ui.set_frame(frame);
+            self.rendered = Some(key);
+        }
+        Ok(())
+    }
+
+    fn insert(&mut self, index: i32, rtl: bool) -> Result<()> {
+        let kind = *PRESETS.get(index as usize).context("unknown preset")?;
+        let page = self.active();
+        let w = 140f32.min(page.width * 0.3);
+        let h = 80f32.min(page.height * 0.3);
+        let cols = (page.width / (w + 48.)).floor().max(1.) as usize;
+        let rows = (page.height / (h + 48.)).floor().max(1.) as usize;
+        let slot = page.nodes.len() % (cols * rows);
+        let x = (slot % cols) as f32;
+        let y = (slot / cols) as f32;
+        let b = Box2::new(
+            (x + 0.5) * page.width / cols as f32 - w / 2.,
+            (y + 0.5) * page.height / rows as f32 - h / 2.,
+            w,
+            h,
+        );
+        let label = if kind == NodeKind::TextBox {
+            if rtl { "نص" } else { "Text" }
+        } else {
+            ""
+        };
+        let id = self.session.add_node(self.page, kind, b, label)?;
+        self.cursor = Cursor {
+            nodes: vec![id],
+            ..Default::default()
+        };
+        Ok(())
+    }
+
+    fn execute_command_with(
+        &mut self,
+        ui: &EditorWindow,
+        cmd: Command,
+        lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
+    ) -> Result<()> {
+        let prev_session = self.session.clone();
+        let prev_page = self.page;
+        let prev_cursor = self.cursor.clone();
+        let outcome = self.command(cmd).and_then(|()| self.sync_with(ui, lower));
+        if outcome.is_err() {
+            self.session = prev_session;
+            self.page = prev_page;
+            self.cursor = prev_cursor;
+            ui.set_page(self.page as i32);
+            ui.set_dirty(self.session.is_dirty());
+            ui.set_can_undo(self.session.can_undo());
+            ui.set_can_redo(self.session.can_redo());
+        }
+        outcome
+    }
+
+    fn command(&mut self, cmd: Command) -> Result<()> {
+        use Command::*;
+        let page = self.page;
+        self.cursor.drag = None;
+        match cmd {
+            Undo | Redo => {
+                let count = self.session.pages().len();
+                if cmd == Undo {
+                    self.session.undo();
+                } else {
+                    self.session.redo();
+                }
+                self.page = self.page.min(self.session.pages().len() - 1);
+                self.cursor.source = None;
+                if count != self.session.pages().len() {
+                    self.cursor = Cursor::default();
+                }
+            }
+            Select | Connect => {
+                self.cursor = Cursor {
+                    connecting: cmd == Connect,
+                    ..Default::default()
+                }
+            }
+            AddPage => {
+                let p = self.active();
+                let name = format!("Page {}", self.session.pages().len() + 1);
+                self.page = self.session.add_page(&name, p.width, p.height)?;
+                self.cursor = Cursor::default();
+            }
+            DeletePage => {
+                self.session.delete_page(page)?;
+                self.page = self.page.min(self.session.pages().len() - 1);
+                self.cursor = Cursor::default();
+            }
+            Remove => {
+                if let Some(id) = self.cursor.edge {
+                    self.session.delete_edge(page, id)?;
+                } else {
+                    self.session.delete_nodes(page, &self.cursor.nodes)?;
+                }
+                self.cursor = Cursor::default();
+            }
+            Front | Back => {
+                if let Some(&id) = self.cursor.nodes.last() {
+                    if cmd == Front {
+                        self.session.bring_to_front(page, id)?;
+                    } else {
+                        self.session.send_to_back(page, id)?;
+                    }
+                }
+            }
+            StartArrow | EndArrow => {
+                let s = self.selection();
+                let start = cmd == StartArrow;
+                let current = if start { s.start_kind } else { s.end_kind };
+                let kind = ARROWS[(current as usize + 1) % ARROWS.len()];
+                self.session.set_arrowhead(
+                    page,
+                    self.cursor.edge.context("select edge")?,
+                    start,
+                    kind,
+                )?;
+            }
+            _ => {
+                let op = match cmd {
+                    Left => AlignOp::Left,
+                    Center => AlignOp::CenterH,
+                    Right => AlignOp::Right,
+                    Top => AlignOp::Top,
+                    Middle => AlignOp::MiddleV,
+                    Bottom => AlignOp::Bottom,
+                    _ => bail!("unknown command"),
+                };
+                self.session.align_nodes(page, &self.cursor.nodes, op)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn origin(&self) -> Option<(usize, u64)> {
+        self.cursor
+            .edge
+            .or_else(|| self.cursor.nodes.last().copied())
+            .map(|id| (self.page, id))
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        if let Some(edit) = self.pending.take()
+            && Some(edit.origin) == self.origin()
+        {
+            self.edit(edit.field, &edit.value)?;
+        }
+        Ok(())
+    }
+
+    fn edit(&mut self, field: Field, value: &str) -> Result<()> {
+        let page = self.page;
+        let s = self.selection();
+        if matches!(field, Field::Label | Field::Direction) {
+            let (label, rtl) = if field == Field::Label {
+                let rtl = if let Some(n) = self.node() {
+                    n.rtl
+                } else {
+                    self.active()
+                        .edges
+                        .iter()
+                        .find(|e| Some(e.id) == self.cursor.edge)
+                        .and_then(|e| e.rtl)
+                };
+                (value.to_owned(), rtl)
+            } else {
+                (s.label.to_string(), Some(value == "rtl"))
+            };
+            if let Some(id) = self.cursor.edge {
+                return self.session.set_edge_label(page, id, label, rtl);
+            }
+            return self.session.set_node_label(
+                page,
+                self.node().context("select node")?.id,
+                label,
+                rtl,
+            );
+        }
+        ensure!(!s.text_box || field != Field::Weight, "text has no stroke");
+        let num = value.trim().parse::<f32>()?;
+        ensure!(num.is_finite(), "finite number required");
+        if let Some(id) = self.cursor.edge {
+            ensure!(field == Field::Weight, "invalid edge property");
+            return self.session.set_edge_style(
+                page,
+                id,
+                rgba(s.stroke),
+                num,
+                (s.start_arrow, s.end_arrow),
+            );
+        }
+        let n = self.node().context("select node")?;
+        let id = n.id;
+        let mut b = n.bounds;
+        match field {
+            Field::X => b.x = num,
+            Field::Y => b.y = num,
+            Field::Width => b.w = num,
+            Field::Height => b.h = num,
+            Field::Rotation => return self.session.rotate_node(page, id, num),
+            Field::Weight => return self.session.set_node_style(page, id, None, None, Some(num)),
+            _ => bail!("unknown field"),
+        }
+        self.session.resize_node(page, id, b)
+    }
+
+    fn paint(&mut self, field: Field, c: Color) -> Result<()> {
+        let page = self.page;
+        if let Some(id) = self.cursor.edge {
+            let s = self.selection();
+            return self.session.set_edge_style(
+                page,
+                id,
+                c,
+                s.weight,
+                (s.start_arrow, s.end_arrow),
+            );
+        }
+        let node = self.node().context("select node")?;
+        ensure!(
+            node.kind != NodeKind::TextBox || field == Field::Ink,
+            "text only supports ink"
+        );
+        let id = node.id;
+        match field {
+            Field::Fill => {
+                self.session
+                    .set_node_style(page, id, Some((c[3] > 0).then_some(c)), None, None)
+            }
+            Field::Stroke => self.session.set_node_style(page, id, None, Some(c), None),
+            Field::Ink => self.session.set_node_ink(page, id, c),
+            _ => bail!("unknown swatch"),
+        }
+    }
+
+    fn pointer(&mut self, ui: &EditorWindow, phase: Gesture, p: Point, shift: bool) -> Result<()> {
+        let page = self.page;
+        let tolerance = 6. / ui.get_scale().max(0.05);
+        match phase {
+            Gesture::Down => {
+                let hit = self.session.hit_test_node(page, p.0, p.1);
+                if self.cursor.connecting {
+                    let anchor = self.active().nodes.iter().rev().find_map(|n| {
+                        let (distance, port) = PORTS
+                            .into_iter()
+                            .map(|port| {
+                                let (x, y) = port.anchor_on_node(n);
+                                ((x - p.0).hypot(y - p.1), port)
+                            })
+                            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+                        (distance <= tolerance || hit == Some(n.id)).then_some((n.id, port))
+                    });
+                    if let Some(to) = anchor {
+                        if let Some(from) = self.cursor.source {
+                            if from.0 != to.0 {
+                                let edge = self.session.add_edge(page, from, to, true, "")?;
+                                self.cursor = Cursor {
+                                    edge: Some(edge),
+                                    ..Default::default()
+                                };
+                            }
+                        } else {
+                            self.cursor.source = Some(to);
+                            self.cursor.nodes = vec![to.0];
+                        }
+                    }
+                    return Ok(());
+                }
+                if !shift && let Some(n) = self.node() {
+                    let drag = Drag::begin(n, p, tolerance);
+                    if drag.handle != (0., 0.) {
+                        self.cursor.drag = Some(drag);
+                        return Ok(());
+                    }
+                }
+                if !shift {
+                    self.cursor = Cursor::default();
+                }
+                self.cursor.edge = None;
+                if let Some(id) = hit {
+                    if shift && self.cursor.nodes.contains(&id) {
+                        self.cursor.nodes.retain(|v| *v != id);
+                    } else {
+                        self.cursor.nodes.push(id);
+                        if !shift && let Some(n) = self.node() {
+                            self.cursor.drag = Some(Drag {
+                                handle: (0., 0.),
+                                ..Drag::begin(n, p, tolerance)
+                            });
+                        }
+                    }
+                } else if !shift {
+                    self.cursor.edge = self
+                        .active()
+                        .edges
+                        .iter()
+                        .rev()
+                        .find(|edge| {
+                            self.session
+                                .resolve_edge_points(page, edge.id)
+                                .is_some_and(|route| {
+                                    route.windows(2).any(|w| {
+                                        let (x, y) = w[0];
+                                        let (dx, dy) = (w[1].0 - x, w[1].1 - y);
+                                        let t = (((p.0 - x) * dx + (p.1 - y) * dy)
+                                            / (dx * dx + dy * dy).max(0.001))
+                                        .clamp(0., 1.);
+                                        (p.0 - x - dx * t).hypot(p.1 - y - dy * t) <= tolerance
+                                    })
+                                })
+                        })
+                        .map(|e| e.id);
+                }
+            }
+            Gesture::Drag => {}
+            Gesture::Cancel => self.cursor.drag = None,
+            Gesture::Up => {
+                if let Some(drag) = self.cursor.drag.take()
+                    && let Some(&id) = self.cursor.nodes.last()
+                {
+                    let b = drag.preview(p, grid_step(ui));
+                    if b != drag.bounds {
+                        if drag.handle == (0., 0.) {
+                            self.session.move_node(
+                                page,
+                                id,
+                                b.x - drag.bounds.x,
+                                b.y - drag.bounds.y,
+                            )?;
+                        } else {
+                            self.session.resize_node(page, id, b)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, ui: &EditorWindow, path: &Path, export: bool) -> Result<()> {
+        let extension = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let bytes = match extension.as_str() {
+            "drawio" => write::write_drawio(&self.session)?.into_bytes(),
+            "svg" if export => write::write_svg(&self.session, self.page)?.into_bytes(),
+            "png" if export => {
+                let p = self.active().lower()?;
+                let preview = rosoom_render::viewport_report(
+                    &p,
+                    p.width.ceil() as u32,
+                    p.height.ceil() as u32,
+                    rosoom_core::Transform::identity(),
+                    &rosoom_render::LocalText,
+                    &|| false,
+                )?;
+                ensure!(!preview.partial, "partial render");
+                preview.pixmap.encode_png()?
+            }
+            _ => bail!("unsupported extension"),
+        };
+        // No portable compare-and-replace primitive guards an existing path.
+        // Publish the exact bytes we validated once, always to a fresh name.
+        write::create_atomic(&bytes, path)?;
+        if !export {
+            self.session.mark_saved();
+            ui.set_doc_name(file_name(path).into());
+        }
+        ui.set_dialog_open(false);
+        Ok(())
+    }
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = vec![];
+    fs::File::open(path)?
+        .take(2 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+fn file_name(path: &Path) -> &str {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+}
+fn rgba(c: slint::Color) -> Color {
+    [c.red(), c.green(), c.blue(), c.alpha()]
+}
+const PORTS: [Port; 5] = [
+    Port::North,
+    Port::East,
+    Port::South,
+    Port::West,
+    Port::Center,
+];
+
+/// Open a blank editor or import a diagrams.net file. The input stays protected.
+pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
+    let ui = EditorWindow::new()?;
+    let weak = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        if let Some(w) = weak.upgrade()
+            && (!w.invoke_flush() || w.get_dirty())
+        {
+            w.set_dialog_open(false);
+            w.set_confirm_close(true);
+            slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_discard(move || {
+        if let Some(w) = weak.upgrade() {
+            let _ = w.hide();
+        }
+    });
+    let session = if let Some(file) = input {
+        ui.set_doc_name(file_name(file).into());
+        DiagramSession::from_drawio(&read_file(file)?)?
+    } else {
+        DiagramSession::new_blank(960., 640.)?
+    };
+    ui.set_simplified(session.import_simplified());
+    let state = Rc::new(RefCell::new(Editor {
+        session,
+        page: 0,
+        cursor: Cursor::default(),
+        rendered: None,
+        pending: None,
+    }));
+    state.borrow_mut().sync(&ui)?;
+
+    // Capture the identity synchronously on input. A delayed focus callback
+    // can only request a flush, never submit text against a new selection.
+    let weak = ui.as_weak();
+    let drafts = state.clone();
+    ui.on_stage_edit(move |field, value| {
+        let mut s = drafts.borrow_mut();
+        if let Some(origin) = s.origin()
+            && let Some(w) = weak.upgrade()
+        {
+            if s.pending.as_ref().is_some_and(|e| e.field != field) && s.flush().is_err() {
+                w.set_error(
+                    if w.get_rtl() {
+                        "قيمة غير صالحة"
+                    } else {
+                        "Invalid value"
+                    }
+                    .into(),
+                );
+            }
+            s.pending = Some(PendingEdit {
+                origin,
+                field,
+                value,
+            });
+            w.set_dirty(true);
+            w.set_can_undo(true);
+        }
+    });
+    let weak = ui.as_weak();
+    let drafts = state.clone();
+    ui.on_flush(move || {
+        let Some(w) = weak.upgrade() else {
+            return false;
+        };
+        let mut s = drafts.borrow_mut();
+        if s.pending.is_none() {
+            return true;
+        }
+        let result = s.flush();
+        if s.sync(&w).is_err() || result.is_err() {
+            w.set_error(
+                if w.get_rtl() {
+                    "قيمة غير صالحة"
+                } else {
+                    "Invalid value"
+                }
+                .into(),
+            );
+            return false;
+        }
+        true
+    });
+
+    macro_rules! bind {
+        ($callback:ident,|$state:ident,$window:ident$(,$arg:ident)*| $body:expr)=>{
+            {
+                let weak=ui.as_weak();
+                let state=state.clone();
+                ui.$callback(move |$($arg),*|{
+                    if let Some($window)=weak.upgrade(){
+                        let $state=&mut *state.borrow_mut();
+                        $window.set_error(Default::default());
+                        let result:Result<()>=match $state.flush() { Ok(()) => $body, Err(e) => Err(e) };
+                        if $state.sync(&$window).is_err()||result.is_err(){
+                            $window.set_error(if $window.get_rtl(){"تعذر تنفيذ العملية. تحقق من القيم أو اختر اسم ملف جديدًا."}else{"Could not complete the action. Check the values or choose a new filename."}.into());
+                        }
+                    }
+                });
+            }
+        };
+    }
+    bind!(on_refresh_theme, |s, w| Ok(()));
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_command(move |cmd| {
+            if let Some(w) = weak.upgrade() {
+                let s = &mut *state.borrow_mut();
+                w.set_error(Default::default());
+                let result = s
+                    .flush()
+                    .and_then(|()| s.execute_command_with(&w, cmd, DiagramPage::lower));
+                if result.is_err() {
+                    let _ = s.sync(&w);
+                    w.set_dirty(s.session.is_dirty());
+                    w.set_can_undo(s.session.can_undo());
+                    w.set_can_redo(s.session.can_redo());
+                    w.set_error(
+                        if w.get_rtl() {
+                            "تعذر تنفيذ العملية. تحقق من القيم أو اختر اسم ملف جديدًا."
+                        } else {
+                            "Could not complete the action. Check the values or choose a new filename."
+                        }
+                        .into(),
+                    );
+                }
+            }
+        });
+    }
+    bind!(on_insert, |s, w, index| s.insert(index, w.get_rtl()));
+    bind!(on_edit, |s, w, field, value| s.edit(field, &value));
+    bind!(on_paint, |s, w, field, c| s.paint(field, rgba(c)));
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_switch_page(move |index| {
+            if let Some(w) = weak.upgrade() {
+                let s = &mut *state.borrow_mut();
+                w.set_error(Default::default());
+                let prev_page = s.page;
+                let prev_cursor = s.cursor.clone();
+                let target = index as usize;
+                let result = s.flush().and_then(|()| {
+                    if target < s.session.pages().len() {
+                        s.page = target;
+                        s.cursor = Cursor::default();
+                    }
+                    s.sync(&w)
+                });
+                if result.is_err() {
+                    s.page = prev_page;
+                    s.cursor = prev_cursor;
+                    let _ = s.sync(&w);
+                    w.set_dirty(s.session.is_dirty());
+                    w.set_can_undo(s.session.can_undo());
+                    w.set_can_redo(s.session.can_redo());
+                    w.set_error(
+                        if w.get_rtl() {
+                            "تعذر عرض الصفحة المحددة."
+                        } else {
+                            "Could not display the selected page."
+                        }
+                        .into(),
+                    );
+                }
+            }
+        });
+    }
+    bind!(on_write_file, |s, w, path, export| s.write(
+        &w,
+        Path::new(path.as_str()),
+        export
+    ));
+    let weak = ui.as_weak();
+    ui.on_pointer(move |phase, x, y, shift| {
+        if let Some(w) = weak.upgrade() {
+            let mut s = state.borrow_mut();
+            if phase == Gesture::Drag {
+                if let Some(d) = s.cursor.drag {
+                    w.set_boxes(model(std::iter::once(box_view(
+                        d.preview((x, y), grid_step(&w)),
+                        d.angle,
+                    ))));
+                }
+                return;
+            }
+            w.set_error(Default::default());
+            let result = s.flush().and_then(|()| s.pointer(&w, phase, (x, y), shift));
+            if s.sync(&w).is_err() || result.is_err() {
+                w.set_error(
+                    if w.get_rtl() {
+                        "تعذر تعديل الرسم"
+                    } else {
+                        "Unable to edit diagram"
+                    }
+                    .into(),
+                );
+            }
+        }
+    });
+    Ok(ui)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_preview_survives_failed_revision_and_undo() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        let mut session = DiagramSession::new_blank(800., 600.).unwrap();
+        session.add_page("active", 200., 150.).unwrap();
+        let mut editor = Editor {
+            session,
+            page: 1,
+            cursor: Cursor::default(),
+            pending: None,
+            rendered: None,
+        };
+        editor
+            .sync_with(&ui, |p| {
+                assert_eq!(p.name, "active");
+                p.lower()
+            })
+            .unwrap();
+        let before = ui.get_frame().size();
+        assert!(before.width > 0);
+        editor.insert(0, false).unwrap();
+        assert!(editor.sync_with(&ui, |_| bail!("preview failed")).is_err());
+        assert_eq!(ui.get_frame().size(), before);
+        editor.command(Command::Undo).unwrap();
+        editor
+            .sync_with(&ui, |_| panic!("previous frame should still be cached"))
+            .unwrap();
+        assert_eq!(ui.get_frame().size(), before);
+    }
+
+    #[test]
+    fn failed_page_switch_preserves_displayed_page_and_controls() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        let mut session = DiagramSession::new_blank(800., 600.).unwrap();
+        session.add_page("broken", 300., 200.).unwrap();
+        let mut editor = Editor {
+            session,
+            page: 0,
+            cursor: Cursor::default(),
+            pending: None,
+            rendered: None,
+        };
+        editor.sync(&ui).unwrap();
+        let before_frame = ui.get_frame().size();
+        assert_eq!(ui.get_page(), 0);
+        assert_eq!(ui.get_doc_width(), 800.);
+
+        let prev_page = editor.page;
+        let prev_cursor = editor.cursor.clone();
+        editor.page = 1;
+        editor.cursor = Cursor::default();
+        assert!(editor.sync_with(&ui, |_| bail!("render failed")).is_err());
+        editor.page = prev_page;
+        editor.cursor = prev_cursor;
+
+        assert_eq!(ui.get_page(), 0);
+        assert_eq!(ui.get_doc_width(), 800.);
+        assert_eq!(ui.get_frame().size(), before_frame);
+    }
+
+    #[test]
+    fn rotated_side_handle_snaps_onto_grid_lines() {
+        // 45° rotated box whose East side handle starts at (100, 100).
+        // Dragging toward (160, 140) with a 20-unit grid must snap onto (160, 160), not (150, 150).
+        let angle = 45.0_f32;
+        let rad = angle.to_radians();
+        let half_w = 40.0_f32;
+        let cx = 100.0 - half_w * rad.cos();
+        let cy = 100.0 - half_w * rad.sin();
+        let b = Box2::new(cx - half_w, cy - 20.0, half_w * 2.0, 40.0);
+        let drag = Drag {
+            bounds: b,
+            angle,
+            origin: (100.0, 100.0),
+            handle: (1.0, 0.0),
+        };
+        let next = drag.preview((160.0, 140.0), 20.0);
+        let (ncx, ncy) = next.center();
+        let (hx, hy) = rotate((next.w / 2.0, 0.0), angle);
+        let (ex, ey) = (ncx + hx, ncy + hy);
+        assert!((ex - 160.0).abs() < 1e-3, "expected x=160, got {ex}");
+        assert!((ey - 160.0).abs() < 1e-3, "expected y=160, got {ey}");
+    }
+
+    #[test]
+    fn round2_core_drawio_import_and_whitespace_scene_accounting() {
+        // P1-2: parent offset pushing waypoint beyond 100000 must fail editable import.
+        let overflow_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="g" value="" style="group" vertex="1" parent="1"><mxGeometry x="50000" y="0" width="100" height="100" as="geometry"/></mxCell><mxCell id="e" value="" edge="1" parent="g"><mxGeometry relative="1" as="geometry"><mxPoint x="0" y="0" as="sourcePoint"/><mxPoint x="10" y="10" as="targetPoint"/><Array as="points"><mxPoint x="50001" y="10"/></Array></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        assert!(DiagramSession::from_drawio(overflow_xml.as_bytes()).is_err());
+
+        // P1-2: custom edge label positioning/styling marks import simplified.
+        let styled_edge_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Flow" style="labelPosition=left;fontSize=22;" edge="1" parent="1"><mxGeometry x="0.3" relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let styled_session = DiagramSession::from_drawio(styled_edge_xml.as_bytes()).unwrap();
+        assert!(styled_session.import_simplified());
+
+        // P2-5: strokeColor=none + strokeOpacity=0 must not erase visible fontColor on edge label.
+        let hidden_edge_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Caption" style="strokeColor=none;strokeOpacity=0;fontColor=#112233;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let hidden_session = DiagramSession::from_drawio(hidden_edge_xml.as_bytes()).unwrap();
+        assert_eq!(hidden_session.pages()[0].edges[0].stroke.width, 0.0);
+        assert_eq!(
+            hidden_session.pages()[0].edges[0].stroke.color,
+            [0x11, 0x22, 0x33, 255]
+        );
+
+        // P1-3: whitespace-only labels (even rotated) emit no Item::Text or empty rotation group.
+        let mut ws_session = DiagramSession::new_blank(800., 600.).unwrap();
+        let nid = ws_session
+            .add_node(0, NodeKind::TextBox, Box2::new(10., 10., 80., 30.), "   ")
+            .unwrap();
+        ws_session.rotate_node(0, nid, 45.0).unwrap();
+        let lowered = ws_session.pages()[0].lower().unwrap();
+        assert!(
+            lowered.items.is_empty(),
+            "rotated whitespace-only label must not emit Item::Text or empty Group"
+        );
+
+        // P2 (r3): hidden-edge textOpacity survives save + reopen without false simplification warning.
+        let hidden_op_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Label" style="strokeColor=none;strokeOpacity=0;fontColor=#112233;textOpacity=50;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let hidden_op = DiagramSession::from_drawio(hidden_op_xml.as_bytes()).unwrap();
+        assert_eq!(hidden_op.pages()[0].edges[0].stroke.color[3], 128);
+        let saved_hidden = rosoom_core::write::write_drawio(&hidden_op).unwrap();
+        let reopened_hidden = DiagramSession::from_drawio(saved_hidden.as_bytes()).unwrap();
+        assert_eq!(
+            reopened_hidden.pages()[0].edges[0].stroke.color[3],
+            128,
+            "hidden-edge label opacity must survive save and reopen"
+        );
+        assert!(
+            !reopened_hidden.import_simplified(),
+            "Rosoom's own saved labeled edge must reopen without false simplification warning"
+        );
+        // Viewer parse() must also preserve hidden-edge label textOpacity (alpha 128).
+        let viewer_doc = rosoom_core::parse(saved_hidden.as_bytes()).unwrap();
+        let viewer_text = viewer_doc.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                rosoom_core::Item::Text(t) => Some(t),
+                _ => None,
+            })
+            .expect("viewer must emit labeled edge text");
+        assert_eq!(
+            viewer_text.color[3], 128,
+            "viewer parse() must preserve hidden-edge textOpacity"
+        );
+
+        // P2 (r4): conflicting strokeOpacity=0 and textOpacity=100 on visible labeled edge warns simplified.
+        let conflict_op_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Visible" style="strokeColor=#112233;fontColor=#112233;strokeOpacity=0;textOpacity=100;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let conflict_session = DiagramSession::from_drawio(conflict_op_xml.as_bytes()).unwrap();
+        assert!(
+            conflict_session.import_simplified(),
+            "conflicting strokeOpacity and textOpacity must trigger simplification warning"
+        );
+
+        // P2 (r5): vertex textOpacity round-trips across viewer -> editor -> save -> viewer.
+        for (pct, expected_alpha) in [(0, 0u8), (50, 128u8)] {
+            let node_op_xml = format!(
+                r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n2" value="Ghost" style="rounded=0;html=0;fontColor=#112233;textOpacity={pct};" vertex="1" parent="1"><mxGeometry x="20" y="20" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#
+            );
+            let before_viewer = rosoom_core::parse(node_op_xml.as_bytes()).unwrap();
+            let before_alpha = before_viewer.pages[0]
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    rosoom_core::Item::Text(t) => Some(t.color[3]),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(before_alpha, expected_alpha);
+            let node_session = DiagramSession::from_drawio(node_op_xml.as_bytes()).unwrap();
+            assert_eq!(
+                node_session.pages()[0].nodes[0].text_color[3],
+                expected_alpha
+            );
+            let saved_node = rosoom_core::write::write_drawio(&node_session).unwrap();
+            let after_viewer = rosoom_core::parse(saved_node.as_bytes()).unwrap();
+            let after_alpha = after_viewer.pages[0]
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    rosoom_core::Item::Text(t) => Some(t.color[3]),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(after_alpha, expected_alpha);
+        }
+
+        // P2 (r3): custom edge-label spacing and geometry dimensions trigger simplification warning.
+        let spaced_edge_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Spaced" style="spacing=12;" edge="1" parent="1"><mxGeometry width="240" height="70" relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let spaced_session = DiagramSession::from_drawio(spaced_edge_xml.as_bytes()).unwrap();
+        assert!(
+            spaced_session.import_simplified(),
+            "custom edge-label spacing/geometry must trigger simplification warning"
+        );
+    }
+
+    #[test]
+    fn failed_render_after_page_delete_rolls_back_session_and_active_page() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        let mut session = DiagramSession::new_blank(800., 600.).unwrap();
+        session.add_page("Page 2", 800., 600.).unwrap();
+        session.add_page("Page 3", 800., 600.).unwrap();
+        session.mark_saved();
+        let mut editor = Editor {
+            session,
+            page: 2,
+            cursor: Cursor::default(),
+            rendered: None,
+            pending: None,
+        };
+        editor.sync(&ui).unwrap();
+        assert_eq!(editor.page, 2);
+        assert!(!ui.get_dirty());
+
+        // Deleting page 2 fails when rendering page 1 fails: session, active page, and dirty roll back.
+        assert!(
+            editor
+                .execute_command_with(&ui, Command::DeletePage, |_| bail!("render budget"))
+                .is_err()
+        );
+        assert_eq!(editor.session.pages().len(), 3);
+        assert_eq!(editor.page, 2);
+        assert!(!editor.session.is_dirty());
+        assert!(!ui.get_dirty());
+        // Subsequent insert into active page 2 must succeed without out-of-bounds panic.
+        editor.insert(0, false).unwrap();
+        assert_eq!(editor.session.pages()[2].nodes.len(), 1);
+    }
+
+    #[test]
+    fn failed_draft_flush_on_command_resets_dirty_and_undo_controls() {
+        i_slint_backend_testing::init_no_event_loop();
+        let xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n2" value="Box" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="100" y="100" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let path = std::env::temp_dir().join(format!(
+            "rosoom-r4-draft-{}-{}.drawio",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, xml).unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(!ui.get_dirty());
+        assert!(!ui.get_can_undo());
+        // Select the imported node, stage an invalid width, then invoke Command::Select.
+        ui.invoke_pointer(Gesture::Down, 150., 130., false);
+        ui.invoke_pointer(Gesture::Up, 150., 130., false);
+        assert!(ui.get_selection().node);
+        ui.invoke_stage_edit(Field::Width, "-1".into());
+        assert!(ui.get_dirty());
+        ui.invoke_command(Command::Select);
+        assert!(
+            !ui.get_dirty(),
+            "failed draft flush during command must reset stale dirty state"
+        );
+        assert!(
+            !ui.get_can_undo(),
+            "failed draft flush during command must reset stale undo state"
+        );
+    }
+}

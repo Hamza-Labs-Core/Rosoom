@@ -3,10 +3,19 @@
 //! z-order/alignment/grouping operations, and lowering to paintable [`crate::Document`].
 
 use crate::{
-    preset, Align, Anchor, Box2, Color, Document, Item, Page, Stroke, TextBox, Transform, INK,
+    Align, Anchor, Box2, Color, Document, INK, Item, Page, Stroke, TextBox, Transform, preset,
 };
-use anyhow::{bail, ensure, Result};
-use std::collections::VecDeque;
+use anyhow::{Result, bail, ensure};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+/// Resolve automatic direction from the first alphabetic character.
+pub fn label_rtl(direction: Option<bool>, text: &str) -> bool {
+    direction.unwrap_or_else(|| {
+        text.chars()
+            .find(|c| c.is_alphabetic())
+            .is_some_and(|c| matches!(c as u32, 0x0590..=0x08ff|0xfb1d..=0xfdff|0xfe70..=0xfeff))
+    })
+}
 
 /// Maximum undo/redo snapshots retained per session.
 pub const MAX_UNDO_STEPS: usize = 128;
@@ -129,19 +138,6 @@ pub(crate) enum PortDir {
 }
 
 impl PortDir {
-    fn is_horizontal(self) -> bool {
-        matches!(self, Self::East | Self::West)
-    }
-
-    fn unit(self) -> (f32, f32) {
-        match self {
-            Self::East => (1.0, 0.0),
-            Self::West => (-1.0, 0.0),
-            Self::South => (0.0, 1.0),
-            Self::North => (0.0, -1.0),
-        }
-    }
-
     fn leaves_forward(self, dx: f32, dy: f32) -> bool {
         match self {
             Self::East => dx > 1e-2 && dy.abs() <= 1e-2,
@@ -206,7 +202,12 @@ pub(crate) fn rotated_aabb(b: Box2, rot_deg: f32) -> Box2 {
         .iter()
         .map(|p| p.1)
         .fold(f32::NEG_INFINITY, f32::max);
-    Box2::new(min_x, min_y, (max_x - min_x).max(1.0), (max_y - min_y).max(1.0))
+    Box2::new(
+        min_x,
+        min_y,
+        (max_x - min_x).max(1.0),
+        (max_y - min_y).max(1.0),
+    )
 }
 
 fn segment_clears_box(a: (f32, f32), b: (f32, f32), r: Box2) -> bool {
@@ -231,16 +232,11 @@ fn segment_clears_box(a: (f32, f32), b: (f32, f32), r: Box2) -> bool {
 fn simplify_orthogonal(s: (f32, f32), e: (f32, f32), mids: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     let mut full = Vec::with_capacity(mids.len() + 2);
     full.push(s);
-    for pt in mids {
-        if let Some(&last) = full.last() {
-            if (pt.0 - last.0).abs() > 1e-3 || (pt.1 - last.1).abs() > 1e-3 {
-                full.push(pt);
-            }
-        }
-    }
-    if let Some(&last) = full.last() {
-        if (e.0 - last.0).abs() > 1e-3 || (e.1 - last.1).abs() > 1e-3 {
-            full.push(e);
+    for pt in mids.into_iter().chain([e]) {
+        if let Some(&last) = full.last()
+            && ((pt.0 - last.0).abs() > 1e-3 || (pt.1 - last.1).abs() > 1e-3)
+        {
+            full.push(pt);
         }
     }
     // Collapse consecutive collinear points (keeping only true corners).
@@ -318,31 +314,10 @@ fn route_is_clean(
         }
         let is_first = idx == 0;
         let is_last = idx + 2 == pts.len();
-        if let Some(sb) = start_box {
-            if !is_first && !segment_clears_box(seg[0], seg[1], sb) {
-                return false;
-            }
-        }
-        if let Some(eb) = end_box {
-            if !is_last && !segment_clears_box(seg[0], seg[1], eb) {
-                return false;
-            }
-        }
-        // Even first/last segments must not cross the *opposite* box (unless the entire
-        // route is a single straight segment directly connecting the two ports).
-        if is_first && !is_last {
-            if let Some(eb) = end_box {
-                if !segment_clears_box(seg[0], seg[1], eb) {
-                    return false;
-                }
-            }
-        }
-        if is_last && !is_first {
-            if let Some(sb) = start_box {
-                if !segment_clears_box(seg[0], seg[1], sb) {
-                    return false;
-                }
-            }
+        if (!is_first && start_box.is_some_and(|b| !segment_clears_box(seg[0], seg[1], b)))
+            || (!is_last && end_box.is_some_and(|b| !segment_clears_box(seg[0], seg[1], b)))
+        {
+            return false;
         }
     }
     true
@@ -360,12 +335,14 @@ fn outward_stub_point(
         PortDir::East => {
             let edge = own_box.map_or(pt.0, |b| (b.x + b.w).max(pt.0));
             let mut x = edge + stub;
-            if let Some(ob) = other_box {
-                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob.x > edge {
-                    let mid = (edge + ob.x) * 0.5;
-                    if x > mid {
-                        x = mid;
-                    }
+            if let Some(ob) = other_box
+                && pt.1 > ob.y + EPS
+                && pt.1 < ob.y + ob.h - EPS
+                && ob.x > edge
+            {
+                let mid = (edge + ob.x) * 0.5;
+                if x > mid {
+                    x = mid;
                 }
             }
             (x, pt.1)
@@ -387,12 +364,14 @@ fn outward_stub_point(
         PortDir::South => {
             let edge = own_box.map_or(pt.1, |b| (b.y + b.h).max(pt.1));
             let mut y = edge + stub;
-            if let Some(ob) = other_box {
-                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob.y > edge {
-                    let mid = (edge + ob.y) * 0.5;
-                    if y > mid {
-                        y = mid;
-                    }
+            if let Some(ob) = other_box
+                && pt.0 > ob.x + EPS
+                && pt.0 < ob.x + ob.w - EPS
+                && ob.y > edge
+            {
+                let mid = (edge + ob.y) * 0.5;
+                if y > mid {
+                    y = mid;
                 }
             }
             (pt.0, y)
@@ -638,15 +617,15 @@ pub(crate) fn orthogonal_elbows(
                 continue;
             }
             let next_pt = (xs[nix], ys[niy]);
-            if let Some(sb) = start_box {
-                if !segment_clears_box(cur_pt, next_pt, sb) {
-                    continue;
-                }
+            if let Some(sb) = start_box
+                && !segment_clears_box(cur_pt, next_pt, sb)
+            {
+                continue;
             }
-            if let Some(eb) = end_box {
-                if !segment_clears_box(cur_pt, next_pt, eb) {
-                    continue;
-                }
+            if let Some(eb) = end_box
+                && !segment_clears_box(cur_pt, next_pt, eb)
+            {
+                continue;
             }
             let step_len = (next_pt.0 - cur_pt.0).abs() + (next_pt.1 - cur_pt.1).abs();
             let bend = if last_d < 4 && last_d != nd {
@@ -775,13 +754,14 @@ struct Snapshot {
 
 /// Interactive diagram editing session with bounded undo/redo, port-attached routing, and
 /// lowering to paintable [`crate::Document`].
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DiagramSession {
     pages: Vec<DiagramPage>,
     next_id: u64,
     revision: u64,
     next_revision: u64,
     saved_revision: u64,
+    import_simplified: bool,
     undo_stack: VecDeque<Snapshot>,
     redo_stack: VecDeque<Snapshot>,
     history_bytes: usize,
@@ -803,10 +783,56 @@ impl DiagramSession {
             revision: 0,
             next_revision: 1,
             saved_revision: 0,
+            import_simplified: false,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             history_bytes: 0,
         })
+    }
+
+    /// Import the supported diagrams.net subset without creating undo checkpoints.
+    pub fn from_drawio(bytes: &[u8]) -> Result<Self> {
+        let (pages, simplified) = crate::formats::drawio::editable(bytes)?;
+        ensure!(
+            !pages.is_empty() && pages.len() <= MAX_PAGES,
+            "invalid page count"
+        );
+        ensure!(
+            session_text_bytes(&pages) <= MAX_SESSION_TEXT_BYTES,
+            "text limit"
+        );
+        let mut session = Self::new_blank(1., 1.)?;
+        for page in &pages {
+            validate_size(page.width, page.height)?;
+            ensure!(
+                page.name.len() <= 128 && page.nodes.len() + page.edges.len() <= MAX_CELLS_PER_PAGE,
+                "page limit"
+            );
+            for node in &page.nodes {
+                validate_box(node.bounds)?;
+                ensure!(
+                    node.label.len() <= MAX_LABEL_BYTES
+                        && (1.0..=512.).contains(&node.font_size)
+                        && (0.0..=64.).contains(&node.stroke_width),
+                    "invalid node"
+                );
+            }
+            for edge in &page.edges {
+                ensure!(
+                    edge.label.len() <= MAX_LABEL_BYTES && (0.0..=64.).contains(&edge.stroke.width),
+                    "invalid edge"
+                );
+            }
+            session.next_id += (page.nodes.len() + page.edges.len()) as u64;
+        }
+        session.import_simplified = simplified;
+        session.pages = pages;
+        Ok(session)
+    }
+
+    /// Whether import flattened hierarchy, metadata or presentation.
+    pub fn import_simplified(&self) -> bool {
+        self.import_simplified
     }
 
     pub fn pages(&self) -> &[DiagramPage] {
@@ -981,7 +1007,10 @@ impl DiagramSession {
     ) -> Result<u64> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
         let label = label.into();
-        ensure!(label.len() <= MAX_LABEL_BYTES, "node label exceeds size limit");
+        ensure!(
+            label.len() <= MAX_LABEL_BYTES,
+            "node label exceeds size limit"
+        );
         ensure!(
             self.pages[page_idx].nodes.len() + self.pages[page_idx].edges.len()
                 < MAX_CELLS_PER_PAGE,
@@ -1080,7 +1109,10 @@ impl DiagramSession {
     ) -> Result<()> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
         let label = label.into();
-        ensure!(label.len() <= MAX_LABEL_BYTES, "node label exceeds size limit");
+        ensure!(
+            label.len() <= MAX_LABEL_BYTES,
+            "node label exceeds size limit"
+        );
         let pos = self.pages[page_idx]
             .nodes
             .iter()
@@ -1116,7 +1148,10 @@ impl DiagramSession {
             .position(|n| n.id == node_id)
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         if let Some(sw) = stroke_width {
-            ensure!(sw.is_finite() && (0.0..=64.0).contains(&sw), "invalid stroke width");
+            ensure!(
+                sw.is_finite() && (0.0..=64.0).contains(&sw),
+                "invalid stroke width"
+            );
         }
         self.checkpoint();
         let node = &mut self.pages[page_idx].nodes[pos];
@@ -1134,28 +1169,40 @@ impl DiagramSession {
 
     /// Delete node `node_id` and detach any connected edges (preserving their last anchor coords).
     pub fn delete_node(&mut self, page_idx: usize, node_id: u64) -> Result<()> {
+        self.delete_nodes(page_idx, &[node_id])
+    }
+
+    /// Validate the entire selection before creating a single undo checkpoint.
+    pub fn delete_nodes(&mut self, page_idx: usize, node_ids: &[u64]) -> Result<()> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
-        let pos = self.pages[page_idx]
+        if node_ids.is_empty() {
+            return Ok(());
+        }
+        let ids: HashSet<_> = node_ids.iter().copied().collect();
+        let positions: HashMap<_, _> = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id)
-            .ok_or_else(|| anyhow::anyhow!("node not found"))?;
+            .enumerate()
+            .filter(|(_, n)| ids.contains(&n.id) && !n.locked)
+            .map(|(i, n)| (n.id, i))
+            .collect();
+        ensure!(positions.len() == ids.len(), "missing or locked node");
         self.checkpoint();
-        let removed = self.pages[page_idx].nodes.remove(pos);
-        for edge in &mut self.pages[page_idx].edges {
-            if let Some((nid, port)) = edge.from_node
-                && nid == node_id
-            {
-                edge.from_node = None;
-                edge.from_point = Some(port.anchor_on_node(&removed));
-            }
-            if let Some((nid, port)) = edge.to_node
-                && nid == node_id
-            {
-                edge.to_node = None;
-                edge.to_point = Some(port.anchor_on_node(&removed));
+        let page = &mut self.pages[page_idx];
+        for edge in &mut page.edges {
+            for (terminal, point) in [
+                (&mut edge.from_node, &mut edge.from_point),
+                (&mut edge.to_node, &mut edge.to_point),
+            ] {
+                if let Some((id, port)) = *terminal
+                    && let Some(&pos) = positions.get(&id)
+                {
+                    *point = Some(port.anchor_on_node(&page.nodes[pos]));
+                    *terminal = None;
+                }
             }
         }
+        page.nodes.retain(|n| !ids.contains(&n.id));
         Ok(())
     }
 
@@ -1201,12 +1248,18 @@ impl DiagramSession {
             return Ok(());
         }
         let nodes = &self.pages[page_idx].nodes;
-        let min_x = targets.iter().map(|&i| nodes[i].bounds.x).fold(f32::INFINITY, f32::min);
+        let min_x = targets
+            .iter()
+            .map(|&i| nodes[i].bounds.x)
+            .fold(f32::INFINITY, f32::min);
         let max_x = targets
             .iter()
             .map(|&i| nodes[i].bounds.x + nodes[i].bounds.w)
             .fold(f32::NEG_INFINITY, f32::max);
-        let min_y = targets.iter().map(|&i| nodes[i].bounds.y).fold(f32::INFINITY, f32::min);
+        let min_y = targets
+            .iter()
+            .map(|&i| nodes[i].bounds.y)
+            .fold(f32::INFINITY, f32::min);
         let max_y = targets
             .iter()
             .map(|&i| nodes[i].bounds.y + nodes[i].bounds.h)
@@ -1246,7 +1299,10 @@ impl DiagramSession {
     ) -> Result<u64> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
         let label = label.into();
-        ensure!(label.len() <= MAX_LABEL_BYTES, "edge label exceeds size limit");
+        ensure!(
+            label.len() <= MAX_LABEL_BYTES,
+            "edge label exceeds size limit"
+        );
         ensure!(
             self.pages[page_idx].nodes.len() + self.pages[page_idx].edges.len()
                 < MAX_CELLS_PER_PAGE,
@@ -1261,8 +1317,10 @@ impl DiagramSession {
         ensure!(has_from && has_to, "connector endpoint node not found");
         self.checkpoint();
         let id = self.alloc_id();
-        let mut stroke = Stroke::default();
-        stroke.end_arrow = true;
+        let stroke = Stroke {
+            end_arrow: true,
+            ..Default::default()
+        };
         self.pages[page_idx].edges.push(DiagramEdge {
             id,
             from_node: Some(from),
@@ -1276,6 +1334,91 @@ impl DiagramSession {
             orthogonal,
         });
         Ok(id)
+    }
+
+    pub fn set_node_ink(&mut self, page: usize, id: u64, ink: Color) -> Result<()> {
+        let index = self
+            .pages
+            .get(page)
+            .and_then(|p| p.nodes.iter().position(|n| n.id == id))
+            .ok_or_else(|| anyhow::anyhow!("node not found"))?;
+        self.checkpoint();
+        self.pages[page].nodes[index].text_color = ink;
+        Ok(())
+    }
+
+    fn edge_index(&self, page: usize, id: u64) -> Result<usize> {
+        self.pages
+            .get(page)
+            .and_then(|p| p.edges.iter().position(|e| e.id == id))
+            .ok_or_else(|| anyhow::anyhow!("edge not found"))
+    }
+
+    pub fn delete_edge(&mut self, page: usize, id: u64) -> Result<()> {
+        let index = self.edge_index(page, id)?;
+        self.checkpoint();
+        self.pages[page].edges.remove(index);
+        Ok(())
+    }
+
+    pub fn set_edge_label(
+        &mut self,
+        page: usize,
+        id: u64,
+        label: String,
+        rtl: Option<bool>,
+    ) -> Result<()> {
+        let index = self.edge_index(page, id)?;
+        ensure!(
+            label.len() <= MAX_LABEL_BYTES
+                && session_text_bytes(&self.pages) - self.pages[page].edges[index].label.len()
+                    + label.len()
+                    <= MAX_SESSION_TEXT_BYTES,
+            "text limit"
+        );
+        self.checkpoint();
+        let edge = &mut self.pages[page].edges[index];
+        edge.label = label;
+        edge.rtl = rtl;
+        Ok(())
+    }
+
+    pub fn set_edge_style(
+        &mut self,
+        page: usize,
+        id: u64,
+        color: Color,
+        width: f32,
+        arrows: (bool, bool),
+    ) -> Result<()> {
+        let index = self.edge_index(page, id)?;
+        ensure!((0.0..=64.).contains(&width), "invalid width");
+        self.checkpoint();
+        let stroke = &mut self.pages[page].edges[index].stroke;
+        stroke.color = color;
+        stroke.width = width;
+        (stroke.start_arrow, stroke.end_arrow) = arrows;
+        Ok(())
+    }
+
+    pub fn set_arrowhead(
+        &mut self,
+        page: usize,
+        id: u64,
+        start: bool,
+        kind: Option<crate::Arrow>,
+    ) -> Result<()> {
+        let index = self.edge_index(page, id)?;
+        self.checkpoint();
+        let stroke = &mut self.pages[page].edges[index].stroke;
+        if start {
+            stroke.start_arrow = kind.is_some();
+            stroke.start_kind = kind.unwrap_or_default();
+        } else {
+            stroke.end_arrow = kind.is_some();
+            stroke.end_kind = kind.unwrap_or_default();
+        }
+        Ok(())
     }
 
     /// Resolve the live polyline points of `edge` on `page_idx` (dynamically tracking moved/rotated nodes).
@@ -1306,44 +1449,55 @@ impl DiagramSession {
     pub fn to_document(&self) -> Result<Document> {
         let mut doc = Document::default();
         for dp in &self.pages {
-            let mut page = Page::new(&dp.name, dp.width, dp.height);
-            // 1. Render shapes & labels in z-order.
-            for node in &dp.nodes {
-                let mut group_items = Vec::new();
-                if node.kind != NodeKind::TextBox {
-                    let mut shapes = preset(node.kind.preset_name(), node.bounds, &[])?;
-                    for sh in &mut shapes {
-                        match node.fill {
-                            Some(c) => sh.recolor(c),
-                            None => sh.fill = None,
-                        }
-                        if sh.stroke.is_some() {
-                            sh.stroke = if node.stroke_width > 0.0 {
-                                Some(Stroke {
-                                    color: node.stroke,
-                                    width: node.stroke_width,
-                                    ..Stroke::default()
-                                })
-                            } else {
-                                None
-                            };
-                        }
-                        group_items.push(Item::Shape(sh.clone()));
+            doc.pages.push(dp.lower()?);
+        }
+        Ok(doc)
+    }
+}
+
+impl DiagramPage {
+    /// Lower just this page, independent of the rest of the session.
+    pub fn lower(&self) -> Result<Page> {
+        let dp = self;
+        let mut page = Page::new(&dp.name, dp.width, dp.height);
+        // 1. Render shapes & labels in z-order.
+        for node in &dp.nodes {
+            let mut group_items = Vec::new();
+            if node.kind != NodeKind::TextBox {
+                let mut shapes = preset(node.kind.preset_name(), node.bounds, &[])?;
+                for sh in &mut shapes {
+                    match node.fill {
+                        Some(c) => sh.recolor(c),
+                        None => sh.fill = None,
                     }
+                    if sh.stroke.is_some() {
+                        sh.stroke = if node.stroke_width > 0.0 {
+                            Some(Stroke {
+                                color: node.stroke,
+                                width: node.stroke_width,
+                                ..Stroke::default()
+                            })
+                        } else {
+                            None
+                        };
+                    }
+                    group_items.push(Item::Shape(sh.clone()));
                 }
-                if !node.label.is_empty() {
-                    group_items.push(Item::Text(TextBox {
-                        align: Align::Center,
-                        anchor: Anchor::Middle,
-                        insets: [6.0; 4],
-                        bounds: node.bounds,
-                        text: node.label.clone(),
-                        size: node.font_size,
-                        color: node.text_color,
-                        rtl: node.rtl,
-                        ..TextBox::default()
-                    }));
-                }
+            }
+            if !node.label.trim().is_empty() {
+                group_items.push(Item::Text(TextBox {
+                    align: Align::Center,
+                    anchor: Anchor::Middle,
+                    insets: [6.0; 4],
+                    bounds: node.bounds,
+                    text: node.label.clone(),
+                    size: node.font_size,
+                    color: node.text_color,
+                    rtl: node.rtl,
+                    ..TextBox::default()
+                }));
+            }
+            if !group_items.is_empty() {
                 if node.rotation_deg.abs() > 0.01 {
                     let (cx, cy) = node.bounds.center();
                     let tf = Transform::from_rotate_at(node.rotation_deg, cx, cy);
@@ -1357,34 +1511,33 @@ impl DiagramSession {
                     page.items.extend(group_items);
                 }
             }
-            // 2. Render connectors & edge labels.
-            for edge in &dp.edges {
-                let pts = compute_edge_points(dp, edge);
-                if pts.len() >= 2 {
-                    if edge.stroke.width > 0.0 {
-                        page.items.push(Item::Connector {
-                            points: pts.clone(),
-                            stroke: edge.stroke.clone(),
-                        });
-                    }
-                    if !edge.label.is_empty() {
-                        let (mx, my) = polyline_midpoint(&pts);
-                        page.items.push(Item::Text(TextBox {
-                            align: Align::Center,
-                            anchor: Anchor::Middle,
-                            bounds: Box2::new(mx - 60.0, my - 14.0, 120.0, 28.0),
-                            text: edge.label.clone(),
-                            size: 12.0,
-                            color: edge.stroke.color,
-                            rtl: edge.rtl,
-                            ..TextBox::default()
-                        }));
-                    }
+        }
+        // 2. Render connectors & edge labels.
+        for edge in &dp.edges {
+            let pts = compute_edge_points(dp, edge);
+            if pts.len() >= 2 {
+                if edge.stroke.width > 0.0 {
+                    page.items.push(Item::Connector {
+                        points: pts.clone(),
+                        stroke: edge.stroke.clone(),
+                    });
+                }
+                if !edge.label.trim().is_empty() {
+                    let (mx, my) = polyline_midpoint(&pts);
+                    page.items.push(Item::Text(TextBox {
+                        align: Align::Center,
+                        anchor: Anchor::Middle,
+                        bounds: Box2::new(mx - 60.0, my - 14.0, 120.0, 28.0),
+                        text: edge.label.clone(),
+                        size: 12.0,
+                        color: edge.stroke.color,
+                        rtl: edge.rtl,
+                        ..TextBox::default()
+                    }));
                 }
             }
-            doc.pages.push(page);
         }
-        Ok(doc)
+        Ok(page)
     }
 }
 
@@ -1497,10 +1650,20 @@ mod tests {
     fn diagram_session_nodes_port_connectors_align_zorder_and_undo_redo() {
         let mut s = DiagramSession::new_blank(1200.0, 800.0).unwrap();
         let a = s
-            .add_node(0, NodeKind::RoundedRect, Box2::new(100.0, 100.0, 160.0, 80.0), "البداية")
+            .add_node(
+                0,
+                NodeKind::RoundedRect,
+                Box2::new(100.0, 100.0, 160.0, 80.0),
+                "البداية",
+            )
             .unwrap();
         let b = s
-            .add_node(0, NodeKind::Diamond, Box2::new(400.0, 120.0, 140.0, 100.0), "قرار")
+            .add_node(
+                0,
+                NodeKind::Diamond,
+                Box2::new(400.0, 120.0, 140.0, 100.0),
+                "قرار",
+            )
             .unwrap();
         let e = s
             .add_edge(0, (a, Port::East), (b, Port::West), true, "نعم")
@@ -1530,7 +1693,10 @@ mod tests {
         assert!(doc.pages[0].items.len() >= 4);
 
         // Rejects NaN / Inf geometry cleanly.
-        assert!(s.resize_node(0, a, Box2::new(0.0, 0.0, f32::NAN, 50.0)).is_err());
+        assert!(
+            s.resize_node(0, a, Box2::new(0.0, 0.0, f32::NAN, 50.0))
+                .is_err()
+        );
 
         // Undo & redo work cleanly.
         assert!(s.undo());

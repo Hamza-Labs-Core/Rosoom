@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     io::{Cursor, Read},
 };
-mod drawio;
+pub(crate) mod drawio;
 pub(crate) mod office;
 pub(crate) mod svg;
 const MAX: usize = 8 * 1024 * 1024;
@@ -108,29 +108,30 @@ fn reference(d: &mut Document, p: &mut Page, b: Box2, s: &str, link: bool) -> Re
     Ok(())
 }
 // Charge expanded geometry, including groups, before retaining another page.
+const SCENE_LIMIT: usize = 600_000;
+fn scene_cost(items: &[Item]) -> usize {
+    items
+        .iter()
+        .map(|i| {
+            32 + match i {
+                Item::Text(t) => t.text.len() * 4,
+                Item::Shape(s) => s.path.points().len(),
+                Item::Connector { points, .. } => points.len(),
+                Item::Group { items, .. } => scene_cost(items),
+                _ => 0,
+            }
+        })
+        .sum()
+}
 fn push_page(d: &mut Document, p: Page) -> Result<()> {
-    fn cost(items: &[Item]) -> usize {
-        items
-            .iter()
-            .map(|i| {
-                32 + match i {
-                    Item::Text(t) => t.text.len() * 4,
-                    Item::Shape(s) => s.path.points().len(),
-                    Item::Connector { points, .. } => points.len(),
-                    Item::Group { items, .. } => cost(items),
-                    _ => 0,
-                }
-            })
-            .sum()
-    }
     ensure!(
         d.pages.len() < 64
             && d.pages
                 .iter()
                 .chain([&p])
-                .map(|p| cost(&p.items))
+                .map(|p| scene_cost(&p.items))
                 .sum::<usize>()
-                <= 600000,
+                <= SCENE_LIMIT,
         "expanded scene limit"
     );
     d.pages.push(p);
