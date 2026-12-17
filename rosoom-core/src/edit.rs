@@ -1484,7 +1484,7 @@ impl DiagramPage {
                     group_items.push(Item::Shape(sh.clone()));
                 }
             }
-            if !node.label.is_empty() {
+            if !node.label.trim().is_empty() {
                 group_items.push(Item::Text(TextBox {
                     align: Align::Center,
                     anchor: Anchor::Middle,
@@ -1520,7 +1520,7 @@ impl DiagramPage {
                         stroke: edge.stroke.clone(),
                     });
                 }
-                if !edge.label.is_empty() {
+                if !edge.label.trim().is_empty() {
                     let (mx, my) = polyline_midpoint(&pts);
                     page.items.push(Item::Text(TextBox {
                         align: Align::Center,

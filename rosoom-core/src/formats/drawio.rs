@@ -509,23 +509,28 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
 
 fn edge_stroke(st: &Style) -> Stroke {
     // The editor uses the stroke color for the label even when the line
-    // itself is hidden. Keep the original label color in that case.
-    let mut edge_color = if st.get("strokeColor") == Some(&"none") {
+    // itself is hidden. Keep the original label color in that case without
+    // letting `strokeOpacity` hide visible text.
+    let hidden_stroke = st.get("strokeColor") == Some(&"none");
+    let mut edge_color = if hidden_stroke {
         st.get("fontColor")
     } else {
         st.get("strokeColor")
     }
     .and_then(|s| color(s))
     .unwrap_or(INK);
-    if let Some(pct) = st
-        .get("strokeOpacity")
-        .or_else(|| st.get("opacity"))
-        .and_then(|v| num(v).ok())
-    {
+    let opacity_pct = if hidden_stroke {
+        st.get("textOpacity")
+    } else {
+        st.get("strokeOpacity")
+    }
+    .or_else(|| st.get("opacity"))
+    .and_then(|v| num(v).ok());
+    if let Some(pct) = opacity_pct {
         edge_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
     }
     let mut stroke = Stroke {
-        width: if st.get("strokeColor") == Some(&"none") {
+        width: if hidden_stroke {
             0.
         } else {
             st.get("strokeWidth")
@@ -706,6 +711,10 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             let (dx, dy) = parent_offset(c)?;
             b.x += dx;
             b.y += dy;
+            ensure!(
+                b.x.is_finite() && b.y.is_finite() && b.x.abs() <= 100000. && b.y.abs() <= 100000.,
+                "coordinate range"
+            );
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "vertex") == Some("1"));
@@ -727,7 +736,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 kind,
                 bounds: b,
                 rotation_deg: number("rotation", 0.)?,
-                label: content(cell_label(c), st.get("html") == Some(&"1")),
+                label: edge_label_text,
                 rtl: direction(&st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
                     .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
@@ -751,8 +760,39 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "vertex") == Some("1"));
-            let point =
-                |pt: Node| -> Result<_> { Ok((dx + val(pt, "x", 0.)?, dy + val(pt, "y", 0.)?)) };
+            let edge_label_text = content(cell_label(c), st.get("html") == Some(&"1"));
+            if !edge_label_text.trim().is_empty() {
+                let has_label_overrides = [
+                    "labelPosition",
+                    "verticalLabelPosition",
+                    "align",
+                    "verticalAlign",
+                    "labelBackgroundColor",
+                    "labelBorderColor",
+                    "fontStyle",
+                    "fontFamily",
+                    "fontSize",
+                ]
+                .iter()
+                .any(|k| st.contains_key(k))
+                    || c.children()
+                        .find(|n| tag(*n) == "mxGeometry")
+                        .is_some_and(|g| {
+                            field(g, "x").is_some()
+                                || field(g, "y").is_some()
+                                || g.children().any(|n| field(n, "as") == Some("offset"))
+                        });
+                simplified |= has_label_overrides;
+            }
+            let point = |pt: Node| -> Result<_> {
+                let x = dx + val(pt, "x", 0.)?;
+                let y = dy + val(pt, "y", 0.)?;
+                ensure!(
+                    x.is_finite() && y.is_finite() && x.abs() <= 100000. && y.abs() <= 100000.,
+                    "coordinate range"
+                );
+                Ok((x, y))
+            };
             let endpoint =
                 |key: &str, terminal: &str, x: &str, y: &str, other: &str| -> Result<_> {
                     if let Some(id) = field(c, key) {
@@ -804,7 +844,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 from_point,
                 to_point,
                 waypoints,
-                label: content(cell_label(c), st.get("html") == Some(&"1")),
+                label: edge_label_text,
                 rtl: direction(&st),
                 stroke: edge_stroke(&st),
                 orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),

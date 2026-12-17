@@ -98,15 +98,43 @@ impl Drag {
         let (cx, cy) = b.center();
         let (u, v) = rotate((b.w * hx / 2., b.h * hy / 2.), self.angle);
         let (x, y) = (cx + u, cy + v);
-        let (dx, dy) = rotate((snap(x + delta.0) - x, snap(y + delta.1) - y), -self.angle);
-        let w = (b.w + hx * dx).max(8.);
-        let h = (b.h + hy * dy).max(8.);
+        let (w, h) = if hx == 0. || hy == 0. {
+            // Project side-handle drag onto the outward resize axis, then snap along that
+            // ray onto the nearest vertical or horizontal grid line so rotated handles stay on-grid.
+            let (ux, uy) = rotate((hx, hy), self.angle);
+            let raw_t = delta.0 * ux + delta.1 * uy;
+            let best_t = if step > 0. {
+                let raw_x = x + raw_t * ux;
+                let raw_y = y + raw_t * uy;
+                let mut candidates = Vec::with_capacity(2);
+                if ux.abs() > 1e-4 {
+                    candidates.push((snap(raw_x) - x) / ux);
+                }
+                if uy.abs() > 1e-4 {
+                    candidates.push((snap(raw_y) - y) / uy);
+                }
+                candidates
+                    .into_iter()
+                    .min_by(|a, b| (a - raw_t).abs().total_cmp(&(b - raw_t).abs()))
+                    .unwrap_or(raw_t)
+            } else {
+                raw_t
+            };
+            if hx != 0. {
+                ((b.w + best_t).max(8.), b.h)
+            } else {
+                (b.w, (b.h + best_t).max(8.))
+            }
+        } else {
+            let (dx, dy) = rotate((snap(x + delta.0) - x, snap(y + delta.1) - y), -self.angle);
+            ((b.w + hx * dx).max(8.), (b.h + hy * dy).max(8.))
+        };
         let (sx, sy) = rotate(((w - b.w) * hx / 2., (h - b.h) * hy / 2.), self.angle);
         Box2::new(b.x + sx + (b.w - w) / 2., b.y + sy + (b.h - h) / 2., w, h)
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Cursor {
     nodes: Vec<u64>,
     edge: Option<u64>,
@@ -259,7 +287,35 @@ impl Editor {
         ui: &EditorWindow,
         lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
     ) -> Result<()> {
-        self.page = self.page.min(self.session.pages().len() - 1);
+        let target_page = self.page.min(self.session.pages().len() - 1);
+        let page = &self.session.pages()[target_page];
+        let key = (self.session.revision(), target_page, ui.get_dark());
+        let new_frame = if self.rendered != Some(key) {
+            // Render the candidate page before mutating any UI page/selection state so
+            // failed switches or edits never pair old pixels with new page controls.
+            let mut p = lower(page)?;
+            if ui.get_dark() {
+                dark_paper(&mut p, page)?;
+            }
+            let scale = (2048. / page.width.max(page.height)).min(2.);
+            let w = (page.width * scale).round().max(1.) as u32;
+            let h = (page.height * scale).round().max(1.) as u32;
+            let frame = rosoom_render::viewport_report(
+                &p,
+                w,
+                h,
+                rosoom_core::Transform::from_scale(scale, scale),
+                &rosoom_render::LocalText,
+                &|| false,
+            )?;
+            ensure!(!frame.partial, "incomplete preview");
+            Some(Image::from_rgba8_premultiplied(
+                SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
+            ))
+        } else {
+            None
+        };
+        self.page = target_page;
         let page = &self.session.pages()[self.page];
         self.cursor
             .nodes
@@ -314,31 +370,11 @@ impl Editor {
                 angle: (v - y).atan2(u - x).to_degrees(),
             }
         })));
-        let key = (self.session.revision(), self.page, ui.get_dark());
-        if self.rendered != Some(key) {
-            // Keep the last good frame and its matching key until rendering succeeds.
-            let mut p = lower(page)?;
-            if ui.get_dark() {
-                dark_paper(&mut p, page)?;
-            }
-            let scale = (2048. / page.width.max(page.height)).min(2.);
-            let w = (page.width * scale).round().max(1.) as u32;
-            let h = (page.height * scale).round().max(1.) as u32;
-            let frame = rosoom_render::viewport_report(
-                &p,
-                w,
-                h,
-                rosoom_core::Transform::from_scale(scale, scale),
-                &rosoom_render::LocalText,
-                &|| false,
-            )?;
-            ensure!(!frame.partial, "incomplete preview");
+        if let Some(frame) = new_frame {
             ui.set_pages(model(
                 self.session.pages().iter().map(|p| p.name.as_str().into()),
             ));
-            ui.set_frame(Image::from_rgba8_premultiplied(
-                SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
-            ));
+            ui.set_frame(frame);
             self.rendered = Some(key);
         }
         Ok(())
@@ -828,13 +864,38 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
     bind!(on_insert, |s, w, index| s.insert(index, w.get_rtl()));
     bind!(on_edit, |s, w, field, value| s.edit(field, &value));
     bind!(on_paint, |s, w, field, c| s.paint(field, rgba(c)));
-    bind!(on_switch_page, |s, w, index| {
-        if (index as usize) < s.session.pages().len() {
-            s.page = index as usize;
-            s.cursor = Cursor::default();
-        }
-        Ok(())
-    });
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_switch_page(move |index| {
+            if let Some(w) = weak.upgrade() {
+                let s = &mut *state.borrow_mut();
+                w.set_error(Default::default());
+                let prev_page = s.page;
+                let prev_cursor = s.cursor.clone();
+                let target = index as usize;
+                let result = s.flush().and_then(|()| {
+                    if target < s.session.pages().len() {
+                        s.page = target;
+                        s.cursor = Cursor::default();
+                    }
+                    s.sync(&w)
+                });
+                if result.is_err() {
+                    s.page = prev_page;
+                    s.cursor = prev_cursor;
+                    w.set_error(
+                        if w.get_rtl() {
+                            "تعذر عرض الصفحة المحددة."
+                        } else {
+                            "Could not display the selected page."
+                        }
+                        .into(),
+                    );
+                }
+            }
+        });
+    }
     bind!(on_write_file, |s, w, path, export| s.write(
         &w,
         Path::new(path.as_str()),
@@ -903,5 +964,94 @@ mod tests {
             .sync_with(&ui, |_| panic!("previous frame should still be cached"))
             .unwrap();
         assert_eq!(ui.get_frame().size(), before);
+    }
+
+    #[test]
+    fn failed_page_switch_preserves_displayed_page_and_controls() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        let mut session = DiagramSession::new_blank(800., 600.).unwrap();
+        session.add_page("broken", 300., 200.).unwrap();
+        let mut editor = Editor {
+            session,
+            page: 0,
+            cursor: Cursor::default(),
+            pending: None,
+            rendered: None,
+        };
+        editor.sync(&ui).unwrap();
+        let before_frame = ui.get_frame().size();
+        assert_eq!(ui.get_page(), 0);
+        assert_eq!(ui.get_doc_width(), 800.);
+
+        let prev_page = editor.page;
+        let prev_cursor = editor.cursor.clone();
+        editor.page = 1;
+        editor.cursor = Cursor::default();
+        assert!(editor.sync_with(&ui, |_| bail!("render failed")).is_err());
+        editor.page = prev_page;
+        editor.cursor = prev_cursor;
+
+        assert_eq!(ui.get_page(), 0);
+        assert_eq!(ui.get_doc_width(), 800.);
+        assert_eq!(ui.get_frame().size(), before_frame);
+    }
+
+    #[test]
+    fn rotated_side_handle_snaps_onto_grid_lines() {
+        // 45° rotated box whose East side handle starts at (100, 100).
+        // Dragging toward (160, 140) with a 20-unit grid must snap onto (160, 160), not (150, 150).
+        let angle = 45.0_f32;
+        let rad = angle.to_radians();
+        let half_w = 40.0_f32;
+        let cx = 100.0 - half_w * rad.cos();
+        let cy = 100.0 - half_w * rad.sin();
+        let b = Box2::new(cx - half_w, cy - 20.0, half_w * 2.0, 40.0);
+        let drag = Drag {
+            node: 1,
+            bounds: b,
+            angle,
+            origin: (100.0, 100.0),
+            handle: (1.0, 0.0),
+        };
+        let next = drag.preview((160.0, 140.0), 20.0);
+        let (ncx, ncy) = next.center();
+        let (hx, hy) = rotate((next.w / 2.0, 0.0), angle);
+        let (ex, ey) = (ncx + hx, ncy + hy);
+        assert!((ex - 160.0).abs() < 1e-3, "expected x=160, got {ex}");
+        assert!((ey - 160.0).abs() < 1e-3, "expected y=160, got {ey}");
+    }
+
+    #[test]
+    fn round2_core_drawio_import_and_whitespace_scene_accounting() {
+        // P1-2: parent offset pushing waypoint beyond 100000 must fail editable import.
+        let overflow_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="g" value="" style="group" vertex="1" parent="1"><mxGeometry x="50000" y="0" width="100" height="100" as="geometry"/></mxCell><mxCell id="e" value="" edge="1" parent="g"><mxGeometry relative="1" as="geometry"><mxPoint x="0" y="0" as="sourcePoint"/><mxPoint x="10" y="10" as="targetPoint"/><Array as="points"><mxPoint x="50001" y="10"/></Array></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        assert!(DiagramSession::from_drawio(overflow_xml.as_bytes()).is_err());
+
+        // P1-2: custom edge label positioning/styling marks import simplified.
+        let styled_edge_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Flow" style="labelPosition=left;fontSize=22;" edge="1" parent="1"><mxGeometry x="0.3" relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let styled_session = DiagramSession::from_drawio(styled_edge_xml.as_bytes()).unwrap();
+        assert!(styled_session.import_simplified());
+
+        // P2-5: strokeColor=none + strokeOpacity=0 must not erase visible fontColor on edge label.
+        let hidden_edge_xml = r#"<mxfile><diagram name="P1"><mxGraphModel dx="800" dy="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="Caption" style="strokeColor=none;strokeOpacity=0;fontColor=#112233;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="10" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let hidden_session = DiagramSession::from_drawio(hidden_edge_xml.as_bytes()).unwrap();
+        assert_eq!(hidden_session.pages()[0].edges[0].stroke.width, 0.0);
+        assert_eq!(
+            hidden_session.pages()[0].edges[0].stroke.color,
+            [0x11, 0x22, 0x33, 255]
+        );
+
+        // P1-3: whitespace-only labels emit no Item::Text, matching draw.io viewer accounting.
+        let mut ws_session = DiagramSession::new_blank(800., 600.).unwrap();
+        let nid = ws_session
+            .add_node(0, NodeKind::TextBox, Box2::new(10., 10., 80., 30.), "   ")
+            .unwrap();
+        let _ = nid;
+        let lowered = ws_session.pages()[0].lower().unwrap();
+        assert!(
+            lowered.items.is_empty(),
+            "whitespace-only label must not emit Item::Text or charge extra scene units"
+        );
     }
 }
