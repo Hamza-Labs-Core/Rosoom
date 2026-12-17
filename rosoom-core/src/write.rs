@@ -984,6 +984,83 @@ mod tests {
         // First segment (Center -> escape stub) must also clear target box.
         assert_clean_ortho(&cs_pts[..2], &[Box2::new(220.0, 100.0, 80.0, 60.0)]);
 
+        // 4i. Narrow positive gap (0.109px): East->East, source (160,120,80,160) rotated 30°,
+        //     target (274.75,190,100,60) — stub must clamp inside the narrow positive gap.
+        let mut ng = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let ng_src = ng
+            .add_node(0, NodeKind::Rectangle, Box2::new(160.0, 120.0, 80.0, 160.0), "")
+            .unwrap();
+        ng.rotate_node(0, ng_src, 30.0).unwrap();
+        let ng_dst = ng
+            .add_node(0, NodeKind::Rectangle, Box2::new(274.75, 190.0, 100.0, 60.0), "")
+            .unwrap();
+        let e_ng = ng
+            .add_edge(0, (ng_src, Port::East), (ng_dst, Port::East), true, "")
+            .unwrap();
+        let ng_pts = ng.resolve_edge_points(0, e_ng).unwrap();
+        for w in ng_pts.windows(3) {
+            let v1 = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+            let v2 = (w[2].0 - w[1].0, w[2].1 - w[1].1);
+            assert!(
+                !((v1.0 * v2.1 - v1.1 * v2.0).abs() < 1e-2 && v1.0 * v2.0 + v1.1 * v2.1 < -1e-2),
+                "reversal in narrow-gap rotated East->East route: {ng_pts:?}"
+            );
+        }
+        assert_clean_ortho(&ng_pts[1..], &[rot_box, Box2::new(274.75, 190.0, 100.0, 60.0)]);
+
+        // 4j. East -> Center across 30px gap (aligned AND unaligned): zero self-overlap, zero loop.
+        let assert_no_self_overlap = |pts: &[(f32, f32)]| {
+            let segs: Vec<((f32, f32), (f32, f32))> = pts.windows(2).map(|w| (w[0], w[1])).collect();
+            for i in 0..segs.len() {
+                for j in (i + 2)..segs.len() {
+                    let (a0, a1) = segs[i];
+                    let (b0, b1) = segs[j];
+                    let a_h = (a0.1 - a1.1).abs() < 1e-2;
+                    let b_h = (b0.1 - b1.1).abs() < 1e-2;
+                    let a_v = (a0.0 - a1.0).abs() < 1e-2;
+                    let b_v = (b0.0 - b1.0).abs() < 1e-2;
+                    if a_h && b_h && (a0.1 - b0.1).abs() < 1e-2 {
+                        let ov = a0.0.min(a1.0).max(b0.0.min(b1.0)) < a0.0.max(a1.0).min(b0.0.max(b1.0)) - 1e-2;
+                        assert!(!ov, "collinear horizontal self-overlap in {pts:?}");
+                    }
+                    if a_v && b_v && (a0.0 - b0.0).abs() < 1e-2 {
+                        let ov = a0.1.min(a1.1).max(b0.1.min(b1.1)) < a0.1.max(a1.1).min(b0.1.max(b1.1)) - 1e-2;
+                        assert!(!ov, "collinear vertical self-overlap in {pts:?}");
+                    }
+                }
+            }
+        };
+        let mut ec_a = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let ec_s = ec_a
+            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 100.0, 80.0, 60.0), "")
+            .unwrap();
+        let ec_t = ec_a
+            .add_node(0, NodeKind::Rectangle, Box2::new(130.0, 10.0, 80.0, 240.0), "")
+            .unwrap();
+        let e_ec = ec_a
+            .add_edge(0, (ec_s, Port::East), (ec_t, Port::Center), true, "")
+            .unwrap();
+        let ec_pts = ec_a.resolve_edge_points(0, e_ec).unwrap();
+        assert_eq!(ec_pts.len(), 2, "aligned East->Center should be a clean straight segment: {ec_pts:?}");
+        assert_no_self_overlap(&ec_pts);
+
+        let mut ec_u = DiagramSession::new_blank(800.0, 400.0).unwrap();
+        let ecu_s = ec_u
+            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 100.0, 80.0, 60.0), "")
+            .unwrap();
+        let ecu_t = ec_u
+            .add_node(0, NodeKind::Rectangle, Box2::new(130.0, 0.0, 80.0, 240.0), "")
+            .unwrap();
+        let e_ecu = ec_u
+            .add_edge(0, (ecu_s, Port::East), (ecu_t, Port::Center), true, "")
+            .unwrap();
+        let ecu_pts = ec_u.resolve_edge_points(0, e_ecu).unwrap();
+        assert_no_self_overlap(&ecu_pts);
+        assert_clean_ortho(
+            &ecu_pts[..ecu_pts.len() - 1],
+            &[Box2::new(20.0, 100.0, 80.0, 60.0), Box2::new(130.0, 0.0, 80.0, 240.0)],
+        );
+
         // Verify node spacing=6 survives .drawio round-trip!
         let bp_xml = write_drawio(&bp).unwrap();
         let bp_doc = crate::parse(bp_xml.as_bytes()).unwrap();

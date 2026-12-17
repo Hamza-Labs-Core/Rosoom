@@ -323,15 +323,16 @@ fn route_is_clean(
                 return false;
             }
         }
-        // Even first/last segments must not cross the *opposite* box.
-        if is_first {
+        // Even first/last segments must not cross the *opposite* box (unless the entire
+        // route is a single straight segment directly connecting the two ports).
+        if is_first && !is_last {
             if let Some(eb) = end_box {
                 if !segment_clears_box(seg[0], seg[1], eb) {
                     return false;
                 }
             }
         }
-        if is_last {
+        if is_last && !is_first {
             if let Some(sb) = start_box {
                 if !segment_clears_box(seg[0], seg[1], sb) {
                     return false;
@@ -355,8 +356,11 @@ fn outward_stub_point(
             let edge = own_box.map_or(pt.0, |b| (b.x + b.w).max(pt.0));
             let mut x = edge + stub;
             if let Some(ob) = other_box {
-                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob.x > edge + EPS && x >= ob.x {
-                    x = (edge + ob.x) * 0.5;
+                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob.x > edge {
+                    let mid = (edge + ob.x) * 0.5;
+                    if x > mid {
+                        x = mid;
+                    }
                 }
             }
             (x, pt.1)
@@ -366,8 +370,11 @@ fn outward_stub_point(
             let mut x = edge - stub;
             if let Some(ob) = other_box {
                 let ob_r = ob.x + ob.w;
-                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob_r < edge - EPS && x <= ob_r {
-                    x = (edge + ob_r) * 0.5;
+                if pt.1 > ob.y + EPS && pt.1 < ob.y + ob.h - EPS && ob_r < edge {
+                    let mid = (edge + ob_r) * 0.5;
+                    if x < mid {
+                        x = mid;
+                    }
                 }
             }
             (x, pt.1)
@@ -376,8 +383,11 @@ fn outward_stub_point(
             let edge = own_box.map_or(pt.1, |b| (b.y + b.h).max(pt.1));
             let mut y = edge + stub;
             if let Some(ob) = other_box {
-                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob.y > edge + EPS && y >= ob.y {
-                    y = (edge + ob.y) * 0.5;
+                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob.y > edge {
+                    let mid = (edge + ob.y) * 0.5;
+                    if y > mid {
+                        y = mid;
+                    }
                 }
             }
             (pt.0, y)
@@ -387,8 +397,11 @@ fn outward_stub_point(
             let mut y = edge - stub;
             if let Some(ob) = other_box {
                 let ob_b = ob.y + ob.h;
-                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob_b < edge - EPS && y <= ob_b {
-                    y = (edge + ob_b) * 0.5;
+                if pt.0 > ob.x + EPS && pt.0 < ob.x + ob.w - EPS && ob_b < edge {
+                    let mid = (edge + ob_b) * 0.5;
+                    if y < mid {
+                        y = mid;
+                    }
                 }
             }
             (pt.0, y)
@@ -509,14 +522,14 @@ pub(crate) fn orthogonal_elbows(
         ys.push(b.y + b.h + STUB);
     }
     if let (Some(a), Some(b)) = (start_box, end_box) {
-        if a.x + a.w + 1.0 < b.x {
+        if a.x + a.w < b.x {
             xs.push((a.x + a.w + b.x) * 0.5);
-        } else if b.x + b.w + 1.0 < a.x {
+        } else if b.x + b.w < a.x {
             xs.push((b.x + b.w + a.x) * 0.5);
         }
-        if a.y + a.h + 1.0 < b.y {
+        if a.y + a.h < b.y {
             ys.push((a.y + a.h + b.y) * 0.5);
-        } else if b.y + b.h + 1.0 < a.y {
+        } else if b.y + b.h < a.y {
             ys.push((b.y + b.h + a.y) * 0.5);
         }
     }
@@ -524,7 +537,7 @@ pub(crate) fn orthogonal_elbows(
         v.sort_by(|a, b| a.total_cmp(b));
         let mut out: Vec<f32> = Vec::with_capacity(v.len());
         for x in v {
-            if out.last().is_none_or(|&prev| (x - prev).abs() > 1e-4) {
+            if out.last().is_none_or(|&prev| (x - prev).abs() > 1e-6) {
                 out.push(x);
             }
         }
