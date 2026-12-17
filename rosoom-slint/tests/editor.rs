@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MPL-2.0
+use rosoom_slint::{Command, EditorWindow, Field, Gesture, editor};
+use slint::{ComponentHandle, Model};
+use std::fs;
+
+fn window() -> EditorWindow {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(None).unwrap();
+    ui.show().unwrap();
+    ui
+}
+
+fn click(ui: &EditorWindow, x: f32, y: f32, shift: bool) {
+    ui.invoke_pointer(Gesture::Down, x, y, shift);
+    ui.invoke_pointer(Gesture::Up, x, y, shift);
+}
+
+#[test]
+fn edit_and_history() {
+    let ui = window();
+    assert!(!ui.get_dirty());
+    ui.invoke_insert(0);
+    assert!(ui.get_dirty() && ui.get_can_undo());
+    assert!(ui.get_frame().size().width > 0);
+    let a = ui.get_selection();
+    let (x, y) = (a.left + 40., a.top + 32.);
+    ui.invoke_pointer(Gesture::Down, x, y, false);
+    ui.invoke_pointer(Gesture::Drag, x + 10., y + 5., false);
+    ui.invoke_pointer(Gesture::Up, x + 40., y + 20., false);
+    let b = ui.get_selection();
+    assert_eq!((b.left, b.top), (a.left + 40., a.top + 20.));
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_selection().left, a.left);
+    assert!(ui.get_can_redo());
+    ui.invoke_command(Command::Redo);
+    let (x, y) = (b.left + b.w, b.top + b.h);
+    ui.invoke_pointer(Gesture::Down, x, y, false);
+    ui.invoke_pointer(Gesture::Up, x + 25., y + 45., false);
+    assert_eq!(ui.get_selection().w, b.w + 25.);
+    assert_eq!(ui.get_selection().h, b.h + 45.);
+    ui.invoke_edit(Field::Label, "بداية".into());
+    ui.invoke_edit(Field::Direction, "rtl".into());
+    ui.invoke_edit(Field::Rotation, "-45".into());
+    assert_eq!(ui.get_selection().angle, 315.);
+    assert_eq!(ui.get_selection().label.as_str(), "بداية");
+    assert!(ui.get_selection().rtl);
+    ui.invoke_edit(Field::Width, "NaN".into());
+    assert!(!ui.get_error().is_empty());
+    assert_eq!(ui.get_selection().w, b.w + 25.);
+    ui.invoke_command(Command::Remove);
+    assert_eq!(ui.get_nodes(), 0);
+}
+
+#[test]
+fn connector_and_alignment() {
+    let ui = window();
+    ui.invoke_insert(0);
+    let a = ui.get_selection();
+    ui.invoke_insert(2);
+    ui.invoke_edit(Field::Y, "260".into());
+    let b = ui.get_selection();
+    ui.invoke_command(Command::Connect);
+    click(&ui, a.left + a.w, a.top + a.h / 2., false);
+    click(&ui, b.left, b.top + b.h / 2., false);
+    assert_eq!(ui.get_edges(), 1);
+    assert!(ui.get_selection().edge);
+    assert!(ui.get_route().row_count() >= 3);
+    ui.invoke_command(Command::StartArrow);
+    assert!(ui.get_selection().start_arrow);
+    ui.invoke_command(Command::Remove);
+    assert_eq!(ui.get_edges(), 0);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_edges(), 1);
+    click(&ui, a.left + 30., a.top + 30., false);
+    click(&ui, b.left + 30., b.top + 30., true);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.invoke_command(Command::Top);
+    assert_eq!(ui.get_selection().top, a.top);
+    ui.invoke_edit(Field::X, a.left.to_string().into());
+    ui.invoke_edit(Field::Label, "B".into());
+    ui.invoke_command(Command::Back);
+    click(&ui, a.left + 30., a.top + 30., false);
+    assert_ne!(ui.get_selection().label.as_str(), "B");
+    ui.invoke_command(Command::Back);
+    click(&ui, a.left + 30., a.top + 30., false);
+    assert_eq!(ui.get_selection().label.as_str(), "B");
+}
+
+#[test]
+fn chrome_pages_and_presets() {
+    let ui = window();
+    assert!(ui.get_rtl() && !ui.get_dark());
+    ui.invoke_toggle_language();
+    ui.invoke_toggle_theme();
+    ui.invoke_toggle_rail();
+    ui.invoke_toggle_inspector();
+    assert!(!ui.get_rtl() && ui.get_dark());
+    assert!(!ui.get_rail_open() && !ui.get_inspector_open());
+    for i in 0..7 {
+        ui.invoke_insert(i);
+    }
+    assert_eq!(ui.get_nodes(), 7);
+    ui.invoke_command(Command::AddPage);
+    assert_eq!(ui.get_page(), 1);
+    assert_eq!(ui.get_nodes(), 0);
+    ui.invoke_switch_page(0);
+    assert_eq!(ui.get_nodes(), 7);
+    ui.invoke_command(Command::DeletePage);
+    assert_eq!(ui.get_pages().row_count(), 1);
+    assert_eq!(ui.get_nodes(), 0);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 7);
+}
+
+#[test]
+fn save_reopen_and_protect_input() {
+    let ui = window();
+    let dir = std::env::temp_dir().join(format!("rosoom-ui-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("roundtrip.drawio");
+    let path = || file.to_str().unwrap().into();
+    ui.invoke_insert(1);
+    ui.invoke_edit(Field::Label, "طلب & <A>".into());
+    ui.invoke_write_file(path(), false);
+    assert!(!ui.get_dirty());
+    let bytes = fs::read(&file).unwrap();
+    assert_eq!(rosoom_core::parse(&bytes).unwrap().pages.len(), 1);
+    let reopened = editor(Some(&file)).unwrap();
+    assert_eq!(reopened.get_nodes(), 1);
+    reopened.invoke_insert(0);
+    reopened.invoke_write_file(path(), false);
+    assert!(!reopened.get_error().is_empty() && reopened.get_dirty());
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    for ext in ["svg", "png", "drawio"] {
+        let target = dir.join(format!("copy.{ext}"));
+        reopened.invoke_write_file(target.to_str().unwrap().into(), true);
+        assert!(reopened.get_dirty());
+        assert!(fs::metadata(&target).unwrap().len() > 50);
+        fs::remove_file(target).unwrap();
+    }
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
