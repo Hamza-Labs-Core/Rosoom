@@ -16,6 +16,7 @@ slint::slint! {
  import { AboutSlint,Button } from "std-widgets.slint";
  export component ViewerWindow inherits Window {
     title: "رسوم  •  Rosoom";
+    icon: @image-url("../assets/logo.png");
     preferred-width: 960px;
     preferred-height: 640px;
     in property <image> frame;

@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="Rosoom logo" width="64" height="64">
+
 # Rosoom · رسوم
 
 [![Made with Slint](https://slint.dev/logo/MadeWithSlint-logo-light.svg)](https://slint.dev)
