@@ -112,7 +112,7 @@ fn hostile() {
     for s in [
         "<!DOCTYPE svg [<!ENTITY a 'a'>]><svg>&a;</svg>",
         "<svg><filter/></svg>",
-        "<svg><pattern/></svg>",
+        "<svg><pattern><script/></pattern></svg>",
         "<svg><use href='#x'/></svg>",
         "<svg width='9999999'/>",
         "<svg><script/></svg>",

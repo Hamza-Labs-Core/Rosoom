@@ -67,20 +67,21 @@ pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
     {
         let meta = xml(src)?;
         for page in meta.descendants().filter(|n| tag(*n) == "Page") {
-            let cell = |key: &str, default: f32| -> Result<f32> {
+            let cell = |key: &str, default: f32| {
                 page.descendants()
                     .find(|n| field(*n, "N") == Some(key))
                     .and_then(|n| field(n, "V"))
-                    .map(inches)
-                    .unwrap_or(Ok(default))
+                    .and_then(|v| inches(v).ok())
+                    .filter(|v| *v >= 1.)
+                    .unwrap_or(default)
             };
             sheets.push((
                 field(page, "Name")
                     .or_else(|| field(page, "NameU"))
                     .unwrap_or("Page")
                     .to_owned(),
-                cell("PageWidth", 816.)?,
-                cell("PageHeight", 1056.)?,
+                cell("PageWidth", 816.),
+                cell("PageHeight", 1056.),
             ))
         }
     }
@@ -183,10 +184,10 @@ fn add(p: &mut Page, kind: &str, b: Box2, fill: Option<Color>, adj: &[(&str, f64
         return Ok(());
     };
     for mut s in layers {
-        if let Some(c) = fill {
-            if s.fill.is_some() {
-                s.fill = Some(Fill::Solid(c))
-            }
+        if let Some(c) = fill
+            && s.fill.is_some()
+        {
+            s.fill = Some(Fill::Solid(c))
         }
         p.items.push(Item::Shape(s))
     }
@@ -498,10 +499,9 @@ fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()
             if let (Some(k), Some(v)) = (
                 field(g, "name"),
                 field(g, "fmla").and_then(|s| s.strip_prefix("val ")),
-            ) {
-                if let Ok(value) = v.parse() {
-                    adj.push((k, value))
-                }
+            ) && let Ok(value) = v.parse()
+            {
+                adj.push((k, value))
             }
         }
         let Some(k) = field(geom, "prst") else {
@@ -593,14 +593,13 @@ fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()
             .descendants()
             .filter(|c| matches!(tag(*c), "blip" | "hlinkClick"))
         {
-            if let Some(id) = field(c, "link").or_else(|| field(c, "id")) {
-                if let Some(url) = rels
+            if let Some(id) = field(c, "link").or_else(|| field(c, "id"))
+                && let Some(url) = rels
                     .get(id)
                     .copied()
                     .or_else(|| id.contains(':').then_some(id))
-                {
-                    reference(d, &mut p, mapped, url, tag(c) == "hlinkClick")?
-                }
+            {
+                reference(d, &mut p, mapped, url, tag(c) == "hlinkClick")?
             }
         }
         let body = direct(n, "txBody").unwrap_or(n);
