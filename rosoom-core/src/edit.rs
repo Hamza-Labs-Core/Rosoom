@@ -20,10 +20,10 @@ pub const MAX_CELLS_PER_PAGE: usize = 4_998;
 pub const MAX_NODES_PER_PAGE: usize = MAX_CELLS_PER_PAGE;
 /// Maximum edges per page.
 pub const MAX_EDGES_PER_PAGE: usize = MAX_CELLS_PER_PAGE;
-/// Maximum UTF-8 bytes permitted in a single node or edge label.
-pub const MAX_LABEL_BYTES: usize = 16 * 1024;
-/// Maximum aggregate text bytes across all labels and page names in a session (4 MiB).
-pub const MAX_SESSION_TEXT_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum UTF-8 bytes permitted in a single node or edge label (matches Rosoom reader 4,096-byte cap).
+pub const MAX_LABEL_BYTES: usize = 4_096;
+/// Maximum aggregate text bytes across all labels and page names in a session (128 KiB, fits reader 600k expanded scene cap).
+pub const MAX_SESSION_TEXT_BYTES: usize = 128 * 1024;
 /// Maximum canvas coordinate extent (CSS px).
 pub const MAX_COORD: f32 = 50_000.0;
 
@@ -111,12 +111,59 @@ impl Port {
     }
 }
 
-fn rotate_point(pt: (f32, f32), center: (f32, f32), deg: f32) -> (f32, f32) {
+pub(crate) fn rotate_point(pt: (f32, f32), center: (f32, f32), deg: f32) -> (f32, f32) {
     let rad = deg.to_radians();
     let (s, c) = rad.sin_cos();
     let dx = pt.0 - center.0;
     let dy = pt.1 - center.1;
     (center.0 + dx * c - dy * s, center.1 + dx * s + dy * c)
+}
+
+/// Determine whether a normalized port `(rx, ry)` in `[0, 1]^2` on a node rotated by `rot_deg`
+/// exits/enters along a predominantly horizontal axis (`Some(true)`), vertical axis (`Some(false)`),
+/// or is centered/unconstrained (`None`).
+pub(crate) fn port_exit_is_horizontal(rx: f32, ry: f32, rot_deg: f32) -> Option<bool> {
+    let dx = rx - 0.5;
+    let dy = ry - 0.5;
+    if dx.abs() < 1e-4 && dy.abs() < 1e-4 {
+        return None;
+    }
+    let rad = rot_deg.to_radians();
+    let (s, c) = rad.sin_cos();
+    let nx = dx * c - dy * s;
+    let ny = dx * s + dy * c;
+    Some(nx.abs() >= ny.abs())
+}
+
+/// Compute intermediate orthogonal elbow points between `s` and `e`, respecting both start and end
+/// port exit/entry orientations (including rotated ports).
+pub(crate) fn orthogonal_elbows(
+    s: (f32, f32),
+    e: (f32, f32),
+    start_horiz: Option<bool>,
+    end_horiz: Option<bool>,
+) -> Vec<(f32, f32)> {
+    match (start_horiz, end_horiz) {
+        (Some(true), Some(false)) => vec![(e.0, s.1)],
+        (Some(false), Some(true)) => vec![(s.0, e.1)],
+        (Some(true), Some(true)) | (Some(true), None) | (None, Some(true)) => {
+            let mid_x = (s.0 + e.0) * 0.5;
+            vec![(mid_x, s.1), (mid_x, e.1)]
+        }
+        (Some(false), Some(false)) | (Some(false), None) | (None, Some(false)) => {
+            let mid_y = (s.1 + e.1) * 0.5;
+            vec![(s.0, mid_y), (e.0, mid_y)]
+        }
+        (None, None) => {
+            if (e.0 - s.0).abs() >= (e.1 - s.1).abs() {
+                let mid_x = (s.0 + e.0) * 0.5;
+                vec![(mid_x, s.1), (mid_x, e.1)]
+            } else {
+                let mid_y = (s.1 + e.1) * 0.5;
+                vec![(s.0, mid_y), (e.0, mid_y)]
+            }
+        }
+    }
 }
 
 /// Alignment axis for [`DiagramSession::align_nodes`].
@@ -258,6 +305,10 @@ impl DiagramSession {
                 revision: self.revision,
                 approx_bytes: cur_bytes,
             });
+        } else {
+            for ev in self.redo_stack.drain(..) {
+                self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
+            }
         }
         self.pages = prev.pages;
         self.next_id = prev.next_id;
@@ -280,6 +331,10 @@ impl DiagramSession {
                 revision: self.revision,
                 approx_bytes: cur_bytes,
             });
+        } else {
+            for ev in self.undo_stack.drain(..) {
+                self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
+            }
         }
         self.pages = next.pages;
         self.next_id = next.next_id;
@@ -330,6 +385,11 @@ impl DiagramSession {
                 approx_bytes: cur_bytes,
             });
             self.trim_history();
+        } else {
+            // Current state exceeds history budget: clear stale undo history so undo never jumps
+            // across skipped edits without a matching redo snapshot.
+            self.undo_stack.clear();
+            self.history_bytes = 0;
         }
         self.revision = self.alloc_revision();
     }
@@ -345,6 +405,10 @@ impl DiagramSession {
         validate_size(width, height)?;
         let clean = name.trim();
         ensure!(!clean.is_empty() && clean.len() <= 128, "invalid page name");
+        ensure!(
+            session_text_bytes(&self.pages).saturating_add(clean.len()) <= MAX_SESSION_TEXT_BYTES,
+            "session text budget exceeded"
+        );
         self.checkpoint();
         let idx = self.pages.len();
         self.pages.push(DiagramPage {
@@ -784,44 +848,35 @@ impl DiagramSession {
 }
 
 pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec<(f32, f32)> {
-    let start = edge
-        .from_node
-        .and_then(|(nid, port)| {
-            page.nodes
-                .iter()
-                .find(|n| n.id == nid)
-                .map(|n| port.anchor_on_node(n))
+    let start_info = edge.from_node.and_then(|(nid, port)| {
+        page.nodes.iter().find(|n| n.id == nid).map(|n| {
+            let (rx, ry) = port.drawio_ratio();
+            (
+                port.anchor_on_node(n),
+                port_exit_is_horizontal(rx, ry, n.rotation_deg),
+            )
         })
-        .or(edge.from_point);
-    let end = edge
-        .to_node
-        .and_then(|(nid, port)| {
-            page.nodes
-                .iter()
-                .find(|n| n.id == nid)
-                .map(|n| port.anchor_on_node(n))
+    });
+    let end_info = edge.to_node.and_then(|(nid, port)| {
+        page.nodes.iter().find(|n| n.id == nid).map(|n| {
+            let (rx, ry) = port.drawio_ratio();
+            (
+                port.anchor_on_node(n),
+                port_exit_is_horizontal(rx, ry, n.rotation_deg),
+            )
         })
-        .or(edge.to_point);
+    });
+    let start = start_info.map(|(pt, _)| pt).or(edge.from_point);
+    let end = end_info.map(|(pt, _)| pt).or(edge.to_point);
     let mut pts = Vec::new();
     if let Some(s) = start {
         pts.push(s);
     }
     if edge.orthogonal && edge.waypoints.is_empty() {
         if let (Some(s), Some(e)) = (start, end) {
-            let vertical_first = edge
-                .from_node
-                .map(|(_, p)| p.is_vertical())
-                .or_else(|| edge.to_node.map(|(_, p)| p.is_vertical()))
-                .unwrap_or(false);
-            if vertical_first {
-                let mid_y = (s.1 + e.1) * 0.5;
-                pts.push((s.0, mid_y));
-                pts.push((e.0, mid_y));
-            } else {
-                let mid_x = (s.0 + e.0) * 0.5;
-                pts.push((mid_x, s.1));
-                pts.push((mid_x, e.1));
-            }
+            let start_horiz = start_info.and_then(|(_, h)| h);
+            let end_horiz = end_info.and_then(|(_, h)| h);
+            pts.extend(orthogonal_elbows(s, e, start_horiz, end_horiz));
         }
     } else {
         pts.extend_from_slice(&edge.waypoints);

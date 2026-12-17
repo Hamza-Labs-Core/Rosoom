@@ -233,7 +233,10 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
 }
 
 /// Serialize all pages of `session` into a standards-compliant `.drawio` (`<mxfile>`) XML document.
+/// Fails closed if the output would exceed Rosoom's reader limits (4,096-byte label cap,
+/// 2 MiB XML limit, 30,000 XML node limit, or 600,000 expanded scene budget).
 pub fn write_drawio(session: &DiagramSession) -> Result<String> {
+    const MAX_DRAWIO_XML_BYTES: usize = 2 * 1024 * 1024;
     ensure!(!session.pages().is_empty(), "diagram has no pages");
     let mut out = String::with_capacity(2048);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
@@ -247,6 +250,10 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             page.width, page.height
         ));
         for node in &page.nodes {
+            ensure!(
+                node.label.len() <= crate::edit::MAX_LABEL_BYTES,
+                "node label exceeds reader 4,096-byte cap"
+            );
             let mut style = node.kind.drawio_style().to_string();
             if let Some(fill) = node.fill {
                 let (h, a) = hex_rgba(fill);
@@ -287,6 +294,10 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             ));
         }
         for edge in &page.edges {
+            ensure!(
+                edge.label.len() <= crate::edit::MAX_LABEL_BYTES,
+                "edge label exceeds reader 4,096-byte cap"
+            );
             let (sh, sa) = hex_rgba(edge.stroke.color);
             let mut edge_style = if edge.orthogonal {
                 format!(
@@ -355,8 +366,19 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             out.push_str("        </mxGeometry>\n        </mxCell>\n");
         }
         out.push_str("      </root>\n    </mxGraphModel>\n  </diagram>\n");
+        ensure!(
+            out.len() <= MAX_DRAWIO_XML_BYTES,
+            "serialized .drawio exceeds reader 2 MiB XML limit"
+        );
     }
     out.push_str("</mxfile>\n");
+    ensure!(
+        out.len() <= MAX_DRAWIO_XML_BYTES,
+        "serialized .drawio exceeds reader 2 MiB XML limit"
+    );
+    // Validate reader compatibility (XML nodes <= 30,000 and expanded scene <= 600,000) before returning.
+    crate::formats::parse(out.as_bytes())
+        .context("serialized .drawio exceeds reader compatibility limits")?;
     Ok(out)
 }
 
@@ -388,7 +410,10 @@ fn write_atomic_text(content: &str, target: &Path, protected_input: Option<&Path
         !protected_input.is_some_and(|src| paths_alias(src, target)),
         "refusing to overwrite protected input diagram"
     );
-    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let stem = target
         .file_name()
         .and_then(|s| s.to_str())
@@ -417,13 +442,19 @@ fn write_atomic_text(content: &str, target: &Path, protected_input: Option<&Path
     let Some((temp, mut file)) = created else {
         bail!("failed to allocate unique temporary diagram file");
     };
-    if let Err(err) = file.write_all(content.as_bytes()).and_then(|_| file.sync_all()) {
+    let write_res = file
+        .write_all(content.as_bytes())
+        .and_then(|_| {
+            if let Some(perms) = existing_perms {
+                file.set_permissions(perms)?;
+            }
+            Ok(())
+        })
+        .and_then(|_| file.sync_all());
+    if let Err(err) = write_res {
         drop(file);
         let _ = fs::remove_file(&temp);
         return Err(err).context("write temporary diagram");
-    }
-    if let Some(perms) = existing_perms {
-        let _ = file.set_permissions(perms);
     }
     drop(file);
     if let Err(err) = fs::rename(&temp, target) {
@@ -431,8 +462,10 @@ fn write_atomic_text(content: &str, target: &Path, protected_input: Option<&Path
         return Err(err).context("commit saved diagram");
     }
     #[cfg(unix)]
-    if let Ok(dir) = fs::File::open(parent) {
-        let _ = dir.sync_all();
+    {
+        fs::File::open(parent)
+            .and_then(|dir| dir.sync_all())
+            .context("sync parent directory after save")?;
     }
     Ok(())
 }
@@ -550,5 +583,113 @@ mod tests {
         let _ = fs::remove_file(&drawio_path);
         let _ = fs::remove_file(&svg_path);
         let _ = fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn round3_regressions_geometry_opacity_stroke_and_budgets() {
+        // 1. East-to-North perpendicular orthogonal elbow + rotated node ports round-trip exact points!
+        let mut s = DiagramSession::new_blank(1000.0, 800.0).unwrap();
+        let a = s
+            .add_node(0, NodeKind::Rectangle, Box2::new(100.0, 100.0, 120.0, 60.0), "A")
+            .unwrap();
+        let b = s
+            .add_node(0, NodeKind::Rectangle, Box2::new(360.0, 260.0, 120.0, 60.0), "B")
+            .unwrap();
+        let e1 = s
+            .add_edge(0, (a, Port::East), (b, Port::North), true, "")
+            .unwrap();
+        let pts_en = s.resolve_edge_points(0, e1).unwrap();
+        // East of A is (220, 130); North of B is (420, 260).
+        // Must leave East horizontally and approach North vertically: [(220,130), (420,130), (420,260)].
+        assert_eq!(pts_en.len(), 3);
+        assert!((pts_en[0].0 - 220.0).abs() < 0.1 && (pts_en[0].1 - 130.0).abs() < 0.1);
+        assert!((pts_en[1].0 - 420.0).abs() < 0.1 && (pts_en[1].1 - 130.0).abs() < 0.1);
+        assert!((pts_en[2].0 - 420.0).abs() < 0.1 && (pts_en[2].1 - 260.0).abs() < 0.1);
+
+        // Rotate A by 90 degrees so its East port now points South (vertical!) and moves to (160, 190).
+        s.rotate_node(0, a, 90.0).unwrap();
+        let pts_rot = s.resolve_edge_points(0, e1).unwrap();
+        assert_eq!(pts_rot.len(), 4, "rotated South-to-North should form V-H-V elbow");
+        assert!((pts_rot[0].0 - 160.0).abs() < 0.1 && (pts_rot[0].1 - 190.0).abs() < 0.1);
+        assert!((pts_rot[1].0 - 160.0).abs() < 0.1); // vertical first segment
+
+        // Save to .drawio and verify reloaded connector points match edited points within 0.1px!
+        let drawio = write_drawio(&s).unwrap();
+        let parsed = crate::parse(drawio.as_bytes()).unwrap();
+        let reloaded_pts = parsed.pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                crate::Item::Connector { points, .. } => Some(points.clone()),
+                _ => None,
+            })
+            .expect("reloaded connector present");
+        assert_eq!(reloaded_pts.len(), pts_rot.len());
+        for (got, exp) in reloaded_pts.iter().zip(pts_rot.iter()) {
+            assert!(
+                (got.0 - exp.0).abs() < 0.1 && (got.1 - exp.1).abs() < 0.1,
+                "connector point mismatch: got {got:?} vs expected {exp:?}"
+            );
+        }
+
+        // 2. Semi-transparent fillOpacity & zero-width stroke round-trip faithfully!
+        let mut st_s = DiagramSession::new_blank(600.0, 400.0).unwrap();
+        let n = st_s
+            .add_node(0, NodeKind::Rectangle, Box2::new(20.0, 20.0, 100.0, 60.0), "")
+            .unwrap();
+        st_s.set_node_style(
+            0,
+            n,
+            Some(Some([10, 20, 30, 128])),
+            Some([40, 50, 60, 255]),
+            Some(0.0),
+        )
+        .unwrap();
+        let st_xml = write_drawio(&st_s).unwrap();
+        let st_doc = crate::parse(st_xml.as_bytes()).unwrap();
+        let sh = st_doc.pages[0]
+            .items
+            .iter()
+            .find_map(|i| match i {
+                crate::Item::Shape(sh) => Some(sh),
+                _ => None,
+            })
+            .expect("reloaded shape");
+        match sh.fill {
+            Some(crate::Fill::Solid([10, 20, 30, alpha])) => {
+                assert!((alpha as i16 - 128).abs() <= 2, "expected ~50% alpha, got {alpha}");
+            }
+            other => panic!("unexpected reloaded fill: {other:?}"),
+        }
+        assert!(sh.stroke.is_none(), "zero-width stroke must round-trip as no stroke");
+
+        // 3. Label > 4,096 bytes rejected and add_page enforces aggregate session text budget.
+        let mut bs = DiagramSession::new_blank(600.0, 400.0).unwrap();
+        assert!(
+            bs.add_node(0, NodeKind::Rectangle, Box2::new(0.0, 0.0, 50.0, 50.0), "a".repeat(4097))
+                .is_err()
+        );
+        // Fill nearly all of MAX_SESSION_TEXT_BYTES, then verify add_page cannot exceed it.
+        let chunk = "x".repeat(4096);
+        for i in 0..31 {
+            bs.add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new((i * 10) as f32, 0.0, 20.0, 20.0),
+                chunk.clone(),
+            )
+            .unwrap();
+        }
+        // Remaining budget < 4096; add exact filler to leave < 20 bytes remaining.
+        let used = 6 + 31 * 4096; // "Page 1" (6) + 31 * 4096
+        let fill_len = crate::edit::MAX_SESSION_TEXT_BYTES - used - 5;
+        bs.add_node(0, NodeKind::Rectangle, Box2::new(0.0, 40.0, 20.0, 20.0), "y".repeat(fill_len))
+            .unwrap();
+        assert!(
+            bs.add_page("PageNameExceedingBudget", 600.0, 400.0).is_err(),
+            "add_page must enforce aggregate session text budget"
+        );
+        // Verify full 128 KiB session still serializes cleanly and passes reader validation!
+        assert!(write_drawio(&bs).is_ok());
     }
 }
