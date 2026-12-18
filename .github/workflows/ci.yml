@@ -20,17 +20,28 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - run: rustup target add wasm32-unknown-unknown
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo check -p rosoom-core -p rosoom-render --target wasm32-unknown-unknown --no-default-features --locked
-      - name: Check that usvg uses in-memory fonts on wasm32
+      - run: cargo clippy -p rosoom-core -p rosoom-render --target wasm32-unknown-unknown --no-default-features --locked -- -D warnings
+      - name: Check that wasm32 uses only host-provided font bytes
+        shell: bash
         run: |
-          features=$(cargo tree --locked -p rosoom-core -p rosoom-render --target wasm32-unknown-unknown \
-            --no-default-features -e normal --prefix none --format '{p} {f}' | grep '^usvg ')
-          echo "$features"
-          if grep -Eq 'system-fonts|memmap-fonts' <<< "$features"; then
+          tree=(cargo tree -p rosoom-core -p rosoom-render --target wasm32-unknown-unknown
+                --no-default-features --locked -e normal --prefix none)
+          features=$("${tree[@]}" --format '{p} {f}')
+          grep -E '^(usvg|nosos-text|fontdb) ' <<< "$features"
+          if grep -E '^usvg .*(system-fonts|memmap-fonts)|^nosos-text .*bundled-fonts|^fontdb .*\b(fs|memmap|memmap2)\b' <<< "$features"; then
             exit 1
           fi
+          # usvg needs fontdb for in-memory fonts. nosos-text must drop it entirely.
+          parents=$("${tree[@]}" --invert fontdb --depth 1)
+          if grep '^nosos-text ' <<< "$parents"; then
+            exit 1
+          fi
+      - run: cargo test -p rosoom-core -p rosoom-render --no-default-features --locked
 
   viewer:
     strategy:

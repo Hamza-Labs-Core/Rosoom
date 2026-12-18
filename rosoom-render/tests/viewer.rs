@@ -87,6 +87,7 @@ fn golden() {
         resvg::tiny_skia::Pixmap::load_png(file).unwrap().data()
     );
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn arabic() {
     let page = &parse("<sp><prstGeom prst='rect'/><t>مرحبا بالعالم 123</t></sp>".as_bytes())

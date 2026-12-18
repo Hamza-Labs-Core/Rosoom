@@ -4,6 +4,7 @@ use rosoom_core::*;
 use rosoom_render::*;
 use std::time::Instant;
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn r20_narrow_label_kills_whole_page() {
     let v = "word ".repeat(600);
@@ -48,6 +49,7 @@ fn r23_drawingml_huge_stroke_width_fails_render() {
     render(&d.pages[0], 320, 180, &LocalText)
         .expect("clamp hostile line widths instead of failing the page");
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn r24_many_labels_time() {
     let mut cells = String::new();

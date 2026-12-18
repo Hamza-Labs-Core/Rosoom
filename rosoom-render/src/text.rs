@@ -5,7 +5,8 @@ use nosos_text::{
     ttf_parser::{GlyphId, OutlineBuilder},
 };
 
-/// Shared office text layout with local, bundled typefaces.
+/// Shared office text layout. Without `bundled-fonts`, register trusted font
+/// bytes with [`FontRegistry::register`] before laying out labels.
 pub struct LocalText;
 
 // Font outlines are y-up in font units. Map them directly to the page baseline.
@@ -80,8 +81,7 @@ impl TextEngine for LocalText {
                 rtl: t.rtl,
                 ..Default::default()
             },
-        )
-        .map_err(anyhow::Error::msg)?;
+        )?;
         let (cx, cy) = b.center();
         let extra = (lines.len() as f32 - 1.) * leading;
         let mut baseline = match t.anchor {
@@ -112,7 +112,7 @@ impl TextEngine for LocalText {
                 }
             };
             for glyph in line.glyphs {
-                let face = glyph.font.face();
+                let face = glyph.font.try_face().context("no fonts registered")?;
                 let mut outline = Outline {
                     path: &mut path,
                     x: left + glyph.x,

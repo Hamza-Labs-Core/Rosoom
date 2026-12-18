@@ -138,6 +138,7 @@ fn cylinder_layers() {
     }
     render(&p, 200, 200, &LocalText).unwrap();
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn text_clip() {
     let p=parse(b"<mxGraphModel pageWidth='100' pageHeight='100'><mxCell vertex='1' style='text;align=left;fontSize=40' value='MMMMMMMM'><mxGeometry x='20' y='20' width='9' height='50'/></mxCell></mxGraphModel>").unwrap().pages.remove(0);
