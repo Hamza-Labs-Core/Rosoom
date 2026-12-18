@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
+#![cfg(feature = "bundled-fonts")]
+
 use rosoom_core::{Box2, INK, Item, TextBox, TextEngine};
 use rosoom_render::LocalText;
+
+fn carlito_bytes() -> Vec<u8> {
+    nosos_text::Font::resolve("Carlito", false, false)
+        .try_face()
+        .expect("bundled Carlito")
+        .raw_face()
+        .data
+        .to_vec()
+}
 
 #[test]
 fn svg_text_uses_only_supplied_font_bytes() {
@@ -8,8 +19,7 @@ fn svg_text_uses_only_supplied_font_bytes() {
 
     assert!(SvgFonts::from_bytes([]).is_err());
     assert!(SvgFonts::from_bytes([vec![0; 12]]).is_err());
-    let carlito = nosos_text::Font::resolve("Carlito", false, false);
-    let fonts = SvgFonts::from_bytes([carlito.face().raw_face().data.to_vec()]).unwrap();
+    let fonts = SvgFonts::from_bytes([carlito_bytes()]).unwrap();
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">
         <text x="5" y="25" font-family="Unavailable">Rosoom</text>
     </svg>"#;
@@ -27,11 +37,7 @@ fn svg_text_uses_only_supplied_font_bytes() {
 fn svg_fonts_enforces_cumulative_limits() {
     use rosoom_core::{MAX_SVG_FONT_BYTES, MAX_SVG_FONT_FACES, MAX_SVG_FONT_FILES, SvgFonts};
 
-    let carlito = nosos_text::Font::resolve("Carlito", false, false)
-        .face()
-        .raw_face()
-        .data
-        .to_vec();
+    let carlito = carlito_bytes();
 
     // Iterator with lower-bound size_hint 0 verifies the in-loop file limit.
     let mut remaining = MAX_SVG_FONT_FILES + 1;

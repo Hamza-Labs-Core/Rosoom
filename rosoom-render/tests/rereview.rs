@@ -362,6 +362,7 @@ impl TextEngine for Overflow {
     }
 }
 
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn caret_and_span() {
     let lines = nosos_text::layout(

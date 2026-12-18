@@ -445,6 +445,7 @@ fn hidden_text() {
     viewport(&p, 100, 100, Transform::identity(), &count).unwrap();
     assert_eq!(count.0.get(), 1, "off-screen layout")
 }
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn long_word() {
     // One path per line kept every glyph edge active on each scanline.
