@@ -15,6 +15,23 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+  wasm32-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p rosoom-core -p rosoom-render --target wasm32-unknown-unknown --no-default-features --locked
+      - name: Check that usvg uses in-memory fonts on wasm32
+        run: |
+          features=$(cargo tree --locked -p rosoom-core -p rosoom-render --target wasm32-unknown-unknown \
+            --no-default-features -e normal --prefix none --format '{p} {f}' | grep '^usvg ')
+          echo "$features"
+          if grep -Eq 'system-fonts|memmap-fonts' <<< "$features"; then
+            exit 1
+          fi
+
   viewer:
     strategy:
       fail-fast: false

@@ -1,21 +1,64 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use std::sync::OnceLock;
+use usvg::fontdb::{Database, Family};
+
+/// Reusable, in-memory fonts for standalone SVG attachments.
+#[derive(Clone)]
+pub struct SvgFonts(Arc<Database>);
+
+impl SvgFonts {
+    /// Load trusted font files in order. The first family is the fallback for
+    /// missing or unspecified SVG families. Each file must supply a valid face.
+    pub fn from_bytes(files: impl IntoIterator<Item = Vec<u8>>) -> Result<Self> {
+        let mut db = Database::new();
+        for bytes in files {
+            let count = db.len();
+            db.load_font_data(bytes);
+            ensure!(db.len() > count, "invalid SVG font");
+        }
+        let family = db
+            .faces()
+            .next()
+            .and_then(|face| face.families.first())
+            .context("missing SVG font family")?
+            .0
+            .clone();
+        // usvg appends the generic serif family to every font query.
+        db.set_serif_family(family);
+        Ok(Self(Arc::new(db)))
+    }
+
+    /// As [`crate::parse`], using only these fonts for SVG text.
+    pub fn parse(&self, bytes: &[u8]) -> Result<Document> {
+        super::parse_impl(bytes, Some(self))
+    }
+}
+
 pub fn options() -> usvg::Options<'static> {
-    static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+    static FONTS: OnceLock<Arc<Database>> = OnceLock::new();
     let db = FONTS.get_or_init(|| {
-        let mut db = usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        Arc::new(db)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut db = Database::new();
+            db.load_system_fonts();
+            Arc::new(db)
+        }
+        #[cfg(target_arch = "wasm32")]
+        Arc::default()
     });
+    let family = if cfg!(target_os = "linux") {
+        "DejaVu Sans"
+    } else {
+        "Arial"
+    };
+    svg_options(db, family)
+}
+
+fn svg_options(db: &Arc<Database>, family: &str) -> usvg::Options<'static> {
     usvg::Options {
         fontdb: db.clone(),
-        font_family: if cfg!(target_os = "linux") {
-            "DejaVu Sans"
-        } else {
-            "Arial"
-        }
-        .into(),
+        font_family: family.into(),
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, _, _| None),
             resolve_string: Box::new(|_, _| None),
@@ -178,7 +221,7 @@ fn expansion<'a, 'b>(
     }
     Ok(())
 }
-pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
+pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFonts>) -> Result<()> {
     ensure!(
         s.len() <= 32768 && root.descendants().count() <= 2000,
         "SVG size limit"
@@ -412,7 +455,11 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
     } else {
         root.document()
     };
-    let t = usvg::Tree::from_xmltree(source, &options())?;
+    let opts = match fonts {
+        Some(SvgFonts(db)) => svg_options(db, db.family_name(&Family::Serif)),
+        None => options(),
+    };
+    let t = usvg::Tree::from_xmltree(source, &opts)?;
     ensure!(
         t.size().width() <= 10000.
             && t.size().height() <= 10000.

@@ -4,9 +4,12 @@
 use crate::Color;
 use crate::edit::{DiagramSession, NodeKind, compute_edge_points};
 use anyhow::{Context, Result, bail, ensure};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::Path,
+};
 
 fn escape_xml_text(s: &str, out: &mut String) {
     for ch in s.chars() {
@@ -442,16 +445,12 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 "\" style=\"{edge_style}\" edge=\"1\" parent=\"1\"{src_attr}{tgt_attr}>\n\
                  <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
             ));
-            if edge.from_node.is_none()
-                && let Some((sx, sy)) = edge.from_point
-            {
+            if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point) {
                 out.push_str(&format!(
                     "          <mxPoint x=\"{sx}\" y=\"{sy}\" as=\"sourcePoint\"/>\n"
                 ));
             }
-            if edge.to_node.is_none()
-                && let Some((tx, ty)) = edge.to_point
-            {
+            if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point) {
                 out.push_str(&format!(
                     "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
                 ));
@@ -482,6 +481,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     Ok(out)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Atomically publish a new .drawio file. Existing paths are never replaced.
 pub fn save_drawio_atomic(
     session: &DiagramSession,
@@ -492,6 +492,7 @@ pub fn save_drawio_atomic(
     write_atomic(xml.as_bytes(), target, protected_input)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Atomically publish a new SVG file. Existing paths are never replaced.
 pub fn save_svg_atomic(
     session: &DiagramSession,
@@ -503,12 +504,14 @@ pub fn save_svg_atomic(
     write_atomic(svg.as_bytes(), target, protected_input)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Publish a new file without replacing any existing directory entry, even if
 /// another process creates it while the temporary file is being written.
 pub fn create_atomic(content: &[u8], target: &Path) -> Result<()> {
     write_atomic(content, target, None)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn write_atomic(content: &[u8], target: &Path, protected_input: Option<&Path>) -> Result<()> {
     ensure!(
         !protected_input.is_some_and(|src| paths_alias(src, target)),
@@ -566,22 +569,21 @@ fn write_atomic(content: &[u8], target: &Path, protected_input: Option<&Path>) -
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn paths_alias(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
     }
-    if let (Ok(ca), Ok(cb)) = (fs::canonicalize(a), fs::canonicalize(b))
-        && ca == cb
-    {
+    if matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(ca), Ok(cb)) if ca == cb) {
         return true;
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if let (Ok(ma), Ok(mb)) = (fs::metadata(a), fs::metadata(b))
-            && ma.dev() == mb.dev()
-            && ma.ino() == mb.ino()
-        {
+        if matches!(
+            (fs::metadata(a), fs::metadata(b)),
+            (Ok(ma), Ok(mb)) if ma.dev() == mb.dev() && ma.ino() == mb.ino()
+        ) {
             return true;
         }
     }
@@ -685,17 +687,20 @@ mod tests {
         let _ = a;
 
         // Atomic save protects source file from clobbering and round-trips both formats.
-        let dir = std::env::temp_dir().join(format!("rosoom-save-test-{}", std::process::id()));
-        let _ = fs::create_dir_all(&dir);
-        let drawio_path = dir.join("flow.drawio");
-        let svg_path = dir.join("flow.svg");
-        save_drawio_atomic(&s, &drawio_path, None).unwrap();
-        assert!(save_drawio_atomic(&s, &drawio_path, Some(&drawio_path)).is_err());
-        save_svg_atomic(&s, 0, &svg_path, Some(&drawio_path)).unwrap();
-        assert!(fs::read_to_string(&svg_path).unwrap().contains("<svg"));
-        let _ = fs::remove_file(&drawio_path);
-        let _ = fs::remove_file(&svg_path);
-        let _ = fs::remove_dir(&dir);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = std::env::temp_dir().join(format!("rosoom-save-test-{}", std::process::id()));
+            let _ = fs::create_dir_all(&dir);
+            let drawio_path = dir.join("flow.drawio");
+            let svg_path = dir.join("flow.svg");
+            save_drawio_atomic(&s, &drawio_path, None).unwrap();
+            assert!(save_drawio_atomic(&s, &drawio_path, Some(&drawio_path)).is_err());
+            save_svg_atomic(&s, 0, &svg_path, Some(&drawio_path)).unwrap();
+            assert!(fs::read_to_string(&svg_path).unwrap().contains("<svg"));
+            let _ = fs::remove_file(&drawio_path);
+            let _ = fs::remove_file(&svg_path);
+            let _ = fs::remove_dir(&dir);
+        }
     }
 
     #[test]

@@ -363,4 +363,4 @@ fn build_preset(name: &str, b: Box2, adjustments: &[(&str, f64)]) -> Result<Vec<
     Ok(shapes)
 }
 
-pub use formats::svg::options as local_svg_options;
+pub use formats::svg::{SvgFonts, options as local_svg_options};
