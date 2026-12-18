@@ -1,21 +1,114 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use std::sync::OnceLock;
+use usvg::fontdb::{Database, Family};
+
+/// Maximum number of font files accepted by [`SvgFonts::from_bytes`].
+pub const MAX_SVG_FONT_FILES: usize = 32;
+/// Maximum aggregate font bytes accepted by [`SvgFonts::from_bytes`].
+pub const MAX_SVG_FONT_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum total font faces (including TrueType collections) accepted by [`SvgFonts::from_bytes`].
+pub const MAX_SVG_FONT_FACES: usize = 64;
+
+/// Reusable, in-memory fonts for standalone SVG attachments.
+#[derive(Clone)]
+pub struct SvgFonts(Arc<Database>);
+
+fn declared_font_faces(bytes: &[u8]) -> Result<usize> {
+    ensure!(!bytes.is_empty(), "empty SVG font");
+    if bytes.starts_with(b"ttcf") {
+        ensure!(bytes.len() >= 12, "truncated SVG font collection");
+        let declared = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+        ensure!(
+            declared > 0 && declared <= MAX_SVG_FONT_FACES as u32,
+            "SVG font collection face limit"
+        );
+        let declared = declared as usize;
+        let min_header = 12usize
+            .checked_add(declared.saturating_mul(4))
+            .context("SVG font collection header overflow")?;
+        ensure!(bytes.len() >= min_header, "truncated SVG font collection");
+        Ok(declared)
+    } else {
+        Ok(1)
+    }
+}
+
+impl SvgFonts {
+    /// Load trusted font files in order. The first family is the fallback for
+    /// missing or unspecified SVG families. Each file must supply a valid face
+    /// within [`MAX_SVG_FONT_FILES`], [`MAX_SVG_FONT_BYTES`], and [`MAX_SVG_FONT_FACES`].
+    pub fn from_bytes(files: impl IntoIterator<Item = Vec<u8>>) -> Result<Self> {
+        let files = files.into_iter();
+        ensure!(
+            files.size_hint().0 <= MAX_SVG_FONT_FILES,
+            "SVG font file limit"
+        );
+        let mut db = Database::new();
+        let mut file_count = 0usize;
+        let mut total_bytes = 0usize;
+        let mut declared_faces = 0usize;
+        for bytes in files {
+            file_count += 1;
+            ensure!(file_count <= MAX_SVG_FONT_FILES, "SVG font file limit");
+            total_bytes = total_bytes
+                .checked_add(bytes.len())
+                .filter(|&n| n <= MAX_SVG_FONT_BYTES)
+                .context("SVG font byte limit")?;
+            let faces = declared_font_faces(&bytes)?;
+            declared_faces = declared_faces
+                .checked_add(faces)
+                .filter(|&n| n <= MAX_SVG_FONT_FACES)
+                .context("SVG font face limit")?;
+            let count = db.len();
+            db.load_font_data(bytes);
+            ensure!(
+                db.len() > count && db.len() <= MAX_SVG_FONT_FACES,
+                "invalid SVG font"
+            );
+        }
+        let family = db
+            .faces()
+            .next()
+            .and_then(|face| face.families.first())
+            .context("missing SVG font family")?
+            .0
+            .clone();
+        // usvg appends the generic serif family to every font query.
+        db.set_serif_family(family);
+        Ok(Self(Arc::new(db)))
+    }
+
+    /// As [`crate::parse`], using only these fonts for SVG text.
+    pub fn parse(&self, bytes: &[u8]) -> Result<Document> {
+        super::parse_impl(bytes, Some(self))
+    }
+}
+
 pub fn options() -> usvg::Options<'static> {
-    static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+    static FONTS: OnceLock<Arc<Database>> = OnceLock::new();
     let db = FONTS.get_or_init(|| {
-        let mut db = usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        Arc::new(db)
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut db = Database::new();
+            db.load_system_fonts();
+            Arc::new(db)
+        }
+        #[cfg(target_arch = "wasm32")]
+        Arc::default()
     });
+    let family = if cfg!(target_os = "linux") {
+        "DejaVu Sans"
+    } else {
+        "Arial"
+    };
+    svg_options(db, family)
+}
+
+fn svg_options(db: &Arc<Database>, family: &str) -> usvg::Options<'static> {
     usvg::Options {
         fontdb: db.clone(),
-        font_family: if cfg!(target_os = "linux") {
-            "DejaVu Sans"
-        } else {
-            "Arial"
-        }
-        .into(),
+        font_family: family.into(),
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, _, _| None),
             resolve_string: Box::new(|_, _| None),
@@ -178,7 +271,7 @@ fn expansion<'a, 'b>(
     }
     Ok(())
 }
-pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
+pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFonts>) -> Result<()> {
     ensure!(
         s.len() <= 32768 && root.descendants().count() <= 2000,
         "SVG size limit"
@@ -412,7 +505,11 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
     } else {
         root.document()
     };
-    let t = usvg::Tree::from_xmltree(source, &options())?;
+    let opts = match fonts {
+        Some(SvgFonts(db)) => svg_options(db, db.family_name(&Family::Serif)),
+        None => options(),
+    };
+    let t = usvg::Tree::from_xmltree(source, &opts)?;
     ensure!(
         t.size().width() <= 10000.
             && t.size().height() <= 10000.
@@ -428,4 +525,84 @@ pub fn load(d: &mut Document, s: &str, root: Node) -> Result<()> {
     p.items.insert(0, Item::Svg(SvgTree(Arc::new(t))));
     push_page(d, p)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn svg_fonts_rejects_excess_file_count() {
+        let files = vec![vec![0u8; 16]; MAX_SVG_FONT_FILES + 1];
+        let err = SvgFonts::from_bytes(files).err().expect("expected error");
+        assert!(
+            err.to_string().contains("file limit"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn svg_fonts_rejects_empty_font() {
+        let err = SvgFonts::from_bytes([Vec::new()])
+            .err()
+            .expect("expected error");
+        assert!(
+            err.to_string().contains("empty SVG font"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn svg_fonts_rejects_excess_total_bytes() {
+        let oversized = vec![0u8; MAX_SVG_FONT_BYTES + 1];
+        let err = SvgFonts::from_bytes([oversized])
+            .err()
+            .expect("expected error");
+        assert!(
+            err.to_string().contains("byte limit"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn svg_fonts_rejects_oversized_ttcf_face_count() {
+        let mut header = Vec::from(*b"ttcf");
+        header.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        header.extend_from_slice(&u32::MAX.to_be_bytes());
+        let err = SvgFonts::from_bytes([header])
+            .err()
+            .expect("expected error");
+        assert!(
+            err.to_string().contains("face limit"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn svg_fonts_rejects_zero_ttcf_face_count() {
+        let mut header = Vec::from(*b"ttcf");
+        header.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        header.extend_from_slice(&0u32.to_be_bytes());
+        let err = SvgFonts::from_bytes([header])
+            .err()
+            .expect("expected error");
+        assert!(
+            err.to_string().contains("face limit"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn svg_fonts_rejects_truncated_ttcf_table() {
+        let mut header = Vec::from(*b"ttcf");
+        header.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        header.extend_from_slice(&(MAX_SVG_FONT_FACES as u32).to_be_bytes());
+        let err = SvgFonts::from_bytes([header])
+            .err()
+            .expect("expected error");
+        assert!(
+            err.to_string().contains("truncated"),
+            "unexpected error: {err}"
+        );
+    }
 }

@@ -304,8 +304,7 @@ pub fn viewport_report(
     text: &dyn TextEngine,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Preview> {
-    // Panic containment requires panic=unwind in the embedding application.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let paint = || {
         ensure!(
             w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= PIXELS && tr.is_valid(),
             "invalid viewport"
@@ -330,8 +329,16 @@ pub fn viewport_report(
             pixmap: pix,
             partial,
         })
-    }))
-    .map_err(|_| anyhow::anyhow!("rasterizer rejected geometry"))?
+    };
+
+    #[cfg(panic = "unwind")]
+    {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(paint))
+            .map_err(|_| anyhow::anyhow!("rasterizer rejected geometry"))?
+    }
+    // Abort builds (including default wasm32-unknown-unknown) cannot catch panics.
+    #[cfg(not(panic = "unwind"))]
+    paint()
 }
 struct Painter<'a> {
     pix: &'a mut Pixmap,

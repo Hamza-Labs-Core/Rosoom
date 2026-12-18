@@ -3,7 +3,7 @@ use rosoom_core::{
     Item,
     edit::{DiagramSession, Port, label_rtl},
     parse,
-    write::{create_atomic, save_drawio_atomic, write_drawio, write_svg},
+    write::{write_drawio, write_svg},
 };
 
 fn import(cells: &str) -> anyhow::Result<DiagramSession> {
@@ -16,8 +16,10 @@ fn reopen(s: &DiagramSession) -> DiagramSession {
     DiagramSession::from_drawio(write_drawio(s).unwrap().as_bytes()).unwrap()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn concurrent_publication_has_one_winner_and_never_replaces_it() {
+    use rosoom_core::write::{create_atomic, save_drawio_atomic};
     use std::{fs, sync::Barrier, thread};
     let path = std::env::temp_dir().join(format!("rosoom-race-{}.drawio", std::process::id()));
     let barrier = Barrier::new(2);

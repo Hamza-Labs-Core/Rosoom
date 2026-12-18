@@ -138,7 +138,14 @@ fn push_page(d: &mut Document, p: Page) -> Result<()> {
     Ok(())
 }
 /// Sniff a bounded attachment. References are inert and untrusted.
+///
+/// On wasm32 there are no system fonts. Use [`crate::SvgFonts::parse`] to
+/// supply fonts for standalone SVG text.
 pub fn parse(bytes: &[u8]) -> Result<Document> {
+    parse_impl(bytes, None)
+}
+
+fn parse_impl(bytes: &[u8], fonts: Option<&svg::SvgFonts>) -> Result<Document> {
     ensure!(bytes.len() <= MAX, "attachment too large");
     let mut d = Document::default();
     if bytes.starts_with(b"PK") {
@@ -158,7 +165,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document> {
                 if let Some(content) = field(root, "content") {
                     drawio::load(&mut d, xml(content)?.root_element())?
                 } else {
-                    svg::load(&mut d, s, root)?
+                    svg::load(&mut d, s, root, fonts)?
                 }
             }
             "mxfile" | "mxGraphModel" => drawio::load(&mut d, root)?,
