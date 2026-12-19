@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+// Alexandria is the UI typeface. Diagram labels are drawn by rosoom-render with their own fonts.
+import "../../assets/fonts/Alexandria.ttf";
 import { Skin, Tool, Caption, Divider, Entry, Swatches, Rule, Preset } from "controls.slint";
 
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
@@ -82,6 +84,7 @@ component Inspector inherits Rectangle {
 export component EditorWindow inherits Window {
     title: "رسوم  •  Rosoom";
     icon: @image-url("../../assets/logo.png");
+    default-font-family: "Alexandria";
     preferred-width: 1360px; preferred-height: 840px;
     min-width: 1024px; min-height: 540px;
     background: Skin.page;

@@ -19,6 +19,7 @@ slint::slint! {
  export component ViewerWindow inherits Window {
     title: "رسوم  •  Rosoom";
     icon: @image-url("../assets/logo.png");
+    default-font-family: "Alexandria";
     preferred-width: 960px;
     preferred-height: 640px;
     in property <image> frame;
