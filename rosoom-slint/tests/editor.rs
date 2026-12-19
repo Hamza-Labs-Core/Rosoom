@@ -424,3 +424,264 @@ fn snap_uses_absolute_grid_coordinates_and_click_is_stationary() {
         (200., 140.)
     );
 }
+
+fn send(ui: &EditorWindow, event: slint::platform::WindowEvent) {
+    ui.window().dispatch_event(event);
+}
+
+fn tap(ui: &EditorWindow, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    send(ui, WindowEvent::PointerMoved { position });
+    send(
+        ui,
+        WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        },
+    );
+    send(
+        ui,
+        WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        },
+    );
+}
+
+fn keys(ui: &EditorWindow, text: &str) {
+    use slint::platform::WindowEvent;
+    for c in text.chars() {
+        let text: slint::SharedString = c.into();
+        send(ui, WindowEvent::KeyPressed { text: text.clone() });
+        send(ui, WindowEvent::KeyReleased { text });
+    }
+}
+
+/// The one element with this accessible label.
+fn element(ui: &EditorWindow, label: &str) -> i_slint_backend_testing::ElementHandle {
+    let found: Vec<_> =
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(ui, label).collect();
+    assert_eq!(found.len(), 1, "one element labelled {label:?}");
+    found.into_iter().next().unwrap()
+}
+
+fn present(ui: &EditorWindow, label: &str) -> bool {
+    i_slint_backend_testing::ElementHandle::find_by_accessible_label(ui, label)
+        .next()
+        .is_some()
+}
+
+/// Press and release the left button in the middle of the labelled control.
+fn press(ui: &EditorWindow, label: &str) {
+    let e = element(ui, label);
+    let (p, s) = (e.absolute_position(), e.size());
+    tap(ui, p.x + s.width / 2., p.y + s.height / 2.);
+}
+
+/// Open the title-bar command field, type a query and run the first match.
+fn run_command(ui: &EditorWindow, query: &str, by_keyboard: bool) {
+    use slint::platform::{Key, WindowEvent};
+    if by_keyboard {
+        send(
+            ui,
+            WindowEvent::KeyPressed {
+                text: Key::Control.into(),
+            },
+        );
+        keys(ui, "k");
+        send(
+            ui,
+            WindowEvent::KeyReleased {
+                text: Key::Control.into(),
+            },
+        );
+    } else {
+        let field = if ui.get_rtl() {
+            "بحث أو أمر سريع (Ctrl+K)"
+        } else {
+            "Search or run a command (Ctrl+K)"
+        };
+        press(ui, field);
+    }
+    keys(ui, query);
+    keys(ui, &String::from(char::from(Key::Return)));
+}
+
+#[test]
+fn title_bar_reaches_existing_commands() {
+    use rosoom_slint::PaletteItem;
+    let ui = window();
+    ui.window().set_size(slint::LogicalSize::new(1360., 840.));
+    // Every suite app is listed, and this one is always present.
+    let installed = ui.get_installed();
+    assert_eq!(installed.row_count(), 7);
+    assert_eq!(installed.row_data(5), Some(true));
+    // The command field runs existing editor commands, by click or Ctrl+K.
+    run_command(&ui, "ellipse", false);
+    assert_eq!(ui.get_nodes(), 1);
+    run_command(&ui, "undo", true);
+    assert_eq!(ui.get_nodes(), 0);
+    run_command(&ui, "appearance", false);
+    assert!(ui.get_dark());
+    run_command(&ui, "english", true);
+    assert!(!ui.get_rtl());
+    run_command(&ui, "save as", false);
+    assert!(ui.get_dialog_open());
+    ui.set_dialog_open(false);
+
+    // Click every title-bar control, in both directions. Window actions are
+    // recorded, then run through the kit as in the app; launches are only
+    // recorded, so no other app or browser starts from a test.
+    let actions = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let (log, weak) = (actions.clone(), ui.as_weak());
+    ui.on_chrome(move |a| {
+        log.borrow_mut().push(a.to_string());
+        maktab_kit::window::act(&weak.unwrap(), &a);
+    });
+    let log = actions.clone();
+    ui.on_launch(move |i| log.borrow_mut().push(format!("launch{i}")));
+    let take = || std::mem::take(&mut *actions.borrow_mut());
+    for rtl in [true, false] {
+        ui.set_rtl(rtl);
+        let t = |ar: &'static str, en: &'static str| if rtl { ar } else { en };
+        // Start from the canvas, like a user returning to the title bar.
+        click(&ui, 300., 300., false);
+        take();
+
+        // Quick save opens Save As.
+        press(&ui, t("حفظ (Ctrl+S)", "Save (Ctrl+S)"));
+        assert!(ui.get_dialog_open(), "quick save, rtl={rtl}");
+        ui.set_dialog_open(false);
+
+        let nodes = ui.get_nodes();
+        // The command field opens the palette; Return runs the first match.
+        press(
+            &ui,
+            t(
+                "بحث أو أمر سريع (Ctrl+K)",
+                "Search or run a command (Ctrl+K)",
+            ),
+        );
+        assert!(
+            present(&ui, t("اكتب أمراً…", "Type a command…")),
+            "palette, rtl={rtl}"
+        );
+        keys(&ui, t("بيضاوي", "ellipse"));
+        keys(&ui, &String::from(char::from(slint::platform::Key::Return)));
+        assert_eq!(ui.get_nodes(), nodes + 1, "palette command, rtl={rtl}");
+        assert!(!present(&ui, t("اكتب أمراً…", "Type a command…")));
+
+        // Theme and language pills.
+        let dark = ui.get_dark();
+        press(
+            &ui,
+            t(
+                "تبديل المظهر الداكن والفاتح",
+                "Switch dark and light appearance",
+            ),
+        );
+        assert_eq!(ui.get_dark(), !dark, "theme pill, rtl={rtl}");
+        press(&ui, t("Switch to English", "التبديل إلى العربية"));
+        assert_eq!(ui.get_rtl(), !rtl, "language pill, rtl={rtl}");
+        ui.set_rtl(rtl);
+
+        // The app button opens the suite switcher; a pick goes to launch.
+        let app = t(
+            "رسوم · التبديل بين تطبيقات مكتب",
+            "Rosoom · Switch Maktab apps",
+        );
+        press(&ui, app);
+        assert!(
+            present(
+                &ui,
+                t(
+                    "حزمة مكتب · التبديل السريع (7 تطبيقات)",
+                    "Maktab Suite · Quick Switch (7 Apps)"
+                )
+            ),
+            "switcher open, rtl={rtl}"
+        );
+        let nosos = t("نصوص", "Nosos");
+        let row = i_slint_backend_testing::ElementRoot::root_element(&ui)
+            .query_descendants()
+            .match_predicate(move |e| e.accessible_label().is_some_and(|l| l.starts_with(nosos)))
+            .find_first()
+            .expect("Nosos row in the switcher");
+        // The popup hangs 38px below the bar, 236px wide, flush with the
+        // start zone; its elements report positions inside the popup.
+        let (p, s) = (row.absolute_position(), row.size());
+        let left = if rtl { 1360. - 10. - 236. } else { 10. };
+        tap(&ui, left + p.x + s.width / 2., 38. + p.y + s.height / 2.);
+        assert_eq!(take(), ["launch1"], "switcher pick, rtl={rtl}");
+
+        // Window buttons, mirrored by direction: close at the window edge.
+        let close = element(&ui, t("إغلاق", "Close")).absolute_position().x;
+        let minimize = element(&ui, t("تصغير", "Minimize")).absolute_position().x;
+        assert!(
+            if rtl {
+                close < minimize
+            } else {
+                close > minimize
+            },
+            "rtl={rtl}"
+        );
+        press(&ui, t("تصغير", "Minimize"));
+        assert_eq!(take(), ["minimize"], "rtl={rtl}");
+        press(&ui, t("تكبير", "Maximize"));
+        assert_eq!(take(), ["maximize"], "rtl={rtl}");
+        assert!(ui.window().is_maximized(), "maximize, rtl={rtl}");
+        press(&ui, t("استعادة", "Restore"));
+        assert_eq!(take(), ["maximize"], "rtl={rtl}");
+        assert!(!ui.window().is_maximized(), "restore, rtl={rtl}");
+        // Close goes through the close request, so unsaved changes still ask.
+        press(&ui, t("إغلاق", "Close"));
+        assert_eq!(take(), ["close"], "rtl={rtl}");
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
+        assert!(ui.get_confirm_close(), "unsaved prompt, rtl={rtl}");
+        ui.set_confirm_close(false);
+
+        // Empty bar space, between the start zone and the command field,
+        // reports plain clicks; the kit pairs two into maximize.
+        let field = element(
+            &ui,
+            t(
+                "بحث أو أمر سريع (Ctrl+K)",
+                "Search or run a command (Ctrl+K)",
+            ),
+        );
+        let x = if rtl {
+            field.absolute_position().x + field.size().width + 14.
+        } else {
+            field.absolute_position().x - 14.
+        };
+        tap(&ui, x, 20.);
+        tap(&ui, x, 20.);
+        assert_eq!(take(), ["click", "click"], "empty bar, rtl={rtl}");
+        assert!(ui.window().is_maximized(), "double-click, rtl={rtl}");
+        ui.window().set_maximized(false);
+    }
+    // The command field filters in either language and by shortcut.
+    let items = slint::ModelRc::new(slint::VecModel::from(vec![
+        PaletteItem {
+            id: 0,
+            ar: "تراجع".into(),
+            en: "Undo".into(),
+            keys: "Ctrl+Z".into(),
+        },
+        PaletteItem {
+            id: 1,
+            ar: "إضافة صفحة".into(),
+            en: "Add page".into(),
+            keys: "".into(),
+        },
+    ]));
+    for (query, hits) in [("", 2), ("صفحة", 1), ("ctrl+z", 1), ("zoom", 0)] {
+        assert_eq!(
+            ui.invoke_filter_commands(items.clone(), query.into())
+                .row_count(),
+            hits,
+            "{query}"
+        );
+    }
+}
