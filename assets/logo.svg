@@ -1,23 +1,25 @@
 <svg width="128" height="128" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2=".4" y2="1">
-      <stop stop-color="#9ff3f0"/>
-      <stop offset=".53" stop-color="#49d4da"/>
-      <stop offset="1" stop-color="#16a2b9"/>
+    <linearGradient id="bg" x1="0" y1="0" x2=".45" y2="1">
+      <stop stop-color="#67e8f9"/>
+      <stop offset=".5" stop-color="#06b6d4"/>
+      <stop offset="1" stop-color="#155e75"/>
     </linearGradient>
     <linearGradient id="ink" x2="0" y2="1">
-      <stop stop-color="#11485b"/>
-      <stop offset="1" stop-color="#092939"/>
-    </linearGradient>
-    <linearGradient id="paper" x2=".2" y2="1">
-      <stop stop-color="#fff"/>
-      <stop offset="1" stop-color="#e2fcff"/>
+      <stop stop-color="#083344"/>
+      <stop offset="1" stop-color="#041f2a"/>
     </linearGradient>
   </defs>
-  <path fill="url(#tile)" d="M64 2C90 2 103 2 114 13S126 38 126 64 125 104 114 115 90 126 64 126 25 126 14 115 2 90 2 64 3 24 14 13 38 2 64 2Z"/>
-  <path fill="url(#ink)" d="M41 35H74Q92 35 92 53V77H80V55Q80 47 72 47H41Z"/>
-  <path fill="url(#ink)" d="M64 41A23 23 0 1 1 18 41A23 23 0 1 1 64 41Z"/>
-  <path fill="url(#paper)" d="M53 41A12 12 0 1 1 29 41A12 12 0 1 1 53 41Z"/>
-  <path fill="url(#ink)" d="M82 59Q86 55 90 59L112 81Q116 85 112 89L90 111Q86 115 82 111L60 89Q56 85 60 81Z"/>
-  <path fill="url(#paper)" d="M84 73Q86 71 88 73L98 83Q100 85 98 87L88 97Q86 99 84 97L74 87Q72 85 74 83Z"/>
+  <path fill="url(#bg)" d="M64 2C90 2 103 2 114 13S126 38 126 64 125 104 114 115 90 126 64 126 25 126 14 115 2 90 2 64 3 24 14 13 38 2 64 2Z"/>
+  <!-- Fluid Bézier curve connecting precision diagram nodes -->
+  <path fill="none" stroke="url(#ink)" stroke-width="11" stroke-linecap="round" d="M36 40C72 40 56 88 92 88"/>
+  <!-- Crisp tangent handle line -->
+  <line x1="36" y1="40" x2="88" y2="40" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" opacity=".8"/>
+  <circle cx="88" cy="40" r="6" fill="#ffffff"/>
+  <!-- Start rounded-square node -->
+  <rect x="20" y="24" width="32" height="32" rx="10" fill="url(#ink)"/>
+  <rect x="29" y="33" width="14" height="14" rx="4.5" fill="#ffffff"/>
+  <!-- End decision diamond node -->
+  <path fill="url(#ink)" d="M88 64Q92 60 96 64L112 80Q116 84 112 88L96 104Q92 108 88 104L72 88Q68 84 72 80Z"/>
+  <path fill="#ffffff" d="M90 75Q92 73 94 75L101 82Q103 84 101 86L94 93Q92 95 90 93L83 86Q81 84 83 82Z"/>
 </svg>
