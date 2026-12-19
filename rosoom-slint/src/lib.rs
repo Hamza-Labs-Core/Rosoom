@@ -2,7 +2,9 @@
 //! Import RosoomViewer from src/viewer.slint in the host or use ViewerWindow.
 mod editor;
 use anyhow::{Context, Result};
-pub use editor::{Command, EditorWindow, Field, Gesture, PaletteItem, editor};
+pub use editor::{
+    Command, EditorWindow, Field, Gesture, PaletteItem, TooltipState, ViewerWindow, editor,
+};
 use rosoom_core::{Document, Page};
 use rosoom_render::{LocalText, viewport_report};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
@@ -12,62 +14,6 @@ use std::sync::{
     mpsc,
 };
 
-slint::slint! {
- #[edition = "1.19"]
- import { RosoomViewer } from "src/viewer.slint";
- import { AboutSlint,Button } from "std-widgets.slint";
- export component ViewerWindow inherits Window {
-    title: "رسوم  •  Rosoom";
-    icon: @image-url("../assets/logo.png");
-    default-font-family: "Alexandria";
-    preferred-width: 960px;
-    preferred-height: 640px;
-    in property <image> frame;
-    in property <[string]> pages;
-    in property <int> page;
-    in property <string> status;
-    in property <bool> page-partial;
-    in-out property <bool> dark;
-    callback request-page(int);
-    callback hit-link(float,float);
-    callback link(string);
-    in property <float> detail-x;
-    in property <float> detail-y;
-    in property <float> detail-width;
-    in property <float> detail-height;
-    in property <image> detail;
-    out property <float> zoom: view.zoom;
-    out property <float> pan-x: view.pan-x;
-    out property <float> sheet-height: view.sheet-height;
-    public function scroll(d:float,x:float,y:float){ view.scroll(d,x,y); }
-    public function fit() { view.fit(); }
-    callback request-detail(float,float,float,float,float,float);
-    view := RosoomViewer {
-        about => { dialog.show(); }
-        detail:root.detail;
-detail-x:root.detail-x;
-detail-y:root.detail-y;
-detail-width:root.detail-width;
-detail-height:root.detail-height;
-        request-detail(x,y,w,h,cw,ch) => {root.request-detail(x,y,w,h,cw,ch);}
-        frame: root.frame; pages: root.pages; page: root.page;
-        dark <=> root.dark; status: root.status;
-        request-page(i) => { root.request-page(i); }
-        hit-link(x,y) => { root.hit-link(x,y); }
-    }
-    dialog := PopupWindow {
-        x: (root.width - self.width)/2; y: (root.height - self.height)/2;
-        width: min(460px,root.width); height: min(400px,root.height);
-        Rectangle { background: #ffffff; }
-        VerticalLayout {
-            padding: 16px;
-            Text { text: "حول رسوم"; font-size: 20px; horizontal-alignment: right; }
-            AboutSlint {}
-            Button { text: "إغلاق"; clicked => { dialog.close(); } }
-        }
-    }
- }
-}
 fn preview_status(partial: bool) -> slint::SharedString {
     if partial {
         "معاينة جزئية بسبب تعقيد الرسم".into()

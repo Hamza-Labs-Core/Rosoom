@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Alexandria is the UI typeface. Diagram pixels come from rosoom-render, not from this font.
 import "../../assets/fonts/Alexandria.ttf";
+import { IconButton, AppIcons } from "@maktab-kit/kit.slint";
+import { DiagramIcons } from "icons.slint";
 component Tool inherits Rectangle {
     in property <string> label;
     in property <bool> active;
@@ -67,13 +69,13 @@ export component RosoomViewer inherits Rectangle {
     VerticalLayout {
         HorizontalLayout {
             height: 56px; padding: 11px; spacing: 4px;
-            Tool { label: root.dark ? "فاتح" : "داكن"; dark: root.dark; activate => { root.dark = !root.dark; } }
-            Tool { label: "حول"; dark: root.dark; activate => { root.about(); } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: root.dark ? AppIcons.sun : AppIcons.moon; text: root.dark ? "المظهر الفاتح" : "المظهر الداكن"; clicked => { root.dark = !root.dark; } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.info; text: "حول رسوم"; clicked => { root.about(); } } }
             Rectangle { horizontal-stretch: 1; }
-            Tool { label: "ملاءمة"; dark: root.dark; activate => { root.fit(); } }
-            Tool { label: "−"; dark: root.dark; activate => { root.scroll(-1,0,0); } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: DiagramIcons.fit; text: "ملاءمة للنافذة"; clicked => { root.fit(); } } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.zoom-out; text: "تصغير العرض"; clicked => { root.scroll(-1,0,0); } } }
             Text { width: 56px; text: round(root.zoom*100) + "%"; color: root.ink; horizontal-alignment: center; vertical-alignment: center; }
-            Tool { label: "+"; dark: root.dark; activate => { root.scroll(1,0,0); } }
+            VerticalLayout { alignment: center; IconButton { size: 32px; icon: AppIcons.zoom-in; text: "تكبير العرض"; clicked => { root.scroll(1,0,0); } } }
             Rectangle { horizontal-stretch: 1; }
             Text { text: root.title; color: root.ink; font-size: 19px; font-weight: 700; vertical-alignment: center; }
         }

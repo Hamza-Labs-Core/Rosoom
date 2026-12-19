@@ -1,6 +1,6 @@
 [package]
 name="rosoom-slint"
-version="0.1.1"
+version="0.1.2"
 edition="2024"
 license = "MPL-2.0"
 publish=false
@@ -9,10 +9,10 @@ rosoom-core={path="../rosoom-core"}
 rosoom-render={path="../rosoom-render"}
 slint={version="=1.19.1",default-features=false,features=["std","backend-winit","unstable-winit-030","renderer-software","accessibility","compat-1-2"]}
 anyhow="1"
-maktab-kit={git="https://github.com/Hamza-Labs-Core/Maktab-Kit",tag="v0.1.0"}
+maktab-kit={git="https://github.com/Hamza-Labs-Core/Maktab-Kit",tag="v0.3.0"}
 
 [build-dependencies]
 slint-build="=1.19.1"
 
 [dev-dependencies]
-i-slint-backend-testing="=1.19.1"
+i-slint-backend-testing={version="=1.19.1",features=["renderer-software"]}
