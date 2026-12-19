@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Import RosoomViewer from src/viewer.slint in the host or use ViewerWindow.
+pub mod chrome;
 mod editor;
 use anyhow::{Context, Result};
-pub use editor::{Command, EditorWindow, Field, Gesture, editor};
+pub use editor::{Command, EditorWindow, Field, Gesture, PaletteItem, editor};
 use rosoom_core::{Document, Page};
 use rosoom_render::{LocalText, viewport_report};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};

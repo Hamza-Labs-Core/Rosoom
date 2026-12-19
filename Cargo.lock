@@ -3398,7 +3398,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3414,7 +3414,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3426,7 +3426,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
@@ -3755,6 +3755,7 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",

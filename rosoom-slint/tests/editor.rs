@@ -424,3 +424,133 @@ fn snap_uses_absolute_grid_coordinates_and_click_is_stationary() {
         (200., 140.)
     );
 }
+
+fn send(ui: &EditorWindow, event: slint::platform::WindowEvent) {
+    ui.window().dispatch_event(event);
+}
+
+fn tap(ui: &EditorWindow, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    send(ui, WindowEvent::PointerMoved { position });
+    send(
+        ui,
+        WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        },
+    );
+    send(
+        ui,
+        WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        },
+    );
+}
+
+fn keys(ui: &EditorWindow, text: &str) {
+    use slint::platform::WindowEvent;
+    for c in text.chars() {
+        let text: slint::SharedString = c.into();
+        send(ui, WindowEvent::KeyPressed { text: text.clone() });
+        send(ui, WindowEvent::KeyReleased { text });
+    }
+}
+
+/// Open the title-bar command field, type a query and run the first match.
+fn run_command(ui: &EditorWindow, query: &str, by_keyboard: bool) {
+    use slint::platform::{Key, WindowEvent};
+    if by_keyboard {
+        send(
+            ui,
+            WindowEvent::KeyPressed {
+                text: Key::Control.into(),
+            },
+        );
+        keys(ui, "k");
+        send(
+            ui,
+            WindowEvent::KeyReleased {
+                text: Key::Control.into(),
+            },
+        );
+    } else {
+        // The command field is centered in the 40px title bar.
+        tap(ui, 680., 20.);
+    }
+    keys(ui, query);
+    keys(ui, &String::from(char::from(Key::Return)));
+}
+
+#[test]
+fn title_bar_reaches_existing_commands() {
+    use rosoom_slint::PaletteItem;
+    let ui = window();
+    ui.window().set_size(slint::LogicalSize::new(1360., 840.));
+    // Every suite app is listed, and this one is always present.
+    let installed = ui.get_installed();
+    assert_eq!(installed.row_count(), 7);
+    assert_eq!(installed.row_data(5), Some(true));
+    // The command field runs existing editor commands, by click or Ctrl+K.
+    run_command(&ui, "ellipse", false);
+    assert_eq!(ui.get_nodes(), 1);
+    run_command(&ui, "undo", true);
+    assert_eq!(ui.get_nodes(), 0);
+    run_command(&ui, "appearance", false);
+    assert!(ui.get_dark());
+    run_command(&ui, "english", true);
+    assert!(!ui.get_rtl());
+    run_command(&ui, "save as", false);
+    assert!(ui.get_dialog_open());
+    ui.set_dialog_open(false);
+    // Quick save sits after the app button at the start of the bar.
+    tap(&ui, 150., 20.);
+    assert!(ui.get_dialog_open());
+    ui.set_dialog_open(false);
+    // Window buttons sit at the window edge, mirrored by direction, and the
+    // empty bar reports plain clicks (two quick ones maximize or restore).
+    let actions = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let log = actions.clone();
+    ui.on_chrome(move |a| log.borrow_mut().push(a.to_string()));
+    for (rtl, close, maximize, minimize, empty) in [
+        (true, 22., 60., 98., 320.),
+        (false, 1338., 1300., 1262., 1040.),
+    ] {
+        ui.set_rtl(rtl);
+        // Start from the canvas, like a user returning to the title bar.
+        click(&ui, 300., 300., false);
+        for x in [close, maximize, minimize, empty, empty] {
+            tap(&ui, x, 20.);
+        }
+        assert_eq!(
+            *actions.borrow(),
+            ["close", "maximize", "minimize", "click", "click"],
+            "rtl={rtl}"
+        );
+        actions.borrow_mut().clear();
+    }
+    // The command field filters in either language and by shortcut.
+    let items = slint::ModelRc::new(slint::VecModel::from(vec![
+        PaletteItem {
+            id: 0,
+            ar: "تراجع".into(),
+            en: "Undo".into(),
+            keys: "Ctrl+Z".into(),
+        },
+        PaletteItem {
+            id: 1,
+            ar: "إضافة صفحة".into(),
+            en: "Add page".into(),
+            keys: "".into(),
+        },
+    ]));
+    for (query, hits) in [("", 2), ("صفحة", 1), ("ctrl+z", 1), ("zoom", 0)] {
+        assert_eq!(
+            ui.invoke_filter_commands(items.clone(), query.into())
+                .row_count(),
+            hits,
+            "{query}"
+        );
+    }
+}

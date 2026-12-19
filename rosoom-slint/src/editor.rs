@@ -6,12 +6,12 @@ use rosoom_core::{
     edit::{AlignOp, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port, label_rtl},
     write,
 };
-use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedPixelBuffer, VecModel};
 use std::{cell::RefCell, fs, io::Read, path::Path, rc::Rc};
 
 slint::slint! {
     #[edition = "1.19"]
-    export { EditorWindow, Command, Gesture, Field, Selection, BoxView, PointView } from "src/editor.slint";
+    export { EditorWindow, Command, Gesture, Field, Selection, BoxView, PointView, PaletteItem } from "src/editor.slint";
 }
 
 const ARROWS: [Option<Arrow>; 5] = [
@@ -775,9 +775,35 @@ const PORTS: [Port; 5] = [
     Port::Center,
 ];
 
+/// Wire the Maktab title bar: window actions, suite switcher and command field.
+fn install_chrome(ui: &EditorWindow) {
+    ui.set_installed(ModelRc::new(VecModel::from(crate::chrome::installed())));
+    let weak = ui.as_weak();
+    ui.on_chrome(move |action| {
+        if let Some(ui) = weak.upgrade() {
+            crate::chrome::act(&ui, &action);
+        }
+    });
+    ui.on_launch(|index| crate::chrome::launch(index as usize));
+    let weak = ui.as_weak();
+    ui.on_geometry_changed(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_window_maximized(ui.window().is_maximized());
+        }
+    });
+    ui.on_filter_commands(|items, query| {
+        let found: Vec<PaletteItem> = items
+            .iter()
+            .filter(|c| crate::chrome::matches(&query, &[&c.ar, &c.en, &c.keys]))
+            .collect();
+        ModelRc::new(VecModel::from(found))
+    });
+}
+
 /// Open a blank editor or import a diagrams.net file. The input stays protected.
 pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
+    install_chrome(&ui);
     let weak = ui.as_weak();
     ui.window().on_close_requested(move || {
         if let Some(w) = weak.upgrade()

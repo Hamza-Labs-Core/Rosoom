@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Alexandria is the UI typeface. Diagram labels are drawn by rosoom-render with their own fonts.
 import "../../assets/fonts/Alexandria.ttf";
-import { Skin, Tool, Caption, Divider, Entry, Swatches, Rule, Preset } from "controls.slint";
+import { Tokens, Tool, Caption, Divider, Entry, Swatches, Rule, Preset } from "controls.slint";
+import { TitleBar, ResizeFrame, PaletteItem } from "titlebar.slint";
+export { PaletteItem }
 
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
 export enum Gesture { down, drag, up, cancel }
@@ -21,18 +23,18 @@ component Inspector inherits Rectangle {
     callback commit;
     callback paint(Field,color);
     callback command(Command);
-    background: Skin.page;
-    Rectangle { x: Skin.rtl ? parent.width - 1px : 0px; width: 1px; background: Skin.outer; }
+    background: Tokens.panel;
+    Rectangle { x: Tokens.rtl ? parent.width - 1px : 0px; width: 1px; background: Tokens.border-stage; }
     Flickable {
         content-width: self.width; content-height: max(self.height, sections.preferred-height);
         sections := VerticalLayout {
             x: 0px; y: 0px; width: parent.width; height: self.preferred-height;
             VerticalLayout {
                 padding: 14px; spacing: 10px;
-                Caption { text: root.item.edge ? (Skin.rtl ? "تسمية الموصل" : "Connector label") : (Skin.rtl ? "تسمية الشكل" : "Shape label"); }
+                Caption { text: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label"); }
                 Entry { live: true; value: root.item.label; rtl: root.item.rtl; enabled: root.item.node || root.item.edge; submit(v) => { root.edit(Field.label,v); } }
                 Rectangle {
-                    height: 28px; background: Skin.subtle; border-radius: 6px;
+                    height: 28px; background: Tokens.field; border-radius: 6px;
                     Tool { x: 2px; y: 2px; width: 105px; tab: true; active: !root.item.rtl; label: "English · LTR"; enabled: root.item.node || root.item.edge; clicked => { root.edit(Field.direction,"ltr"); } }
                     Tool { x: 109px; y: 2px; width: 105px; tab: true; active: root.item.rtl; label: "العربية · RTL"; enabled: root.item.node || root.item.edge; clicked => { root.edit(Field.direction,"rtl"); } }
                 }
@@ -40,7 +42,7 @@ component Inspector inherits Rectangle {
             Rule {}
             if !root.item.edge: VerticalLayout {
                 padding: 14px; spacing: 8px;
-                Caption { text: Skin.rtl ? "الأبعاد والموضع" : "Geometry"; }
+                Caption { text: Tokens.rtl ? "الأبعاد والموضع" : "Geometry"; }
                 HorizontalLayout {
                     spacing: 8px;
                     Entry { width: 104px; label: "X"; value: "" + root.item.left; enabled: root.item.node; submit(v) => { root.stage-edit(Field.x,v); } commit => { root.commit(); } }
@@ -51,30 +53,30 @@ component Inspector inherits Rectangle {
                     Entry { width: 104px; label: "W"; value: "" + root.item.w; enabled: root.item.node; submit(v) => { root.stage-edit(Field.width,v); } commit => { root.commit(); } }
                     Entry { width: 104px; label: "H"; value: "" + root.item.h; enabled: root.item.node; submit(v) => { root.stage-edit(Field.height,v); } commit => { root.commit(); } }
                 }
-                Entry { label: Skin.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: root.item.node; submit(v) => { root.stage-edit(Field.rotation,v); } commit => { root.commit(); } }
+                Entry { label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: root.item.node; submit(v) => { root.stage-edit(Field.rotation,v); } commit => { root.commit(); } }
             }
             if !root.item.edge: Rule {}
             if !root.item.edge: VerticalLayout {
                 padding: 14px; spacing: 10px;
-                if !root.item.text-box: Caption { text: Skin.rtl ? "التعبئة" : "Fill"; }
+                if !root.item.text-box: Caption { text: Tokens.rtl ? "التعبئة" : "Fill"; }
                 if !root.item.text-box: Swatches { fill-row: true; selected: root.item.fill; picked(c) => { if root.item.node { root.paint(Field.fill,c); } } }
-                Caption { text: Skin.rtl ? "لون النص" : "Ink"; }
+                Caption { text: Tokens.rtl ? "لون النص" : "Ink"; }
                 Swatches { selected: root.item.ink; picked(c) => { if root.item.node { root.paint(Field.ink,c); } } }
             }
             if !root.item.text-box: Rule {}
             if !root.item.text-box: VerticalLayout {
                 padding: 14px; spacing: 10px;
-                Caption { text: Skin.rtl ? "الحدود" : "Stroke"; }
+                Caption { text: Tokens.rtl ? "الحدود" : "Stroke"; }
                 Swatches { selected: root.item.stroke; picked(c) => { if root.item.node || root.item.edge { root.paint(Field.stroke,c); } } }
-                Entry { label: Skin.rtl ? "السُمك" : "Width"; value: "" + root.item.weight; enabled: root.item.node || root.item.edge; submit(v) => { root.stage-edit(Field.weight,v); } commit => { root.commit(); } }
+                Entry { label: Tokens.rtl ? "السُمك" : "Width"; value: "" + root.item.weight; enabled: root.item.node || root.item.edge; submit(v) => { root.stage-edit(Field.weight,v); } commit => { root.commit(); } }
             }
             if root.item.edge: VerticalLayout {
                 padding: 14px; spacing: 10px;
-                Caption { text: Skin.rtl ? "رؤوس الأسهم" : "Arrowheads"; }
+                Caption { text: Tokens.rtl ? "رؤوس الأسهم" : "Arrowheads"; }
                 HorizontalLayout {
                     spacing: 8px;
-                    Tool { width: 104px; label: ["—","◀","〈","◆","●"][root.item.start-kind] + (Skin.rtl ? "  البداية" : "  Start"); active: root.item.start-arrow; clicked => { root.command(Command.start-arrow); } }
-                    Tool { width: 104px; label: (Skin.rtl ? "النهاية  " : "End  ") + ["—","▶","〉","◆","●"][root.item.end-kind]; active: root.item.end-arrow; clicked => { root.command(Command.end-arrow); } }
+                    Tool { width: 104px; label: ["—","◀","〈","◆","●"][root.item.start-kind] + (Tokens.rtl ? "  البداية" : "  Start"); active: root.item.start-arrow; clicked => { root.command(Command.start-arrow); } }
+                    Tool { width: 104px; label: (Tokens.rtl ? "النهاية  " : "End  ") + ["—","▶","〉","◆","●"][root.item.end-kind]; active: root.item.end-arrow; clicked => { root.command(Command.end-arrow); } }
                 }
             }
         }
@@ -84,12 +86,22 @@ component Inspector inherits Rectangle {
 export component EditorWindow inherits Window {
     title: "رسوم  •  Rosoom";
     icon: @image-url("../../assets/logo.png");
+    // The editor draws its own Maktab title bar, see titlebar.slint.
+    no-frame: true;
     default-font-family: "Alexandria";
     preferred-width: 1360px; preferred-height: 840px;
     min-width: 1024px; min-height: 540px;
-    background: Skin.page;
-    in-out property <bool> rtl <=> Skin.rtl;
-    out property <bool> dark <=> Skin.dark;
+    background: Tokens.base;
+    in-out property <bool> rtl <=> Tokens.rtl;
+    out property <bool> dark <=> Tokens.dark;
+    in property <bool> window-maximized;
+    in property <[bool]> installed;
+    callback chrome(string);
+    callback launch(int);
+    callback geometry-changed();
+    pure callback filter-commands([PaletteItem], string) -> [PaletteItem];
+    changed width => { root.geometry-changed(); }
+    changed height => { root.geometry-changed(); }
     in-out property <bool> rail-open: true;
     in-out property <bool> inspector-open: true;
     in-out property <bool> grid;
@@ -148,12 +160,79 @@ export component EditorWindow inherits Window {
     }
     public function save-as() { root.file-dialog(false); }
     function fit() { root.zoom = 1; root.pan-x = 0px; root.pan-y = 0px; }
+    // Every entry runs a command the editor already offers elsewhere.
+    private property <[PaletteItem]> palette: [
+        { id: 0, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+S" },
+        { id: 1, ar: "تصدير نسخة (.drawio / .svg / .png)", en: "Export a copy (.drawio / .svg / .png)", keys: "" },
+        { id: 2, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
+        { id: 3, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
+        { id: 4, ar: "أداة التحديد", en: "Select tool", keys: "V" },
+        { id: 5, ar: "أداة التوصيل", en: "Connect tool", keys: "C" },
+        { id: 6, ar: "حذف التحديد", en: "Delete selection", keys: "Del" },
+        { id: 7, ar: "إحضار للأمام", en: "Bring to front", keys: "" },
+        { id: 8, ar: "إرسال للخلف", en: "Send to back", keys: "" },
+        { id: 9, ar: "محاذاة لليسار", en: "Align left", keys: "" },
+        { id: 10, ar: "محاذاة للوسط", en: "Align center", keys: "" },
+        { id: 11, ar: "محاذاة لليمين", en: "Align right", keys: "" },
+        { id: 12, ar: "محاذاة للأعلى", en: "Align top", keys: "" },
+        { id: 13, ar: "محاذاة للمنتصف", en: "Align middle", keys: "" },
+        { id: 14, ar: "محاذاة للأسفل", en: "Align bottom", keys: "" },
+        { id: 15, ar: "إدراج مستطيل", en: "Insert rectangle", keys: "R" },
+        { id: 16, ar: "إدراج مستطيل مستدير", en: "Insert rounded rectangle", keys: "" },
+        { id: 17, ar: "إدراج شكل بيضاوي", en: "Insert ellipse", keys: "O" },
+        { id: 18, ar: "إدراج معيّن", en: "Insert diamond", keys: "D" },
+        { id: 19, ar: "إدراج أسطوانة", en: "Insert cylinder", keys: "" },
+        { id: 20, ar: "إدراج متوازي أضلاع", en: "Insert parallelogram", keys: "" },
+        { id: 21, ar: "إدراج مربع نص", en: "Insert text box", keys: "T" },
+        { id: 22, ar: "إضافة صفحة", en: "Add page", keys: "" },
+        { id: 23, ar: "حذف الصفحة الحالية", en: "Delete current page", keys: "" },
+        { id: 24, ar: "إظهار أو إخفاء الأشكال والصفحات", en: "Show or hide shapes and pages", keys: "" },
+        { id: 25, ar: "إظهار أو إخفاء الخصائص", en: "Show or hide inspector", keys: "" },
+        { id: 26, ar: "إظهار أو إخفاء الشبكة", en: "Show or hide grid", keys: "" },
+        { id: 27, ar: "تكبير العرض", en: "Zoom in", keys: "" },
+        { id: 28, ar: "تصغير العرض", en: "Zoom out", keys: "" },
+        { id: 29, ar: "ملاءمة الصفحة", en: "Fit page", keys: "" },
+        { id: 30, ar: "رأس سهم البداية", en: "Start arrowhead", keys: "" },
+        { id: 31, ar: "رأس سهم النهاية", en: "End arrowhead", keys: "" },
+        { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
+        { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
+    ];
+    public function open-palette() { if !root.confirm-close && !root.dialog-open { titlebar.open-palette(); } }
+    function palette-run(id: int) {
+        keys.focus();
+        if id == 0 { root.save-as(); }
+        else if id == 1 { root.file-dialog(true); }
+        else if id == 2 { if root.can-undo { root.command(Command.undo); } }
+        else if id == 3 { if root.can-redo { root.command(Command.redo); } }
+        else if id == 4 { root.command(Command.select); }
+        else if id == 5 { root.command(Command.connect); }
+        else if id == 6 { if root.selection.node || root.selection.edge { root.command(Command.remove); } }
+        else if id == 7 { if root.selection.node { root.command(Command.front); } }
+        else if id == 8 { if root.selection.node { root.command(Command.back); } }
+        else if id >= 9 && id <= 14 {
+            if root.boxes.length > 1 { root.command([Command.left,Command.center,Command.right,Command.top,Command.middle,Command.bottom][id - 9]); }
+        }
+        else if id >= 15 && id <= 21 { root.insert(id - 15); }
+        else if id == 22 { root.command(Command.add-page); }
+        else if id == 23 { if root.pages.length > 1 { root.command(Command.delete-page); } }
+        else if id == 24 { root.toggle-rail(); }
+        else if id == 25 { root.toggle-inspector(); }
+        else if id == 26 { root.grid = !root.grid; }
+        else if id == 27 { root.zoom = min(4,root.zoom + 0.1); }
+        else if id == 28 { root.zoom = max(0.25,root.zoom - 0.1); }
+        else if id == 29 { root.fit(); }
+        else if id == 30 { if root.selection.edge { root.command(Command.start-arrow); } }
+        else if id == 31 { if root.selection.edge { root.command(Command.end-arrow); } }
+        else if id == 32 { root.toggle-theme(); }
+        else if id == 33 { root.toggle-language(); }
+    }
     changed page => { root.fit(); }
     forward-focus: keys;
     keys := FocusScope {
         capture-key-pressed(e) => {
             if e.text == Key.Escape { root.confirm-close = false; root.dialog-open = false; root.command(Command.select); self.focus(); return accept; }
             if root.confirm-close || root.dialog-open || !e.modifiers.control { return reject; }
+            if e.text == "k" || e.text == "K" { root.open-palette(); return accept; }
             if e.text == "s" || e.text == "S" { root.save-as(); return accept; }
             if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
             if e.text == "z" || e.text == "Z" { root.command(Command.undo); return accept; }
@@ -170,52 +249,43 @@ export component EditorWindow inherits Window {
             if e.text == "t" { root.insert(6); return accept; }
             return reject;
         }
+        titlebar := TitleBar {
+            y: 0px; width: parent.width;
+            document: root.doc-name != "" ? root.doc-name : root.rtl ? "رسم بلا عنوان" : "Untitled diagram";
+            saved: root.doc-name != "" && !root.dirty;
+            unsaved: root.dirty;
+            maximized: root.window-maximized;
+            installed: root.installed;
+            commands: root.palette;
+            chrome(action) => { root.chrome(action); }
+            save => { if !root.confirm-close && !root.dialog-open { root.save-as(); } }
+            toggle-theme => { root.toggle-theme(); }
+            toggle-language => { root.toggle-language(); }
+            launch(i) => { root.launch(i); }
+            command(id) => { root.palette-run(id); }
+            filter(items, query) => { return root.filter-commands(items, query); }
+        }
         Rectangle {
-            width: 48px; x: root.rtl ? parent.width - self.width : 0px; background: #000000;
-            Image { x: 9px; y: 13px; width: 30px; height: 30px; source: @image-url("../../assets/logo.png"); }
-            Tool { x: 7px; y: 62px; rail: true; glyph: true; label: "◫"; hint: root.rtl ? "الأشكال" : "Shapes"; active: root.rail-open; clicked => { root.toggle-rail(); } }
-            Tool { x: 7px; y: 104px; rail: true; glyph: true; label: "⊞"; hint: root.rtl ? "الشبكة" : "Grid"; active: root.grid; clicked => { root.grid = !root.grid; } }
-            Tool { x: 7px; y: 146px; rail: true; glyph: true; label: "☷"; hint: root.rtl ? "الخصائص" : "Inspector"; active: root.inspector-open; clicked => { root.toggle-inspector(); } }
-            Rectangle { x: 14px; y: parent.height - 52px; width: 20px; height: 1px; background: #ffffff24; }
-            Tool { x: 7px; y: parent.height - 45px; rail: true; glyph: true; label: "⇩"; hint: root.rtl ? "تصدير" : "Export"; clicked => { root.file-dialog(true); } }
+            y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
+            width: 48px; x: root.rtl ? parent.width - self.width : 0px; background: Tokens.panel;
+            Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Tokens.border-stage; }
+            Tool { x: 7px; y: 12px; rail: true; glyph: true; icon: "M4 4 H20 V20 H4 Z M9.5 4 V20"; label: "◫"; hint: root.rtl ? "الأشكال" : "Shapes"; active: root.rail-open; clicked => { root.toggle-rail(); } }
+            Tool { x: 7px; y: 54px; rail: true; glyph: true; icon: "M4 4 H20 V20 H4 Z M12 4 V20 M4 12 H20"; label: "⊞"; hint: root.rtl ? "الشبكة" : "Grid"; active: root.grid; clicked => { root.grid = !root.grid; } }
+            Tool { x: 7px; y: 96px; rail: true; glyph: true; icon: "M4 4 H20 V20 H4 Z M14.5 4 V20 M17 8 H17.5 M17 12 H17.5"; label: "☷"; hint: root.rtl ? "الخصائص" : "Inspector"; active: root.inspector-open; clicked => { root.toggle-inspector(); } }
+            Rectangle { x: 14px; y: parent.height - 52px; width: 20px; height: 1px; background: Tokens.border-card; }
+            Tool { x: 7px; y: parent.height - 45px; rail: true; glyph: true; icon: "M12 4 V15 M7 10.5 L12 15.5 L17 10.5 M5 20 H19"; label: "⇩"; hint: root.rtl ? "تصدير" : "Export"; clicked => { root.file-dialog(true); } }
         }
         main := Rectangle {
             x: root.rtl ? 0px : 48px; width: parent.width - 48px;
+            y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
             Rectangle {
-                y: 0px; height: 46px;
-                Rectangle { y: parent.height - 1px; height: 1px; background: Skin.outer; }
+                y: 0px; height: 44px; background: Tokens.panel;
+                Rectangle { y: 43px; height: 1px; background: Tokens.border-stage; }
                 FlexboxLayout {
                     flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap;
-                    alignment: stretch; cross-axis-alignment: center;
-                    padding-left: 16px; padding-right: 16px; spacing: 8px;
-                    Rectangle {
-                        width: 104px; height: 30px; border-radius: 6px; border-width: 1px; border-color: Skin.line; background: Skin.subtle;
-                        Text { text: "مكتب  Maktab"; color: Skin.ink; font-size: 13px; font-weight: 600; vertical-alignment: center; horizontal-alignment: center; }
-                    }
-                    Text {
-                        width: 298px; text: root.doc-name != "" ? root.doc-name : root.rtl ? "رسم بلا عنوان" : "Untitled diagram";
-                        horizontal-alignment: root.rtl ? right : left; overflow: elide;
-                        font-size: 13.5px; font-weight: 600; color: Skin.ink;
-                    }
-                    FlexboxLayout {
-                        flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap;
-                        width: 80px; height: 24px; cross-axis-alignment: center; spacing: 6px;
-                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: root.dirty ? #e37435 : #6cbf86; }
-                        Text { font-size: 11.5px; color: Skin.muted; text: root.dirty ? (root.rtl ? "غير محفوظ" : "Unsaved") : (root.rtl ? "محفوظ" : "Saved"); }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    Tool { width: 94px; label: root.rtl ? "حفظ باسم" : "Save As…"; ghost: true; clicked => { root.save-as(); } }
-                    Tool { width: 92px; label: root.rtl ? "تصدير  ⇩" : "⇩  Export"; primary: true; clicked => { keys.focus(); root.file-dialog(true); } }
-                }
-            }
-            Rectangle {
-                y: 46px; height: 44px;
-                Rectangle { y: 43px; height: 1px; background: Skin.inner; }
-                FlexboxLayout {
-                    flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap;
-                    padding-left: 14px; padding-right: 14px; spacing: 4px; cross-axis-alignment: center;
-                    Tool { glyph: true; label: "↶"; hint: root.rtl ? "تراجع" : "Undo"; enabled: root.can-undo; clicked => { root.command(Command.undo); } }
-                    Tool { glyph: true; label: "↷"; hint: root.rtl ? "إعادة" : "Redo"; enabled: root.can-redo; clicked => { root.command(Command.redo); } }
+                    padding-left: 14px; padding-right: 14px; spacing: 4px; cross-axis-alignment: center; alignment: stretch;
+                    Tool { glyph: true; mirror: true; icon: "M9 14 L4 9 L9 4 M4 9 H14.5 A5.5 5.5 0 0 1 14.5 20 H11"; label: "↶"; hint: root.rtl ? "تراجع" : "Undo"; enabled: root.can-undo; clicked => { root.command(Command.undo); } }
+                    Tool { glyph: true; mirror: true; icon: "M15 14 L20 9 L15 4 M20 9 H9.5 A5.5 5.5 0 0 0 9.5 20 H13"; label: "↷"; hint: root.rtl ? "إعادة" : "Redo"; enabled: root.can-redo; clicked => { root.command(Command.redo); } }
                     Divider {}
                     Tool { label: root.rtl ? "تحديد" : "Select"; active: !root.connecting; clicked => { root.command(Command.select); } }
                     Tool { label: root.rtl ? "توصيل" : "Connect"; active: root.connecting; clicked => { root.command(Command.connect); } }
@@ -232,16 +302,18 @@ export component EditorWindow inherits Window {
                     }
                     Divider {}
                     Tool { label: root.rtl ? "شبكة" : "Grid"; active: root.grid; clicked => { root.grid = !root.grid; } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Tool { label: root.rtl ? "تصدير  ⇩" : "⇩  Export"; primary: true; clicked => { keys.focus(); root.file-dialog(true); } }
                 }
             }
 
             workspace := Rectangle {
-                y: 90px; height: parent.height - 122px;
+                y: 44px; height: parent.height - 76px;
                 if root.rail-open: Rectangle {
-                    x: root.rtl ? parent.width - self.width : 0px; width: 224px;
-                    Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Skin.outer; }
+                    x: root.rtl ? parent.width - self.width : 0px; width: 224px; background: Tokens.panel;
+                    Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Tokens.border-stage; }
                     Rectangle {
-                        x: 12px; y: 12px; width: 200px; height: 28px; border-radius: 6px; background: Skin.chip;
+                        x: 12px; y: 12px; width: 200px; height: 28px; border-radius: 6px; background: Tokens.control;
                         Tool { x: root.rtl ? 100px : 2px; y: 2px; width: 98px; tab: true; active: !root.page-tab; label: root.rtl ? "الأشكال" : "Shapes"; clicked => { root.page-tab = false; } }
                         Tool { x: root.rtl ? 2px : 100px; y: 2px; width: 98px; tab: true; active: root.page-tab; label: root.rtl ? "الصفحات" : "Pages"; clicked => { root.page-tab = true; } }
                     }
@@ -258,8 +330,8 @@ export component EditorWindow inherits Window {
                         y: 51px; height: parent.height - 101px; content-width: self.width; content-height: max(self.height,root.pages.length * 40px + 20px);
                         for name[i] in root.pages: Rectangle {
                             x: 10px; width: 204px; height: 36px; y: 10px + i * 40px; border-radius: 6px;
-                            background: i == root.page ? Skin.chip : area.has-hover ? Skin.hover : transparent;
-                            Text { x: 9px; width: parent.width - 18px; text: name; overflow: elide; color: i == root.page ? Skin.ink : Skin.muted; font-size: 12px; font-weight: i == root.page ? 600 : 400; vertical-alignment: center; horizontal-alignment: root.rtl ? right : left; }
+                            background: i == root.page ? Tokens.control : area.has-hover ? Tokens.surface : transparent;
+                            Text { x: 9px; width: parent.width - 18px; text: name; overflow: elide; color: i == root.page ? Tokens.ink : Tokens.ink-body; font-size: 12px; font-weight: i == root.page ? 600 : 400; vertical-alignment: center; horizontal-alignment: root.rtl ? right : left; }
                             area := TouchArea { clicked => { root.switch-page(i); } }
                         }
                     }
@@ -280,18 +352,18 @@ export component EditorWindow inherits Window {
                 }
                 stage := Rectangle {
                     x: root.rtl ? root.end-size : root.start-size;
-                    width: parent.width - root.start-size - root.end-size; clip: true; background: Skin.stage;
+                    width: parent.width - root.start-size - root.end-size; clip: true; background: Tokens.canvas;
                     sheet := Rectangle {
                         x: (parent.width - self.width)/2 + root.pan-x;
                         y: (parent.height - self.height)/2 + root.pan-y;
                         width: root.doc-width * root.scale * 1px; height: root.doc-height * root.scale * 1px;
-                        background: Skin.page; border-width: 1px; border-color: Skin.outer; border-radius: 10px;
+                        background: Tokens.panel; border-width: 1px; border-color: Tokens.border-stage; border-radius: 10px;
                         clip: true;
                         Image { x: 0px; y: 0px; width: 100%; height: 100%; source: root.frame; image-fit: fill; }
                         if root.grid: Rectangle {
                             property <length> step: root.grid-spacing * root.scale * 1px;
-                            for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: Skin.dark ? #ffffff14 : #0000000d; }
-                            for i in min(2500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: Skin.dark ? #ffffff14 : #0000000d; }
+                            for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: Tokens.dark ? #ffffff14 : #0000000d; }
+                            for i in min(2500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: Tokens.dark ? #ffffff14 : #0000000d; }
                         }
                     }
                     for b in root.boxes: Rectangle {
@@ -299,24 +371,24 @@ export component EditorWindow inherits Window {
                         y: sheet.y + b.top * root.scale * 1px;
                         width: b.w * root.scale * 1px; height: b.h * root.scale * 1px;
                         transform-rotation: b.angle * 1deg;
-                        border-width: 1.5px; border-color: Skin.blue;
+                        border-width: 1.5px; border-color: Tokens.accent;
                         if !root.connecting: Rectangle {
                             for k in 9: Rectangle {
                                 visible: k != 4;
                                 x: mod(k,3) * parent.width/2 - 4px; y: floor(k/3) * parent.height/2 - 4px;
-                                width: 8px; height: 8px; border-width: 1.5px; border-color: Skin.blue; background: white;
+                                width: 8px; height: 8px; border-width: 1.5px; border-color: Tokens.accent; background: white;
                             }
                         }
                     }
                     for pt in root.ports: Rectangle {
                         x: sheet.x + pt.x * root.scale * 1px - 4px; y: sheet.y + pt.y * root.scale * 1px - 4px;
-                        width: 8px; height: 8px; border-radius: 4px; background: Skin.blue; border-color: white; border-width: 1px;
+                        width: 8px; height: 8px; border-radius: 4px; background: Tokens.accent; border-color: white; border-width: 1px;
                     }
                     for pt in root.route: Rectangle {
                         x: sheet.x + pt.x * root.scale * 1px; y: sheet.y + pt.y * root.scale * 1px - 1px;
-                        width: pt.length * root.scale * 1px; height: 2px; background: Skin.blue;
+                        width: pt.length * root.scale * 1px; height: 2px; background: Tokens.accent;
                         transform-origin: {x: 0px, y: 1px}; transform-rotation: pt.angle * 1deg;
-                        Rectangle { x: -3px; y: -2px; width: 6px; height: 6px; border-radius: 3px; background: Skin.blue; }
+                        Rectangle { x: -3px; y: -2px; width: 6px; height: 6px; border-radius: 3px; background: Tokens.accent; }
                     }
                     canvas := TouchArea {
                         property <float> px: (self.mouse-x - sheet.x)/1px/root.scale;
@@ -357,9 +429,9 @@ export component EditorWindow inherits Window {
                     }
                     if root.connecting || root.error != "": Rectangle {
                         x: 12px; y: 8px; width: parent.width - 24px; height: 30px;
-                        border-radius: 6px; background: Skin.info;
+                        border-radius: 6px; background: Tokens.accent-soft;
                         Text {
-                            color: Skin.info-ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+                            color: Tokens.accent-ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; overflow: elide;
                             text: root.error != "" ? root.error : root.awaiting-target ? (root.rtl ? "اختر منفذ الوجهة" : "Choose a target port") : (root.rtl ? "اختر منفذ البداية" : "Choose a source port");
                         }
                         TouchArea { clicked => { root.error = ""; } }
@@ -368,13 +440,12 @@ export component EditorWindow inherits Window {
             }
 
             Rectangle {
-                y: parent.height - 32px; height: 32px;
-                Rectangle { y: 0px; height: 1px; background: Skin.outer; }
+                y: parent.height - 32px; height: 32px; background: Tokens.card;
+                Rectangle { y: 0px; height: 1px; background: Tokens.border-stage; }
                 FlexboxLayout {
                     flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap; alignment: stretch; cross-axis-alignment: center;
                     padding-left: 14px; padding-right: 14px; spacing: 8px;
-                    Text { color: Skin.muted; font-size: 11.5px; text: root.rtl ? "صفحة " + (root.page + 1) + " من " + root.pages.length + "     " + root.nodes + " شكل     " + root.edges + " موصل" : "Page " + (root.page + 1) + " of " + root.pages.length + "     " + root.nodes + " nodes     " + root.edges + " edges"; }
-                    Tool { quiet: true; label: root.rtl ? "العربية · RTL" : "English · LTR"; clicked => { root.toggle-language(); } }
+                    Text { color: Tokens.ink-body; font-size: 11.5px; text: root.rtl ? "صفحة " + (root.page + 1) + " من " + root.pages.length + "     " + root.nodes + " شكل     " + root.edges + " موصل" : "Page " + (root.page + 1) + " of " + root.pages.length + "     " + root.nodes + " nodes     " + root.edges + " edges"; }
                     Rectangle { horizontal-stretch: 1; }
                     HorizontalLayout {
                         height: 30px; width: 116px;
@@ -382,20 +453,19 @@ export component EditorWindow inherits Window {
                         Tool { width: 56px; label: round(root.zoom * 100) + "%"; clicked => { root.fit(); } }
                         Tool { label: "+"; quiet: true; clicked => { root.zoom = min(4,root.zoom + 0.1); } }
                     }
-                    Tool { quiet: true; label: root.dark ? (root.rtl ? "فاتح ☼" : "☼ Light") : (root.rtl ? "داكن ☾" : "☾ Dark"); clicked => { root.toggle-theme(); } }
                 }
             }
         }
         if root.confirm-close: Rectangle {
-            background: #00000029;
+            background: Tokens.scrim;
             TouchArea {}
             Rectangle {
                 width: 384px; height: 128px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
-                background: Skin.page; border-color: Skin.outer; border-width: 1px; border-radius: 10px;
+                background: Tokens.popover; border-color: Tokens.border-control; border-width: 1px; border-radius: 10px;
                 VerticalLayout {
                     padding: 16px; spacing: 12px;
                     Text {
-                        font-size: 13.5px; font-weight: 600; color: Skin.ink;
+                        font-size: 13.5px; font-weight: 600; color: Tokens.ink;
                         horizontal-alignment: root.rtl ? right : left;
                         text: root.rtl ? "إغلاق الرسم دون حفظ التغييرات؟" : "Discard unsaved changes?";
                     }
@@ -408,24 +478,24 @@ export component EditorWindow inherits Window {
             }
         }
         if root.dialog-open: Rectangle {
-            background: #00000029;
+            background: Tokens.scrim;
             TouchArea {}
             Rectangle {
                 width: 480px; height: 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
-                background: Skin.page; border-color: Skin.outer; border-width: 1px; border-radius: 10px;
+                background: Tokens.popover; border-color: Tokens.border-control; border-width: 1px; border-radius: 10px;
                 VerticalLayout {
                     padding: 16px; spacing: 10px;
                     Caption { text: root.exporting ? (root.rtl ? "تصدير نسخة · .drawio / .svg / .png" : "Export a copy · .drawio / .svg / .png") : (root.rtl ? "حفظ باسم · .drawio" : "Save as · .drawio"); }
                     Rectangle {
-                        height: 30px; border-radius: 6px; border-width: 1px; border-color: filename.has-focus ? Skin.cursor : Skin.line; background: Skin.subtle;
+                        height: 30px; border-radius: 6px; border-width: 1px; border-color: filename.has-focus ? Tokens.focus : Tokens.border-card; background: Tokens.field;
                         filename := TextInput {
                             x: 8px; width: parent.width - 16px; vertical-alignment: center;
-                            color: Skin.ink; font-size: 12px; text: root.exporting ? "diagram.svg" : "diagram.drawio";
+                            color: Tokens.ink; font-size: 12px; text: root.exporting ? "diagram.svg" : "diagram.drawio";
                             accepted => { root.write-file(self.text,root.exporting); }
                         }
                     }
                     Text {
-                        font-size: 12px; color: Skin.muted; wrap: word-wrap; horizontal-alignment: root.rtl ? right : left;
+                        font-size: 12px; color: Tokens.ink-body; wrap: word-wrap; horizontal-alignment: root.rtl ? right : left;
                         text: root.error != "" ? root.error : root.simplified
                             ? (root.rtl ? "يُحفظ الرسم بنسخة مبسّطة دون مجموعات أو بيانات وصفية وبأنماط مبسّطة. اختر مسارًا جديدًا." : "This copy flattens groups, omits metadata and simplifies styles. Choose a new path.")
                             : (root.rtl ? "أدخل مسار ملف جديد. لن يتم استبدال أي ملف موجود." : "Enter a new file path. Existing files are protected.");
@@ -438,5 +508,8 @@ export component EditorWindow inherits Window {
                 }
             }
         }
+        // A hairline outline keeps the frameless window distinct from what is behind it.
+        if !root.window-maximized: Rectangle { border-width: 1px; border-color: Tokens.border-control; }
+        ResizeFrame { enabled: !root.window-maximized; chrome(action) => { root.chrome(action); } }
     }
 }
