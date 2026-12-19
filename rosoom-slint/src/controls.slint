@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-import { Tokens } from "tokens.slint";
+import { Tokens } from "@maktab-kit/kit.slint";
 export { Tokens }
+
+/// Rosoom chrome shades the kit's tokens do not name: input fields and the
+/// ink on the cyan accent.
+export global Look {
+    out property <color> field: Tokens.dark ? #1f232b : #eef1f6;
+    out property <color> on-accent: #04252c;
+}
 
 export component Caption inherits Text {
     color: Tokens.ink-muted; font-weight: 600; font-size: 11px;
@@ -33,16 +40,16 @@ export component Tool inherits Rectangle {
     background: rail ? (active ? Tokens.control : hit.has-hover ? Tokens.surface : transparent)
         : primary ? (hit.has-hover ? Tokens.accent-hover : Tokens.accent)
         : active ? (tab ? Tokens.panel : Tokens.accent)
-        : hit.has-hover ? Tokens.surface : ghost ? Tokens.field : transparent;
+        : hit.has-hover ? Tokens.surface : ghost ? Look.field : transparent;
     txt := Text {
         visible: root.icon == "";
         text: root.label;
         font-size: root.glyph ? 17px : root.quiet || root.tab ? 11.5px : 12.5px;
         font-weight: root.primary || (root.tab && root.active) ? 600 : 500;
         color: root.rail ? (root.active ? Tokens.ink : Tokens.ink-body)
-            : root.primary ? Tokens.on-accent
+            : root.primary ? Look.on-accent
             : root.tab ? (root.active ? Tokens.ink : Tokens.ink-body)
-            : root.active ? Tokens.on-accent : root.quiet ? Tokens.ink-body : Tokens.ink-secondary;
+            : root.active ? Look.on-accent : root.quiet ? Tokens.ink-body : Tokens.ink-secondary;
         horizontal-alignment: center; vertical-alignment: center;
     }
     if root.icon != "": Path {
@@ -82,7 +89,7 @@ export component Entry inherits Rectangle {
     callback submit(string);
     callback commit;
     height: 30px;
-    background: Tokens.field; border-radius: 6px;
+    background: Look.field; border-radius: 6px;
     border-width: 1px; border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
     changed value => { if input.text != root.value { input.text = root.value; } }
     HorizontalLayout {

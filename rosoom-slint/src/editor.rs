@@ -6,13 +6,14 @@ use rosoom_core::{
     edit::{AlignOp, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port, label_rtl},
     write,
 };
-use slint::{ComponentHandle, Image, Model, ModelRc, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 use std::{cell::RefCell, fs, io::Read, path::Path, rc::Rc};
 
-slint::slint! {
-    #[edition = "1.19"]
-    export { EditorWindow, Command, Gesture, Field, Selection, BoxView, PointView, PaletteItem } from "src/editor.slint";
-}
+// src/editor.slint, compiled by build.rs with the Maktab-Kit library.
+slint::include_modules!();
+
+/// This app in the Maktab suite.
+const APP: maktab_kit::App = maktab_kit::App::Rosoom;
 
 const ARROWS: [Option<Arrow>; 5] = [
     None,
@@ -775,29 +776,41 @@ const PORTS: [Port; 5] = [
     Port::Center,
 ];
 
-/// Wire the Maktab title bar: window actions, suite switcher and command field.
+/// Wire the Maktab-Kit title bar: window actions, suite switcher, command
+/// field and Windows 11 Snap Layouts on the maximize button.
 fn install_chrome(ui: &EditorWindow) {
-    ui.set_installed(ModelRc::new(VecModel::from(crate::chrome::installed())));
+    use maktab_kit::{commands, snap, suite, window};
+    ui.set_installed(suite::installed_model(APP));
     let weak = ui.as_weak();
     ui.on_chrome(move |action| {
         if let Some(ui) = weak.upgrade() {
-            crate::chrome::act(&ui, &action);
+            window::act(&ui, &action);
         }
     });
-    ui.on_launch(|index| crate::chrome::launch(index as usize));
-    let weak = ui.as_weak();
-    ui.on_geometry_changed(move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.set_window_maximized(ui.window().is_maximized());
-        }
-    });
+    ui.on_launch(|index| suite::launch(APP, index));
     ui.on_filter_commands(|items, query| {
-        let found: Vec<PaletteItem> = items
-            .iter()
-            .filter(|c| crate::chrome::matches(&query, &[&c.ar, &c.en, &c.keys]))
-            .collect();
-        ModelRc::new(VecModel::from(found))
+        commands::filter(&items, &query, |c: &PaletteItem| {
+            [c.ar.clone(), c.en.clone(), c.keys.clone()]
+        })
     });
+    snap::install(
+        ui,
+        snap::Hooks {
+            rect: |ui: &EditorWindow| snap::ButtonRect {
+                x: ui.get_maximize_x(),
+                y: ui.get_maximize_y(),
+                width: ui.get_maximize_width(),
+                height: ui.get_maximize_height(),
+            },
+            state: |ui: &EditorWindow, hovered, pressed| {
+                ui.set_maximize_hovered(hovered);
+                ui.set_maximize_pressed(pressed);
+            },
+            toggle: |ui: &EditorWindow| ui.invoke_chrome("maximize".into()),
+            // The save, export and discard dialogs cover the whole window.
+            covered: |ui: &EditorWindow| ui.get_dialog_open() || ui.get_confirm_close(),
+        },
+    );
 }
 
 /// Open a blank editor or import a diagrams.net file. The input stays protected.

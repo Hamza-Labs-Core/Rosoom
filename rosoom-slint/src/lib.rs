@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Import RosoomViewer from src/viewer.slint in the host or use ViewerWindow.
-pub mod chrome;
 mod editor;
 use anyhow::{Context, Result};
 pub use editor::{Command, EditorWindow, Field, Gesture, PaletteItem, editor};
