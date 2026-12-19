@@ -2535,8 +2535,8 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.1.0"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.1.0#e2d267b58312e0dd63a044c8730cbf695139edff"
+version = "0.3.0"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.3.0#efc7a91e69b1c82fedcae53f0a4e0c00b3c00d36"
 dependencies = [
  "slint",
  "windows-sys 0.61.2",
@@ -3655,7 +3655,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3671,7 +3671,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3683,7 +3683,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",

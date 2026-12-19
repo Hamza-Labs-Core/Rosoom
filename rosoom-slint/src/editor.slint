@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // The chrome (title bar, tokens, UI font, window behaviour) comes from
 // Maktab-Kit. Diagram labels are drawn by rosoom-render with their own fonts.
-import { TitleBar, ChromeKeys, ResizeFrame, PaletteItem, Accents } from "@maktab-kit/kit.slint";
+import {
+    TitleBar, ChromeKeys, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton,
+    StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
+} from "@maktab-kit/kit.slint";
 import { Tokens, Look, Tool, Caption, Divider, Entry, Swatches, Rule, Preset } from "controls.slint";
-export { PaletteItem }
+import { DiagramIcons } from "icons.slint";
+export { PaletteItem, TooltipState }
+export { ViewerWindow } from "viewer-window.slint";
 
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
 export enum Gesture { down, drag, up, cancel }
@@ -35,8 +40,10 @@ component Inspector inherits Rectangle {
                 Entry { live: true; value: root.item.label; rtl: root.item.rtl; enabled: root.item.node || root.item.edge; submit(v) => { root.edit(Field.label,v); } }
                 Rectangle {
                     height: 28px; background: Look.field; border-radius: 6px;
-                    Tool { x: 2px; y: 2px; width: 105px; tab: true; active: !root.item.rtl; label: "English · LTR"; enabled: root.item.node || root.item.edge; clicked => { root.edit(Field.direction,"ltr"); } }
-                    Tool { x: 109px; y: 2px; width: 105px; tab: true; active: root.item.rtl; label: "العربية · RTL"; enabled: root.item.node || root.item.edge; clicked => { root.edit(Field.direction,"rtl"); } }
+                    IconButton { x: Tokens.rtl ? 109px : 2px; y: 2px; width: 105px; height: 24px; checked: !root.item.rtl; icon: FormatIcons.paragraph-ltr;
+                        text: Tokens.rtl ? "التسمية من اليسار إلى اليمين" : "Label left to right"; enabled: root.item.node || root.item.edge; clicked => { root.edit(Field.direction,"ltr"); } }
+                    IconButton { x: Tokens.rtl ? 2px : 109px; y: 2px; width: 105px; height: 24px; checked: root.item.rtl; icon: FormatIcons.paragraph-rtl;
+                        text: Tokens.rtl ? "التسمية من اليمين إلى اليسار" : "Label right to left"; enabled: root.item.node || root.item.edge; clicked => { root.edit(Field.direction,"rtl"); } }
                 }
             }
             Rule {}
@@ -75,8 +82,10 @@ component Inspector inherits Rectangle {
                 Caption { text: Tokens.rtl ? "رؤوس الأسهم" : "Arrowheads"; }
                 HorizontalLayout {
                     spacing: 8px;
-                    Tool { width: 104px; label: ["—","◀","〈","◆","●"][root.item.start-kind] + (Tokens.rtl ? "  البداية" : "  Start"); active: root.item.start-arrow; clicked => { root.command(Command.start-arrow); } }
-                    Tool { width: 104px; label: (Tokens.rtl ? "النهاية  " : "End  ") + ["—","▶","〉","◆","●"][root.item.end-kind]; active: root.item.end-arrow; clicked => { root.command(Command.end-arrow); } }
+                    Tool { width: 104px; label: ["—","◀","〈","◆","●"][root.item.start-kind] + (Tokens.rtl ? "  البداية" : "  Start");
+                        tip: Tokens.rtl ? "تغيير رأس سهم البداية" : "Change the start arrowhead"; active: root.item.start-arrow; clicked => { root.command(Command.start-arrow); } }
+                    Tool { width: 104px; label: (Tokens.rtl ? "النهاية  " : "End  ") + ["—","▶","〉","◆","●"][root.item.end-kind];
+                        tip: Tokens.rtl ? "تغيير رأس سهم النهاية" : "Change the end arrowhead"; active: root.item.end-arrow; clicked => { root.command(Command.end-arrow); } }
                 }
             }
         }
@@ -281,11 +290,11 @@ export component EditorWindow inherits Window {
                 y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
                 width: 48px; x: root.rtl ? parent.width - self.width : 0px; background: Tokens.panel;
                 Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Tokens.border-stage; }
-                Tool { x: 7px; y: 12px; rail: true; glyph: true; icon: "M4 4 H20 V20 H4 Z M9.5 4 V20"; label: "◫"; hint: root.rtl ? "الأشكال" : "Shapes"; active: root.rail-open; clicked => { root.toggle-rail(); } }
-                Tool { x: 7px; y: 54px; rail: true; glyph: true; icon: "M4 4 H20 V20 H4 Z M12 4 V20 M4 12 H20"; label: "⊞"; hint: root.rtl ? "الشبكة" : "Grid"; active: root.grid; clicked => { root.grid = !root.grid; } }
-                Tool { x: 7px; y: 96px; rail: true; glyph: true; icon: "M4 4 H20 V20 H4 Z M14.5 4 V20 M17 8 H17.5 M17 12 H17.5"; label: "☷"; hint: root.rtl ? "الخصائص" : "Inspector"; active: root.inspector-open; clicked => { root.toggle-inspector(); } }
+                IconButton { x: 8px; y: 12px; size: 32px; icon: AppIcons.sidebar; directional: true; text: root.rtl ? "الأشكال" : "Shapes"; checked: root.rail-open; clicked => { root.toggle-rail(); } }
+                IconButton { x: 8px; y: 54px; size: 32px; icon: DiagramIcons.grid; text: root.rtl ? "الشبكة" : "Grid"; checked: root.grid; clicked => { root.grid = !root.grid; } }
+                IconButton { x: 8px; y: 96px; size: 32px; icon: AppIcons.inspector; text: root.rtl ? "الخصائص" : "Inspector"; checked: root.inspector-open; clicked => { root.toggle-inspector(); } }
                 Rectangle { x: 14px; y: parent.height - 52px; width: 20px; height: 1px; background: Tokens.border-card; }
-                Tool { x: 7px; y: parent.height - 45px; rail: true; glyph: true; icon: "M12 4 V15 M7 10.5 L12 15.5 L17 10.5 M5 20 H19"; label: "⇩"; hint: root.rtl ? "تصدير" : "Export"; clicked => { root.file-dialog(true); } }
+                IconButton { x: 8px; y: parent.height - 44px; size: 32px; icon: AppIcons.export; text: root.rtl ? "تصدير" : "Export"; clicked => { root.file-dialog(true); } }
             }
             main := Rectangle {
                 x: root.rtl ? 0px : 48px; width: parent.width - 48px;
@@ -296,24 +305,27 @@ export component EditorWindow inherits Window {
                     FlexboxLayout {
                         flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap;
                         padding-left: 14px; padding-right: 14px; spacing: 4px; cross-axis-alignment: center; alignment: stretch;
-                        Tool { glyph: true; mirror: true; icon: "M9 14 L4 9 L9 4 M4 9 H14.5 A5.5 5.5 0 0 1 14.5 20 H11"; label: "↶"; hint: root.rtl ? "تراجع" : "Undo"; enabled: root.can-undo; clicked => { root.command(Command.undo); } }
-                        Tool { glyph: true; mirror: true; icon: "M15 14 L20 9 L15 4 M20 9 H9.5 A5.5 5.5 0 0 0 9.5 20 H13"; label: "↷"; hint: root.rtl ? "إعادة" : "Redo"; enabled: root.can-redo; clicked => { root.command(Command.redo); } }
+                        IconButton { icon: EditIcons.undo; directional: true; text: root.rtl ? "تراجع" : "Undo"; shortcut: "Ctrl+Z"; enabled: root.can-undo; clicked => { root.command(Command.undo); } }
+                        IconButton { icon: EditIcons.redo; directional: true; text: root.rtl ? "إعادة" : "Redo"; shortcut: "Ctrl+Y"; enabled: root.can-redo; clicked => { root.command(Command.redo); } }
                         Divider {}
-                        Tool { label: root.rtl ? "تحديد" : "Select"; active: !root.connecting; clicked => { root.command(Command.select); } }
-                        Tool { label: root.rtl ? "توصيل" : "Connect"; active: root.connecting; clicked => { root.command(Command.connect); } }
-                        Tool { label: root.rtl ? "+ شكل" : "+ Shape"; clicked => { root.insert(0); } }
-                        Tool { label: root.rtl ? "حذف" : "Delete"; enabled: root.selection.node || root.selection.edge; clicked => { root.command(Command.remove); } }
+                        IconButton { icon: DiagramIcons.select; text: root.rtl ? "تحديد" : "Select"; shortcut: "V"; checked: !root.connecting; clicked => { root.command(Command.select); } }
+                        IconButton { icon: DiagramIcons.connect; text: root.rtl ? "توصيل" : "Connect"; shortcut: "C"; checked: root.connecting; clicked => { root.command(Command.connect); } }
+                        IconButton { icon: InsertIcons.shape; text: root.rtl ? "إضافة شكل" : "Add shape"; shortcut: "R"; clicked => { root.insert(0); } }
+                        IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف" : "Delete"; shortcut: "Delete"; enabled: root.selection.node || root.selection.edge; clicked => { root.command(Command.remove); } }
                         Divider {}
-                        Tool { label: root.rtl ? "للأمام" : "Front"; enabled: root.selection.node; clicked => { root.command(Command.front); } }
-                        Tool { label: root.rtl ? "للخلف" : "Back"; enabled: root.selection.node; clicked => { root.command(Command.back); } }
+                        IconButton { icon: DiagramIcons.bring-front; text: root.rtl ? "إحضار للأمام" : "Bring to front"; enabled: root.selection.node; clicked => { root.command(Command.front); } }
+                        IconButton { icon: DiagramIcons.send-back; text: root.rtl ? "إرسال للخلف" : "Send to back"; enabled: root.selection.node; clicked => { root.command(Command.back); } }
                         Divider {}
-                        for op[i] in [Command.left,Command.center,Command.right,Command.top,Command.middle,Command.bottom]: Tool {
+                        // Left and right are the page's sides, whatever the language.
+                        for op[i] in [Command.left,Command.center,Command.right,Command.top,Command.middle,Command.bottom]: IconButton {
                             enabled: root.boxes.length > 1;
-                            label: root.rtl ? ["يسار","وسط","يمين","أعلى","منتصف","أسفل"][i] : ["Left","Center","Right","Top","Middle","Bottom"][i];
+                            icon: [DiagramIcons.align-left, DiagramIcons.align-center, DiagramIcons.align-right, DiagramIcons.align-top, DiagramIcons.align-middle, DiagramIcons.align-bottom][i];
+                            text: root.rtl ? ["محاذاة إلى اليسار","توسيط أفقي","محاذاة إلى اليمين","محاذاة إلى الأعلى","توسيط عمودي","محاذاة إلى الأسفل"][i]
+                                : ["Align left","Align center","Align right","Align top","Align middle","Align bottom"][i];
                             clicked => { root.command(op); }
                         }
                         Divider {}
-                        Tool { label: root.rtl ? "شبكة" : "Grid"; active: root.grid; clicked => { root.grid = !root.grid; } }
+                        IconButton { icon: DiagramIcons.grid; text: root.rtl ? "شبكة" : "Grid"; checked: root.grid; clicked => { root.grid = !root.grid; } }
                         Rectangle { horizontal-stretch: 1; }
                         Tool { label: root.rtl ? "تصدير  ⇩" : "⇩  Export"; primary: true; clicked => { keys.focus(); root.file-dialog(true); } }
                     }
@@ -326,8 +338,8 @@ export component EditorWindow inherits Window {
                         Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Tokens.border-stage; }
                         Rectangle {
                             x: 12px; y: 12px; width: 200px; height: 28px; border-radius: 6px; background: Tokens.control;
-                            Tool { x: root.rtl ? 100px : 2px; y: 2px; width: 98px; tab: true; active: !root.page-tab; label: root.rtl ? "الأشكال" : "Shapes"; clicked => { root.page-tab = false; } }
-                            Tool { x: root.rtl ? 2px : 100px; y: 2px; width: 98px; tab: true; active: root.page-tab; label: root.rtl ? "الصفحات" : "Pages"; clicked => { root.page-tab = true; } }
+                            IconButton { x: root.rtl ? 100px : 2px; y: 2px; width: 98px; height: 24px; checked: !root.page-tab; icon: InsertIcons.shape; text: root.rtl ? "مكتبة الأشكال" : "Shape library"; clicked => { root.page-tab = false; } }
+                            IconButton { x: root.rtl ? 2px : 100px; y: 2px; width: 98px; height: 24px; checked: root.page-tab; icon: NavIcons.thumbnails; text: root.rtl ? "الصفحات" : "Pages"; clicked => { root.page-tab = true; } }
                         }
                         Rule { y: 50px; }
                         if !root.page-tab: Flickable {
@@ -349,8 +361,8 @@ export component EditorWindow inherits Window {
                         }
                         if root.page-tab: HorizontalLayout {
                             x: 10px; y: parent.height - 40px; width: 204px; height: 30px; spacing: 8px;
-                            Tool { width: 98px; ghost: true; label: root.rtl ? "+ صفحة" : "+ Page"; clicked => { root.command(Command.add-page); } }
-                            Tool { width: 98px; ghost: true; label: root.rtl ? "حذف" : "Delete"; enabled: root.pages.length > 1; clicked => { root.command(Command.delete-page); } }
+                            IconButton { icon: EditIcons.new; text: root.rtl ? "صفحة جديدة" : "New page"; clicked => { root.command(Command.add-page); } }
+                            IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف الصفحة" : "Delete page"; enabled: root.pages.length > 1; clicked => { root.command(Command.delete-page); } }
                         }
                     }
                     if root.inspector-open: Inspector {
@@ -442,9 +454,14 @@ export component EditorWindow inherits Window {
                         if root.connecting || root.error != "": Rectangle {
                             x: 12px; y: 8px; width: parent.width - 24px; height: 30px;
                             border-radius: 6px; background: Tokens.accent-soft;
+                            StateIcon { x: root.rtl ? parent.width - 24px : 8px; y: 7px; state: root.error != "" ? StateKind.error : StateKind.custom;
+                                icon: InsertIcons.link; color: Tokens.accent-ink;
+                                text: root.error != "" ? root.error : (root.rtl ? "وضع التوصيل" : "Connecting"); }
                             Text {
+                                x: 28px; width: parent.width - 56px;
                                 color: Tokens.accent-ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; overflow: elide;
                                 text: root.error != "" ? root.error : root.awaiting-target ? (root.rtl ? "اختر منفذ الوجهة" : "Choose a target port") : (root.rtl ? "اختر منفذ البداية" : "Choose a source port");
+                                accessible-role: none;
                             }
                             TouchArea { clicked => { root.error = ""; } }
                         }
@@ -460,10 +477,10 @@ export component EditorWindow inherits Window {
                         Text { color: Tokens.ink-body; font-size: 11.5px; text: root.rtl ? "صفحة " + (root.page + 1) + " من " + root.pages.length + "     " + root.nodes + " شكل     " + root.edges + " موصل" : "Page " + (root.page + 1) + " of " + root.pages.length + "     " + root.nodes + " nodes     " + root.edges + " edges"; }
                         Rectangle { horizontal-stretch: 1; }
                         HorizontalLayout {
-                            height: 30px; width: 116px;
-                            Tool { label: "−"; quiet: true; clicked => { root.zoom = max(0.25,root.zoom - 0.1); } }
-                            Tool { width: 56px; label: round(root.zoom * 100) + "%"; clicked => { root.fit(); } }
-                            Tool { label: "+"; quiet: true; clicked => { root.zoom = min(4,root.zoom + 0.1); } }
+                            height: 28px; width: 116px; alignment: center;
+                            IconButton { icon: AppIcons.zoom-out; text: root.rtl ? "تصغير العرض" : "Zoom out"; clicked => { root.zoom = max(0.25,root.zoom - 0.1); } }
+                            Tool { width: 56px; height: 28px; label: round(root.zoom * 100) + "%"; hint: root.rtl ? "ملاءمة للنافذة" : "Fit to window"; tip: self.hint; clicked => { root.fit(); } }
+                            IconButton { icon: AppIcons.zoom-in; text: root.rtl ? "تكبير العرض" : "Zoom in"; clicked => { root.zoom = min(4,root.zoom + 0.1); } }
                         }
                     }
                 }
@@ -483,7 +500,7 @@ export component EditorWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment: end; spacing: 8px;
-                            Tool { ghost: true; label: root.rtl ? "تجاهل" : "Discard"; clicked => { root.discard(); } }
+                            IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "تجاهل التغييرات" : "Discard changes"; clicked => { root.discard(); } }
                             Tool { primary: true; label: root.rtl ? "متابعة التحرير" : "Keep editing"; clicked => { root.confirm-close = false; keys.focus(); } }
                         }
                     }
@@ -514,7 +531,7 @@ export component EditorWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment: end; spacing: 8px;
-                            Tool { ghost: true; label: root.rtl ? "إلغاء" : "Cancel"; clicked => { root.dialog-open = false; root.error = ""; keys.focus(); } }
+                            IconButton { icon: AppIcons.close; text: root.rtl ? "إلغاء" : "Cancel"; shortcut: "Esc"; clicked => { root.dialog-open = false; root.error = ""; keys.focus(); } }
                             Tool { primary: true; label: root.exporting ? (root.rtl ? "تصدير" : "Export") : (root.rtl ? "حفظ" : "Save"); clicked => { root.write-file(filename.text,root.exporting); } }
                         }
                     }
@@ -523,6 +540,8 @@ export component EditorWindow inherits Window {
             // A hairline outline keeps the frameless window distinct from what is behind it.
             if !root.maximized: Rectangle { border-width: 1px; border-color: Tokens.border-control; }
             ResizeFrame { enabled: !root.maximized; chrome(action) => { root.chrome(action); } }
+            // The window's one tooltip bubble, above everything.
+            TooltipLayer { width: 100%; height: 100%; }
         }
     }
 }

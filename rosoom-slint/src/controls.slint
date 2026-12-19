@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { Tokens } from "@maktab-kit/kit.slint";
+import { Tokens, Tooltip, Icon, FormatIcons } from "@maktab-kit/kit.slint";
 export { Tokens }
 
 /// Rosoom chrome shades the kit's tokens do not name: input fields and the
@@ -31,6 +31,8 @@ export component Tool inherits Rectangle {
     in property <string> icon;
     /// Mirror the icon in right-to-left layouts (directional icons only).
     in property <bool> mirror;
+    /// A tooltip for a button whose label shows a value rather than its action.
+    in property <string> tip;
     callback clicked;
     height: rail ? 34px : tab ? 24px : 30px;
     width: rail ? 34px : icon != "" ? 30px : max(30px,txt.preferred-width + (primary ? 24px : ghost ? 20px : 12px));
@@ -70,6 +72,7 @@ export component Tool inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+    if root.tip != "": Tooltip { width: 100%; height: 100%; text: root.tip; hovered: hit.has-hover; }
     accessible-role: button;
     accessible-label: hint;
     accessible-action-default => { if root.enabled { root.clicked(); } }
@@ -116,6 +119,9 @@ export component Swatches inherits Rectangle {
     in property <bool> fill-row;
     callback picked(color);
     height: 28px;
+    private property <[string]> names: Tokens.rtl
+        ? ["أسود", "رمادي", "أزرق", "بنفسجي", "أخضر", "برتقالي", "أبيض", "بلا تعبئة"]
+        : ["Black", "Grey", "Blue", "Purple", "Green", "Orange", "White", "No fill"];
     for shade[i] in [#080808, #555555, #2686eb, #705bea, #3f8f52, #e37435, #ffffff, #00000000]: Rectangle {
         x: Tokens.rtl ? parent.width - 26px - i * 27px : i * 27px;
         width: 26px; height: 26px; y: 1px;
@@ -126,9 +132,13 @@ export component Swatches inherits Rectangle {
             width: 20px; height: 20px; x: 3px; y: 3px;
             background: shade; border-radius: 10px;
             border-width: 1.5px; border-color: Tokens.border-control;
-            if i == 7: Text { text: "∕"; color: Tokens.ink-body; horizontal-alignment: center; vertical-alignment: center; }
+            if i == 7: Icon { x: 3px; y: 3px; width: 14px; height: 14px; icon: FormatIcons.transparent; color: Tokens.ink-body; }
         }
-        TouchArea { mouse-cursor: pointer; clicked => { root.picked(shade); } }
+        swatch := TouchArea { mouse-cursor: pointer; clicked => { root.picked(shade); } }
+        Tooltip { width: 100%; height: 100%; text: root.names[i]; hovered: swatch.has-hover; }
+        accessible-role: button;
+        accessible-label: root.names[i];
+        accessible-action-default => { root.picked(shade); }
     }
 }
 
