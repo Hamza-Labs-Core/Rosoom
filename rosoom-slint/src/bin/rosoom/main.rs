@@ -1,8 +1,27 @@
 // SPDX-License-Identifier: MPL-2.0
+// A GUI program on Windows: starting it from the Start menu opens no console
+// window. `console` keeps the errors from being lost.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+mod console;
 use anyhow::Result;
 use slint::ComponentHandle;
-use std::io::Read;
-fn main() -> Result<()> {
+use std::{io::Read, process::ExitCode};
+
+/// The name of the app, for the title of a message box.
+const APP: &str = "Rosoom · رسوم";
+
+fn main() -> ExitCode {
+    console::attach();
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            console::fail(APP, &format!("{error:#}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "edit" || a == "--edit") {
         args.next();
@@ -19,7 +38,7 @@ fn main() -> Result<()> {
             .take(8 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)?;
     } else {
-        bytes.extend_from_slice(include_bytes!("../../../docs/example.drawio"))
+        bytes.extend_from_slice(include_bytes!("../../../../docs/example.drawio"))
     }
     let doc = rosoom_core::parse(&bytes)?;
     let ui = rosoom_slint::viewer(doc)?;
