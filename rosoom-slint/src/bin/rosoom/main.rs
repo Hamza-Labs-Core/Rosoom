@@ -2,8 +2,8 @@
 // A GUI program on Windows: starting it from the Start menu opens no console
 // window. `console` keeps the errors from being lost.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
-mod console;
 use anyhow::{Context, Result};
+use maktab_kit::console;
 use slint::ComponentHandle;
 use std::{io::Read, process::ExitCode};
 
