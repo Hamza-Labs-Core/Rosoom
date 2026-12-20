@@ -27,11 +27,11 @@ permissions:
 jobs:
   release:
     # kit-ref must name the same Maktab-Kit ref as `uses:`.
-    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@v0.6.0
+    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@console-and-sign-retry
     permissions:
       contents: write
     with:
-      kit-ref: v0.6.0
+      kit-ref: console-and-sign-retry
       app-name: Rosoom
       app-name-ar: رسوم
       package: rosoom-slint
