@@ -25,22 +25,25 @@ fn r21_long_dashed_edge_kills_whole_page() {
 fn r22_extreme_zoom_is_bounded() {
     let x = r#"<mxGraphModel><root><mxCell id="a" vertex="1" style="ellipse;" value="رسوم كثيرة"><mxGeometry x="0" y="0" width="99000" height="99000"/></mxCell></root></mxGraphModel>"#;
     let d = parse(x.as_bytes()).unwrap();
+    // The renderer counts its work and asks the host whether to go on at
+    // least once per band of it, so the number of times it asks measures the
+    // work done. Unlike the time taken, it is the same on a busy machine.
+    // The whole budget of a view is some 130 bands.
     let t = Instant::now();
-    let _ = viewport(
-        &d.pages[0],
-        2000,
-        2000,
+    for view in [
         Transform::from_scale(5000., 5000.).pre_translate(-49500., -10.),
-        &LocalText,
-    );
-    let _ = viewport(
-        &d.pages[0],
-        2000,
-        2000,
         Transform::from_scale(1e-6, 1e-6),
-        &LocalText,
-    );
-    assert!(t.elapsed().as_secs_f32() < 2., "{:?}", t.elapsed());
+    ] {
+        let asked = std::cell::Cell::new(0u32);
+        let _ = viewport_cancellable(&d.pages[0], 2000, 2000, view, &LocalText, &|| {
+            asked.set(asked.get() + 1);
+            false
+        });
+        assert!(asked.get() < 5000, "{view:?}: asked {} times", asked.get());
+    }
+    // A last resort against a render that never ends, far above what a
+    // loaded runner takes (2.2 s has been seen).
+    assert!(t.elapsed().as_secs_f32() < 60., "{:?}", t.elapsed());
 }
 #[test]
 fn r23_drawingml_huge_stroke_width_fails_render() {

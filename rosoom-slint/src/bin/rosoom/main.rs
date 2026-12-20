@@ -3,7 +3,7 @@
 // window. `console` keeps the errors from being lost.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod console;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use slint::ComponentHandle;
 use std::{io::Read, process::ExitCode};
 
@@ -29,14 +29,20 @@ fn run() -> Result<()> {
         let ui = rosoom_slint::editor(input.as_deref()).map_err(|_| {
             anyhow::anyhow!("Unable to open editable diagram / تعذر فتح الرسم للتحرير")
         })?;
+        // The window outlives the terminal the app was started from.
+        console::detach();
         ui.run()?;
         return Ok(());
     }
     let mut bytes = vec![];
     if let Some(file) = args.next() {
-        std::fs::File::open(file)?
+        let file = std::path::PathBuf::from(file);
+        let named = || format!("Unable to open {}", file.display());
+        std::fs::File::open(&file)
+            .with_context(named)?
             .take(8 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)?;
+            .read_to_end(&mut bytes)
+            .with_context(named)?;
     } else {
         bytes.extend_from_slice(include_bytes!("../../../../docs/example.drawio"))
     }
@@ -48,7 +54,13 @@ fn run() -> Result<()> {
             ui.set_status(url)
         }
     });
-    if let Some(output) = args.next() {
+    let picture = args.next();
+    if picture.is_none() {
+        // The window outlives the terminal the app was started from. A
+        // snapshot is a command of the terminal, and stays with it.
+        console::detach();
+    }
+    if let Some(output) = picture {
         ui.set_dark(args.next().is_some());
         let weak = ui.as_weak();
         slint::Timer::single_shot(std::time::Duration::from_millis(700), move || {

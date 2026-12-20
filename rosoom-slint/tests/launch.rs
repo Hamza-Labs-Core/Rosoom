@@ -57,5 +57,8 @@ fn an_error_reaches_standard_error_and_ends_the_app() {
     let _ = std::fs::remove_file(&missing);
     let failed = run([missing.as_os_str()]);
     assert!(!failed.status.success());
-    assert!(!failed.stderr.is_empty());
+    // The error names the file that could not be opened.
+    let said = String::from_utf8_lossy(&failed.stderr);
+    let name = missing.file_name().unwrap().to_string_lossy();
+    assert!(said.contains(&*name), "{said}");
 }
