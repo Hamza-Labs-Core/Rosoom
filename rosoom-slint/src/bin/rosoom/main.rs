@@ -1,8 +1,27 @@
 // SPDX-License-Identifier: MPL-2.0
-use anyhow::Result;
+// A GUI program on Windows: starting it from the Start menu opens no console
+// window. `console` keeps the errors from being lost.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+mod console;
+use anyhow::{Context, Result};
 use slint::ComponentHandle;
-use std::io::Read;
-fn main() -> Result<()> {
+use std::{io::Read, process::ExitCode};
+
+/// The name of the app, for the title of a message box.
+const APP: &str = "Rosoom · رسوم";
+
+fn main() -> ExitCode {
+    console::attach();
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            console::fail(APP, &format!("{error:#}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "edit" || a == "--edit") {
         args.next();
@@ -10,16 +29,22 @@ fn main() -> Result<()> {
         let ui = rosoom_slint::editor(input.as_deref()).map_err(|_| {
             anyhow::anyhow!("Unable to open editable diagram / تعذر فتح الرسم للتحرير")
         })?;
+        // The window outlives the terminal the app was started from.
+        console::detach();
         ui.run()?;
         return Ok(());
     }
     let mut bytes = vec![];
     if let Some(file) = args.next() {
-        std::fs::File::open(file)?
+        let file = std::path::PathBuf::from(file);
+        let named = || format!("Unable to open {}", file.display());
+        std::fs::File::open(&file)
+            .with_context(named)?
             .take(8 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)?;
+            .read_to_end(&mut bytes)
+            .with_context(named)?;
     } else {
-        bytes.extend_from_slice(include_bytes!("../../../docs/example.drawio"))
+        bytes.extend_from_slice(include_bytes!("../../../../docs/example.drawio"))
     }
     let doc = rosoom_core::parse(&bytes)?;
     let ui = rosoom_slint::viewer(doc)?;
@@ -29,7 +54,13 @@ fn main() -> Result<()> {
             ui.set_status(url)
         }
     });
-    if let Some(output) = args.next() {
+    let picture = args.next();
+    if picture.is_none() {
+        // The window outlives the terminal the app was started from. A
+        // snapshot is a command of the terminal, and stays with it.
+        console::detach();
+    }
+    if let Some(output) = picture {
         ui.set_dark(args.next().is_some());
         let weak = ui.as_weak();
         slint::Timer::single_shot(std::time::Duration::from_millis(700), move || {
