@@ -43,6 +43,46 @@ fn write_snapshot_png(png_bytes: &[u8], output: &Path, install_dir: Option<&Path
     rosoom_core::write::create_atomic(png_bytes, output)
 }
 
+fn finalize_snapshot_outcome(
+    snapshot_requested: bool,
+    outcome: Option<Result<(), String>>,
+) -> Result<()> {
+    if !snapshot_requested {
+        return Ok(());
+    }
+    match outcome {
+        Some(Ok(())) => Ok(()),
+        Some(Err(err)) => anyhow::bail!("{err}"),
+        None => anyhow::bail!("snapshot cancelled before output was written"),
+    }
+}
+
+fn schedule_snapshot(
+    ui: &rosoom_slint::ViewerWindow,
+    output: PathBuf,
+    install_dir: Option<PathBuf>,
+    delay: std::time::Duration,
+    outcome_slot: Rc<RefCell<Option<Result<(), String>>>>,
+) {
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(delay, move || {
+        if let Some(ui) = weak.upgrade() {
+            let result = (|| -> Result<()> {
+                let snap = ui.window().take_snapshot()?;
+                let size = rosoom_render::sk::IntSize::from_wh(snap.width(), snap.height())
+                    .ok_or_else(|| anyhow::anyhow!("empty snapshot"))?;
+                let pix = rosoom_render::sk::Pixmap::from_vec(snap.as_bytes().to_vec(), size)
+                    .ok_or_else(|| anyhow::anyhow!("snapshot"))?;
+                let png = pix.encode_png()?;
+                write_snapshot_png(&png, &output, install_dir.as_deref())?;
+                Ok(())
+            })();
+            *outcome_slot.borrow_mut() = Some(result.map_err(|err| format!("{err:#}")));
+            let _ = ui.hide();
+        }
+    });
+}
+
 fn main() -> ExitCode {
     console::attach();
     match run() {
@@ -100,35 +140,20 @@ fn run() -> Result<()> {
         // snapshot is a command of the terminal, and stays with it.
         console::detach();
     }
-    let snapshot_error: Rc<RefCell<Option<anyhow::Error>>> = Rc::new(RefCell::new(None));
+    let snapshot_requested = picture.is_some();
+    let snapshot_outcome: Rc<RefCell<Option<Result<(), String>>>> = Rc::new(RefCell::new(None));
     if let Some(output) = picture {
         ui.set_dark(snapshot_dark);
-        let weak = ui.as_weak();
-        let err_slot = snapshot_error.clone();
-        slint::Timer::single_shot(std::time::Duration::from_millis(700), move || {
-            if let Some(ui) = weak.upgrade() {
-                let result = (|| -> Result<()> {
-                    let snap = ui.window().take_snapshot()?;
-                    let size = rosoom_render::sk::IntSize::from_wh(snap.width(), snap.height())
-                        .ok_or_else(|| anyhow::anyhow!("empty snapshot"))?;
-                    let pix = rosoom_render::sk::Pixmap::from_vec(snap.as_bytes().to_vec(), size)
-                        .ok_or_else(|| anyhow::anyhow!("snapshot"))?;
-                    let png = pix.encode_png()?;
-                    write_snapshot_png(&png, &output, install_dir.as_deref())?;
-                    Ok(())
-                })();
-                if let Err(err) = result {
-                    *err_slot.borrow_mut() = Some(err);
-                }
-                let _ = ui.hide();
-            }
-        });
+        schedule_snapshot(
+            &ui,
+            output,
+            install_dir,
+            std::time::Duration::from_millis(700),
+            snapshot_outcome.clone(),
+        );
     }
     ui.run()?;
-    if let Some(err) = snapshot_error.borrow_mut().take() {
-        return Err(err);
-    }
-    Ok(())
+    finalize_snapshot_outcome(snapshot_requested, snapshot_outcome.borrow_mut().take())
 }
 
 #[cfg(test)]
@@ -164,6 +189,63 @@ mod tests {
         // Existing path outside install dir is NOT overwritten.
         assert!(write_snapshot_png(b"clobber", &safe_new, Some(&install)).is_err());
         assert_eq!(std::fs::read(&safe_new).unwrap(), b"png-bytes");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn snapshot_cancellation_before_publication_returns_error() {
+        // 1. Direct outcome contract: None when requested is an error; Some(Ok(())) succeeds.
+        let err = finalize_snapshot_outcome(true, None)
+            .expect_err("closing before snapshot output must fail");
+        assert!(
+            err.to_string()
+                .contains("snapshot cancelled before output was written"),
+            "unexpected error: {err}"
+        );
+        assert!(finalize_snapshot_outcome(true, Some(Err("encode failed".into()))).is_err());
+        assert!(finalize_snapshot_outcome(true, Some(Ok(()))).is_ok());
+        assert!(finalize_snapshot_outcome(false, None).is_ok());
+
+        // 2. End-to-end ViewerWindow closed before the 700ms snapshot timer fires.
+        i_slint_backend_testing::init_no_event_loop();
+        let base =
+            std::env::temp_dir().join(format!("rosoom-cli-snap-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let install = base.join("install");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&install).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let output = outside.join("cancelled.png");
+
+        let doc = rosoom_core::parse(include_bytes!("../../../../docs/example.drawio")).unwrap();
+        let ui = rosoom_slint::viewer_with_path(doc, None).unwrap();
+        let outcome_slot: Rc<RefCell<Option<Result<(), String>>>> = Rc::new(RefCell::new(None));
+        schedule_snapshot(
+            &ui,
+            output.clone(),
+            Some(install),
+            std::time::Duration::from_millis(700),
+            outcome_slot.clone(),
+        );
+        ui.show().unwrap();
+        // Close window immediately before the 700ms snapshot timer can publish the PNG.
+        ui.window()
+            .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        let _ = ui.hide();
+        let _ = slint::quit_event_loop();
+
+        assert!(
+            !output.exists(),
+            "cancelled snapshot must not leave output file"
+        );
+        let res = finalize_snapshot_outcome(true, outcome_slot.borrow_mut().take());
+        let err = res.expect_err("cancelled snapshot must return Err (non-zero exit)");
+        assert!(
+            err.to_string()
+                .contains("snapshot cancelled before output was written"),
+            "unexpected cancellation error: {err}"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

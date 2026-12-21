@@ -213,6 +213,7 @@ type HandoffFn =
 struct ScriptedBackend {
     check_calls: AtomicUsize,
     handoff_calls: AtomicUsize,
+    replaces_in_place: bool,
     check_fn: Mutex<CheckFn>,
     handoff_fn: Mutex<HandoffFn>,
 }
@@ -230,9 +231,41 @@ impl ScriptedBackend {
         + Send
         + 'static,
     ) -> Arc<Self> {
+        Self::with_mode(false, check_fn, handoff_fn)
+    }
+
+    fn new_in_place(
+        check_fn: impl FnMut(
+            &UpdateConfig,
+            &AtomicBool,
+            &AtomicBool,
+        ) -> Result<Option<StagedUpdate>, TransferError>
+        + Send
+        + 'static,
+        handoff_fn: impl FnMut(&UpdateConfig, &StagedUpdate, Lang) -> Result<(), UpdateError>
+        + Send
+        + 'static,
+    ) -> Arc<Self> {
+        Self::with_mode(true, check_fn, handoff_fn)
+    }
+
+    fn with_mode(
+        replaces_in_place: bool,
+        check_fn: impl FnMut(
+            &UpdateConfig,
+            &AtomicBool,
+            &AtomicBool,
+        ) -> Result<Option<StagedUpdate>, TransferError>
+        + Send
+        + 'static,
+        handoff_fn: impl FnMut(&UpdateConfig, &StagedUpdate, Lang) -> Result<(), UpdateError>
+        + Send
+        + 'static,
+    ) -> Arc<Self> {
         Arc::new(Self {
             check_calls: AtomicUsize::new(0),
             handoff_calls: AtomicUsize::new(0),
+            replaces_in_place,
             check_fn: Mutex::new(Box::new(check_fn)),
             handoff_fn: Mutex::new(Box::new(handoff_fn)),
         })
@@ -260,6 +293,10 @@ impl UpdateBackend for ScriptedBackend {
         self.handoff_calls.fetch_add(1, Ordering::SeqCst);
         let mut f = self.handoff_fn.lock().unwrap();
         f(config, staged, lang)
+    }
+
+    fn handoff_replaces_in_place(&self) -> bool {
+        self.replaces_in_place
     }
 }
 
@@ -1235,7 +1272,9 @@ fn ime_composition_and_inspector_focus_block_banner_shortcuts_and_flush_at_caret
         assert!(ui.get_has_inline_focus());
 
         // 2. Move caret to middle of "Box" (between "Bo" and "x") and start IME composition.
-        key(ui.window(), Key::End);
+        for _ in 0..4 {
+            key(ui.window(), Key::RightArrow);
+        }
         key(ui.window(), Key::LeftArrow);
         send_ime(ui.window(), "漢", "");
         assert!(ui.get_has_composition());
@@ -1263,7 +1302,9 @@ fn ime_composition_and_inspector_focus_block_banner_shortcuts_and_flush_at_caret
         send_ime(ui.window(), "", "");
         ui.invoke_edit(Field::Label, "Box".into());
         click(ui.window(), "Shape label");
-        key(ui.window(), Key::End);
+        for _ in 0..4 {
+            key(ui.window(), Key::RightArrow);
+        }
         key(ui.window(), Key::LeftArrow);
         send_ime(ui.window(), "漢", "");
         assert!(ui.get_has_composition());
@@ -1483,5 +1524,192 @@ fn keyboard_shortcuts_focus_banner_before_modifier_release_without_breaking_tab(
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn invalid_numeric_ime_input_stays_blocked_across_repeated_update_clicks_without_losing_draft() {
+    run_on_ui_thread(|| {
+        let dir = unique_test_dir("invalid-numeric-ime");
+        let cfg = test_config(&dir);
+        let input_path = dir.join("clean.drawio");
+        std::fs::write(&input_path, sample_drawio_xml()).unwrap();
+
+        let backend = ScriptedBackend::new(
+            move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
+            move |_cfg, _staged, _lang| Ok(()),
+        );
+
+        let ui = editor_with_updater(Some(&input_path), cfg, false, backend.clone()).unwrap();
+        ui.show().unwrap();
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        ui.set_rtl(false);
+
+        // Select the existing node (width=120, clean) and stage an update.
+        ui.invoke_pointer(Gesture::Down, 150., 130., false);
+        ui.invoke_pointer(Gesture::Up, 150., 130., false);
+        assert!(ui.get_selection().node);
+        assert_eq!(ui.get_selection().w, 120.);
+        assert!(!ui.get_dirty());
+
+        ui.invoke_check_updates();
+        wait_until(Duration::from_secs(5), || {
+            ui.get_update_phase() == UpdatePhase::Available
+        });
+
+        // Focus the numeric "W" inspector field and enter invalid numeric IME preedit "abc".
+        click(ui.window(), "W");
+        assert!(ui.get_has_inline_focus());
+        send_ime(ui.window(), "abc", "");
+        assert!(ui.get_has_composition());
+
+        // Attempt 1: clicking "Update now" MUST fail flush, preserve the invalid draft, and block handoff.
+        let t = ui.global::<KitText>();
+        click(ui.window(), &t.get_update_now());
+        pump();
+        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+        assert!(ui.get_dirty(), "invalid draft must keep editor dirty");
+        assert!(
+            !ui.get_error().is_empty(),
+            "invalid numeric draft must report validation error"
+        );
+        assert!(ui.window().is_visible());
+
+        // Attempt 2 (Retry on Blocked banner): MUST STILL stay blocked without consuming the invalid draft!
+        click(ui.window(), &t.get_update_retry());
+        pump();
+        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+        assert!(
+            ui.get_dirty(),
+            "repeated flush must keep invalid draft dirty"
+        );
+        assert!(
+            !ui.invoke_flush(),
+            "invalid numeric draft must remain uncommitted across repeated flushes"
+        );
+        assert!(ui.window().is_visible());
+
+        // Attempt 3 (restore Available via manual check, then click Update now a second time): STILL blocked!
+        ui.invoke_check_updates();
+        pump();
+        assert_eq!(ui.get_update_phase(), UpdatePhase::Available);
+        click(ui.window(), &t.get_update_now());
+        pump();
+        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+        assert!(ui.get_dirty());
+        assert_eq!(
+            ui.get_selection().w,
+            120.,
+            "invalid numeric draft must not corrupt committed node width"
+        );
+
+        let _ = ui.hide();
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn unix_in_place_handoff_disables_further_checks_and_skips_post_replacement_install_dir_scan() {
+    run_on_ui_thread(|| {
+        // Case 1: Unix post-replacement LaunchFailed disables further manual checks, retries, and handoffs.
+        let dir1 = unique_test_dir("unix-relaunch-failed");
+        let cfg1 = test_config(&dir1);
+        let backend1 = ScriptedBackend::new_in_place(
+            move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
+            move |_cfg, _staged, _lang| Err(UpdateError::LaunchFailed("exec failed".into())),
+        );
+        let ui1 = editor_with_updater(None, cfg1, false, backend1.clone()).unwrap();
+        ui1.show().unwrap();
+        ui1.window().set_size(LogicalSize::new(1360., 840.));
+        ui1.set_rtl(false);
+
+        ui1.invoke_check_updates();
+        wait_until(Duration::from_secs(5), || {
+            ui1.get_update_phase() == UpdatePhase::Available
+        });
+        ui1.invoke_install_update();
+        wait_until(Duration::from_secs(5), || {
+            ui1.get_update_phase() == UpdatePhase::RelaunchFailed
+        });
+        assert!(!ui1.get_update_installing());
+        assert!(ui1.get_editor_has_focus());
+        assert!(ui1.get_update_message().contains("Close and reopen Rosoom"));
+
+        // Subsequent manual check, retry, and install attempts MUST all be ignored.
+        ui1.invoke_retry_update();
+        ui1.invoke_check_updates();
+        ui1.invoke_install_update();
+        pump();
+        assert_eq!(backend1.check_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(backend1.handoff_calls.load(Ordering::SeqCst), 1);
+        let _ = ui1.hide();
+        let _ = std::fs::remove_dir_all(&dir1);
+
+        // Case 2: Unix Ok(()) skips post-replacement install_dir revalidation and exits cleanly
+        // even if the new archive placed files in install_dir during handoff.
+        let dir2 = unique_test_dir("unix-ok-skip-install-dir");
+        let cfg2 = test_config(&dir2);
+        let install_dir2 = cfg2.install_dir.clone();
+        let backend2 = ScriptedBackend::new_in_place(
+            move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
+            move |_cfg, _staged, _lang| {
+                // Simulate newly installed file inside install_dir after replacement.
+                std::fs::write(install_dir2.join("notice.txt"), b"updated").unwrap();
+                Ok(())
+            },
+        );
+        let ui2 = editor_with_updater(None, cfg2, false, backend2.clone()).unwrap();
+        ui2.show().unwrap();
+        ui2.window().set_size(LogicalSize::new(1360., 840.));
+        ui2.invoke_check_updates();
+        wait_until(Duration::from_secs(5), || {
+            ui2.get_update_phase() == UpdatePhase::Available
+        });
+        ui2.invoke_install_update();
+        wait_until(Duration::from_secs(5), || !ui2.window().is_visible());
+        assert_eq!(backend2.handoff_calls.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir2);
+
+        // Case 3: Unix Ok(()) when editor became dirty during replacement unfreezes and stays open
+        // WITHOUT a retryable staged update, and ignores further checks/installs.
+        let dir3 = unique_test_dir("unix-ok-dirty");
+        let cfg3 = test_config(&dir3);
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<Result<(), UpdateError>>();
+        let entered_tx = Mutex::new(Some(entered_tx));
+        let release_rx = Mutex::new(release_rx);
+        let backend3 = ScriptedBackend::new_in_place(
+            move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
+            move |_cfg, _staged, _lang| {
+                if let Some(tx) = entered_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                release_rx.lock().unwrap().recv().unwrap()
+            },
+        );
+        let ui3 = editor_with_updater(None, cfg3, false, backend3.clone()).unwrap();
+        ui3.show().unwrap();
+        ui3.window().set_size(LogicalSize::new(1360., 840.));
+        ui3.invoke_check_updates();
+        wait_until(Duration::from_secs(5), || {
+            ui3.get_update_phase() == UpdatePhase::Available
+        });
+        ui3.invoke_install_update();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        ui3.set_dirty(true);
+        release_tx.send(Ok(())).unwrap();
+        wait_until(Duration::from_secs(5), || !ui3.get_update_installing());
+        assert!(ui3.window().is_visible());
+        assert_eq!(ui3.get_update_phase(), UpdatePhase::Idle);
+        ui3.invoke_check_updates();
+        ui3.invoke_install_update();
+        pump();
+        assert_eq!(backend3.check_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(backend3.handoff_calls.load(Ordering::SeqCst), 1);
+        let _ = ui3.hide();
+        let _ = std::fs::remove_dir_all(&dir3);
     });
 }

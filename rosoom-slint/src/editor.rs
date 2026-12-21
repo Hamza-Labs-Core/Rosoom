@@ -532,10 +532,15 @@ impl Editor {
     }
 
     fn flush(&mut self) -> Result<()> {
-        if let Some(edit) = self.pending.take()
-            && Some(edit.origin) == self.origin()
-        {
-            self.edit(edit.field, &edit.value)?;
+        if let Some(edit) = self.pending.as_ref() {
+            if Some(edit.origin) != self.origin() {
+                self.pending = None;
+                return Ok(());
+            }
+            let field = edit.field;
+            let value = edit.value.clone();
+            self.edit(field, &value)?;
+            self.pending = None;
         }
         Ok(())
     }
@@ -1084,7 +1089,11 @@ fn editor_internal(
             return true;
         }
         let result = s.flush();
-        if s.sync(&w).is_err() || result.is_err() {
+        let synced = s.sync(&w);
+        if synced.is_err() || result.is_err() {
+            if s.pending.is_some() {
+                w.set_dirty(true);
+            }
             w.set_error(
                 if w.get_rtl() {
                     "قيمة غير صالحة"

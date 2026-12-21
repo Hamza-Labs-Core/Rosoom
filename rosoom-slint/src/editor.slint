@@ -27,7 +27,7 @@ component Inspector inherits Rectangle {
     in property <bool> frozen: false;
     callback edit(Field,string);
     callback stage-edit(Field,string);
-    callback commit;
+    callback commit() -> bool;
     callback paint(Field,color);
     callback command(Command);
     out property <bool> has-composition: label-entry.has-composition
@@ -95,15 +95,15 @@ component Inspector inherits Rectangle {
                     Caption { text: Tokens.rtl ? "الأبعاد والموضع" : "Geometry"; accessible-role: none; }
                     HorizontalLayout {
                         spacing: 8px;
-                        x-entry := Entry { width: 104px; label: "X"; value: "" + root.item.left; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.x,v); } } commit => { if !root.frozen { root.commit(); } } }
-                        y-entry := Entry { width: 104px; label: "Y"; value: "" + root.item.top; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.y,v); } } commit => { if !root.frozen { root.commit(); } } }
+                        x-entry := Entry { width: 104px; label: "X"; value: "" + root.item.left; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.x,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        y-entry := Entry { width: 104px; label: "Y"; value: "" + root.item.top; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.y,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
                     HorizontalLayout {
                         spacing: 8px;
-                        w-entry := Entry { width: 104px; label: "W"; value: "" + root.item.w; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { if !root.frozen { root.commit(); } } }
-                        h-entry := Entry { width: 104px; label: "H"; value: "" + root.item.h; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { if !root.frozen { root.commit(); } } }
+                        w-entry := Entry { width: 104px; label: "W"; value: "" + root.item.w; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        h-entry := Entry { width: 104px; label: "H"; value: "" + root.item.h; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
-                    rot-entry := Entry { label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.rotation,v); } } commit => { if !root.frozen { root.commit(); } } }
+                    rot-entry := Entry { label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                 }
             }
             if !root.item.edge: Rule {}
@@ -123,7 +123,7 @@ component Inspector inherits Rectangle {
                     padding: 14px; spacing: 10px;
                     Caption { text: Tokens.rtl ? "الحدود" : "Stroke"; accessible-role: none; }
                     Swatches { enabled: !root.frozen; selected: root.item.stroke; picked(c) => { if !root.frozen && (root.item.node || root.item.edge) { root.paint(Field.stroke,c); } } }
-                    weight-entry := Entry { label: Tokens.rtl ? "السُمك" : "Width"; value: "" + root.item.weight; enabled: !root.frozen && (root.item.node || root.item.edge); read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.weight,v); } } commit => { if !root.frozen { root.commit(); } } }
+                    weight-entry := Entry { label: Tokens.rtl ? "السُمك" : "Width"; value: "" + root.item.weight; enabled: !root.frozen && (root.item.node || root.item.edge); read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.weight,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                 }
             }
             if root.item.edge: VerticalLayout {
@@ -592,7 +592,7 @@ export component EditorWindow inherits Window {
                             frozen: root.update-installing || !root.inspector-open;
                             edit(f,v) => { root.edit(f,v); }
                             stage-edit(f,v) => { root.stage-edit(f,v); }
-                            commit => { root.flush(); }
+                            commit => { return root.flush(); }
                             paint(f,c) => { root.paint(f,c); }
                             command(c) => { root.command(c); }
                         }

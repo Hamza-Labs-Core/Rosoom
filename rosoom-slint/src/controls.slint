@@ -98,11 +98,18 @@ export component Entry inherits Rectangle {
     out property <bool> has-composition: input.preedit-text != "";
     out property <bool> input-has-focus: input.has-focus;
     callback submit(string);
-    callback commit;
+    callback commit() -> bool;
     public function clear-input-focus() { input.clear-focus(); }
     public function flush-ime() -> bool {
         let pending = input.preedit-text;
-        if pending == "" { return true; }
+        if pending == "" {
+            if !root.live && !root.read-only && input.has-focus {
+                let committed = root.commit();
+                if committed { input.text = root.value; }
+                return committed;
+            }
+            return true;
+        }
         if root.read-only { return false; }
         let base = input.text;
         let anchor = input.anchor-position-byte-offset;
@@ -112,7 +119,11 @@ export component Entry inherits Rectangle {
         input.clear-focus();
         input.text = merged;
         root.submit(merged);
-        if !root.live { root.commit(); }
+        if !root.live {
+            let committed = root.commit();
+            if committed { input.text = root.value; }
+            return committed;
+        }
         return true;
     }
     height: 30px;
@@ -136,9 +147,15 @@ export component Entry inherits Rectangle {
             accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
             edited => { if !root.read-only { root.submit(self.text); } }
             changed has-focus => {
-                if !self.has-focus && !root.live && !root.read-only { root.commit(); self.text = root.value; }
+                if !self.has-focus && !root.live && !root.read-only {
+                    if root.commit() { self.text = root.value; }
+                }
             }
-            accepted => { if !root.live && !root.read-only { root.commit(); self.text = root.value; } }
+            accepted => {
+                if !root.live && !root.read-only {
+                    if root.commit() { self.text = root.value; }
+                }
+            }
         }
     }
 }
