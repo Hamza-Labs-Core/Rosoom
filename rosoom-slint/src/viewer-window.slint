@@ -3,7 +3,10 @@
 // can use the Maktab-Kit controls. Hosts embed RosoomViewer from viewer.slint.
 import { RosoomViewer } from "viewer.slint";
 import { AboutSlint } from "std-widgets.slint";
-import { Tokens, Accents, IconButton, AppIcons, TooltipLayer } from "@maktab-kit/kit.slint";
+import {
+    Tokens, Accents, KitText, IconButton, IconLabelButton, AppIcons, EditIcons,
+    TooltipLayer, TooltipState, UpdateBanner, UpdatePhase,
+} from "@maktab-kit/kit.slint";
 export component ViewerWindow inherits Window {
     title: "رسوم  •  Rosoom";
     icon: @image-url("../../assets/logo.png");
@@ -17,6 +20,7 @@ export component ViewerWindow inherits Window {
     in property <bool> page-partial;
     // The kit's controls in the viewer follow its light or dark look and
     // Rosoom's cyan accent.
+    in-out property <bool> rtl <=> Tokens.rtl;
     in-out property <bool> dark <=> Tokens.dark;
     init => { Tokens.accent = Accents.rosoom; }
     callback request-page(int);
@@ -27,34 +31,185 @@ export component ViewerWindow inherits Window {
     in property <float> detail-width;
     in property <float> detail-height;
     in property <image> detail;
+    in property <UpdatePhase> update-phase: UpdatePhase.idle;
+    in property <string> update-message;
+    in property <string> update-version;
+    in property <bool> update-busy;
+    in property <bool> update-installing: false;
+    out property <bool> viewer-has-focus: viewer-keys.has-focus;
+    out property <bool> update-banner-has-focus: banner-scope.has-focus;
     out property <float> zoom: view.zoom;
     out property <float> pan-x: view.pan-x;
     out property <float> sheet-height: view.sheet-height;
+    callback check-updates();
+    callback retry-update();
+    callback install-update();
+    callback dismiss-update();
+    callback refresh-language();
+    changed rtl => { root.refresh-language(); }
+    changed update-installing => {
+        if self.update-installing {
+            banner-scope.clear-focus();
+            viewer-keys.clear-focus();
+        }
+    }
     public function scroll(d:float,x:float,y:float){ view.scroll(d,x,y); }
     public function fit() { view.fit(); }
-    callback request-detail(float,float,float,float,float,float);
-    view := RosoomViewer {
-        about => { dialog.show(); }
-        detail:root.detail;
-detail-x:root.detail-x;
-detail-y:root.detail-y;
-detail-width:root.detail-width;
-detail-height:root.detail-height;
-        request-detail(x,y,w,h,cw,ch) => {root.request-detail(x,y,w,h,cw,ch);}
-        frame: root.frame; pages: root.pages; page: root.page;
-        dark <=> root.dark; status: root.status;
-        request-page(i) => { root.request-page(i); }
-        hit-link(x,y) => { root.hit-link(x,y); }
+    public function open-about() { dialog.show(); }
+    public function focus-viewer() {
+        if !root.update-installing { viewer-keys.focus(); }
     }
+    public function focus-update-banner() -> bool {
+        if !update-banner.shown || root.update-installing { return false; }
+        banner-scope.focus();
+        return true;
+    }
+    callback request-detail(float,float,float,float,float,float);
+    forward-focus: viewer-keys;
+
+    window-keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if root.update-installing { return reject; }
+            if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt && root.focus-update-banner() { return accept; }
+            if e.modifiers.alt && !e.modifiers.control && (e.text == "u" || e.text == "U" || e.text == "ع") && root.focus-update-banner() { return accept; }
+            return reject;
+        }
+
+        banner-scope := FocusScope {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: update-banner.height;
+            enabled: update-banner.shown && !root.update-installing;
+            focus-on-click: false;
+            accessible-role: groupbox;
+            accessible-label: update-banner.display-message;
+            capture-key-pressed(e) => {
+                if e.text == Key.F6 {
+                    TooltipState.hide();
+                    root.focus-viewer();
+                    return accept;
+                }
+                if e.text == Key.Escape {
+                    TooltipState.hide();
+                    if (root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading) && !root.update-installing {
+                        root.dismiss-update();
+                    }
+                    root.focus-viewer();
+                    return accept;
+                }
+                return reject;
+            }
+            key-pressed(e) => {
+                if (e.text == Key.Return || e.text == " ") && self.has-focus && !root.update-installing {
+                    if root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading {
+                        root.dismiss-update();
+                        root.focus-viewer();
+                        return accept;
+                    }
+                    if !root.update-busy {
+                        if root.update-phase == UpdatePhase.available {
+                            root.install-update();
+                            return accept;
+                        }
+                        if root.update-phase == UpdatePhase.paused || root.update-phase == UpdatePhase.blocked
+                            || root.update-phase == UpdatePhase.failed || root.update-phase == UpdatePhase.relaunch-failed {
+                            root.retry-update();
+                            return accept;
+                        }
+                        if root.update-phase == UpdatePhase.latest {
+                            root.dismiss-update();
+                            root.focus-viewer();
+                            return accept;
+                        }
+                    }
+                }
+                return reject;
+            }
+            update-banner := UpdateBanner {
+                width: parent.width;
+                phase: root.update-phase;
+                message: root.update-message;
+                available-version: root.update-version;
+                busy: root.update-busy;
+                check-updates => { root.retry-update(); }
+                install-update => { root.install-update(); }
+                dismiss => { root.dismiss-update(); root.focus-viewer(); }
+            }
+            if (root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading) && !root.update-installing: IconButton {
+                x: Tokens.rtl ? 12px : parent.width - self.width - 12px;
+                y: (parent.height - self.height) / 2;
+                icon: AppIcons.close;
+                text: Tokens.rtl ? "إلغاء التحقق من التحديثات" : "Cancel update check";
+                clicked => { root.dismiss-update(); root.focus-viewer(); }
+            }
+            if self.has-focus && update-banner.shown: Rectangle {
+                border-width: 2px;
+                border-color: Tokens.focus;
+                background: transparent;
+            }
+        }
+
+        viewer-keys := FocusScope {
+            x: 0px;
+            y: update-banner.height;
+            width: parent.width;
+            height: parent.height - update-banner.height;
+            enabled: !root.update-installing;
+            capture-key-pressed(e) => {
+                if root.update-installing { return reject; }
+                if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt && root.focus-update-banner() { return accept; }
+                if e.modifiers.alt && !e.modifiers.control && (e.text == "u" || e.text == "U" || e.text == "ع") && root.focus-update-banner() { return accept; }
+                return reject;
+            }
+            view := RosoomViewer {
+                width: 100%;
+                height: 100%;
+                about => { dialog.show(); }
+                detail: root.detail;
+                detail-x: root.detail-x;
+                detail-y: root.detail-y;
+                detail-width: root.detail-width;
+                detail-height: root.detail-height;
+                request-detail(x,y,w,h,cw,ch) => { root.request-detail(x,y,w,h,cw,ch); }
+                frame: root.frame; pages: root.pages; page: root.page;
+                dark <=> root.dark; status: root.status;
+                request-page(i) => { root.request-page(i); }
+                hit-link(x,y) => { root.hit-link(x,y); }
+            }
+        }
+    }
+
     dialog := PopupWindow {
         x: (root.width - self.width)/2; y: (root.height - self.height)/2;
-        width: min(460px,root.width); height: min(400px,root.height);
-        Rectangle { background: Tokens.popover; }
+        width: min(460px,root.width); height: min(420px,root.height);
+        Rectangle { background: Tokens.popover; border-width: 1px; border-color: Tokens.border-control; border-radius: 10px; }
         VerticalLayout {
             padding: 16px;
-            Text { text: "حول رسوم"; font-size: 20px; horizontal-alignment: right; color: Tokens.ink; }
+            spacing: 12px;
+            Text {
+                text: Tokens.rtl ? "حول رسوم" : "About Rosoom";
+                font-size: 20px;
+                horizontal-alignment: Tokens.rtl ? right : left;
+                color: Tokens.ink;
+            }
             AboutSlint {}
-            HorizontalLayout { alignment: center; IconButton { icon: AppIcons.close; text: "إغلاق"; clicked => { dialog.close(); } } }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 12px;
+                IconLabelButton {
+                    icon: EditIcons.refresh;
+                    label: KitText.check-for-updates;
+                    enabled: !root.update-installing;
+                    clicked => { dialog.close(); root.check-updates(); }
+                }
+                IconButton {
+                    icon: AppIcons.close;
+                    text: Tokens.rtl ? "إغلاق" : "Close";
+                    clicked => { dialog.close(); }
+                }
+            }
         }
     }
     // The window's one tooltip bubble, above everything.

@@ -35,7 +35,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
     let mut bytes = vec![];
-    if let Some(file) = args.next() {
+    let opened_file = if let Some(file) = args.next() {
         let file = std::path::PathBuf::from(file);
         let named = || format!("Unable to open {}", file.display());
         std::fs::File::open(&file)
@@ -43,11 +43,13 @@ fn run() -> Result<()> {
             .take(8 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
             .with_context(named)?;
+        Some(file)
     } else {
-        bytes.extend_from_slice(include_bytes!("../../../../docs/example.drawio"))
-    }
+        bytes.extend_from_slice(include_bytes!("../../../../docs/example.drawio"));
+        None
+    };
     let doc = rosoom_core::parse(&bytes)?;
-    let ui = rosoom_slint::viewer(doc)?;
+    let ui = rosoom_slint::viewer_for_file(doc, opened_file.as_deref())?;
     let weak = ui.as_weak();
     ui.on_link(move |url| {
         if let Some(ui) = weak.upgrade() {

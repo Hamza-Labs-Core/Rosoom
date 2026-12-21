@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Import RosoomViewer from src/viewer.slint in the host or use ViewerWindow.
 mod editor;
+pub mod update;
 use anyhow::{Context, Result};
 pub use editor::{
-    Command, EditorWindow, Field, Gesture, PaletteItem, TooltipState, ViewerWindow, editor,
+    Command, EditorWindow, Field, Gesture, KitText, PaletteItem, TooltipState, UpdatePhase,
+    ViewerWindow, editor, editor_with_updater,
 };
 use rosoom_core::{Document, Page};
 use rosoom_render::{LocalText, viewport_report};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-    mpsc,
+use std::{
+    path::Path,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
 };
 
 fn preview_status(partial: bool) -> slint::SharedString {
@@ -81,8 +87,84 @@ pub fn viewer_from_session(session: &rosoom_core::edit::DiagramSession) -> Resul
 /// Attach one serial raster worker. A newer generation cancels old work and
 /// supersedes queued output, including results already posted to the event loop.
 pub fn viewer(doc: Document) -> Result<ViewerWindow> {
+    viewer_internal(doc, None, None)
+}
+
+/// Build a [`ViewerWindow`] opened from a specific file path so the in-app
+/// self-updater can block updates while viewing a file inside the install dir.
+pub fn viewer_for_file(doc: Document, path: Option<&Path>) -> Result<ViewerWindow> {
+    viewer_internal(doc, path, None)
+}
+
+/// Build a [`ViewerWindow`] bound to an injected [`update::UpdateBackend`]
+/// through the single production lifecycle path for integration testing.
+pub fn viewer_with_updater(
+    doc: Document,
+    path: Option<&Path>,
+    config: maktab_kit::update::UpdateConfig,
+    installed: bool,
+    backend: Arc<dyn update::UpdateBackend>,
+) -> Result<ViewerWindow> {
+    viewer_internal(doc, path, Some((config, installed, backend)))
+}
+
+type ViewerCustomUpdater = (
+    maktab_kit::update::UpdateConfig,
+    bool,
+    Arc<dyn update::UpdateBackend>,
+);
+
+fn viewer_internal(
+    doc: Document,
+    open_path: Option<&Path>,
+    custom_updater: Option<ViewerCustomUpdater>,
+) -> Result<ViewerWindow> {
     doc.pages.first().context("no pages")?;
     let ui = ViewerWindow::new()?;
+    let installing = Arc::new(AtomicBool::new(false));
+    let resolved_open = open_path.map(update::resolve_against_cwd);
+    let update_handle = match custom_updater {
+        Some((config, installed, backend)) => Some(update::attach_viewer_with_backend(
+            &ui,
+            config,
+            installed,
+            installing.clone(),
+            resolved_open,
+            backend,
+        )),
+        None => update::attach_viewer(&ui, installing.clone(), resolved_open),
+    };
+    let update_handle = Rc::new(update_handle);
+    {
+        let weak = ui.as_weak();
+        let handle = update_handle.clone();
+        ui.on_refresh_language(move || {
+            if let Some(w) = weak.upgrade()
+                && let Some(h) = handle.as_ref()
+            {
+                h.refresh_language(w.get_rtl());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let installing_close = installing.clone();
+        let handle_close = update_handle.clone();
+        ui.window().on_close_requested(move || {
+            if let Some(w) = weak.upgrade()
+                && (installing_close.load(Ordering::SeqCst) || w.get_update_installing())
+            {
+                tracing::debug!(
+                    "blocking viewer window close while update installation is in progress"
+                );
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+            if let Some(h) = handle_close.as_ref() {
+                h.shutdown();
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
     ui.set_pages(ModelRc::new(VecModel::from(
         doc.pages
             .iter()

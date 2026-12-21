@@ -4,10 +4,11 @@
 import {
     TitleBar, ChromeKeys, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
+    KitText, UpdateBanner, UpdatePhase,
 } from "@maktab-kit/kit.slint";
 import { Tokens, Look, Tool, Caption, Divider, Entry, Swatches, Rule, Preset } from "controls.slint";
 import { DiagramIcons } from "icons.slint";
-export { PaletteItem, TooltipState }
+export { PaletteItem, TooltipState, KitText, UpdatePhase }
 export { ViewerWindow } from "viewer-window.slint";
 
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
@@ -23,11 +24,42 @@ export struct Selection {
 
 component Inspector inherits Rectangle {
     in property <Selection> item;
+    in property <bool> frozen: false;
     callback edit(Field,string);
     callback stage-edit(Field,string);
     callback commit;
     callback paint(Field,color);
     callback command(Command);
+    out property <bool> has-composition: label-entry.has-composition
+        || (!root.item.edge && (x-entry.has-composition || y-entry.has-composition || w-entry.has-composition || h-entry.has-composition || rot-entry.has-composition))
+        || (!root.item.text-box && weight-entry.has-composition);
+    out property <bool> has-inline-focus: label-entry.input-has-focus
+        || (!root.item.edge && (x-entry.input-has-focus || y-entry.input-has-focus || w-entry.input-has-focus || h-entry.input-has-focus || rot-entry.input-has-focus))
+        || (!root.item.text-box && weight-entry.input-has-focus);
+    public function clear-all-focus() {
+        label-entry.clear-input-focus();
+        x-entry.clear-input-focus();
+        y-entry.clear-input-focus();
+        w-entry.clear-input-focus();
+        h-entry.clear-input-focus();
+        rot-entry.clear-input-focus();
+        weight-entry.clear-input-focus();
+    }
+    public function flush-composition() -> bool {
+        if !label-entry.flush-ime() { return false; }
+        if !root.item.edge {
+            if !x-entry.flush-ime() { return false; }
+            if !y-entry.flush-ime() { return false; }
+            if !w-entry.flush-ime() { return false; }
+            if !h-entry.flush-ime() { return false; }
+            if !rot-entry.flush-ime() { return false; }
+        }
+        if !root.item.text-box {
+            if !weight-entry.flush-ime() { return false; }
+        }
+        root.clear-all-focus();
+        return true;
+    }
     background: Tokens.panel;
     Rectangle { x: Tokens.rtl ? parent.width - 1px : 0px; width: 1px; background: Tokens.border-stage; }
     Flickable {
@@ -36,56 +68,73 @@ component Inspector inherits Rectangle {
             x: 0px; y: 0px; width: parent.width; height: self.preferred-height;
             VerticalLayout {
                 padding: 14px; spacing: 10px;
-                Caption { text: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label"); }
-                Entry { live: true; value: root.item.label; rtl: root.item.rtl; enabled: root.item.node || root.item.edge; submit(v) => { root.edit(Field.label,v); } }
+                Caption { text: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label"); accessible-role: none; }
+                label-entry := Entry {
+                    live: true;
+                    accessible-name: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label");
+                    value: root.item.label; rtl: root.item.rtl;
+                    enabled: !root.frozen && (root.item.node || root.item.edge);
+                    read-only: root.frozen;
+                    submit(v) => { if !root.frozen { root.edit(Field.label,v); } }
+                }
                 Rectangle {
                     height: 28px; background: Look.field; border-radius: 6px;
                     IconButton { x: Tokens.rtl ? 109px : 2px; y: 2px; width: 105px; height: 24px; checked: !root.item.rtl; icon: FormatIcons.paragraph-ltr;
-                        text: Tokens.rtl ? "التسمية من اليسار إلى اليمين" : "Label left to right"; enabled: root.item.node || root.item.edge; clicked => { root.edit(Field.direction,"ltr"); } }
+                        text: Tokens.rtl ? "التسمية من اليسار إلى اليمين" : "Label left to right"; enabled: !root.frozen && (root.item.node || root.item.edge); clicked => { if !root.frozen { root.edit(Field.direction,"ltr"); } } }
                     IconButton { x: Tokens.rtl ? 2px : 109px; y: 2px; width: 105px; height: 24px; checked: root.item.rtl; icon: FormatIcons.paragraph-rtl;
-                        text: Tokens.rtl ? "التسمية من اليمين إلى اليسار" : "Label right to left"; enabled: root.item.node || root.item.edge; clicked => { root.edit(Field.direction,"rtl"); } }
+                        text: Tokens.rtl ? "التسمية من اليمين إلى اليسار" : "Label right to left"; enabled: !root.frozen && (root.item.node || root.item.edge); clicked => { if !root.frozen { root.edit(Field.direction,"rtl"); } } }
                 }
             }
             Rule {}
-            if !root.item.edge: VerticalLayout {
-                padding: 14px; spacing: 8px;
-                Caption { text: Tokens.rtl ? "الأبعاد والموضع" : "Geometry"; }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Entry { width: 104px; label: "X"; value: "" + root.item.left; enabled: root.item.node; submit(v) => { root.stage-edit(Field.x,v); } commit => { root.commit(); } }
-                    Entry { width: 104px; label: "Y"; value: "" + root.item.top; enabled: root.item.node; submit(v) => { root.stage-edit(Field.y,v); } commit => { root.commit(); } }
+            Rectangle {
+                visible: !root.item.edge;
+                height: self.visible ? geo-sec.preferred-height : 0px;
+                clip: true;
+                geo-sec := VerticalLayout {
+                    padding: 14px; spacing: 8px;
+                    Caption { text: Tokens.rtl ? "الأبعاد والموضع" : "Geometry"; accessible-role: none; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        x-entry := Entry { width: 104px; label: "X"; value: "" + root.item.left; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.x,v); } } commit => { if !root.frozen { root.commit(); } } }
+                        y-entry := Entry { width: 104px; label: "Y"; value: "" + root.item.top; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.y,v); } } commit => { if !root.frozen { root.commit(); } } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        w-entry := Entry { width: 104px; label: "W"; value: "" + root.item.w; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { if !root.frozen { root.commit(); } } }
+                        h-entry := Entry { width: 104px; label: "H"; value: "" + root.item.h; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { if !root.frozen { root.commit(); } } }
+                    }
+                    rot-entry := Entry { label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.rotation,v); } } commit => { if !root.frozen { root.commit(); } } }
                 }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Entry { width: 104px; label: "W"; value: "" + root.item.w; enabled: root.item.node; submit(v) => { root.stage-edit(Field.width,v); } commit => { root.commit(); } }
-                    Entry { width: 104px; label: "H"; value: "" + root.item.h; enabled: root.item.node; submit(v) => { root.stage-edit(Field.height,v); } commit => { root.commit(); } }
-                }
-                Entry { label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: root.item.node; submit(v) => { root.stage-edit(Field.rotation,v); } commit => { root.commit(); } }
             }
             if !root.item.edge: Rule {}
             if !root.item.edge: VerticalLayout {
                 padding: 14px; spacing: 10px;
-                if !root.item.text-box: Caption { text: Tokens.rtl ? "التعبئة" : "Fill"; }
-                if !root.item.text-box: Swatches { fill-row: true; selected: root.item.fill; picked(c) => { if root.item.node { root.paint(Field.fill,c); } } }
-                Caption { text: Tokens.rtl ? "لون النص" : "Ink"; }
-                Swatches { selected: root.item.ink; picked(c) => { if root.item.node { root.paint(Field.ink,c); } } }
+                if !root.item.text-box: Caption { text: Tokens.rtl ? "التعبئة" : "Fill"; accessible-role: none; }
+                if !root.item.text-box: Swatches { fill-row: true; enabled: !root.frozen; selected: root.item.fill; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.fill,c); } } }
+                Caption { text: Tokens.rtl ? "لون النص" : "Ink"; accessible-role: none; }
+                Swatches { enabled: !root.frozen; selected: root.item.ink; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.ink,c); } } }
             }
             if !root.item.text-box: Rule {}
-            if !root.item.text-box: VerticalLayout {
-                padding: 14px; spacing: 10px;
-                Caption { text: Tokens.rtl ? "الحدود" : "Stroke"; }
-                Swatches { selected: root.item.stroke; picked(c) => { if root.item.node || root.item.edge { root.paint(Field.stroke,c); } } }
-                Entry { label: Tokens.rtl ? "السُمك" : "Width"; value: "" + root.item.weight; enabled: root.item.node || root.item.edge; submit(v) => { root.stage-edit(Field.weight,v); } commit => { root.commit(); } }
+            Rectangle {
+                visible: !root.item.text-box;
+                height: self.visible ? stroke-sec.preferred-height : 0px;
+                clip: true;
+                stroke-sec := VerticalLayout {
+                    padding: 14px; spacing: 10px;
+                    Caption { text: Tokens.rtl ? "الحدود" : "Stroke"; accessible-role: none; }
+                    Swatches { enabled: !root.frozen; selected: root.item.stroke; picked(c) => { if !root.frozen && (root.item.node || root.item.edge) { root.paint(Field.stroke,c); } } }
+                    weight-entry := Entry { label: Tokens.rtl ? "السُمك" : "Width"; value: "" + root.item.weight; enabled: !root.frozen && (root.item.node || root.item.edge); read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.weight,v); } } commit => { if !root.frozen { root.commit(); } } }
+                }
             }
             if root.item.edge: VerticalLayout {
                 padding: 14px; spacing: 10px;
-                Caption { text: Tokens.rtl ? "رؤوس الأسهم" : "Arrowheads"; }
+                Caption { text: Tokens.rtl ? "رؤوس الأسهم" : "Arrowheads"; accessible-role: none; }
                 HorizontalLayout {
                     spacing: 8px;
-                    Tool { width: 104px; label: ["—","◀","〈","◆","●"][root.item.start-kind] + (Tokens.rtl ? "  البداية" : "  Start");
-                        tip: Tokens.rtl ? "تغيير رأس سهم البداية" : "Change the start arrowhead"; active: root.item.start-arrow; clicked => { root.command(Command.start-arrow); } }
-                    Tool { width: 104px; label: (Tokens.rtl ? "النهاية  " : "End  ") + ["—","▶","〉","◆","●"][root.item.end-kind];
-                        tip: Tokens.rtl ? "تغيير رأس سهم النهاية" : "Change the end arrowhead"; active: root.item.end-arrow; clicked => { root.command(Command.end-arrow); } }
+                    Tool { width: 104px; enabled: !root.frozen; label: ["—","◀","〈","◆","●"][root.item.start-kind] + (Tokens.rtl ? "  البداية" : "  Start");
+                        tip: Tokens.rtl ? "تغيير رأس سهم البداية" : "Change the start arrowhead"; active: root.item.start-arrow; clicked => { if !root.frozen { root.command(Command.start-arrow); } } }
+                    Tool { width: 104px; enabled: !root.frozen; label: (Tokens.rtl ? "النهاية  " : "End  ") + ["—","▶","〉","◆","●"][root.item.end-kind];
+                        tip: Tokens.rtl ? "تغيير رأس سهم النهاية" : "Change the end arrowhead"; active: root.item.end-arrow; clicked => { if !root.frozen { root.command(Command.end-arrow); } } }
                 }
             }
         }
@@ -124,10 +173,28 @@ export component EditorWindow inherits Window {
     in-out property <string> error;
     in property <string> doc-name;
     in property <bool> simplified;
+    in-out property <string> default-save-path;
+    in-out property <string> default-export-path;
+    private property <string> dialog-path;
+    private property <bool> dialog-composing: false;
+    in property <UpdatePhase> update-phase: UpdatePhase.idle;
+    in property <string> update-message;
+    in property <string> update-version;
+    in property <bool> update-busy;
+    in property <bool> update-installing: false;
+    out property <bool> has-composition: (root.inspector-open && inspector.has-composition) || root.dialog-composing;
+    out property <bool> has-inline-focus: root.inspector-open && inspector.has-inline-focus;
+    out property <bool> editor-has-focus: keys.has-focus;
+    out property <bool> update-banner-has-focus: banner-scope.has-focus;
+    callback check-updates();
+    callback retry-update();
+    callback install-update();
+    callback dismiss-update();
+    callback refresh-language();
     out property <float> grid-spacing: 20;
     callback stage-edit(Field,string);
     callback flush() -> bool;
-    in property <bool> dirty;
+    in-out property <bool> dirty;
     in property <bool> can-undo;
     in property <bool> can-redo;
     in property <bool> connecting;
@@ -158,15 +225,44 @@ export component EditorWindow inherits Window {
     callback paint(Field,color);
     callback switch-page(int);
     callback write-file(string,bool);
-    public function toggle-language() { root.rtl = !root.rtl; }
+    public function toggle-language() { root.rtl = !root.rtl; root.refresh-language(); }
     callback refresh-theme;
     public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); }
     public function toggle-rail() { root.rail-open = !root.rail-open; }
-    public function toggle-inspector() { if root.flush() { root.inspector-open = !root.inspector-open; } }
+    public function toggle-inspector() { if !root.update-installing && root.flush() { root.inspector-open = !root.inspector-open; } }
+    public function focus-editor() {
+        if !root.update-installing { keys.focus(); }
+    }
+    public function focus-update-banner() -> bool {
+        if !update-banner.shown || root.dialog-open || root.confirm-close || root.update-installing { return false; }
+        banner-scope.focus();
+        return true;
+    }
+    public function flush-composition() -> bool {
+        if root.update-installing { return false; }
+        if root.inspector-open && !inspector.flush-composition() { return false; }
+        if !root.flush() { return false; }
+        return !root.has-composition;
+    }
+    changed rtl => { root.refresh-language(); }
+    changed dialog-open => {
+        if !self.dialog-open {
+            root.dialog-composing = false;
+        }
+    }
+    changed update-installing => {
+        if self.update-installing {
+            inspector.clear-all-focus();
+            keys.clear-focus();
+            banner-scope.clear-focus();
+        }
+    }
     function file-dialog(exporting: bool) {
+        if root.update-installing { return; }
         if root.flush() {
             keys.focus();
             root.exporting = exporting;
+            root.dialog-path = exporting ? root.default-export-path : root.default-save-path;
             root.error = "";
             root.dialog-open = true;
         }
@@ -209,9 +305,16 @@ export component EditorWindow inherits Window {
         { id: 31, ar: "رأس سهم النهاية", en: "End arrowhead", keys: "" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
+        { id: 34, ar: "التحقق من وجود تحديثات", en: "Check for updates", keys: "" },
     ];
-    public function open-palette() { if !root.confirm-close && !root.dialog-open { titlebar.open-palette(); } }
+    public function open-palette() {
+        if !root.confirm-close && !root.dialog-open && !root.update-installing { titlebar.open-palette(); }
+    }
     function palette-run(id: int) {
+        if root.update-installing {
+            if id == 34 { root.check-updates(); }
+            return;
+        }
         keys.focus();
         if id == 0 { root.save-as(); }
         else if id == 1 { root.file-dialog(true); }
@@ -238,30 +341,37 @@ export component EditorWindow inherits Window {
         else if id == 31 { if root.selection.edge { root.command(Command.end-arrow); } }
         else if id == 32 { root.toggle-theme(); }
         else if id == 33 { root.toggle-language(); }
+        else if id == 34 { root.check-updates(); }
     }
     changed page => { root.fit(); }
     forward-focus: keys;
     // Ctrl+K opens the command field from anywhere in the window.
     ChromeKeys {
         open-palette => { root.open-palette(); }
-        keys := FocusScope {
+        window-keys := FocusScope {
+            focus-on-click: false;
             capture-key-pressed(e) => {
-                if e.text == Key.Escape { root.confirm-close = false; root.dialog-open = false; root.command(Command.select); self.focus(); return accept; }
-                if root.confirm-close || root.dialog-open || !e.modifiers.control { return reject; }
-                if e.text == "s" || e.text == "S" { root.save-as(); return accept; }
-                if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
-                if e.text == "z" || e.text == "Z" { root.command(Command.undo); return accept; }
+                if root.update-installing {
+                    return reject;
+                }
+                if e.text == Key.Escape && (root.confirm-close || root.dialog-open) {
+                    root.confirm-close = false;
+                    root.dialog-open = false;
+                    root.focus-editor();
+                    return accept;
+                }
                 return reject;
             }
             key-pressed(e) => {
-                if root.confirm-close || root.dialog-open || e.modifiers.control { return reject; }
-                if e.text == Key.Delete { root.command(Command.remove); return accept; }
-                if e.text == "v" { root.command(Command.select); return accept; }
-                if e.text == "c" { root.command(Command.connect); return accept; }
-                if e.text == "r" { root.insert(0); return accept; }
-                if e.text == "o" { root.insert(2); return accept; }
-                if e.text == "d" { root.insert(3); return accept; }
-                if e.text == "t" { root.insert(6); return accept; }
+                if root.update-installing || root.confirm-close || root.dialog-open {
+                    return reject;
+                }
+                if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt {
+                    if root.focus-update-banner() { return accept; }
+                }
+                if e.modifiers.alt && !e.modifiers.control && (e.text == "u" || e.text == "U" || e.text == "ع") {
+                    if root.focus-update-banner() { return accept; }
+                }
                 return reject;
             }
             titlebar := TitleBar {
@@ -277,210 +387,323 @@ export component EditorWindow inherits Window {
                 unsaved: root.dirty;
                 maximized: root.maximized;
                 installed: root.installed;
-                commands: root.palette;
+                commands: root.confirm-close || root.dialog-open || root.update-installing ? [] : root.palette;
                 chrome(action) => { root.chrome(action); }
-                save => { if !root.confirm-close && !root.dialog-open { root.save-as(); } }
+                save => { if !root.confirm-close && !root.dialog-open && !root.update-installing { root.save-as(); } }
                 toggle-theme => { root.toggle-theme(); }
                 toggle-language => { root.toggle-language(); }
-                launch(i) => { root.launch(i); }
+                launch(i) => { if !root.update-installing { root.launch(i); } }
                 command(id) => { root.palette-run(id); }
                 filter(items, query) => { return root.filter-commands(items, query); }
             }
-            Rectangle {
-                y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
-                width: 48px; x: root.rtl ? parent.width - self.width : 0px; background: Tokens.panel;
-                Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Tokens.border-stage; }
-                IconButton { x: 8px; y: 12px; size: 32px; icon: AppIcons.sidebar; directional: true; text: root.rtl ? "الأشكال" : "Shapes"; checked: root.rail-open; clicked => { root.toggle-rail(); } }
-                IconButton { x: 8px; y: 54px; size: 32px; icon: DiagramIcons.grid; text: root.rtl ? "الشبكة" : "Grid"; checked: root.grid; clicked => { root.grid = !root.grid; } }
-                IconButton { x: 8px; y: 96px; size: 32px; icon: AppIcons.inspector; text: root.rtl ? "الخصائص" : "Inspector"; checked: root.inspector-open; clicked => { root.toggle-inspector(); } }
-                Rectangle { x: 14px; y: parent.height - 52px; width: 20px; height: 1px; background: Tokens.border-card; }
-                IconButton { x: 8px; y: parent.height - 44px; size: 32px; icon: AppIcons.export; text: root.rtl ? "تصدير" : "Export"; clicked => { root.file-dialog(true); } }
-            }
-            main := Rectangle {
-                x: root.rtl ? 0px : 48px; width: parent.width - 48px;
-                y: Tokens.titlebar-height; height: parent.height - Tokens.titlebar-height;
-                Rectangle {
-                    y: 0px; height: 44px; background: Tokens.panel;
-                    Rectangle { y: 43px; height: 1px; background: Tokens.border-stage; }
-                    FlexboxLayout {
-                        flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap;
-                        padding-left: 14px; padding-right: 14px; spacing: 4px; cross-axis-alignment: center; alignment: stretch;
-                        IconButton { icon: EditIcons.undo; directional: true; text: root.rtl ? "تراجع" : "Undo"; shortcut: "Ctrl+Z"; enabled: root.can-undo; clicked => { root.command(Command.undo); } }
-                        IconButton { icon: EditIcons.redo; directional: true; text: root.rtl ? "إعادة" : "Redo"; shortcut: "Ctrl+Y"; enabled: root.can-redo; clicked => { root.command(Command.redo); } }
-                        Divider {}
-                        IconButton { icon: DiagramIcons.select; text: root.rtl ? "تحديد" : "Select"; shortcut: "V"; checked: !root.connecting; clicked => { root.command(Command.select); } }
-                        IconButton { icon: DiagramIcons.connect; text: root.rtl ? "توصيل" : "Connect"; shortcut: "C"; checked: root.connecting; clicked => { root.command(Command.connect); } }
-                        IconButton { icon: InsertIcons.shape; text: root.rtl ? "إضافة شكل" : "Add shape"; shortcut: "R"; clicked => { root.insert(0); } }
-                        IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف" : "Delete"; shortcut: "Delete"; enabled: root.selection.node || root.selection.edge; clicked => { root.command(Command.remove); } }
-                        Divider {}
-                        IconButton { icon: DiagramIcons.bring-front; text: root.rtl ? "إحضار للأمام" : "Bring to front"; enabled: root.selection.node; clicked => { root.command(Command.front); } }
-                        IconButton { icon: DiagramIcons.send-back; text: root.rtl ? "إرسال للخلف" : "Send to back"; enabled: root.selection.node; clicked => { root.command(Command.back); } }
-                        Divider {}
-                        // Left and right are the page's sides, whatever the language.
-                        for op[i] in [Command.left,Command.center,Command.right,Command.top,Command.middle,Command.bottom]: IconButton {
-                            enabled: root.boxes.length > 1;
-                            icon: [DiagramIcons.align-left, DiagramIcons.align-center, DiagramIcons.align-right, DiagramIcons.align-top, DiagramIcons.align-middle, DiagramIcons.align-bottom][i];
-                            text: root.rtl ? ["محاذاة إلى اليسار","توسيط أفقي","محاذاة إلى اليمين","محاذاة إلى الأعلى","توسيط عمودي","محاذاة إلى الأسفل"][i]
-                                : ["Align left","Align center","Align right","Align top","Align middle","Align bottom"][i];
-                            clicked => { root.command(op); }
-                        }
-                        Divider {}
-                        IconButton { icon: DiagramIcons.grid; text: root.rtl ? "شبكة" : "Grid"; checked: root.grid; clicked => { root.grid = !root.grid; } }
-                        Rectangle { horizontal-stretch: 1; }
-                        Tool { label: root.rtl ? "تصدير  ⇩" : "⇩  Export"; primary: true; clicked => { keys.focus(); root.file-dialog(true); } }
+            banner-scope := FocusScope {
+                x: 0px;
+                y: Tokens.titlebar-height;
+                width: parent.width;
+                height: update-banner.height;
+                enabled: update-banner.shown && !root.update-installing;
+                focus-on-click: false;
+                accessible-role: groupbox;
+                accessible-label: update-banner.display-message;
+                capture-key-pressed(e) => {
+                    if e.text == Key.F6 {
+                        TooltipState.hide();
+                        root.focus-editor();
+                        return accept;
                     }
+                    if e.text == Key.Escape {
+                        TooltipState.hide();
+                        if (root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading) && !root.update-installing {
+                            root.dismiss-update();
+                        }
+                        root.focus-editor();
+                        return accept;
+                    }
+                    return reject;
                 }
+                key-pressed(e) => {
+                    if (e.text == Key.Return || e.text == " ") && self.has-focus && !root.update-installing {
+                        if root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading {
+                            root.dismiss-update();
+                            root.focus-editor();
+                            return accept;
+                        }
+                        if !root.update-busy {
+                            if root.update-phase == UpdatePhase.available {
+                                root.install-update();
+                                return accept;
+                            }
+                            if root.update-phase == UpdatePhase.paused || root.update-phase == UpdatePhase.blocked
+                                || root.update-phase == UpdatePhase.failed || root.update-phase == UpdatePhase.relaunch-failed {
+                                root.retry-update();
+                                return accept;
+                            }
+                            if root.update-phase == UpdatePhase.latest {
+                                root.dismiss-update();
+                                root.focus-editor();
+                                return accept;
+                            }
+                        }
+                    }
+                    return reject;
+                }
+                update-banner := UpdateBanner {
+                    width: parent.width;
+                    phase: root.update-phase;
+                    message: root.update-message;
+                    available-version: root.update-version;
+                    busy: root.update-busy;
+                    check-updates => { root.retry-update(); }
+                    install-update => { root.install-update(); }
+                    dismiss => { root.dismiss-update(); root.focus-editor(); }
+                }
+                if (root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading) && !root.update-installing: IconButton {
+                    x: Tokens.rtl ? 12px : parent.width - self.width - 12px;
+                    y: (parent.height - self.height) / 2;
+                    icon: AppIcons.close;
+                    text: Tokens.rtl ? "إلغاء التحقق من التحديثات" : "Cancel update check";
+                    clicked => { root.dismiss-update(); root.focus-editor(); }
+                }
+                if self.has-focus && update-banner.shown: Rectangle {
+                    border-width: 2px;
+                    border-color: Tokens.focus;
+                    background: transparent;
+                }
+            }
+            keys := FocusScope {
+                x: 0px;
+                y: Tokens.titlebar-height + update-banner.height;
+                width: parent.width;
+                height: parent.height - Tokens.titlebar-height - update-banner.height;
+                enabled: !root.update-installing;
+                capture-key-pressed(e) => {
+                    if root.update-installing { return accept; }
+                    if !root.confirm-close && !root.dialog-open {
+                        if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt && root.focus-update-banner() { return accept; }
+                        if e.modifiers.alt && !e.modifiers.control && (e.text == "u" || e.text == "U" || e.text == "ع") && root.focus-update-banner() { return accept; }
+                    }
+                    if e.text == Key.Escape { root.confirm-close = false; root.dialog-open = false; root.command(Command.select); self.focus(); return accept; }
+                    if root.confirm-close || root.dialog-open || !e.modifiers.control { return reject; }
+                    if e.text == "s" || e.text == "S" { root.save-as(); return accept; }
+                    if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
+                    if e.text == "z" || e.text == "Z" { root.command(Command.undo); return accept; }
+                    return reject;
+                }
+                key-pressed(e) => {
+                    if root.update-installing { return accept; }
+                    if root.confirm-close || root.dialog-open || e.modifiers.control { return reject; }
+                    if e.text == Key.Delete { root.command(Command.remove); return accept; }
+                    if e.text == "v" { root.command(Command.select); return accept; }
+                    if e.text == "c" { root.command(Command.connect); return accept; }
+                    if e.text == "r" { root.insert(0); return accept; }
+                    if e.text == "o" { root.insert(2); return accept; }
+                    if e.text == "d" { root.insert(3); return accept; }
+                    if e.text == "t" { root.insert(6); return accept; }
+                    return reject;
+                }
+                Rectangle {
+                    y: 0px; height: parent.height;
+                    width: 48px; x: root.rtl ? parent.width - self.width : 0px; background: Tokens.panel;
+                    Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Tokens.border-stage; }
+                    IconButton { x: 8px; y: 12px; size: 32px; icon: AppIcons.sidebar; directional: true; text: root.rtl ? "الأشكال" : "Shapes"; checked: root.rail-open; clicked => { root.toggle-rail(); } }
+                    IconButton { x: 8px; y: 54px; size: 32px; icon: DiagramIcons.grid; text: root.rtl ? "الشبكة" : "Grid"; checked: root.grid; clicked => { root.grid = !root.grid; } }
+                    IconButton { x: 8px; y: 96px; size: 32px; icon: AppIcons.inspector; text: root.rtl ? "الخصائص" : "Inspector"; checked: root.inspector-open; enabled: !root.update-installing; clicked => { root.toggle-inspector(); } }
+                    Rectangle { x: 14px; y: parent.height - 52px; width: 20px; height: 1px; background: Tokens.border-card; }
+                    IconButton { x: 8px; y: parent.height - 44px; size: 32px; icon: AppIcons.export; text: root.rtl ? "تصدير" : "Export"; enabled: !root.update-installing; clicked => { root.file-dialog(true); } }
+                }
+                main := Rectangle {
+                    x: root.rtl ? 0px : 48px; width: parent.width - 48px;
+                    y: 0px; height: parent.height;
+                    Rectangle {
+                        y: 0px; height: 44px; background: Tokens.panel;
+                        Rectangle { y: 43px; height: 1px; background: Tokens.border-stage; }
+                        FlexboxLayout {
+                            flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap;
+                            padding-left: 14px; padding-right: 14px; spacing: 4px; cross-axis-alignment: center; alignment: stretch;
+                            IconButton { icon: EditIcons.undo; directional: true; text: root.rtl ? "تراجع" : "Undo"; shortcut: "Ctrl+Z"; enabled: !root.update-installing && root.can-undo; clicked => { root.command(Command.undo); } }
+                            IconButton { icon: EditIcons.redo; directional: true; text: root.rtl ? "إعادة" : "Redo"; shortcut: "Ctrl+Y"; enabled: !root.update-installing && root.can-redo; clicked => { root.command(Command.redo); } }
+                            Divider {}
+                            IconButton { icon: DiagramIcons.select; text: root.rtl ? "تحديد" : "Select"; shortcut: "V"; enabled: !root.update-installing; checked: !root.connecting; clicked => { root.command(Command.select); } }
+                            IconButton { icon: DiagramIcons.connect; text: root.rtl ? "توصيل" : "Connect"; shortcut: "C"; enabled: !root.update-installing; checked: root.connecting; clicked => { root.command(Command.connect); } }
+                            IconButton { icon: InsertIcons.shape; text: root.rtl ? "إضافة شكل" : "Add shape"; shortcut: "R"; enabled: !root.update-installing; clicked => { root.insert(0); } }
+                            IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف" : "Delete"; shortcut: "Delete"; enabled: !root.update-installing && (root.selection.node || root.selection.edge); clicked => { root.command(Command.remove); } }
+                            Divider {}
+                            IconButton { icon: DiagramIcons.bring-front; text: root.rtl ? "إحضار للأمام" : "Bring to front"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.front); } }
+                            IconButton { icon: DiagramIcons.send-back; text: root.rtl ? "إرسال للخلف" : "Send to back"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.back); } }
+                            Divider {}
+                            // Left and right are the page's sides, whatever the language.
+                            for op[i] in [Command.left,Command.center,Command.right,Command.top,Command.middle,Command.bottom]: IconButton {
+                                enabled: !root.update-installing && root.boxes.length > 1;
+                                icon: [DiagramIcons.align-left, DiagramIcons.align-center, DiagramIcons.align-right, DiagramIcons.align-top, DiagramIcons.align-middle, DiagramIcons.align-bottom][i];
+                                text: root.rtl ? ["محاذاة إلى اليسار","توسيط أفقي","محاذاة إلى اليمين","محاذاة إلى الأعلى","توسيط عمودي","محاذاة إلى الأسفل"][i]
+                                    : ["Align left","Align center","Align right","Align top","Align middle","Align bottom"][i];
+                                clicked => { root.command(op); }
+                            }
+                            Divider {}
+                            IconButton { icon: DiagramIcons.grid; text: root.rtl ? "شبكة" : "Grid"; checked: root.grid; clicked => { root.grid = !root.grid; } }
+                            Rectangle { horizontal-stretch: 1; }
+                            Tool { label: root.rtl ? "تصدير  ⇩" : "⇩  Export"; primary: true; enabled: !root.update-installing; clicked => { keys.focus(); root.file-dialog(true); } }
+                        }
+                    }
 
-                workspace := Rectangle {
-                    y: 44px; height: parent.height - 76px;
-                    if root.rail-open: Rectangle {
-                        x: root.rtl ? parent.width - self.width : 0px; width: 224px; background: Tokens.panel;
-                        Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Tokens.border-stage; }
-                        Rectangle {
-                            x: 12px; y: 12px; width: 200px; height: 28px; border-radius: 6px; background: Tokens.control;
-                            IconButton { x: root.rtl ? 100px : 2px; y: 2px; width: 98px; height: 24px; checked: !root.page-tab; icon: InsertIcons.shape; text: root.rtl ? "مكتبة الأشكال" : "Shape library"; clicked => { root.page-tab = false; } }
-                            IconButton { x: root.rtl ? 2px : 100px; y: 2px; width: 98px; height: 24px; checked: root.page-tab; icon: NavIcons.thumbnails; text: root.rtl ? "الصفحات" : "Pages"; clicked => { root.page-tab = true; } }
-                        }
-                        Rule { y: 50px; }
-                        if !root.page-tab: Flickable {
-                            y: 51px; height: parent.height - 51px; content-height: max(self.height,334px); content-width: self.width;
-                            for preset[i] in ["Rectangle","Rounded rectangle","Ellipse","Diamond","Cylinder","Parallelogram","Text box"]: Preset {
-                                x: 10px; width: 204px; y: 10px + i * 44px;
-                                index: i; label: root.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","معيّن","أسطوانة","متوازي الأضلاع","مربع نص"][i] : preset;
-                                clicked => { keys.focus(); root.insert(i); }
+                    workspace := Rectangle {
+                        y: 44px; height: parent.height - 76px;
+                        if root.rail-open: Rectangle {
+                            x: root.rtl ? parent.width - self.width : 0px; width: 224px; background: Tokens.panel;
+                            Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Tokens.border-stage; }
+                            Rectangle {
+                                x: 12px; y: 12px; width: 200px; height: 28px; border-radius: 6px; background: Tokens.control;
+                                IconButton { x: root.rtl ? 100px : 2px; y: 2px; width: 98px; height: 24px; checked: !root.page-tab; icon: InsertIcons.shape; text: root.rtl ? "مكتبة الأشكال" : "Shape library"; clicked => { root.page-tab = false; } }
+                                IconButton { x: root.rtl ? 2px : 100px; y: 2px; width: 98px; height: 24px; checked: root.page-tab; icon: NavIcons.thumbnails; text: root.rtl ? "الصفحات" : "Pages"; clicked => { root.page-tab = true; } }
                             }
-                        }
-                        if root.page-tab: Flickable {
-                            y: 51px; height: parent.height - 101px; content-width: self.width; content-height: max(self.height,root.pages.length * 40px + 20px);
-                            for name[i] in root.pages: Rectangle {
-                                x: 10px; width: 204px; height: 36px; y: 10px + i * 40px; border-radius: 6px;
-                                background: i == root.page ? Tokens.control : area.has-hover ? Tokens.surface : transparent;
-                                Text { x: 9px; width: parent.width - 18px; text: name; overflow: elide; color: i == root.page ? Tokens.ink : Tokens.ink-body; font-size: 12px; font-weight: i == root.page ? 600 : 400; vertical-alignment: center; horizontal-alignment: root.rtl ? right : left; }
-                                area := TouchArea { clicked => { root.switch-page(i); } }
-                            }
-                        }
-                        if root.page-tab: HorizontalLayout {
-                            x: 10px; y: parent.height - 40px; width: 204px; height: 30px; spacing: 8px;
-                            IconButton { icon: EditIcons.new; text: root.rtl ? "صفحة جديدة" : "New page"; clicked => { root.command(Command.add-page); } }
-                            IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف الصفحة" : "Delete page"; enabled: root.pages.length > 1; clicked => { root.command(Command.delete-page); } }
-                        }
-                    }
-                    if root.inspector-open: Inspector {
-                        width: 244px; x: root.rtl ? 0px : parent.width - self.width;
-                        item: root.selection;
-                        edit(f,v) => { root.edit(f,v); }
-                        stage-edit(f,v) => { root.stage-edit(f,v); }
-                        commit => { root.flush(); }
-                        paint(f,c) => { root.paint(f,c); }
-                        command(c) => { root.command(c); }
-                    }
-                    stage := Rectangle {
-                        x: root.rtl ? root.end-size : root.start-size;
-                        width: parent.width - root.start-size - root.end-size; clip: true; background: Tokens.canvas;
-                        sheet := Rectangle {
-                            x: (parent.width - self.width)/2 + root.pan-x;
-                            y: (parent.height - self.height)/2 + root.pan-y;
-                            width: root.doc-width * root.scale * 1px; height: root.doc-height * root.scale * 1px;
-                            background: Tokens.panel; border-width: 1px; border-color: Tokens.border-stage; border-radius: 10px;
-                            clip: true;
-                            Image { x: 0px; y: 0px; width: 100%; height: 100%; source: root.frame; image-fit: fill; }
-                            if root.grid: Rectangle {
-                                property <length> step: root.grid-spacing * root.scale * 1px;
-                                for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: Tokens.dark ? #ffffff14 : #0000000d; }
-                                for i in min(2500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: Tokens.dark ? #ffffff14 : #0000000d; }
-                            }
-                        }
-                        for b in root.boxes: Rectangle {
-                            x: sheet.x + b.left * root.scale * 1px;
-                            y: sheet.y + b.top * root.scale * 1px;
-                            width: b.w * root.scale * 1px; height: b.h * root.scale * 1px;
-                            transform-rotation: b.angle * 1deg;
-                            border-width: 1.5px; border-color: Tokens.accent;
-                            if !root.connecting: Rectangle {
-                                for k in 9: Rectangle {
-                                    visible: k != 4;
-                                    x: mod(k,3) * parent.width/2 - 4px; y: floor(k/3) * parent.height/2 - 4px;
-                                    width: 8px; height: 8px; border-width: 1.5px; border-color: Tokens.accent; background: white;
+                            Rule { y: 50px; }
+                            if !root.page-tab: Flickable {
+                                y: 51px; height: parent.height - 51px; content-height: max(self.height,334px); content-width: self.width;
+                                for preset[i] in ["Rectangle","Rounded rectangle","Ellipse","Diamond","Cylinder","Parallelogram","Text box"]: Preset {
+                                    x: 10px; width: 204px; y: 10px + i * 44px;
+                                    index: i; enabled: !root.update-installing;
+                                    label: root.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","معيّن","أسطوانة","متوازي الأضلاع","مربع نص"][i] : preset;
+                                    clicked => { keys.focus(); root.insert(i); }
                                 }
                             }
+                            if root.page-tab: Flickable {
+                                y: 51px; height: parent.height - 101px; content-width: self.width; content-height: max(self.height,root.pages.length * 40px + 20px);
+                                for name[i] in root.pages: Rectangle {
+                                    x: 10px; width: 204px; height: 36px; y: 10px + i * 40px; border-radius: 6px;
+                                    background: i == root.page ? Tokens.control : area.has-hover ? Tokens.surface : transparent;
+                                    Text { x: 9px; width: parent.width - 18px; text: name; overflow: elide; color: i == root.page ? Tokens.ink : Tokens.ink-body; font-size: 12px; font-weight: i == root.page ? 600 : 400; vertical-alignment: center; horizontal-alignment: root.rtl ? right : left; }
+                                    area := TouchArea { enabled: !root.update-installing; clicked => { root.switch-page(i); } }
+                                }
+                            }
+                            if root.page-tab: HorizontalLayout {
+                                x: 10px; y: parent.height - 40px; width: 204px; height: 30px; spacing: 8px;
+                                IconButton { icon: EditIcons.new; text: root.rtl ? "صفحة جديدة" : "New page"; enabled: !root.update-installing; clicked => { root.command(Command.add-page); } }
+                                IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف الصفحة" : "Delete page"; enabled: !root.update-installing && root.pages.length > 1; clicked => { root.command(Command.delete-page); } }
+                            }
                         }
-                        for pt in root.ports: Rectangle {
-                            x: sheet.x + pt.x * root.scale * 1px - 4px; y: sheet.y + pt.y * root.scale * 1px - 4px;
-                            width: 8px; height: 8px; border-radius: 4px; background: Tokens.accent; border-color: white; border-width: 1px;
+                        inspector := Inspector {
+                            visible: root.inspector-open;
+                            width: root.end-size;
+                            clip: true;
+                            x: root.rtl ? 0px : parent.width - self.width;
+                            item: root.selection;
+                            frozen: root.update-installing || !root.inspector-open;
+                            edit(f,v) => { root.edit(f,v); }
+                            stage-edit(f,v) => { root.stage-edit(f,v); }
+                            commit => { root.flush(); }
+                            paint(f,c) => { root.paint(f,c); }
+                            command(c) => { root.command(c); }
                         }
-                        for pt in root.route: Rectangle {
-                            x: sheet.x + pt.x * root.scale * 1px; y: sheet.y + pt.y * root.scale * 1px - 1px;
-                            width: pt.length * root.scale * 1px; height: 2px; background: Tokens.accent;
-                            transform-origin: {x: 0px, y: 1px}; transform-rotation: pt.angle * 1deg;
-                            Rectangle { x: -3px; y: -2px; width: 6px; height: 6px; border-radius: 3px; background: Tokens.accent; }
-                        }
-                        canvas := TouchArea {
-                            property <float> px: (self.mouse-x - sheet.x)/1px/root.scale;
-                            property <float> py: (self.mouse-y - sheet.y)/1px/root.scale;
-                            property <PointerEventButton> button: PointerEventButton.other;
-                            property <length> origin-x;
-                            property <length> origin-y;
-                            mouse-cursor: root.connecting ? crosshair : default;
-                            pointer-event(e) => {
-                                if e.kind == PointerEventKind.down && self.button == PointerEventButton.other {
-                                    keys.focus();
-                                    if e.button == PointerEventButton.middle || e.button == PointerEventButton.right {
-                                        self.button = e.button;
-                                        self.origin-x = self.mouse-x - root.pan-x;
-                                        self.origin-y = self.mouse-y - root.pan-y;
-                                    } else if e.button == PointerEventButton.left {
-                                        self.button = e.button;
-                                        root.pointer(Gesture.down,self.px,self.py,e.modifiers.shift);
+                        stage := Rectangle {
+                            x: root.rtl ? root.end-size : root.start-size;
+                            width: parent.width - root.start-size - root.end-size; clip: true; background: Tokens.canvas;
+                            sheet := Rectangle {
+                                x: (parent.width - self.width)/2 + root.pan-x;
+                                y: (parent.height - self.height)/2 + root.pan-y;
+                                width: root.doc-width * root.scale * 1px; height: root.doc-height * root.scale * 1px;
+                                background: Tokens.panel; border-width: 1px; border-color: Tokens.border-stage; border-radius: 10px;
+                                clip: true;
+                                Image { x: 0px; y: 0px; width: 100%; height: 100%; source: root.frame; image-fit: fill; }
+                                if root.grid: Rectangle {
+                                    property <length> step: root.grid-spacing * root.scale * 1px;
+                                    for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: Tokens.dark ? #ffffff14 : #0000000d; }
+                                    for i in min(2500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: Tokens.dark ? #ffffff14 : #0000000d; }
+                                }
+                            }
+                            for b in root.boxes: Rectangle {
+                                x: sheet.x + b.left * root.scale * 1px;
+                                y: sheet.y + b.top * root.scale * 1px;
+                                width: b.w * root.scale * 1px; height: b.h * root.scale * 1px;
+                                transform-rotation: b.angle * 1deg;
+                                border-width: 1.5px; border-color: Tokens.accent;
+                                if !root.connecting: Rectangle {
+                                    for k in 9: Rectangle {
+                                        visible: k != 4;
+                                        x: mod(k,3) * parent.width/2 - 4px; y: floor(k/3) * parent.height/2 - 4px;
+                                        width: 8px; height: 8px; border-width: 1.5px; border-color: Tokens.accent; background: white;
                                     }
                                 }
-                                if e.kind == PointerEventKind.up && e.button == self.button {
-                                    if self.button == PointerEventButton.left { root.pointer(Gesture.up,self.px,self.py,e.modifiers.shift); }
-                                    self.button = PointerEventButton.other;
-                                }
-                                if e.kind == PointerEventKind.cancel {
-                                    self.button = PointerEventButton.other;
-                                    root.pointer(Gesture.cancel,0,0,false);
-                                }
                             }
-                            moved => {
-                                if self.button == PointerEventButton.left { root.pointer(Gesture.drag,self.px,self.py,false); }
-                                else if self.button == PointerEventButton.middle || self.button == PointerEventButton.right {
-                                    root.pan-x = self.mouse-x - self.origin-x;
-                                    root.pan-y = self.mouse-y - self.origin-y;
+                            for pt in root.ports: Rectangle {
+                                x: sheet.x + pt.x * root.scale * 1px - 4px; y: sheet.y + pt.y * root.scale * 1px - 4px;
+                                width: 8px; height: 8px; border-radius: 4px; background: Tokens.accent; border-color: white; border-width: 1px;
+                            }
+                            for pt in root.route: Rectangle {
+                                x: sheet.x + pt.x * root.scale * 1px; y: sheet.y + pt.y * root.scale * 1px - 1px;
+                                width: pt.length * root.scale * 1px; height: 2px; background: Tokens.accent;
+                                transform-origin: {x: 0px, y: 1px}; transform-rotation: pt.angle * 1deg;
+                                Rectangle { x: -3px; y: -2px; width: 6px; height: 6px; border-radius: 3px; background: Tokens.accent; }
+                            }
+                            canvas := TouchArea {
+                                property <float> px: (self.mouse-x - sheet.x)/1px/root.scale;
+                                property <float> py: (self.mouse-y - sheet.y)/1px/root.scale;
+                                property <PointerEventButton> button: PointerEventButton.other;
+                                property <length> origin-x;
+                                property <length> origin-y;
+                                mouse-cursor: root.connecting ? crosshair : default;
+                                pointer-event(e) => {
+                                    if root.update-installing { return; }
+                                    if e.kind == PointerEventKind.down && self.button == PointerEventButton.other {
+                                        keys.focus();
+                                        if e.button == PointerEventButton.middle || e.button == PointerEventButton.right {
+                                            self.button = e.button;
+                                            self.origin-x = self.mouse-x - root.pan-x;
+                                            self.origin-y = self.mouse-y - root.pan-y;
+                                        } else if e.button == PointerEventButton.left {
+                                            self.button = e.button;
+                                            root.pointer(Gesture.down,self.px,self.py,e.modifiers.shift);
+                                        }
+                                    }
+                                    if e.kind == PointerEventKind.up && e.button == self.button {
+                                        if self.button == PointerEventButton.left { root.pointer(Gesture.up,self.px,self.py,e.modifiers.shift); }
+                                        self.button = PointerEventButton.other;
+                                    }
+                                    if e.kind == PointerEventKind.cancel {
+                                        self.button = PointerEventButton.other;
+                                        root.pointer(Gesture.cancel,0,0,false);
+                                    }
                                 }
+                                moved => {
+                                    if root.update-installing { return; }
+                                    if self.button == PointerEventButton.left { root.pointer(Gesture.drag,self.px,self.py,false); }
+                                    else if self.button == PointerEventButton.middle || self.button == PointerEventButton.right {
+                                        root.pan-x = self.mouse-x - self.origin-x;
+                                        root.pan-y = self.mouse-y - self.origin-y;
+                                    }
+                                }
+                                scroll-event(e) => { root.zoom = clamp(root.zoom + (e.delta-y > 0px ? 0.1 : -0.1),0.25,4); return accept; }
                             }
-                            scroll-event(e) => { root.zoom = clamp(root.zoom + (e.delta-y > 0px ? 0.1 : -0.1),0.25,4); return accept; }
-                        }
-                        if root.connecting || root.error != "": Rectangle {
-                            x: 12px; y: 8px; width: parent.width - 24px; height: 30px;
-                            border-radius: 6px; background: Tokens.accent-soft;
-                            StateIcon { x: root.rtl ? parent.width - 24px : 8px; y: 7px; state: root.error != "" ? StateKind.error : StateKind.custom;
-                                icon: InsertIcons.link; color: Tokens.accent-ink;
-                                text: root.error != "" ? root.error : (root.rtl ? "وضع التوصيل" : "Connecting"); }
-                            Text {
-                                x: 28px; width: parent.width - 56px;
-                                color: Tokens.accent-ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; overflow: elide;
-                                text: root.error != "" ? root.error : root.awaiting-target ? (root.rtl ? "اختر منفذ الوجهة" : "Choose a target port") : (root.rtl ? "اختر منفذ البداية" : "Choose a source port");
-                                accessible-role: none;
+                            if root.connecting || root.error != "": Rectangle {
+                                x: 12px; y: 8px; width: parent.width - 24px; height: 30px;
+                                border-radius: 6px; background: Tokens.accent-soft;
+                                StateIcon { x: root.rtl ? parent.width - 24px : 8px; y: 7px; state: root.error != "" ? StateKind.error : StateKind.custom;
+                                    icon: InsertIcons.link; color: Tokens.accent-ink;
+                                    text: root.error != "" ? root.error : (root.rtl ? "وضع التوصيل" : "Connecting"); }
+                                Text {
+                                    x: 28px; width: parent.width - 56px;
+                                    color: Tokens.accent-ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+                                    text: root.error != "" ? root.error : root.awaiting-target ? (root.rtl ? "اختر منفذ الوجهة" : "Choose a target port") : (root.rtl ? "اختر منفذ البداية" : "Choose a source port");
+                                    accessible-role: none;
+                                }
+                                TouchArea { clicked => { root.error = ""; } }
                             }
-                            TouchArea { clicked => { root.error = ""; } }
                         }
                     }
-                }
 
-                Rectangle {
-                    y: parent.height - 32px; height: 32px; background: Tokens.card;
-                    Rectangle { y: 0px; height: 1px; background: Tokens.border-stage; }
-                    FlexboxLayout {
-                        flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap; alignment: stretch; cross-axis-alignment: center;
-                        padding-left: 14px; padding-right: 14px; spacing: 8px;
-                        Text { color: Tokens.ink-body; font-size: 11.5px; text: root.rtl ? "صفحة " + (root.page + 1) + " من " + root.pages.length + "     " + root.nodes + " شكل     " + root.edges + " موصل" : "Page " + (root.page + 1) + " of " + root.pages.length + "     " + root.nodes + " nodes     " + root.edges + " edges"; }
-                        Rectangle { horizontal-stretch: 1; }
-                        HorizontalLayout {
-                            height: 28px; width: 116px; alignment: center;
-                            IconButton { icon: AppIcons.zoom-out; text: root.rtl ? "تصغير العرض" : "Zoom out"; clicked => { root.zoom = max(0.25,root.zoom - 0.1); } }
-                            Tool { width: 56px; height: 28px; label: round(root.zoom * 100) + "%"; hint: root.rtl ? "ملاءمة للنافذة" : "Fit to window"; tip: self.hint; clicked => { root.fit(); } }
-                            IconButton { icon: AppIcons.zoom-in; text: root.rtl ? "تكبير العرض" : "Zoom in"; clicked => { root.zoom = min(4,root.zoom + 0.1); } }
+                    Rectangle {
+                        y: parent.height - 32px; height: 32px; background: Tokens.card;
+                        Rectangle { y: 0px; height: 1px; background: Tokens.border-stage; }
+                        FlexboxLayout {
+                            flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap; alignment: stretch; cross-axis-alignment: center;
+                            padding-left: 14px; padding-right: 14px; spacing: 8px;
+                            Text { color: Tokens.ink-body; font-size: 11.5px; text: root.rtl ? "صفحة " + (root.page + 1) + " من " + root.pages.length + "     " + root.nodes + " شكل     " + root.edges + " موصل" : "Page " + (root.page + 1) + " of " + root.pages.length + "     " + root.nodes + " nodes     " + root.edges + " edges"; }
+                            Rectangle { horizontal-stretch: 1; }
+                            HorizontalLayout {
+                                height: 28px; width: 116px; alignment: center;
+                                IconButton { icon: AppIcons.zoom-out; text: root.rtl ? "تصغير العرض" : "Zoom out"; clicked => { root.zoom = max(0.25,root.zoom - 0.1); } }
+                                Tool { width: 56px; height: 28px; label: round(root.zoom * 100) + "%"; hint: root.rtl ? "ملاءمة للنافذة" : "Fit to window"; tip: self.hint; clicked => { root.fit(); } }
+                                IconButton { icon: AppIcons.zoom-in; text: root.rtl ? "تكبير العرض" : "Zoom in"; clicked => { root.zoom = min(4,root.zoom + 0.1); } }
+                            }
                         }
                     }
                 }
@@ -500,8 +723,8 @@ export component EditorWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment: end; spacing: 8px;
-                            IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "تجاهل التغييرات" : "Discard changes"; clicked => { root.discard(); } }
-                            Tool { primary: true; label: root.rtl ? "متابعة التحرير" : "Keep editing"; clicked => { root.confirm-close = false; keys.focus(); } }
+                            IconButton { icon: EditIcons.delete; destructive: true; enabled: !root.update-installing; text: root.rtl ? "تجاهل التغييرات" : "Discard changes"; clicked => { root.discard(); } }
+                            Tool { primary: true; label: root.rtl ? "متابعة التحرير" : "Keep editing"; clicked => { root.confirm-close = false; root.focus-editor(); } }
                         }
                     }
                 }
@@ -519,8 +742,12 @@ export component EditorWindow inherits Window {
                             height: 30px; border-radius: 6px; border-width: 1px; border-color: filename.has-focus ? Tokens.focus : Tokens.border-card; background: Look.field;
                             filename := TextInput {
                                 x: 8px; width: parent.width - 16px; vertical-alignment: center;
-                                color: Tokens.ink; font-size: 12px; text: root.exporting ? "diagram.svg" : "diagram.drawio";
-                                accepted => { root.write-file(self.text,root.exporting); }
+                                color: Tokens.ink; font-size: 12px;
+                                text <=> root.dialog-path;
+                                enabled: !root.update-installing;
+                                read-only: root.update-installing;
+                                changed preedit-text => { root.dialog-composing = self.preedit-text != ""; }
+                                accepted => { if !root.update-installing { root.write-file(self.text,root.exporting); } }
                             }
                         }
                         Text {
@@ -531,8 +758,8 @@ export component EditorWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment: end; spacing: 8px;
-                            IconButton { icon: AppIcons.close; text: root.rtl ? "إلغاء" : "Cancel"; shortcut: "Esc"; clicked => { root.dialog-open = false; root.error = ""; keys.focus(); } }
-                            Tool { primary: true; label: root.exporting ? (root.rtl ? "تصدير" : "Export") : (root.rtl ? "حفظ" : "Save"); clicked => { root.write-file(filename.text,root.exporting); } }
+                            IconButton { icon: AppIcons.close; text: root.rtl ? "إلغاء" : "Cancel"; shortcut: "Esc"; clicked => { root.dialog-open = false; root.error = ""; root.focus-editor(); } }
+                            Tool { primary: true; enabled: !root.update-installing; label: root.exporting ? (root.rtl ? "تصدير" : "Export") : (root.rtl ? "حفظ" : "Save"); clicked => { root.write-file(filename.text,root.exporting); } }
                         }
                     }
                 }
