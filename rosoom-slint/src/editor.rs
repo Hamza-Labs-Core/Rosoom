@@ -730,11 +730,11 @@ impl Editor {
     }
 
     fn current_file_in_install_dir(&self) -> bool {
-        self.install_dir.as_deref().is_some_and(|dir| {
-            self.current_file
-                .as_deref()
-                .is_some_and(|file| crate::update::path_is_inside_dir(file, dir))
-        })
+        match (&self.install_dir, &self.current_file) {
+            (Some(dir), Some(file)) => crate::update::path_is_inside_dir(file, dir),
+            (None, Some(_)) => true,
+            (_, None) => false,
+        }
     }
 
     fn has_active_edit(&self) -> bool {
@@ -884,18 +884,44 @@ fn is_update_installing(flag: &AtomicBool, ui: &EditorWindow) -> bool {
     flag.load(Ordering::SeqCst) || ui.get_update_installing()
 }
 
+pub(crate) fn splice_preedit(base: &str, preedit: &str, anchor: i32, cursor: i32) -> String {
+    fn clamp_char_boundary(s: &str, offset: i32) -> usize {
+        if offset <= 0 {
+            return 0;
+        }
+        let mut pos = (offset as usize).min(s.len());
+        while pos > 0 && !s.is_char_boundary(pos) {
+            pos -= 1;
+        }
+        pos
+    }
+    let a = clamp_char_boundary(base, anchor);
+    let c = clamp_char_boundary(base, cursor);
+    let (start, end) = if a <= c { (a, c) } else { (c, a) };
+    let mut out = String::with_capacity(base.len() - (end - start) + preedit.len());
+    out.push_str(&base[..start]);
+    out.push_str(preedit);
+    out.push_str(&base[end..]);
+    out
+}
+
 fn editor_internal(
     input: Option<&Path>,
     custom_updater: Option<CustomUpdater>,
 ) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
     install_chrome(&ui);
+    ui.global::<TextOps>()
+        .on_splice_preedit(|base, preedit, anchor, cursor| {
+            splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()
+        });
 
     let install_dir = match &custom_updater {
         Some((cfg, _, _)) => Some(cfg.install_dir.clone()),
         None => crate::update::default_update_config()
             .ok()
-            .map(|cfg| cfg.install_dir),
+            .map(|cfg| cfg.install_dir)
+            .or_else(|| maktab_kit::update::default_install_dir("Rosoom").ok()),
     };
     let current_file = input.map(crate::update::resolve_against_cwd);
     let default_save = crate::update::default_document_path(
@@ -930,11 +956,13 @@ fn editor_internal(
     let guards = {
         let state_dir = state.clone();
         let state_edit = state.clone();
+        let state_dirty = state.clone();
         crate::update::HostGuards {
             open_file_in_install_dir: Rc::new(move || {
                 state_dir.borrow().current_file_in_install_dir()
             }),
             has_pending_edit: Rc::new(move || state_edit.borrow().has_active_edit()),
+            session_is_dirty: Rc::new(move || state_dirty.borrow().session.is_dirty()),
         }
     };
     let update_handle = match custom_updater {
@@ -964,6 +992,7 @@ fn editor_internal(
 
     {
         let weak = ui.as_weak();
+        let state_close = state.clone();
         let installing_close = installing.clone();
         let handle_close = update_handle.clone();
         ui.window().on_close_requested(move || {
@@ -974,7 +1003,7 @@ fn editor_internal(
                     );
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
-                if !w.invoke_flush() || w.get_dirty() {
+                if !w.invoke_flush() || w.get_dirty() || state_close.borrow().session.is_dirty() {
                     w.set_dialog_open(false);
                     w.set_confirm_close(true);
                     return slint::CloseRequestResponse::KeepWindowShown;
@@ -1525,5 +1554,18 @@ mod tests {
             !ui.get_can_undo(),
             "failed draft flush during command must reset stale undo state"
         );
+    }
+
+    #[test]
+    fn splice_preedit_inserts_at_caret_replaces_selection_and_handles_utf8_boundaries() {
+        assert_eq!(splice_preedit("Box", "漢", 2, 2), "Bo漢x");
+        assert_eq!(splice_preedit("Box", "漢", 0, 0), "漢Box");
+        assert_eq!(splice_preedit("Box", "漢", 3, 3), "Box漢");
+        assert_eq!(splice_preedit("Box", "漢", 1, 2), "B漢x");
+        assert_eq!(splice_preedit("Box", "漢", 2, 1), "B漢x");
+        assert_eq!(splice_preedit("Box", "漢", -5, 99), "漢");
+        // Multi-byte Arabic UTF-8: byte offset 3 falls inside the 2nd 2-byte char and clamps safely to 2.
+        assert_eq!(splice_preedit("مرحبا", "!", 3, 3), "م!رحبا");
+        assert_eq!(splice_preedit("مرحبا", "!", 4, 4), "مر!حبا");
     }
 }

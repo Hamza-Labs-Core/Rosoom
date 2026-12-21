@@ -83,6 +83,10 @@ export component Divider inherits Rectangle {
     Rectangle { x: 6px; width: 1px; background: Tokens.border-control; }
 }
 
+export global TextOps {
+    pure callback splice-preedit(string, string, int, int) -> string;
+}
+
 export component Entry inherits Rectangle {
     in property <string> label;
     in property <string> accessible-name;
@@ -100,7 +104,11 @@ export component Entry inherits Rectangle {
         let pending = input.preedit-text;
         if pending == "" { return true; }
         if root.read-only { return false; }
-        let merged = input.text + pending;
+        let base = input.text;
+        let anchor = input.anchor-position-byte-offset;
+        let cursor = input.cursor-position-byte-offset;
+        let spliced = TextOps.splice-preedit(base, pending, anchor, cursor);
+        let merged = spliced != "" ? spliced : (base + pending);
         input.clear-focus();
         input.text = merged;
         root.submit(merged);

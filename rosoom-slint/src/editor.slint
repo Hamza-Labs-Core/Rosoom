@@ -6,9 +6,9 @@ import {
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase,
 } from "@maktab-kit/kit.slint";
-import { Tokens, Look, Tool, Caption, Divider, Entry, Swatches, Rule, Preset } from "controls.slint";
+import { Tokens, Look, Tool, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
 import { DiagramIcons } from "icons.slint";
-export { PaletteItem, TooltipState, KitText, UpdatePhase }
+export { PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
 export { ViewerWindow } from "viewer-window.slint";
 
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
@@ -234,7 +234,7 @@ export component EditorWindow inherits Window {
         if !root.update-installing { keys.focus(); }
     }
     public function focus-update-banner() -> bool {
-        if !update-banner.shown || root.dialog-open || root.confirm-close || root.update-installing { return false; }
+        if !update-banner.shown || root.dialog-open || root.confirm-close || root.update-installing || root.has-inline-focus || root.has-composition { return false; }
         banner-scope.focus();
         return true;
     }
@@ -255,6 +255,8 @@ export component EditorWindow inherits Window {
             inspector.clear-all-focus();
             keys.clear-focus();
             banner-scope.clear-focus();
+        } else if !root.dialog-open && !root.confirm-close {
+            keys.focus();
         }
     }
     function file-dialog(exporting: bool) {
@@ -363,7 +365,7 @@ export component EditorWindow inherits Window {
                 return reject;
             }
             key-pressed(e) => {
-                if root.update-installing || root.confirm-close || root.dialog-open {
+                if root.update-installing || root.confirm-close || root.dialog-open || root.has-inline-focus || root.has-composition {
                     return reject;
                 }
                 if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt {
@@ -478,7 +480,7 @@ export component EditorWindow inherits Window {
                 enabled: !root.update-installing;
                 capture-key-pressed(e) => {
                     if root.update-installing { return accept; }
-                    if !root.confirm-close && !root.dialog-open {
+                    if !root.confirm-close && !root.dialog-open && !root.has-inline-focus && !root.has-composition {
                         if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt && root.focus-update-banner() { return accept; }
                         if e.modifiers.alt && !e.modifiers.control && (e.text == "u" || e.text == "U" || e.text == "ع") && root.focus-update-banner() { return accept; }
                     }

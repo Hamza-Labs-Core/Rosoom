@@ -14,12 +14,13 @@ use maktab_kit::update::{
     TransferCause, TransferError, UpdateConfig, UpdateError, Updater, awake, clock, decode_hex,
     random_sample, recover_interrupted_install, verifying_key_from_bytes,
 };
+pub use maktab_kit::update::{InstallDirSafety, path_is_inside_dir, scan_install_dir_safety};
 use slint::ComponentHandle;
 use std::{
     cell::RefCell,
     fs::{self, OpenOptions},
     io::Write,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -229,88 +230,6 @@ pub fn resolve_against_cwd(path: &Path) -> PathBuf {
     }
 }
 
-fn normalize_path(path: &Path) -> PathBuf {
-    let abs = resolve_against_cwd(path);
-    let mut normalized = PathBuf::new();
-    for comp in abs.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(
-                    normalized.components().next_back(),
-                    Some(Component::Normal(_))
-                ) {
-                    normalized.pop();
-                }
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    // Canonicalize the deepest existing ancestor so symlinks, junctions,
-    // short paths, and Windows verbatim prefixes compare identically even
-    // when the target file does not exist yet.
-    let mut tail = Vec::new();
-    let mut probe = normalized.as_path();
-    while !probe.exists() {
-        let Some(name) = probe.file_name() else {
-            break;
-        };
-        tail.push(name.to_os_string());
-        let Some(parent) = probe.parent() else {
-            break;
-        };
-        probe = parent;
-    }
-    let mut resolved = fs::canonicalize(probe).unwrap_or_else(|_| probe.to_path_buf());
-    for part in tail.into_iter().rev() {
-        resolved.push(part);
-    }
-    resolved
-}
-
-#[cfg(windows)]
-fn strip_verbatim_prefix(s: &str) -> &str {
-    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-        rest
-    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
-        rest
-    } else {
-        s
-    }
-}
-
-/// Returns whether `candidate` resides inside (or equals) `managed_dir`.
-///
-/// Resolves relative paths, lexical `..` segments, existing ancestor symlinks,
-/// and case-insensitivity on Windows, enforcing directory component boundaries.
-pub fn path_is_inside_dir(candidate: &Path, managed_dir: &Path) -> bool {
-    let cand = normalize_path(candidate);
-    let dir = normalize_path(managed_dir);
-    #[cfg(windows)]
-    {
-        let cand_raw = cand.to_string_lossy();
-        let dir_raw = dir.to_string_lossy();
-        let cand_s = strip_verbatim_prefix(&cand_raw).to_ascii_lowercase();
-        let dir_s = strip_verbatim_prefix(&dir_raw)
-            .to_ascii_lowercase()
-            .trim_end_matches(['\\', '/'])
-            .to_owned();
-        if dir_s.is_empty() {
-            return false;
-        }
-        if cand_s == dir_s {
-            return true;
-        }
-        cand_s
-            .strip_prefix(&dir_s)
-            .is_some_and(|rest| rest.starts_with('\\') || rest.starts_with('/'))
-    }
-    #[cfg(not(windows))]
-    {
-        cand.starts_with(&dir)
-    }
-}
-
 /// Returns whether `exe` resides inside `install_dir`.
 pub fn is_installed_executable(exe: &Path, install_dir: &Path) -> bool {
     path_is_inside_dir(exe, install_dir)
@@ -391,10 +310,27 @@ pub fn install_dir_save_error(rtl: bool) -> &'static str {
 
 fn install_dir_blocked_message(lang: Lang) -> String {
     match lang {
-        Lang::Ar => "احفظ هذا الرسم خارج مجلد تثبيت رسوم قبل التحديث.".to_owned(),
+        Lang::Ar => "انقل ملفاتك أو احفظها خارج مجلد تثبيت رسوم قبل التحديث.".to_owned(),
         Lang::En => {
-            "Save this diagram outside the Rosoom installation folder before updating.".to_owned()
+            "Move or save your files outside the Rosoom installation folder before updating."
+                .to_owned()
         }
+    }
+}
+
+fn inspect_install_dir_safety(install_dir: &Path) -> Result<(), String> {
+    match scan_install_dir_safety(install_dir) {
+        InstallDirSafety::Clean => Ok(()),
+        InstallDirSafety::ContainsUserFiles(files) => {
+            let summary = files
+                .first()
+                .map(|p| format!("{} ({} file(s))", p.display(), files.len()))
+                .unwrap_or_else(|| "user files".to_owned());
+            Err(format!("install directory contains user files: {summary}"))
+        }
+        InstallDirSafety::Incomplete(reason) => Err(format!(
+            "install directory safety scan incomplete: {reason}"
+        )),
     }
 }
 
@@ -485,6 +421,11 @@ impl UpdateModel {
     /// Returns whether the banner is blocked with a staged update ready.
     pub fn is_blocked_with_staged(&self) -> bool {
         self.status == StatusState::Blocked && self.staged.is_some()
+    }
+
+    /// Returns the planned timestamp for the next background recheck, if any.
+    pub fn next_recheck(&self) -> Option<Duration> {
+        self.recheck.next_check()
     }
 
     /// Updates the display language and re-localizes any active error message.
@@ -637,17 +578,20 @@ impl UpdateModel {
         }
     }
 
-    /// Cancels an active checking/downloading request immediately on user dismiss.
-    pub fn cancel_in_flight(&mut self) {
+    /// Cancels an active checking/downloading request immediately on user dismiss
+    /// and schedules the next normal background recheck after `RECHECK_INTERVAL`.
+    pub fn cancel_in_flight(&mut self, now: Duration, sample: u64) {
         if self.is_installing() {
             return;
         }
         self.in_flight = None;
         self.downloading = false;
+        self.startup_check_pending = false;
         self.last_error = None;
         self.blocked_reason = None;
         self.dismissed = false;
         self.status = StatusState::Idle;
+        self.recheck.plan(now, TransferCause::Settled, sample);
     }
 
     /// Completes an in-flight check and schedules the next background recheck.
@@ -697,6 +641,7 @@ impl UpdateModel {
             Err(transfer_err) => {
                 if transfer_err.error == UpdateError::Cancelled {
                     tracing::info!("update check cancelled cleanly");
+                    self.recheck.plan(now, TransferCause::Settled, sample);
                     self.last_error = None;
                     self.blocked_reason = None;
                     self.dismissed = false;
@@ -825,6 +770,7 @@ trait UpdateHost: ComponentHandle + 'static {
     fn has_open_dialog(&self) -> bool;
     fn flush_before_update(&self) -> bool;
     fn set_installing(&self, installing: bool);
+    fn restore_focus(&self);
     fn apply_update_banner(&self, view: &BannerView);
     fn on_check_updates_action(&self, f: impl FnMut() + 'static);
     fn on_retry_update_action(&self, f: impl FnMut() + 'static);
@@ -850,6 +796,9 @@ impl UpdateHost for ViewerWindow {
     }
     fn set_installing(&self, installing: bool) {
         self.set_update_installing(installing);
+    }
+    fn restore_focus(&self) {
+        self.invoke_focus_viewer();
     }
     fn apply_update_banner(&self, view: &BannerView) {
         self.set_update_phase(view.phase);
@@ -890,6 +839,9 @@ impl UpdateHost for EditorWindow {
     fn set_installing(&self, installing: bool) {
         self.set_update_installing(installing);
     }
+    fn restore_focus(&self) {
+        self.invoke_focus_editor();
+    }
     fn apply_update_banner(&self, view: &BannerView) {
         self.set_update_phase(view.phase);
         self.set_update_message(view.message.as_str().into());
@@ -913,6 +865,48 @@ impl UpdateHost for EditorWindow {
 pub(crate) struct HostGuards {
     pub(crate) open_file_in_install_dir: Rc<dyn Fn() -> bool>,
     pub(crate) has_pending_edit: Rc<dyn Fn() -> bool>,
+    pub(crate) session_is_dirty: Rc<dyn Fn() -> bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreExitOutcome {
+    AllowExit,
+    Abort(BlockReason, &'static str),
+}
+
+fn evaluate_pre_exit_guards(
+    guards_snapshot: Option<(bool, bool, bool)>,
+    install_dir: &Path,
+    ui_dirty: bool,
+    ui_composing: bool,
+    ui_dialog_open: bool,
+) -> (PreExitOutcome, Option<String>) {
+    let Some((open_in_install_dir, has_pending, session_dirty)) = guards_snapshot else {
+        return (
+            PreExitOutcome::Abort(BlockReason::Dirty, "handoff_aborted_missing_guards"),
+            Some("missing UI guards at pre-exit revalidation; failing closed".to_owned()),
+        );
+    };
+    let scan_err = inspect_install_dir_safety(install_dir).err();
+    if open_in_install_dir || scan_err.is_some() {
+        let detail = scan_err.unwrap_or_else(|| {
+            "currently open diagram lives inside managed installation directory".to_owned()
+        });
+        return (
+            PreExitOutcome::Abort(BlockReason::InstallDir, "handoff_aborted_install_dir"),
+            Some(detail),
+        );
+    }
+    if has_pending || session_dirty || ui_dirty || ui_composing || ui_dialog_open {
+        return (
+            PreExitOutcome::Abort(BlockReason::Dirty, "handoff_aborted_dirty"),
+            Some(
+                "pre-exit revalidation detected unsafe state; aborting close and unfreezing"
+                    .to_owned(),
+            ),
+        );
+    }
+    (PreExitOutcome::AllowExit, None)
 }
 
 struct UpdateState {
@@ -930,6 +924,50 @@ impl UpdateState {
         self.model.set_lang(Lang::from_rtl(ui.is_rtl()));
         ui.set_installing(self.model.is_installing());
         ui.apply_update_banner(&self.model.banner_view());
+    }
+
+    fn recover_check_spawn_failure<W: UpdateHost>(&mut self, ui: Option<&W>, err: &std::io::Error) {
+        self.active_asked = None;
+        self.active_cancelled = None;
+        let log_file = self.model.config().log_file.clone();
+        log_update_event(
+            log_file.as_deref(),
+            "ERROR",
+            "check_spawn_failed",
+            &format!("failed to spawn update check worker thread: {err}"),
+        );
+        self.model.finish_check(
+            clock(),
+            random_sample(),
+            Err(TransferError {
+                error: UpdateError::Io(format!("failed to spawn update check thread: {err}")),
+                cause: TransferCause::Settled,
+            }),
+        );
+        if let Some(ui) = ui {
+            self.sync_ui(ui);
+        }
+    }
+
+    fn recover_handoff_spawn_failure<W: UpdateHost>(
+        &mut self,
+        ui: &W,
+        version: &str,
+        err: &std::io::Error,
+    ) {
+        self.installing_flag.store(false, Ordering::SeqCst);
+        let log_file = self.model.config().log_file.clone();
+        log_update_event(
+            log_file.as_deref(),
+            "ERROR",
+            "handoff_spawn_failed",
+            &format!("version={version} error={err}; unfreezing editor"),
+        );
+        self.model.handoff_failed(UpdateError::LaunchFailed(format!(
+            "failed to spawn update handoff thread: {err}"
+        )));
+        self.sync_ui(ui);
+        ui.restore_focus();
     }
 }
 
@@ -984,117 +1022,125 @@ impl<W: UpdateHost> UpdateRuntime<W> {
             )
         };
 
-        std::thread::spawn(move || {
-            let _span = tracing::info_span!(
-                "rosoom_update_check",
-                kind = ?kind,
-                generation,
-                version = %config.current_version
-            )
-            .entered();
-            if shutdown.load(Ordering::SeqCst) {
-                tracing::debug!("update check cancelled before start (shutdown)");
-                return;
-            }
-            let result = if check_cancelled.load(Ordering::SeqCst) {
-                Err(TransferError {
-                    error: UpdateError::Cancelled,
-                    cause: TransferCause::Stalled,
-                })
-            } else {
-                log_update_event(
-                    config.log_file.as_deref(),
-                    "INFO",
-                    "check_started",
-                    &format!(
-                        "kind={kind:?} generation={generation} current_version={}",
-                        config.current_version
-                    ),
-                );
-                backend.check_and_stage(&config, &asked, &check_cancelled)
-            };
-
-            if shutdown.load(Ordering::SeqCst) {
-                tracing::debug!("update check dropped after window shutdown");
-                return;
-            }
-
-            let now = clock();
-            let sample = random_sample();
-            let _ = weak_win.upgrade_in_event_loop(move |ui| {
-                if let Some(state_arc) = weak_state.upgrade()
-                    && let Ok(mut state) = state_arc.lock()
-                {
-                    if state.shutdown.load(Ordering::SeqCst)
-                        || state.check_generation != generation
-                        || check_cancelled.load(Ordering::SeqCst)
-                    {
-                        log_update_event(
-                            state.model.config().log_file.as_deref(),
-                            "INFO",
-                            "stale_check_completion_ignored",
-                            &format!(
-                                "generation={generation} current_generation={} cancelled={}",
-                                state.check_generation,
-                                check_cancelled.load(Ordering::SeqCst)
-                            ),
-                        );
-                        return;
-                    }
-                    if state
-                        .active_asked
-                        .as_ref()
-                        .is_some_and(|a| Arc::ptr_eq(a, &asked))
-                    {
-                        state.active_asked = None;
-                    }
-                    if state
-                        .active_cancelled
-                        .as_ref()
-                        .is_some_and(|c| Arc::ptr_eq(c, &check_cancelled))
-                    {
-                        state.active_cancelled = None;
-                    }
-                    let log_file = state.model.config().log_file.clone();
-                    match &result {
-                        Ok(Some(staged)) => {
-                            log_update_event(
-                                log_file.as_deref(),
-                                "INFO",
-                                "check_staged",
-                                &format!("version={}", staged.version),
-                            );
-                        }
-                        Ok(None) => {
-                            log_update_event(
-                                log_file.as_deref(),
-                                "INFO",
-                                "check_latest",
-                                "up to date",
-                            );
-                        }
-                        Err(err) if err.error == UpdateError::Cancelled => {
-                            log_update_event(
-                                log_file.as_deref(),
-                                "INFO",
-                                "check_cancelled",
-                                "cooperative cancellation",
-                            );
-                        }
-                        Err(err) => {
-                            log_update_event(
-                                log_file.as_deref(),
-                                "WARN",
-                                "check_failed",
-                                &format!("error={} cause={:?}", err.error, err.cause),
-                            );
-                        }
-                    }
-                    state.model.finish_check(now, sample, result);
-                    state.sync_ui(&ui);
+        let spawn_result = std::thread::Builder::new()
+            .name("rosoom-update-check".into())
+            .spawn(move || {
+                let _span = tracing::info_span!(
+                    "rosoom_update_check",
+                    kind = ?kind,
+                    generation,
+                    version = %config.current_version
+                )
+                .entered();
+                if shutdown.load(Ordering::SeqCst) {
+                    tracing::debug!("update check cancelled before start (shutdown)");
+                    return;
                 }
+                let result = if check_cancelled.load(Ordering::SeqCst) {
+                    Err(TransferError {
+                        error: UpdateError::Cancelled,
+                        cause: TransferCause::Stalled,
+                    })
+                } else {
+                    log_update_event(
+                        config.log_file.as_deref(),
+                        "INFO",
+                        "check_started",
+                        &format!(
+                            "kind={kind:?} generation={generation} current_version={}",
+                            config.current_version
+                        ),
+                    );
+                    backend.check_and_stage(&config, &asked, &check_cancelled)
+                };
+
+                if shutdown.load(Ordering::SeqCst) {
+                    tracing::debug!("update check dropped after window shutdown");
+                    return;
+                }
+
+                let now = clock();
+                let sample = random_sample();
+                let _ = weak_win.upgrade_in_event_loop(move |ui| {
+                    if let Some(state_arc) = weak_state.upgrade()
+                        && let Ok(mut state) = state_arc.lock()
+                    {
+                        if state.shutdown.load(Ordering::SeqCst)
+                            || state.check_generation != generation
+                            || check_cancelled.load(Ordering::SeqCst)
+                        {
+                            log_update_event(
+                                state.model.config().log_file.as_deref(),
+                                "INFO",
+                                "stale_check_completion_ignored",
+                                &format!(
+                                    "generation={generation} current_generation={} cancelled={}",
+                                    state.check_generation,
+                                    check_cancelled.load(Ordering::SeqCst)
+                                ),
+                            );
+                            return;
+                        }
+                        if state
+                            .active_asked
+                            .as_ref()
+                            .is_some_and(|a| Arc::ptr_eq(a, &asked))
+                        {
+                            state.active_asked = None;
+                        }
+                        if state
+                            .active_cancelled
+                            .as_ref()
+                            .is_some_and(|c| Arc::ptr_eq(c, &check_cancelled))
+                        {
+                            state.active_cancelled = None;
+                        }
+                        let log_file = state.model.config().log_file.clone();
+                        match &result {
+                            Ok(Some(staged)) => {
+                                log_update_event(
+                                    log_file.as_deref(),
+                                    "INFO",
+                                    "check_staged",
+                                    &format!("version={}", staged.version),
+                                );
+                            }
+                            Ok(None) => {
+                                log_update_event(
+                                    log_file.as_deref(),
+                                    "INFO",
+                                    "check_latest",
+                                    "up to date",
+                                );
+                            }
+                            Err(err) if err.error == UpdateError::Cancelled => {
+                                log_update_event(
+                                    log_file.as_deref(),
+                                    "INFO",
+                                    "check_cancelled",
+                                    "cooperative cancellation",
+                                );
+                            }
+                            Err(err) => {
+                                log_update_event(
+                                    log_file.as_deref(),
+                                    "WARN",
+                                    "check_failed",
+                                    &format!("error={} cause={:?}", err.error, err.cause),
+                                );
+                            }
+                        }
+                        state.model.finish_check(now, sample, result);
+                        state.sync_ui(&ui);
+                    }
+                });
             });
-        });
+        if let Err(err) = spawn_result
+            && let Ok(mut state) = self.state.lock()
+        {
+            let ui = self.window.upgrade();
+            state.recover_check_spawn_failure(ui.as_ref(), &err);
+        }
     }
 
     fn trigger_manual_check(&self) {
@@ -1181,19 +1227,27 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         let Some(ui) = self.window.upgrade() else {
             return;
         };
-        {
+        let install_dir = {
             let Ok(state) = self.state.lock() else {
                 return;
             };
             if state.model.is_installing() || state.model.in_flight().is_some() {
                 return;
             }
-        }
+            state.model.config().install_dir.clone()
+        };
         let flushed = ui.flush_before_update();
-        let in_install_dir = (self.guards.open_file_in_install_dir)();
+        let open_in_install_dir = (self.guards.open_file_in_install_dir)();
+        let scan_err = inspect_install_dir_safety(&install_dir).err();
+        let in_install_dir = open_in_install_dir || scan_err.is_some();
         let has_pending = (self.guards.has_pending_edit)();
-        let dirty =
-            !flushed || has_pending || ui.is_dirty() || ui.is_composing() || ui.has_open_dialog();
+        let session_dirty = (self.guards.session_is_dirty)();
+        let dirty = !flushed
+            || has_pending
+            || session_dirty
+            || ui.is_dirty()
+            || ui.is_composing()
+            || ui.has_open_dialog();
         let lang = Lang::from_rtl(ui.is_rtl());
         let decision = {
             let Ok(mut state) = self.state.lock() else {
@@ -1204,11 +1258,14 @@ impl<W: UpdateHost> UpdateRuntime<W> {
             let log_file = state.model.config().log_file.clone();
             match &decision {
                 HandoffDecision::BlockedInstallDir => {
+                    let detail = scan_err.as_deref().unwrap_or(
+                        "currently open diagram lives inside managed installation directory",
+                    );
                     log_update_event(
                         log_file.as_deref(),
                         "WARN",
                         "handoff_blocked_install_dir",
-                        "currently open diagram lives inside managed installation directory",
+                        detail,
                     );
                 }
                 HandoffDecision::BlockedDirty => {
@@ -1235,11 +1292,20 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         };
 
         let HandoffDecision::Proceed(staged) = decision else {
+            if matches!(
+                decision,
+                HandoffDecision::BlockedDirty | HandoffDecision::BlockedInstallDir
+            ) && !ui.has_open_dialog()
+            {
+                ui.restore_focus();
+            }
             return;
         };
 
         let (config, shutdown, backend, weak_win, weak_state) = {
             let Ok(state) = self.state.lock() else {
+                ui.set_installing(false);
+                ui.restore_focus();
                 return;
             };
             (
@@ -1254,62 +1320,70 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         // Safe to capture a thread-local check handle via the UI thread: we pass
         // a Send token and look up `HostGuards` on the UI event loop only.
         let ui_rt_key = rt_weak.as_ptr() as usize;
-        std::thread::spawn(move || {
-            let _span = tracing::info_span!(
-                "rosoom_update_handoff",
-                version = %staged.version,
-                target = %staged.target
-            )
-            .entered();
-            if shutdown.load(Ordering::SeqCst) {
-                return;
-            }
-            let outcome = backend.handoff(&config, &staged, lang);
-            let _ = weak_win.upgrade_in_event_loop(move |ui| match outcome {
-                Ok(()) => {
-                    let (in_install_dir, has_pending) = with_ui_guards(ui_rt_key, |guards| {
-                        (
-                            (guards.open_file_in_install_dir)(),
-                            (guards.has_pending_edit)(),
-                        )
-                    })
-                    .unwrap_or((false, false));
-                    let dirty = has_pending
-                        || ui.is_dirty()
-                        || ui.is_composing()
-                        || ui.has_open_dialog();
-                    if in_install_dir || dirty {
-                        let reason = if in_install_dir {
-                            BlockReason::InstallDir
-                        } else {
-                            BlockReason::Dirty
-                        };
-                        if let Some(state_arc) = weak_state.upgrade()
-                            && let Ok(mut state) = state_arc.lock()
-                        {
-                            state.installing_flag.store(false, Ordering::SeqCst);
-                            state.model.handoff_aborted_blocked(reason);
-                            let log_file = state.model.config().log_file.clone();
-                            let event = if in_install_dir {
-                                "handoff_aborted_install_dir"
+        let staged_version = staged.version.clone();
+        let spawn_result = std::thread::Builder::new()
+            .name("rosoom-update-handoff".into())
+            .spawn(move || {
+                let _span = tracing::info_span!(
+                    "rosoom_update_handoff",
+                    version = %staged.version,
+                    target = %staged.target
+                )
+                .entered();
+                if shutdown.load(Ordering::SeqCst) {
+                    return;
+                }
+                let outcome = backend.handoff(&config, &staged, lang);
+                let _ = weak_win.upgrade_in_event_loop(move |ui| match outcome {
+                    Ok(()) => {
+                        let guards_snapshot = with_ui_guards(ui_rt_key, |guards| {
+                            (
+                                (guards.open_file_in_install_dir)(),
+                                (guards.has_pending_edit)(),
+                                (guards.session_is_dirty)(),
+                            )
+                        });
+                        let (pre_exit, detail) = evaluate_pre_exit_guards(
+                            guards_snapshot,
+                            &config.install_dir,
+                            ui.is_dirty(),
+                            ui.is_composing(),
+                            ui.has_open_dialog(),
+                        );
+                        if let PreExitOutcome::Abort(reason, event) = pre_exit {
+                            if let Some(state_arc) = weak_state.upgrade()
+                                && let Ok(mut state) = state_arc.lock()
+                            {
+                                state.installing_flag.store(false, Ordering::SeqCst);
+                                state.model.handoff_aborted_blocked(reason);
+                                let log_file = state.model.config().log_file.clone();
+                                log_update_event(
+                                    log_file.as_deref(),
+                                    "WARN",
+                                    event,
+                                    detail.as_deref().unwrap_or(
+                                        "pre-exit revalidation failed; aborting close and unfreezing",
+                                    ),
+                                );
+                                state.sync_ui(&ui);
                             } else {
-                                "handoff_aborted_dirty"
-                            };
-                            log_update_event(
-                                log_file.as_deref(),
-                                "WARN",
-                                event,
-                                "pre-exit revalidation detected unsafe state; aborting close and unfreezing",
-                            );
-                            state.sync_ui(&ui);
-                        } else {
-                            ui.set_installing(false);
+                                ui.set_installing(false);
+                            }
+                            if !ui.has_open_dialog() {
+                                ui.restore_focus();
+                            }
+                            return;
                         }
-                        return;
-                    }
-                    if let Some(state_arc) = weak_state.upgrade()
-                        && let Ok(state) = state_arc.lock()
-                    {
+                        let Some(state_arc) = weak_state.upgrade() else {
+                            ui.set_installing(false);
+                            ui.restore_focus();
+                            return;
+                        };
+                        let Ok(state) = state_arc.lock() else {
+                            ui.set_installing(false);
+                            ui.restore_focus();
+                            return;
+                        };
                         let log_file = state.model.config().log_file.clone();
                         log_update_event(
                             log_file.as_deref(),
@@ -1318,30 +1392,39 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                             &format!("version={} closing window cleanly", staged.version),
                         );
                         state.shutdown.store(true, Ordering::SeqCst);
+                        drop(state);
+                        let _ = ui.hide();
+                        let _ = slint::quit_event_loop();
                     }
-                    let _ = ui.hide();
-                    let _ = slint::quit_event_loop();
-                }
-                Err(err) => {
-                    if let Some(state_arc) = weak_state.upgrade()
-                        && let Ok(mut state) = state_arc.lock()
-                    {
-                        state.installing_flag.store(false, Ordering::SeqCst);
-                        let log_file = state.model.config().log_file.clone();
-                        log_update_event(
-                            log_file.as_deref(),
-                            "WARN",
-                            "handoff_failed",
-                            &format!("version={} error={err}; unfreezing editor", staged.version),
-                        );
-                        state.model.handoff_failed(err);
-                        state.sync_ui(&ui);
-                    } else {
-                        ui.set_installing(false);
+                    Err(err) => {
+                        if let Some(state_arc) = weak_state.upgrade()
+                            && let Ok(mut state) = state_arc.lock()
+                        {
+                            state.installing_flag.store(false, Ordering::SeqCst);
+                            let log_file = state.model.config().log_file.clone();
+                            log_update_event(
+                                log_file.as_deref(),
+                                "WARN",
+                                "handoff_failed",
+                                &format!("version={} error={err}; unfreezing editor", staged.version),
+                            );
+                            state.model.handoff_failed(err);
+                            state.sync_ui(&ui);
+                        } else {
+                            ui.set_installing(false);
+                        }
+                        ui.restore_focus();
                     }
-                }
+                });
             });
-        });
+        if let Err(err) = spawn_result {
+            if let Ok(mut state) = self.state.lock() {
+                state.recover_handoff_spawn_failure(&ui, &staged_version, &err);
+            } else {
+                ui.set_installing(false);
+                ui.restore_focus();
+            }
+        }
     }
 
     fn trigger_dismiss(&self) {
@@ -1363,7 +1446,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                 cancelled.store(true, Ordering::SeqCst);
             }
             state.active_asked = None;
-            state.model.cancel_in_flight();
+            state.model.cancel_in_flight(clock(), random_sample());
             log_update_event(
                 state.model.config().log_file.as_deref(),
                 "INFO",
@@ -1477,6 +1560,7 @@ fn attach_host_with_backend<W: UpdateHost>(
     let guards_for_ui = HostGuards {
         open_file_in_install_dir: guards.open_file_in_install_dir.clone(),
         has_pending_edit: guards.has_pending_edit.clone(),
+        session_is_dirty: guards.session_is_dirty.clone(),
     };
     let shared = Rc::new(UpdateRuntime {
         window: ui.as_weak(),
@@ -1620,6 +1704,7 @@ pub(crate) fn attach_viewer(
                 .is_some_and(|p| path_is_inside_dir(p, &install_dir))
         }),
         has_pending_edit: Rc::new(|| false),
+        session_is_dirty: Rc::new(|| false),
     };
     Some(attach_host_with_backend(
         ui,
@@ -1647,6 +1732,7 @@ pub(crate) fn attach_viewer_with_backend(
                 .is_some_and(|p| path_is_inside_dir(p, &install_dir))
         }),
         has_pending_edit: Rc::new(|| false),
+        session_is_dirty: Rc::new(|| false),
     };
     attach_host_with_backend(ui, config, installed, installing_flag, guards, backend)
 }
@@ -1842,5 +1928,147 @@ mod tests {
         assert!(args.iter().any(|a| a == "--relaunch"));
         assert_eq!(opts.wait_pid, Some(std::process::id()));
         assert!(!opts.wait_for_exit);
+    }
+
+    #[test]
+    fn cancel_schedules_normal_recheck_interval_without_stalling_background_checks() {
+        use maktab_kit::update::{RECHECK_INTERVAL, RECHECK_JITTER};
+
+        let mut model = UpdateModel::new(test_config(), true, Lang::En);
+        let t0 = Duration::from_secs(100);
+        assert_eq!(
+            model.request_manual_check(t0),
+            ManualCheckAction::StartWorker
+        );
+        model.cancel_in_flight(t0 + Duration::from_secs(5), 12345);
+        assert_eq!(*model.status(), StatusState::Idle);
+        let next = model
+            .next_recheck()
+            .expect("cancel_in_flight must schedule next background recheck");
+        let min_next = t0 + Duration::from_secs(5) + RECHECK_INTERVAL - RECHECK_JITTER;
+        let max_next = t0 + Duration::from_secs(5) + RECHECK_INTERVAL + RECHECK_JITTER;
+        assert!(
+            next >= min_next && next <= max_next,
+            "expected next recheck in [{min_next:?}, {max_next:?}], got {next:?}"
+        );
+        assert!(!model.request_background_check(
+            next.saturating_sub(Duration::from_secs(1)),
+            next.saturating_sub(Duration::from_secs(1)),
+        ));
+        assert!(model.request_background_check(next, next));
+
+        // Cooperative cancellation reported through finish_check also schedules normal recheck.
+        let t1 = next + Duration::from_secs(10);
+        model.finish_check(
+            t1,
+            67890,
+            Err(TransferError {
+                error: UpdateError::Cancelled,
+                cause: TransferCause::Stalled,
+            }),
+        );
+        assert_eq!(*model.status(), StatusState::Idle);
+        let next2 = model
+            .next_recheck()
+            .expect("Cancelled finish_check must schedule next background recheck");
+        let min_next2 = t1 + RECHECK_INTERVAL - RECHECK_JITTER;
+        let max_next2 = t1 + RECHECK_INTERVAL + RECHECK_JITTER;
+        assert!(
+            next2 >= min_next2 && next2 <= max_next2,
+            "expected next recheck in [{min_next2:?}, {max_next2:?}], got {next2:?}"
+        );
+        assert!(model.request_background_check(next2, next2));
+    }
+
+    #[test]
+    fn pre_exit_guards_fail_closed_when_missing_or_session_dirty_or_install_dir_unsafe() {
+        let base =
+            std::env::temp_dir().join(format!("rosoom-pre-exit-guard-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let install = base.join("install");
+        fs::create_dir_all(&install).unwrap();
+
+        // Missing UI guards MUST fail closed (never default to safe!).
+        let (outcome, detail) = evaluate_pre_exit_guards(None, &install, false, false, false);
+        assert_eq!(
+            outcome,
+            PreExitOutcome::Abort(BlockReason::Dirty, "handoff_aborted_missing_guards")
+        );
+        assert!(detail.unwrap_or_default().contains("missing UI guards"));
+
+        // Authoritative session_dirty blocks even if ui_dirty is false.
+        let (outcome, _) =
+            evaluate_pre_exit_guards(Some((false, false, true)), &install, false, false, false);
+        assert_eq!(
+            outcome,
+            PreExitOutcome::Abort(BlockReason::Dirty, "handoff_aborted_dirty")
+        );
+
+        // Clean install dir and all guards clean allows exit.
+        let (outcome, _) =
+            evaluate_pre_exit_guards(Some((false, false, false)), &install, false, false, false);
+        assert_eq!(outcome, PreExitOutcome::AllowExit);
+
+        // PNG export inside install dir blocks exit via scan_install_dir_safety.
+        let png = install.join("export.png");
+        fs::write(&png, b"fake-png").unwrap();
+        let (outcome, detail) =
+            evaluate_pre_exit_guards(Some((false, false, false)), &install, false, false, false);
+        assert_eq!(
+            outcome,
+            PreExitOutcome::Abort(BlockReason::InstallDir, "handoff_aborted_install_dir")
+        );
+        assert!(detail.unwrap_or_default().contains("user files"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn thread_spawn_failure_recovers_check_and_unfreezes_handoff() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        ui.set_rtl(false);
+        let installing_flag = Arc::new(AtomicBool::new(false));
+        let mut state = UpdateState {
+            model: UpdateModel::new(test_config(), false, Lang::En),
+            check_generation: 1,
+            active_asked: Some(Arc::new(AtomicBool::new(true))),
+            active_cancelled: Some(Arc::new(AtomicBool::new(false))),
+            shutdown: Arc::new(AtomicBool::new(false)),
+            installing_flag: installing_flag.clone(),
+            backend: Arc::new(ProductionUpdateBackend),
+        };
+
+        // 1. Check thread spawn failure transitions cleanly to Failed and clears in-flight state.
+        assert_eq!(
+            state.model.request_manual_check(Duration::from_secs(10)),
+            ManualCheckAction::StartWorker
+        );
+        let spawn_err = std::io::Error::new(std::io::ErrorKind::WouldBlock, "EAGAIN");
+        state.recover_check_spawn_failure(Some(&ui), &spawn_err);
+        assert!(state.model.in_flight().is_none());
+        assert!(state.active_asked.is_none());
+        assert!(state.active_cancelled.is_none());
+        assert_eq!(ui.get_update_phase(), UpdatePhase::Failed);
+        assert!(!ui.get_update_busy());
+
+        // 2. Handoff thread spawn failure synchronously unfreezes editor and surfaces RelaunchFailed.
+        state
+            .model
+            .finish_check(Duration::from_secs(20), 0, Ok(Some(sample_staged("0.2.0"))));
+        assert!(matches!(
+            state.model.begin_handoff(false, false),
+            HandoffDecision::Proceed(_)
+        ));
+        installing_flag.store(true, Ordering::SeqCst);
+        state.sync_ui(&ui);
+        assert!(ui.get_update_installing());
+
+        state.recover_handoff_spawn_failure(&ui, "0.2.0", &spawn_err);
+        assert!(!installing_flag.load(Ordering::SeqCst));
+        assert!(!state.model.is_installing());
+        assert!(!ui.get_update_installing());
+        assert!(!ui.get_update_busy());
+        assert_eq!(ui.get_update_phase(), UpdatePhase::RelaunchFailed);
     }
 }

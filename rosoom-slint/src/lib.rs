@@ -11,7 +11,7 @@ use rosoom_core::{Document, Page};
 use rosoom_render::{LocalText, viewport_report};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -81,19 +81,52 @@ pub fn frame(page: &Page) -> Result<Image> {
 }
 /// Build a [`ViewerWindow`] directly from a live [`rosoom_core::edit::DiagramSession`].
 pub fn viewer_from_session(session: &rosoom_core::edit::DiagramSession) -> Result<ViewerWindow> {
-    viewer(session.to_document()?)
+    viewer_from_session_with_path(session, None)
+}
+
+/// Build a [`ViewerWindow`] directly from a live [`rosoom_core::edit::DiagramSession`]
+/// opened from `path`, so the in-app self-updater can block updates while viewing
+/// a diagram inside the managed installation directory.
+pub fn viewer_from_session_with_path(
+    session: &rosoom_core::edit::DiagramSession,
+    path: Option<PathBuf>,
+) -> Result<ViewerWindow> {
+    viewer_with_path(session.to_document()?, path)
+}
+
+/// Build a [`ViewerWindow`] from a live [`rosoom_core::edit::DiagramSession`]
+/// bound to an injected [`update::UpdateBackend`] through the single production
+/// lifecycle path for integration testing.
+pub fn viewer_from_session_with_updater(
+    session: &rosoom_core::edit::DiagramSession,
+    path: Option<PathBuf>,
+    config: maktab_kit::update::UpdateConfig,
+    installed: bool,
+    backend: Arc<dyn update::UpdateBackend>,
+) -> Result<ViewerWindow> {
+    viewer_internal(
+        session.to_document()?,
+        path.as_deref(),
+        Some((config, installed, backend)),
+    )
 }
 
 /// Attach one serial raster worker. A newer generation cancels old work and
 /// supersedes queued output, including results already posted to the event loop.
 pub fn viewer(doc: Document) -> Result<ViewerWindow> {
-    viewer_internal(doc, None, None)
+    viewer_with_path(doc, None)
+}
+
+/// Build a [`ViewerWindow`] opened from an optional file path so the in-app
+/// self-updater can block updates while viewing a file inside the install dir.
+pub fn viewer_with_path(doc: Document, path: Option<PathBuf>) -> Result<ViewerWindow> {
+    viewer_internal(doc, path.as_deref(), None)
 }
 
 /// Build a [`ViewerWindow`] opened from a specific file path so the in-app
 /// self-updater can block updates while viewing a file inside the install dir.
 pub fn viewer_for_file(doc: Document, path: Option<&Path>) -> Result<ViewerWindow> {
-    viewer_internal(doc, path, None)
+    viewer_with_path(doc, path.map(Path::to_path_buf))
 }
 
 /// Build a [`ViewerWindow`] bound to an injected [`update::UpdateBackend`]

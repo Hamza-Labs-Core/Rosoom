@@ -51,6 +51,8 @@ export component ViewerWindow inherits Window {
         if self.update-installing {
             banner-scope.clear-focus();
             viewer-keys.clear-focus();
+        } else {
+            viewer-keys.focus();
         }
     }
     public function scroll(d:float,x:float,y:float){ view.scroll(d,x,y); }
