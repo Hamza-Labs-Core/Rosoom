@@ -1591,6 +1591,13 @@ fn invalid_numeric_ime_input_stays_blocked_across_repeated_update_clicks_without
         );
         assert!(ui.window().is_visible());
 
+        // Editing another field must not drop the invalid width draft.
+        ui.invoke_stage_edit(Field::Height, "90".into());
+        assert!(!ui.invoke_flush(), "invalid width draft must stay pending");
+        assert_eq!(ui.get_selection().h, 90., "valid height must commit");
+        assert_eq!(ui.get_selection().w, 120.);
+        assert!(!ui.invoke_flush());
+
         // Attempt 3 (restore Available via manual check, then click Update now a second time): STILL blocked!
         ui.invoke_check_updates();
         pump();
@@ -1632,7 +1639,7 @@ fn unix_in_place_handoff_disables_further_checks_and_skips_post_replacement_inst
         });
         ui1.invoke_install_update();
         wait_until(Duration::from_secs(5), || {
-            ui1.get_update_phase() == UpdatePhase::RelaunchFailed
+            ui1.get_update_phase() == UpdatePhase::Latest
         });
         assert!(!ui1.get_update_installing());
         assert!(ui1.get_editor_has_focus());
@@ -1645,6 +1652,8 @@ fn unix_in_place_handoff_disables_further_checks_and_skips_post_replacement_inst
         pump();
         assert_eq!(backend1.check_calls.load(Ordering::SeqCst), 1);
         assert_eq!(backend1.handoff_calls.load(Ordering::SeqCst), 1);
+        ui1.invoke_dismiss_update();
+        assert_eq!(ui1.get_update_phase(), UpdatePhase::Idle);
         let _ = ui1.hide();
         let _ = std::fs::remove_dir_all(&dir1);
 

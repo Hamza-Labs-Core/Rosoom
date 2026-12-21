@@ -165,7 +165,8 @@ struct Editor {
     page: usize,
     cursor: Cursor,
     rendered: Option<(u64, usize, bool)>,
-    pending: Option<PendingEdit>,
+    /// Uncommitted inspector drafts, at most one per field, oldest first.
+    pending: Vec<PendingEdit>,
     install_dir: Option<PathBuf>,
     current_file: Option<PathBuf>,
 }
@@ -531,18 +532,22 @@ impl Editor {
             .map(|id| (self.page, id))
     }
 
+    /// Commits every pending draft. Drafts that fail validation stay pending so
+    /// they keep the editor dirty; the first failure is returned.
     fn flush(&mut self) -> Result<()> {
-        if let Some(edit) = self.pending.as_ref() {
+        let mut result = Ok(());
+        for edit in std::mem::take(&mut self.pending) {
             if Some(edit.origin) != self.origin() {
-                self.pending = None;
-                return Ok(());
+                continue;
             }
-            let field = edit.field;
-            let value = edit.value.clone();
-            self.edit(field, &value)?;
-            self.pending = None;
+            if let Err(error) = self.edit(edit.field, &edit.value) {
+                self.pending.push(edit);
+                if result.is_ok() {
+                    result = Err(error);
+                }
+            }
         }
-        Ok(())
+        result
     }
 
     fn edit(&mut self, field: Field, value: &str) -> Result<()> {
@@ -743,7 +748,7 @@ impl Editor {
     }
 
     fn has_active_edit(&self) -> bool {
-        self.pending.is_some() || self.cursor.drag.is_some()
+        !self.pending.is_empty() || self.cursor.drag.is_some()
     }
 
     fn write(&mut self, ui: &EditorWindow, path: &Path, export: bool) -> Result<()> {
@@ -951,7 +956,7 @@ fn editor_internal(
         page: 0,
         cursor: Cursor::default(),
         rendered: None,
-        pending: None,
+        pending: Vec::new(),
         install_dir,
         current_file,
     }));
@@ -1055,7 +1060,10 @@ fn editor_internal(
         }
         let mut s = drafts.borrow_mut();
         if let Some(origin) = s.origin() {
-            if s.pending.as_ref().is_some_and(|e| e.field != field) && s.flush().is_err() {
+            // Replace this field's own draft; commit the others first. An invalid
+            // draft in another field stays pending instead of being overwritten.
+            s.pending.retain(|e| e.field != field);
+            if s.flush().is_err() {
                 w.set_error(
                     if w.get_rtl() {
                         "قيمة غير صالحة"
@@ -1065,7 +1073,7 @@ fn editor_internal(
                     .into(),
                 );
             }
-            s.pending = Some(PendingEdit {
+            s.pending.push(PendingEdit {
                 origin,
                 field,
                 value,
@@ -1085,13 +1093,13 @@ fn editor_internal(
             return false;
         }
         let mut s = drafts.borrow_mut();
-        if s.pending.is_none() {
+        if s.pending.is_empty() {
             return true;
         }
         let result = s.flush();
         let synced = s.sync(&w);
         if synced.is_err() || result.is_err() {
-            if s.pending.is_some() {
+            if !s.pending.is_empty() {
                 w.set_dirty(true);
             }
             w.set_error(
@@ -1303,7 +1311,7 @@ mod tests {
             session,
             page: 1,
             cursor: Cursor::default(),
-            pending: None,
+            pending: Vec::new(),
             rendered: None,
             install_dir: None,
             current_file: None,
@@ -1336,7 +1344,7 @@ mod tests {
             session,
             page: 0,
             cursor: Cursor::default(),
-            pending: None,
+            pending: Vec::new(),
             rendered: None,
             install_dir: None,
             current_file: None,
@@ -1508,7 +1516,7 @@ mod tests {
             page: 2,
             cursor: Cursor::default(),
             rendered: None,
-            pending: None,
+            pending: Vec::new(),
             install_dir: None,
             current_file: None,
         };

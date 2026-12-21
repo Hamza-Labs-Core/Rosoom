@@ -528,8 +528,14 @@ impl UpdateModel {
             }
             _ => self.config.format_status(&self.status, self.lang),
         };
+        // The superseded process can't retry, so show a dismiss-only notice.
+        let phase = if self.replaced_in_place && self.status == StatusState::RelaunchFailed {
+            UpdatePhase::Latest
+        } else {
+            status_to_phase(&self.status)
+        };
         BannerView {
-            phase: status_to_phase(&self.status),
+            phase,
             message,
             version,
             busy,
@@ -2456,6 +2462,7 @@ mod tests {
                 .message
                 .contains("Close and reopen Rosoom")
         );
+        assert_eq!(unix_relaunch_err.banner_view().phase, UpdatePhase::Latest);
         unix_relaunch_err.set_lang(Lang::Ar);
         assert!(
             unix_relaunch_err
