@@ -83,14 +83,49 @@ export component Divider inherits Rectangle {
     Rectangle { x: 6px; width: 1px; background: Tokens.border-control; }
 }
 
+export global TextOps {
+    pure callback splice-preedit(string, string, int, int) -> string;
+}
+
 export component Entry inherits Rectangle {
     in property <string> label;
+    in property <string> accessible-name;
     in property <string> value;
     in property <bool> rtl;
     in property <bool> enabled: true;
     in property <bool> live;
+    in property <bool> read-only: false;
+    out property <bool> has-composition: input.preedit-text != "";
+    out property <bool> input-has-focus: input.has-focus;
     callback submit(string);
-    callback commit;
+    callback commit() -> bool;
+    public function clear-input-focus() { input.clear-focus(); }
+    public function flush-ime() -> bool {
+        let pending = input.preedit-text;
+        if pending == "" {
+            if !root.live && !root.read-only && input.has-focus {
+                let committed = root.commit();
+                if committed { input.text = root.value; }
+                return committed;
+            }
+            return true;
+        }
+        if root.read-only { return false; }
+        let base = input.text;
+        let anchor = input.anchor-position-byte-offset;
+        let cursor = input.cursor-position-byte-offset;
+        let spliced = TextOps.splice-preedit(base, pending, anchor, cursor);
+        let merged = spliced != "" ? spliced : (base + pending);
+        input.clear-focus();
+        input.text = merged;
+        root.submit(merged);
+        if !root.live {
+            let committed = root.commit();
+            if committed { input.text = root.value; }
+            return committed;
+        }
+        return true;
+    }
     height: 30px;
     background: Look.field; border-radius: 6px;
     border-width: 1px; border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
@@ -100,16 +135,27 @@ export component Entry inherits Rectangle {
         Text {
             text: root.label; font-size: 11px; color: Tokens.ink-body;
             vertical-alignment: center;
+            accessible-role: none;
         }
         input := TextInput {
             horizontal-stretch: 1; min-width: 0px;
             text: root.value; font-size: 12px; color: Tokens.ink;
-            enabled: root.enabled;
+            enabled: root.enabled && !root.read-only;
+            read-only: root.read-only;
             vertical-alignment: center;
             horizontal-alignment: root.rtl ? right : left;
-            edited => { root.submit(self.text); }
-            changed has-focus => { if !self.has-focus && !root.live { root.commit(); self.text = root.value; } }
-            accepted => { if !root.live { root.commit(); self.text = root.value; } }
+            accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
+            edited => { if !root.read-only { root.submit(self.text); } }
+            changed has-focus => {
+                if !self.has-focus && !root.live && !root.read-only {
+                    if root.commit() { self.text = root.value; }
+                }
+            }
+            accepted => {
+                if !root.live && !root.read-only {
+                    if root.commit() { self.text = root.value; }
+                }
+            }
         }
     }
 }
@@ -117,8 +163,10 @@ export component Entry inherits Rectangle {
 export component Swatches inherits Rectangle {
     in property <color> selected;
     in property <bool> fill-row;
+    in property <bool> enabled: true;
     callback picked(color);
     height: 28px;
+    opacity: root.enabled ? 1 : 0.4;
     private property <[string]> names: Tokens.rtl
         ? ["أسود", "رمادي", "أزرق", "بنفسجي", "أخضر", "برتقالي", "أبيض", "بلا تعبئة"]
         : ["Black", "Grey", "Blue", "Purple", "Green", "Orange", "White", "No fill"];
@@ -134,11 +182,12 @@ export component Swatches inherits Rectangle {
             border-width: 1.5px; border-color: Tokens.border-control;
             if i == 7: Icon { x: 3px; y: 3px; width: 14px; height: 14px; icon: FormatIcons.transparent; color: Tokens.ink-body; }
         }
-        swatch := TouchArea { mouse-cursor: pointer; clicked => { root.picked(shade); } }
+        swatch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { if root.enabled { root.picked(shade); } } }
         Tooltip { width: 100%; height: 100%; text: root.names[i]; hovered: swatch.has-hover; }
         accessible-role: button;
         accessible-label: root.names[i];
-        accessible-action-default => { root.picked(shade); }
+        accessible-enabled: root.enabled;
+        accessible-action-default => { if root.enabled { root.picked(shade); } }
     }
 }
 
@@ -147,9 +196,11 @@ export component Rule inherits Rectangle { height: 1px; background: Tokens.borde
 export component Preset inherits Rectangle {
     in property <int> index;
     in property <string> label;
+    in property <bool> enabled: true;
     callback clicked;
     height: 42px; border-radius: 6px;
-    background: hit.has-hover ? Tokens.surface : transparent;
+    opacity: root.enabled ? 1 : 0.4;
+    background: hit.has-hover && root.enabled ? Tokens.surface : transparent;
     Rectangle {
         x: Tokens.rtl ? parent.width - 41px : 9px; width: 32px; height: 24px; y: 9px;
         if root.index < 3: Rectangle {
@@ -166,5 +217,5 @@ export component Preset inherits Rectangle {
         text: root.label; font-size: 12px; color: Tokens.ink;
         horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
     }
-    hit := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { if root.enabled { root.clicked(); } } }
 }

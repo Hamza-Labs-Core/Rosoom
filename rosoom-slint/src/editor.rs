@@ -7,7 +7,17 @@ use rosoom_core::{
     write,
 };
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
-use std::{cell::RefCell, fs, io::Read, path::Path, rc::Rc};
+use std::{
+    cell::RefCell,
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 // src/editor.slint, compiled by build.rs with the Maktab-Kit library.
 slint::include_modules!();
@@ -155,7 +165,10 @@ struct Editor {
     page: usize,
     cursor: Cursor,
     rendered: Option<(u64, usize, bool)>,
-    pending: Option<PendingEdit>,
+    /// Uncommitted inspector drafts, at most one per field, oldest first.
+    pending: Vec<PendingEdit>,
+    install_dir: Option<PathBuf>,
+    current_file: Option<PathBuf>,
 }
 
 fn model<T: Clone + 'static>(items: impl Iterator<Item = T>) -> ModelRc<T> {
@@ -519,13 +532,22 @@ impl Editor {
             .map(|id| (self.page, id))
     }
 
+    /// Commits every pending draft. Drafts that fail validation stay pending so
+    /// they keep the editor dirty; the first failure is returned.
     fn flush(&mut self) -> Result<()> {
-        if let Some(edit) = self.pending.take()
-            && Some(edit.origin) == self.origin()
-        {
-            self.edit(edit.field, &edit.value)?;
+        let mut result = Ok(());
+        for edit in std::mem::take(&mut self.pending) {
+            if Some(edit.origin) != self.origin() {
+                continue;
+            }
+            if let Err(error) = self.edit(edit.field, &edit.value) {
+                self.pending.push(edit);
+                if result.is_ok() {
+                    result = Err(error);
+                }
+            }
         }
-        Ok(())
+        result
     }
 
     fn edit(&mut self, field: Field, value: &str) -> Result<()> {
@@ -717,7 +739,26 @@ impl Editor {
         Ok(())
     }
 
+    fn current_file_in_install_dir(&self) -> bool {
+        match (&self.install_dir, &self.current_file) {
+            (Some(dir), Some(file)) => crate::update::path_is_inside_dir(file, dir),
+            (None, Some(_)) => true,
+            (_, None) => false,
+        }
+    }
+
+    fn has_active_edit(&self) -> bool {
+        !self.pending.is_empty() || self.cursor.drag.is_some()
+    }
+
     fn write(&mut self, ui: &EditorWindow, path: &Path, export: bool) -> Result<()> {
+        if self
+            .install_dir
+            .as_deref()
+            .is_some_and(|dir| crate::update::path_is_inside_dir(path, dir))
+        {
+            bail!("refusing to write inside managed installation directory");
+        }
         let extension = path
             .extension()
             .and_then(|s| s.to_str())
@@ -745,8 +786,22 @@ impl Editor {
         // Publish the exact bytes we validated once, always to a fresh name.
         write::create_atomic(&bytes, path)?;
         if !export {
+            let resolved = crate::update::resolve_against_cwd(path);
             self.session.mark_saved();
+            self.current_file = Some(resolved.clone());
             ui.set_doc_name(file_name(path).into());
+            let save_default = crate::update::default_document_path(
+                false,
+                Some(&resolved),
+                self.install_dir.as_deref(),
+            );
+            let export_default = crate::update::default_document_path(
+                true,
+                Some(&resolved),
+                self.install_dir.as_deref(),
+            );
+            ui.set_default_save_path(save_default.to_string_lossy().as_ref().into());
+            ui.set_default_export_path(export_default.to_string_lossy().as_ref().into());
         }
         ui.set_dialog_open(false);
         Ok(())
@@ -815,26 +870,80 @@ fn install_chrome(ui: &EditorWindow) {
 
 /// Open a blank editor or import a diagrams.net file. The input stays protected.
 pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
+    editor_internal(input, None)
+}
+
+/// Open the production editor bound to an injected [`crate::update::UpdateBackend`]
+/// for single-lifecycle integration testing.
+pub fn editor_with_updater(
+    input: Option<&Path>,
+    config: maktab_kit::update::UpdateConfig,
+    installed: bool,
+    backend: Arc<dyn crate::update::UpdateBackend>,
+) -> Result<EditorWindow> {
+    editor_internal(input, Some((config, installed, backend)))
+}
+
+type CustomUpdater = (
+    maktab_kit::update::UpdateConfig,
+    bool,
+    Arc<dyn crate::update::UpdateBackend>,
+);
+
+fn is_update_installing(flag: &AtomicBool, ui: &EditorWindow) -> bool {
+    flag.load(Ordering::SeqCst) || ui.get_update_installing()
+}
+
+pub(crate) fn splice_preedit(base: &str, preedit: &str, anchor: i32, cursor: i32) -> String {
+    fn clamp_char_boundary(s: &str, offset: i32) -> usize {
+        if offset <= 0 {
+            return 0;
+        }
+        let mut pos = (offset as usize).min(s.len());
+        while pos > 0 && !s.is_char_boundary(pos) {
+            pos -= 1;
+        }
+        pos
+    }
+    let a = clamp_char_boundary(base, anchor);
+    let c = clamp_char_boundary(base, cursor);
+    let (start, end) = if a <= c { (a, c) } else { (c, a) };
+    let mut out = String::with_capacity(base.len() - (end - start) + preedit.len());
+    out.push_str(&base[..start]);
+    out.push_str(preedit);
+    out.push_str(&base[end..]);
+    out
+}
+
+fn editor_internal(
+    input: Option<&Path>,
+    custom_updater: Option<CustomUpdater>,
+) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
     install_chrome(&ui);
-    let weak = ui.as_weak();
-    ui.window().on_close_requested(move || {
-        if let Some(w) = weak.upgrade()
-            && (!w.invoke_flush() || w.get_dirty())
-        {
-            w.set_dialog_open(false);
-            w.set_confirm_close(true);
-            slint::CloseRequestResponse::KeepWindowShown
-        } else {
-            slint::CloseRequestResponse::HideWindow
-        }
-    });
-    let weak = ui.as_weak();
-    ui.on_discard(move || {
-        if let Some(w) = weak.upgrade() {
-            let _ = w.hide();
-        }
-    });
+    ui.global::<TextOps>()
+        .on_splice_preedit(|base, preedit, anchor, cursor| {
+            splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()
+        });
+
+    let install_dir = match &custom_updater {
+        Some((cfg, _, _)) => Some(cfg.install_dir.clone()),
+        None => crate::update::default_update_config()
+            .ok()
+            .map(|cfg| cfg.install_dir)
+            .or_else(|| maktab_kit::update::default_install_dir("Rosoom").ok()),
+    };
+    let current_file = input.map(crate::update::resolve_against_cwd);
+    let default_save = crate::update::default_document_path(
+        false,
+        current_file.as_deref(),
+        install_dir.as_deref(),
+    );
+    let default_export =
+        crate::update::default_document_path(true, current_file.as_deref(), install_dir.as_deref());
+    ui.set_default_save_path(default_save.to_string_lossy().as_ref().into());
+    ui.set_default_export_path(default_export.to_string_lossy().as_ref().into());
+
     let session = if let Some(file) = input {
         ui.set_doc_name(file_name(file).into());
         DiagramSession::from_drawio(&read_file(file)?)?
@@ -847,20 +956,114 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
         page: 0,
         cursor: Cursor::default(),
         rendered: None,
-        pending: None,
+        pending: Vec::new(),
+        install_dir,
+        current_file,
     }));
     state.borrow_mut().sync(&ui)?;
+
+    let installing = Arc::new(AtomicBool::new(false));
+    let guards = {
+        let state_dir = state.clone();
+        let state_edit = state.clone();
+        let state_dirty = state.clone();
+        crate::update::HostGuards {
+            open_file_in_install_dir: Rc::new(move || {
+                state_dir.borrow().current_file_in_install_dir()
+            }),
+            has_pending_edit: Rc::new(move || state_edit.borrow().has_active_edit()),
+            session_is_dirty: Rc::new(move || state_dirty.borrow().session.is_dirty()),
+        }
+    };
+    let update_handle = match custom_updater {
+        Some((config, installed, backend)) => Some(crate::update::attach_editor_with_backend(
+            &ui,
+            config,
+            installed,
+            installing.clone(),
+            guards,
+            backend,
+        )),
+        None => crate::update::attach_editor(&ui, installing.clone(), guards),
+    };
+    let update_handle = Rc::new(update_handle);
+
+    {
+        let weak = ui.as_weak();
+        let handle = update_handle.clone();
+        ui.on_refresh_language(move || {
+            if let Some(w) = weak.upgrade()
+                && let Some(h) = handle.as_ref()
+            {
+                h.refresh_language(w.get_rtl());
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let state_close = state.clone();
+        let installing_close = installing.clone();
+        let handle_close = update_handle.clone();
+        ui.window().on_close_requested(move || {
+            if let Some(w) = weak.upgrade() {
+                if is_update_installing(&installing_close, &w) {
+                    tracing::debug!(
+                        "blocking window close while update installation is in progress"
+                    );
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+                if !w.invoke_flush() || w.get_dirty() || state_close.borrow().session.is_dirty() {
+                    w.set_dialog_open(false);
+                    w.set_confirm_close(true);
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+            }
+            if let Some(h) = handle_close.as_ref() {
+                h.shutdown();
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let installing_discard = installing.clone();
+        let handle_discard = update_handle.clone();
+        ui.on_discard(move || {
+            if let Some(w) = weak.upgrade() {
+                if is_update_installing(&installing_discard, &w) {
+                    tracing::debug!(
+                        "blocking discard close while update installation is in progress"
+                    );
+                    return;
+                }
+                if let Some(h) = handle_discard.as_ref() {
+                    h.shutdown();
+                }
+                let _ = w.hide();
+            }
+        });
+    }
 
     // Capture the identity synchronously on input. A delayed focus callback
     // can only request a flush, never submit text against a new selection.
     let weak = ui.as_weak();
     let drafts = state.clone();
+    let installing_stage = installing.clone();
     ui.on_stage_edit(move |field, value| {
+        let Some(w) = weak.upgrade() else {
+            return;
+        };
+        if is_update_installing(&installing_stage, &w) {
+            tracing::debug!("blocked stage_edit while update installation is in progress");
+            return;
+        }
         let mut s = drafts.borrow_mut();
-        if let Some(origin) = s.origin()
-            && let Some(w) = weak.upgrade()
-        {
-            if s.pending.as_ref().is_some_and(|e| e.field != field) && s.flush().is_err() {
+        if let Some(origin) = s.origin() {
+            // Replace this field's own draft; commit the others first. An invalid
+            // draft in another field stays pending instead of being overwritten.
+            s.pending.retain(|e| e.field != field);
+            if s.flush().is_err() {
                 w.set_error(
                     if w.get_rtl() {
                         "قيمة غير صالحة"
@@ -870,7 +1073,7 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
                     .into(),
                 );
             }
-            s.pending = Some(PendingEdit {
+            s.pending.push(PendingEdit {
                 origin,
                 field,
                 value,
@@ -881,16 +1084,24 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
     });
     let weak = ui.as_weak();
     let drafts = state.clone();
+    let installing_flush = installing.clone();
     ui.on_flush(move || {
         let Some(w) = weak.upgrade() else {
             return false;
         };
+        if is_update_installing(&installing_flush, &w) {
+            return false;
+        }
         let mut s = drafts.borrow_mut();
-        if s.pending.is_none() {
+        if s.pending.is_empty() {
             return true;
         }
         let result = s.flush();
-        if s.sync(&w).is_err() || result.is_err() {
+        let synced = s.sync(&w);
+        if synced.is_err() || result.is_err() {
+            if !s.pending.is_empty() {
+                w.set_dirty(true);
+            }
             w.set_error(
                 if w.get_rtl() {
                     "قيمة غير صالحة"
@@ -909,8 +1120,13 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
             {
                 let weak=ui.as_weak();
                 let state=state.clone();
+                let installing=installing.clone();
                 ui.$callback(move |$($arg),*|{
                     if let Some($window)=weak.upgrade(){
+                        if is_update_installing(&installing, &$window) {
+                            tracing::debug!(callback = stringify!($callback), "blocked editor mutation while update installation is in progress");
+                            return;
+                        }
                         let $state=&mut *state.borrow_mut();
                         $window.set_error(Default::default());
                         let result:Result<()>=match $state.flush() { Ok(()) => $body, Err(e) => Err(e) };
@@ -922,12 +1138,26 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
             }
         };
     }
-    bind!(on_refresh_theme, |s, w| Ok(()));
     {
         let weak = ui.as_weak();
         let state = state.clone();
+        ui.on_refresh_theme(move || {
+            if let Some(w) = weak.upgrade() {
+                let s = &mut *state.borrow_mut();
+                let _ = s.sync(&w);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing_cmd = installing.clone();
         ui.on_command(move |cmd| {
             if let Some(w) = weak.upgrade() {
+                if is_update_installing(&installing_cmd, &w) {
+                    tracing::debug!(?cmd, "blocked editor command while update installation is in progress");
+                    return;
+                }
                 let s = &mut *state.borrow_mut();
                 w.set_error(Default::default());
                 let result = s
@@ -956,8 +1186,13 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
     {
         let weak = ui.as_weak();
         let state = state.clone();
+        let installing_page = installing.clone();
         ui.on_switch_page(move |index| {
             if let Some(w) = weak.upgrade() {
+                if is_update_installing(&installing_page, &w) {
+                    tracing::debug!("blocked switch_page while update installation is in progress");
+                    return;
+                }
                 let s = &mut *state.borrow_mut();
                 w.set_error(Default::default());
                 let prev_page = s.page;
@@ -989,14 +1224,52 @@ pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
             }
         });
     }
-    bind!(on_write_file, |s, w, path, export| s.write(
-        &w,
-        Path::new(path.as_str()),
-        export
-    ));
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing_write = installing.clone();
+        ui.on_write_file(move |path, export| {
+            if let Some(w) = weak.upgrade() {
+                if is_update_installing(&installing_write, &w) {
+                    tracing::debug!("blocked write_file while update installation is in progress");
+                    return;
+                }
+                let s = &mut *state.borrow_mut();
+                w.set_error(Default::default());
+                let target = Path::new(path.as_str());
+                if s.install_dir
+                    .as_deref()
+                    .is_some_and(|dir| crate::update::path_is_inside_dir(target, dir))
+                {
+                    let _ = s.sync(&w);
+                    w.set_error(crate::update::install_dir_save_error(w.get_rtl()).into());
+                    return;
+                }
+                let result = s.flush().and_then(|()| s.write(&w, target, export));
+                if s.sync(&w).is_err() || result.is_err() {
+                    w.set_error(
+                        if w.get_rtl() {
+                            "تعذر تنفيذ العملية. تحقق من القيم أو اختر اسم ملف جديدًا."
+                        } else {
+                            "Could not complete the action. Check the values or choose a new filename."
+                        }
+                        .into(),
+                    );
+                }
+            }
+        });
+    }
     let weak = ui.as_weak();
+    let installing_ptr = installing.clone();
     ui.on_pointer(move |phase, x, y, shift| {
         if let Some(w) = weak.upgrade() {
+            if is_update_installing(&installing_ptr, &w) {
+                tracing::debug!(
+                    ?phase,
+                    "blocked pointer edit while update installation is in progress"
+                );
+                return;
+            }
             let mut s = state.borrow_mut();
             if phase == Gesture::Drag {
                 if let Some(d) = s.cursor.drag {
@@ -1038,8 +1311,10 @@ mod tests {
             session,
             page: 1,
             cursor: Cursor::default(),
-            pending: None,
+            pending: Vec::new(),
             rendered: None,
+            install_dir: None,
+            current_file: None,
         };
         editor
             .sync_with(&ui, |p| {
@@ -1069,8 +1344,10 @@ mod tests {
             session,
             page: 0,
             cursor: Cursor::default(),
-            pending: None,
+            pending: Vec::new(),
             rendered: None,
+            install_dir: None,
+            current_file: None,
         };
         editor.sync(&ui).unwrap();
         let before_frame = ui.get_frame().size();
@@ -1239,7 +1516,9 @@ mod tests {
             page: 2,
             cursor: Cursor::default(),
             rendered: None,
-            pending: None,
+            pending: Vec::new(),
+            install_dir: None,
+            current_file: None,
         };
         editor.sync(&ui).unwrap();
         assert_eq!(editor.page, 2);
@@ -1292,5 +1571,18 @@ mod tests {
             !ui.get_can_undo(),
             "failed draft flush during command must reset stale undo state"
         );
+    }
+
+    #[test]
+    fn splice_preedit_inserts_at_caret_replaces_selection_and_handles_utf8_boundaries() {
+        assert_eq!(splice_preedit("Box", "漢", 2, 2), "Bo漢x");
+        assert_eq!(splice_preedit("Box", "漢", 0, 0), "漢Box");
+        assert_eq!(splice_preedit("Box", "漢", 3, 3), "Box漢");
+        assert_eq!(splice_preedit("Box", "漢", 1, 2), "B漢x");
+        assert_eq!(splice_preedit("Box", "漢", 2, 1), "B漢x");
+        assert_eq!(splice_preedit("Box", "漢", -5, 99), "漢");
+        // Multi-byte Arabic UTF-8: byte offset 3 falls inside the 2nd 2-byte char and clamps safely to 2.
+        assert_eq!(splice_preedit("مرحبا", "!", 3, 3), "م!رحبا");
+        assert_eq!(splice_preedit("مرحبا", "!", 4, 4), "مر!حبا");
     }
 }

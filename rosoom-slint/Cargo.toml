@@ -9,10 +9,12 @@ rosoom-core={path="../rosoom-core"}
 rosoom-render={path="../rosoom-render"}
 slint={version="=1.19.1",default-features=false,features=["std","backend-winit","unstable-winit-030","renderer-software","accessibility","compat-1-2"]}
 anyhow="1"
-maktab-kit={git="https://github.com/Hamza-Labs-Core/Maktab-Kit",tag="v0.7.0",features=["console"]}
+maktab-kit={git="https://github.com/Hamza-Labs-Core/Maktab-Kit",tag="v0.9.2",features=["console","update"]}
+tracing={version="0.1",default-features=false,features=["std"]}
 
 [build-dependencies]
 slint-build="=1.19.1"
 
 [dev-dependencies]
+i-slint-core={version="=1.19.1",default-features=false}
 i-slint-backend-testing={version="=1.19.1",features=["renderer-software"]}
