@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! GUI-independent drawing primitives. Coordinates use CSS pixels, origin at top left.
+pub mod cloud;
 pub mod edit;
 mod formats;
 pub mod write;
