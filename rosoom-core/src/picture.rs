@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Export styling operates on a detached page, never the saved document.
-use crate::{Color, INK, edit::DiagramPage};
+#[cfg(test)]
+use crate::INK;
+use crate::{Color, edit::DiagramPage};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Background {
@@ -26,27 +28,54 @@ fn luminance([r, g, b, _]: Color) -> f64 {
     };
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
-/// Interpolate toward black or white in sRGB so the hue stays fixed.
-/// Preserve colours that already pass on both design surfaces. Only newly
-/// adjusted ink targets the narrower range that also reads on yellow.
-pub fn balanced_ink(c: Color) -> Color {
-    let y = luminance(c);
-    let low = 3. * (luminance([27, 30, 37, 255]) + 0.05) - 0.05;
-    let high = 1.05 / 3. - 0.05;
-    if (low..=high).contains(&y) {
+const WHITE: Color = [255; 4];
+const GRAPHITE: Color = [27, 30, 37, 255];
+fn over(c: Color, bg: Color) -> Color {
+    let alpha = u32::from(c[3]);
+    let mut out = WHITE;
+    for i in 0..3 {
+        out[i] = ((u32::from(c[i]) * alpha + u32::from(bg[i]) * (255 - alpha) + 127) / 255) as u8;
+    }
+    out
+}
+
+fn contrast(ink: Color, paper: Color) -> f64 {
+    let a = luminance(over(ink, paper)) + 0.05;
+    let b = luminance(paper) + 0.05;
+    a.max(b) / a.min(b)
+}
+
+fn legible(mut c: Color, papers: [Color; 2]) -> Color {
+    if c[3] == 0 || papers.iter().all(|&p| contrast(c, p) >= 3.) {
         return c;
     }
-    let up = y < low;
+    let [a, b] = papers.map(luminance);
+    let low = 3. * (a.min(b) + 0.05) - 0.05;
+    let high = (a.max(b) + 0.05) / 3. - 0.05;
+    c[3] = 255;
+    if papers.iter().all(|&p| contrast(c, p) >= 3.) {
+        return c;
+    }
+    if low >= high {
+        return if a.min(b) + 0.05 > 1.05 * 0.05 / (a.max(b) + 0.05) {
+            [0, 0, 0, 255]
+        } else {
+            [233, 230, 223, 255]
+        };
+    }
+    let gap = ((high - low) * 0.25).min(0.005);
+    let target = 0.176_f64.clamp(low + gap, high - gap);
+    let up = luminance(c) < target;
+    let mut result = c;
     let mut lo = 0.;
     let mut hi = 1.;
-    let mut result = c;
     for _ in 0..12 {
         let t = (lo + hi) * 0.5;
         for i in 0..3 {
             let v = f64::from(c[i]);
             result[i] = (v + t * (if up { 255. } else { 0. } - v)).round() as u8;
         }
-        if (luminance(result) < 0.176) == up {
+        if (luminance(result) < target) == up {
             lo = t;
         } else {
             hi = t;
@@ -54,52 +83,183 @@ pub fn balanced_ink(c: Color) -> Color {
     }
     result
 }
-impl PictureOptions {
-    pub fn background(self, page: &DiagramPage) -> Option<Color> {
-        page.background
-            .or_else(|| (self.target == Background::White).then_some([255; 4]))
-    }
-    pub fn prepare(self, page: &DiagramPage) -> DiagramPage {
-        let mut p = page.clone();
-        if self.background(page).is_some() || self.target == Background::Light {
-            return p;
+
+pub fn balanced_ink(c: Color) -> Color {
+    legible(c, [WHITE, GRAPHITE])
+}
+
+fn behind(
+    page: &DiagramPage,
+    hidden: &std::collections::HashSet<u64>,
+    end: usize,
+    (x, y): (f32, f32),
+    mut papers: [Color; 2],
+) -> Option<[Color; 2]> {
+    for n in &page.nodes[..end] {
+        if hidden.contains(&n.id) {
+            continue;
         }
-        let dark = self.target == Background::Dark;
-        if dark {
-            crate::cloud::brighten_signs(&mut p);
+        let (lx, ly) = crate::edit::rotate_point((x, y), n.bounds.center(), -n.rotation_deg);
+        if !n.bounds.contains(lx, ly) {
+            continue;
         }
-        let adapt = |c: Color| {
-            if !dark {
-                balanced_ink(c)
-            } else if c == INK {
-                [233, 230, 223, 255]
-            } else {
-                c
+        if n.cloud_style.is_some() {
+            return None;
+        }
+        if let Some(fill) = n.fill {
+            if fill[3] == 255 {
+                return None;
             }
-        };
-        for n in &mut p.nodes {
-            if n.fill.is_none_or(|c| c[3] < 255) || n.cloud_style.is_some() {
-                n.text_color = adapt(n.text_color);
-                n.stroke = adapt(n.stroke);
-            }
+            papers = papers.map(|p| over(fill, p));
         }
-        for e in &mut p.edges {
-            e.stroke.color = adapt(e.stroke.color);
-        }
-        p
     }
+    Some(papers)
 }
 
 impl PictureOptions {
-    pub fn frame_ink(self, page: &DiagramPage) -> Color {
-        if self.background(page).is_some() {
-            return crate::cloud::SIGN_INK;
+    pub fn background(self, page: &DiagramPage) -> Option<Color> {
+        page.background
+            .or_else(|| (self.target == Background::White).then_some(WHITE))
+    }
+    fn papers(self, page: &DiagramPage) -> [Color; 2] {
+        if let Some(bg) = self.background(page) {
+            return [bg; 2];
         }
         match self.target {
-            Background::Any => balanced_ink(crate::cloud::SIGN_INK),
-            Background::Dark => crate::cloud::DARK_SIGN_INK,
-            _ => crate::cloud::SIGN_INK,
+            Background::Any => [WHITE, GRAPHITE],
+            Background::Dark => [GRAPHITE; 2],
+            _ => [WHITE; 2],
         }
+    }
+    pub fn prepare(self, page: &DiagramPage) -> DiagramPage {
+        let mut p = page.clone();
+        let papers = self.papers(page);
+        if papers == [WHITE; 2] {
+            return p;
+        }
+        let hidden = page.hidden();
+        if papers[0] == papers[1] && luminance(papers[0]) < 0.13 {
+            crate::cloud::brighten_signs(&mut p);
+        }
+        for (i, n) in p.nodes.iter_mut().enumerate() {
+            if hidden.contains(&n.id) {
+                continue;
+            }
+            let at = |point| behind(page, &hidden, i, point, papers);
+            if let Some(mut bg) = at(n.caption_bounds().center()) {
+                if let Some(fill) = n.fill.filter(|_| n.cloud_style.is_none()) {
+                    if fill[3] == 255 {
+                        continue;
+                    }
+                    bg = bg.map(|p| over(fill, p));
+                }
+                n.text_color = legible(n.text_color, bg);
+            }
+            if let Some(bg) = at(n.bounds.center()) {
+                n.stroke = legible(n.stroke, bg);
+            }
+        }
+        for e in &mut p.edges {
+            if e.hidden(&hidden) {
+                continue;
+            }
+            let pts = crate::edit::compute_edge_points(page, e);
+            if pts.len() < 2 {
+                continue;
+            }
+            let mut bg = papers;
+            for point in pts
+                .windows(2)
+                .map(|w| ((w[0].0 + w[1].0) * 0.5, (w[0].1 + w[1].1) * 0.5))
+            {
+                if let Some(found) = behind(page, &hidden, page.nodes.len(), point, papers) {
+                    if luminance(found[0]) < luminance(bg[0]) {
+                        bg[0] = found[0];
+                    }
+                    if luminance(found[1]) > luminance(bg[1]) {
+                        bg[1] = found[1];
+                    }
+                }
+            }
+            e.stroke.color = legible(e.stroke.color, bg);
+        }
+        p
+    }
+    pub fn frame_ink(self, page: &DiagramPage) -> Color {
+        let bg = self.papers(page);
+        if bg[0] == bg[1] && luminance(bg[0]) < 0.13 {
+            crate::cloud::DARK_SIGN_INK
+        } else {
+            legible(crate::cloud::SIGN_INK, bg)
+        }
+    }
+}
+
+impl DiagramPage {
+    /// World-space viewport shared by image, vector and print exports.
+    pub fn picture_bounds(&self) -> crate::Box2 {
+        use crate::{
+            Box2,
+            edit::{compute_edge_points, polyline_midpoint, rotate_point},
+        };
+        let hidden = self.hidden();
+        let (mut left, mut top, mut right, mut bottom) = (
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        );
+        let mut include = |(x, y): (f32, f32), dx: f32, dy: f32| {
+            left = left.min(x - dx);
+            top = top.min(y - dy);
+            right = right.max(x + dx);
+            bottom = bottom.max(y + dy);
+        };
+        for n in self.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
+            for b in
+                std::iter::once(n.bounds).chain((!n.label.is_empty()).then(|| n.caption_bounds()))
+            {
+                let half = n.stroke_width * 0.5;
+                for x in [b.x, b.x + b.w] {
+                    for y in [b.y, b.y + b.h] {
+                        include(
+                            rotate_point((x, y), n.bounds.center(), n.rotation_deg),
+                            half,
+                            half,
+                        );
+                    }
+                }
+            }
+        }
+        for e in self.edges.iter().filter(|e| !e.hidden(&hidden)) {
+            let pts = compute_edge_points(self, e);
+            if pts.len() < 2 {
+                continue;
+            }
+            let half = e.stroke.width * 0.5;
+            for (i, &pt) in pts.iter().enumerate() {
+                let arrow =
+                    (i == 0 && e.stroke.start_arrow) || (i + 1 == pts.len() && e.stroke.end_arrow);
+                let d = if arrow {
+                    half.max(e.stroke.arrow_size * e.stroke.width)
+                } else {
+                    half
+                };
+                include(pt, d, d);
+            }
+            if !e.label.is_empty() {
+                include(polyline_midpoint(&pts), 60., 14.);
+            }
+        }
+        if !left.is_finite() {
+            return Box2::new(0., 0., self.width, self.height);
+        }
+        Box2::new(
+            left - 16.,
+            top - 16.,
+            right - left + 32.,
+            bottom - top + 32.,
+        )
     }
 }
 #[cfg(test)]
@@ -149,6 +309,82 @@ mod tests {
     }
 
     #[test]
+    fn crop_and_composite() -> anyhow::Result<()> {
+        let mut s = DiagramSession::new_blank(800., 600.)?;
+        s.add_node(
+            0,
+            NodeKind::TextBox,
+            Box2::new(-120., -80., 100., 60.),
+            "outside",
+        )?;
+        let mut p = s.pages()[0].clone();
+        let b = p.picture_bounds();
+        assert_eq!((b.x, b.y, b.w, b.h), (-136., -96., 132., 92.));
+        assert!(write_svg(&s, 0)?.contains("viewBox=\"-136 -96 132 92\""));
+        p.nodes[0].text_color = [0, 0, 0, 90];
+        p.background = Some(GRAPHITE);
+        let ink = PictureOptions::default().prepare(&p).nodes[0].text_color;
+        assert!(contrast(ink, GRAPHITE) >= 3.);
+        p.background = None;
+        let opts = PictureOptions {
+            target: Background::Dark,
+        };
+        assert!(contrast(opts.prepare(&p).nodes[0].text_color, GRAPHITE) >= 3.);
+        for input in [
+            include_bytes!("../../docs/orders-en.drawio").as_slice(),
+            include_bytes!("../../docs/orders-ar.drawio").as_slice(),
+        ] {
+            let sample = DiagramSession::from_drawio(input)?;
+            let p = &sample.pages()[0];
+            let prepared = PictureOptions::default().prepare(p);
+            for (i, n) in prepared.nodes.iter().enumerate() {
+                if let Some(papers) = behind(
+                    p,
+                    &p.hidden(),
+                    i,
+                    n.caption_bounds().center(),
+                    [WHITE, GRAPHITE],
+                ) {
+                    for paper in papers {
+                        let bg = if n.cloud_style.is_none() {
+                            n.fill.map_or(paper, |c| over(c, paper))
+                        } else {
+                            paper
+                        };
+                        assert!(
+                            contrast(n.text_color, bg) >= 3.,
+                            "{} {:?} {:?}",
+                            n.label,
+                            n.text_color,
+                            bg
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn text_over_art_and_translucent_fill() -> anyhow::Result<()> {
+        let mut s = DiagramSession::new_blank(500., 500.)?;
+        s.drop_icon(0, &crate::cloud::RESOURCES[0], 20., 20., false)?;
+        let label = s.add_node(0, NodeKind::TextBox, Box2::new(20., 20., 64., 64.), "tag")?;
+        s.set_node_ink(0, label, WHITE)?;
+        let card = s.add_node(
+            0,
+            NodeKind::Rectangle,
+            Box2::new(100., 100., 80., 60.),
+            "card",
+        )?;
+        s.set_node_style(0, card, Some(Some([16, 32, 48, 204])), None, None)?;
+        s.set_node_ink(0, card, WHITE)?;
+        let p = PictureOptions::default().prepare(&s.pages()[0]);
+        assert_eq!(p.nodes[1].text_color, WHITE);
+        assert_eq!(p.nodes[2].text_color, WHITE);
+        Ok(())
+    }
+    #[test]
     fn five_backgrounds() -> anyhow::Result<()> {
         let blue = [38, 134, 235, 255];
         assert_eq!(balanced_ink(blue), blue);
@@ -193,12 +429,30 @@ mod tests {
             let page = opts.prepare(&s.pages()[0]);
             for (n, original) in page.nodes.iter().zip(&s.pages()[0].nodes) {
                 if n.fill.is_none_or(|c| c[3] < 255) || n.cloud_style.is_some() {
-                    check(original.text_color, n.text_color);
-                    check(original.stroke, n.stroke);
+                    if n.text_color == balanced_ink(original.text_color) {
+                        check(original.text_color, n.text_color);
+                    } else {
+                        for paper in [WHITE, GRAPHITE] {
+                            assert!(contrast(n.text_color, paper) >= 3.);
+                        }
+                    }
+                    if n.stroke == balanced_ink(original.stroke) {
+                        check(original.stroke, n.stroke);
+                    } else {
+                        for paper in [WHITE, GRAPHITE] {
+                            assert!(contrast(n.stroke, paper) >= 3.);
+                        }
+                    }
                 }
             }
             for (e, original) in page.edges.iter().zip(&s.pages()[0].edges) {
-                check(original.stroke.color, e.stroke.color);
+                if e.stroke.color == balanced_ink(original.stroke.color) {
+                    check(original.stroke.color, e.stroke.color);
+                } else {
+                    for paper in [WHITE, GRAPHITE] {
+                        assert!(contrast(e.stroke.color, paper) >= 3.);
+                    }
+                }
             }
             check(crate::cloud::SIGN_INK, opts.frame_ink(&page));
             assert_eq!(

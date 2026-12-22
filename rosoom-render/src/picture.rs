@@ -13,14 +13,15 @@ pub fn picture(
     let p = options
         .prepare(page)
         .lower_with_frame_ink(Some(options.frame_ink(page)))?;
-    let scale = (w as f32 / p.width).min(h as f32 / p.height);
+    let view = page.picture_bounds();
+    let scale = (w as f32 / view.w).min(h as f32 / view.h);
     let transform = Transform::from_row(
         scale,
         0.,
         0.,
         scale,
-        (w as f32 - p.width * scale) / 2.,
-        (h as f32 - p.height * scale) / 2.,
+        (w as f32 - view.w * scale) / 2. - view.x * scale,
+        (h as f32 - view.h * scale) / 2. - view.y * scale,
     );
     let output = paint_viewport(
         &p,

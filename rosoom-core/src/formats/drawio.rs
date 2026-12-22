@@ -267,6 +267,48 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     let mut boxes = HashMap::new();
     let mut rotations: HashMap<&str, f32> = HashMap::new();
     let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
+    // Resolve ancestors before painting. A parent may be later in z-order.
+    let parents: HashMap<_, _> = cells
+        .clone()
+        .filter_map(|c| cell_id(c).map(|id| (id, c)))
+        .collect();
+    let mut hidden = std::collections::HashSet::new();
+    let mut offsets = HashMap::new();
+    for c in cells.clone() {
+        let Some(id) = cell_id(c) else {
+            continue;
+        };
+        let mut cursor = field(c, "parent");
+        let (mut dx, mut dy) = (0., 0.);
+        for _ in 0..64 {
+            let Some(parent) = cursor.and_then(|k| parents.get(k)).copied() else {
+                break;
+            };
+            if field(parent, "collapsed") == Some("1")
+                || field(parent, "style")
+                    .unwrap_or("")
+                    .split(';')
+                    .any(|p| p == "rosoomFrame=1")
+            {
+                hidden.insert(id);
+                break;
+            }
+            if field(parent, "vertex") == Some("1")
+                && let Some(g) = parent.children().find(|n| tag(*n) == "mxGeometry")
+            {
+                dx += val(g, "x", 0.)?;
+                dy += val(g, "y", 0.)?;
+            }
+            cursor = field(parent, "parent");
+        }
+        offsets.insert(id, (dx, dy));
+    }
+    let cells = cells.filter(|n| {
+        ![cell_id(*n), field(*n, "source"), field(*n, "target")]
+            .into_iter()
+            .flatten()
+            .any(|id| hidden.contains(id))
+    });
     let edge_ids: std::collections::HashSet<_> = cells
         .clone()
         .filter(|n| field(*n, "edge") == Some("1"))
@@ -285,10 +327,9 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         else {
             continue;
         };
-        if let Some(parent) = field(c, "parent").and_then(|id| boxes.get(id)).copied() {
-            let a: Box2 = parent;
-            b.x += a.x;
-            b.y += a.y;
+        if let Some(&(dx, dy)) = cell_id(c).and_then(|id| offsets.get(id)) {
+            b.x += dx;
+            b.y += dy;
         }
         if b.x.abs() > 100000. || b.y.abs() > 100000. {
             continue;
@@ -337,10 +378,17 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         };
         let item_start = p.items.len();
         let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
-        let sign = crate::cloud::sign_key(key);
+        let sign = crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key));
         if let Some(name) = sign {
-            p.items
-                .push(crate::cloud::place(crate::cloud::symbol(name, false)?, b));
+            p.items.push(crate::cloud::place(
+                crate::cloud::colored_symbol(
+                    name,
+                    st.get("rosoomStroke")
+                        .and_then(|s| color(s))
+                        .unwrap_or(crate::cloud::SIGN_INK),
+                )?,
+                b,
+            ));
         } else if let Some(icon) = icon {
             p.items.push(crate::cloud::place(icon.light.load()?, b));
         } else if let Some(url) = st.get("image") {
@@ -642,11 +690,14 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 );
                 ensure!(
                     field(object, "visible") != Some("0")
-                        && field(object, "collapsed") != Some("1"),
+                        && (field(object, "collapsed") != Some("1")
+                            || st.contains_key("rosoomFrame")),
                     "hidden or collapsed content requires the viewer"
                 );
             }
             simplified |= wrapper(c) != c
+                || (field(c, "edge") == Some("1") && st.get("rounded") == Some(&"1"))
+                || (field(c, "vertex") == Some("1") && st.get("dashed") == Some(&"1"))
                 || st.get("html") == Some(&"1")
                 || st.keys().any(|k| {
                     matches!(
@@ -654,8 +705,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                         "gradientColor" | "fontFamily" | "fontStyle" | "shadow" | "curved"
                     )
                 })
-                || st.get("align").is_some_and(|v| *v != "center")
-                || st.get("verticalAlign").is_some_and(|v| *v != "middle")
+                || (!st.contains_key("rosoomFrame")
+                    && st.get("align").is_some_and(|v| *v != "center"))
+                || (!st.contains_key("rosoomFrame")
+                    && !st.contains_key("verticalLabelPosition")
+                    && st.get("verticalAlign").is_some_and(|v| *v != "middle"))
                 || (field(c, "vertex") != Some("1")
                     && field(c, "edge") != Some("1")
                     && !cell_label(c).is_empty());
@@ -694,8 +748,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .copied()
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
             let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
-            let sign = crate::cloud::sign_key(key);
-            ensure!(!st.contains_key("image"), "unsupported image");
+            let sign = crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key));
+            ensure!(
+                icon.is_some() || sign.is_some() || !st.contains_key("image"),
+                "unsupported image"
+            );
             if key == "group" {
                 let geom = c
                     .children()
@@ -744,7 +801,10 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             );
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
-                .is_some_and(|p| field(*p, "vertex") == Some("1"));
+                .is_some_and(|p| {
+                    field(*p, "vertex") == Some("1")
+                        && !style(field(*p, "style").unwrap_or("")).contains_key("rosoomFrame")
+                });
             ids.insert(cell_id(c).context("missing id")?, (next_id, b));
             let paint = |key: &str, opacity: &str, default: Color| {
                 let mut rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
@@ -768,7 +828,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
                     .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
                 stroke: paint(
-                    "strokeColor",
+                    if sign.is_some() && st.contains_key("rosoomStroke") {
+                        "rosoomStroke"
+                    } else {
+                        "strokeColor"
+                    },
                     "strokeOpacity",
                     if sign.is_some() {
                         crate::cloud::SIGN_INK
@@ -787,10 +851,10 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 locked: false,
                 group_id: None,
                 cloud_style: (icon.is_some() || sign.is_some()).then(|| raw.into()),
-                art: sign
-                    .map(|name| crate::cloud::symbol(name, false))
-                    .transpose()?,
-                frame: st.get("rosoomFrame").map(|v| *v == "1"),
+                art: None,
+                frame: st
+                    .get("rosoomFrame")
+                    .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),
             });
             next_id += 1;
         }
