@@ -461,6 +461,9 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
     let mut kept = Vec::new();
     for field in raw.split(';').rev().filter(|s| !s.is_empty()) {
         let key = field.split('=').next().unwrap_or_default();
+        if matches!(key, "rosoomPadX" | "rosoomPadY" | "imageAspect") {
+            continue;
+        }
         if custom
             && !matches!(
                 key,
@@ -625,8 +628,27 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             ));
         }
         let mut escaped = String::new();
+        let mut b = node.bounds;
         if let Some(raw) = node.cloud_style.as_deref() {
             style = cloud_style(node, raw, &style)?;
+            // draw.io Desktop can stretch the bitmap to its cell, even with
+            // aspect=fixed. Fit the cell itself, retaining the editor's padding
+            // for captions, port positions and subsequent resizes.
+            if style.contains("shape=image;") && style.contains("image=data:image/") {
+                let (w, h) = if let Some(tree) = node.logo()? {
+                    (tree.size().width(), tree.size().height())
+                } else {
+                    (1., 1.)
+                };
+                let scale = (b.w / w).min(b.h / h);
+                let dx = ((b.w - w * scale) * 0.5).max(0.);
+                let dy = ((b.h - h * scale) * 0.5).max(0.);
+                style.push_str("imageAspect=1;");
+                if dx > 0.001 || dy > 0.001 {
+                    style.push_str(&format!("rosoomPadX={dx};rosoomPadY={dy};"));
+                    b = crate::Box2::new(b.x + dx, b.y + dy, w * scale, h * scale);
+                }
+            }
             if node.font_family == "Alexandria" && !style.contains("fontFamily=") {
                 style.push_str("fontFamily=Alexandria;");
             }
@@ -643,7 +665,6 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             ""
         };
         let mut parent = (node.layer + 1).to_string();
-        let mut b = node.bounds;
         if let Some(container) = node
             .group_id
             .and_then(|id| page.nodes.iter().find(|n| n.id == id))
