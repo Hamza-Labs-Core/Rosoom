@@ -1077,6 +1077,27 @@ impl DiagramSession {
         node.rtl = Some(ar);
         Ok(id)
     }
+    pub fn drop_symbol(
+        &mut self,
+        page: usize,
+        name: &str,
+        x: f32,
+        y: f32,
+        dark: bool,
+    ) -> Result<u64> {
+        let tree = crate::cloud::symbol(name, dark)?;
+        let id = self.add_node(page, NodeKind::Rectangle, Box2::new(x, y, 56., 56.), name)?;
+        let n = self.pages[page].nodes.last_mut().unwrap();
+        n.art = Some(tree);
+        n.cloud_style = Some(
+            format!(
+                "shape=mxgraph.rosoom.{};verticalLabelPosition=bottom;verticalAlign=top;html=0;",
+                name.replace(' ', "_")
+            )
+            .into(),
+        );
+        Ok(id)
+    }
     pub fn add_frame(&mut self, page: usize, b: Box2, label: &str) -> Result<u64> {
         let id = self.add_node(page, NodeKind::RoundedRect, b, label)?;
         let node = self.pages[page].nodes.last_mut().unwrap();
@@ -1594,12 +1615,36 @@ impl DiagramPage {
                 .cloud_style
                 .as_deref()
                 .and_then(crate::cloud::from_style);
+            if icon.is_some() && node.text_color[0] > 150 {
+                let b = node.bounds;
+                let mut plate = preset(
+                    "roundRect",
+                    Box2::new(b.x - 3., b.y - 3., b.w + 6., b.h + 6.),
+                    &[("adj", 11000.)],
+                )?;
+                for mut shape in plate.drain(..) {
+                    shape.recolor([255; 4]);
+                    shape.stroke = None;
+                    group_items.push(Item::Shape(shape));
+                }
+            }
             if let Some(tree) = node.art.clone() {
                 group_items.push(crate::cloud::place(tree, node.bounds));
             } else if let Some(icon) = icon {
                 group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
             } else if node.kind != NodeKind::TextBox {
-                let mut shapes = preset(node.kind.preset_name(), node.bounds, &[])?;
+                let mut shapes = if node.frame.is_some() {
+                    preset(
+                        "roundRect",
+                        node.bounds,
+                        &[(
+                            "adj",
+                            800000. / f64::from(node.bounds.w.min(node.bounds.h).max(16.)),
+                        )],
+                    )?
+                } else {
+                    preset(node.kind.preset_name(), node.bounds, &[])?
+                };
                 for sh in &mut shapes {
                     match node.fill {
                         Some(c) => sh.recolor(c),
@@ -1619,13 +1664,47 @@ impl DiagramPage {
                     group_items.push(Item::Shape(sh.clone()));
                 }
             }
+            let rtl = label_rtl(node.rtl, &node.label);
+            if node.frame.is_some() && node.bounds.w >= 54. && node.bounds.h >= 36. {
+                let b = node.bounds;
+                let title = node.label.to_lowercase();
+                let key = if title.contains("region") || title.contains("منطقة") {
+                    "Region"
+                } else if title.contains("cluster") || title.contains("عنقود") {
+                    "Cluster"
+                } else if title.contains("subnet") || title.contains("فرعية") {
+                    "Switch"
+                } else {
+                    "Network"
+                };
+                let dark = node.text_color[0] > 150;
+                let icon = crate::cloud::symbol(key, dark)?;
+                group_items.push(crate::cloud::place(
+                    icon,
+                    Box2::new(
+                        if rtl { b.x + b.w - 32. } else { b.x + 12. },
+                        b.y + 9.,
+                        20.,
+                        20.,
+                    ),
+                ));
+            }
             if !node.label.trim().is_empty() {
                 group_items.push(Item::Text(TextBox {
-                    align: Align::Center,
+                    align: if node.frame.is_some() {
+                        if rtl { Align::Right } else { Align::Left }
+                    } else {
+                        Align::Center
+                    },
                     anchor: Anchor::Middle,
-                    insets: [6.0; 4],
+                    insets: if node.frame.is_some() {
+                        [38., 4., 38., 4.]
+                    } else {
+                        [4.; 4]
+                    },
                     bounds: node.caption_bounds(),
                     text: node.label.clone(),
+                    bold: node.frame.is_some(),
                     size: node.font_size,
                     color: node.text_color,
                     rtl: node.rtl,

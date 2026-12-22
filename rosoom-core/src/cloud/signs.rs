@@ -10,7 +10,7 @@ pub static SIGNS: &[(&str, &str)] = &[
         "Queue",
         "M3 5H21M3 19H21M3 9H7V15H3ZM10 9H14V15H10ZM17 9H21V15H17Z",
     ),
-    ("Storage", "M3 7H21L19 20H5ZM3 7L6 4H18L21 7M9 12H15"),
+    ("Storage", "M3 5H21L19 20H5ZM3 5Q12 11 21 5M9 12H15"),
     (
         "Network",
         "M9 3H15V8H9ZM3 16H9V21H3ZM15 16H21V21H15ZM12 8V12M6 16V12H18V16",
@@ -46,15 +46,18 @@ pub static SIGNS: &[(&str, &str)] = &[
     ("Analytics", "M4 3V20H21M8 16V11M13 16V5M18 16V8"),
     (
         "Container",
-        "M3 8L12 3L21 8V17L12 22L3 17ZM3 8L12 13L21 8M12 13V22M8 6L17 11",
+        "M3 8L12 3L21 8V17L12 22L3 17ZM3 8L12 13L21 8M12 13V22M7.5 5.5L16.5 10.5",
     ),
     ("Code", "M8 7L3 12L8 17M16 7L21 12L16 17M14 4L10 20"),
     ("Function", "M6 4H10L18 20H21M4 20L11 7"),
     (
         "Router",
-        "M3 12H21M12 3V21M6 9L3 12L6 15M18 9L21 12L18 15M9 6L12 3L15 6M9 18L12 21L15 18",
+        "M3 10H21V19H3ZM6 14H7M10 14H11M6 10V4M18 10V4M14 15H18",
     ),
-    ("Switch", "M3 7H21V17H3ZM6 12H7M11 12H12M16 12H17"),
+    (
+        "Switch",
+        "M3 5H21V19H3ZM6 9H16M14 7L16 9L14 11M18 15H8M10 13L8 15L10 17",
+    ),
     (
         "Firewall",
         "M3 5H21V19H3ZM3 10H21M3 14H21M9 5V10M15 10V14M9 14V19",
@@ -72,7 +75,10 @@ pub static SIGNS: &[(&str, &str)] = &[
         "Stream",
         "M3 7Q7 3 12 7T21 7M3 12Q7 8 12 12T21 12M3 17Q7 13 12 17T21 17",
     ),
-    ("Event", "M3 12H7L10 4L14 20L17 12H21"),
+    (
+        "Event",
+        "M6 16V10A6 6 0 0 1 18 10V16L20 18H4ZM10 21H14M12 2V4",
+    ),
     ("Message", "M3 5H21V17H10L5 21V17H3ZM7 9H17M7 13H13"),
     ("Mail", "M3 5H21V19H3ZM3 6L12 13L21 6"),
     ("Browser", "M3 4H21V20H3ZM3 9H21M6 6.5H7M10 6.5H11"),
@@ -92,7 +98,7 @@ pub static SIGNS: &[(&str, &str)] = &[
     ),
     (
         "Pipeline",
-        "M3 9H9V15H3ZM15 9H21V15H15ZM9 12H15M6 9V5H18V9M18 15V19H6V15",
+        "M3 5H9V11H3ZM15 13H21V19H15ZM9 8H15V5L20 9L15 12V9M15 16H6V13",
     ),
     (
         "Search",
@@ -103,7 +109,10 @@ pub static SIGNS: &[(&str, &str)] = &[
         "Repository",
         "M5 5A2 2 0 1 0 9 5A2 2 0 1 0 5 5M5 19A2 2 0 1 0 9 19A2 2 0 1 0 5 19M15 6A2 2 0 1 0 19 6A2 2 0 1 0 15 6M7 7V17M7 15C7 10 17 14 17 8",
     ),
-    ("Monitor", "M3 5H21V19H3ZM5 12H9L11 8L14 16L16 12H19"),
+    (
+        "Monitor",
+        "M3 4H21V17H3ZM8 21H16M12 17V21M6 13L10 9L13 12L18 7",
+    ),
     (
         "Service",
         "M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z",
@@ -119,4 +128,12 @@ pub fn symbol(name: &str, dark: bool) -> Result<SvgTree> {
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="{path}" fill="none" stroke="{ink}" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"/></svg>"#
     );
     read_svg(svg.as_bytes())
+}
+
+pub(crate) fn sign_key(key: &str) -> Option<&'static str> {
+    let key = key.strip_prefix("mxgraph.rosoom.")?;
+    SIGNS
+        .iter()
+        .find(|(name, _)| name.replace(' ', "_") == key)
+        .map(|(name, _)| *name)
 }

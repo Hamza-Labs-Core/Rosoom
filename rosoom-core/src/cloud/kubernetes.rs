@@ -29,7 +29,12 @@ macro_rules! resource {
             id: concat!("kubernetes.", $code).into(),
             en: $name.into(),
             ar: $ar.into(),
-            keywords: concat!("k8s kubernetes كوبيرنيتس كوبرنيتس ", $alias).into(),
+            keywords: format!(
+                "k8s kubernetes كوبيرنيتس كوبرنيتس {} {}",
+                $alias,
+                if $code == "pod" { "بود" } else { "" }
+            )
+            .into(),
             size: (64, 64),
             drawio: vec![
                 concat!("mxgraph.kubernetes.", $code).into(),
@@ -48,16 +53,16 @@ macro_rules! resource {
 }
 pub static RESOURCES: std::sync::LazyLock<Vec<Icon>> = std::sync::LazyLock::new(|| {
     vec![
-        resource!("pod", "Pod", "حاوية بود", "pod"),
+        resource!("pod", "Pod", "Pod", "pod"),
         resource!("svc", "Service", "خدمة", "service"),
         resource!("deploy", "Deployment", "نشر", "deployment"),
         resource!("ing", "Ingress", "بوابة الدخول", "ingress"),
-        resource!("ns", "Namespace", "نطاق أسماء", "namespace"),
+        resource!("ns", "Namespace", "مساحة أسماء", "namespace"),
         resource!("cm", "ConfigMap", "خريطة الإعدادات", "configmap"),
         resource!("secret", "Secret", "سر", "secret"),
         resource!("job", "Job", "مهمة", "job"),
         resource!("cronjob", "CronJob", "مهمة مجدولة", "cronjob"),
-        resource!("rs", "ReplicaSet", "مجموعة نسخ", "replicaset"),
+        resource!("rs", "ReplicaSet", "مجموعة نُسخ متماثلة", "replicaset"),
         resource!("sts", "StatefulSet", "مجموعة ذات حالة", "statefulset"),
         resource!("ds", "DaemonSet", "مجموعة خدمات خلفية", "daemonset"),
         resource!("sa", "Service Account", "حساب خدمة", "service_account"),
@@ -111,7 +116,7 @@ pub static RESOURCES: std::sync::LazyLock<Vec<Icon>> = std::sync::LazyLock::new(
         resource!(
             "psp",
             "Pod Security Policy",
-            "سياسة أمان الحاوية",
+            "سياسة أمان Pod",
             "pod_security_policy"
         ),
     ]
