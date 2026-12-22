@@ -309,7 +309,7 @@ pub fn write_svg_with_options(
                 let x = if rtl { b.x + b.w - 32. } else { b.x + 12. };
                 svg_logo(
                     &mut out,
-                    &crate::cloud::symbol(node.frame_symbol(), false)?,
+                    &crate::cloud::colored_symbol(node.frame_symbol(), options.frame_ink(page))?,
                     crate::Box2::new(x, b.y + 9., 20., 20.),
                     node.id,
                 )?;

@@ -1609,6 +1609,9 @@ impl DiagramPage {
 
     /// Lower just this page, independent of the rest of the session.
     pub fn lower(&self) -> Result<Page> {
+        self.lower_with_frame_ink(None)
+    }
+    pub fn lower_with_frame_ink(&self, ink: Option<Color>) -> Result<Page> {
         let dp = self;
         let mut page = Page::new(&dp.name, dp.width, dp.height);
         // 1. Render shapes & labels in z-order.
@@ -1669,7 +1672,10 @@ impl DiagramPage {
                 let b = node.bounds;
                 let key = node.frame_symbol();
                 let dark = node.text_color[0] > 150;
-                let icon = crate::cloud::symbol(key, dark)?;
+                let icon = match ink {
+                    Some(c) => crate::cloud::colored_symbol(key, c)?,
+                    None => crate::cloud::symbol(key, dark)?,
+                };
                 group_items.push(crate::cloud::place(
                     icon,
                     Box2::new(

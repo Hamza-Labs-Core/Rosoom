@@ -10,7 +10,9 @@ pub fn picture(
     h: u32,
     text: &dyn TextEngine,
 ) -> Result<Pixmap> {
-    let p = options.prepare(page).lower()?;
+    let p = options
+        .prepare(page)
+        .lower_with_frame_ink(Some(options.frame_ink(page)))?;
     let scale = (w as f32 / p.width).min(h as f32 / p.height);
     let transform = Transform::from_row(
         scale,
@@ -51,11 +53,13 @@ mod tests {
             let s = DiagramSession::from_drawio(bytes)?;
             let source = write_drawio(&s)?;
             let page = &s.pages()[0];
-            for for_dark in [false, true] {
-                let opts = PictureOptions {
-                    for_dark,
-                    ..Default::default()
-                };
+            use rosoom_core::picture::Background;
+            for (target, name) in [
+                (Background::Any, "any"),
+                (Background::Light, "light"),
+                (Background::Dark, "dark"),
+            ] {
+                let opts = PictureOptions { target };
                 let svg = write_svg_with_options(&s, 0, opts)?;
                 assert!(!svg.contains("id=\"page-background\""));
                 let pix = picture(page, opts, 1440, 800, &LocalText)?;
@@ -66,9 +70,9 @@ mod tests {
                     let mut sheet = Pixmap::new(1440, 800).unwrap();
                     for (i, c) in [
                         [255; 4],
-                        [232, 237, 244, 255],
-                        [27, 30, 36, 255],
-                        [255, 204, 52, 255],
+                        [232, 236, 244, 255],
+                        [27, 30, 37, 255],
+                        [255, 203, 50, 255],
                     ]
                     .into_iter()
                     .enumerate()
@@ -92,17 +96,14 @@ mod tests {
                             None,
                         );
                     }
-                    let path = std::path::Path::new(&dir).join(format!(
-                        "paste-{lang}-{}.png",
-                        if for_dark { "dark" } else { "light" }
-                    ));
+                    let path =
+                        std::path::Path::new(&dir).join(format!("paste-{lang}-{}.png", name));
                     std::fs::write(path, sheet.encode_png()?)?;
                 }
             }
             assert_eq!(write_drawio(&s)?, source);
             let opts = PictureOptions {
-                white_background: true,
-                for_dark: false,
+                target: Background::White,
             };
             assert_eq!(
                 picture(page, opts, 720, 400, &LocalText)?
