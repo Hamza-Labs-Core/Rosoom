@@ -210,6 +210,12 @@ fn append_children(changes: &mut Edits, n: Node, xml: &str) -> Result<()> {
     Ok(())
 }
 impl Origin {
+    pub(crate) fn contains_node(&self, id: u64) -> bool {
+        self.0.as_ref().is_some_and(|source| {
+            let key = format!("n{id}");
+            source.keys.values().any(|v| *v == key)
+        })
+    }
     pub(crate) fn capture(
         model: Node,
         diagram: Option<Node>,

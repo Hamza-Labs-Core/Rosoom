@@ -3926,8 +3926,10 @@ dependencies = [
  "roxmltree",
  "serde_json",
  "svgtypes",
+ "tiny-skia 0.12.0",
  "usvg",
  "zip",
+ "zune-jpeg",
 ]
 
 [[package]]

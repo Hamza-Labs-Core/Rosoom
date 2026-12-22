@@ -716,7 +716,7 @@ pub struct DiagramNode {
     pub locked: bool,
     pub group_id: Option<u64>,
     pub art: Option<crate::SvgTree>,
-    pub raster: Option<crate::cloud::Raster>,
+    pub(crate) picture: Option<std::sync::Arc<crate::embedded::Picture>>,
     pub cloud_style: Option<std::sync::Arc<str>>,
     pub frame: Option<bool>,
     pub layer: usize,
@@ -1121,31 +1121,12 @@ impl DiagramSession {
         bounds: Box2,
         label: impl Into<String>,
     ) -> Result<u64> {
-        ensure!(page_idx < self.pages.len(), "page index out of bounds");
-        ensure!(
-            self.pages[page_idx]
-                .layers
-                .get(layer)
-                .is_some_and(Layer::editable),
-            "layer unavailable"
-        );
         let label = label.into();
         ensure!(
             label.len() <= MAX_LABEL_BYTES,
             "node label exceeds size limit"
         );
-        ensure!(
-            self.pages[page_idx].nodes.len()
-                + self.pages[page_idx].edges.len()
-                + self.pages[page_idx].layers.len()
-                - 1
-                < MAX_CELLS_PER_PAGE,
-            "page cell limit exceeded"
-        );
-        ensure!(
-            session_text_bytes(&self.pages).saturating_add(label.len()) <= MAX_SESSION_TEXT_BYTES,
-            "session text budget exceeded"
-        );
+        self.check_insert(page_idx, layer, 1, label.len())?;
         validate_box(bounds)?;
         self.checkpoint();
         let id = self.alloc_id();
@@ -1173,7 +1154,7 @@ impl DiagramSession {
             group_id: parent,
             cloud_style: None,
             art: None,
-            raster: None,
+            picture: None,
             frame: None,
             layer,
             radius: (kind == NodeKind::RoundedRect).then_some(10.),
@@ -1271,15 +1252,103 @@ impl DiagramSession {
                 if let Some(art) = set.lookup_variant(raw, dark) {
                     n.cloud_style = Some(crate::cloud::portable_style(raw, set.artwork(raw, dark)));
                     n.art = Some(art);
-                    n.raster = None;
+                    n.picture = None;
                 } else if let Some(png) = set.lookup_png(raw, dark) {
                     n.art = None;
-                    n.cloud_style = Some(crate::cloud::inline_art(raw, "png", &png.data()));
-                    n.raster = Some(png);
+                    n.cloud_style = Some(crate::cloud::inline_art(raw, "png", png.data()));
+                    n.picture = Some(png.0);
                 }
             }
         }
     }
+    fn check_insert(&self, page: usize, layer: usize, count: usize, labels: usize) -> Result<()> {
+        let dest = self.pages.get(page).context("page index out of bounds")?;
+        ensure!(
+            dest.layers.get(layer).is_some_and(Layer::editable),
+            "layer unavailable"
+        );
+        ensure!(
+            dest.nodes.len() + dest.edges.len() + dest.layers.len() - 1 + count
+                <= MAX_CELLS_PER_PAGE,
+            "page cell limit exceeded"
+        );
+        ensure!(
+            session_text_bytes(&self.pages).saturating_add(labels) <= MAX_SESSION_TEXT_BYTES,
+            "session text budget exceeded"
+        );
+        Ok(())
+    }
+
+    /// Paste a selection from one source page as a single undoable edit.
+    ///
+    /// Pass cloned nodes, even from another session, in the desired stacking
+    /// order. Offsets use page coordinates. Returns the fresh destination IDs
+    /// in input order so a caller can reconnect edges. Internal parent links
+    /// are remapped. Roots use the frame at the destination, if any.
+    /// Invalid coordinates, IDs or limits reject the entire selection.
+    pub fn paste_nodes(
+        &mut self,
+        page: usize,
+        layer: usize,
+        nodes: &[DiagramNode],
+        dx: f32,
+        dy: f32,
+    ) -> Result<Vec<u64>> {
+        ensure!(
+            !nodes.is_empty() && nodes.len() <= MAX_CELLS_PER_PAGE,
+            "invalid selection size"
+        );
+        let labels = nodes
+            .iter()
+            .map(|n| n.label.len())
+            .fold(0usize, usize::saturating_add);
+        self.check_insert(page, layer, nodes.len(), labels)?;
+        let bytes = self
+            .pages
+            .iter()
+            .flat_map(|p| &p.nodes)
+            .chain(nodes)
+            .filter_map(|n| n.picture.as_ref())
+            .map(|p| p.style.len())
+            .fold(0usize, usize::saturating_add);
+        ensure!(bytes <= crate::MAX_DOCUMENT_BYTES, crate::FILE_TOO_LARGE);
+        let mut ids = HashMap::new();
+        let mut next = self.next_id;
+        for n in nodes {
+            ensure!(ids.insert(n.id, next).is_none(), "duplicate source id");
+            next = next.checked_add(1).context("id overflow")?;
+            ensure!(
+                n.label.len() <= MAX_LABEL_BYTES
+                    && (1.0..=512.).contains(&n.font_size)
+                    && (0.0..=64.).contains(&n.stroke_width)
+                    && n.rotation_deg.is_finite()
+                    && n.radius.is_none_or(|v| (0.0..=MAX_COORD).contains(&v)),
+                "invalid node"
+            );
+        }
+        let mut dest = self.pages[page].clone();
+        let mut pasted = Vec::with_capacity(nodes.len());
+        for source in nodes {
+            let mut n = source.clone();
+            n.id = ids[&source.id];
+            n.bounds.x += dx;
+            n.bounds.y += dy;
+            validate_box(n.bounds)?;
+            n.layer = layer;
+            n.group_id = source
+                .group_id
+                .and_then(|id| ids.get(&id).copied())
+                .or_else(|| self.pages[page].container(n.bounds, layer));
+            pasted.push(n.id);
+            dest.nodes.push(n);
+        }
+        dest.parent_first()?;
+        self.checkpoint();
+        self.next_id = next;
+        self.pages[page] = dest;
+        Ok(pasted)
+    }
+
     pub fn drop_icon(
         &mut self,
         page: usize,
@@ -2071,19 +2140,21 @@ impl DiagramPage {
                     },
                     node.bounds,
                 ));
-            } else if let Some(raster) = &node.raster {
-                group_items.push(raster.item(node.bounds)?);
             } else if let Some(tree) = node.art.clone() {
                 group_items.push(crate::cloud::place(tree, node.bounds));
             } else if let Some(icon) = icon {
                 group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
-            } else if let Some(raw) = node.cloud_style.as_deref() {
+            } else if node.picture.is_none()
+                && let Some(raw) = node.cloud_style.as_deref()
+            {
                 group_items.push(crate::cloud::placeholder(
                     raw,
                     node.bounds,
                     ink.unwrap_or_else(|| crate::picture::PictureOptions::default().frame_ink(dp)),
                 )?);
-            } else if node.kind != NodeKind::TextBox {
+            } else if node.kind != NodeKind::TextBox
+                && node.picture.as_ref().is_none_or(|p| p.label)
+            {
                 let mut shapes = if node.frame.is_some() {
                     preset(
                         "roundRect",
@@ -2124,6 +2195,9 @@ impl DiagramPage {
                     }
                     group_items.push(Item::Shape(sh.clone()));
                 }
+            }
+            if let Some(pic) = &node.picture {
+                pic.place(&mut group_items, node.bounds);
             }
             let rtl = label_rtl(node.rtl, &node.label);
             if node.frame.is_some() && node.bounds.w >= 54. && node.bounds.h >= 36. {
@@ -2513,10 +2587,10 @@ impl DiagramNode {
     #[cfg(not(target_arch = "wasm32"))]
     fn set_local(&mut self, image: crate::cloud::LocalArt) {
         self.art = None;
-        self.raster = None;
+        self.picture = None;
         match image {
             crate::cloud::LocalArt::Svg(tree) => self.art = Some(tree),
-            crate::cloud::LocalArt::Png(png) => self.raster = Some(png),
+            crate::cloud::LocalArt::Png(png) => self.picture = Some(png.0),
         }
     }
     pub(crate) fn logo(&self) -> Result<Option<crate::SvgTree>> {
@@ -2537,7 +2611,7 @@ impl DiagramNode {
             .transpose()
     }
     pub(crate) fn service_name(&self) -> Option<String> {
-        if self.art.is_some() || self.raster.is_some() {
+        if self.art.is_some() || self.picture.is_some() {
             return None;
         }
         crate::cloud::service_name(self.cloud_style.as_deref()?, &self.label)
@@ -2551,6 +2625,11 @@ impl DiagramNode {
         b
     }
     pub(crate) fn caption_bounds(&self) -> Box2 {
+        if self.cloud_style.is_none()
+            && let Some(pic) = &self.picture
+        {
+            return pic.caption(self.bounds);
+        }
         if let Some(raw) = self.cloud_style.as_deref() {
             let mut b = crate::cloud::caption(self.bounds, raw);
             if b.y < self.bounds.y && self.service_name().is_some() && !self.label.trim().is_empty()

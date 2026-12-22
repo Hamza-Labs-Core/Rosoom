@@ -122,7 +122,7 @@ impl LocalFile {
         );
         if self.png {
             let raster = Raster::decode(&bytes)?;
-            let style = inline_art(&raw, "png", &raster.data());
+            let style = inline_art(&raw, "png", raster.data());
             Ok((LocalArt::Png(raster), style))
         } else {
             let tree = read_svg(&bytes)?;
@@ -208,7 +208,7 @@ fn personal_set() -> Result<()> {
     assert!(!xml.contains("mxgraph.local"));
     let reopened = crate::edit::DiagramSession::from_drawio(xml.as_bytes())?;
     assert!(reopened.pages()[0].nodes[0].art.is_some());
-    assert!(reopened.pages()[0].nodes[1].raster.is_some());
+    assert!(reopened.pages()[0].nodes[1].picture.is_some());
     let export = crate::write::write_svg(&reopened, 0)?;
     assert!(export.contains("data:image/png;base64,"));
     let reopened = crate::parse(export.as_bytes())?;
