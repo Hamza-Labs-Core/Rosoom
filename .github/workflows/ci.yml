@@ -57,6 +57,20 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-dejavu-core fonts-noto-core xvfb xauth libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev
       - run: cargo build --release --locked -j 4
       - run: cargo test --release --locked -j 4
+      - name: Render website samples at 1440x900
+        if: runner.os == 'Linux'
+        env:
+          SLINT_EMIT_DEBUG_INFO: "1"
+          ROSOOM_SHOTS: ${{ runner.temp }}/website
+        run: cargo test --release --locked -j 2 -p rosoom-slint --test screenshots -- --ignored
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: runner.os == 'Linux'
+        with:
+          name: rosoom-website
+          path: |
+            ${{ runner.temp }}/website/editor-??-dark.png
+            ${{ runner.temp }}/website/editor-??-light.png
+          if-no-files-found: error
 
       - name: Capture editor in Arabic and English
         if: runner.os == 'Linux' && github.event_name == 'pull_request'

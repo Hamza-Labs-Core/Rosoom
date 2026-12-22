@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // The standalone viewer window, compiled by build.rs with the editor so it
 // can use the Maktab-Kit controls. Hosts embed RosoomViewer from viewer.slint.
+import { Palette as WidgetPalette } from "std-widgets.slint";
 import { RosoomViewer } from "viewer.slint";
 import { AboutSlint } from "std-widgets.slint";
 import {
@@ -22,7 +23,8 @@ export component ViewerWindow inherits Window {
     // Rosoom's cyan accent.
     in-out property <bool> rtl <=> Tokens.rtl;
     in-out property <bool> dark <=> Tokens.dark;
-    init => { Tokens.accent = Accents.rosoom; }
+    changed dark => { WidgetPalette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    init => { Tokens.document-chrome = true; Tokens.accent = Accents.rosoom; }
     callback request-page(int);
     callback hit-link(float,float);
     callback link(string);

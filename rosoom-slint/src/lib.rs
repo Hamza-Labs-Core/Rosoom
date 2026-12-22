@@ -4,7 +4,7 @@ mod editor;
 pub mod update;
 use anyhow::{Context, Result};
 pub use editor::{
-    Command, EditorWindow, Field, Gesture, KitText, PaletteItem, TooltipState, UpdatePhase,
+    Command, EditorWindow, Field, Gesture, KitText, PaletteItem, Tokens, TooltipState, UpdatePhase,
     ViewerWindow, editor, editor_with_updater,
 };
 use rosoom_core::{Document, Page};
