@@ -3,6 +3,7 @@
 pub mod edit;
 mod formats;
 pub mod label;
+pub mod panel;
 pub mod shapes;
 pub mod write;
 use anyhow::{Result, bail, ensure};

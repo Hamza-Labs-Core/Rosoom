@@ -1095,6 +1095,23 @@ impl DiagramSession {
         e.orthogonal = !curved;
         Ok(())
     }
+    /// Add a catalog shape or an installed icon as a single undo step.
+    pub fn add_panel_node(
+        &mut self,
+        page: usize,
+        row: &crate::panel::Row<'_>,
+        bounds: Box2,
+        label: impl Into<String>,
+    ) -> Result<u64> {
+        let style = row
+            .style()
+            .ok_or_else(|| anyhow::anyhow!("install the set first"))?;
+        let style = crate::shapes::retain(&style)?;
+        let id = self.add_node(page, NodeKind::Rectangle, bounds, label)?;
+        self.pages[page].nodes.last_mut().unwrap().source_style = style;
+        Ok(id)
+    }
+    /// Add a new shape or text node onto `page_idx`, returning its stable node ID.
     pub fn add_node(
         &mut self,
         page: usize,
