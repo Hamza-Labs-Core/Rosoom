@@ -60,45 +60,106 @@ impl TextEngine for LocalText {
         if b.w <= 0. || b.h <= 0. {
             return Ok(vec![]);
         }
-        let leading = t.size * 1.3;
-        let limit = (b.h / leading).ceil().clamp(1., 128.) as usize;
+
         let source = &t.text[..t.text.floor_char_boundary(4096)];
-        let spans = [Span {
-            range: 0..source.len(),
-            style: Style {
-                size: t.size,
-                font: if t.font == "Alexandria" {
-                    nosos_text::FontRegistry::default().resolve(
-                        &t.font,
-                        if t.bold { 700 } else { 400 },
-                        t.italic,
-                    )
-                } else {
-                    nosos_text::Font::resolve(&t.font, t.bold, t.italic)
+        let resolve = |font: &str, bold: bool, italic: bool| {
+            if font == "Alexandria" {
+                nosos_text::FontRegistry::default().resolve(
+                    font,
+                    if bold { 700 } else { 400 },
+                    italic,
+                )
+            } else {
+                nosos_text::Font::resolve(font, bold, italic)
+            }
+        };
+
+        let mut spans = Vec::new();
+        for r in t.runs.iter().take(132) {
+            ensure!(source.get(r.range.clone()).is_some(), "invalid run");
+            spans.push(Span {
+                range: r.range.clone(),
+                style: Style {
+                    size: r.size.unwrap_or(t.size),
+                    font: resolve(
+                        r.font.as_deref().unwrap_or(&t.font),
+                        t.bold || r.bold,
+                        t.italic || r.italic,
+                    ),
+                    ..Default::default()
                 },
-                ..Default::default()
-            },
-        }];
+            });
+        }
+        if spans.is_empty() {
+            spans.push(Span {
+                range: 0..source.len(),
+                style: Style {
+                    size: t.size,
+                    font: resolve(&t.font, t.bold, t.italic),
+                    ..Default::default()
+                },
+            })
+        }
+        // Measure a single word before wrapping it. Keep genuine long text
+        // readable, but let a short caption fit without a one-letter line.
+        if !t.no_wrap && !source.is_empty() && !source.contains(char::is_whitespace) {
+            let natural = nosos_text::layout(
+                source,
+                &spans,
+                Options {
+                    max_lines: 1,
+                    width: 100000.,
+                    eastern_digits: t.eastern_digits,
+                    rtl: t.rtl,
+                    ..Default::default()
+                },
+            )?;
+            if let Some(line) = natural.first()
+                && line.width > b.w
+                && line.width <= b.w * 1.35
+            {
+                for span in &mut spans {
+                    span.style.size = (span.style.size * (b.w - 0.5).max(1.) / line.width).max(1.);
+                }
+            }
+        }
+        let smallest = spans
+            .iter()
+            .map(|s| s.style.size)
+            .reduce(f32::min)
+            .unwrap_or(t.size);
+        let limit = (b.h / (smallest * 1.3)).ceil().clamp(1., 128.) as usize;
         let lines = nosos_text::layout(
             source,
             &spans,
             Options {
                 max_lines: limit,
-                width: b.w,
+                width: if t.no_wrap { 100000. } else { b.w },
                 eastern_digits: t.eastern_digits,
                 rtl: t.rtl,
                 ..Default::default()
             },
         )?;
         let (cx, cy) = b.center();
-        let extra = (lines.len() as f32 - 1.) * leading;
+        let sizes: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                line.glyphs
+                    .iter()
+                    .map(|g| g.size)
+                    .reduce(f32::max)
+                    .unwrap_or(t.size)
+            })
+            .collect();
+        let first = sizes.first().copied().unwrap_or(t.size);
+        let extra = sizes.iter().skip(1).sum::<f32>() * 1.3;
         let mut baseline = match t.anchor {
-            Anchor::Top => b.y + t.size,
-            Anchor::Middle => cy + t.size * 0.30 - extra * 0.5,
-            Anchor::Bottom => b.y + b.h - t.size * 0.25 - extra,
+            Anchor::Top => b.y + first,
+            Anchor::Middle => cy + first * 0.30 - extra * 0.5,
+            Anchor::Bottom => b.y + b.h - sizes.last().copied().unwrap_or(t.size) * 0.25 - extra,
         };
         let mut items = vec![];
-        for line in lines {
+        for (i, line) in lines.into_iter().enumerate() {
             let mut path = PathBuilder::new();
             let left = match t.align {
                 Align::Left => b.x,
@@ -108,18 +169,29 @@ impl TextEngine for LocalText {
             // One path for a whole line keeps hundreds of edges active on each
             // scanline. Split at spaces, and inside very long words.
             let mut count = 0;
-            let mut flush = |path: &mut PathBuilder| {
+            let mut ink = t.color;
+            let mut flush = |path: &mut PathBuilder, color| {
                 if let Some(path) = std::mem::replace(path, PathBuilder::new()).finish() {
                     items.push(Item::Shape(Shape {
                         role: PresetPathFill::Normal,
                         rule: rosoom_core::FillRule::Winding,
                         path,
-                        fill: Some(Fill::Solid(t.color)),
+                        fill: Some(Fill::Solid(color)),
                         stroke: None,
                     }))
                 }
             };
             for glyph in line.glyphs {
+                let mut color = glyph
+                    .span
+                    .and_then(|i| t.runs.get(i))
+                    .and_then(|r| r.color)
+                    .unwrap_or(t.color);
+                color[3] = t.color[3];
+                if color != ink {
+                    flush(&mut path, ink);
+                    ink = color;
+                }
                 let face = glyph.font.try_face().context("no fonts registered")?;
                 let mut outline = Outline {
                     path: &mut path,
@@ -133,10 +205,10 @@ impl TextEngine for LocalText {
                 count += 1;
                 if count >= 48 || (space && count >= 8) {
                     count = 0;
-                    flush(&mut path)
+                    flush(&mut path, ink)
                 }
             }
-            flush(&mut path);
+            flush(&mut path, ink);
             if t.underline && line.width > 0. {
                 let y = baseline + t.size * 0.1;
                 path.move_to(left, y);
@@ -144,9 +216,9 @@ impl TextEngine for LocalText {
                 path.line_to(left + line.width, y + t.size * 0.06);
                 path.line_to(left, y + t.size * 0.06);
                 path.close();
-                flush(&mut path);
+                flush(&mut path, ink);
             }
-            baseline += leading;
+            baseline += sizes.get(i + 1).copied().unwrap_or(t.size) * 1.3;
         }
         Ok(items)
     }

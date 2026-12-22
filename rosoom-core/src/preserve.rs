@@ -27,6 +27,7 @@ struct Source {
     compressed: Option<String>,
     before: String,
     keys: HashMap<usize, String>,
+    node_ids: HashSet<u64>,
 }
 type Edits = Vec<(Range<usize>, String)>;
 fn apply(source: &str, mut changes: Edits) -> Result<String> {
@@ -221,10 +222,9 @@ fn append_children(changes: &mut Edits, n: Node, xml: &str) -> Result<()> {
 }
 impl Origin {
     pub(crate) fn contains_node(&self, id: u64) -> bool {
-        self.0.as_ref().is_some_and(|source| {
-            let key = format!("n{id}");
-            source.keys.values().any(|v| *v == key)
-        })
+        self.0
+            .as_ref()
+            .is_some_and(|source| source.node_ids.contains(&id))
     }
     pub(crate) fn capture(
         model: Node,
@@ -249,6 +249,10 @@ impl Origin {
                 })
                 .map(|d| raw(d).to_owned()),
             before,
+            node_ids: keys
+                .values()
+                .filter_map(|k| k.strip_prefix('n')?.parse().ok())
+                .collect(),
             keys,
         })))
     }

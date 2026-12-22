@@ -226,3 +226,99 @@ fn geometry_matches_catalog_controls() {
         }
     }
 }
+
+#[test]
+fn rich_text_survives_unusual_markup() {
+    use rosoom_core::{TextBox, label::rich};
+    let mut t = TextBox::default();
+    for (input, expected) in [
+        (
+            "<script>alert(1)</script>Hello<style>body{color:red}</style>",
+            "Hello",
+        ),
+        (
+            "It&#39;s &#x200F;A &mdash; B &amp; C &lt; D",
+            "It's \u{200f}A — B & C < D",
+        ),
+        ("a &amp; b < c &amp; d", "a & b < c & d"),
+        (
+            "<span title='x > y' style='color:rgb(255,0,0)'>Hi</span>",
+            "Hi",
+        ),
+    ] {
+        rich(&mut t, input);
+        assert_eq!(t.text, expected);
+    }
+    assert_eq!(t.runs[0].color, Some([255, 0, 0, 255]));
+    rich(
+        &mut t,
+        &format!("{}VISIBLE{}", "<span>".repeat(25), "</span>".repeat(25)),
+    );
+    assert_eq!(t.text, "VISIBLE");
+    rich(&mut t, "<b><i>A</b> B</i>");
+    assert_eq!(t.runs.len(), 2);
+    assert!(!t.runs[1].bold && !t.runs[1].italic);
+    rich(
+        &mut t,
+        "<font size='3' color='red'>a</font><font size='5'>b</font>",
+    );
+    assert_eq!(t.runs[0].color, Some([255, 0, 0, 255]));
+    assert_eq!((t.runs[0].size, t.runs[1].size), (Some(16.), Some(24.)));
+}
+#[test]
+fn markup_and_visible_text_have_separate_limits() {
+    let mut xml = String::from("<mxGraphModel><root>");
+    for id in 0..40 {
+        xml.push_str(&format!(r#"<mxCell id="v{id}" vertex="1" style="html=1;" value="&lt;span title='{}'&gt;&lt;/span&gt;"><mxGeometry width="90" height="70"/></mxCell>"#,"x".repeat(14000)));
+    }
+    xml.push_str("</root></mxGraphModel>");
+    // The original source fits the XML budget and contains no visible text.
+    let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(session.pages()[0].nodes.len(), 40);
+    let visible = xml
+        .replace(
+            "&gt;&lt;/span&gt;",
+            &format!("&gt;{}&lt;/span&gt;", "y".repeat(3500)),
+        )
+        .replace(&"x".repeat(14000), "x");
+    assert!(DiagramSession::from_drawio(visible.as_bytes()).is_err());
+    let oversized = xml.replace(&"x".repeat(14000), &"x".repeat(60000));
+    assert!(DiagramSession::from_drawio(oversized.as_bytes()).is_err());
+}
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn short_caption_and_vertical_lane_fit() -> anyhow::Result<()> {
+    use rosoom_core::{Item, parse};
+    use rosoom_render::{LocalText, ink_bounds};
+    for (style, label, w, h, vertical) in [
+        (
+            "rhombus;fontStyle=1;fontFamily=Alexandria;fontSize=18;",
+            "Approve?",
+            164,
+            136,
+            false,
+        ),
+        (
+            "swimlane;horizontal=0;startSize=23;spacing=6;",
+            "Approval Process",
+            300,
+            240,
+            true,
+        ),
+    ] {
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="a" vertex="1" style="{style}fillColor=none;strokeColor=none;" value="{label}"><mxGeometry width="{w}" height="{h}"/></mxCell></root></mxGraphModel>"#
+        );
+        let mut page = parse(xml.as_bytes())?.pages.remove(0);
+        page.items
+            .retain(|i| matches!(i, Item::Text(_) | Item::Group { .. }));
+        let b = ink_bounds(&page, &LocalText).unwrap();
+        if vertical {
+            assert!(b.width() <= 23. && b.height() > 50., "{b:?}");
+        } else {
+            assert!(b.height() < 27. && b.width() > 50., "{b:?}");
+        }
+    }
+    Ok(())
+}

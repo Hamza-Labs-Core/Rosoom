@@ -5,6 +5,7 @@ pub mod cloud;
 pub mod edit;
 mod embedded;
 mod formats;
+pub mod label;
 pub mod picture;
 mod preserve;
 pub mod shapes;
@@ -214,6 +215,8 @@ pub struct Shape {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextBox {
+    pub runs: Vec<label::Run>,
+    pub no_wrap: bool,
     pub align: Align,
     pub anchor: Anchor,
     /// Left, top, right and bottom padding in page pixels.
@@ -232,6 +235,8 @@ pub struct TextBox {
 impl Default for TextBox {
     fn default() -> Self {
         Self {
+            runs: vec![],
+            no_wrap: false,
             align: Align::Center,
             anchor: Anchor::Middle,
             insets: [0.; 4],
