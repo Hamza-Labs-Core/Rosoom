@@ -21,6 +21,8 @@ use std::{
 
 // src/editor.slint, compiled by build.rs with the Maktab-Kit library.
 slint::include_modules!();
+#[path = "cloud_window.rs"]
+mod cloud_window;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
@@ -874,21 +876,22 @@ impl Editor {
             .and_then(|s| s.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
+        let options = cloud_window::options(ui.get_picture_background());
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
-            "svg" if export => write::write_svg(&self.session, self.page)?.into_bytes(),
+            "svg" if export => {
+                write::write_svg_with_options(&self.session, self.page, options)?.into_bytes()
+            }
             "png" if export => {
-                let p = self.active().lower()?;
-                let preview = rosoom_render::viewport_report(
-                    &p,
+                let p = self.active();
+                rosoom_render::picture(
+                    p,
+                    options,
                     p.width.ceil() as u32,
                     p.height.ceil() as u32,
-                    rosoom_core::Transform::identity(),
                     &rosoom_render::LocalText,
-                    &|| false,
-                )?;
-                ensure!(!preview.partial, "partial render");
-                preview.pixmap.encode_png()?
+                )?
+                .encode_png()?
             }
             _ => bail!("unsupported extension"),
         };
@@ -1319,6 +1322,25 @@ fn editor_internal(
             }
         });
     }
+    let catalog = cloud_window::wire(&ui);
+    bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
+        ensure!(
+            s.active()
+                .layers
+                .get(w.get_layer() as usize)
+                .is_some_and(|layer| layer.editable()),
+            "layer is locked"
+        );
+        let id = catalog
+            .lock()
+            .unwrap()
+            .place(&mut s.session, s.page, index, w.get_rtl())?;
+        s.cursor = Cursor {
+            nodes: vec![id],
+            ..Default::default()
+        };
+        Ok(())
+    })());
     bind!(on_insert, |s, w, index| s.place(
         index,
         w.get_rtl(),
