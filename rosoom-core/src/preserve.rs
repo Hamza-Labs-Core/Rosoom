@@ -78,6 +78,11 @@ fn style_parts(style: &str) -> BTreeMap<&str, &str> {
         .collect()
 }
 fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
+    if old.attribute("style") == new.attribute("style")
+        && old.attribute("value") == new.attribute("value")
+    {
+        return;
+    }
     let input = cell.attribute("style").unwrap_or_default();
     let a = style_parts(old.attribute("style").unwrap_or_default());
     let b = style_parts(new.attribute("style").unwrap_or_default());
@@ -87,6 +92,11 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
         .filter(|k| a.get(*k) != b.get(*k))
         .map(|&k| (k, b.get(k).copied()))
         .collect();
+    if cell.has_attribute("locked")
+        && let Some(&Some(v)) = delta.get("locked")
+    {
+        attribute(changes, cell, "locked", Some(v));
+    }
     if old.attribute("value") != new.attribute("value")
         && style_parts(input).get("html") == Some(&"1")
         && b.get("html") != Some(&"1")

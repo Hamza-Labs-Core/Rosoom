@@ -156,7 +156,7 @@ impl TextEngine for LocalText {
         let mut baseline = match t.anchor {
             Anchor::Top => b.y + first,
             Anchor::Middle => cy + first * 0.30 - extra * 0.5,
-            Anchor::Bottom => b.y + b.h - first * 0.25 - extra,
+            Anchor::Bottom => b.y + b.h - sizes.last().copied().unwrap_or(t.size) * 0.25 - extra,
         };
         let mut items = vec![];
         for (i, line) in lines.into_iter().enumerate() {

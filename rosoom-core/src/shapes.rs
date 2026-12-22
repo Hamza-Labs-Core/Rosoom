@@ -215,7 +215,113 @@ pub static LIBRARY: &[Entry] = &[
         preset: "rect",
     },
 ];
-fn key(raw: &str) -> &str {
+// Snapshots share both the original style and its last local outline. Translation,
+// paint and text changes do not invalidate guides. A resize replaces one entry.
+#[derive(Clone, Debug, Default)]
+pub struct ShapeStyle(std::sync::Arc<StyleData>);
+#[derive(Debug, Default)]
+struct StyleData {
+    raw: String,
+    cached: std::sync::Mutex<Option<Cached>>,
+}
+#[derive(Debug)]
+struct Cached {
+    size: (f32, f32),
+    kind: edit::NodeKind,
+    radius: Option<f32>,
+    outline: PresetGeometry,
+}
+impl From<String> for ShapeStyle {
+    fn from(raw: String) -> Self {
+        Self(std::sync::Arc::new(StyleData {
+            raw,
+            ..Default::default()
+        }))
+    }
+}
+impl std::fmt::Display for ShapeStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self)
+    }
+}
+impl std::ops::Deref for ShapeStyle {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0.raw
+    }
+}
+impl PartialEq for ShapeStyle {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.raw == other.0.raw
+    }
+}
+impl edit::DiagramNode {
+    pub(crate) fn outline(&self) -> Result<PresetGeometry> {
+        let b = self.bounds;
+        let size = (b.w, b.h);
+        let mut cache = self
+            .source_style
+            .0
+            .cached
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut g = if let Some(c) = cache
+            .as_ref()
+            .filter(|c| c.size == size && c.kind == self.kind && c.radius == self.radius)
+        {
+            c.outline.clone()
+        } else {
+            let raw = if self.source_style.is_empty() {
+                self.kind.drawio_style()
+            } else {
+                &self.source_style
+            };
+            let adjusted;
+            let style = if let Some(r) = self.radius {
+                adjusted = format!("{raw};absoluteArcSize=1;arcSize={};", r * 2.);
+                &adjusted
+            } else {
+                raw
+            };
+            let outline = geometry(style, Box2::new(0., 0., b.w, b.h))?;
+            *cache = Some(Cached {
+                size,
+                kind: self.kind,
+                radius: self.radius,
+                outline: outline.clone(),
+            });
+            outline
+        };
+        drop(cache);
+        let tr = Transform::from_translate(b.x, b.y);
+        for sh in &mut g.layers {
+            sh.path = sh
+                .path
+                .clone()
+                .transform(tr)
+                .context("invalid translation")?;
+            match self.fill {
+                Some(c) => sh.recolor(c),
+                None => sh.fill = None,
+            }
+            if sh.stroke.is_some() {
+                sh.stroke = (self.stroke_width > 0.).then(|| Stroke {
+                    color: self.stroke,
+                    width: self.stroke_width,
+                    ..Stroke::default()
+                });
+            }
+        }
+        g.text_rect.x += b.x;
+        g.text_rect.y += b.y;
+        for site in &mut g.sites {
+            site.x += b.x;
+            site.y += b.y;
+        }
+        Ok(g)
+    }
+}
+pub(crate) fn key(raw: &str) -> &str {
     let first = raw.split(';').next().unwrap_or("");
     match raw
         .rsplit(';')
@@ -241,9 +347,7 @@ pub(crate) fn retain(raw: &str) -> Result<String> {
     let absolute = raw.split(';').any(|v| v == "absoluteArcSize=1");
     let mut out = String::new();
     for part in raw.split(';').filter(|s| !s.is_empty()) {
-        if part == "spacing=6"
-            || (absolute && (part.starts_with("arcSize=") || part.starts_with("absoluteArcSize=")))
-        {
+        if absolute && (part.starts_with("arcSize=") || part.starts_with("absoluteArcSize=")) {
             continue;
         }
         if part.split_once('=').is_some_and(|(k, _)| {
