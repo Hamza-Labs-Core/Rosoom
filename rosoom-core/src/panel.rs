@@ -97,7 +97,8 @@ impl Row<'_> {
     pub fn preview(&self, dark: bool) -> Result<Option<Page>> {
         let e = match self {
             Self::Cloud(icon) => {
-                let (tree, plate) = icon.preview(dark)?;
+                let tree = icon.preview(dark)?;
+                let plate = dark && icon.dark.is_none();
                 let size = tree.size();
                 let scale = (48. / size.width()).min(36. / size.height());
                 let mut page = Page::new(&icon.en, 64., 48.);
