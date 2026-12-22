@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Stable layered placement. The input order breaks ties and cycles.
+use crate::{
+    Box2, Color,
+    edit::{DiagramPage, Port},
+};
+use std::collections::{HashMap, VecDeque};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    TopDown,
+    LeftToRight,
+    RightToLeft,
+    Tree,
+    Organization,
+}
+impl Layout {
+    pub fn for_language(language: &str) -> Self {
+        if language
+            .split(['-', '_'])
+            .next()
+            .is_some_and(|v| v.eq_ignore_ascii_case("ar"))
+        {
+            Self::RightToLeft
+        } else {
+            Self::LeftToRight
+        }
+    }
+    pub fn ports(self) -> (Port, Port) {
+        match self {
+            Self::RightToLeft => (Port::West, Port::East),
+            Self::LeftToRight => (Port::East, Port::West),
+            _ => (Port::South, Port::North),
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub enum Theme {
+    Cyan,
+    Indigo,
+    Emerald,
+}
+pub struct Palette {
+    pub fill: Color,
+    pub border: Color,
+    pub text: Color,
+}
+impl Theme {
+    pub fn palette(self, dark: bool) -> Palette {
+        let border = match (self, dark) {
+            (Self::Cyan, _) => [6, 182, 212, 255],
+            (Self::Indigo, true) => [137, 158, 255, 255],
+            (Self::Indigo, false) => [89, 116, 221, 255],
+            (Self::Emerald, true) => [53, 211, 162, 255],
+            (Self::Emerald, false) => [5, 150, 105, 255],
+        };
+        Palette {
+            border,
+            fill: if dark { [29, 33, 40, 255] } else { [255; 4] },
+            text: if dark {
+                [244, 247, 252, 255]
+            } else {
+                [16, 28, 49, 255]
+            },
+        }
+    }
+}
+pub fn initial_bounds(key: &str, x: f32, y: f32) -> Box2 {
+    let (w, h) = match key {
+        "rhombus" => (124., 108.),
+        "umlActor" => (48., 96.),
+        "table" | "swimlane" => (320., 192.),
+        "mxgraph.bpmn.event" | "mxgraph.bpmn.gateway2" => (76., 76.),
+        _ => (168., 76.),
+    };
+    Box2::new(x, y, w, h)
+}
+pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
+    let horizontal = matches!(layout, Layout::LeftToRight | Layout::RightToLeft);
+    let n = page.nodes.len();
+    let ids: HashMap<_, _> = page
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| (node.id, i))
+        .collect();
+    let mut next = vec![vec![]; n];
+    let mut degree = vec![0usize; n];
+    for edge in &page.edges {
+        if let (Some((a, _)), Some((b, _))) = (edge.from_node, edge.to_node)
+            && let (Some(&i), Some(&j)) = (ids.get(&a), ids.get(&b))
+            && i != j
+        {
+            next[i].push(j);
+            degree[j] += 1;
+        }
+    }
+    let mut queue: VecDeque<_> = (0..n).filter(|&i| degree[i] == 0).collect();
+    let mut seen = vec![false; n];
+    let mut depth = vec![0usize; n];
+    let mut rows: Vec<Vec<usize>> = vec![];
+    for seed in std::iter::once(n).chain(0..n) {
+        if seed < n && queue.is_empty() && !seen[seed] {
+            queue.push_back(seed)
+        }
+        while let Some(i) = queue.pop_front() {
+            if seen[i] {
+                continue;
+            }
+            seen[i] = true;
+            if rows.len() <= depth[i] {
+                rows.resize_with(depth[i] + 1, Vec::new)
+            }
+            rows[depth[i]].push(i);
+            for &j in &next[i] {
+                if seen[j] {
+                    continue;
+                }
+                degree[j] -= 1;
+                depth[j] = depth[j].max(depth[i] + 1);
+                if degree[j] == 0 {
+                    queue.push_back(j)
+                }
+            }
+        }
+    }
+    let mut boxes: Vec<_> = page.nodes.iter().map(|node| node.bounds).collect();
+    let cross = |b: Box2| if horizontal { b.h } else { b.w };
+    let along = |b: Box2| if horizontal { b.w } else { b.h };
+    let gap = match layout {
+        Layout::Organization => 48.,
+        Layout::Tree => 24.,
+        _ => 32.,
+    };
+    if matches!(layout, Layout::Tree | Layout::Organization) {
+        // Pick one forward parent for each shared child. Back edges stay
+        // connected but cannot create recursion or consume a subtree twice.
+        let mut attached = vec![false; n];
+        for &i in rows.iter().flatten() {
+            next[i].retain(|&j| depth[j] > depth[i] && !std::mem::replace(&mut attached[j], true));
+        }
+        let mut spans: Vec<_> = boxes.iter().map(|b| b.w).collect();
+        let mut children = vec![0.; n];
+        for &i in rows.iter().rev().flatten() {
+            children[i] = next[i].iter().map(|&j| spans[j] + gap).sum::<f32>() - gap;
+            spans[i] = spans[i].max(children[i]);
+        }
+        let mut left = vec![40.; n];
+        let mut cursor = 40.;
+        let mut y = 40.;
+        for row in &rows {
+            let mut height = 0f32;
+            for &i in row {
+                if !attached[i] {
+                    left[i] = cursor;
+                    cursor += spans[i] + gap;
+                }
+                let center = left[i] + spans[i] / 2.;
+                boxes[i].x = center - boxes[i].w / 2.;
+                boxes[i].y = y;
+                height = height.max(boxes[i].h);
+                let mut x = center - children[i] / 2.;
+                for &j in &next[i] {
+                    left[j] = x;
+                    x += spans[j] + gap;
+                }
+            }
+            y += height + 72.;
+        }
+        return boxes;
+    }
+    let widths: Vec<f32> = rows
+        .iter()
+        .map(|row| row.iter().map(|&i| cross(boxes[i]) + gap).sum::<f32>() - gap)
+        .collect();
+    let widest = widths.iter().copied().fold(0., f32::max);
+    let mut distance = 40.;
+    for (row, width) in rows.iter().zip(widths) {
+        let size = row.iter().map(|&i| along(boxes[i])).fold(0., f32::max);
+        let mut cursor = 40. + (widest - width) / 2.;
+        for &i in row {
+            let b = &mut boxes[i];
+            let pos = distance + (size - along(*b)) / 2.;
+            (b.x, b.y) = if horizontal {
+                (pos, cursor)
+            } else {
+                (cursor, pos)
+            };
+            cursor += cross(*b) + gap;
+        }
+        distance += size + 72.;
+    }
+    if layout == Layout::RightToLeft {
+        for b in &mut boxes {
+            b.x = distance - 32. - b.x - b.w;
+        }
+    }
+    boxes
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edit::{DiagramSession, NodeKind};
+    #[test]
+    fn tree_centers_parent_over_children() {
+        let mut s = DiagramSession::new_blank(800., 600.).unwrap();
+        let mut ids = vec![];
+        for _ in 0..5 {
+            ids.push(
+                s.add_node(0, NodeKind::Rectangle, initial_bounds("", 0., 0.), "")
+                    .unwrap(),
+            );
+        }
+        for (a, b) in [(0, 1), (0, 2), (1, 3), (1, 4)] {
+            s.add_edge(0, (ids[a], Port::South), (ids[b], Port::North), true, "")
+                .unwrap();
+        }
+        s.auto_layout(0, Layout::Tree).unwrap();
+        let nodes = &s.pages()[0].nodes;
+        let x = |i: usize| nodes[i].bounds.center().0;
+        assert_eq!(x(1), (x(3) + x(4)) / 2.);
+        assert!(x(2) > x(4));
+    }
+    #[test]
+    fn cycle_and_undo() {
+        let mut s = DiagramSession::new_blank(800., 600.).unwrap();
+        let mut ids = vec![];
+        for _ in 0..3 {
+            ids.push(
+                s.add_node(0, NodeKind::Rectangle, initial_bounds("", 0., 0.), "")
+                    .unwrap(),
+            );
+        }
+        for i in 0..3 {
+            s.add_edge(
+                0,
+                (ids[i], Port::East),
+                (ids[(i + 1) % 3], Port::West),
+                true,
+                "",
+            )
+            .unwrap();
+        }
+        let original = s.pages().to_vec();
+        s.auto_layout(0, Layout::for_language("ar-EG")).unwrap();
+        let nodes = &s.pages()[0].nodes;
+        assert!(nodes[0].bounds.x > nodes[1].bounds.x + nodes[1].bounds.w);
+        assert!(s.undo());
+        assert_eq!(s.pages(), original);
+    }
+}

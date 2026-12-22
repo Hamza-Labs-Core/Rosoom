@@ -4,6 +4,7 @@ pub mod cloud;
 pub mod edit;
 mod formats;
 pub mod label;
+pub mod layout;
 pub mod panel;
 pub mod shapes;
 pub mod write;

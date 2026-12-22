@@ -1111,6 +1111,77 @@ impl DiagramSession {
         self.pages[page].nodes.last_mut().unwrap().source_style = style;
         Ok(id)
     }
+    pub fn apply_theme(
+        &mut self,
+        page: usize,
+        theme: crate::layout::Theme,
+        dark: bool,
+    ) -> Result<()> {
+        ensure!(page < self.pages.len(), "missing page");
+        let palette = theme.palette(dark);
+        self.checkpoint();
+        let p = &mut self.pages[page];
+        for n in p
+            .nodes
+            .iter_mut()
+            .filter(|n| !n.locked && p.layers[n.layer].editable())
+        {
+            if n.fill.is_some() {
+                n.fill = Some(palette.fill);
+            }
+            n.stroke = palette.border;
+            n.text_color = palette.text;
+        }
+        for edge in &mut p.edges {
+            if p.layers[edge.layer].editable() {
+                edge.stroke.color = palette.border;
+            }
+        }
+        Ok(())
+    }
+    /// Relayout connected nodes atomically. Explicit waypoints are user data
+    /// and are left untouched, as are detached connector terminals.
+    pub fn auto_layout(&mut self, page: usize, layout: crate::layout::Layout) -> Result<()> {
+        let p = self
+            .pages
+            .get(page)
+            .ok_or_else(|| anyhow::anyhow!("missing page"))?;
+        ensure!(
+            p.nodes
+                .iter()
+                .all(|n| !n.locked && p.layers[n.layer].editable())
+                && p.edges.iter().all(|e| p.layers[e.layer].editable()),
+            "layout includes locked nodes"
+        );
+        let boxes = crate::layout::arrange(p, layout);
+        let (mut width, mut height) = (p.width, p.height);
+        for &b in &boxes {
+            validate_box(b)?;
+            width = width.max(b.x + b.w + 40.);
+            height = height.max(b.y + b.h + 40.);
+        }
+        validate_size(width, height)?;
+        self.checkpoint();
+        let p = &mut self.pages[page];
+        p.width = width;
+        p.height = height;
+        for (node, b) in p.nodes.iter_mut().zip(boxes) {
+            node.bounds = b;
+        }
+        let (out, input) = layout.ports();
+        for e in &mut p.edges {
+            if let (Some(a), Some(b)) = (&mut e.from_node, &mut e.to_node)
+                && e.waypoints.is_empty()
+            {
+                a.1 = out;
+                b.1 = input;
+                if layout == crate::layout::Layout::Organization {
+                    e.orthogonal = true;
+                }
+            }
+        }
+        Ok(())
+    }
     /// Add a new shape or text node onto `page_idx`, returning its stable node ID.
     pub fn add_node(
         &mut self,
