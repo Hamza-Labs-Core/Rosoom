@@ -137,7 +137,7 @@ fn edits_preserve_geometry_hierarchy_and_untouched_cells() {
             50 + i * 90
         );
     }
-    xml += "</root></mxGraphModel>";
+    xml += r#"<mxCell id="note" vertex="1" parent="1" value="&lt;b&gt;Review&lt;/b&gt; 123" style="shape=note;size=12;html=1;"><mxGeometry x="60" y="135" width="120" height="70" as="geometry"/></mxCell></root></mxGraphModel>"#;
     let initial = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
     for seed in 1..=300u32 {
         let mut rng = seed;
@@ -158,7 +158,7 @@ fn edits_preserve_geometry_hierarchy_and_untouched_cells() {
             let n = editable[next() as usize % editable.len()];
             let id = n.id;
             let b = n.bounds;
-            match next() % 7 {
+            match next() % 11 {
                 0 => s
                     .move_node(0, id, (next() % 15) as f32 - 7., (next() % 9) as f32 - 4.)
                     .unwrap(),
@@ -176,6 +176,21 @@ fn edits_preserve_geometry_hierarchy_and_untouched_cells() {
                     )
                     .unwrap();
                 }
+                6 => {
+                    s.add_node(
+                        0,
+                        NodeKind::Ellipse,
+                        Box2::new(42., 50., 80., 48.),
+                        format!("Oval{step}"),
+                    )
+                    .unwrap();
+                }
+                7 => s
+                    .set_node_label(0, id, format!("طلب {step} & <review>"), Some(true))
+                    .unwrap(),
+                9 if n.source_style.contains("shape=note") => s
+                    .set_shape_handle(0, id, "size", 4. + (next() % 24) as f32)
+                    .unwrap(),
                 _ => s
                     .set_node_label(0, id, format!("Edited{step}"), Some(false))
                     .unwrap(),
@@ -267,4 +282,107 @@ fn detached_endpoint_cannot_move_past_coordinate_limit() {
     assert!(s.move_node(0, id, 5., 0.).is_err());
     assert!(!s.can_undo());
     assert!(write_drawio(&s).unwrap().contains(raw));
+}
+
+#[test]
+fn reorder_after_reparent_or_wrap() -> anyhow::Result<()> {
+    fn order(s: &DiagramSession) -> String {
+        s.pages()[0]
+            .nodes
+            .iter()
+            .map(|n| n.label.as_str())
+            .collect()
+    }
+    for wrap in [false, true] {
+        let mut s = DiagramSession::new_blank(800., 600.)?;
+        let shape = |x| Box2::new(x, 90., 100., 60.);
+        let frame = Box2::new(10., 10., 400., 300.);
+        let a = s.add_node(
+            0,
+            NodeKind::Rectangle,
+            shape(if wrap { 90. } else { 510. }),
+            "A",
+        )?;
+        if !wrap {
+            s.add_frame(0, frame, "F")?;
+        }
+        let b = s.add_node(0, NodeKind::Rectangle, shape(90.), "B")?;
+        if wrap {
+            s.add_frame(0, frame, "F")?;
+        } else {
+            s.move_node(0, a, -420., 0.)?;
+        }
+        let initial = order(&s);
+        s.bring_to_front(0, a)?;
+        for (expected, top) in [("FBA", a), ("FAB", b)] {
+            if top == b {
+                s.send_to_back(0, a)?;
+            }
+            assert_eq!(order(&s), expected);
+            assert_eq!(s.hit_test_node(0, 120., 120.), Some(top));
+            let xml = write_drawio(&s)?;
+            let opened = DiagramSession::from_drawio(xml.as_bytes())?;
+            assert_eq!(order(&opened), expected);
+            let hit = opened.hit_test_node(0, 120., 120.).unwrap();
+            assert_eq!(opened.pages()[0].nodes.last().unwrap().id, hit);
+        }
+        assert!(s.undo());
+        assert_eq!(order(&s), "FBA");
+        assert!(s.undo());
+        assert_eq!(order(&s), initial);
+        assert!(s.redo());
+        assert_eq!(order(&s), "FBA");
+    }
+    Ok(())
+}
+
+#[test]
+fn moving_nested_frames_preserves_source_coordinates() -> anyhow::Result<()> {
+    for (x, y) in [
+        ("20.1", "17.30"),
+        ("25.002", "34.5678"),
+        ("20.99991", "10.12500"),
+    ] {
+        let child = format!(
+            r#"<mxCell id="a" value="A" vertex="1" parent="inner"><mxGeometry x="{x}" y="{y}" width="80" height="40" as="geometry"/></mxCell>"#
+        );
+        let inner = r#"<mxCell id="inner" style="rosoomFrame=0;" vertex="1" parent="f"><mxGeometry x="15.7" y="30.33" width="200" height="120" as="geometry"/></mxCell>"#;
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="f" style="rosoomFrame=0;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="500" height="320" as="geometry"/></mxCell>{inner}{child}</root></mxGraphModel>"#
+        );
+        let mut s = DiagramSession::from_drawio(xml.as_bytes())?;
+        let ids: Vec<_> = s.pages()[0].nodes.iter().map(|n| n.id).collect();
+        for dx in [300., 23000., -20000.] {
+            s.move_node(0, ids[0], dx, dx)?;
+            let saved = write_drawio(&s)?;
+            assert!(saved.contains(&child) && saved.contains(inner), "{saved}");
+        }
+        s.move_node(0, ids[1], 30., 25.)?;
+        let saved = write_drawio(&s)?;
+        assert!(saved.contains(&child) && !saved.contains(inner));
+        s.move_node(0, ids[2], 5., 0.)?;
+        assert!(!write_drawio(&s)?.contains(&child));
+        assert!(s.undo());
+        assert_eq!(write_drawio(&s)?, saved);
+    }
+    Ok(())
+}
+
+#[test]
+fn frame_connector_preserves_original_endpoints_and_waypoint_xml() {
+    let edge = r#"<mxCell id="e" edge="1" parent="f"><mxGeometry relative="1" as="geometry"><mxPoint x="20.1" y="40.25" as="sourcePoint"/><mxPoint x="120.3" y="80.1" as="targetPoint"/><Array as="points"><mxPoint x="95.7" y="50.80"/></Array></mxGeometry></mxCell>"#;
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="f" value="F" style="rosoomFrame=0;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="400" height="300" as="geometry"/></mxCell>{edge}</root></mxGraphModel>"#
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let id = s.pages()[0].nodes[0].id;
+    s.move_node(0, id, 300., 0.).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert!(saved.contains(edge), "{saved}");
+    s.move_node(0, id, 13700., 15000.).unwrap();
+    assert!(write_drawio(&s).unwrap().contains(edge));
+    assert!(s.undo());
+    assert_eq!(write_drawio(&s).unwrap(), saved);
+    assert!(s.redo());
+    assert!(write_drawio(&s).unwrap().contains(edge));
 }
