@@ -12,9 +12,12 @@ pub struct Library {
 }
 impl Library {
     pub fn lookup(&mut self, style: &str) -> Option<SvgTree> {
+        self.lookup_variant(style, false)
+    }
+    pub fn lookup_variant(&mut self, style: &str, dark: bool) -> Option<SvgTree> {
         let (set, key) = product_key(style)?;
         let id = self.images.get(identify(set, key)?.style)?;
-        self.registry.preview(id, false).ok().map(|(tree, _)| tree)
+        self.registry.preview(id, dark).ok()
     }
     /// Decode known filenames in memory. Never write archive member paths.
     pub fn from_zip(
@@ -24,7 +27,7 @@ impl Library {
     ) -> Result<Self> {
         ensure!(bytes.len() <= 128 * 1024 * 1024, "archive size limit");
         ensure!(
-            matches!(set, "aws" | "azure" | "gcp" | "oci" | "cisco"),
+            matches!(set, "aws" | "azure" | "gcp" | "oci" | "cisco" | "microsoft"),
             "unsupported official set"
         );
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
@@ -32,6 +35,7 @@ impl Library {
         ensure!(count <= 20000, "entry limit");
         let mut remaining = 16 * 1024 * 1024usize;
         let mut library = Self::default();
+        let mut indexed = HashMap::<&str, Icon>::new();
         for i in 0..count {
             ensure!(progress(i, count), "cancelled");
             let mut entry = zip.by_index(i)?;
@@ -50,6 +54,9 @@ impl Library {
             if stem.starts_with("._") {
                 continue;
             }
+            let lower = filename.to_ascii_lowercase();
+            let is_dark =
+                lower.contains("/dark/") || lower.contains("_dark.") || lower.contains("-dark.");
             let stem = stem.strip_prefix("Arch_").unwrap_or(stem);
             let stem = stem
                 .trim_end_matches("_64")
@@ -59,7 +66,13 @@ impl Library {
             let Some(p) = identify(set, stem) else {
                 continue;
             };
-            if library.images.contains_key(p.style) {
+            if indexed.get(p.style).is_some_and(|i| {
+                if is_dark {
+                    i.dark.is_some()
+                } else {
+                    matches!(&i.light,Artwork::Bytes(b) if !b.is_empty())
+                }
+            }) {
                 continue;
             }
             ensure!(
@@ -80,14 +93,14 @@ impl Library {
                 p.aliases.split_whitespace().next().unwrap_or("")
             )
             .into();
-            library.registry.add(vec![Icon {
+            let icon = indexed.entry(p.style).or_insert_with(|| Icon {
                 set: set.into(),
                 id: id.clone(),
                 en: p.name.into(),
-                ar: p.ar.into(),
-                keywords: p.aliases.into(),
+                ar: p.name.into(),
+                keywords: format!("{} {}", p.aliases, p.ar).into(),
                 size: (64, 64),
-                light: Artwork::Bytes(buf.into()),
+                light: Artwork::Bytes(Arc::from([])),
                 dark: None,
                 style: p.style.into(),
                 drawio: vec![
@@ -98,8 +111,22 @@ impl Library {
                         .trim_start_matches("shape=")
                         .into(),
                 ],
-            }])?;
+            });
+            if is_dark {
+                icon.dark = Some(Artwork::Bytes(buf.into()));
+            } else {
+                icon.light = Artwork::Bytes(buf.into());
+            }
             library.images.insert(p.style, id);
+        }
+        for mut i in indexed.into_values() {
+            if matches!(&i.light,Artwork::Bytes(b) if b.is_empty()) {
+                i.light = i
+                    .dark
+                    .take()
+                    .ok_or_else(|| anyhow::anyhow!("missing artwork"))?;
+            }
+            library.registry.add(vec![i])?;
         }
         ensure!(progress(count, count), "cancelled");
         ensure!(

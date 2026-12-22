@@ -345,7 +345,12 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         } else if let Some(icon) = icon {
             p.items.push(crate::cloud::place(icon.light.load()?, b));
         } else if product.is_some() {
-            p.items.extend(crate::cloud::placeholder(raw, b, false)?);
+            p.items.extend(crate::cloud::placeholder(
+                raw,
+                b,
+                crate::INK,
+                crate::cloud::SIGN_INK,
+            )?);
         } else if let Some(url) = st.get("image") {
             reference(d, &mut p, b, url, false)?
         } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {

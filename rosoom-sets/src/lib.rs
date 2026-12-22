@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{io::Read, path::Path, time::Duration};
 
 pub struct Source {
+    pub maker: &'static str,
     pub id: &'static str,
     pub terms: &'static str,
     pub sentence: &'static str,
@@ -16,6 +17,7 @@ pub struct Source {
 pub static SOURCES: &[Source] = &[
     Source {
         id: "aws",
+        maker: "Amazon Web Services",
         terms: "https://aws.amazon.com/architecture/icons/",
         sentence: "We allow customers and partners to use these toolkits and assets to create architecture diagrams.",
         version: "2026-07-31",
@@ -25,6 +27,7 @@ pub static SOURCES: &[Source] = &[
     },
     Source {
         id: "azure",
+        maker: "Microsoft Azure",
         terms: "https://learn.microsoft.com/en-us/azure/architecture/icons/",
         sentence: "Microsoft permits the use of these icons in architectural diagrams, training materials, or documentation.",
         version: "2026-12-22",
@@ -32,13 +35,23 @@ pub static SOURCES: &[Source] = &[
     },
     Source {
         id: "gcp",
+        maker: "Google Cloud",
         terms: "https://cloud.google.com/icons",
         sentence: "Here you can find the Google Cloud product icons you need for your diagrams, technical documentation, and more.",
         version: "2025",
         archive: Some("https://services.google.com/fh/files/misc/core-products-icons.zip"),
     },
     Source {
+        id: "microsoft",
+        maker: "Microsoft 365",
+        terms: "https://learn.microsoft.com/en-us/previous-versions/microsoft-365/solutions/architecture-icons-templates",
+        sentence: "Microsoft permits the use of these icons in architectural diagrams, training materials, or documentation.",
+        version: "archived",
+        archive: None,
+    },
+    Source {
         id: "oci",
+        maker: "Oracle Cloud Infrastructure",
         terms: "https://docs.oracle.com/en-us/iaas/Content/General/Reference/graphicsfordiagrams.htm",
         sentence: "Use these assets to draw custom architecture diagrams for your OCI implementation.",
         version: "2026-12-22",
@@ -48,13 +61,14 @@ pub static SOURCES: &[Source] = &[
     },
     Source {
         id: "cisco",
+        maker: "Cisco",
         terms: "https://www.cisco.com/c/en/us/about/brand-center/network-topology-icons.html",
         sentence: "You may use them freely, but you may not alter them.",
         version: "2026-12-22",
         archive: None,
     },
 ];
-const LIMIT: usize = 128 * 1024 * 1024;
+pub const LIMIT: usize = 128 * 1024 * 1024;
 pub enum Action<'a> {
     AgreeAndDownload,
     UseDownloadedFile(&'a Path),
@@ -65,7 +79,7 @@ pub enum Progress {
 }
 pub struct Candidate {
     pub library: Library,
-    pub fingerprint: String,
+    fingerprint: String,
     bytes: Vec<u8>,
     source: &'static Source,
 }
@@ -108,6 +122,7 @@ pub fn prepare(
                 .max_redirects(0)
                 .timeout_global(Some(Duration::from_secs(90)))
                 .build();
+            ensure!(progress(Progress::Reading(0)), "cancelled");
             let mut response = ureq::Agent::new_with_config(config)
                 .get(url)
                 .call()
@@ -134,6 +149,10 @@ pub fn prepare(
     })
 }
 impl Candidate {
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
     /// Local trust on first use. A replacement must be reviewed explicitly.
     pub fn remember(&self, dir: &Path) -> Result<()> {
         std::fs::create_dir_all(dir)?;
@@ -176,3 +195,49 @@ fn gated_source_and_cancel() {
     assert!(prepare("azure", Action::AgreeAndDownload, |_| true).is_err());
     assert!(read(&b"abc"[..], |_| false).is_err());
 }
+
+/// The window shows this before dispatching an explicit action. A missing size
+/// means the publisher has not supplied one. Do not probe a remote server.
+pub struct SetPage {
+    pub source: &'static Source,
+    pub saved_bytes: Option<u64>,
+}
+impl SetPage {
+    pub fn open(id: &str, dir: &Path) -> Result<Self> {
+        let source = SOURCES
+            .iter()
+            .find(|s| s.id == id)
+            .context("unknown source")?;
+        let saved_bytes = match std::fs::symlink_metadata(dir.join(format!("{id}.zip"))) {
+            Ok(m) => {
+                ensure!(m.is_file(), "invalid set archive");
+                Some(m.len())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        Ok(Self {
+            source,
+            saved_bytes,
+        })
+    }
+    pub fn size_label(&self) -> String {
+        match self.saved_bytes {
+            Some(bytes) => format!("{bytes} bytes on disk"),
+            None => format!("Size unknown · {} MiB limit", LIMIT / 1048576),
+        }
+    }
+    pub fn remove(&self, dir: &Path) -> Result<()> {
+        let id = self.source.id;
+        ensure!(SOURCES.iter().any(|s| s.id == id), "unknown source");
+        for ext in ["zip", "pin"] {
+            match std::fs::remove_file(dir.join(format!("{id}.{ext}"))) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                r => r?,
+            }
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod preview;

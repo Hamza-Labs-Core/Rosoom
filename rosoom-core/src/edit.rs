@@ -1069,17 +1069,17 @@ impl DiagramSession {
             page,
             NodeKind::RoundedRect,
             Box2::new(x, y, 80., 64.),
-            if ar { p.ar } else { p.name },
+            p.name,
         )?;
         let n = self.pages[page].nodes.last_mut().unwrap();
         n.cloud_style = Some(p.style.into());
         n.rtl = Some(ar);
         Ok(id)
     }
-    pub fn apply_icons(&mut self, set: &mut crate::cloud::Library) {
+    pub fn apply_icons(&mut self, set: &mut crate::cloud::Library, dark: bool) {
         for n in self.pages.iter_mut().flat_map(|p| p.nodes.iter_mut()) {
             if let Some(raw) = n.cloud_style.as_deref()
-                && let Some(art) = set.lookup(raw)
+                && let Some(art) = set.lookup_variant(raw, dark)
             {
                 n.art = Some(art);
             }
@@ -1667,7 +1667,12 @@ impl DiagramPage {
                 group_items.extend(crate::cloud::placeholder(
                     raw,
                     node.bounds,
-                    node.text_color[0] > 150,
+                    node.text_color,
+                    ink.unwrap_or(if node.text_color[0] > 150 {
+                        crate::cloud::DARK_SIGN_INK
+                    } else {
+                        crate::cloud::SIGN_INK
+                    }),
                 )?);
             } else if node.kind != NodeKind::TextBox {
                 let mut shapes = if node.frame.is_some() {

@@ -155,7 +155,7 @@ pub static PRODUCTS: &[Product] = &[
         "gcp",
         "Compute Engine",
         "حوسبة جوجل",
-        "compute_engine gce",
+        "compute_engine compute_engine_2 compute_engine_icon gce",
         "shape=mxgraph.gcp2.compute_engine"
     ),
     product!(
@@ -255,6 +255,34 @@ pub static PRODUCTS: &[Product] = &[
         "أوفيس",
         "office",
         "shape=mxgraph.microsoft.office"
+    ),
+    product!(
+        "microsoft",
+        "Microsoft Teams",
+        "تيمز اجتماعات",
+        "teams microsoft_teams",
+        "shape=mxgraph.microsoft.teams"
+    ),
+    product!(
+        "microsoft",
+        "SharePoint",
+        "شيربوينت مشاركة",
+        "sharepoint sharepoint_online",
+        "shape=mxgraph.microsoft.sharepoint"
+    ),
+    product!(
+        "microsoft",
+        "OneDrive",
+        "ون درايف تخزين",
+        "onedrive one_drive",
+        "shape=mxgraph.microsoft.onedrive"
+    ),
+    product!(
+        "microsoft",
+        "Exchange Online",
+        "بريد إكستشينج",
+        "exchange exchange_online",
+        "shape=mxgraph.microsoft.exchange"
     ),
     product!(
         "reddit",
@@ -369,6 +397,7 @@ fn cloud_roundtrip() {
         ),
         ("shape=mxgraph.azure.sql_database;", "Azure SQL Database"),
         ("shape=mxgraph.gcp2.compute_engine;", "Compute Engine"),
+        ("shape=mxgraph.gcp2.compute_engine_icon;", "Compute Engine"),
         ("shape=mxgraph.gcp.cloud_storage;", "Cloud Storage"),
         ("shape=mxgraph.cisco.routers.router;", "Router"),
         (
@@ -423,20 +452,32 @@ pub fn category(raw: &str) -> &'static str {
     }
     "Service"
 }
-pub(crate) fn placeholder(raw: &str, b: Box2, dark: bool) -> Result<Vec<Item>> {
+pub(crate) fn badge(raw: &str) -> Option<String> {
+    let name = display_name(raw)?;
+    let compact = match name.as_str() {
+        "Azure Storage Accounts" => "Storage",
+        "Azure SQL Database" => "SQL DB",
+        "Azure Virtual Machines" => "VM",
+        "Azure Virtual Network" => "VNet",
+        "Azure Kubernetes Service" => "AKS",
+        "Google Kubernetes Engine" => "GKE",
+        _ => name
+            .strip_prefix("Amazon ")
+            .or_else(|| name.strip_prefix("AWS "))
+            .unwrap_or(&name),
+    };
+    Some(compact.to_owned())
+}
+pub(crate) fn placeholder(
+    raw: &str,
+    b: Box2,
+    ink: crate::Color,
+    sign: crate::Color,
+) -> Result<Vec<Item>> {
     use crate::{TextBox, preset};
     let mut items = Vec::new();
-    let ink = if dark {
-        [214, 231, 249, 255]
-    } else {
-        crate::INK
-    };
     for mut sh in preset("roundRect", b, &[("adj", 10000.)])? {
-        sh.recolor(if dark {
-            [34, 46, 63, 255]
-        } else {
-            [245, 249, 254, 255]
-        });
+        sh.fill = None;
         if let Some(stroke) = &mut sh.stroke {
             stroke.color = [133, 161, 196, 255];
             stroke.width = 1.;
@@ -445,10 +486,10 @@ pub(crate) fn placeholder(raw: &str, b: Box2, dark: bool) -> Result<Vec<Item>> {
     }
     let side = (b.h * 0.52).min(b.w * 0.8);
     items.push(place(
-        symbol(category(raw), dark)?,
+        colored_symbol(category(raw), sign)?,
         Box2::new(b.center().0 - side / 2., b.y + b.h * 0.05, side, side),
     ));
-    if let Some(name) = display_name(raw) {
+    if let Some(name) = badge(raw) {
         items.push(Item::Text(TextBox {
             bounds: Box2::new(b.x, b.y + b.h * 0.58, b.w, b.h * 0.4),
             text: name,

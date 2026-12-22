@@ -10,3 +10,7 @@ rosoom-core={path="../rosoom-core"}
 anyhow="1"
 ureq={version="3.6",default-features=false,features=["rustls"]}
 sha2="0.10"
+
+[dev-dependencies]
+rosoom-render={path="../rosoom-render"}
+zip={version="9",default-features=false,features=["deflate-flate2-zlib-rs"]}

@@ -15,6 +15,8 @@ jobs:
       - run: cargo fmt --all --check
       - name: Render the editable cloud samples
         run: ROSOOM_SHEET="$RUNNER_TEMP/sheet.png" cargo test --locked -p rosoom-render --test cloud
+      - name: Render the offline set page
+        run: ROSOOM_SHEET="$RUNNER_TEMP/sets.png" cargo test --locked -p rosoom-sets
       - name: Check picture exports on four backgrounds
         run: ROSOOM_EXPORT="$RUNNER_TEMP" cargo test --locked -p rosoom-render --lib picture
       - uses: actions/upload-artifact@v4
@@ -22,8 +24,11 @@ jobs:
           name: cloud-diagrams
           path: |
             ${{ runner.temp }}/sheet.png
+            ${{ runner.temp }}/sets.png
             ${{ runner.temp }}/paste-*.png
             ${{ runner.temp }}/region-*.png
+            ${{ runner.temp }}/aws-*.png
+            ${{ runner.temp }}/azure-*.png
           if-no-files-found: error
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
