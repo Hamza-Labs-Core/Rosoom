@@ -98,7 +98,17 @@ component Inspector inherits Rectangle {
     }
     background: Tokens.panel;
     Rectangle { x: Tokens.rtl ? parent.width - 1px : 0px; width: 1px; background: Tokens.border-stage; }
+    if !root.item.node && !root.item.edge: VerticalLayout {
+        padding: 12px; spacing: 8px; alignment: start;
+        Caption { text: Tokens.rtl ? "الخصائص" : "Properties"; }
+        Text {
+            text: Tokens.rtl ? "حدّد شكلاً لتحريره" : "Select a shape to edit it";
+            font-size: 12px; color: Tokens.ink-body; wrap: word-wrap;
+            horizontal-alignment: Tokens.rtl ? right : left;
+        }
+    }
     Flickable {
+        visible: root.item.node || root.item.edge;
         content-width: self.width; content-height: max(self.height, sections.preferred-height);
         sections := VerticalLayout {
             x: 0px; y: 0px; width: parent.width; height: self.preferred-height;

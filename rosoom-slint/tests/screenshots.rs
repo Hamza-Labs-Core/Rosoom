@@ -125,6 +125,8 @@ fn screenshots() {
                 };
                 ui.invoke_pointer(Gesture::Down, x, y, false);
                 ui.invoke_pointer(Gesture::Up, x, y, false);
+                assert!(ui.get_selection().node);
+                assert_eq!(ui.get_selection().rtl, rtl);
                 ui.set_zoom(zoom);
                 ui.set_pan_x(if !detail_view {
                     0.
