@@ -21,8 +21,8 @@ pub enum Row<'a> {
 fn normalize(s: &str) -> String {
     s.trim()
         .chars()
-        .take(256)
-        .filter(|c| !matches!(c, 'ـ' | 'ً'..='ْ'))
+        .take(4096)
+        .filter(|c| !matches!(c, 'ـ' | 'ً'..='ٟ' | '\u{0670}'))
         .map(|c| match c {
             'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
             'ة' => 'ه',
@@ -54,8 +54,18 @@ pub fn search<'a>(
 ) -> Vec<Row<'a>> {
     let q = normalize(query);
     let matches = |set: &str, fields: &[&str]| {
-        group.is_none_or(|g| g == set)
-            && (q.is_empty() || fields.iter().any(|v| normalize(v).contains(&q)))
+        if group.is_some_and(|g| g != set) {
+            return false;
+        }
+        if q.is_empty() {
+            return true;
+        }
+        let searchable = std::iter::once(set)
+            .chain(fields.iter().copied())
+            .map(normalize)
+            .collect::<Vec<_>>();
+        q.split_whitespace()
+            .all(|word| searchable.iter().any(|v| v.contains(word)))
     };
     let mut rows: Vec<_> = LIBRARY
         .iter()
@@ -64,13 +74,14 @@ pub fn search<'a>(
         .map(Row::Shape)
         .collect();
     for &icon in icons {
-        if matches(&icon.set, &[&icon.id, &icon.en, &icon.ar, &icon.keywords])
-            || (group.is_none_or(|g| g == icon.set.as_ref())
-                && icon
-                    .drawio
-                    .iter()
-                    .any(|alias| normalize(alias).contains(&q)))
-        {
+        let mut fields = vec![
+            icon.id.as_ref(),
+            icon.en.as_ref(),
+            icon.ar.as_ref(),
+            icon.keywords.as_ref(),
+        ];
+        fields.extend(icon.drawio.iter().map(|s| s.as_ref()));
+        if matches(&icon.set, &fields) {
             rows.push(Row::Cloud(icon))
         }
     }

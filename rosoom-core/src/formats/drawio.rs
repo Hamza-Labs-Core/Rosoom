@@ -135,7 +135,20 @@ fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
     Ok(())
 }
 pub(crate) fn edit_style(t: &mut TextBox, raw: &str, source: &str, html: bool) -> f32 {
+    // Shape-only styles have no label properties. Avoid allocating a style
+    // table on every frame for the common unformatted shapes.
+    if !html
+        && (source.is_empty()
+            || source
+                .split(';')
+                .all(|v| !v.contains('=') || v.starts_with("rounded=") || v.starts_with("shape=")))
+    {
+        t.insets = [0.; 4];
+        return 0.;
+    }
     let mut st = style(source);
+    // The editor's text_color already reflects textOpacity or its fallback.
+    st.remove("opacity");
     if html {
         st.insert("html", "1");
     }
@@ -380,7 +393,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             boxes.insert(id, b);
         }
         let raw = field(c, "style").unwrap_or("");
-        let st: HashMap<_, _> = raw.split(';').filter_map(|s| s.split_once('=')).collect();
+        let mut st: HashMap<_, _> = raw.split(';').filter_map(|s| s.split_once('=')).collect();
         let rot = st
             .get("rotation")
             .and_then(|v| num(v).ok())
@@ -491,6 +504,11 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             reference(d, &mut p, b, url, true)?
         }
         let value = cell_label(c);
+        if icon.is_some() || sign.is_some() {
+            // cloud::caption has already positioned this label.
+            st.remove("verticalLabelPosition");
+            st.remove("labelPosition");
+        }
         caption(
             &mut p,
             if icon.is_some() || sign.is_some() {
@@ -829,10 +847,19 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             bail!("cyclic or deeply nested parents")
         };
         let mut ids = HashMap::new();
+        let mut last_style = None;
+        let mut outlines: HashMap<_, crate::shapes::ShapeStyle> = HashMap::new();
 
         for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
             let raw = field(c, "style").unwrap_or_default();
-            let st = style(raw);
+            // Adjacent vertices often use identical draw.io style declarations.
+            if last_style
+                .as_ref()
+                .is_none_or(|(previous, _)| *previous != raw)
+            {
+                last_style = Some((raw, style(raw)));
+            }
+            let st = &last_style.as_ref().unwrap().1;
             let key = st
                 .get("shape")
                 .copied()
@@ -913,9 +940,15 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 id: next_id,
                 kind,
                 source_style: if icon.is_some() || sign.is_some() {
-                    String::new()
+                    Default::default()
                 } else {
-                    crate::shapes::retain(raw)?
+                    let key = (raw, b.w.to_bits(), b.h.to_bits());
+                    match outlines.entry(key) {
+                        std::collections::hash_map::Entry::Occupied(e) => e.get().clone(),
+                        std::collections::hash_map::Entry::Vacant(e) => e
+                            .insert(crate::shapes::ShapeStyle::from(crate::shapes::retain(raw)?))
+                            .clone(),
+                    }
                 },
                 html_label: if st.get("html") == Some(&"1") {
                     ensure!(cell_label(c).len() <= 16384, "html label limit");
@@ -926,7 +959,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 bounds: b,
                 rotation_deg: number("rotation", 0.)?,
                 label: content(cell_label(c), st.get("html") == Some(&"1")),
-                rtl: direction(&st),
+                rtl: direction(st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
                     .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
                 stroke: paint(

@@ -23,10 +23,8 @@ fn pad_rect(r: sk::Rect, pad: f32) -> Option<sk::Rect> {
     )
 }
 
-// Project the endpoint decorations along the first and last nonzero
-// segments. An arrow on a horizontal line adds height, not a full arrow
-// length of empty space on every side of the diagram.
-fn connector(points: &[(f32, f32)], s: &Stroke) -> Option<sk::Rect> {
+// Include protruding decorations in addition to the marker margin.
+fn connector(points: &[(f32, f32)], s: &Stroke, marker_margin: bool) -> Option<sk::Rect> {
     if points.len() < 2 || s.width <= 0. || s.color[3] == 0 {
         return None;
     }
@@ -41,7 +39,14 @@ fn connector(points: &[(f32, f32)], s: &Stroke) -> Option<sk::Rect> {
         bottom = bottom.max(y + p);
     };
     for &(x, y) in points {
-        include(x, y, s.width * 0.5 + 1.);
+        // mxConnector reserves one marker plus the half stroke around
+        // the entire route, including bends and detached endpoints.
+        let pad = if marker_margin && (s.start_arrow || s.end_arrow) {
+            s.arrow_size.clamp(0.5, 32.) * s.width
+        } else {
+            1.
+        };
+        include(x, y, s.width * 0.5 + pad.max(1.));
     }
     let first = points[0];
     let last = *points.last()?;
@@ -104,7 +109,13 @@ fn box_rect(b: Box2) -> Option<sk::Rect> {
 /// Content extents for a tight export. Measure text with the same engine
 /// used to paint it. Paper and empty wrapping rectangles contribute no ink.
 pub fn ink_bounds(page: &Page, text: &dyn TextEngine) -> Option<sk::Rect> {
-    items_bounds(&page.items, Transform::identity(), 0, text)
+    items_bounds(&page.items, Transform::identity(), 0, text, false)
+}
+
+/// draw.io's crop includes a marker margin around the connector route.
+/// Keep the tighter visible bounds for ordinary picture export.
+pub fn drawio_bounds(page: &Page, text: &dyn TextEngine) -> Option<sk::Rect> {
+    items_bounds(&page.items, Transform::identity(), 0, text, true)
 }
 
 fn items_bounds(
@@ -112,6 +123,7 @@ fn items_bounds(
     tr: Transform,
     depth: u8,
     text: &dyn TextEngine,
+    marker_margin: bool,
 ) -> Option<sk::Rect> {
     if depth > 64 {
         return None;
@@ -131,11 +143,11 @@ fn items_bounds(
                     (!matches!(s.fill, None | Some(Fill::Solid([_, _, _, 0])))).then_some(r)
                 }
             }
-            Item::Connector { points, stroke } => connector(points, stroke),
+            Item::Connector { points, stroke } => connector(points, stroke, marker_margin),
             Item::Text(t) => {
                 if !t.text.trim().is_empty()
                     && let Ok(glyphs) = text.layout(t)
-                    && let Some(b) = items_bounds(&glyphs, tr, depth + 1, text)
+                    && let Some(b) = items_bounds(&glyphs, tr, depth + 1, text, marker_margin)
                 {
                     out = expand_rect(out, b);
                 }
@@ -153,7 +165,7 @@ fn items_bounds(
                     continue;
                 }
                 let child = tr.pre_concat(*transform);
-                if let Some(mut gb) = items_bounds(items, child, depth + 1, text) {
+                if let Some(mut gb) = items_bounds(items, child, depth + 1, text, marker_margin) {
                     if let Some(path) = clip {
                         let Some(clipped) = path
                             .bounds()

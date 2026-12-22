@@ -8,6 +8,12 @@ use std::{fs, path::PathBuf};
 fn main() -> Result<()> {
     let dir = PathBuf::from(std::env::args_os().nth(1).expect("output directory"));
     fs::create_dir_all(&dir)?;
+    let scale = std::env::args()
+        .nth(2)
+        .as_deref()
+        .unwrap_or("1")
+        .parse::<u32>()?;
+    ensure!((1..=2).contains(&scale));
     for name in ["organization", "uml", "database", "swimlanes"] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../docs/gallery")
@@ -25,10 +31,14 @@ fn main() -> Result<()> {
             .zip(["en-light", "ar-light", "en-dark", "ar-dark"])
         {
             ensure!(page.width == 1440. && page.height == 900.);
-            let result =
-                viewport_report(page, 1440, 900, Transform::identity(), &LocalText, &|| {
-                    false
-                })?;
+            let result = viewport_report(
+                page,
+                1440 * scale,
+                900 * scale,
+                Transform::from_scale(scale as f32, scale as f32),
+                &LocalText,
+                &|| false,
+            )?;
             ensure!(!result.partial, "incomplete render for {name} {variant}");
             result
                 .pixmap
