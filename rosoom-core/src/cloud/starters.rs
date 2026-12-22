@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
-use crate::edit::{DiagramSession, Port};
+use crate::edit::DiagramSession;
 
 #[derive(Clone, Copy)]
 pub enum Starter {
@@ -12,72 +12,23 @@ pub enum Starter {
 }
 impl Starter {
     pub fn create(self, ar: bool) -> Result<DiagramSession> {
-        let (en, title, steps) = match self {
-            Self::Web => (
-                "Three-tier web app",
-                "تطبيق ويب ثلاثي الطبقات",
-                ["Amazon CloudFront", "Amazon EC2", "Amazon RDS"],
-            ),
-            Self::Cluster => {
-                let bytes = if ar {
-                    include_bytes!("../../../docs/orders-ar.drawio").as_slice()
-                } else {
-                    include_bytes!("../../../docs/orders-en.drawio").as_slice()
-                };
-                return DiagramSession::from_drawio(bytes);
-            }
-            Self::Events => (
-                "Event processing",
-                "معالجة الأحداث",
-                ["Amazon API Gateway", "Amazon SQS", "AWS Lambda"],
-            ),
-            Self::Hybrid => (
-                "Hybrid network",
-                "شبكة هجينة",
-                ["Router", "Azure Virtual Network", "Azure Virtual Machines"],
-            ),
-            Self::Pipeline => (
-                "Data pipeline",
-                "مسار البيانات",
-                ["Cloud Storage", "Pub/Sub", "BigQuery"],
-            ),
+        let bytes: &[u8] = match (self, ar) {
+            (Self::Web, false) => include_bytes!("../../../docs/web-en.drawio"),
+            (Self::Web, true) => include_bytes!("../../../docs/web-ar.drawio"),
+            (Self::Events, false) => include_bytes!("../../../docs/events-en.drawio"),
+            (Self::Events, true) => include_bytes!("../../../docs/events-ar.drawio"),
+            (Self::Hybrid, false) => include_bytes!("../../../docs/hybrid-en.drawio"),
+            (Self::Hybrid, true) => include_bytes!("../../../docs/hybrid-ar.drawio"),
+            (Self::Pipeline, false) => include_bytes!("../../../docs/pipeline-en.drawio"),
+            (Self::Pipeline, true) => include_bytes!("../../../docs/pipeline-ar.drawio"),
+            (Self::Cluster, false) => include_bytes!("../../../docs/orders-en.drawio"),
+            (Self::Cluster, true) => include_bytes!("../../../docs/orders-ar.drawio"),
         };
-        let mut s = DiagramSession::new_blank(720., 280.)?;
-        s.add_frame(
-            0,
-            Box2::new(24., 24., 672., 232.),
-            if ar { title } else { en },
-        )?;
-        let mut previous = None;
-        for (i, step) in steps.iter().enumerate() {
-            let col = if ar { 2 - i } else { i };
-            let x = 120. + 200. * col as f32;
-            let id = if let Some(icon) = resolve(&format!("mxgraph.kubernetes.{step}")) {
-                s.drop_icon(0, icon, x + 8., 96., ar)?
-            } else {
-                let product = PRODUCTS
-                    .iter()
-                    .find(|p| p.name == *step)
-                    .ok_or_else(|| anyhow::anyhow!("missing product"))?;
-                s.drop_product(0, product, x, 96., ar)?
-            };
-            if let Some(last) = previous {
-                s.add_edge(
-                    0,
-                    (last, if ar { Port::West } else { Port::East }),
-                    (id, if ar { Port::East } else { Port::West }),
-                    false,
-                    "",
-                )?;
-            }
-            previous = Some(id);
-        }
-        // Reload once to start with an empty undo stack.
-        DiagramSession::from_drawio(crate::write::write_drawio(&s)?.as_bytes())
+        DiagramSession::from_drawio(bytes)
     }
 }
 #[test]
-fn mirror_positions_only() {
+fn bilingual_templates_have_editable_attached_edges() {
     for kind in [
         Starter::Web,
         Starter::Cluster,
@@ -87,6 +38,16 @@ fn mirror_positions_only() {
     ] {
         let en = kind.create(false).unwrap();
         let ar = kind.create(true).unwrap();
+        for doc in [&en, &ar] {
+            assert!(doc.pages()[0].edges.len() >= 2);
+            assert!(
+                doc.pages()[0]
+                    .edges
+                    .iter()
+                    .all(|e| e.from_node.is_some() && e.to_node.is_some())
+            );
+            assert!(!doc.import_simplified());
+        }
         let first = |s: &DiagramSession| {
             s.pages()[0]
                 .nodes

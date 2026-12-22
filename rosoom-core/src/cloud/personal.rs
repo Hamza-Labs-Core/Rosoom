@@ -4,6 +4,43 @@ use super::*;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+fn valid_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "PRN" | "NUL" | "CON" | "AUX" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|n| {
+            matches!(
+                n,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    });
+    !name.trim().is_empty()
+        && name.len() <= 96
+        && !name.ends_with(['.', ' '])
+        && !name.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*'])
+        && !name.chars().any(char::is_control)
+        && !device
+}
+
+#[test]
+fn portable_names() {
+    for bad in [
+        "", " ", "hi.", "hi ", "a:b", "a?", "NUL", "con.txt", "aux .png", "LPT1.ext", "com²",
+        "a\u{7}",
+    ] {
+        assert!(!valid_name(bad), "{bad}");
+    }
+    assert!(valid_name("خادم"));
+}
+
 #[derive(Debug)]
 pub struct LocalFile {
     pub name: String,
@@ -36,7 +73,7 @@ impl LocalFile {
             .file_stem()
             .and_then(|s| s.to_str())
             .ok_or_else(|| anyhow::anyhow!("invalid name"))?;
-        ensure!(name.len() <= 96, "long file name");
+        ensure!(valid_name(name), "invalid file name");
         let id = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC);
         Ok(Self {
             name: name.to_string(),
@@ -51,17 +88,9 @@ impl LocalFile {
     /// Retain an explicitly selected logo under an application-owned set directory.
     /// No drawing attribute is ever used as a filesystem path.
     pub fn remember(&self, root: &Path) -> Result<()> {
-        ensure!(
-            self.name.len() <= 96
-                && !self.name.contains(['/', '\\', ':'])
-                && self.name != "."
-                && self.name != "..",
-            "invalid file name"
-        );
-        let meta = std::fs::symlink_metadata(&self.path)?;
-        ensure!(meta.is_file(), "expected a regular file");
+        ensure!(valid_name(&self.name), "invalid file name");
         let mut data = Vec::new();
-        std::fs::File::open(&self.path)?
+        super::open_regular(&self.path)?
             .take(2097153)
             .read_to_end(&mut data)?;
         if self.png {
@@ -71,16 +100,21 @@ impl LocalFile {
         }
         std::fs::create_dir_all(root)?;
         let ext = if self.png { "png" } else { "svg" };
-        crate::write::create_atomic(&data, &root.join(format!("{}.{ext}", self.name)))
+        let dest = format!("{}.{ext}", self.name);
+        for entry in std::fs::read_dir(root)? {
+            ensure!(
+                entry?.file_name().to_string_lossy().to_lowercase() != dest.to_lowercase(),
+                "duplicate file name"
+            );
+        }
+        crate::write::create_atomic(&data, &root.join(dest))
     }
     pub fn load(&self) -> Result<LocalArt> {
         if !self.png {
             return Ok(LocalArt::Svg(Artwork::File(self.path.clone()).load()?));
         }
-        let meta = std::fs::symlink_metadata(&self.path)?;
-        ensure!(meta.is_file() && meta.len() <= 2097152, "invalid PNG file");
         let mut bytes = Vec::new();
-        std::fs::File::open(&self.path)?
+        super::open_regular(&self.path)?
             .take(2097153)
             .read_to_end(&mut bytes)?;
         Ok(LocalArt::Png(Raster::decode(&bytes)?))
@@ -107,6 +141,13 @@ pub fn local_set(dir: &Path, set: &str) -> Result<Vec<LocalFile>> {
         }
         icons.push(LocalFile::index(&path, set)?);
     }
+    let mut seen = HashSet::new();
+    ensure!(
+        icons
+            .iter()
+            .all(|i| seen.insert(format!("{}:{}", i.png, i.name.to_lowercase()))),
+        "duplicate file name"
+    );
     icons.sort_by(|a, b| a.key.cmp(&b.key));
     Ok(icons)
 }
@@ -145,7 +186,15 @@ fn personal_set() -> Result<()> {
     session.drop_file(0, &LocalFile::index(&png_path, "sample")?, 90., 16.)?;
     let export = crate::write::write_svg(&session, 0)?;
     assert!(export.contains("data:image/png;base64,"));
-    roxmltree::Document::parse(&export)?;
+    let reopened = crate::parse(export.as_bytes())?;
+    assert!(reopened.external.is_empty());
+    let [Item::Svg(tree)] = reopened.pages[0].items.as_slice() else {
+        panic!("missing image")
+    };
+    assert!(
+        tree.to_string(&usvg::WriteOptions::default())
+            .contains("data:image/png")
+    );
     std::fs::remove_file(png_path)?;
     std::fs::remove_file(file)?;
     assert!(local_set(&saved, "sample")?[0].load().is_ok());

@@ -311,6 +311,26 @@ pub fn viewport_report(
 ) -> Result<Preview> {
     paint_viewport(p, w, h, tr, text, cancel, Some([255; 4]))
 }
+/// Render editor content over the workspace grid.
+pub fn render_surface(
+    p: &Page,
+    w: u32,
+    h: u32,
+    tr: Transform,
+    text: &dyn TextEngine,
+    cancel: &dyn Fn() -> bool,
+    transparent: bool,
+) -> Result<Preview> {
+    paint_viewport(
+        p,
+        w,
+        h,
+        tr,
+        text,
+        cancel,
+        (!transparent).then_some([255; 4]),
+    )
+}
 fn paint_viewport(
     p: &Page,
     w: u32,
@@ -827,7 +847,20 @@ impl Painter<'_> {
                 }
                 Ok(())
             }
-            usvg::Node::Image(_) => anyhow::bail!("SVG image"),
+            usvg::Node::Image(image) => {
+                if !image.is_visible() {
+                    return Ok(());
+                }
+                let usvg::ImageKind::PNG(data) = image.kind() else {
+                    anyhow::bail!("SVG image")
+                };
+                let size = image.size();
+                self.charge(f64::from(size.width()) * f64::from(size.height()))?;
+                let raster = rosoom_core::cloud::Raster::decode(data)?;
+                let item =
+                    raster.item(rosoom_core::Box2::new(0., 0., size.width(), size.height()))?;
+                self.draw(&[item], tr, mask, 0)
+            }
         }
     }
     fn children(

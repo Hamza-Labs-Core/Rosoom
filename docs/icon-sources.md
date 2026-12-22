@@ -33,3 +33,9 @@ Each Icon carries a set id, stable id, English and Arabic names, keywords, defau
 C1 adds zero artwork bytes and no dependencies. No installer delta has been measured.
 
 C2 includes the 31 original unlabeled resource SVGs from the pinned community revision above under [Apache 2.0](../assets/kubernetes/LICENSE). The source checkout totals 212,846 SVG bytes with Windows line endings. No trademark logo is included.
+
+### Offline set handling
+
+Rosoom reads ZIP members in memory and sorts paths before matching product names. It accepts up to 20,000 entries and 16 MiB of expanded artwork. Individual SVGs are limited to 256 KiB. SVGs with masks, clipping, markers, patterns or style sheets are skipped because the viewer cannot reproduce them faithfully. A missing product keeps its service name and Rosoom sign. The panel can distinguish missing products with Library::missing_label and count unsupported matches with Library::unsupported.
+
+The first installation pins the archive fingerprint locally. An update needs explicit review of the previous fingerprint. The installer verifies both staged files before publishing them and restores the previous pair on a failed swap. If an interrupted filesystem operation leaves backups in the installation directory, keep them for recovery.

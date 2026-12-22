@@ -132,15 +132,19 @@ pub fn symbol(name: &str, dark: bool) -> Result<SvgTree> {
     colored_symbol(name, if dark { DARK_SIGN_INK } else { SIGN_INK })
 }
 pub fn colored_symbol(name: &str, color: crate::Color) -> Result<SvgTree> {
+    read_svg(symbol_svg(name, color)?.as_bytes())
+}
+pub(crate) fn symbol_svg(name: &str, color: crate::Color) -> Result<String> {
     let (_, path) = SIGNS
         .iter()
         .find(|(n, _)| *n == name)
         .ok_or_else(|| anyhow::anyhow!("unknown symbol"))?;
     let ink = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
+    let opacity = f32::from(color[3]) / 255.;
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="{path}" fill="none" stroke="{ink}" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"/></svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path stroke-opacity="{opacity:.4}" d="{path}" fill="none" stroke="{ink}" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"/></svg>"#
     );
-    read_svg(svg.as_bytes())
+    Ok(svg)
 }
 
 pub(crate) fn sign_key(key: &str) -> Option<&'static str> {
@@ -152,6 +156,9 @@ pub(crate) fn sign_key(key: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn style_sign(style: &str) -> Option<&'static str> {
+    if let Some(key) = style.split(';').find_map(|p| p.strip_prefix("rosoomSign=")) {
+        return sign_key(&format!("mxgraph.rosoom.{key}"));
+    }
     style
         .split(';')
         .find_map(|p| p.strip_prefix("shape="))

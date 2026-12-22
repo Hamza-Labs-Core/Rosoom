@@ -1,0 +1,19 @@
+<mxfile>
+  <diagram name="Embedded Images">
+    <mxGraphModel dx="680" dy="320" grid="1" gridSize="10" page="1" pageScale="1" pageWidth="680" pageHeight="320" background="#ffffff">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="img_png" value="PNG Badge" style="shape=image;verticalLabelPosition=bottom;labelBackgroundColor=default;verticalAlign=top;aspect=fixed;imageAspect=0;image=data:image/png,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAA2ElEQVR4nO1XQQ7CMAxrrUo7stt4A3sJL+Yl/IHjrjuBJlGpqrop7rIGED52bmwlbZf403B5OkPAGSOsfZged1Wh/jzKMzApi2/F9PkZiMTupmtivo7FTKCFeBozzwRaiG+ZgDMGPvYaSg9VRG3pwl7hfJ01Ag1xllNlYCYCM1w4Y0BCYtPK7IEzBv4GnAA1j4x0D76mBB2RBYYLMVMYmC1XoNiJgNnPKEKrcYFKlJ8w0L+71Zp3f09njJRwpIm1ttyXZsMjBpOS+AIwY5S2+IJiBlrC/Ba8AN/sTxafnamAAAAAAElFTkSuQmCC;html=1;" vertex="1" parent="1">
+          <mxGeometry x="60" y="50" width="96" height="96" as="geometry"/>
+        </mxCell>
+        <mxCell id="img_svg" value="SVG Badge" style="shape=image;verticalLabelPosition=bottom;labelBackgroundColor=default;verticalAlign=top;aspect=fixed;imageAspect=0;image=data:image/svg+xml,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSczMicgaGVpZ2h0PSczMicgdmlld0JveD0nMCAwIDMyIDMyJz48cmVjdCB4PScyJyB5PScyJyB3aWR0aD0nMjgnIGhlaWdodD0nMjgnIHJ4PSc2JyBmaWxsPScjNGY0NmU1Jy8+PHBvbHlnb24gcG9pbnRzPScxNiw3IDI0LDIzIDgsMjMnIGZpbGw9JyNmOGZhZmMnLz48L3N2Zz4=;html=1;" vertex="1" parent="1">
+          <mxGeometry x="250" y="50" width="96" height="96" as="geometry"/>
+        </mxCell>
+        <mxCell id="img_label" value="Icon + Label" style="shape=label;image=data:image/png,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAA2ElEQVR4nO1XQQ7CMAxrrUo7stt4A3sJL+Yl/IHjrjuBJlGpqrop7rIGED52bmwlbZf403B5OkPAGSOsfZged1Wh/jzKMzApi2/F9PkZiMTupmtivo7FTKCFeBozzwRaiG+ZgDMGPvYaSg9VRG3pwl7hfJ01Ag1xllNlYCYCM1w4Y0BCYtPK7IEzBv4GnAA1j4x0D76mBB2RBYYLMVMYmC1XoNiJgNnPKEKrcYFKlJ8w0L+71Zp3f09njJRwpIm1ttyXZsMjBpOS+AIwY5S2+IJiBlrC/Ba8AN/sTxafnamAAAAAAElFTkSuQmCC;imageWidth=32;imageHeight=32;spacingLeft=44;rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#64748b;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="430" y="64" width="180" height="68" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

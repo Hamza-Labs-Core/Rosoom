@@ -10,7 +10,7 @@ pub struct Raster {
     encoded: Arc<[u8]>,
 }
 impl Raster {
-    pub(super) fn memory(&self) -> usize {
+    pub(crate) fn memory(&self) -> usize {
         self.encoded.len() + self.premultiplied.len()
     }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
@@ -69,7 +69,7 @@ impl Raster {
             encoded: encoded.into(),
         })
     }
-    pub(crate) fn item(&self, b: Box2) -> Result<Item> {
+    pub fn item(&self, b: Box2) -> Result<Item> {
         let (w, h) = (self.width as f32, self.height as f32);
         let scale = (b.w / w).min(b.h / h);
         let (x, y) = b.center();

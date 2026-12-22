@@ -1,0 +1,28 @@
+<mxfile host="Rosoom">
+  <diagram name="ربط الشبكة المحلية بالسحابة">
+    <mxGraphModel pageWidth="840" pageHeight="312">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="frame" parent="1" vertex="1" value="ربط الشبكة المحلية بالسحابة" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#6481C5;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;fontSize=17;fontFamily=Alexandria;html=0;">
+          <mxGeometry as="geometry" x="24" y="24" width="792" height="264" />
+        </mxCell>
+        <mxCell id="p0" parent="frame" vertex="1" value="موجّه المكتب" style="shape=mxgraph.cisco.router;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
+          <mxGeometry as="geometry" x="608" y="82" width="80" height="64" />
+        </mxCell>
+        <mxCell id="p1" parent="frame" vertex="1" value="الشبكة الخاصة" style="shape=mxgraph.azure.virtual_networks;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
+          <mxGeometry as="geometry" x="356" y="82" width="80" height="64" />
+        </mxCell>
+        <mxCell id="link1" parent="1" edge="1" source="p0" target="p1" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="p2" parent="frame" vertex="1" value="خوادم التطبيقات" style="shape=mxgraph.azure.virtual_machines;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
+          <mxGeometry as="geometry" x="104" y="82" width="80" height="64" />
+        </mxCell>
+        <mxCell id="link2" parent="1" edge="1" source="p1" target="p2" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

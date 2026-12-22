@@ -5,7 +5,7 @@
 use crate::{
     Align, Anchor, Box2, Color, Document, INK, Item, Page, Stroke, TextBox, Transform, preset,
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Resolve automatic direction from the first alphabetic character.
@@ -711,6 +711,7 @@ pub struct DiagramNode {
     pub stroke: Color,
     pub stroke_width: f32,
     pub font_size: f32,
+    pub font_family: &'static str,
     pub text_color: Color,
     pub locked: bool,
     pub group_id: Option<u64>,
@@ -718,6 +719,9 @@ pub struct DiagramNode {
     pub raster: Option<crate::cloud::Raster>,
     pub cloud_style: Option<std::sync::Arc<str>>,
     pub frame: Option<bool>,
+    pub layer: usize,
+    pub radius: Option<f32>,
+    pub headline: bool,
 }
 
 /// Editable connector edge between two ports or explicit terminal coordinates.
@@ -736,17 +740,34 @@ pub struct DiagramEdge {
     pub rtl: Option<bool>,
     pub stroke: Stroke,
     pub orthogonal: bool,
+    pub layer: usize,
+    pub curved: bool,
 }
 
-/// Single editable page inside a [`DiagramSession`].
+/// A named drawing layer inside a [`DiagramSession`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layer {
+    pub name: String,
+    pub hidden: bool,
+    pub locked: bool,
+}
+
+impl Layer {
+    pub fn editable(&self) -> bool {
+        !self.hidden && !self.locked
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramPage {
-    pub background: Option<Color>,
+    pub(crate) origin: crate::preserve::Origin,
+    pub background: Option<String>,
     pub name: String,
     pub width: f32,
     pub height: f32,
     pub nodes: Vec<DiagramNode>,
     pub edges: Vec<DiagramEdge>,
+    pub layers: Vec<Layer>,
 }
 
 #[derive(Clone, Debug)]
@@ -778,10 +799,16 @@ impl DiagramSession {
         validate_size(width, height)?;
         Ok(Self {
             pages: vec![DiagramPage {
+                origin: Default::default(),
                 background: None,
                 name: "Page 1".to_string(),
                 width,
                 height,
+                layers: vec![Layer {
+                    name: String::new(),
+                    hidden: false,
+                    locked: false,
+                }],
                 nodes: Vec::new(),
                 edges: Vec::new(),
             }],
@@ -811,7 +838,9 @@ impl DiagramSession {
         for page in &pages {
             validate_size(page.width, page.height)?;
             ensure!(
-                page.name.len() <= 128 && page.nodes.len() + page.edges.len() <= MAX_CELLS_PER_PAGE,
+                page.name.len() <= 128
+                    && page.nodes.len() + page.edges.len() + page.layers.len() - 1
+                        <= MAX_CELLS_PER_PAGE,
                 "page limit"
             );
             for node in &page.nodes {
@@ -986,10 +1015,16 @@ impl DiagramSession {
         self.checkpoint();
         let idx = self.pages.len();
         self.pages.push(DiagramPage {
+            origin: Default::default(),
             background: None,
             name: clean.to_string(),
             width,
             height,
+            layers: vec![Layer {
+                name: String::new(),
+                hidden: false,
+                locked: false,
+            }],
             nodes: Vec::new(),
             edges: Vec::new(),
         });
@@ -1004,22 +1039,105 @@ impl DiagramSession {
         Ok(())
     }
 
-    /// Add a new shape or text node onto `page_idx`, returning its stable node ID.
+    /// Update a layer or append one at the end of the layer list.
+    pub fn change_layer(&mut self, page: usize, index: usize, layer: Layer) -> Result<()> {
+        let p = self.pages.get(page).context("page")?;
+        ensure!(
+            index <= p.layers.len()
+                && layer.name.len() <= 128
+                && session_text_bytes(&self.pages)
+                    - p.layers.get(index).map_or(0, |l| l.name.len())
+                    + layer.name.len()
+                    <= MAX_SESSION_TEXT_BYTES,
+            "layer limit"
+        );
+        let add = index == p.layers.len();
+        ensure!(
+            !add || p.layers.len() + p.nodes.len() + p.edges.len() <= MAX_CELLS_PER_PAGE,
+            "cell limit"
+        );
+        self.checkpoint();
+        let layers = &mut self.pages[page].layers;
+        if add {
+            layers.push(layer)
+        } else {
+            layers[index] = layer
+        }
+        Ok(())
+    }
+
+    pub fn set_radius(&mut self, page: usize, id: u64, radius: f32) -> Result<()> {
+        let idx = self
+            .pages
+            .get(page)
+            .context("page")?
+            .nodes
+            .iter()
+            .position(|n| {
+                n.id == id
+                    && self.pages[page].layers[n.layer].editable()
+                    && n.kind == NodeKind::RoundedRect
+            })
+            .context("node")?;
+        ensure!((0. ..=MAX_COORD).contains(&radius), "radius");
+        self.checkpoint();
+        self.pages[page].nodes[idx].radius = Some(radius);
+        Ok(())
+    }
+    pub fn toggle_dash(&mut self, page: usize, id: u64) -> Result<()> {
+        let idx = self.edge_index(page, id)?;
+        self.checkpoint();
+        let dash = &mut self.pages[page].edges[idx].stroke.dash;
+        *dash = if dash.is_empty() {
+            vec![6., 4.]
+        } else {
+            vec![]
+        };
+        Ok(())
+    }
+    pub fn set_curve(&mut self, page: usize, id: u64, curved: bool) -> Result<()> {
+        let idx = self.edge_index(page, id)?;
+        self.checkpoint();
+        let e = &mut self.pages[page].edges[idx];
+        e.curved = curved;
+        e.orthogonal = !curved;
+        Ok(())
+    }
     pub fn add_node(
         &mut self,
+        page: usize,
+        kind: NodeKind,
+        bounds: Box2,
+        label: impl Into<String>,
+    ) -> Result<u64> {
+        self.insert_node(page, 0, kind, bounds, label)
+    }
+    pub fn insert_node(
+        &mut self,
         page_idx: usize,
+        layer: usize,
         kind: NodeKind,
         bounds: Box2,
         label: impl Into<String>,
     ) -> Result<u64> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
+        ensure!(
+            self.pages[page_idx]
+                .layers
+                .get(layer)
+                .is_some_and(Layer::editable),
+            "layer unavailable"
+        );
         let label = label.into();
         ensure!(
             label.len() <= MAX_LABEL_BYTES,
             "node label exceeds size limit"
         );
         ensure!(
-            self.pages[page_idx].nodes.len() + self.pages[page_idx].edges.len()
+            self.pages[page_idx].nodes.len()
+                + self.pages[page_idx].edges.len()
+                + self.pages[page_idx].layers.len()
+                - 1
                 < MAX_CELLS_PER_PAGE,
             "page cell limit exceeded"
         );
@@ -1033,10 +1151,10 @@ impl DiagramSession {
         let fill = if kind == NodeKind::TextBox {
             None
         } else {
-            Some([218, 232, 252, 255])
+            Some([255; 4])
         };
         let stroke_width = if kind == NodeKind::TextBox { 0.0 } else { 1.5 };
-        let parent = self.pages[page_idx].container(bounds);
+        let parent = self.pages[page_idx].container(bounds, layer);
         self.pages[page_idx].nodes.push(DiagramNode {
             id,
             kind,
@@ -1045,9 +1163,10 @@ impl DiagramSession {
             label,
             rtl: None,
             fill,
-            stroke: INK,
+            stroke: [6, 182, 212, 255],
             stroke_width,
             font_size: 15.0,
+            font_family: "",
             text_color: INK,
             locked: false,
             group_id: parent,
@@ -1055,6 +1174,9 @@ impl DiagramSession {
             art: None,
             raster: None,
             frame: None,
+            layer,
+            radius: (kind == NodeKind::RoundedRect).then_some(10.),
+            headline: true,
         });
         Ok(id)
     }
@@ -1109,20 +1231,24 @@ impl DiagramSession {
     pub fn drop_product(
         &mut self,
         page: usize,
+        layer: usize,
         p: &crate::cloud::Product,
         x: f32,
         y: f32,
-        ar: bool,
+        _ar: bool,
     ) -> Result<u64> {
-        let id = self.add_node(
+        let id = self.insert_node(
             page,
+            layer,
             NodeKind::RoundedRect,
             Box2::new(x, y, 80., 64.),
             p.name,
         )?;
         let n = self.pages[page].nodes.last_mut().unwrap();
         n.cloud_style = Some(p.style.into());
-        n.rtl = Some(ar);
+        n.headline = false;
+        n.font_family = "Alexandria";
+        n.rtl = Some(false);
         Ok(id)
     }
     pub fn apply_icons(&mut self, set: &mut crate::cloud::Library, dark: bool) {
@@ -1141,21 +1267,27 @@ impl DiagramSession {
     pub fn drop_icon(
         &mut self,
         page: usize,
+        layer: usize,
         icon: &crate::cloud::Icon,
         x: f32,
         y: f32,
         ar: bool,
     ) -> Result<u64> {
-        ensure!(icon.style.len() <= 4096, "unregistered icon");
+        ensure!(
+            icon.style.len() <= crate::cloud::MAX_STYLE_BYTES,
+            "unregistered icon"
+        );
         let art = icon.light.load()?;
         let b = Box2::new(x, y, icon.size.0 as f32, icon.size.1 as f32);
-        let id = self.add_node(
+        let id = self.insert_node(
             page,
+            layer,
             NodeKind::Rectangle,
             b,
             if ar { &*icon.ar } else { &*icon.en },
         )?;
         let node = self.pages[page].nodes.last_mut().unwrap();
+        node.headline = false;
         node.cloud_style = Some(icon.style.clone());
         node.art = Some(art);
         node.rtl = Some(ar);
@@ -1172,7 +1304,8 @@ impl DiagramSession {
         let tree = crate::cloud::symbol(name, dark)?;
         let id = self.add_node(page, NodeKind::Rectangle, Box2::new(x, y, 56., 56.), name)?;
         let n = self.pages[page].nodes.last_mut().unwrap();
-        n.art = Some(tree);
+        n.headline = false;
+        n.art = dark.then_some(tree);
         n.stroke = crate::cloud::SIGN_INK;
         n.cloud_style = Some(
             format!(
@@ -1187,8 +1320,22 @@ impl DiagramSession {
         let id = self.add_node(page, NodeKind::RoundedRect, b, label)?;
         let node = self.pages[page].nodes.last_mut().unwrap();
         node.frame = Some(false);
+        node.radius = Some(8.);
         node.fill = Some([113, 158, 200, 20]);
         node.stroke = [115, 149, 186, 255];
+        let parent = node.group_id;
+        for child in &mut self.pages[page].nodes {
+            let c = child.bounds;
+            if child.id != id
+                && child.layer == 0
+                && child.group_id == parent
+                && (b.w > c.w || b.h > c.h)
+                && b.contains(c.x, c.y)
+                && b.contains(c.x + c.w, c.y + c.h)
+            {
+                child.group_id = Some(id);
+            }
+        }
         Ok(id)
     }
     pub fn fold_frame(&mut self, page: usize, id: u64, fold: bool) -> Result<()> {
@@ -1215,38 +1362,16 @@ impl DiagramSession {
         let pos = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id)
+            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         ensure!(!self.pages[page_idx].nodes[pos].locked, "node is locked");
         let mut next = self.pages[page_idx].nodes[pos].bounds;
         next.x += dx;
         next.y += dy;
         validate_box(next)?;
-        let page = &self.pages[page_idx];
-        let children = page.descendants(node_id);
-        for n in &page.nodes {
-            if children.contains(&n.id) {
-                ensure!(!n.locked, "locked child");
-                validate_box(Box2::new(
-                    n.bounds.x + dx,
-                    n.bounds.y + dy,
-                    n.bounds.w,
-                    n.bounds.h,
-                ))?;
-            }
-        }
+        let page = self.pages[page_idx].translated(&[(pos, next)])?;
         self.checkpoint();
-        let page = &mut self.pages[page_idx];
-        if page.nodes[pos].frame.is_none() {
-            page.nodes[pos].group_id = page.container(next);
-        }
-        page.nodes[pos].bounds = next;
-        for n in &mut page.nodes {
-            if children.contains(&n.id) {
-                n.bounds.x += dx;
-                n.bounds.y += dy;
-            }
-        }
+        self.pages[page_idx] = page;
         Ok(())
     }
 
@@ -1257,7 +1382,7 @@ impl DiagramSession {
         let pos = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id)
+            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         ensure!(!self.pages[page_idx].nodes[pos].locked, "node is locked");
         self.checkpoint();
@@ -1272,7 +1397,7 @@ impl DiagramSession {
         let pos = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id)
+            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         ensure!(!self.pages[page_idx].nodes[pos].locked, "node is locked");
         self.checkpoint();
@@ -1297,7 +1422,7 @@ impl DiagramSession {
         let pos = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id)
+            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         let old_len = self.pages[page_idx].nodes[pos].label.len();
         let next_total = session_text_bytes(&self.pages)
@@ -1326,7 +1451,7 @@ impl DiagramSession {
         let pos = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id)
+            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         if let Some(sw) = stroke_width {
             ensure!(
@@ -1364,7 +1489,9 @@ impl DiagramSession {
             .nodes
             .iter()
             .enumerate()
-            .filter(|(_, n)| ids.contains(&n.id) && !n.locked)
+            .filter(|(_, n)| {
+                ids.contains(&n.id) && !n.locked && self.pages[page_idx].layers[n.layer].editable()
+            })
             .map(|(i, n)| (n.id, i))
             .collect();
         ensure!(positions.len() == ids.len(), "missing or locked node");
@@ -1383,10 +1510,19 @@ impl DiagramSession {
                 }
             }
         }
+        let removed: HashMap<_, _> = page
+            .nodes
+            .iter()
+            .filter(|n| ids.contains(&n.id))
+            .map(|n| (n.id, n.group_id))
+            .collect();
         page.nodes.retain(|n| !ids.contains(&n.id));
         for n in &mut page.nodes {
-            if n.group_id.is_some_and(|g| ids.contains(&g)) {
-                n.group_id = None;
+            for _ in 0..=removed.len() {
+                let Some(parent) = n.group_id.and_then(|id| removed.get(&id)) else {
+                    break;
+                };
+                n.group_id = *parent;
             }
         }
         Ok(())
@@ -1398,7 +1534,7 @@ impl DiagramSession {
         let pos = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id)
+            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         self.checkpoint();
         let node = self.pages[page_idx].nodes.remove(pos);
@@ -1412,7 +1548,7 @@ impl DiagramSession {
         let pos = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id)
+            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         self.checkpoint();
         let node = self.pages[page_idx].nodes.remove(pos);
@@ -1427,7 +1563,11 @@ impl DiagramSession {
             .nodes
             .iter()
             .enumerate()
-            .filter(|(_, n)| node_ids.contains(&n.id) && !n.locked)
+            .filter(|(_, n)| {
+                node_ids.contains(&n.id)
+                    && !n.locked
+                    && self.pages[page_idx].layers[n.layer].editable()
+            })
             .map(|(i, _)| i)
             .collect();
         if targets.len() < 2 {
@@ -1466,31 +1606,50 @@ impl DiagramSession {
             proposed.push((i, b));
         }
 
+        let page = self.pages[page_idx].translated(&proposed)?;
         self.checkpoint();
-        let nodes = &mut self.pages[page_idx].nodes;
-        for (i, b) in proposed {
-            nodes[i].bounds = b;
-        }
+        self.pages[page_idx] = page;
         Ok(())
     }
 
     /// Connect two nodes via ports with optional orthogonal elbow routing and label.
     pub fn add_edge(
         &mut self,
-        page_idx: usize,
+        page: usize,
         from: (u64, Port),
         to: (u64, Port),
         orthogonal: bool,
         label: impl Into<String>,
     ) -> Result<u64> {
+        self.insert_edge(page, 0, from, to, (orthogonal, false), label)
+    }
+    pub fn insert_edge(
+        &mut self,
+        page_idx: usize,
+        layer: usize,
+        from: (u64, Port),
+        to: (u64, Port),
+        (orthogonal, curved): (bool, bool),
+        label: impl Into<String>,
+    ) -> Result<u64> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
+        ensure!(
+            self.pages[page_idx]
+                .layers
+                .get(layer)
+                .is_some_and(Layer::editable),
+            "layer unavailable"
+        );
         let label = label.into();
         ensure!(
             label.len() <= MAX_LABEL_BYTES,
             "edge label exceeds size limit"
         );
         ensure!(
-            self.pages[page_idx].nodes.len() + self.pages[page_idx].edges.len()
+            self.pages[page_idx].nodes.len()
+                + self.pages[page_idx].edges.len()
+                + self.pages[page_idx].layers.len()
+                - 1
                 < MAX_CELLS_PER_PAGE,
             "page cell limit exceeded"
         );
@@ -1504,6 +1663,12 @@ impl DiagramSession {
         self.checkpoint();
         let id = self.alloc_id();
         let stroke = Stroke {
+            color: if curved {
+                [6, 182, 212, 255]
+            } else {
+                Stroke::default().color
+            },
+            width: if curved { 2.5 } else { Stroke::default().width },
             end_arrow: true,
             ..Default::default()
         };
@@ -1518,6 +1683,8 @@ impl DiagramSession {
             rtl: None,
             stroke,
             orthogonal,
+            layer,
+            curved,
         });
         Ok(id)
     }
@@ -1526,7 +1693,11 @@ impl DiagramSession {
         let index = self
             .pages
             .get(page)
-            .and_then(|p| p.nodes.iter().position(|n| n.id == id))
+            .and_then(|p| {
+                p.nodes
+                    .iter()
+                    .position(|n| n.id == id && p.layers[n.layer].editable())
+            })
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         self.checkpoint();
         self.pages[page].nodes[index].text_color = ink;
@@ -1536,7 +1707,11 @@ impl DiagramSession {
     fn edge_index(&self, page: usize, id: u64) -> Result<usize> {
         self.pages
             .get(page)
-            .and_then(|p| p.edges.iter().position(|e| e.id == id))
+            .and_then(|p| {
+                p.edges
+                    .iter()
+                    .position(|e| e.id == id && p.layers[e.layer].editable())
+            })
             .ok_or_else(|| anyhow::anyhow!("edge not found"))
     }
 
@@ -1623,6 +1798,9 @@ impl DiagramSession {
             .filter(|n| !hidden.contains(&n.id))
             .rev()
             .find(|n| {
+                if !page.layers[n.layer].editable() {
+                    return false;
+                }
                 let (lx, ly) = if n.rotation_deg.abs() > 0.01 {
                     rotate_point((x, y), n.bounds.center(), -n.rotation_deg)
                 } else {
@@ -1644,26 +1822,133 @@ impl DiagramSession {
 }
 
 impl DiagramPage {
-    fn container(&self, b: Box2) -> Option<u64> {
-        let (x, y) = b.center();
+    fn container(&self, b: Box2, layer: usize) -> Option<u64> {
+        self.container_except(b, layer, &HashSet::new())
+    }
+    fn container_except(&self, b: Box2, layer: usize, excluded: &HashSet<u64>) -> Option<u64> {
         let hidden = self.hidden();
         self.nodes
             .iter()
-            .rev()
-            .find(|n| !hidden.contains(&n.id) && n.frame == Some(false) && n.bounds.contains(x, y))
+            .filter(|n| {
+                let f = n.bounds;
+                !hidden.contains(&n.id)
+                    && !excluded.contains(&n.id)
+                    && n.layer == layer
+                    && n.frame == Some(false)
+                    && (f.w > b.w || f.h > b.h)
+                    && f.contains(b.x, b.y)
+                    && f.contains(b.x + b.w, b.y + b.h)
+            })
+            .min_by(|a, b| (a.bounds.w * a.bounds.h).total_cmp(&(b.bounds.w * b.bounds.h)))
             .map(|n| n.id)
     }
-    fn descendants(&self, id: u64) -> HashSet<u64> {
-        self.below(vec![id])
+    /// Apply one coherent edit so selected frames and their descendants travel once.
+    fn translated(&self, proposed: &[(usize, Box2)]) -> Result<Self> {
+        let mut page = self.clone();
+        let hidden = self.hidden();
+        let mut shifts = HashMap::new();
+        let parents: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.group_id)).collect();
+        for &(i, b) in proposed {
+            let n = &self.nodes[i];
+            if hidden.contains(&n.id) {
+                continue;
+            }
+            shifts.insert(n.id, (b.x - n.bounds.x, b.y - n.bounds.y));
+        }
+        let mut moves = HashMap::new();
+        for n in &mut page.nodes {
+            let mut cursor = Some(n.id);
+            let mut delta = None;
+            for _ in 0..=64 {
+                let Some(id) = cursor else { break };
+                if let Some(&d) = shifts.get(&id) {
+                    delta = Some(d);
+                }
+                cursor = parents.get(&id).copied().flatten();
+            }
+            if let Some((dx, dy)) = delta {
+                ensure!(!n.locked, "locked child");
+                n.bounds.x += dx;
+                n.bounds.y += dy;
+                validate_box(n.bounds)?;
+                moves.insert(n.id, (dx, dy));
+            }
+        }
+        for &(i, _) in proposed {
+            let n = &page.nodes[i];
+            if hidden.contains(&n.id) {
+                continue;
+            }
+            // Resizing can place an ancestor entirely inside one of its descendants.
+            let descendants = if n.frame.is_some() {
+                page.below(vec![n.id])
+            } else {
+                HashSet::new()
+            };
+            page.nodes[i].group_id = page.container_except(n.bounds, n.layer, &descendants);
+        }
+        for e in &mut page.edges {
+            let delta = |end: Option<(u64, Port)>| {
+                end.and_then(|(id, _)| moves.get(&id))
+                    .copied()
+                    .unwrap_or_default()
+            };
+            let a = delta(e.from_node);
+            let b = delta(e.to_node);
+            if a != b && !e.waypoints.is_empty() {
+                e.waypoints.clear();
+                e.orthogonal = true;
+            } else if a != (0., 0.) {
+                for (x, y) in &mut e.waypoints {
+                    *x += a.0;
+                    *y += a.1;
+                    ensure!(
+                        x.abs() <= MAX_COORD && y.abs() <= MAX_COORD,
+                        "waypoint outside canvas limits"
+                    );
+                }
+            }
+        }
+        Ok(page)
+    }
+    pub(crate) fn parent_first(&self) -> Result<Vec<&DiagramNode>> {
+        // Keep the existing z-order unless a child precedes its parent.
+        let indexed: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n)).collect();
+        let mut seen = HashSet::new();
+        let mut result = Vec::with_capacity(self.nodes.len());
+        let mut pending = Vec::new();
+        for node in &self.nodes {
+            let mut current = node;
+            while !seen.contains(&current.id) {
+                ensure!(pending.len() < 62, "invalid frame depth or cycle");
+                pending.push(current);
+                let Some(id) = current.group_id else { break };
+                current = *indexed
+                    .get(&id)
+                    .ok_or_else(|| anyhow::anyhow!("missing parent"))?;
+            }
+            for n in pending.drain(..).rev() {
+                seen.insert(n.id);
+                result.push(n);
+            }
+        }
+        Ok(result)
     }
     pub(crate) fn hidden(&self) -> HashSet<u64> {
-        self.below(
+        let mut hidden = self.below(
             self.nodes
                 .iter()
                 .filter(|n| n.frame == Some(true))
                 .map(|n| n.id)
                 .collect(),
-        )
+        );
+        hidden.extend(
+            self.nodes
+                .iter()
+                .filter(|n| self.layers[n.layer].hidden)
+                .map(|n| n.id),
+        );
+        hidden
     }
     fn below(&self, mut roots: Vec<u64>) -> HashSet<u64> {
         if roots.is_empty() {
@@ -1688,6 +1973,9 @@ impl DiagramPage {
         result
     }
 
+    pub fn background_color(&self) -> Option<Color> {
+        self.background.as_deref().and_then(crate::formats::color)
+    }
     /// Lower just this page, independent of the rest of the session.
     pub fn lower(&self) -> Result<Page> {
         self.lower_with_frame_ink(None)
@@ -1696,6 +1984,13 @@ impl DiagramPage {
         let dp = self;
         let mut page = Page::new(&dp.name, dp.width, dp.height);
         // 1. Render shapes & labels in z-order.
+        if let Some(bg) = dp.background_color() {
+            for mut shape in preset("rect", Box2::new(0., 0., dp.width, dp.height), &[])? {
+                shape.stroke = None;
+                shape.recolor(bg);
+                page.items.push(Item::Shape(shape));
+            }
+        }
         let hidden = dp.hidden();
         for node in dp.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
             let mut group_items = Vec::new();
@@ -1709,7 +2004,11 @@ impl DiagramPage {
                 .and_then(crate::cloud::style_sign)
             {
                 group_items.push(crate::cloud::place(
-                    crate::cloud::colored_symbol(name, node.stroke)?,
+                    if node.stroke == crate::cloud::SIGN_INK && node.art.is_some() {
+                        crate::cloud::symbol(name, true)?
+                    } else {
+                        crate::cloud::colored_symbol(name, node.stroke)?
+                    },
                     node.bounds,
                 ));
             } else if let Some(raster) = &node.raster {
@@ -1722,11 +2021,7 @@ impl DiagramPage {
                 group_items.push(crate::cloud::placeholder(
                     raw,
                     node.bounds,
-                    ink.unwrap_or(if node.text_color[0] > 150 {
-                        crate::cloud::DARK_SIGN_INK
-                    } else {
-                        crate::cloud::SIGN_INK
-                    }),
+                    ink.unwrap_or_else(|| crate::picture::PictureOptions::default().frame_ink(dp)),
                 )?);
             } else if node.kind != NodeKind::TextBox {
                 let mut shapes = if node.frame.is_some() {
@@ -1739,7 +2034,17 @@ impl DiagramPage {
                         )],
                     )?
                 } else {
-                    preset(node.kind.preset_name(), node.bounds, &[])?
+                    let adj = node.radius.map(|v| {
+                        [(
+                            "adj",
+                            (100000. * v / node.bounds.w.min(node.bounds.h)).min(50000.) as f64,
+                        )]
+                    });
+                    preset(
+                        node.kind.preset_name(),
+                        node.bounds,
+                        adj.as_slice().as_flattened(),
+                    )?
                 };
                 for sh in &mut shapes {
                     match node.fill {
@@ -1764,10 +2069,9 @@ impl DiagramPage {
             if node.frame.is_some() && node.bounds.w >= 54. && node.bounds.h >= 36. {
                 let b = node.bounds;
                 let key = node.frame_symbol();
-                let dark = node.text_color[0] > 150;
                 let icon = match ink {
                     Some(c) => crate::cloud::colored_symbol(key, c)?,
-                    None => crate::cloud::symbol(key, dark)?,
+                    None => crate::cloud::symbol(key, node.text_color[0] > 150)?,
                 };
                 group_items.push(crate::cloud::place(
                     icon,
@@ -1780,6 +2084,32 @@ impl DiagramPage {
                 ));
             }
             if !node.label.trim().is_empty() {
+                let mut bounds = node.caption_bounds();
+                let mut title = node.label.as_str();
+                if node.headline
+                    && let Some((first, rest)) = title.split_once('\n')
+                {
+                    title = first;
+                    bounds.y -= node.font_size * 0.62;
+                    let mut sub = node.caption_bounds();
+                    sub.y += node.font_size * 0.75;
+                    group_items.push(Item::Text(TextBox {
+                        align: Align::Center,
+                        anchor: Anchor::Middle,
+                        bounds: sub,
+                        text: rest.into(),
+                        font: "Alexandria".into(),
+                        size: (node.font_size * 0.72).max(1.),
+                        color: match (node.fill, node.text_color) {
+                            (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
+                            (Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
+                            _ => node.text_color,
+                        },
+                        rtl: node.rtl,
+                        eastern_digits: false,
+                        ..Default::default()
+                    }));
+                }
                 group_items.push(Item::Text(TextBox {
                     align: if node.frame.is_some() {
                         if rtl { Align::Right } else { Align::Left }
@@ -1792,9 +2122,15 @@ impl DiagramPage {
                     } else {
                         [4.; 4]
                     },
-                    bounds: node.caption_bounds(),
-                    text: node.label.clone(),
-                    bold: node.frame.is_some(),
+                    bounds,
+                    bold: node.headline,
+                    font: if node.headline {
+                        "Alexandria".into()
+                    } else {
+                        node.font_family.into()
+                    },
+                    eastern_digits: false,
+                    text: title.into(),
                     size: node.font_size,
                     color: node.text_color,
                     rtl: node.rtl,
@@ -1802,13 +2138,11 @@ impl DiagramPage {
                 }));
             }
             if let Some(name) = node.service_name() {
-                let mut bounds = node.caption_bounds();
-                if !node.label.trim().is_empty() {
-                    bounds.y += node.font_size * 1.28;
-                }
+                let bounds = node.service_bounds();
                 group_items.push(Item::Text(TextBox {
                     bounds,
                     text: name,
+                    font: node.font_family.into(),
                     color: node.text_color,
                     size: node.font_size,
                     rtl: Some(false),
@@ -1832,7 +2166,7 @@ impl DiagramPage {
         }
         // 2. Render connectors & edge labels.
         for edge in &dp.edges {
-            if edge.hidden(&hidden) {
+            if edge.hidden(&hidden) || dp.layers[edge.layer].hidden {
                 continue;
             }
             let pts = compute_edge_points(dp, edge);
@@ -1844,13 +2178,18 @@ impl DiagramPage {
                     });
                 }
                 if !edge.label.trim().is_empty() {
-                    let (mx, my) = polyline_midpoint(&pts);
+                    let (mx, my) = label_position(edge, &pts);
                     page.items.push(Item::Text(TextBox {
                         align: Align::Center,
                         anchor: Anchor::Middle,
                         bounds: Box2::new(mx - 60.0, my - 14.0, 120.0, 28.0),
                         text: edge.label.clone(),
-                        size: 12.0,
+                        size: if edge.curved { 14. } else { 12. },
+                        font: if edge.curved {
+                            "Alexandria".into()
+                        } else {
+                            String::new()
+                        },
                         color: edge.stroke.color,
                         rtl: edge.rtl,
                         ..TextBox::default()
@@ -1859,6 +2198,19 @@ impl DiagramPage {
             }
         }
         Ok(page)
+    }
+}
+
+pub(crate) fn label_position(edge: &DiagramEdge, pts: &[(f32, f32)]) -> (f32, f32) {
+    let (x, y) = polyline_midpoint(pts);
+    if !edge.curved {
+        return (x, y);
+    }
+    let (a, b) = (pts[0], pts[pts.len() - 1]);
+    if (a.0 - b.0).abs() < (a.1 - b.1).abs() {
+        (x + if edge.rtl == Some(true) { -36. } else { 36. }, y)
+    } else {
+        (x, y - 15.)
     }
 }
 
@@ -1888,6 +2240,17 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     let mut pts = Vec::new();
     if let Some(s) = start {
         pts.push(s);
+    }
+    if edge.curved
+        && let (Some(a), Some(b)) = (start, end)
+    {
+        return curve(
+            a,
+            b,
+            &edge.waypoints,
+            edge.from_node.is_some_and(|(_, p)| p.is_vertical()),
+            edge.to_node.is_some_and(|(_, p)| p.is_vertical()),
+        );
     }
     if edge.orthogonal && edge.waypoints.is_empty() {
         if let (Some(s), Some(e)) = (start, end) {
@@ -1926,11 +2289,59 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     pts
 }
 
+pub(crate) fn curve_controls(
+    a: (f32, f32),
+    b: (f32, f32),
+    vertical_start: bool,
+    vertical_end: bool,
+) -> [(f32, f32); 2] {
+    let m = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+    [
+        if vertical_start {
+            (a.0, m.1)
+        } else {
+            (m.0, a.1)
+        },
+        if vertical_end { (b.0, m.1) } else { (m.0, b.1) },
+    ]
+}
+
+// Bound tessellation independently of page dimensions and waypoint count.
+pub(crate) fn curve(
+    a: (f32, f32),
+    b: (f32, f32),
+    via: &[(f32, f32)],
+    vertical_start: bool,
+    vertical_end: bool,
+) -> Vec<(f32, f32)> {
+    let mid = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+    let auto = curve_controls(a, b, vertical_start, vertical_end);
+    let controls = if via.is_empty() { &auto[..] } else { via };
+    let mut out = vec![a];
+    let mut start = a;
+    let steps = (48 / controls.len()).max(1);
+    for (i, &c) in controls.iter().enumerate() {
+        let end = controls.get(i + 1).map_or(b, |&next| mid(c, next));
+        for j in 1..=steps {
+            let t = j as f32 / steps as f32;
+            let u = 1. - t;
+            out.push((
+                u * u * start.0 + 2. * u * t * c.0 + t * t * end.0,
+                u * u * start.1 + 2. * u * t * c.1 + t * t * end.1,
+            ));
+        }
+        start = end;
+    }
+    out
+}
+
 fn session_text_bytes(pages: &[DiagramPage]) -> usize {
     pages
         .iter()
         .map(|p| {
             p.name.len()
+                + p.background.as_ref().map_or(0, String::len)
+                + p.layers.iter().map(|l| l.name.len()).sum::<usize>()
                 + p.nodes
                     .iter()
                     .map(|n| n.label.len())
@@ -1947,7 +2358,10 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
     pages
         .iter()
         .map(|p| {
-            128 + p.name.len()
+            128 + p.layers.len() * 64
+                + p.name.len()
+                + p.background.as_ref().map_or(0, String::len)
+                + p.layers.iter().map(|l| l.name.len()).sum::<usize>()
                 + p.nodes
                     .iter()
                     .map(|n| {
@@ -2040,11 +2454,27 @@ impl DiagramNode {
             .transpose()
     }
     pub(crate) fn service_name(&self) -> Option<String> {
+        if self.art.is_some() || self.raster.is_some() {
+            return None;
+        }
         crate::cloud::service_name(self.cloud_style.as_deref()?, &self.label)
+    }
+    pub(crate) fn service_bounds(&self) -> Box2 {
+        let mut b =
+            crate::cloud::caption(self.bounds, self.cloud_style.as_deref().unwrap_or_default());
+        if b.y >= self.bounds.y && !self.label.trim().is_empty() {
+            b.y += self.font_size * 1.28;
+        }
+        b
     }
     pub(crate) fn caption_bounds(&self) -> Box2 {
         if let Some(raw) = self.cloud_style.as_deref() {
-            crate::cloud::caption(self.bounds, raw)
+            let mut b = crate::cloud::caption(self.bounds, raw);
+            if b.y < self.bounds.y && self.service_name().is_some() && !self.label.trim().is_empty()
+            {
+                b.y -= self.font_size * 1.28;
+            }
+            b
         } else if self.frame.is_some() {
             Box2 {
                 h: 36.,

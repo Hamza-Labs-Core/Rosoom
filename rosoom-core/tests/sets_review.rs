@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: MPL-2.0
+use rosoom_core::{
+    Item,
+    cloud::{Library, MAX_ART_BYTES, PRODUCTS, read_svg},
+    edit::DiagramSession,
+    write::{write_drawio, write_svg},
+};
+use std::io::{Cursor, Write};
+
+fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, data) in entries {
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+const SIMPLE_SVG: &[u8] =
+    br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#123456"/></svg>"##;
+
+#[test]
+fn nested_effects_never_panic_or_silently_change_a_logo() {
+    for tag in ["clipPath", "mask", "pattern", "marker"] {
+        for depth in 0..8 {
+            let svg = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><use href="#c">{}<{tag} id="c"><rect width="1" height="1"/></{tag}>{}</use></svg>"##,
+                "<g>".repeat(depth),
+                "</g>".repeat(depth)
+            );
+            assert!(rosoom_core::parse(svg.as_bytes()).is_err());
+            assert!(read_svg(svg.as_bytes()).is_err());
+        }
+    }
+}
+#[test]
+fn zip_index_and_stream_limits() {
+    for path in ["C:/s3.svg", r"foo\s3.svg", "../s3.svg", "/s3.svg"] {
+        assert!(Library::from_zip("aws", &make_zip(&[(path, SIMPLE_SVG)]), |_, _| true).is_err());
+    }
+    let bomb = make_zip(&[("s3.svg", &vec![b' '; MAX_ART_BYTES + 1])]);
+    assert!(bomb.len() < 2048);
+    assert!(Library::from_zip("aws", &bomb, |_, _| true).is_err());
+    let bad = br#"<svg><mask/></svg>"#;
+    for entries in [
+        [("s3.svg", SIMPLE_SVG), ("S3.svg", bad), ("rds.svg", bad)],
+        [("S3.svg", bad), ("s3.svg", SIMPLE_SVG), ("rds.svg", bad)],
+    ] {
+        let mut lib = Library::from_zip("aws", &make_zip(&entries), |_, _| true).unwrap();
+        assert!(lib.lookup("shape=mxgraph.aws4.s3;").is_some());
+        assert_eq!(
+            lib.unsupported.into_iter().collect::<Vec<_>>(),
+            ["Amazon RDS"]
+        );
+    }
+}
+#[test]
+fn large_icon_and_forty_logos_reopen() {
+    let mut big_svg =
+        String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">"#);
+    let mut d = String::from("M0 0");
+    for i in 0..6200 {
+        d.push_str(&format!(" L{} {}", i % 64, (i / 64) % 64));
+    }
+    big_svg.push_str(&format!(
+        r##"<path d="{d}" fill="none" stroke="#111111"/></svg>"##
+    ));
+    assert!(big_svg.len() > 32768 && big_svg.len() < MAX_ART_BYTES);
+    read_svg(big_svg.as_bytes()).unwrap();
+    let mut med_svg =
+        String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">"#);
+    let mut d2 = String::from("M0 0");
+    for i in 0..500 {
+        d2.push_str(&format!(" L{} {}", i % 64, (i / 64) % 64));
+    }
+    med_svg.push_str(&format!(
+        r##"<path d="{d2}" fill="none" stroke="#111111"/></svg>"##
+    ));
+    assert!(med_svg.len() < 10_000);
+    let zip = make_zip(&[("icons/Arch_Amazon-S3_64.svg", med_svg.as_bytes())]);
+    let mut lib = Library::from_zip("aws", &zip, |_, _| true).unwrap();
+    let s3 = PRODUCTS.iter().find(|p| p.name == "Amazon S3").unwrap();
+    let mut session = DiagramSession::new_blank(1000., 600.).unwrap();
+    for i in 0..40 {
+        session
+            .drop_product(0, 0, s3, 80. * i as f32, 40., false)
+            .unwrap();
+    }
+    session.apply_icons(&mut lib, false);
+    // Screen/PNG/PDF lowering succeeds
+    assert!(session.to_document().is_ok());
+    let svg = write_svg(&session, 0).unwrap();
+    assert!(svg.len() > 32768);
+    assert_eq!(svg.matches("<path ").count(), 40);
+    rosoom_core::parse(svg.as_bytes()).unwrap();
+}
+
+#[test]
+fn product_styles_and_bundled_pod() {
+    for style in [
+        "shape=mxgraph.gcp2.doubleRect;prIcon=compute_engine;",
+        "shape=mxgraph.cisco19.rect;prIcon=router;",
+        "shape=mxgraph.oci.id;prIcon=compute;",
+    ] {
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" style="{style}"><mxGeometry x="10" y="10" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#
+        );
+        assert!(
+            DiagramSession::from_drawio(xml.as_bytes()).is_ok(),
+            "expected from_drawio to load {style}"
+        );
+    }
+
+    // img/lib/kubernetes/pod.svg is treated as generic Service fallback with no service name
+    let k8s_xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" value="MyPod" style="shape=image;image=img/lib/kubernetes/pod.svg;"><mxGeometry x="10" y="10" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let s = DiagramSession::from_drawio(k8s_xml.as_bytes()).unwrap();
+    let svg = write_svg(&s, 0).unwrap();
+    assert!(svg.contains("#326ce5"));
+}
+
+#[test]
+fn captions_follow_art_availability() {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" value="Orders bucket" style="shape=mxgraph.aws4.s3;verticalLabelPosition=top;verticalAlign=bottom;fontSize=16;"><mxGeometry x="100" y="100" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let zip = make_zip(&[("icons/Arch_Amazon-S3_64.svg", SIMPLE_SVG)]);
+    let mut lib = Library::from_zip("aws", &zip, |_, _| true).unwrap();
+    let doc = s.to_document().unwrap();
+    let labels: Vec<_> = doc.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| if let Item::Text(t) = i { Some(t) } else { None })
+        .collect();
+    assert_eq!(labels.len(), 2);
+    assert!(labels.iter().all(|t| t.bounds.y + t.bounds.h <= 100.));
+    assert_ne!(labels[0].bounds.y, labels[1].bounds.y);
+    s.apply_icons(&mut lib, false);
+    assert!(!write_svg(&s, 0).unwrap().contains("Amazon S3"));
+    let html = xml
+        .replace("Orders bucket", "My &lt;b&gt;Amazon S3&lt;/b&gt;")
+        .replace("fontSize=16", "html=1;fontSize=16");
+    let s = DiagramSession::from_drawio(html.as_bytes()).unwrap();
+    assert_eq!(write_svg(&s, 0).unwrap().matches("Amazon S3").count(), 1);
+}
+
+#[test]
+fn product_names_stay_ltr() {
+    let s3 = PRODUCTS.iter().find(|p| p.name == "Amazon S3").unwrap();
+    let mut s = DiagramSession::new_blank(400., 300.).unwrap();
+    s.drop_product(0, 0, s3, 40., 40., true).unwrap();
+    let svg_before = write_svg(&s, 0).unwrap();
+    let xml = write_drawio(&s).unwrap();
+    let reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let svg_after = write_svg(&reopened, 0).unwrap();
+    assert!(!svg_before.contains(r#"direction="rtl""#));
+    assert!(!svg_after.contains(r#"direction="rtl""#));
+}
+
+#[test]
+fn png_variants_use_largest_before_spending_budget() {
+    let png = |side: u32| {
+        let mut bytes = vec![];
+        let mut encoder = png::Encoder::new(&mut bytes, side, side);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&vec![180; side as usize * side as usize * 4])
+            .unwrap();
+        bytes
+    };
+    let mut small = png(8);
+    small.resize(245000, 0);
+    let big = png(64);
+    let paths: Vec<_> = (0..70).map(|i| format!("folder{i}/s3_16.png")).collect();
+    let mut entries: Vec<_> = paths
+        .iter()
+        .map(|name| (name.as_str(), small.as_slice()))
+        .collect();
+    entries.push(("z/s3_64.png", &big));
+    let mut library = Library::from_zip("aws", &make_zip(&entries), |_, _| true).unwrap();
+    let style = "shape=mxgraph.aws4.s3;";
+    assert_eq!(
+        library.lookup_png(style, false).unwrap(),
+        rosoom_core::cloud::Raster::decode(&big).unwrap()
+    );
+    assert_eq!(library.missing_label(style, false), None);
+    let input = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" vertex="1" parent="1" value="Archive" style="shape=mxgraph.aws4.s3;"><mxGeometry x="32" y="20" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let mut doc = DiagramSession::from_drawio(input.as_bytes()).unwrap();
+    doc.apply_icons(&mut library, false);
+    let export = write_svg(&doc, 0).unwrap();
+    assert!(!export.contains("Amazon S3"));
+    assert!(export.contains("data:image/png;base64,"));
+    assert!(
+        rosoom_core::parse(export.as_bytes())
+            .unwrap()
+            .external
+            .is_empty()
+    );
+}

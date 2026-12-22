@@ -267,6 +267,63 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     let mut boxes = HashMap::new();
     let mut rotations: HashMap<&str, f32> = HashMap::new();
     let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
+    // Resolve ancestors before painting. A parent may be later in z-order.
+    let parents: HashMap<_, _> = cells
+        .clone()
+        .filter_map(|c| cell_id(c).map(|id| (id, c)))
+        .collect();
+    let mut hidden = std::collections::HashSet::new();
+    let mut offsets = HashMap::new();
+    for c in cells.clone() {
+        let Some(id) = cell_id(c) else {
+            continue;
+        };
+        if field(c, "visible") == Some("0") {
+            hidden.insert(id);
+        }
+        let mut cursor = field(c, "parent");
+        let (mut dx, mut dy) = (0., 0.);
+        for _ in 0..64 {
+            let Some(parent) = cursor.and_then(|k| parents.get(k)).copied() else {
+                break;
+            };
+            if field(parent, "visible") == Some("0")
+                || field(parent, "collapsed") == Some("1")
+                || field(parent, "style")
+                    .unwrap_or("")
+                    .split(';')
+                    .any(|p| p == "rosoomFrame=1")
+            {
+                hidden.insert(id);
+                break;
+            }
+            if field(parent, "vertex") == Some("1")
+                && let Some(g) = parent.children().find(|n| tag(*n) == "mxGeometry")
+            {
+                dx += val(g, "x", 0.)?;
+                dy += val(g, "y", 0.)?;
+            }
+            cursor = field(parent, "parent");
+        }
+        offsets.insert(id, (dx, dy));
+    }
+    let cells = cells.filter(|n| {
+        ![cell_id(*n), field(*n, "source"), field(*n, "target")]
+            .into_iter()
+            .flatten()
+            .any(|id| hidden.contains(id))
+    });
+    let background = field(m, "background").and_then(color);
+    let sign_ink = background.map_or(crate::cloud::SIGN_INK, |bg| {
+        crate::picture::PictureOptions::sign_ink([bg; 2])
+    });
+    if let Some(bg) = background {
+        for mut shape in preset("rect", Box2::new(0., 0., p.width, p.height), &[])? {
+            shape.stroke = None;
+            shape.recolor(bg);
+            p.items.push(Item::Shape(shape));
+        }
+    }
     let edge_ids: std::collections::HashSet<_> = cells
         .clone()
         .filter(|n| field(*n, "edge") == Some("1"))
@@ -285,10 +342,9 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         else {
             continue;
         };
-        if let Some(parent) = field(c, "parent").and_then(|id| boxes.get(id)).copied() {
-            let a: Box2 = parent;
-            b.x += a.x;
-            b.y += a.y;
+        if let Some(&(dx, dy)) = cell_id(c).and_then(|id| offsets.get(id)) {
+            b.x += dx;
+            b.y += dy;
         }
         if b.x.abs() > 100000. || b.y.abs() > 100000. {
             continue;
@@ -337,22 +393,41 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         };
         let item_start = p.items.len();
         let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
-        let sign = crate::cloud::sign_key(key);
+        let sign = crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key));
         let product = crate::cloud::display_name(raw);
         if let Some(name) = sign {
-            p.items
-                .push(crate::cloud::place(crate::cloud::symbol(name, false)?, b));
+            p.items.push(crate::cloud::place(
+                crate::cloud::colored_symbol(
+                    name,
+                    apply_opacity(
+                        st.get("rosoomStroke")
+                            .and_then(|s| color(s))
+                            .unwrap_or(crate::cloud::SIGN_INK),
+                        "strokeOpacity",
+                    ),
+                )?,
+                b,
+            ));
         } else if let Some(icon) = icon {
             p.items.push(crate::cloud::place(icon.light.load()?, b));
         } else if product.is_some() {
-            p.items
-                .push(crate::cloud::placeholder(raw, b, crate::cloud::SIGN_INK)?);
+            p.items.push(crate::cloud::placeholder(raw, b, sign_ink)?);
         } else if let Some(url) = st.get("image") {
             reference(d, &mut p, b, url, false)?
         } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
             reference(d, &mut p, b, key, false)?
         } else if key != "text" {
-            let Ok(shapes) = preset(kind, b, &[]) else {
+            let radius = if st.get("absoluteArcSize") == Some(&"1") {
+                st.get("arcSize").and_then(|v| num(v).ok()).map(|v| v * 0.5)
+            } else if st.contains_key("rosoomFrame") {
+                Some(8.)
+            } else {
+                None
+            };
+            let adj = radius
+                .filter(|_| kind == "roundRect")
+                .map(|v| [("adj", (100000. * v / b.w.min(b.h)).clamp(0., 50000.) as f64)]);
+            let Ok(shapes) = preset(kind, b, adj.as_slice().as_flattened()) else {
                 continue;
             };
             let stroke_w = st
@@ -404,22 +479,28 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
         }
-        caption(
-            &mut p,
-            if icon.is_some() || sign.is_some() || product.is_some() {
-                crate::cloud::caption(b, raw)
+        let label = content(cell_label(c), st.get("html") == Some(&"1"));
+        let name = crate::cloud::service_name(raw, &label);
+        let mut bounds = if icon.is_some() || sign.is_some() || product.is_some() {
+            crate::cloud::caption(b, raw)
+        } else {
+            b
+        };
+        let mut service_bounds = bounds;
+        if name.is_some() && !label.trim().is_empty() {
+            let gap = st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.) * 1.28;
+            if bounds.y < b.y {
+                bounds.y -= gap;
             } else {
-                b
-            },
-            cell_label(c),
-            &st,
-        )?;
-        if let Some(service) = crate::cloud::service_name(raw, cell_label(c)) {
-            let mut bounds = crate::cloud::caption(b, raw);
-            if !cell_label(c).trim().is_empty() {
-                bounds.y += st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.) * 1.28;
+                service_bounds.y += gap;
             }
-            caption(&mut p, bounds, &service, &st)?;
+        }
+        caption(&mut p, bounds, cell_label(c), &st)?;
+        if let Some(service) = name {
+            let mut service_style = st.clone();
+            service_style.insert("html", "0");
+            service_style.insert("textDirection", "ltr");
+            caption(&mut p, service_bounds, &service, &service_style)?;
         }
         if let Some(rot) = rot {
             let items = p.items.split_off(item_start);
@@ -518,6 +599,15 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             points.extend_from_slice(&waypoints);
             points.push(clip_vertex(dst.1, dst.2, dst.0, last_toward));
         }
+        if st.get("curved") == Some(&"1") {
+            points = crate::edit::curve(
+                points[0],
+                points[points.len() - 1],
+                &waypoints,
+                st.get("exitX").and_then(|x| num(x).ok()) == Some(0.5),
+                st.get("entryX").and_then(|x| num(x).ok()) == Some(0.5),
+            );
+        }
         let stroke = edge_stroke(&st);
         let id = field(c, "id").unwrap_or("");
         let (x, y) = edge_position(&points, 0.5, 0.);
@@ -609,31 +699,47 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
     let doc = xml(std::str::from_utf8(bytes)?)?;
+    let mut diagrams = doc
+        .root_element()
+        .children()
+        .filter(|n| tag(*n) == "diagram");
     let mut pages = Vec::new();
     let mut next_id = 2;
     visit_models(doc.root_element(), |m, name| {
         ensure!(tag(m) == "mxGraphModel", "expected graph");
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
         ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
+        let mut keys = HashMap::new();
+        let key_offset = |cell: Node| cell.range().start - m.range().start;
         let mut page = DiagramPage {
-            background: field(m, "background").and_then(color),
+            origin: Default::default(),
+            background: field(m, "background").map(str::to_owned),
             name: name.to_owned(),
             width: val(m, "pageWidth", 850.)?,
             height: val(m, "pageHeight", 1100.)?,
             nodes: vec![],
             edges: vec![],
+            layers: vec![],
         };
         // Index first so parent offsets are independent of XML order. Bound
         // ancestor work even for cyclic or adversarial parent references.
         let mut indexed = HashMap::new();
-        let mut layers = 0;
+        let mut layers = HashMap::new();
         for c in cells.clone() {
-            if field(c, "parent") == Some("0")
+            let layer = field(c, "parent") == Some("0")
                 && field(c, "vertex") != Some("1")
-                && field(c, "edge") != Some("1")
-            {
-                layers += 1;
-                simplified |= layers > 1;
+                && field(c, "edge") != Some("1");
+            if layer {
+                let name = cell_label(c);
+                ensure!(name.len() <= 128, "layer name limit");
+                keys.insert(key_offset(c), (page.layers.len() + 1).to_string());
+                layers.insert(cell_id(c).context("layer id")?, page.layers.len());
+                page.layers.push(crate::edit::Layer {
+                    name: name.to_owned(),
+                    hidden: field(c, "visible") == Some("0"),
+                    locked: matches!(field(c, "locked"), Some("1" | "true"))
+                        || style(field(c, "style").unwrap_or_default()).get("locked") == Some(&"1"),
+                });
             }
             if let Some(id) = cell_id(c) {
                 ensure!(indexed.insert(id, c).is_none(), "duplicate cell id");
@@ -645,40 +751,57 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     "links require the viewer"
                 );
                 ensure!(
-                    !matches!(field(object, "locked"), Some("1" | "true"))
-                        && !matches!(st.get("locked").copied(), Some("1" | "true"))
-                        && st.get("movable") != Some(&"0")
-                        && st.get("editable") != Some(&"0"),
+                    layer
+                        || !matches!(field(object, "locked"), Some("1" | "true"))
+                            && !matches!(st.get("locked").copied(), Some("1" | "true"))
+                            && st.get("movable") != Some(&"0")
+                            && st.get("editable") != Some(&"0"),
                     "locked objects require the viewer"
                 );
                 ensure!(
-                    field(object, "visible") != Some("0")
-                        && field(object, "collapsed") != Some("1"),
+                    (layer || field(object, "visible") != Some("0"))
+                        && (field(object, "collapsed") != Some("1")
+                            || st.contains_key("rosoomFrame")),
                     "hidden or collapsed content requires the viewer"
                 );
             }
             simplified |= wrapper(c) != c
+                || (field(c, "edge") == Some("1") && st.get("rounded") == Some(&"1"))
+                || (field(c, "vertex") == Some("1") && st.get("dashed") == Some(&"1"))
                 || st.get("html") == Some(&"1")
-                || st.keys().any(|k| {
-                    matches!(
-                        *k,
-                        "gradientColor" | "fontFamily" | "fontStyle" | "shadow" | "curved"
-                    )
-                })
-                || st.get("align").is_some_and(|v| *v != "center")
-                || st.get("verticalAlign").is_some_and(|v| *v != "middle")
-                || (field(c, "vertex") != Some("1")
+                || st.keys().any(|k| matches!(*k, "gradientColor" | "shadow"))
+                || (!st.contains_key("rosoomFrame")
+                    && st.get("align").is_some_and(|v| *v != "center"))
+                || (!st.contains_key("rosoomFrame")
+                    && !st.contains_key("verticalLabelPosition")
+                    && st.get("verticalAlign").is_some_and(|v| *v != "middle"))
+                || st.get("fontFamily").is_some_and(|v| *v != "Alexandria")
+                || st.get("fontStyle").is_some_and(|v| *v != "1")
+                || (!layer
+                    && field(c, "vertex") != Some("1")
                     && field(c, "edge") != Some("1")
                     && !cell_label(c).is_empty());
         }
-        let parent_offset = |cell: Node| -> Result<(f32, f32)> {
+        if page.layers.is_empty() {
+            page.layers.push(crate::edit::Layer {
+                name: String::new(),
+                hidden: false,
+                locked: false,
+            });
+        }
+        let parent_offset = |cell: Node| -> Result<(f32, f32, usize)> {
             let mut parent = field(cell, "parent");
             let (mut x, mut y) = (0., 0.);
             for _ in 0..64 {
-                let Some(id) = parent else { return Ok((x, y)) };
+                let Some(id) = parent else {
+                    return Ok((x, y, 0));
+                };
+                if let Some(&layer) = layers.get(id) {
+                    return Ok((x, y, layer));
+                }
                 let Some(&p) = indexed.get(id) else {
                     ensure!(matches!(id, "0" | "1"), "missing parent");
-                    return Ok((x, y));
+                    return Ok((x, y, 0));
                 };
                 ensure!(
                     field(p, "edge") != Some("1"),
@@ -705,10 +828,10 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .copied()
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
             let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
-            let sign = crate::cloud::sign_key(key);
+            let sign = crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key));
             let product = crate::cloud::display_name(raw);
             ensure!(
-                product.is_some() || !st.contains_key("image"),
+                icon.is_some() || sign.is_some() || product.is_some() || !st.contains_key("image"),
                 "unsupported image"
             );
             if key == "group" {
@@ -750,7 +873,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .context("missing geometry")?;
             ensure!(field(geom, "relative") != Some("1"), "relative geometry");
             let mut b = bounds(geom)?;
-            let (dx, dy) = parent_offset(c)?;
+            let (dx, dy, layer) = parent_offset(c)?;
             b.x += dx;
             b.y += dy;
             ensure!(
@@ -759,7 +882,10 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             );
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
-                .is_some_and(|p| field(*p, "vertex") == Some("1"));
+                .is_some_and(|p| {
+                    field(*p, "vertex") == Some("1")
+                        && !style(field(*p, "style").unwrap_or("")).contains_key("rosoomFrame")
+                });
             ids.insert(cell_id(c).context("missing id")?, (next_id, b));
             let paint = |key: &str, opacity: &str, default: Color| {
                 let mut rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
@@ -773,6 +899,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 rgba
             };
             let number = |key: &str, default: f32| st.get(key).map_or(Ok(default), |v| num(v));
+            keys.insert(key_offset(c), format!("n{next_id}"));
             page.nodes.push(DiagramNode {
                 id: next_id,
                 kind,
@@ -783,7 +910,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
                     .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
                 stroke: paint(
-                    "strokeColor",
+                    if sign.is_some() && st.contains_key("rosoomStroke") {
+                        "rosoomStroke"
+                    } else {
+                        "strokeColor"
+                    },
                     "strokeOpacity",
                     if sign.is_some() {
                         crate::cloud::SIGN_INK
@@ -798,16 +929,28 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     number("strokeWidth", 1.5)?
                 },
                 font_size: number("fontSize", 16.)?,
+                font_family: if st.get("fontFamily") == Some(&"Alexandria") {
+                    "Alexandria"
+                } else {
+                    ""
+                },
                 text_color: paint("fontColor", "textOpacity", INK),
                 locked: false,
                 group_id: None,
                 cloud_style: (icon.is_some() || sign.is_some() || product.is_some())
                     .then(|| raw.into()),
                 raster: None,
-                art: sign
-                    .map(|name| crate::cloud::symbol(name, false))
-                    .transpose()?,
-                frame: st.get("rosoomFrame").map(|v| *v == "1"),
+                art: None,
+                frame: st
+                    .get("rosoomFrame")
+                    .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),
+                layer,
+                headline: st.get("fontStyle") == Some(&"1"),
+                radius: if st.get("absoluteArcSize") == Some(&"1") {
+                    Some(number("arcSize", 20.)?.max(0.) * 0.5)
+                } else {
+                    None
+                },
             });
             next_id += 1;
         }
@@ -833,7 +976,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             let st = style(field(c, "style").unwrap_or_default());
-            let (dx, dy) = parent_offset(c)?;
+            let (dx, dy, layer) = parent_offset(c)?;
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "vertex") == Some("1"));
@@ -942,11 +1085,36 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 endpoint("source", "sourcePoint", "exitX", "exitY", "target")?;
             let (to_node, to_point) =
                 endpoint("target", "targetPoint", "entryX", "entryY", "source")?;
-            let waypoints = c
+            let mut waypoints = c
                 .descendants()
                 .filter(|n| tag(*n) == "mxPoint" && field(*n, "as").is_none())
                 .map(point)
                 .collect::<Result<Vec<_>>>()?;
+            if st.get("rosoomAutoCurve") == Some(&"1") && st.get("curved") == Some(&"1") {
+                let anchor = |terminal: Option<(u64, Port)>, point| {
+                    terminal
+                        .and_then(|(id, port)| {
+                            page.nodes
+                                .iter()
+                                .find(|n| n.id == id)
+                                .map(|n| port.anchor_on_node(n))
+                        })
+                        .or(point)
+                };
+                if let (Some(a), Some(b)) =
+                    (anchor(from_node, from_point), anchor(to_node, to_point))
+                    && waypoints
+                        == crate::edit::curve_controls(
+                            a,
+                            b,
+                            from_node.is_some_and(|(_, p)| p.is_vertical()),
+                            to_node.is_some_and(|(_, p)| p.is_vertical()),
+                        )
+                {
+                    waypoints.clear();
+                }
+            }
+            keys.insert(key_offset(c), format!("e{next_id}"));
             page.edges.push(DiagramEdge {
                 id: next_id,
                 from_node,
@@ -958,6 +1126,8 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 rtl: direction(&st),
                 stroke: edge_stroke(&st),
                 orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
+                layer,
+                curved: st.get("curved") == Some(&"1"),
             });
             next_id += 1;
         }
@@ -966,6 +1136,12 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         remaining = remaining
             .checked_sub(scene_cost(&page.lower()?.items))
             .context("expanded scene limit")?;
+        page.origin = crate::preserve::Origin::capture(
+            m,
+            diagrams.next(),
+            crate::write::canonical_page(&page, pages.len())?,
+            keys,
+        );
         pages.push(page);
         Ok(())
     })?;

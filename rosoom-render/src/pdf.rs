@@ -4,34 +4,41 @@ use super::*;
 use flate2::{Compression, write::ZlibEncoder};
 use std::io::Write;
 
-pub fn export_pdf(page: &Page, text: &dyn TextEngine) -> Result<Vec<u8>> {
+pub fn export_pdf(
+    page: &rosoom_core::edit::DiagramPage,
+    options: rosoom_core::picture::PictureOptions,
+    text: &dyn TextEngine,
+) -> Result<Vec<u8>> {
+    let view = page.picture_bounds();
     ensure!(
-        page.width.is_finite()
-            && page.height.is_finite()
-            && page.width >= 1.
-            && page.height >= 1.
-            && page.width <= 10000.
-            && page.height <= 10000.,
+        view.w.is_finite()
+            && view.h.is_finite()
+            && view.w >= 1.
+            && view.h >= 1.
+            && view.w <= 10000.
+            && view.h <= 10000.,
         "invalid page size"
     );
-    let scale = (7_950_000. / (page.width * page.height))
+    let scale = (7_950_000. / (view.w * view.h))
         .sqrt()
         .min(4.)
-        .min(8192. / page.width.max(page.height));
-    let w = (page.width * scale).round().max(1.) as u32;
-    let h = (page.height * scale).round().max(1.) as u32;
-    let pix = render(page, w, h, text)?;
+        .min(8192. / view.w.max(view.h));
+    let w = (view.w * scale).round().max(1.) as u32;
+    let h = (view.h * scale).round().max(1.) as u32;
+    let pix = picture(page, options, w, h, text)?;
     let mut stream = ZlibEncoder::new(Vec::new(), Compression::fast());
     let mut row = Vec::with_capacity(3 * w as usize);
     for line in pix.data().chunks_exact(w as usize * 4) {
         row.clear();
         for pixel in line.as_chunks::<4>().0 {
-            row.extend_from_slice(&pixel[..3]);
+            // Flatten premultiplied transparent pixels onto the paper.
+            let paper = 255 - pixel[3];
+            row.extend(pixel[..3].iter().map(|v| v.saturating_add(paper)));
         }
         stream.write_all(&row)?;
     }
     let image = stream.finish()?;
-    let (pw, ph) = (page.width * 0.75, page.height * 0.75);
+    let (pw, ph) = (view.w * 0.75, view.h * 0.75);
     let content = format!("q {pw} 0 0 {ph} 0 0 cm /PageImage Do Q\n");
     let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
@@ -67,8 +74,7 @@ mod tests {
     #[test]
     fn embedded_cluster() -> Result<()> {
         let s = rosoom_core::cloud::Starter::Cluster.create(true)?;
-        let doc = s.to_document()?;
-        let bytes = export_pdf(&doc.pages[0], &LocalText)?;
+        let bytes = export_pdf(&s.pages()[0], Default::default(), &LocalText)?;
         assert!(bytes.starts_with(b"%PDF-1.4"));
         assert!(bytes.ends_with(b"%%EOF\n"));
         let t = String::from_utf8_lossy(&bytes);

@@ -1,0 +1,47 @@
+{
+  "description": "Real-world .drawio diagrams fetched at test time from permissive open-source repositories. Never committed to this repository.",
+  "files": [
+    {
+      "name": "ext-workflow-flowchart",
+      "source": "jgraph/drawio-diagrams",
+      "license": "Apache-2.0",
+      "url": "https://raw.githubusercontent.com/jgraph/drawio-diagrams/844e04e13de45dec8e5c57b503b66ef859517bca/examples/WorkflowFlowchart.xml",
+      "sha256": "5f31ca858441f3001e2b828d138808cd339ccbabf1b60c744d6cad17b3d08166"
+    },
+    {
+      "name": "ext-org-chart",
+      "source": "jgraph/drawio-diagrams",
+      "license": "Apache-2.0",
+      "url": "https://raw.githubusercontent.com/jgraph/drawio-diagrams/844e04e13de45dec8e5c57b503b66ef859517bca/examples/OrgChart.xml",
+      "sha256": "40b7673d32b0f34c130e8753dc116e87670f184a079fb644ee702f401248e7ba"
+    },
+    {
+      "name": "ext-uml-diagram",
+      "source": "jgraph/drawio-diagrams",
+      "license": "Apache-2.0",
+      "url": "https://raw.githubusercontent.com/jgraph/drawio-diagrams/844e04e13de45dec8e5c57b503b66ef859517bca/examples/UMLdiagram.xml",
+      "sha256": "e7926315d3e1982521efbc30e7e4feae6161b415c4d06f3be9868cc827032d6e"
+    },
+    {
+      "name": "ext-sequence",
+      "source": "jgraph/drawio-diagrams",
+      "license": "Apache-2.0",
+      "url": "https://raw.githubusercontent.com/jgraph/drawio-diagrams/844e04e13de45dec8e5c57b503b66ef859517bca/examples/Sequence.xml",
+      "sha256": "c24baf12f5136b3a6acca2512f7349423f85c42bfd000169eff020aa100b871e"
+    },
+    {
+      "name": "ext-schema",
+      "source": "jgraph/drawio-diagrams",
+      "license": "Apache-2.0",
+      "url": "https://raw.githubusercontent.com/jgraph/drawio-diagrams/844e04e13de45dec8e5c57b503b66ef859517bca/diagrams/schema.xml",
+      "sha256": "815107385a2a1db6c4db27b53e2a975b1df1c1e5374f4f6c17ab58d7bab74eee"
+    },
+    {
+      "name": "ext-mindmap",
+      "source": "jgraph/drawio-diagrams",
+      "license": "Apache-2.0",
+      "url": "https://raw.githubusercontent.com/jgraph/drawio-diagrams/844e04e13de45dec8e5c57b503b66ef859517bca/examples/Mindmap.xml",
+      "sha256": "08d8cd62a9aa4d07561ce445d9356fd6efebd1f445d8788195763e7721555188"
+    }
+  ]
+}

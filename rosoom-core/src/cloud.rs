@@ -7,6 +7,7 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) const MAX_STYLE_BYTES: usize = 12 * 1024;
 pub const MAX_ART_BYTES: usize = 256 * 1024;
 const PREVIEWS: usize = 24;
 #[derive(Clone)]
@@ -24,19 +25,38 @@ impl Artwork {
             #[cfg(not(target_arch = "wasm32"))]
             Self::File(path) => {
                 use std::io::Read;
-                let meta = std::fs::symlink_metadata(path)?;
-                ensure!(
-                    meta.is_file() && meta.len() <= MAX_ART_BYTES as u64,
-                    "invalid icon file"
-                );
                 let mut bytes = Vec::new();
-                std::fs::File::open(path)?
+                open_regular(path)?
                     .take(MAX_ART_BYTES as u64 + 1)
                     .read_to_end(&mut bytes)?;
                 read_svg(&bytes)
             }
         }
     }
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn open_regular(path: &std::path::Path) -> Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let f = opts.open(path)?;
+    let metadata = f.metadata()?;
+    ensure!(metadata.is_file(), "expected regular file");
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        ensure!(metadata.file_attributes() & 0x400 == 0, "reparse point");
+    }
+    Ok(f)
 }
 pub fn read_svg(bytes: &[u8]) -> Result<SvgTree> {
     ensure!(bytes.len() <= MAX_ART_BYTES, "icon size limit");
@@ -59,6 +79,24 @@ pub fn read_svg(bytes: &[u8]) -> Result<SvgTree> {
             .all(|n| n.attributes().all(|a| !a.name().starts_with("on")
                 && (!matches!(a.name(), "href" | "src") || a.value().starts_with('#')))),
         "active content"
+    );
+    // The general viewer simplifies these effects. Artwork must never be
+    // simplified because that can change the maker's mark.
+    ensure!(
+        !root.descendants().any(|n| matches!(
+            n.tag_name().name(),
+            "clipPath" | "mask" | "pattern" | "marker" | "style"
+        ) || n.attributes().any(|a| matches!(
+            a.name(),
+            "mask"
+                | "clip-path"
+                | "filter"
+                | "marker"
+                | "marker-start"
+                | "marker-mid"
+                | "marker-end"
+        ))),
+        "unsupported artwork effects"
     );
     let doc = parse(bytes)?;
     ensure!(
@@ -107,7 +145,7 @@ impl Registry {
                     && !i.set.is_empty()
                     && i.id.len() <= 256
                     && i.set.len() <= 128
-                    && i.style.len() <= 4096
+                    && i.style.len() <= MAX_STYLE_BYTES
                     && seen.insert(&i.id)
                     && !self.icons.contains_key(&i.id),
                 "invalid or duplicate icon"
@@ -152,6 +190,7 @@ impl Registry {
 mod kubernetes;
 pub use kubernetes::RESOURCES;
 mod library;
+pub(crate) use kubernetes::kubernetes_style;
 mod panel;
 mod products;
 mod starters;
@@ -239,7 +278,7 @@ fn cloud_panel() {
             .id,
         pod.id
     );
-    let id = s.drop_icon(0, pod, 50., 60., true).unwrap();
+    let id = s.drop_icon(0, 0, pod, 50., 60., true).unwrap();
     s.move_node(0, frame, 15., 5.).unwrap();
     assert_eq!(s.pages()[0].nodes[1].bounds.x, 65.);
     s.fold_frame(0, frame, true).unwrap();
@@ -248,14 +287,25 @@ fn cloud_panel() {
     let xml = crate::write::write_drawio(&s).unwrap();
     let reopened = crate::edit::DiagramSession::from_drawio(xml.as_bytes()).unwrap();
     assert_eq!(
-        reopened.pages()[0].nodes[1].cloud_style.as_deref(),
-        Some(pod.style.as_ref())
+        reopened.pages()[0].nodes[1]
+            .cloud_style
+            .as_deref()
+            .and_then(from_style)
+            .map(|i| &i.id),
+        Some(&pod.id)
     );
     assert!(reopened.to_document().is_ok());
 }
 
 pub(crate) fn from_style(raw: &str) -> Option<&'static Icon> {
     let field = |prefix: &str| raw.split(';').rev().find_map(|kv| kv.strip_prefix(prefix));
+    if let Some(path) = field("image=").and_then(|s| s.strip_prefix("img/lib/kubernetes/")) {
+        let code = path.rsplit('/').next()?.strip_suffix(".svg")?;
+        return resolve(&format!("mxgraph.kubernetes.{}", code.replace('_', "-")));
+    }
+    if field("rosoomKube=") == Some("vpa") {
+        return resolve("mxgraph.kubernetes.vpa");
+    }
     match field("shape=")? {
         "mxgraph.kubernetes.icon" | "mxgraph.kubernetes.icon2" => {
             let name = field("prIcon=")?;

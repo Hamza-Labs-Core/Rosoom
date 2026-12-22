@@ -25,10 +25,10 @@ jobs:
           path: |
             ${{ runner.temp }}/sheet.png
             ${{ runner.temp }}/sets-*.png
-            ${{ runner.temp }}/paste-*.png
-            ${{ runner.temp }}/region-*.png
             ${{ runner.temp }}/aws-*.png
             ${{ runner.temp }}/azure-*.png
+            ${{ runner.temp }}/paste-*.png
+            ${{ runner.temp }}/region-*.png
           if-no-files-found: error
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
@@ -74,7 +74,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-dejavu-core fonts-noto-core xvfb xauth libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev
       - run: cargo build --release --locked -j 4
       - run: cargo test --release --locked -j 4
-      - name: Render website samples at 1440x900
+      - name: Render website samples at 1x and 2x
         if: runner.os == 'Linux'
         env:
           SLINT_EMIT_DEBUG_INFO: "1"
@@ -87,6 +87,9 @@ jobs:
           path: |
             ${{ runner.temp }}/website/editor-??-dark.png
             ${{ runner.temp }}/website/editor-??-light.png
+            ${{ runner.temp }}/website/editor-??-*@2x.png
+            ${{ runner.temp }}/website/editor-??-detail-*.png
+            ${{ runner.temp }}/website/editor-??-compact-*.png
           if-no-files-found: error
 
       - name: Capture editor in Arabic and English
@@ -116,3 +119,73 @@ jobs:
           echo '<svg xmlns="http://www.w3.org/2000/svg"><rect width="50" height="50"/></svg>' > fuzz/corpus/attachment/shape.svg
           echo '<sp><prstGeom prst="cube"/></sp>' > fuzz/corpus/attachment/shape.xml
           cargo +nightly fuzz run attachment -- -max_total_time=45 -timeout=10 -max_len=65536
+
+  drawio-compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install draw.io Desktop and comparison dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth python3-pil python3-numpy fonts-dejavu-core fonts-noto-core libfontconfig1-dev
+          curl -fsSL -o "${{ runner.temp }}/drawio.deb" \
+            "https://github.com/jgraph/drawio-desktop/releases/download/v33.0.6/drawio-amd64-33.0.6.deb"
+          echo "16810174f9ec5d567b021b13e048e4bea95bc663d0253ff12d803ab8e2eaef82  ${{ runner.temp }}/drawio.deb" | sha256sum -c -
+          sudo apt-get install -y "${{ runner.temp }}/drawio.deb"
+      - name: Run comparison harness unit tests
+        run: python3 tools/drawio-compare/test_compare.py -v
+      - name: Fetch permissive external .drawio diagrams and prepare variants
+        run: |
+          WORK="${{ runner.temp }}/drawio-compare"
+          python3 tools/drawio-compare/compare.py fetch \
+            --external tests/drawio-compare/external.json \
+            --out "$WORK/external"
+          python3 tools/drawio-compare/compare.py prepare-variants \
+            --in-dir tests/drawio-compare/fixtures \
+            --in-dir "$WORK/external" \
+            --extra-file docs/example.drawio \
+            --extra-file docs/orders-en.drawio \
+            --extra-file docs/orders-ar.drawio \
+            --extra-file docs/kubernetes-resources.drawio \
+            --out-dir "$WORK/variants"
+      - name: Render diagrams with Rosoom
+        run: |
+          WORK="${{ runner.temp }}/drawio-compare"
+          cargo run --release --locked -j 4 -p rosoom-render --example render_drawio -- \
+            --batch "$WORK/variants/full" "$WORK/rosoom" --border 16 --scale 1
+      - name: Render diagrams with official draw.io Desktop (headless)
+        run: |
+          WORK="${{ runner.temp }}/drawio-compare"
+          for mode in full notext lines; do
+            mkdir -p "$WORK/drawio/$mode"
+            if ls "$WORK/variants/$mode"/*.drawio >/dev/null 2>&1; then
+              xvfb-run -a -s "-screen 0 1920x1200x24" \
+                drawio --no-sandbox --disable-gpu --export --recursive --timeout 30 \
+                --format png --border 16 --scale 1 \
+                --output "$WORK/drawio/$mode" "$WORK/variants/$mode"
+            fi
+          done
+      - name: Score Rosoom against draw.io and generate side-by-side images
+        run: |
+          WORK="${{ runner.temp }}/drawio-compare"
+          python3 tools/drawio-compare/compare.py score \
+            --rosoom-dir "$WORK/rosoom" \
+            --drawio-dir "$WORK/drawio" \
+            --out-dir "$WORK/report"
+          cat "$WORK/report/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: drawio-compare
+          path: |
+            ${{ runner.temp }}/drawio-compare/report/report.md
+            ${{ runner.temp }}/drawio-compare/report/scores.json
+            ${{ runner.temp }}/drawio-compare/report/side-by-side/*.png
+            ${{ runner.temp }}/drawio-compare/drawio/full/*.png
+            ${{ runner.temp }}/drawio-compare/drawio/notext/*.png
+            ${{ runner.temp }}/drawio-compare/drawio/lines/*.png
+            ${{ runner.temp }}/drawio-compare/rosoom/full/*.png
+          if-no-files-found: warn

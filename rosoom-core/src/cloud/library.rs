@@ -8,10 +8,30 @@ use std::{
 #[derive(Default)]
 pub struct Library {
     pub registry: Registry,
+    provider: String,
+    /// Products without a faithfully renderable variant in this archive.
+    pub unsupported: std::collections::BTreeSet<&'static str>,
     rasters: HashMap<(&'static str, bool), Raster>,
     images: HashMap<&'static str, Arc<str>>,
 }
 impl Library {
+    /// Display beside the service in the panel, never in the saved drawing.
+    pub fn missing_label(&self, style: &str, ar: bool) -> Option<String> {
+        let (set, key) = product_key(style)?;
+        if set != self.provider
+            || identify(set, key).is_some_and(|p| {
+                self.images.contains_key(p.style) || self.lookup_png(style, false).is_some()
+            })
+        {
+            return None;
+        }
+        let name = display_name(style)?;
+        Some(if ar {
+            format!("{name} · غير متوفر في هذه المجموعة")
+        } else {
+            format!("{name} · not in this set")
+        })
+    }
     pub fn lookup_png(&self, style: &str, dark: bool) -> Option<Raster> {
         let (set, key) = product_key(style)?;
         let style = identify(set, key)?.style;
@@ -60,18 +80,32 @@ impl Library {
         let count = zip.len();
         ensure!(count <= 20000, "entry limit");
         let mut remaining = 16 * 1024 * 1024usize;
-        let mut library = Self::default();
+        let mut library = Self {
+            provider: set.into(),
+            ..Default::default()
+        };
         let mut pixels = 32 * 1024 * 1024;
         let mut stencils = Vec::new();
         let mut indexed = HashMap::<&str, Icon>::new();
+        let mut candidates = std::collections::BTreeMap::new();
+        let mut entries = Vec::with_capacity(count);
         for i in 0..count {
-            ensure!(progress(i, count), "cancelled");
-            let mut entry = zip.by_index(i)?;
+            ensure!(progress(i, count * 2), "cancelled");
+            let entry = zip.by_index(i)?;
+            let name = entry.name()?;
             ensure!(
-                entry.enclosed_name().is_some() && !entry.is_symlink(),
+                !name.starts_with('/')
+                    && !name.contains([':', '\\', '\0'])
+                    && !name.split('/').any(|p| matches!(p, "." | ".."))
+                    && !entry.is_symlink(),
                 "invalid path"
             );
-            let filename = entry.name()?;
+            entries.push((name.to_ascii_lowercase(), name.to_string(), i));
+        }
+        entries.sort_unstable();
+        for (position, (filename, _, i)) in entries.into_iter().enumerate() {
+            ensure!(progress(count + position, count * 2), "cancelled");
+            let mut entry = zip.by_index(i)?;
             let Some((stem, ext)) = filename.rsplit('/').next().and_then(|s| s.rsplit_once('.'))
             else {
                 continue;
@@ -94,10 +128,10 @@ impl Library {
             if stem.starts_with("._") {
                 continue;
             }
-            let lower = filename.to_ascii_lowercase();
+            let lower = &filename;
             let is_dark =
                 lower.contains("/dark/") || lower.contains("_dark.") || lower.contains("-dark.");
-            let stem = stem.strip_prefix("Arch_").unwrap_or(stem);
+            let stem = stem.strip_prefix("arch_").unwrap_or(stem);
             let stem = stem
                 .trim_end_matches("_64")
                 .trim_end_matches("_48")
@@ -106,6 +140,26 @@ impl Library {
             let Some(p) = identify(set, stem) else {
                 continue;
             };
+            if ext == "png" {
+                // Inspect only IHDR before committing the expanded byte budget.
+                let mut head = [0u8; 24];
+                if entry.size() > MAX_ART_BYTES as u64
+                    || entry.read_exact(&mut head).is_err()
+                    || !head.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+                {
+                    continue;
+                }
+                let w = u32::from_be_bytes(head[16..20].try_into()?);
+                let h = u32::from_be_bytes(head[20..24].try_into()?);
+                if w == 0 || h == 0 || w > 2048 || h > 2048 || w * h > 1048576 {
+                    continue;
+                }
+                let slot = candidates.entry((p.style, is_dark)).or_insert((0, i, p));
+                if w * h > slot.0 {
+                    *slot = (w * h, i, p);
+                }
+                continue;
+            }
             if indexed.get(p.style).is_some_and(|i| {
                 if is_dark {
                     i.dark.is_some()
@@ -116,21 +170,25 @@ impl Library {
                 continue;
             }
             ensure!(
-                entry.size() <= 262144 && entry.size() <= remaining as u64,
+                entry.size() <= MAX_ART_BYTES as u64 && entry.size() <= remaining as u64,
                 "icon budget"
             );
             let mut buf = Vec::new();
-            (&mut entry).take(262145).read_to_end(&mut buf)?;
+            (&mut entry)
+                .take(MAX_ART_BYTES.min(remaining) as u64 + 1)
+                .read_to_end(&mut buf)?;
             ensure!(
-                buf.len() <= 262144 && buf.len() <= remaining,
+                buf.len() <= MAX_ART_BYTES && buf.len() <= remaining,
                 "expanded limit"
             );
             remaining -= buf.len();
-            if ext == "png" {
-                library.add_png(p, is_dark, &buf, &mut pixels)?;
+            if read_svg(&buf).is_err() {
+                if !indexed.contains_key(p.style) {
+                    library.unsupported.insert(p.name);
+                }
                 continue;
             }
-            read_svg(&buf)?;
+            library.unsupported.remove(p.name);
             let id: Arc<str> = format!(
                 "{}.{}",
                 set,
@@ -163,11 +221,30 @@ impl Library {
             }
             library.images.insert(p.style, id);
         }
+        for ((style, dark), (_, i, p)) in candidates {
+            if indexed.contains_key(style) {
+                continue;
+            }
+            ensure!(progress(count * 2, count * 2), "cancelled");
+            let mut data = Vec::new();
+            let limit = MAX_ART_BYTES.min(remaining);
+            zip.by_index(i)?
+                .take(limit as u64 + 1)
+                .read_to_end(&mut data)?;
+            ensure!(data.len() <= limit, "PNG expansion limit");
+            remaining -= data.len();
+            if library.add_png(p, dark, &data, &mut pixels).is_err() {
+                library.unsupported.insert(p.name);
+            }
+        }
         for (p, data) in stencils {
             if data.starts_with(b"\x89PNG") {
                 library.add_png(p, false, &data, &mut pixels)?;
             } else if let std::collections::hash_map::Entry::Vacant(slot) = indexed.entry(p.style) {
-                read_svg(&data)?;
+                if read_svg(&data).is_err() {
+                    library.unsupported.insert(p.name);
+                    continue;
+                }
                 let id: Arc<str> = format!(
                     "{}.{}",
                     set,
@@ -189,6 +266,13 @@ impl Library {
                 });
             }
         }
+        for product in PRODUCTS {
+            if library.images.contains_key(product.style)
+                || library.lookup_png(product.style, false).is_some()
+            {
+                library.unsupported.remove(product.name);
+            }
+        }
         for mut i in indexed.into_values() {
             if matches!(&i.light,Artwork::Bytes(b) if b.is_empty()) {
                 i.light = i
@@ -198,7 +282,7 @@ impl Library {
             }
             library.registry.add(vec![i])?;
         }
-        ensure!(progress(count, count), "cancelled");
+        ensure!(progress(count * 2, count * 2), "cancelled");
         ensure!(
             !library.images.is_empty() || !library.rasters.is_empty(),
             "No supported SVG or PNG icons in this archive"
@@ -232,6 +316,19 @@ mod tests {
         let zip = archive("icons/Arch_Amazon-S3_64.svg", data);
         let mut library = Library::from_zip("aws", &zip, |_, _| true).unwrap();
         assert!(library.lookup("shape=mxgraph.aws3.s3;").is_some());
+        assert_eq!(library.missing_label("shape=mxgraph.aws3.s3;", false), None);
+        assert_eq!(
+            library
+                .missing_label("shape=mxgraph.aws4.rds;", false)
+                .as_deref(),
+            Some("Amazon RDS · not in this set")
+        );
+        assert!(
+            library
+                .missing_label("shape=mxgraph.aws4.future;", true)
+                .unwrap()
+                .contains("غير متوفر")
+        );
         assert!(Library::from_zip("aws", &zip, |_, _| false).is_err());
         for bad in [
             archive("../s3.svg", data),
