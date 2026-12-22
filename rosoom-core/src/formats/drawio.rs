@@ -926,24 +926,24 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             });
             next_id += 1;
         }
-        let frames: std::collections::HashSet<_> = page
-            .nodes
-            .iter()
-            .filter(|n| n.frame.is_some())
-            .map(|n| n.id)
-            .collect();
-        if !frames.is_empty() {
-            let mut parents = HashMap::new();
-            for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
-                if let Some(&(id, _)) = cell_id(c).and_then(|key| ids.get(key))
-                    && let Some(&(parent, _)) = field(c, "parent").and_then(|p| ids.get(p))
-                    && frames.contains(&parent)
-                {
-                    parents.insert(id, parent);
+        // Bare draw.io groups have no editable shape. Keep the closest
+        // editable ancestor and let the source overlay retain any intervening groups.
+        let editable_parent = |c: Node| {
+            let mut parent = field(c, "parent");
+            for _ in 0..64 {
+                let key = parent?;
+                if let Some(&(id, _)) = ids.get(key) {
+                    return Some(id);
                 }
+                parent = field(*indexed.get(key)?, "parent");
             }
-            for n in &mut page.nodes {
-                n.group_id = parents.get(&n.id).copied();
+            None
+        };
+        for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
+            if let Some(&(id, _)) = cell_id(c).and_then(|k| ids.get(k))
+                && let Some(node) = page.nodes.iter_mut().find(|n| n.id == id)
+            {
+                node.group_id = editable_parent(c);
             }
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
@@ -1088,6 +1088,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             }
             keys.insert(key_offset(c), format!("e{next_id}"));
             page.edges.push(DiagramEdge {
+                group_id: editable_parent(c),
                 id: next_id,
                 from_node,
                 to_node,
