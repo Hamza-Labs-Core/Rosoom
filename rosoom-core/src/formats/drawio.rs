@@ -833,8 +833,18 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             next_id += 1;
         }
         // Resolve forward references after all editable vertices have IDs.
+        let editable_parent = |mut parent: Option<&str>| {
+            for _ in 0..64 {
+                let key = parent?;
+                if let Some(&(id, _)) = ids.get(key) {
+                    return Some(id);
+                }
+                parent = field(*indexed.get(key)?, "parent");
+            }
+            None
+        };
         for (node, parent) in page.nodes.iter_mut().zip(parents) {
-            node.group_id = parent.and_then(|id| ids.get(id)).map(|&(id, _)| id);
+            node.group_id = editable_parent(parent);
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             let st = style(field(c, "style").unwrap_or_default());
@@ -985,6 +995,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             }
             keys.insert(key_offset(c), format!("e{next_id}"));
             page.edges.push(DiagramEdge {
+                group_id: editable_parent(field(c, "parent")),
                 id: next_id,
                 from_node,
                 to_node,

@@ -578,7 +578,13 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
                 "textDirection=ltr;"
             });
         }
-        let parent = edge.layer + 1;
+        let (parent, origin) = if let Some(id) = edge.group_id {
+            let b = bounds_by_id.get(&id).context("missing edge parent")?;
+            (format!("n{id}"), (b.x, b.y))
+        } else {
+            ((edge.layer + 1).to_string(), (0., 0.))
+        };
+        let local = |(x, y): (f32, f32)| (x - origin.0, y - origin.1);
         let src_attr = edge
             .from_node
             .map(|(nid, _)| format!(" source=\"n{nid}\""))
@@ -593,19 +599,19 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
                  <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
         ));
-        if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point) {
+        if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point.map(local)) {
             out.push_str(&format!(
                 "          <mxPoint x=\"{sx}\" y=\"{sy}\" as=\"sourcePoint\"/>\n"
             ));
         }
-        if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point) {
+        if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point.map(local)) {
             out.push_str(&format!(
                 "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
             ));
         }
         if !controls.is_empty() {
             out.push_str("          <Array as=\"points\">\n");
-            for &(wx, wy) in &controls {
+            for (wx, wy) in controls.into_iter().map(local) {
                 out.push_str(&format!("            <mxPoint x=\"{wx}\" y=\"{wy}\"/>\n"));
             }
             out.push_str("          </Array>\n");

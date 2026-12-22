@@ -726,6 +726,7 @@ pub struct DiagramNode {
 /// Editable connector edge between two ports or explicit terminal coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramEdge {
+    pub group_id: Option<u64>,
     pub id: u64,
     pub from_node: Option<(u64, Port)>,
     pub to_node: Option<(u64, Port)>,
@@ -1225,9 +1226,7 @@ impl DiagramSession {
             changes.push((i, b));
         }
         self.checkpoint();
-        for (i, b) in changes {
-            self.pages[page_idx].nodes[i].bounds = b;
-        }
+        self.pages[page_idx].apply_positions(changes);
         self.pages[page_idx].nodes[pos].bounds = new_bounds;
         Ok(())
     }
@@ -1443,6 +1442,8 @@ impl DiagramSession {
                 }
             }
         }
+        page.edges
+            .retain(|e| e.group_id.is_none_or(|id| !ids.contains(&id)));
         page.nodes.retain(|n| !ids.contains(&n.id));
         Ok(())
     }
@@ -1560,10 +1561,7 @@ impl DiagramSession {
             }
         }
         self.checkpoint();
-        let nodes = &mut self.pages[page_idx].nodes;
-        for (i, b) in proposed {
-            nodes[i].bounds = b;
-        }
+        self.pages[page_idx].apply_positions(proposed);
         Ok(())
     }
 
@@ -1628,6 +1626,7 @@ impl DiagramSession {
             ..Default::default()
         };
         self.pages[page_idx].edges.push(DiagramEdge {
+            group_id: None,
             id,
             from_node: Some(from),
             to_node: Some(to),
@@ -1775,6 +1774,28 @@ impl DiagramSession {
 }
 
 impl DiagramPage {
+    fn apply_positions(&mut self, changes: Vec<(usize, Box2)>) {
+        let mut offsets = HashMap::new();
+        for (i, b) in changes {
+            let n = &mut self.nodes[i];
+            offsets.insert(n.id, (b.x - n.bounds.x, b.y - n.bounds.y));
+            n.bounds = b;
+        }
+        for e in &mut self.edges {
+            if let Some(&(dx, dy)) = e.group_id.and_then(|id| offsets.get(&id)) {
+                for point in e
+                    .from_point
+                    .iter_mut()
+                    .chain(&mut e.to_point)
+                    .chain(&mut e.waypoints)
+                {
+                    point.0 += dx;
+                    point.1 += dy;
+                }
+            }
+        }
+    }
+
     fn with_descendants(&self, roots: &[u64]) -> HashSet<u64> {
         let mut ids: HashSet<_> = roots.iter().copied().collect();
         let mut children = HashMap::<u64, Vec<u64>>::new();
