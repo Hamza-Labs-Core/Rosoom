@@ -253,13 +253,6 @@ impl PictureOptions {
                 }
                 n.text_color = legible(n.text_color, bg);
             }
-            if n.cloud_style
-                .as_deref()
-                .and_then(crate::cloud::style_sign)
-                .is_some()
-            {
-                continue;
-            }
             if let Some(bg) = at(n.bounds.center()) {
                 n.stroke = legible(n.stroke, bg);
             }
@@ -323,7 +316,7 @@ impl DiagramPage {
             bottom = bottom.max(y + dy);
         };
         for n in self.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
-            if !n.label.is_empty() && n.frame.is_none() {
+            if !n.label.is_empty() {
                 let b = n.caption_bounds();
                 let width = n
                     .label
@@ -335,7 +328,22 @@ impl DiagramPage {
                     })
                     .fold(0., f32::max)
                     * n.font_size;
-                if width > b.w {
+                // SVG frame titles start beside the 20px sign. Include the
+                // far end in the correct reading direction, even on narrow frames.
+                if n.frame.is_some() && b.w >= 54. && n.bounds.h >= 36. {
+                    let x = if crate::edit::label_rtl(n.rtl, &n.label) {
+                        b.x + b.w - 38. - width
+                    } else {
+                        b.x + 38. + width
+                    };
+                    for y in [b.y, b.y + b.h] {
+                        include(
+                            rotate_point((x, y), n.bounds.center(), n.rotation_deg),
+                            0.,
+                            0.,
+                        );
+                    }
+                } else if width > b.w {
                     for dx in [-width / 2., width / 2.] {
                         let (cx, cy) = b.center();
                         include(
