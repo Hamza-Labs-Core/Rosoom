@@ -214,6 +214,12 @@ fn cloud_panel() {
     let frame = s
         .add_frame(0, Box2::new(0., 0., 400., 300.), "Cluster")
         .unwrap();
+    assert_eq!(
+        from_style("prIcon=pod;shape=mxgraph.kubernetes.icon;")
+            .unwrap()
+            .id,
+        pod.id
+    );
     let id = s.drop_icon(0, pod, 50., 60., true).unwrap();
     s.move_node(0, frame, 15., 5.).unwrap();
     assert_eq!(s.pages()[0].nodes[1].bounds.x, 65.);
@@ -230,10 +236,15 @@ fn cloud_panel() {
 }
 
 pub(crate) fn from_style(raw: &str) -> Option<&'static Icon> {
-    raw.split(';')
-        .rev()
-        .find_map(|kv| kv.strip_prefix("shape="))
-        .and_then(resolve)
+    let field = |prefix: &str| raw.split(';').rev().find_map(|kv| kv.strip_prefix(prefix));
+    match field("shape=")? {
+        "mxgraph.kubernetes.icon" | "mxgraph.kubernetes.icon2" => {
+            let name = field("prIcon=")?;
+            resolve(&format!("mxgraph.kubernetes.{name}"))
+                .or_else(|| resolve(&format!("mxgraph.kubernetes.{}", name.replace('_', "-"))))
+        }
+        key => resolve(key),
+    }
 }
 
 #[cfg(test)]

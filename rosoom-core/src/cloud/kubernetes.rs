@@ -41,7 +41,7 @@ macro_rules! resource {
                 concat!("mxgraph.kubernetes.", $alias).into(),
             ],
             style: concat!(
-                "shape=mxgraph.kubernetes.",
+                "shape=mxgraph.kubernetes.icon2;prIcon=",
                 $code,
                 ";verticalLabelPosition=bottom;verticalAlign=top;html=0;"
             )

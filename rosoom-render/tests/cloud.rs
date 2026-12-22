@@ -84,6 +84,8 @@ fn regional_service() -> anyhow::Result<()> {
         for dark in [false, true] {
             let mut model = page.clone();
             if dark {
+                cloud::brighten_signs(&mut model);
+                assert!(model.nodes.iter().any(|n| n.stroke == cloud::DARK_SIGN_INK));
                 for n in &mut model.nodes {
                     n.text_color = [235, 242, 255, 255];
                 }

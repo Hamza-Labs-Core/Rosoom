@@ -336,7 +336,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             _ => "rect",
         };
         let item_start = p.items.len();
-        let icon = crate::cloud::resolve(key);
+        let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
         let sign = crate::cloud::sign_key(key);
         if let Some(name) = sign {
             p.items
@@ -692,7 +692,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .get("shape")
                 .copied()
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
-            let icon = crate::cloud::resolve(key);
+            let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
             let sign = crate::cloud::sign_key(key);
             ensure!(!st.contains_key("image"), "unsupported image");
             if key == "group" {

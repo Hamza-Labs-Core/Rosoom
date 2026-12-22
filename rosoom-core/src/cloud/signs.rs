@@ -119,8 +119,17 @@ pub static SIGNS: &[(&str, &str)] = &[
     ),
 ];
 pub const SIGN_INK: crate::Color = [70, 142, 173, 255];
-pub fn symbol(name: &str, _dark: bool) -> Result<SvgTree> {
-    colored_symbol(name, SIGN_INK)
+pub const DARK_SIGN_INK: crate::Color = [40, 207, 222, 255];
+/// Call on a detached display page before lowering it for the dark canvas.
+pub fn brighten_signs(page: &mut crate::edit::DiagramPage) {
+    for node in &mut page.nodes {
+        if node.stroke == SIGN_INK && node.cloud_style.as_deref().and_then(style_sign).is_some() {
+            node.stroke = DARK_SIGN_INK;
+        }
+    }
+}
+pub fn symbol(name: &str, dark: bool) -> Result<SvgTree> {
+    colored_symbol(name, if dark { DARK_SIGN_INK } else { SIGN_INK })
 }
 pub fn colored_symbol(name: &str, color: crate::Color) -> Result<SvgTree> {
     let (_, path) = SIGNS
@@ -165,6 +174,6 @@ fn neutral_contrast() {
     assert!(ink / (luminance([57, 58, 60, 255]) + 0.05) >= 3.);
     assert!(1.05 / ink >= 3. && ink / (luminance([27, 30, 36, 255]) + 0.05) >= 3.);
     for (name, _) in SIGNS {
-        assert_eq!(symbol(name, false).unwrap(), symbol(name, true).unwrap());
+        assert!(symbol(name, false).is_ok() && symbol(name, true).is_ok());
     }
 }
