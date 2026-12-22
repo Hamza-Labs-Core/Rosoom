@@ -1,74 +1,214 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Static set indexes. No filesystem, network, font or SVG work at registration.
+//! Indexes own metadata only. Registration never reads a file or starts a download.
 use crate::{Item, SvgTree, parse};
 use anyhow::{Result, bail, ensure};
-use std::sync::OnceLock;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
+};
 
-pub struct Artwork {
-    bytes: &'static [u8],
-    tree: OnceLock<SvgTree>,
+pub const MAX_ART_BYTES: usize = 256 * 1024;
+const PREVIEWS: usize = 24;
+#[derive(Clone)]
+pub enum Artwork {
+    Bundled(fn() -> Result<SvgTree>),
+    Bytes(Arc<[u8]>),
+    #[cfg(not(target_arch = "wasm32"))]
+    File(std::path::PathBuf),
 }
 impl Artwork {
-    pub const fn new(bytes: &'static [u8]) -> Self {
-        Self {
-            bytes,
-            tree: OnceLock::new(),
-        }
-    }
     pub fn load(&self) -> Result<SvgTree> {
-        if let Some(t) = self.tree.get() {
-            return Ok(t.clone());
+        match self {
+            Self::Bundled(load) => load(),
+            Self::Bytes(bytes) => read_svg(bytes),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::File(path) => {
+                use std::io::Read;
+                let meta = std::fs::symlink_metadata(path)?;
+                ensure!(
+                    meta.is_file() && meta.len() <= MAX_ART_BYTES as u64,
+                    "invalid icon file"
+                );
+                let mut bytes = Vec::new();
+                std::fs::File::open(path)?
+                    .take(MAX_ART_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)?;
+                read_svg(&bytes)
+            }
         }
-        ensure!(self.bytes.len() <= 256 * 1024, "oversize icon");
-        let doc = parse(self.bytes)?;
-        ensure!(
-            doc.external.is_empty() && doc.pages.len() == 1,
-            "external or multiple pages"
-        );
-        let [Item::Svg(tree)] = doc.pages[0].items.as_slice() else {
-            bail!("expected a standalone SVG")
-        };
-        Ok(self.tree.get_or_init(|| tree.clone()).clone())
     }
 }
-
+pub fn read_svg(bytes: &[u8]) -> Result<SvgTree> {
+    ensure!(bytes.len() <= MAX_ART_BYTES, "icon size limit");
+    let source = std::str::from_utf8(bytes)?;
+    let xml = roxmltree::Document::parse_with_options(
+        source,
+        roxmltree::ParsingOptions {
+            nodes_limit: 4096,
+            allow_dtd: false,
+            ..Default::default()
+        },
+    )?;
+    let root = xml.root_element();
+    ensure!(
+        root.tag_name().name() == "svg" && !root.attributes().any(|a| a.name() == "content"),
+        "expected standalone SVG"
+    );
+    ensure!(
+        xml.descendants()
+            .all(|n| n.attributes().all(|a| !a.name().starts_with("on")
+                && (!matches!(a.name(), "href" | "src") || a.value().starts_with('#')))),
+        "active content"
+    );
+    let doc = parse(bytes)?;
+    ensure!(
+        doc.external.is_empty() && doc.pages.len() == 1,
+        "references disabled"
+    );
+    let [Item::Svg(tree)] = doc.pages[0].items.as_slice() else {
+        bail!("expected SVG")
+    };
+    Ok(tree.clone())
+}
+#[derive(Clone)]
 pub struct Icon {
-    pub set: &'static str,
-    pub style: &'static str,
-    pub id: &'static str,
-    pub en: &'static str,
-    pub ar: &'static str,
-    pub keywords: &'static str,
+    pub set: Arc<str>,
+    pub id: Arc<str>,
+    pub en: Arc<str>,
+    pub ar: Arc<str>,
+    pub style: Arc<str>,
+    pub keywords: Arc<str>,
     pub size: (u16, u16),
-    pub drawio: &'static [&'static str],
-    pub light: &'static Artwork,
-    pub dark: Option<&'static Artwork>,
+    pub drawio: Vec<Arc<str>>,
+    pub light: Artwork,
+    pub dark: Option<Artwork>,
 }
 impl Icon {
-    /// Second value requests a light plate behind the original artwork.
+    /// The second value requests a light plate behind the original artwork.
     pub fn preview(&self, dark: bool) -> Result<(SvgTree, bool)> {
-        if dark && let Some(art) = self.dark {
+        if dark && let Some(art) = &self.dark {
             return Ok((art.load()?, false));
         }
         Ok((self.light.load()?, dark))
     }
 }
+
+#[derive(Default)]
+pub struct Registry {
+    icons: HashMap<Arc<str>, Icon>,
+    previews: VecDeque<(Arc<str>, bool, SvgTree)>,
+}
+impl Registry {
+    pub fn add(&mut self, icons: Vec<Icon>) -> Result<()> {
+        ensure!(self.icons.len() + icons.len() <= 16384, "icon count limit");
+        let mut seen = HashSet::new();
+        for i in &icons {
+            ensure!(
+                !i.id.is_empty()
+                    && !i.set.is_empty()
+                    && i.id.len() <= 256
+                    && i.set.len() <= 128
+                    && i.style.len() <= 4096
+                    && seen.insert(&i.id)
+                    && !self.icons.contains_key(&i.id),
+                "invalid or duplicate icon"
+            );
+        }
+        for i in icons {
+            self.icons.insert(i.id.clone(), i);
+        }
+        Ok(())
+    }
+    pub fn remove(&mut self, set: &str) {
+        self.icons.retain(|_, i| &*i.set != set);
+        self.previews
+            .retain(|(id, _, _)| self.icons.contains_key(id));
+    }
+    pub fn icons(&self) -> impl Iterator<Item = &Icon> {
+        self.icons.values()
+    }
+    pub fn preview(&mut self, id: &str, dark: bool) -> Result<(SvgTree, bool)> {
+        let i = self
+            .icons
+            .get(id)
+            .ok_or_else(|| anyhow::anyhow!("unknown icon"))?;
+        let variant = dark && i.dark.is_some();
+        let tree = if let Some(pos) = self
+            .previews
+            .iter()
+            .position(|(key, v, _)| &**key == id && *v == variant)
+        {
+            self.previews.remove(pos).unwrap().2
+        } else {
+            i.preview(dark)?.0
+        };
+        if self.previews.len() == PREVIEWS {
+            self.previews.pop_front();
+        }
+        self.previews
+            .push_back((i.id.clone(), variant, tree.clone()));
+        Ok((tree, dark && !variant))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    const SVG:&[u8]=br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="3"/></svg>"#;
+    fn icon(id: String, light: Artwork) -> Icon {
+        Icon {
+            set: "local".into(),
+            id: id.into(),
+            en: "local".into(),
+            ar: "محلي".into(),
+            style: "".into(),
+            keywords: "".into(),
+            size: (64, 64),
+            drawio: vec![],
+            light,
+            dark: None,
+        }
+    }
     #[test]
-    fn lazy_and_bounded() {
-        let art=Artwork::new(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="3"/></svg>"#);
-        assert!(art.tree.get().is_none());
-        assert!(std::sync::Arc::ptr_eq(
-            &art.load().unwrap().0,
-            &art.load().unwrap().0
+    fn bounded() {
+        let mut r = Registry::default();
+        for i in 0..=PREVIEWS {
+            r.add(vec![icon(i.to_string(), Artwork::Bytes(SVG.into()))])
+                .unwrap();
+            assert!(r.preview(&i.to_string(), true).unwrap().1);
+        }
+        assert_eq!(r.previews.len(), PREVIEWS);
+        assert_eq!(&*r.previews[0].0, "1");
+        r.remove("local");
+        assert!(r.previews.is_empty() && r.preview("1", false).is_err());
+        assert!(read_svg(&[0; MAX_ART_BYTES + 1]).is_err());
+        assert!(read_svg(br#"<svg><image href="https://example.invalid/a"/></svg>"#).is_err());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn changed_after_index() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!(
+            "rosoom-icon-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
-        assert!(Artwork::new(&[0; 262145]).load().is_err());
-        assert!(
-            Artwork::new(br#"<svg><image href="https://example.invalid/a"/></svg>"#)
-                .load()
-                .is_err()
-        );
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("sample.svg");
+        fs::write(&path, SVG).unwrap();
+        let mut r = Registry::default();
+        r.add(vec![icon("one".into(), Artwork::File(path.clone()))])
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(r.preview("one", false).is_err());
+        fs::write(&path, vec![0; MAX_ART_BYTES + 1]).unwrap();
+        assert!(r.preview("one", false).is_err());
+        fs::write(&path, SVG).unwrap();
+        let first = r.preview("one", false).unwrap().0;
+        assert!(Arc::ptr_eq(&first.0, &r.preview("one", true).unwrap().0.0));
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }
