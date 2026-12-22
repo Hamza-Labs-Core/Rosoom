@@ -3951,6 +3951,7 @@ dependencies = [
  "rosoom-render",
  "slint",
  "slint-build",
+ "tempfile",
  "tracing",
 ]
 

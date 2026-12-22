@@ -161,6 +161,7 @@ struct PendingEdit {
 }
 
 struct Editor {
+    document: crate::store::Document,
     session: DiagramSession,
     page: usize,
     cursor: Cursor,
@@ -782,12 +783,16 @@ impl Editor {
             }
             _ => bail!("unsupported extension"),
         };
-        // No portable compare-and-replace primitive guards an existing path.
-        // Publish the exact bytes we validated once, always to a fresh name.
+        if !export {
+            DiagramSession::from_drawio(&bytes)?;
+        }
         write::create_atomic(&bytes, path)?;
         if !export {
             let resolved = crate::update::resolve_against_cwd(path);
             self.session.mark_saved();
+            self.document.saved(resolved.clone(), bytes);
+            ui.set_can_replace(true);
+            ui.set_simplified(false);
             self.current_file = Some(resolved.clone());
             ui.set_doc_name(file_name(path).into());
             let save_default = crate::update::default_document_path(
@@ -944,9 +949,17 @@ fn editor_internal(
     ui.set_default_save_path(default_save.to_string_lossy().as_ref().into());
     ui.set_default_export_path(default_export.to_string_lossy().as_ref().into());
 
+    let mut document = crate::store::Document::default();
     let session = if let Some(file) = input {
         ui.set_doc_name(file_name(file).into());
-        DiagramSession::from_drawio(&read_file(file)?)?
+        let bytes = read_file(file)?;
+        let session = DiagramSession::from_drawio(&bytes)?;
+        document = crate::store::Document::from_input(file, bytes);
+        ui.set_can_replace(
+            file.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("drawio")),
+        );
+        session
     } else {
         DiagramSession::new_blank(960., 640.)?
     };
@@ -958,6 +971,7 @@ fn editor_internal(
         rendered: None,
         pending: Vec::new(),
         install_dir,
+        document,
         current_file,
     }));
     state.borrow_mut().sync(&ui)?;
@@ -1227,6 +1241,60 @@ fn editor_internal(
     {
         let weak = ui.as_weak();
         let state = state.clone();
+        let installing_save = installing.clone();
+        ui.on_save_current(move |yes| {
+            let Some(w) = weak.upgrade() else { return };
+            if is_update_installing(&installing_save, &w) {
+                return;
+            }
+            let mut s = state.borrow_mut();
+            let Some(path) = s.current_file.clone() else {
+                return;
+            };
+            let rtl = w.get_rtl();
+            if s.install_dir
+                .as_deref()
+                .is_some_and(|dir| crate::update::path_is_inside_dir(&path, dir))
+            {
+                w.set_error(crate::update::install_dir_save_error(rtl).into());
+                return;
+            }
+            w.set_error(crate::store::failure(rtl).into());
+            let Ok(xml) = s.flush().and_then(|_| write::write_drawio(&s.session)) else {
+                return;
+            };
+            let loss = if s.document.imported() && s.session.import_simplified() {
+                if rtl {
+                    "قد يفقد الرسم المجموعات وبعض الأنماط والبيانات الإضافية عند الحفظ."
+                } else {
+                    "Saving can flatten groups, simplify styles and remove diagram metadata."
+                }
+            } else {
+                ""
+            };
+            let result = s
+                .document
+                .save(&path, xml.into_bytes(), loss, rtl, yes, |data| {
+                    DiagramSession::from_drawio(data).is_ok()
+                });
+            match result {
+                Ok(()) => {
+                    s.session.mark_saved();
+                    w.set_simplified(false);
+                }
+                Err(crate::store::Stop::Ask(msg)) => w.set_save_warning(msg.into()),
+                Err(crate::store::Stop::Failed) => {
+                    let _ = s.sync(&w);
+                    return;
+                }
+            }
+            let _ = s.sync(&w);
+            w.set_error(Default::default());
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
         let installing_write = installing.clone();
         ui.on_write_file(move |path, export| {
             if let Some(w) = weak.upgrade() {
@@ -1314,6 +1382,7 @@ mod tests {
             pending: Vec::new(),
             rendered: None,
             install_dir: None,
+            document: Default::default(),
             current_file: None,
         };
         editor
@@ -1347,6 +1416,7 @@ mod tests {
             pending: Vec::new(),
             rendered: None,
             install_dir: None,
+            document: Default::default(),
             current_file: None,
         };
         editor.sync(&ui).unwrap();
@@ -1518,6 +1588,7 @@ mod tests {
             rendered: None,
             pending: Vec::new(),
             install_dir: None,
+            document: Default::default(),
             current_file: None,
         };
         editor.sync(&ui).unwrap();

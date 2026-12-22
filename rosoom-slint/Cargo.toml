@@ -5,6 +5,7 @@ edition="2024"
 license = "MPL-2.0"
 publish=false
 [dependencies]
+tempfile = "3"
 rosoom-core={path="../rosoom-core"}
 rosoom-render={path="../rosoom-render"}
 slint={version="=1.19.1",default-features=false,features=["std","backend-winit","unstable-winit-030","renderer-software","accessibility","compat-1-2"]}

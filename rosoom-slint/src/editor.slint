@@ -1,3 +1,4 @@
+import { Button as SaveChoice } from "std-widgets.slint";
 // SPDX-License-Identifier: MPL-2.0
 // The chrome (title bar, tokens, UI font, window behaviour) comes from
 // Maktab-Kit. Diagram labels are drawn by rosoom-render with their own fonts.
@@ -273,7 +274,8 @@ export component EditorWindow inherits Window {
     function fit() { root.zoom = 1; root.pan-x = 0px; root.pan-y = 0px; }
     // Every entry runs a command the editor already offers elsewhere.
     private property <[PaletteItem]> palette: [
-        { id: 0, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+S" },
+        { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
+        { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة (.drawio / .svg / .png)", en: "Export a copy (.drawio / .svg / .png)", keys: "" },
         { id: 2, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 3, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
@@ -318,7 +320,8 @@ export component EditorWindow inherits Window {
             return;
         }
         keys.focus();
-        if id == 0 { root.save-as(); }
+        if id == 0 { root.quick-save(false); }
+        else if id == 101 { root.save-as(); }
         else if id == 1 { root.file-dialog(true); }
         else if id == 2 { if root.can-undo { root.command(Command.undo); } }
         else if id == 3 { if root.can-redo { root.command(Command.redo); } }
@@ -391,7 +394,7 @@ export component EditorWindow inherits Window {
                 installed: root.installed;
                 commands: root.confirm-close || root.dialog-open || root.update-installing ? [] : root.palette;
                 chrome(action) => { root.chrome(action); }
-                save => { if !root.confirm-close && !root.dialog-open && !root.update-installing { root.save-as(); } }
+                save => { if !root.confirm-close && !root.dialog-open && !root.update-installing { root.quick-save(false); } }
                 toggle-theme => { root.toggle-theme(); }
                 toggle-language => { root.toggle-language(); }
                 launch(i) => { if !root.update-installing { root.launch(i); } }
@@ -485,8 +488,10 @@ export component EditorWindow inherits Window {
                         if e.modifiers.alt && !e.modifiers.control && (e.text == "u" || e.text == "U" || e.text == "ع") && root.focus-update-banner() { return accept; }
                     }
                     if e.text == Key.Escape { root.confirm-close = false; root.dialog-open = false; root.command(Command.select); self.focus(); return accept; }
-                    if root.confirm-close || root.dialog-open || !e.modifiers.control { return reject; }
-                    if e.text == "s" || e.text == "S" { root.save-as(); return accept; }
+                    if root.confirm-close || root.dialog-open { return reject; }
+                    if e.text == Key.F12 { root.save-as(); return accept; }
+                    if !(e.modifiers.control || e.modifiers.meta) { return reject; }
+                    if e.text == "s" || e.text == "S" { if e.modifiers.shift { root.save-as(); } else { root.quick-save(false); } return accept; }
                     if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
                     if e.text == "z" || e.text == "Z" { root.command(Command.undo); return accept; }
                     return reject;
@@ -771,6 +776,71 @@ export component EditorWindow inherits Window {
             ResizeFrame { enabled: !root.maximized; chrome(action) => { root.chrome(action); } }
             // The window's one tooltip bubble, above everything.
             TooltipLayer { width: 100%; height: 100%; }
+        }
+    }
+
+    in property <bool> can-replace;
+    in-out property <string> save-warning;
+    callback save-current(bool);
+    public function quick-save(confirmed: bool) {
+        if root.update-installing { return; }
+        if !root.can-replace { root.save-as(); return; }
+        root.save-warning = "";
+        root.save-current(confirmed);
+        if root.save-warning != "" { copy-choice.focus(); }
+        else { keys.focus(); }
+    }
+    function end-warning() { root.save-warning = ""; keys.focus(); }
+    FocusScope {
+        visible: root.save-warning != "";
+        width: 100%; height: 100%;
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape { root.end-warning(); return accept; }
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                if e.modifiers.shift || e.text == Key.Backtab {
+                    if copy-choice.has-focus { cancel-choice.focus(); }
+                    else if cancel-choice.has-focus { replace-choice.focus(); }
+                    else { copy-choice.focus(); }
+                } else {
+                    if copy-choice.has-focus { replace-choice.focus(); }
+                    else if replace-choice.has-focus { cancel-choice.focus(); }
+                    else { copy-choice.focus(); }
+                }
+                return accept;
+            }
+            if e.text == Key.Return {
+                if replace-choice.has-focus { root.quick-save(true); }
+                else if cancel-choice.has-focus { root.end-warning(); }
+                else { root.end-warning(); root.save-as(); }
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle { background: #0006; TouchArea {} }
+        Rectangle {
+            width: min(480px, parent.width); height: 212px;
+            x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+            background: Tokens.popover; border-radius: 10px;
+            Text { x: 18px; y: 12px; width: parent.width - 36px; height: 130px;
+                text: root.save-warning; wrap: word-wrap; color: Tokens.ink-body;
+                horizontal-alignment: root.rtl ? right : left; accessible-role: text; accessible-label: self.text;
+            }
+            copy-choice := SaveChoice {
+                x: root.rtl ? parent.width - self.width - 12px : 12px; y: 154px; width: (parent.width - 48px)/3; height: 42px;
+                text: root.rtl ? "حفظ نسخة" : "Save a copy";
+                accessible-description: root.save-warning;
+                clicked => { root.end-warning(); root.save-as(); }
+            }
+            replace-choice := SaveChoice {
+                x: (parent.width - self.width)/2; y: 154px; width: copy-choice.width; height: 42px;
+                text: root.rtl ? "استبدال الملف" : "Replace";
+                clicked => { root.quick-save(true); }
+            }
+            cancel-choice := SaveChoice {
+                x: root.rtl ? 12px : parent.width - self.width - 12px; y: 154px; width: copy-choice.width; height: 42px;
+                text: root.rtl ? "إلغاء" : "Cancel";
+                clicked => { root.end-warning(); }
+            }
         }
     }
 }
