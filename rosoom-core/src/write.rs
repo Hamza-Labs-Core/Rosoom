@@ -940,7 +940,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
         let mut diagram = String::new();
         page.origin
             .write(&canonical_page(page, p_idx, true)?, &mut diagram)?;
-        if page.origin.compressed() || diagram.len() > 512 * 1024 {
+        if page.origin.should_compress(diagram.len()) {
             compress_page(&mut diagram)?;
         }
         out.push_str(&diagram);

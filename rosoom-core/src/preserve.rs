@@ -241,8 +241,10 @@ impl Origin {
         })))
     }
 
-    pub(crate) fn compressed(&self) -> bool {
-        self.0.as_ref().is_some_and(|s| s.compressed)
+    /// Keep the original page encoding, including plain XML with large pictures.
+    /// Only choose automatic compression for pages created here.
+    pub(crate) fn should_compress(&self, bytes: usize) -> bool {
+        self.0.as_ref().map_or(bytes > 512 * 1024, |s| s.compressed)
     }
     pub(crate) fn write(&self, generated: &str, out: &mut String) -> Result<()> {
         let Some(source) = self.0.as_ref() else {
