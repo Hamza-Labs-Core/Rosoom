@@ -104,8 +104,8 @@
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="740" y="514" />
-              <mxPoint x="644" y="514" />
-              <mxPoint x="644" y="384" />
+              <mxPoint x="692" y="514" />
+              <mxPoint x="692" y="384" />
             </Array>
           </mxGeometry>
         </mxCell>
@@ -123,9 +123,11 @@
         <mxCell id="db-rep" parent="1" edge="1" source="db" target="rep" value="نسخ متزامن" style="exitX=0;exitY=0.5;entryX=0.5;entryY=0;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;html=0;curved=1;textDirection=rtl;dashed=1;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="344" y="228" />
-              <mxPoint x="344" y="360" />
-              <mxPoint x="144" y="360" />
+              <mxPoint x="378" y="228" />
+              <mxPoint x="378" y="350" />
+              <mxPoint x="350" y="380" />
+              <mxPoint x="182" y="380" />
+              <mxPoint x="144" y="408" />
               <mxPoint x="144" y="436" />
             </Array>
           </mxGeometry>
