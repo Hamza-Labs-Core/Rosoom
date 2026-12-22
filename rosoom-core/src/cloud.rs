@@ -7,7 +7,8 @@ use std::{
     sync::Arc,
 };
 
-pub const MAX_ART_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_STYLE_BYTES: usize = 12 * 1024;
+pub const MAX_ART_BYTES: usize = 32 * 1024;
 const PREVIEWS: usize = 24;
 #[derive(Clone)]
 pub enum Artwork {
@@ -84,12 +85,11 @@ pub struct Icon {
     pub dark: Option<Artwork>,
 }
 impl Icon {
-    /// The second value requests a light plate behind the original artwork.
-    pub fn preview(&self, dark: bool) -> Result<(SvgTree, bool)> {
+    pub fn preview(&self, dark: bool) -> Result<SvgTree> {
         if dark && let Some(art) = &self.dark {
-            return Ok((art.load()?, false));
+            return art.load();
         }
-        Ok((self.light.load()?, dark))
+        self.light.load()
     }
 }
 
@@ -108,7 +108,7 @@ impl Registry {
                     && !i.set.is_empty()
                     && i.id.len() <= 256
                     && i.set.len() <= 128
-                    && i.style.len() <= 4096
+                    && i.style.len() <= MAX_STYLE_BYTES
                     && seen.insert(&i.id)
                     && !self.icons.contains_key(&i.id),
                 "invalid or duplicate icon"
@@ -127,7 +127,7 @@ impl Registry {
     pub fn icons(&self) -> impl Iterator<Item = &Icon> {
         self.icons.values()
     }
-    pub fn preview(&mut self, id: &str, dark: bool) -> Result<(SvgTree, bool)> {
+    pub fn preview(&mut self, id: &str, dark: bool) -> Result<SvgTree> {
         let i = self
             .icons
             .get(id)
@@ -140,16 +140,128 @@ impl Registry {
         {
             self.previews.remove(pos).unwrap().2
         } else {
-            i.preview(dark)?.0
+            i.preview(dark)?
         };
         if self.previews.len() == PREVIEWS {
             self.previews.pop_front();
         }
         self.previews
             .push_back((i.id.clone(), variant, tree.clone()));
-        Ok((tree, dark && !variant))
+        Ok(tree)
     }
 }
+mod kubernetes;
+pub use kubernetes::RESOURCES;
+pub(crate) use kubernetes::kubernetes_style;
+mod panel;
+mod signs;
+use crate::{Box2, Transform};
+pub use panel::Panel;
+pub use signs::*;
+
+pub fn resolve(key: &str) -> Option<&'static Icon> {
+    if !key.starts_with("mxgraph.kubernetes.") {
+        return None;
+    }
+    RESOURCES
+        .iter()
+        .find(|i| i.drawio.iter().any(|alias| &**alias == key))
+}
+pub(crate) fn caption(b: Box2, raw: &str) -> Box2 {
+    let top = raw.split(';').any(|kv| kv == "verticalLabelPosition=top");
+    Box2::new(
+        b.center().0 - 90.,
+        if top { b.y - 36. } else { b.y + b.h },
+        180.,
+        36.,
+    )
+}
+pub(crate) fn place(tree: SvgTree, b: Box2) -> Item {
+    let size = tree.size();
+    let scale = (b.w / size.width()).min(b.h / size.height());
+    let (x, y) = b.center();
+    Item::Group {
+        opacity: 1.,
+        clip: None,
+        transform: Transform::from_row(
+            scale,
+            0.,
+            0.,
+            scale,
+            x - size.width() * scale / 2.,
+            y - size.height() * scale / 2.,
+        ),
+        items: vec![Item::Svg(tree)],
+    }
+}
+pub const FRAMES: &[(&str, &str)] = &[
+    ("Cloud", "سحابة"),
+    ("Account", "حساب"),
+    ("Region", "منطقة"),
+    ("Zone", "نطاق"),
+    ("Network", "شبكة"),
+    ("Public subnet", "شبكة فرعية عامة"),
+    ("Private subnet", "شبكة فرعية خاصة"),
+    ("Security group", "مجموعة أمان"),
+    ("Cluster", "عنقود"),
+    ("Namespace", "نطاق أسماء"),
+];
+
+#[test]
+fn cloud_panel() {
+    let mut panel = Panel::default();
+    for icon in RESOURCES.iter() {
+        icon.preview(true)
+            .unwrap_or_else(|e| panic!("{}: {e}", icon.id));
+    }
+    let pod = panel.search("بود")[0];
+    panel.used(pod);
+    panel.favourite(panel.search("Service")[0]);
+    assert_eq!(panel.search("")[1].id, pod.id);
+    let mut s = crate::edit::DiagramSession::new_blank(640., 400.).unwrap();
+    let frame = s
+        .add_frame(0, Box2::new(0., 0., 400., 300.), "Cluster")
+        .unwrap();
+    assert_eq!(
+        from_style("prIcon=pod;shape=mxgraph.kubernetes.icon;")
+            .unwrap()
+            .id,
+        pod.id
+    );
+    let id = s.drop_icon(0, 0, pod, 50., 60., true).unwrap();
+    s.move_node(0, frame, 15., 5.).unwrap();
+    assert_eq!(s.pages()[0].nodes[1].bounds.x, 65.);
+    s.fold_frame(0, frame, true).unwrap();
+    assert_ne!(s.hit_test_node(0, 70., 80.), Some(id));
+    s.fold_frame(0, frame, false).unwrap();
+    let xml = crate::write::write_drawio(&s).unwrap();
+    let reopened = crate::edit::DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(
+        reopened.pages()[0].nodes[1]
+            .cloud_style
+            .as_deref()
+            .and_then(from_style)
+            .map(|i| &i.id),
+        Some(&pod.id)
+    );
+    assert!(reopened.to_document().is_ok());
+}
+
+pub(crate) fn from_style(raw: &str) -> Option<&'static Icon> {
+    let field = |prefix: &str| raw.split(';').rev().find_map(|kv| kv.strip_prefix(prefix));
+    if field("rosoomKube=") == Some("vpa") {
+        return resolve("mxgraph.kubernetes.vpa");
+    }
+    match field("shape=")? {
+        "mxgraph.kubernetes.icon" | "mxgraph.kubernetes.icon2" => {
+            let name = field("prIcon=")?;
+            resolve(&format!("mxgraph.kubernetes.{name}"))
+                .or_else(|| resolve(&format!("mxgraph.kubernetes.{}", name.replace('_', "-"))))
+        }
+        key => resolve(key),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,7 +286,7 @@ mod tests {
         for i in 0..=PREVIEWS {
             r.add(vec![icon(i.to_string(), Artwork::Bytes(SVG.into()))])
                 .unwrap();
-            assert!(r.preview(&i.to_string(), true).unwrap().1);
+            r.preview(&i.to_string(), true).unwrap();
         }
         assert_eq!(r.previews.len(), PREVIEWS);
         assert_eq!(&*r.previews[0].0, "1");
@@ -206,8 +318,8 @@ mod tests {
         fs::write(&path, vec![0; MAX_ART_BYTES + 1]).unwrap();
         assert!(r.preview("one", false).is_err());
         fs::write(&path, SVG).unwrap();
-        let first = r.preview("one", false).unwrap().0;
-        assert!(Arc::ptr_eq(&first.0, &r.preview("one", true).unwrap().0.0));
+        let first = r.preview("one", false).unwrap();
+        assert!(Arc::ptr_eq(&first.0, &r.preview("one", true).unwrap().0));
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
     }
