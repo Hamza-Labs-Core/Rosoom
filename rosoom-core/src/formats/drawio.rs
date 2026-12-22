@@ -583,7 +583,24 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
     let mut remaining = SCENE_LIMIT;
     let doc = xml(std::str::from_utf8(bytes)?)?;
     let mut pages = Vec::new();
+    // Preserve the n<ID> and e<ID> cell names emitted by our writer.
+    // Foreign, conflicting and oversized names still get fresh local IDs.
+    let mut used = std::collections::HashSet::new();
     let mut next_id = 2;
+    let mut allocate = |name: Option<&str>, prefix: char| {
+        if let Some(id) = name
+            .and_then(|s| s.strip_prefix(prefix))
+            .and_then(|s| s.parse::<u64>().ok())
+            && (2..=u32::MAX as u64).contains(&id)
+            && used.insert(id)
+        {
+            return id;
+        }
+        while !used.insert(next_id) {
+            next_id += 1;
+        }
+        next_id
+    };
     visit_models(doc.root_element(), |m, name| {
         ensure!(tag(m) == "mxGraphModel", "expected graph");
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
@@ -725,7 +742,8 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "vertex") == Some("1"));
-            ids.insert(cell_id(c).context("missing id")?, (next_id, b));
+            let id = allocate(cell_id(c), 'n');
+            ids.insert(cell_id(c).context("missing id")?, (id, b));
             let paint = |key: &str, opacity: &str, default: Color| {
                 let mut rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
                 if let Some(pct) = st
@@ -739,7 +757,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             };
             let number = |key: &str, default: f32| st.get(key).map_or(Ok(default), |v| num(v));
             page.nodes.push(DiagramNode {
-                id: next_id,
+                id,
                 kind,
                 bounds: b,
                 rotation_deg: number("rotation", 0.)?,
@@ -759,7 +777,6 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 locked: false,
                 group_id: None,
             });
-            next_id += 1;
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             let st = style(field(c, "style").unwrap_or_default());
@@ -878,7 +895,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .map(point)
                 .collect::<Result<Vec<_>>>()?;
             page.edges.push(DiagramEdge {
-                id: next_id,
+                id: allocate(cell_id(c), 'e'),
                 from_node,
                 to_node,
                 from_point,
@@ -889,7 +906,6 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 stroke: edge_stroke(&st),
                 orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
             });
-            next_id += 1;
         }
         // Charge expanded geometry before retaining the page or decompressing
         // another. Drop the temporary scene immediately.

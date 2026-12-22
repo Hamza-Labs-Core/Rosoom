@@ -96,9 +96,12 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let resume =
+    let (resume, failed) =
         maktab_kit::update::reopen::plain_start(&args, rosoom_slint::update::default_update_config);
     if let Some((path, data)) = resume {
+        if !rosoom_slint::update::valid_restart_view(&data) {
+            return open_window(Vec::new(), None, true);
+        }
         let mut files = Vec::new();
         if rosoom_slint::update::editor_request(&data) {
             files.push("edit".into())
@@ -107,7 +110,7 @@ fn run() -> Result<()> {
         return open_window(files, Some(&data), false)
             .or_else(|_| open_window(Vec::new(), None, true));
     }
-    open_window(args, None, false)
+    open_window(args, None, failed)
 }
 fn open_window(args: Vec<std::ffi::OsString>, resume: Option<&str>, failed: bool) -> Result<()> {
     let mut args = args.into_iter().peekable();

@@ -962,7 +962,14 @@ impl UpdateHost for EditorWindow {
             self.get_pan_x(),
             self.get_pan_y(),
             self.get_dark(),
-            Some(self.get_restart_selection().to_string()),
+            Some({
+                let selection = self.get_restart_selection();
+                if selection.len() > 7800 {
+                    "[[],null]".into()
+                } else {
+                    selection.to_string()
+                }
+            }),
         ))
         .ok()?;
         Some((PathBuf::from(path.as_str()), view))
@@ -1915,7 +1922,24 @@ fn attach_host_with_backend<W: UpdateHost>(
     }
 
     let c = shared.clone();
-    ui.on_check_updates_action(move || c.trigger_manual_check());
+
+    let weak = Rc::downgrade(&shared);
+    let watcher = shared.state.lock().ok().and_then(|state| {
+        maktab_kit::update::reopen::watch(state.model.config(), move || {
+            let rt = weak.upgrade()?;
+            let ui = rt.window.upgrade()?;
+            let state = rt.state.lock().ok()?;
+            if state.model.is_installing() {
+                return None;
+            }
+            drop(state);
+            ui.restart_window()
+        })
+    });
+    ui.on_check_updates_action(move || {
+        let _keep_alive = &watcher;
+        c.trigger_manual_check()
+    });
     let c = shared.clone();
     ui.on_retry_update_action(move || c.trigger_retry());
     let c = shared.clone();
@@ -2061,6 +2085,9 @@ fn decode_view(data: &str) -> Result<Place, serde_json::Error> {
         dark,
         selection,
     ))
+}
+pub fn valid_restart_view(data: &str) -> bool {
+    decode_view(data).is_ok()
 }
 pub fn editor_request(data: &str) -> bool {
     decode_view(data).is_ok_and(|v| v.5.is_some())
@@ -2722,4 +2749,20 @@ fn restart_camera_and_unknown_ids() {
     assert_eq!(ui.get_restart_selection(), "[[],null]");
     resume_editor(&ui, r#"[0,1.5,1e40,-1e40,false,"[[],null]"]"#);
     assert!(ui.get_pan_x().is_finite() && ui.get_pan_y().is_finite());
+}
+
+#[test]
+fn review_large_selection() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = EditorWindow::new().unwrap();
+    ui.set_restart_path("example.drawio".into());
+    ui.set_restart_selection("1234,".repeat(2000).into());
+    let (_, view) = ui.restart_window().unwrap();
+    assert!(view.len() <= 8192 && editor_request(&view));
+}
+#[test]
+fn review_deleted_cell() {
+    let xml=br#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n3" value="B" vertex="1" parent="1"><mxGeometry width="40" height="20" as="geometry"/></mxCell><mxCell id="n4" value="C" vertex="1" parent="1"><mxGeometry width="40" height="20" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let session = rosoom_core::edit::DiagramSession::from_drawio(xml).unwrap();
+    assert_eq!(session.pages()[0].nodes[0].id, 3);
 }

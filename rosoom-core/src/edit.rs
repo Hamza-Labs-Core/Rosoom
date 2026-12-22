@@ -823,7 +823,14 @@ impl DiagramSession {
                     "invalid edge"
                 );
             }
-            session.next_id += (page.nodes.len() + page.edges.len()) as u64;
+            for id in page
+                .nodes
+                .iter()
+                .map(|n| n.id)
+                .chain(page.edges.iter().map(|e| e.id))
+            {
+                session.next_id = session.next_id.max(id + 1);
+            }
         }
         session.import_simplified = simplified;
         session.pages = pages;
