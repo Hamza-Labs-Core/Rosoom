@@ -1262,11 +1262,12 @@ impl DiagramSession {
                 && let Some(art) = set.lookup_variant(raw, dark)
             {
                 if raw.contains("rosoomProduct=") {
-                    if raw.contains("image=data:image/") && !raw.contains("rosoomFallback=1;") {
+                    if crate::cloud::has_product_picture(raw) {
                         continue;
                     }
                     n.cloud_style = Some(crate::cloud::portable_style(raw, set.artwork(raw, dark)));
                 }
+                n.rotation_deg = 0.;
                 n.art = Some(art);
             }
         }

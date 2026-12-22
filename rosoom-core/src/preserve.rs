@@ -24,7 +24,7 @@ impl PartialEq for Origin {
 struct Source {
     model: String,
     diagram_attrs: String,
-    compressed: bool,
+    compressed: Option<String>,
     before: String,
     keys: HashMap<usize, String>,
 }
@@ -242,19 +242,27 @@ impl Origin {
         Self(Some(Arc::new(Source {
             model: raw(model).into(),
             diagram_attrs: attrs,
-            compressed: diagram.is_some_and(|d| {
-                d.first_element_child().is_none()
-                    && d.text().is_some_and(|s| !s.trim_start().starts_with('<'))
-            }),
+            compressed: diagram
+                .filter(|d| {
+                    d.first_element_child().is_none()
+                        && d.text().is_some_and(|s| !s.trim_start().starts_with('<'))
+                })
+                .map(|d| raw(d).to_owned()),
             before,
             keys,
         })))
     }
 
-    /// Keep small pages readable and retain plain XML for imported pictures.
-    /// Compress large new pages and large previously compressed pages.
+    /// Preserve the entire original wrapper and payload without recompressing.
+    pub(crate) fn unchanged_compressed(&self, generated: &str) -> Option<&str> {
+        let source = self.0.as_ref()?;
+        source
+            .compressed
+            .as_deref()
+            .filter(|_| source.before == generated)
+    }
     pub(crate) fn should_compress(&self, bytes: usize) -> bool {
-        bytes > 512 * 1024 && self.0.as_ref().is_none_or(|s| s.compressed)
+        bytes > 512 * 1024 && self.0.as_ref().is_none_or(|s| s.compressed.is_some())
     }
     pub(crate) fn write(&self, generated: &str, out: &mut String) -> Result<()> {
         let Some(source) = self.0.as_ref() else {

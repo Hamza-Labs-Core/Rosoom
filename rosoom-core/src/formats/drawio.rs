@@ -121,9 +121,6 @@ fn style(s: &str) -> Style<'_> {
         .filter_map(|pair| pair.split_once('='))
         .collect()
 }
-fn is_embedded_product(raw: &str) -> bool {
-    raw.contains("rosoomProduct=") && !raw.contains("rosoomFallback=1;")
-}
 fn content(raw: &str, html: bool) -> String {
     if !html {
         return raw.to_owned();
@@ -484,7 +481,7 @@ fn model(
         let product = crate::cloud::display_name(raw);
         let picture = if sign.is_none()
             && icon.is_none()
-            && (product.is_none() || is_embedded_product(raw))
+            && (product.is_none() || crate::cloud::has_product_picture(raw))
         {
             images.read(raw)
         } else {
@@ -1310,7 +1307,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             let product = crate::cloud::display_name(raw);
             let mut picture = if icon.is_none()
                 && sign.is_none()
-                && (product.is_none() || is_embedded_product(raw))
+                && (product.is_none() || crate::cloud::has_product_picture(raw))
             {
                 images.read(raw)
             } else {

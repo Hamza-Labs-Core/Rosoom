@@ -474,7 +474,7 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
     let resource = crate::cloud::from_style(raw);
     let custom = sign.is_none() && resource.is_none();
     let mut out = String::new();
-    let fallback = raw.contains("rosoomProduct=") && !raw.contains("image=data:image/");
+    let fallback = raw.contains("rosoomProduct=") && crate::embedded::source(raw).is_none();
     if fallback {
         let svg = crate::cloud::symbol_svg(crate::cloud::category(raw), crate::cloud::SIGN_INK)?;
         out.push_str(&format!("shape=image;aspect=fixed;image=data:image/svg+xml,{};rosoomFallback=1;fillColor=none;strokeColor=none;", STANDARD.encode(svg)));
@@ -988,12 +988,18 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
     for (p_idx, page) in session.pages().iter().enumerate() {
         let mut diagram = String::new();
-        page.origin
-            .write(&canonical_page(page, p_idx, true)?, &mut diagram)?;
-        if page.origin.should_compress(diagram.len()) {
-            compress_page(&mut diagram)?;
+        let generated = canonical_page(page, p_idx, true)?;
+        if let Some(original) = page.origin.unchanged_compressed(&generated) {
+            out.push_str("  ");
+            out.push_str(original);
+            out.push('\n');
+        } else {
+            page.origin.write(&generated, &mut diagram)?;
+            if page.origin.should_compress(diagram.len()) {
+                compress_page(&mut diagram)?;
+            }
+            out.push_str(&diagram);
         }
-        out.push_str(&diagram);
         ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     }
     out.push_str("</mxfile>\n");
