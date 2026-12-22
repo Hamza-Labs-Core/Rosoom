@@ -19,15 +19,11 @@ pub(crate) fn axis_aligned_scale(tr: Transform) -> Option<(f32, f32)> {
 
 /// Snap a stroke width in device pixels to a clean positive integer so both edges of any
 /// axis-aligned stroke land on exact pixel boundaries.
-/// Keeps `1.5px` neutral borders visibly thinner than `2.0px` accented borders across all
-/// standard display scales (`1x`: 1 vs 2, `1.25x`: 2 vs 3, `1.5x`: 2 vs 3, `2x`: 3 vs 4).
+/// Keeps `1.5px` neutral borders visibly quieter than `2.5px` accented borders across all
+/// standard display scales (`1x`: 2 vs 3, `1.25x`: 2 vs 3, `1.5x`: 2 vs 4, `2x`: 3 vs 5)
+/// without thinning `1.5px` borders down to `1px` at `1x`.
 pub(crate) fn snap_device_width(user_width: f32, scale: f32) -> f32 {
-    let raw = user_width * scale;
-    if raw <= 1.55 {
-        1.0
-    } else {
-        raw.round().max(1.0)
-    }
+    (user_width * scale).round().max(1.0)
 }
 
 /// Snap a centerline coordinate `v` in device pixels so a stroke of integer width `dev_w`

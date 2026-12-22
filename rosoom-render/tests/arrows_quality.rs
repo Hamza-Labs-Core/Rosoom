@@ -1132,7 +1132,8 @@ fn long_edge_label_at_canvas_edge_fits_inside_exported_picture() {
     let exported = rosoom_render::picture(
         page,
         rosoom_core::picture::PictureOptions::default(),
-        2.0,
+        (bounds.w.ceil() as u32 * 2).max(16),
+        (bounds.h.ceil() as u32 * 2).max(16),
         &LocalText,
     )
     .unwrap();

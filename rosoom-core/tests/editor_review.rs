@@ -158,12 +158,15 @@ fn dashed_arrows_use_viewer_geometry() {
     assert!(!svg.contains("stroke-dasharray") && !svg.contains("marker"));
     assert!(svg.matches('M').count() > 10);
     // Both heads (start diamond at (10,20), end block at (75,140)) are emitted as real filled
-    // vector paths in the connector colour (#233952), with zero SVG markers or stroke-dasharray.
+    // vector paths in the prepared connector colour (`balanced_ink(INK)`), with zero SVG markers
+    // or stroke-dasharray.
+    let expected = rosoom_core::picture::balanced_ink(rosoom_core::INK);
     let tree = rosoom_core::usvg::Tree::from_str(&svg, &rosoom_core::usvg::Options::default())
         .expect("parse SVG");
     let mut head_boxes = Vec::new();
     fn collect_filled_heads(
         group: &rosoom_core::usvg::Group,
+        expected: [u8; 4],
         out: &mut Vec<rosoom_core::usvg::Rect>,
     ) {
         for node in group.children() {
@@ -172,17 +175,17 @@ fn dashed_arrows_use_viewer_geometry() {
                     if let Some(fill) = p.fill()
                         && p.stroke().is_none()
                         && let rosoom_core::usvg::Paint::Color(c) = fill.paint()
-                        && (c.red, c.green, c.blue) == (0x23, 0x39, 0x52)
+                        && (c.red, c.green, c.blue) == (expected[0], expected[1], expected[2])
                     {
-                        out.push(p.bounding_box());
+                        out.push(p.data().bounds());
                     }
                 }
-                rosoom_core::usvg::Node::Group(g) => collect_filled_heads(g, out),
+                rosoom_core::usvg::Node::Group(g) => collect_filled_heads(g, expected, out),
                 _ => {}
             }
         }
     }
-    collect_filled_heads(tree.root(), &mut head_boxes);
+    collect_filled_heads(tree.root(), expected, &mut head_boxes);
     assert_eq!(
         head_boxes.len(),
         2,

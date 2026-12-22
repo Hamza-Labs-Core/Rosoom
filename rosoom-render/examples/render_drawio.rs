@@ -261,15 +261,44 @@ fn render_variants(input: &Path, out_root: &Path, cfg: Config) -> Result<()> {
     let full_pix = viewport(page, w, h, tr, &LocalText)?;
     full_pix.save_png(out_root.join("full").join(format!("{stem}.png")))?;
 
-    let mut notext_page = Page::new(&page.name, page.width, page.height);
-    notext_page.items = filter_items(&page.items, false, false);
-    let notext_pix = viewport(&notext_page, w, h, tr, &LocalText)?;
+    let sibling_variant = |kind: &str| -> Option<PathBuf> {
+        let parent = input.parent()?;
+        if parent.file_name().and_then(|s| s.to_str()) != Some("full") {
+            return None;
+        }
+        let cand = parent.parent()?.join(kind).join(input.file_name()?);
+        cand.exists().then_some(cand)
+    };
+
+    let notext_pix = if let Some(path) = sibling_variant("notext") {
+        let b = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+        let d = parse(&b).with_context(|| format!("parse {}", path.display()))?;
+        let p = d
+            .pages
+            .get(cfg.page)
+            .with_context(|| format!("page {} missing in {}", cfg.page, path.display()))?;
+        viewport(p, w, h, tr, &LocalText)?
+    } else {
+        let mut notext_page = Page::new(&page.name, page.width, page.height);
+        notext_page.items = filter_items(&page.items, false, false);
+        viewport(&notext_page, w, h, tr, &LocalText)?
+    };
     notext_pix.save_png(out_root.join("notext").join(format!("{stem}.png")))?;
 
     if has_connectors(&page.items) {
-        let mut lines_page = Page::new(&page.name, page.width, page.height);
-        lines_page.items = filter_items(&page.items, false, true);
-        let lines_pix = viewport(&lines_page, w, h, tr, &LocalText)?;
+        let lines_pix = if let Some(path) = sibling_variant("lines") {
+            let b = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+            let d = parse(&b).with_context(|| format!("parse {}", path.display()))?;
+            let p = d
+                .pages
+                .get(cfg.page)
+                .with_context(|| format!("page {} missing in {}", cfg.page, path.display()))?;
+            viewport(p, w, h, tr, &LocalText)?
+        } else {
+            let mut lines_page = Page::new(&page.name, page.width, page.height);
+            lines_page.items = filter_items(&page.items, false, true);
+            viewport(&lines_page, w, h, tr, &LocalText)?
+        };
         lines_pix.save_png(out_root.join("lines").join(format!("{stem}.png")))?;
     }
 

@@ -240,6 +240,11 @@ fn edge_label(
         .get("fontSize")
         .and_then(|s| num(s).ok())
         .unwrap_or(default_fs);
+    let label_visible = st
+        .get("textOpacity")
+        .or_else(|| st.get("opacity"))
+        .and_then(|v| num(v).ok())
+        .is_none_or(|pct| pct > 0.0);
     let centered_on_line = x.abs() < 0.01 && y.abs() < 0.01 && ox.abs() < 0.01 && oy.abs() < 0.01;
     let (a, b) = if centered_on_line {
         let placed = crate::arrow::place_edge_label_indexed(
@@ -250,7 +255,7 @@ fn edge_label(
             spatial,
             self_edge_idx,
         );
-        if stroke.label_gap.is_none() {
+        if label_visible && stroke.label_gap.is_none() {
             stroke.label_gap = placed.gap;
         }
         placed.center

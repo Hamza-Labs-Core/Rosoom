@@ -725,13 +725,14 @@ pub fn place_edge_label_indexed(
     };
     let mid = arc.sample_at(mid_s);
 
-    // 4 px visual clearance between text and visible line end on every side (compensating for round cap half-width).
+    // 4 px visual clearance for Rosoom-authored sleek edges; tight ~1 px pill clearance
+    // matching draw.io's `labelBackgroundColor` for imported draw.io files.
     let cap_comp = if stroke.sleek || !stroke.dash.is_empty() {
         stroke.width * 0.5
     } else {
         0.0
     };
-    let pad = 4.0 + cap_comp;
+    let pad = if stroke.sleek { 4.0 } else { 1.0 } + cap_comp;
     let make_gap = |c: (f32, f32)| {
         Box2::new(
             c.0 - (tw * 0.5 + pad),
@@ -1276,10 +1277,13 @@ fn subtract_label_gap(arc: &ArcCurve, s0: f32, s1: f32, gap_box: Option<Box2>) -
     out
 }
 
-struct DashEmitCfg {
+struct DashEmitCfg<'a> {
     ends_at_arrow: bool,
     head_base_backoff: f32,
     clip: Option<Box2>,
+    /// Optional sub-intervals of `[s0, s1]` to emit (keeping the global dash rhythm
+    /// continuous across a transparent label gap on imported draw.io files).
+    visible_sub: Option<&'a [(f32, f32)]>,
 }
 
 /// Append fitted arc-length dashes along `arc` on `[s0, s1]` into ONE `PathBuilder`.
@@ -1293,7 +1297,7 @@ fn emit_fitted_dashes(
     s0: f32,
     s1: f32,
     stroke: &Stroke,
-    cfg: DashEmitCfg,
+    cfg: DashEmitCfg<'_>,
     budget: &mut usize,
     pb: &mut PathBuilder,
 ) {
@@ -1301,6 +1305,7 @@ fn emit_fitted_dashes(
         ends_at_arrow,
         head_base_backoff,
         clip,
+        visible_sub,
     } = cfg;
     let span = s1 - s0;
     if span <= 0.5 || !span.is_finite() || stroke.dash.is_empty() {
@@ -1308,17 +1313,23 @@ fn emit_fitted_dashes(
     }
     let w = stroke.width.max(0.5);
 
-    // Optional viewport clipping: compute visible arc-length sub-intervals on [s0, s1].
+    // Compute visible arc-length sub-intervals on [s0, s1], combining optional label-gap
+    // sub-intervals and optional viewport clipping.
+    let full_range = [(s0, s1)];
+    let base_ranges: &[(f32, f32)] = visible_sub.unwrap_or(&full_range);
     let vis_ranges: Vec<(f32, f32)> = if let Some(c) = clip {
         let pad = w * 2.0 + 4.0;
         let expanded = Box2::new(c.x - pad, c.y - pad, c.w + pad * 2.0, c.h + pad * 2.0);
-        let ranges = arc.visible_intervals(s0, s1, expanded);
-        if ranges.is_empty() {
+        let mut out = Vec::new();
+        for &(ra, rb) in base_ranges {
+            out.extend(arc.visible_intervals(ra, rb, expanded));
+        }
+        if out.is_empty() {
             return;
         }
-        ranges
+        out
     } else {
-        vec![(s0, s1)]
+        base_ranges.to_vec()
     };
 
     let push_solid_clipped = |pb: &mut PathBuilder| {
@@ -1412,8 +1423,8 @@ fn emit_fitted_dashes(
             (vis_g + w * 0.7).max(w * 2.4),
         )
     } else {
-        let d = (raw_d - w * 0.5).max(0.5);
-        let g = (raw_g + w * 0.5).max(w * 1.5);
+        let d = (raw_d - w).max(0.5);
+        let g = (raw_g + w).max(w * 1.5);
         (d, g)
     };
 
@@ -2014,29 +2025,48 @@ pub fn build_connector_clipped(
     if is_dashed {
         let mut pb = PathBuilder::new();
         let mut budget = MAX_DASH_SUBPATHS;
-        let n_int = intervals.len();
-        for (idx, &(a, b)) in intervals.iter().enumerate() {
-            let ends_arrow = stroke.end_arrow && idx + 1 == n_int && (b - shaft_s1).abs() < 1.0;
-            let backoff = if ends_arrow {
-                end_head_backoff
-            } else if stroke.start_arrow && idx == 0 && (a - shaft_s0).abs() < 1.0 {
-                start_head_backoff
-            } else {
-                0.0
-            };
+        if !stroke.sleek && stroke.label_gap.is_some() {
+            // Keep imported draw.io dash phase continuous across label gaps.
             emit_fitted_dashes(
                 &arc,
-                a,
-                b,
+                shaft_s0,
+                shaft_s1,
                 stroke,
                 DashEmitCfg {
-                    ends_at_arrow: ends_arrow,
-                    head_base_backoff: backoff,
+                    ends_at_arrow: stroke.end_arrow,
+                    head_base_backoff: end_head_backoff,
                     clip,
+                    visible_sub: Some(&intervals),
                 },
                 &mut budget,
                 &mut pb,
             );
+        } else {
+            let n_int = intervals.len();
+            for (idx, &(a, b)) in intervals.iter().enumerate() {
+                let ends_arrow = stroke.end_arrow && idx + 1 == n_int && (b - shaft_s1).abs() < 1.0;
+                let backoff = if ends_arrow {
+                    end_head_backoff
+                } else if stroke.start_arrow && idx == 0 && (a - shaft_s0).abs() < 1.0 {
+                    start_head_backoff
+                } else {
+                    0.0
+                };
+                emit_fitted_dashes(
+                    &arc,
+                    a,
+                    b,
+                    stroke,
+                    DashEmitCfg {
+                        ends_at_arrow: ends_arrow,
+                        head_base_backoff: backoff,
+                        clip,
+                        visible_sub: None,
+                    },
+                    &mut budget,
+                    &mut pb,
+                );
+            }
         }
         if let Some(p) = pb.finish() {
             shaft_paths.push(p);
