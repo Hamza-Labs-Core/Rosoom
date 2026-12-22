@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! GUI-independent drawing primitives. Coordinates use CSS pixels, origin at top left.
+pub mod arrow;
 pub mod cloud;
 pub mod edit;
 mod formats;
@@ -11,7 +12,7 @@ pub use formats::{office::parse_drawingml, parse, svg::max_scale};
 pub use usvg::tiny_skia_path::{LineCap, LineJoin};
 mod geometry;
 pub use geometry::{ConnectionSite, PresetGeometry, preset_geometry};
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Arrow {
     #[default]
     Triangle,
@@ -19,6 +20,40 @@ pub enum Arrow {
     Stealth,
     Diamond,
     Oval,
+    Classic,
+    ClassicThin,
+    Block,
+    BlockThin,
+    OpenThin,
+    Async,
+    OpenAsync,
+    DiamondThin,
+    DoubleBlock,
+    ErOne,
+    ErMandOne,
+    ErMany,
+    ErOneToMany,
+    ErZeroToOne,
+    ErZeroToMany,
+    Cross,
+    Dash,
+    CirclePlus,
+    HalfCircle,
+    Box,
+    BaseDash,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ConnectorCurve {
+    #[default]
+    Straight,
+    Rounded {
+        radius: f32,
+    },
+    /// draw.io quadratic B-spline through waypoints.
+    Curved,
+    /// Single smooth cubic Bezier curve (`[start, c1, c2, end]`).
+    SmoothCubic,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum FillRule {
@@ -113,13 +148,27 @@ pub struct Stroke {
     pub dash_offset: f32,
     pub start_kind: Arrow,
     pub end_kind: Arrow,
-    /// Marker length in multiples of stroke width.
+    pub start_fill: bool,
+    pub end_fill: bool,
+    /// Optional explicit marker size in CSS px (draw.io `startSize`/`endSize`).
+    pub start_size: Option<f32>,
+    pub end_size: Option<f32>,
+    /// Marker length in multiples of stroke width when explicit size is `None`.
     pub arrow_size: f32,
+    /// Outward border inset at start/end so tips kiss the outside edge of shape borders.
+    pub start_inset: f32,
+    pub end_inset: f32,
     pub color: Color,
     pub width: f32,
     pub dash: Vec<f32>,
     pub start_arrow: bool,
     pub end_arrow: bool,
+    /// Path smoothing mode for connectors (`Straight`, `Rounded`, `Curved`, `SmoothCubic`).
+    pub curve: ConnectorCurve,
+    /// Transparent cutout rectangle along the shaft behind a centered edge label.
+    pub label_gap: Option<Box2>,
+    /// Use Rosoom's refined slim slightly-rounded arrowheads and fitted round-cap dashes.
+    pub sleek: bool,
 }
 impl Default for Stroke {
     fn default() -> Self {
@@ -132,10 +181,19 @@ impl Default for Stroke {
             dash_offset: 0.,
             start_kind: Arrow::Triangle,
             end_kind: Arrow::Triangle,
+            start_fill: true,
+            end_fill: true,
+            start_size: None,
+            end_size: None,
             arrow_size: 7.,
+            start_inset: 0.,
+            end_inset: 0.,
             dash: vec![],
             start_arrow: false,
             end_arrow: false,
+            curve: ConnectorCurve::Straight,
+            label_gap: None,
+            sleek: false,
         }
     }
 }

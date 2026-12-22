@@ -57,12 +57,30 @@ fn box_rect(b: Box2) -> Option<sk::Rect> {
     sk::Rect::from_xywh(b.x, b.y, b.w.max(0.01), b.h.max(0.01))
 }
 
-fn items_bounds(items: &[Item], tr: Transform, depth: u8) -> Option<sk::Rect> {
+fn is_page_background(item: &Item, page: &Page) -> bool {
+    if let Item::Shape(s) = item
+        && s.stroke.is_none()
+    {
+        let r = s.path.bounds();
+        return r.left().abs() < 0.5
+            && r.top().abs() < 0.5
+            && (r.width() - page.width).abs() < 0.5
+            && (r.height() - page.height).abs() < 0.5;
+    }
+    false
+}
+
+fn items_bounds(items: &[Item], tr: Transform, depth: u8, page: Option<&Page>) -> Option<sk::Rect> {
     if depth > 64 {
         return None;
     }
     let mut out: Option<sk::Rect> = None;
     for item in items {
+        if let Some(p) = page
+            && is_page_background(item, p)
+        {
+            continue;
+        }
         let local = match item {
             Item::Shape(s) => {
                 let r = s.path.bounds();
@@ -96,7 +114,7 @@ fn items_bounds(items: &[Item], tr: Transform, depth: u8) -> Option<sk::Rect> {
             Item::Group {
                 items, transform, ..
             } => {
-                if let Some(gb) = items_bounds(items, tr.pre_concat(*transform), depth + 1) {
+                if let Some(gb) = items_bounds(items, tr.pre_concat(*transform), depth + 1, None) {
                     out = expand_rect(out, gb);
                 }
                 continue;
@@ -118,8 +136,15 @@ fn filter_items(items: &[Item], keep_text: bool, connectors_only: bool) -> Vec<I
                     out.push(item.clone());
                 }
             }
-            Item::Connector { .. } => {
-                out.push(item.clone());
+            Item::Connector { points, stroke } => {
+                let mut st = stroke.clone();
+                if !keep_text {
+                    st.label_gap = None;
+                }
+                out.push(Item::Connector {
+                    points: points.clone(),
+                    stroke: st,
+                });
             }
             Item::Group {
                 opacity,
@@ -156,10 +181,11 @@ fn has_connectors(items: &[Item]) -> bool {
 }
 
 fn compute_frame(page: &Page, border: f32, scale: f32) -> (u32, u32, Transform) {
-    let bounds = items_bounds(&page.items, Transform::identity(), 0).unwrap_or_else(|| {
-        sk::Rect::from_xywh(0.0, 0.0, page.width.min(400.0), page.height.min(300.0))
-            .expect("valid fallback rect")
-    });
+    let bounds =
+        items_bounds(&page.items, Transform::identity(), 0, Some(page)).unwrap_or_else(|| {
+            sk::Rect::from_xywh(0.0, 0.0, page.width.min(400.0), page.height.min(300.0))
+                .expect("valid fallback rect")
+        });
     let content_w = bounds.width().max(1.0) + 2.0 * border;
     let content_h = bounds.height().max(1.0) + 2.0 * border;
     let mut eff_scale = scale;

@@ -138,6 +138,15 @@ fn content(raw: &str, html: bool) -> String {
         .replace("&amp;", "&")
 }
 fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
+    caption_with_default_size(p, b, raw, st, 16.)
+}
+fn caption_with_default_size(
+    p: &mut Page,
+    b: Box2,
+    raw: &str,
+    st: &Style,
+    default_size: f32,
+) -> Result<()> {
     let text = content(raw, st.get("html") == Some(&"1"));
     if text.trim().is_empty() {
         return Ok(());
@@ -146,7 +155,9 @@ fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
         p,
         b,
         &text,
-        st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.),
+        st.get("fontSize")
+            .and_then(|s| num(s).ok())
+            .unwrap_or(default_size),
     )?;
     if let Some(Item::Text(t)) = p.items.last_mut() {
         t.align = match st.get("align").copied() {
@@ -199,32 +210,60 @@ fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
     }
     pts[pts.len() - 1]
 }
-fn edge_label(p: &mut Page, c: Node, points: &[(f32, f32)]) -> Result<()> {
+fn edge_label(
+    p: &mut Page,
+    c: Node,
+    points: &[(f32, f32)],
+    stroke: &mut Stroke,
+    obstacles: &[Box2],
+) -> Result<()> {
     let Some(raw) = field(c, "value") else {
         return Ok(());
     };
+    let st = style(field(c, "style").unwrap_or(""));
+    let text = content(raw, st.get("html") == Some(&"1"));
+    if text.trim().is_empty() {
+        return Ok(());
+    }
     let g = c.children().find(|n| tag(*n) == "mxGeometry").unwrap_or(c);
     let rel = field(g, "relative") == Some("1");
     let (x, y) = (val(g, "x", 0.)?, val(g, "y", 0.)?);
-    let (mut a, mut b) = if rel {
-        edge_position(points, (x + 1.) / 2., y)
+    let offset = g.children().find(|n| field(*n, "as") == Some("offset"));
+    let (ox, oy) = if let Some(o) = offset {
+        (val(o, "x", 0.)?, val(o, "y", 0.)?)
+    } else {
+        (0., 0.)
+    };
+    let default_fs = if stroke.sleek { 14.0 } else { 12.0 };
+    let font_size = st
+        .get("fontSize")
+        .and_then(|s| num(s).ok())
+        .unwrap_or(default_fs);
+    let centered_on_line = x.abs() < 0.01 && y.abs() < 0.01 && ox.abs() < 0.01 && oy.abs() < 0.01;
+    let (a, b) = if centered_on_line {
+        let placed =
+            crate::arrow::place_edge_label(points, stroke, &text, font_size, obstacles, &[]);
+        if stroke.label_gap.is_none() {
+            stroke.label_gap = placed.gap;
+        }
+        placed.center
+    } else if rel {
+        let (a, b) = edge_position(points, (x + 1.) / 2., y);
+        (a + ox, b + oy)
     } else {
         let (a, b) = edge_position(points, 0.5, 0.);
-        (a + x, b + y)
+        (a + x + ox, b + y + oy)
     };
-    if let Some(o) = g.children().find(|n| field(*n, "as") == Some("offset")) {
-        a += val(o, "x", 0.)?;
-        b += val(o, "y", 0.)?
-    }
     let (w, h) = (
-        val(g, "width", 100.)?.max(1.),
-        val(g, "height", 32.)?.max(1.),
+        val(g, "width", 120.)?.max(1.),
+        val(g, "height", 28.)?.max(1.),
     );
-    caption(
+    caption_with_default_size(
         p,
         Box2::new(a - w / 2., b - h / 2., w, h),
         raw,
-        &style(field(c, "style").unwrap_or("")),
+        &st,
+        default_fs,
     )
 }
 fn wrapper<'a, 'b>(cell: Node<'a, 'b>) -> Node<'a, 'b> {
@@ -266,6 +305,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     );
     let mut boxes = HashMap::new();
     let mut rotations: HashMap<&str, f32> = HashMap::new();
+    let mut vertex_meta: HashMap<&str, (f32, bool)> = HashMap::new();
     let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
     let hidden: std::collections::HashSet<_> = cells
         .clone()
@@ -365,6 +405,14 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 .and_then(|v| num(v).ok())
                 .unwrap_or(1.5)
                 .clamp(0.0, 512.);
+            let effective_sw = if stroke_w == 0.0 || st.get("strokeColor") == Some(&"none") {
+                0.0
+            } else {
+                stroke_w
+            };
+            if let Some(id) = field(c, "id").or_else(|| field(wrapper, "id")) {
+                vertex_meta.insert(id, (effective_sw, kind == "diamond"));
+            }
             for mut s in shapes {
                 if let Some(v) = st.get("fillColor") {
                     if let Some(c) = color(v) {
@@ -507,7 +555,48 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             points.extend_from_slice(&waypoints);
             points.push(clip_vertex(dst.1, dst.2, dst.0, last_toward));
         }
-        if st.get("curved") == Some(&"1") {
+        let mut stroke = edge_stroke(&st);
+        let vertex_inset = |cell_key: &str, x_key: &str, y_key: &str| -> f32 {
+            let Some(id) = field(c, cell_key) else {
+                return 0.0;
+            };
+            let Some(&(sw, is_diamond)) = vertex_meta.get(id) else {
+                return 0.0;
+            };
+            if sw <= 0.0 {
+                return 0.0;
+            }
+            let half = sw * 0.5;
+            if is_diamond && let Some(&b) = boxes.get(id) {
+                let rx = st.get(x_key).and_then(|v| num(v).ok());
+                let ry = st.get(y_key).and_then(|v| num(v).ok());
+                let w = b.w.max(1.0);
+                let h = b.h.max(1.0);
+                let hyp = w.hypot(h);
+                if rx == Some(0.0) || rx == Some(1.0) {
+                    return (half * (hyp / h)).min(half * 4.0);
+                }
+                if ry == Some(0.0) || ry == Some(1.0) {
+                    return (half * (hyp / w)).min(half * 4.0);
+                }
+            }
+            half
+        };
+        stroke.start_inset = vertex_inset("source", "exitX", "exitY");
+        stroke.end_inset = vertex_inset("target", "entryX", "entryY");
+
+        let is_auto_curve =
+            st.get("rosoomAutoCurve") == Some(&"1") && st.get("curved") == Some(&"1");
+        if is_auto_curve && points.len() >= 2 {
+            let a = points[0];
+            let b = points[points.len() - 1];
+            let vs = st.get("exitX").and_then(|x| num(x).ok()) == Some(0.5);
+            let ve = st.get("entryX").and_then(|x| num(x).ok()) == Some(0.5);
+            let [c1, c2] = crate::arrow::curve_controls(a, b, vs, ve);
+            points = vec![a, c1, c2, b];
+            stroke.curve = crate::ConnectorCurve::SmoothCubic;
+            stroke.sleek = true;
+        } else if st.get("curved") == Some(&"1") {
             points = crate::edit::curve(
                 points[0],
                 points[points.len() - 1],
@@ -515,19 +604,44 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 st.get("exitX").and_then(|x| num(x).ok()) == Some(0.5),
                 st.get("entryX").and_then(|x| num(x).ok()) == Some(0.5),
             );
+        } else if st.get("rounded") != Some(&"0") && points.len() >= 3 {
+            let radius = st
+                .get("arcSize")
+                .and_then(|v| num(v).ok())
+                .unwrap_or(10.0)
+                .clamp(1.0, 64.0);
+            stroke.curve = crate::ConnectorCurve::Rounded { radius };
         }
-        let stroke = edge_stroke(&st);
         let id = field(c, "id").unwrap_or("");
-        let (x, y) = edge_position(&points, 0.5, 0.);
+        let label_pts = if stroke.curve == crate::ConnectorCurve::SmoothCubic && points.len() == 4 {
+            crate::edit::curve(
+                points[0],
+                points[3],
+                &[],
+                st.get("exitX").and_then(|x| num(x).ok()) == Some(0.5),
+                st.get("entryX").and_then(|x| num(x).ok()) == Some(0.5),
+            )
+        } else {
+            points.clone()
+        };
+        let (x, y) = edge_position(&label_pts, 0.5, 0.);
         if !id.is_empty() {
             boxes.insert(id, Box2::new(x, y, 0.001, 0.001));
         }
         let mut captions = Page::new("", 1., 1.);
-        let _ = edge_label(&mut captions, c, &points);
+        let node_boxes: Vec<Box2> = boxes
+            .iter()
+            .filter(|(k, _)| !edge_ids.contains(*k))
+            .map(|(k, &b)| {
+                let rot = rotations.get(k).copied().unwrap_or(0.0);
+                crate::edit::rotated_aabb(b, rot)
+            })
+            .collect();
+        let _ = edge_label(&mut captions, c, &points, &mut stroke, &node_boxes);
         if let Some(children) = labels.remove(id) {
-            ensure!(children.len() * points.len() < 100000, "edge label work");
+            ensure!(children.len() * label_pts.len() < 100000, "edge label work");
             for child in children {
-                let _ = edge_label(&mut captions, child, &points);
+                let _ = edge_label(&mut captions, child, &label_pts, &mut stroke, &node_boxes);
             }
         }
         if stroke.width > 0.0 {
@@ -561,29 +675,78 @@ fn edge_stroke(st: &Style) -> Stroke {
     if let Some(pct) = opacity_pct {
         edge_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
     }
-    let mut stroke = Stroke {
-        width: if hidden_stroke {
-            0.
-        } else {
-            st.get("strokeWidth")
-                .and_then(|v| num(v).ok())
-                .unwrap_or(1.5)
-                .clamp(0.0, 512.)
-        },
-        color: edge_color,
-        dash: if st.get("dashed") == Some(&"1") {
+    let width = if hidden_stroke {
+        0.
+    } else {
+        st.get("strokeWidth")
+            .and_then(|v| num(v).ok())
+            .unwrap_or(1.5)
+            .clamp(0.0, 512.)
+    };
+    let dash = if st.get("dashed") == Some(&"1") {
+        let fixed = st.get("fixDash") == Some(&"1");
+        let scale = if fixed { 1.0 } else { width.max(1.0) };
+        let parsed: Vec<f32> = st
+            .get("dashPattern")
+            .map(|raw| {
+                raw.split_whitespace()
+                    .filter_map(|t| num(t).ok())
+                    .filter(|v| *v > 0.0 && v.is_finite())
+                    .take(16)
+                    .map(|v| (v * scale).clamp(0.5, 128.0))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if parsed.is_empty() {
             vec![6., 4.]
         } else {
-            vec![]
-        },
+            parsed
+        }
+    } else {
+        vec![]
+    };
+    let mut stroke = Stroke {
+        width,
+        color: edge_color,
+        dash,
         start_arrow: st.get("startArrow").is_some_and(|v| *v != "none"),
         end_arrow: st.get("endArrow") != Some(&"none"),
+        start_fill: st.get("startFill") != Some(&"0"),
+        end_fill: st.get("endFill") != Some(&"0"),
+        start_size: st
+            .get("startSize")
+            .and_then(|v| num(v).ok())
+            .map(|v| v.clamp(1.0, 64.0)),
+        end_size: st
+            .get("endSize")
+            .and_then(|v| num(v).ok())
+            .map(|v| v.clamp(1.0, 64.0)),
         ..Default::default()
     };
     let arrow = |k| match st.get(k).copied() {
         Some("open") => Arrow::Open,
+        Some("openThin") => Arrow::OpenThin,
         Some("diamond") => Arrow::Diamond,
+        Some("diamondThin") => Arrow::DiamondThin,
         Some("oval") => Arrow::Oval,
+        Some("classic") => Arrow::Classic,
+        Some("classicThin") => Arrow::ClassicThin,
+        Some("blockThin") => Arrow::BlockThin,
+        Some("async") => Arrow::Async,
+        Some("openAsync") => Arrow::OpenAsync,
+        Some("doubleBlock") => Arrow::DoubleBlock,
+        Some("circlePlus") => Arrow::CirclePlus,
+        Some("halfCircle") => Arrow::HalfCircle,
+        Some("box") => Arrow::Box,
+        Some("cross") => Arrow::Cross,
+        Some("dash") => Arrow::Dash,
+        Some("baseDash") => Arrow::BaseDash,
+        Some("ERone") => Arrow::ErOne,
+        Some("ERmandOne") => Arrow::ErMandOne,
+        Some("ERmany") => Arrow::ErMany,
+        Some("ERoneToMany") => Arrow::ErOneToMany,
+        Some("ERzeroToOne") => Arrow::ErZeroToOne,
+        Some("ERzeroToMany") => Arrow::ErZeroToMany,
         _ => Arrow::Triangle,
     };
     stroke.start_kind = arrow("startArrow");
@@ -860,10 +1023,6 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     || st
                         .get("fontSize")
                         .is_some_and(|v| num(v).ok() != Some(12.0))
-                    || (!hidden_stroke
-                        && st.get("fontColor").is_some_and(|v| {
-                            color(v) != st.get("strokeColor").and_then(|s| color(s))
-                        }))
                     || (!hidden_stroke && (eff_text_op - eff_stroke_op).abs() > 0.5)
                     || c.children()
                         .find(|n| tag(*n) == "mxGeometry")
@@ -942,17 +1101,65 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 };
                 if let (Some(a), Some(b)) =
                     (anchor(from_node, from_point), anchor(to_node, to_point))
-                    && waypoints
-                        == crate::edit::curve_controls(
-                            a,
-                            b,
-                            from_node.is_some_and(|(_, p)| p.is_vertical()),
-                            to_node.is_some_and(|(_, p)| p.is_vertical()),
-                        )
                 {
-                    waypoints.clear();
+                    let vs = from_node.is_some_and(|(_, p)| p.is_vertical());
+                    let ve = to_node.is_some_and(|(_, p)| p.is_vertical());
+                    let cur = crate::edit::curve_controls(a, b, vs, ve);
+                    let legacy_c1 = if vs {
+                        (a.0, a.1 + (b.1 - a.1) * 0.5)
+                    } else {
+                        (a.0 + (b.0 - a.0) * 0.5, a.1)
+                    };
+                    let legacy_c2 = if ve {
+                        (b.0, b.1 - (b.1 - a.1) * 0.5)
+                    } else {
+                        (b.0 - (b.0 - a.0) * 0.5, b.1)
+                    };
+                    let near = |p: (f32, f32), q: (f32, f32)| {
+                        (p.0 - q.0).abs() <= 0.6 && (p.1 - q.1).abs() <= 0.6
+                    };
+                    if waypoints.len() == 2
+                        && ((near(waypoints[0], cur[0]) && near(waypoints[1], cur[1]))
+                            || (near(waypoints[0], legacy_c1) && near(waypoints[1], legacy_c2)))
+                    {
+                        waypoints.clear();
+                    }
                 }
             }
+            let rounded = match st.get("rounded").copied() {
+                Some("1") => Some(true),
+                Some("0") => Some(false),
+                _ => None,
+            };
+            let is_sleek = st.get("rosoomAutoCurve") == Some(&"1");
+            let mut st_stroke = edge_stroke(&st);
+            st_stroke.sleek = is_sleek;
+            if is_sleek {
+                if let Some(sz) = st_stroke.end_size {
+                    let expected =
+                        crate::arrow::sleek_drawio_marker_size(&st_stroke, st_stroke.end_kind);
+                    if (sz - expected).abs() <= 0.15 {
+                        st_stroke.end_size = None;
+                    }
+                }
+                if let Some(sz) = st_stroke.start_size {
+                    let expected =
+                        crate::arrow::sleek_drawio_marker_size(&st_stroke, st_stroke.start_kind);
+                    if (sz - expected).abs() <= 0.15 {
+                        st_stroke.start_size = None;
+                    }
+                }
+            }
+            let label_color = st.get("fontColor").and_then(|v| color(v)).map(|mut c| {
+                let op = st
+                    .get("textOpacity")
+                    .or_else(|| st.get("opacity"))
+                    .and_then(|v| num(v).ok());
+                if let Some(pct) = op {
+                    c[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+                }
+                c
+            });
             page.edges.push(DiagramEdge {
                 id: next_id,
                 from_node,
@@ -962,10 +1169,13 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 waypoints,
                 label: edge_label_text,
                 rtl: direction(&st),
-                stroke: edge_stroke(&st),
+                label_color,
+                sleek: is_sleek,
+                stroke: st_stroke,
                 orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
                 layer,
                 curved: st.get("curved") == Some(&"1"),
+                rounded,
             });
             next_id += 1;
         }

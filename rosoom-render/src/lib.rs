@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 pub use resvg::tiny_skia as sk;
 use rosoom_core::*;
 use sk::{FillRule, Mask, Paint, Pixmap, Point, SpreadMode};
+mod sharp;
 mod text;
 pub use nosos_text::FontRegistry;
 pub use text::LocalText;
@@ -998,27 +999,80 @@ impl Painter<'_> {
                 tr,
                 mask,
             ),
-            Item::Connector { points, stroke } => {
-                ensure!(points.len() >= 2, "connector endpoints");
-                let mut p = PathBuilder::new();
-                p.move_to(points[0].0, points[0].1);
-                for &(x, y) in &points[1..] {
-                    p.line_to(x, y)
-                }
-                let Some(path) = p.finish() else {
-                    return Ok(());
-                };
-                self.paint(
-                    &path,
-                    None,
-                    Some(stroke),
-                    rosoom_core::FillRule::Winding,
-                    tr,
-                    mask,
-                )
-            }
+            Item::Connector { points, stroke } => self.paint_connector(points, stroke, tr, mask),
         }
     }
+    fn paint_connector(
+        &mut self,
+        points: &[(f32, f32)],
+        stroke: &Stroke,
+        tr: Transform,
+        mask: Option<&Mask>,
+    ) -> Result<()> {
+        ensure!(
+            points.len() >= 2 && points.iter().all(|&(x, y)| x.is_finite() && y.is_finite()),
+            "connector endpoints"
+        );
+        ensure!(
+            stroke.width > 0.
+                && stroke.width <= 512.
+                && stroke.dash.len() <= 64
+                && stroke.dash.iter().all(|v| *v >= 0.5 && v.is_finite()),
+            "invalid stroke"
+        );
+        let built = rosoom_core::arrow::build_connector(points, stroke)?;
+        let mut paint = Paint::default();
+        paint.set_color(rgba(stroke.color));
+        paint.shader.apply_opacity(self.alpha);
+        let px = self.solid(stroke.color[3]);
+
+        for path in &built.shaft_paths {
+            self.budget = self.budget.checked_sub(path.len()).ok_or(WorkLimit)?;
+            ensure!(
+                path.bounds().transform(tr).is_some(),
+                "invalid device bounds"
+            );
+            if !built.is_curved
+                && let Some((dev_path, dev_w)) =
+                    sharp::snap_orthogonal_line_in_device(path, stroke.width, built.shaft_cap, tr)
+            {
+                let st = sk::Stroke {
+                    width: dev_w,
+                    dash: None,
+                    line_cap: built.shaft_cap,
+                    line_join: built.shaft_join,
+                    miter_limit: stroke.miter.clamp(1., 32.),
+                };
+                self.stroke(&dev_path, &paint, px, &st, Transform::identity(), mask)?;
+            } else {
+                let st = sk::Stroke {
+                    width: stroke.width,
+                    dash: None,
+                    line_cap: built.shaft_cap,
+                    line_join: built.shaft_join,
+                    miter_limit: stroke.miter.clamp(1., 32.),
+                };
+                self.stroke(path, &paint, px, &st, tr, mask)?;
+            }
+        }
+        for path in &built.head_fills {
+            self.budget = self.budget.checked_sub(path.len()).ok_or(WorkLimit)?;
+            self.fill(path, &paint, px, FillRule::Winding, tr, mask)?;
+        }
+        for path in &built.head_strokes {
+            self.budget = self.budget.checked_sub(path.len()).ok_or(WorkLimit)?;
+            let st = sk::Stroke {
+                width: built.head_stroke_width,
+                dash: None,
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                miter_limit: 4.0,
+            };
+            self.stroke(path, &paint, px, &st, tr, mask)?;
+        }
+        Ok(())
+    }
+
     fn paint(
         &mut self,
         path: &Path,
@@ -1033,6 +1087,13 @@ impl Painter<'_> {
             path.bounds().transform(tr).is_some(),
             "invalid device bounds"
         );
+        // Whole-pixel sharpness for axis-aligned straight borders (rects & roundRects):
+        // snap both fill and stroke together so straight edges have zero grey fuzz while
+        // rounded corners remain smoothly anti-aliased.
+        let snapped = stroke
+            .filter(|s| s.dash.is_empty() && !s.start_arrow && !s.end_arrow)
+            .and_then(|s| sharp::snap_rect_transform(path, s.width, tr));
+        let draw_tr = snapped.map_or(tr, |(t, _)| t);
         if let Some(f) = fill {
             let tile = if let Fill::Hatch {
                 foreground,
@@ -1152,7 +1213,7 @@ impl Painter<'_> {
                     }
                 };
                 paint.shader.apply_opacity(me.alpha);
-                me.fill(path, &paint, px, rule, tr, mask)
+                me.fill(path, &paint, px, rule, draw_tr, mask)
             });
             // Keep the outline of a shape whose fill does not fit.
             match result {
@@ -1183,8 +1244,17 @@ impl Painter<'_> {
                 dash = sk::StrokeDash::new(s.dash.clone(), s.dash_offset);
             }
         }
+        let (stroke_width, stroke_tr, stroke_path_owned) = if let Some((s_tr, dev_w)) = snapped {
+            if let Some(dev_path) = path.clone().transform(s_tr) {
+                (dev_w, Transform::identity(), Some(dev_path))
+            } else {
+                (s.width, draw_tr, None)
+            }
+        } else {
+            (s.width, draw_tr, None)
+        };
         let st = sk::Stroke {
-            width: s.width,
+            width: stroke_width,
             dash,
             line_cap: s.cap,
             line_join: s.join,
@@ -1194,7 +1264,14 @@ impl Painter<'_> {
         paint.set_color(rgba(s.color));
         paint.shader.apply_opacity(self.alpha);
         let px = self.solid(s.color[3]);
-        self.stroke(path, &paint, px, &st, tr, mask)?;
+        self.stroke(
+            stroke_path_owned.as_ref().unwrap_or(path),
+            &paint,
+            px,
+            &st,
+            stroke_tr,
+            mask,
+        )?;
         if pts.len() < 2 {
             return Ok(());
         }

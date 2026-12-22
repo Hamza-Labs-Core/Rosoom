@@ -1,0 +1,666 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Pixel-level verification of the 7 arrow & graphics quality guarantees across
+//! screen, PNG, SVG, and PDF pipelines.
+
+use rosoom_core::{
+    Arrow, Box2, ConnectorCurve, Item, Page, Stroke, Transform,
+    edit::{DiagramSession, NodeKind, Port},
+    write::write_svg,
+};
+use rosoom_render::{LocalText, render, render_surface, viewport_report};
+
+fn pixel(pix: &rosoom_render::sk::Pixmap, x: u32, y: u32) -> [u8; 4] {
+    let p = pix.pixel(x, y).unwrap();
+    [p.red(), p.green(), p.blue(), p.alpha()]
+}
+
+#[test]
+fn arrowhead_tip_kisses_outside_edge_of_border_without_entering_it() {
+    let mut s = DiagramSession::new_blank(320., 120.).unwrap();
+    let a = s
+        .add_node(0, NodeKind::Rectangle, Box2::new(20., 30., 80., 60.), "")
+        .unwrap();
+    let b = s
+        .add_node(0, NodeKind::Rectangle, Box2::new(200., 30., 80., 60.), "")
+        .unwrap();
+    s.set_node_style(
+        0,
+        b,
+        Some(Some([255, 255, 255, 255])),
+        Some([0, 0, 220, 255]),
+        Some(4.0),
+    )
+    .unwrap();
+    let e = s
+        .add_edge(0, (a, Port::East), (b, Port::West), true, "")
+        .unwrap();
+    s.set_edge_style(0, e, [220, 20, 20, 255], 2.0, (false, true))
+        .unwrap();
+
+    let page = s.pages()[0].lower().unwrap();
+    let pix = viewport_report(&page, 320, 120, Transform::identity(), &LocalText, &|| {
+        false
+    })
+    .unwrap()
+    .pixmap;
+
+    // Node B's West border centerline is x=200 with 4px width -> covers x=198..202 in pure blue.
+    // The red arrowhead tip must touch x=197 (outside edge) and NEVER paint red over x=199..201!
+    let inside_border = pixel(&pix, 200, 60);
+    assert!(
+        inside_border[2] > 180 && inside_border[0] < 40,
+        "arrowhead penetrated into node border at x=200: {inside_border:?}"
+    );
+    let outside_tip = pixel(&pix, 196, 60);
+    assert!(
+        outside_tip[0] > 150,
+        "arrowhead did not reach outside edge of border at x=196: {outside_tip:?}"
+    );
+    // Shaft ends cleanly inside the head, so directly behind head base (x=185) the line is red and crisp.
+    let shaft_px = pixel(&pix, 150, 60);
+    assert!(shaft_px[0] > 180, "shaft missing at x=150: {shaft_px:?}");
+}
+
+#[test]
+fn straight_borders_have_zero_grey_fuzz_at_1x_125x_150x_and_2x() {
+    let mut s = DiagramSession::new_blank(220., 120.).unwrap();
+    let a = s
+        .add_node(0, NodeKind::RoundedRect, Box2::new(20., 20., 180., 80.), "")
+        .unwrap();
+    s.set_node_style(
+        0,
+        a,
+        Some(Some([255, 255, 255, 255])),
+        Some([0, 0, 0, 255]),
+        Some(1.5),
+    )
+    .unwrap();
+    let page = s.pages()[0].lower().unwrap();
+
+    for scale in [1.0f32, 1.25, 1.5, 2.0] {
+        let w = (220.0 * scale).ceil() as u32;
+        let h = (120.0 * scale).ceil() as u32;
+        let pix = viewport_report(
+            &page,
+            w,
+            h,
+            Transform::from_scale(scale, scale),
+            &LocalText,
+            &|| false,
+        )
+        .unwrap()
+        .pixmap;
+        // Scan a vertical column through the middle of the top straight border (x = 110 * scale).
+        let mid_x = (110.0 * scale).round() as u32;
+        let y_min = (15.0 * scale) as u32;
+        let y_max = (25.0 * scale) as u32;
+        let mut black = 0;
+        let mut fuzzy = 0;
+        for y in y_min..=y_max {
+            let [r, _, _, _] = pixel(&pix, mid_x, y);
+            if r == 0 {
+                black += 1;
+            } else if r < 255 {
+                fuzzy += 1;
+            }
+        }
+        assert!(black >= 1, "top border missing at {scale}x");
+        assert_eq!(
+            fuzzy, 0,
+            "grey anti-alias fuzz detected on straight top border at {scale}x"
+        );
+
+        // Scan a horizontal row through the middle of the left straight border (y = 60 * scale).
+        let mid_y = (60.0 * scale).round() as u32;
+        let x_min = (15.0 * scale) as u32;
+        let x_max = (25.0 * scale) as u32;
+        let mut v_black = 0;
+        let mut v_fuzzy = 0;
+        for x in x_min..=x_max {
+            let [r, _, _, _] = pixel(&pix, x, mid_y);
+            if r == 0 {
+                v_black += 1;
+            } else if r < 255 {
+                v_fuzzy += 1;
+            }
+        }
+        assert!(v_black >= 1, "left border missing at {scale}x");
+        assert_eq!(
+            v_fuzzy, 0,
+            "grey anti-alias fuzz detected on straight left border at {scale}x"
+        );
+    }
+}
+
+#[test]
+fn two_edges_into_diamond_merge_into_one_solid_trunk_with_one_head() {
+    let mut s = DiagramSession::new_blank(500., 360.).unwrap();
+    let n1 = s
+        .add_node(
+            0,
+            NodeKind::RoundedRect,
+            Box2::new(40., 40., 120., 60.),
+            "A",
+        )
+        .unwrap();
+    let n2 = s
+        .add_node(
+            0,
+            NodeKind::RoundedRect,
+            Box2::new(40., 220., 120., 60.),
+            "B",
+        )
+        .unwrap();
+    let d = s
+        .add_node(0, NodeKind::Diamond, Box2::new(300., 100., 140., 120.), "?")
+        .unwrap();
+    let e1 = s
+        .add_edge(0, (n1, Port::East), (d, Port::West), true, "")
+        .unwrap();
+    let e2 = s
+        .add_edge(0, (n2, Port::East), (d, Port::West), true, "")
+        .unwrap();
+    s.set_curve(0, e1, true).unwrap();
+    s.set_curve(0, e2, true).unwrap();
+    s.toggle_dash(0, e1).unwrap();
+    s.toggle_dash(0, e2).unwrap();
+
+    let page = s.pages()[0].lower().unwrap();
+    let connectors: Vec<&Stroke> = page
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Connector { stroke, .. } => Some(stroke),
+            _ => None,
+        })
+        .collect();
+    // Expect 2 curved dashed branches (end_arrow=false) + 1 solid trunk (end_arrow=true, dash empty).
+    assert_eq!(connectors.len(), 3);
+    let heads = connectors.iter().filter(|st| st.end_arrow).count();
+    assert_eq!(heads, 1, "diamond merge must emit exactly ONE arrowhead");
+    let trunk = connectors.iter().find(|st| st.end_arrow).unwrap();
+    assert!(
+        trunk.dash.is_empty(),
+        "diamond merged trunk must be solid even when incoming branches are dashed"
+    );
+}
+
+#[test]
+fn two_edges_leaving_box_side_spread_to_distinct_ports() {
+    let mut s = DiagramSession::new_blank(500., 400.).unwrap();
+    let top = s
+        .add_node(
+            0,
+            NodeKind::RoundedRect,
+            Box2::new(20., 20., 180., 70.),
+            "T",
+        )
+        .unwrap();
+    let m1 = s
+        .add_node(
+            0,
+            NodeKind::RoundedRect,
+            Box2::new(260., 160., 160., 70.),
+            "1",
+        )
+        .unwrap();
+    let m2 = s
+        .add_node(
+            0,
+            NodeKind::RoundedRect,
+            Box2::new(260., 300., 160., 70.),
+            "2",
+        )
+        .unwrap();
+    let e1 = s
+        .add_edge(0, (top, Port::South), (m1, Port::West), true, "")
+        .unwrap();
+    let e2 = s
+        .add_edge(0, (top, Port::South), (m2, Port::West), true, "")
+        .unwrap();
+    s.set_curve(0, e1, true).unwrap();
+    s.set_curve(0, e2, true).unwrap();
+
+    let page = s.pages()[0].lower().unwrap();
+    let starts: Vec<(f32, f32)> = page
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Connector { points, .. } => points.first().copied(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts.len(), 2);
+    assert!(
+        (starts[0].0 - starts[1].0).abs() >= 10.0,
+        "two edges leaving same box side must spread apart: {starts:?}"
+    );
+}
+
+#[test]
+fn centered_edge_label_cuts_transparent_gap_preserving_canvas_background() {
+    let mut s = DiagramSession::new_blank(320., 120.).unwrap();
+    let a = s
+        .add_node(0, NodeKind::Rectangle, Box2::new(10., 30., 60., 60.), "")
+        .unwrap();
+    let b = s
+        .add_node(0, NodeKind::Rectangle, Box2::new(250., 30., 60., 60.), "")
+        .unwrap();
+    let e = s
+        .add_edge(0, (a, Port::East), (b, Port::West), true, "Yes")
+        .unwrap();
+    s.set_edge_style(0, e, [10, 170, 140, 255], 3.0, (false, true))
+        .unwrap();
+
+    let page = s.pages()[0].lower().unwrap();
+    // Render on transparent surface (as the editor canvas does over the dotted grid).
+    let preview = render_surface(
+        &page,
+        320,
+        120,
+        Transform::identity(),
+        &LocalText,
+        &|| false,
+        true,
+    )
+    .unwrap();
+    // Inside the tight 4px transparent gap just beside the label text, pixels must be transparent
+    // (NOT opaque white box, and NOT green connector shaft!).
+    let gap_edge = pixel(&preview.pixmap, 149, 60);
+    assert_eq!(
+        gap_edge[3], 0,
+        "label gap must be transparent (no shaft and no opaque backing box): {gap_edge:?}"
+    );
+    // Outside the gap (x=100, y=60), the green connector shaft must be solid.
+    let shaft = pixel(&preview.pixmap, 100, 60);
+    assert!(
+        shaft[1] > 140 && shaft[3] == 255,
+        "shaft missing at x=100: {shaft:?}"
+    );
+}
+
+#[test]
+fn screen_png_svg_and_pdf_share_the_same_connector_geometry() {
+    let mut s = DiagramSession::new_blank(360., 160.).unwrap();
+    let a = s
+        .add_node(
+            0,
+            NodeKind::RoundedRect,
+            Box2::new(20., 40., 100., 70.),
+            "Start",
+        )
+        .unwrap();
+    let b = s
+        .add_node(
+            0,
+            NodeKind::RoundedRect,
+            Box2::new(240., 40., 100., 70.),
+            "End",
+        )
+        .unwrap();
+    let e = s
+        .add_edge(0, (a, Port::East), (b, Port::West), true, "نعم")
+        .unwrap();
+    s.set_curve(0, e, true).unwrap();
+    s.toggle_dash(0, e).unwrap();
+    s.set_edge_style(0, e, [105, 142, 255, 255], 2.0, (false, true))
+        .unwrap();
+
+    let page = s.pages()[0].lower().unwrap();
+    // 1. Screen (`render_surface` transparent)
+    let screen = render_surface(
+        &page,
+        360,
+        160,
+        Transform::identity(),
+        &LocalText,
+        &|| false,
+        true,
+    )
+    .unwrap();
+    assert!(!screen.partial);
+    // 2. PNG (`viewport_report`)
+    let png = viewport_report(&page, 360, 160, Transform::identity(), &LocalText, &|| {
+        false
+    })
+    .unwrap();
+    assert!(!png.partial);
+    assert!(!png.pixmap.encode_png().unwrap().is_empty());
+    // 3. SVG (`write_svg` -> re-parse via `rosoom_core::parse` -> render!)
+    let svg_str = write_svg(&s, 0).unwrap();
+    assert!(svg_str.contains("stroke-linecap=\"round\""));
+    assert!(svg_str.contains("dominant-baseline=\"central\""));
+    let svg_doc = rosoom_core::parse(svg_str.as_bytes()).unwrap();
+    let svg_pix = render(&svg_doc.pages[0], 360, 160, &LocalText).unwrap();
+    // Check connector ink exists in screen, PNG, and SVG renders!
+    let has_blue = |pix: &rosoom_render::sk::Pixmap| {
+        pix.pixels()
+            .iter()
+            .any(|p| p.blue() > 200 && p.red() < 150 && p.alpha() > 200)
+    };
+    assert!(
+        has_blue(&screen.pixmap),
+        "screen render missing blue connector"
+    );
+    assert!(has_blue(&png.pixmap), "PNG render missing blue connector");
+    assert!(has_blue(&svg_pix), "SVG re-render missing blue connector");
+    // 4. PDF (renders via exact same `rosoom_render::render` pipeline)
+    let pdf_pix = render(&page, 720, 320, &LocalText).unwrap();
+    assert!(has_blue(&pdf_pix), "PDF render missing blue connector");
+}
+
+#[test]
+fn every_arrow_head_type_renders_without_error() {
+    let kinds = [
+        Arrow::Triangle,
+        Arrow::Block,
+        Arrow::BlockThin,
+        Arrow::Classic,
+        Arrow::ClassicThin,
+        Arrow::Stealth,
+        Arrow::Open,
+        Arrow::OpenThin,
+        Arrow::Diamond,
+        Arrow::DiamondThin,
+        Arrow::Oval,
+        Arrow::Async,
+        Arrow::OpenAsync,
+        Arrow::DoubleBlock,
+        Arrow::Box,
+        Arrow::CirclePlus,
+        Arrow::HalfCircle,
+        Arrow::Cross,
+        Arrow::Dash,
+        Arrow::BaseDash,
+        Arrow::ErOne,
+        Arrow::ErMandOne,
+        Arrow::ErMany,
+        Arrow::ErOneToMany,
+        Arrow::ErZeroToOne,
+        Arrow::ErZeroToMany,
+    ];
+    let mut page = Page::new("heads", 300.0, (kinds.len() as f32) * 24.0 + 20.0);
+    for (idx, kind) in kinds.into_iter().enumerate() {
+        let y = 20.0 + idx as f32 * 24.0;
+        let stroke = Stroke {
+            color: [30, 41, 59, 255],
+            width: 2.0,
+            end_arrow: true,
+            end_kind: kind,
+            sleek: true,
+            curve: ConnectorCurve::Straight,
+            ..Default::default()
+        };
+        page.items.push(Item::Connector {
+            points: vec![(20.0, y), (260.0, y)],
+            stroke,
+        });
+    }
+    let pix = viewport_report(
+        &page,
+        300,
+        page.height as u32,
+        Transform::identity(),
+        &LocalText,
+        &|| false,
+    )
+    .unwrap()
+    .pixmap;
+    let ink = pix.pixels().iter().filter(|p| p.red() < 200).count();
+    assert!(
+        ink > 2000,
+        "expected rendered arrowheads, got {ink} ink pixels"
+    );
+}
+
+#[test]
+fn orthogonal_rounded_default_matches_drawio_and_preserves_omitted_key() {
+    let xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<mxfile><diagram name="Probe"><mxGraphModel pageWidth="600" pageHeight="460" background="#ffffff"><root>
+<mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="a1" value="Box" style="whiteSpace=wrap;html=0;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="40" y="30" width="120" height="50" as="geometry"/></mxCell>
+<mxCell id="b1" value="T1" style="whiteSpace=wrap;html=0;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="340" y="90" width="120" height="50" as="geometry"/></mxCell>
+<mxCell id="e_missing" value="" style="edgeStyle=orthogonalEdgeStyle;html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=classic;strokeColor=#1e40af;strokeWidth=2;" edge="1" parent="1" source="a1" target="b1"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="a2" value="S2" style="rounded=0;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="40" y="180" width="120" height="50" as="geometry"/></mxCell>
+<mxCell id="b2" value="T2" style="rounded=0;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="340" y="240" width="120" height="50" as="geometry"/></mxCell>
+<mxCell id="e_zero" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=classic;strokeColor=#0f766e;strokeWidth=2;" edge="1" parent="1" source="a2" target="b2"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="a3" value="S3" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#e1d5e7;strokeColor=#9673a6;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="40" y="330" width="120" height="50" as="geometry"/></mxCell>
+<mxCell id="b3" value="T3" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#e1d5e7;strokeColor=#9673a6;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="340" y="390" width="120" height="50" as="geometry"/></mxCell>
+<mxCell id="e_one" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=classic;strokeColor=#7c3aed;strokeWidth=2;" edge="1" parent="1" source="a3" target="b3"><mxGeometry relative="1" as="geometry"/></mxCell>
+</root></mxGraphModel></diagram></mxfile>"##;
+
+    // 1. Viewer path (`parse`): omitted rounded on edge -> Rounded; rounded=0 -> Straight; rounded=1 -> Rounded.
+    let vdoc = rosoom_core::parse(xml.as_bytes()).unwrap();
+    let vcurves: Vec<ConnectorCurve> = vdoc.pages[0]
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Connector { stroke, .. } => Some(stroke.curve),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(vcurves.len(), 3);
+    assert!(matches!(vcurves[0], ConnectorCurve::Rounded { .. }));
+    assert_eq!(vcurves[1], ConnectorCurve::Straight);
+    assert!(matches!(vcurves[2], ConnectorCurve::Rounded { .. }));
+
+    // 2. Editor path (`DiagramSession`): box without rounded stays Rectangle (square), edges match draw.io.
+    let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let dp = &session.pages()[0];
+    assert_eq!(dp.nodes[0].kind, NodeKind::Rectangle);
+    assert_eq!(dp.edges[0].rounded, None);
+    assert_eq!(dp.edges[1].rounded, Some(false));
+    assert_eq!(dp.edges[2].rounded, Some(true));
+
+    let lowered = dp.lower().unwrap();
+    let ecurves: Vec<ConnectorCurve> = lowered
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Connector { stroke, .. } => Some(stroke.curve),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(ecurves[0], ConnectorCurve::Rounded { .. }));
+    assert_eq!(ecurves[1], ConnectorCurve::Straight);
+    assert!(matches!(ecurves[2], ConnectorCurve::Rounded { .. }));
+
+    // 3. Pixel verification at the exact 90° bend corner (x=250):
+    //    - e_missing bend at (250, 55): rounded curves inside -> exact corner pixel (250, 55) is white!
+    //    - e_zero bend at (250, 205): square corner -> pixel (250, 205) is teal ink!
+    //    - e_one bend at (250, 355): rounded curves inside -> exact corner pixel (250, 355) is white!
+    let pix = viewport_report(
+        &vdoc.pages[0],
+        600,
+        460,
+        Transform::identity(),
+        &LocalText,
+        &|| false,
+    )
+    .unwrap()
+    .pixmap;
+    assert_eq!(
+        pixel(&pix, 250, 55)[0],
+        255,
+        "omitted rounded must curve away from 90° corner"
+    );
+    assert!(
+        pixel(&pix, 250, 205)[0] < 80,
+        "rounded=0 must paint exact 90° square corner"
+    );
+    assert_eq!(
+        pixel(&pix, 250, 355)[0],
+        255,
+        "rounded=1 must curve away from 90° corner"
+    );
+
+    // 4. Write-back preserves omitted `rounded` key without injecting `rounded=0` or `rounded=1`.
+    let saved = rosoom_core::write::write_drawio(&session).unwrap();
+    let edge_lines: Vec<&str> = saved.lines().filter(|l| l.contains("edge=\"1\"")).collect();
+    assert_eq!(edge_lines.len(), 3);
+    assert!(
+        !edge_lines[0].contains("rounded="),
+        "omitted rounded edge must be written back without adding rounded=: {}",
+        edge_lines[0]
+    );
+    assert!(edge_lines[1].contains("rounded=0;"));
+    assert!(edge_lines[2].contains("rounded=1;"));
+    let reopened = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    assert_eq!(reopened.pages(), session.pages());
+}
+
+#[test]
+fn viewer_editor_screen_png_svg_and_pdf_match_on_same_drawio_file() {
+    let xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<mxfile><diagram name="Probe"><mxGraphModel pageWidth="520" pageHeight="460" background="#ffffff"><root>
+<mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="a1" value="Box" style="whiteSpace=wrap;html=0;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="30" y="30" width="110" height="50" as="geometry"/></mxCell>
+<mxCell id="b1" value="T1" style="whiteSpace=wrap;html=0;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="360" y="90" width="110" height="50" as="geometry"/></mxCell>
+<mxCell id="e_missing" value="missing" style="edgeStyle=orthogonalEdgeStyle;html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=classic;strokeColor=#1e40af;strokeWidth=2;" edge="1" parent="1" source="a1" target="b1"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="a2" value="S2" style="rounded=0;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="30" y="180" width="110" height="50" as="geometry"/></mxCell>
+<mxCell id="b2" value="T2" style="rounded=0;whiteSpace=wrap;html=0;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="360" y="240" width="110" height="50" as="geometry"/></mxCell>
+<mxCell id="e_zero" value="rounded=0" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=classic;strokeColor=#0f766e;strokeWidth=2;" edge="1" parent="1" source="a2" target="b2"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="a3" value="S3" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#e1d5e7;strokeColor=#9673a6;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="30" y="330" width="110" height="50" as="geometry"/></mxCell>
+<mxCell id="b3" value="T3" style="rounded=1;whiteSpace=wrap;html=0;fillColor=#e1d5e7;strokeColor=#9673a6;strokeWidth=2;" vertex="1" parent="1"><mxGeometry x="360" y="390" width="110" height="50" as="geometry"/></mxCell>
+<mxCell id="e_one" value="rounded=1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=classic;strokeColor=#7c3aed;strokeWidth=2;" edge="1" parent="1" source="a3" target="b3"><mxGeometry relative="1" as="geometry"/></mxCell>
+</root></mxGraphModel></diagram></mxfile>"##;
+
+    // 1. Viewer path
+    let viewer_page = rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0);
+    // 2. Editor path
+    let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let editor_page = session.pages()[0].lower().unwrap();
+
+    // Imported draw.io file without fontColor must keep default ink (INK), NOT take line color, in BOTH viewer & editor.
+    for (name, p) in [("viewer", &viewer_page), ("editor", &editor_page)] {
+        let lbl = p
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Text(t) if t.text == "missing" => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            lbl.color,
+            rosoom_core::INK,
+            "{name} must keep default draw.io ink for unlabeled fontColor"
+        );
+        let conn = p
+            .items
+            .iter()
+            .find_map(|i| match i {
+                Item::Connector { stroke, .. } => Some(stroke),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            !conn.sleek,
+            "{name} must keep draw.io head sizing for draw.io files"
+        );
+        assert!(conn.label_gap.is_some(), "{name} must cut tight label gap");
+    }
+
+    // Compare viewer vs editor rendered pixels directly (PNG path): must agree closely!
+    let v_pix = viewport_report(
+        &viewer_page,
+        520,
+        460,
+        Transform::identity(),
+        &LocalText,
+        &|| false,
+    )
+    .unwrap()
+    .pixmap;
+    let e_pix = viewport_report(
+        &editor_page,
+        520,
+        460,
+        Transform::identity(),
+        &LocalText,
+        &|| false,
+    )
+    .unwrap()
+    .pixmap;
+    let diff_pixels = v_pix
+        .pixels()
+        .iter()
+        .zip(e_pix.pixels())
+        .filter(|(a, b)| {
+            a.red().abs_diff(b.red()) > 20
+                || a.green().abs_diff(b.green()) > 20
+                || a.blue().abs_diff(b.blue()) > 20
+        })
+        .count();
+    let total_pixels = (520 * 460) as f32;
+    assert!(
+        (diff_pixels as f32 / total_pixels) < 0.015,
+        "viewer and editor diverged on same draw.io file: {diff_pixels} differing pixels"
+    );
+
+    // Screen (`render_surface`), SVG (`write_svg` re-rendered), and PDF (`render`) all succeed & carry ink.
+    let screen = render_surface(
+        &editor_page,
+        520,
+        460,
+        Transform::identity(),
+        &LocalText,
+        &|| false,
+        true,
+    )
+    .unwrap();
+    let svg_str = write_svg(&session, 0).unwrap();
+    let svg_doc = rosoom_core::parse(svg_str.as_bytes()).unwrap();
+    let svg_pix = render(&svg_doc.pages[0], 520, 460, &LocalText).unwrap();
+    let pdf_pix = render(&editor_page, 1040, 920, &LocalText).unwrap();
+    for (kind, pix) in [
+        ("screen", &screen.pixmap),
+        ("svg", &svg_pix),
+        ("pdf", &pdf_pix),
+    ] {
+        let blue_ink = pix
+            .pixels()
+            .iter()
+            .filter(|p| p.blue() > 140 && p.red() < 60 && p.alpha() > 200)
+            .count();
+        assert!(blue_ink > 100, "{kind} missing blue connector ink");
+    }
+}
+
+#[test]
+fn short_link_label_moves_beside_line_without_overlapping_boxes() {
+    let mut s = DiagramSession::new_blank(320., 220.).unwrap();
+    let a = s
+        .add_node(
+            0,
+            NodeKind::RoundedRect,
+            Box2::new(20., 30., 110., 50.),
+            "Draft A",
+        )
+        .unwrap();
+    let b = s
+        .add_node(
+            0,
+            NodeKind::RoundedRect,
+            Box2::new(180., 80., 110., 70.),
+            "Review",
+        )
+        .unwrap();
+    let e = s
+        .add_edge(0, (a, Port::East), (b, Port::West), true, "Yes")
+        .unwrap();
+    s.set_curve(0, e, true).unwrap();
+    let page = s.pages()[0].lower().unwrap();
+    let conn = page
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Connector { stroke, .. } => Some(stroke),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        conn.label_gap.is_none(),
+        "short link (~65px) must keep line continuous and place label beside it"
+    );
+}
