@@ -103,7 +103,7 @@ pub fn rich(t: &mut TextBox, raw: &str) {
     let mut run = Run::default();
     let mut stack = Vec::new();
     let mut input = &raw[..raw.floor_char_boundary(16384)];
-    let mut ordered = None;
+    let mut lists: Vec<Option<usize>> = Vec::new();
     let mut ignored = 0usize;
     while !input.is_empty() && t.text.len() < 4096 {
         let Some((head, tail)) = input.split_once('<') else {
@@ -144,20 +144,24 @@ pub fn rich(t: &mut TextBox, raw: &str) {
             continue;
         }
         if name == "br"
-            || (matches!(name.as_str(), "div" | "/div" | "p" | "/p" | "li" | "/li")
-                && !t.text.is_empty()
+            || (matches!(
+                name.as_str(),
+                "div" | "/div" | "p" | "/p" | "li" | "/li" | "tr" | "/tr"
+            ) && !t.text.is_empty()
                 && !t.text.ends_with('\n'))
         {
             push(t, &run, "\n");
         }
-        if name == "ol" {
-            ordered = Some(1)
+        if matches!(name.as_str(), "td" | "th") && !t.text.is_empty() && !t.text.ends_with('\n') {
+            push(t, &run, " ");
         }
-        if name == "/ol" {
-            ordered = None
+        if matches!(name.as_str(), "ol" | "ul") {
+            lists.push((name == "ol").then_some(1));
+        } else if matches!(name.as_str(), "/ol" | "/ul") {
+            lists.pop();
         }
         if name == "li" {
-            if let Some(n) = &mut ordered {
+            if let Some(Some(n)) = lists.last_mut() {
                 push(t, &run, &format!("{n}. "));
                 *n += 1;
             } else {
@@ -288,6 +292,63 @@ pub(crate) fn recolor(html: &str, map: impl Fn(Color) -> Color) -> Option<std::s
     }
     out.push_str(&html[copied..]);
     Some(out.into())
+}
+
+/// Replace a single visible text fragment only when it maps unambiguously
+/// to one text node. Never edit tag attributes (in particular link targets).
+pub(crate) fn replace_text(
+    raw: &str,
+    old: &str,
+    new: &str,
+) -> Option<(std::sync::Arc<str>, Vec<Run>)> {
+    let start = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum::<usize>();
+    let tail = old[start..]
+        .chars()
+        .rev()
+        .zip(new[start..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum::<usize>();
+    let mut input = raw;
+    let mut offset = 0;
+    while !input.is_empty() {
+        if let Some(rest) = input.strip_prefix('<') {
+            input = &rest[end_of_tag(rest)? + 1..];
+            continue;
+        }
+        let end = input.find('<').unwrap_or(input.len());
+        let text = html_escape::decode_html_entities(&input[..end]);
+        if start >= offset
+            && old.len() - tail <= offset + text.len()
+            && old.get(offset..offset + text.len()) == Some(text.as_ref())
+        {
+            let mut updated = text.into_owned();
+            updated.replace_range(
+                start - offset..old.len() - tail - offset,
+                &new[start..new.len() - tail],
+            );
+            let pos = raw.len() - input.len();
+            let mut html = raw.to_owned();
+            html.replace_range(
+                pos..pos + end,
+                &html_escape::encode_text(&updated).replace('\n', "<br>"),
+            );
+            if html.len() > 16384 {
+                return None;
+            }
+            let mut parsed = TextBox::default();
+            rich(&mut parsed, &html);
+            return (parsed.text == new).then(|| (html.into(), parsed.runs));
+        }
+        offset += text.len();
+        input = &input[end..];
+    }
+    None
 }
 
 #[cfg(test)]

@@ -42,8 +42,11 @@ pub fn png(mut b: &[u8]) -> Result<String> {
     bail!("no draw.io PNG metadata")
 }
 pub fn load(d: &mut Document, root: Node) -> Result<()> {
+    load_cached(d, root, &HashMap::new())
+}
+pub(super) fn load_cached(d: &mut Document, root: Node, cache: &HashMap<&str, &str>) -> Result<()> {
     let mut images = crate::embedded::Budget::default();
-    visit_models(root, |m, name| model(d, m, name, &mut images))
+    visit_models(root, |m, name| model(d, m, name, &mut images, cache))
 }
 
 fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> Result<()> {
@@ -105,25 +108,41 @@ fn style(s: &str) -> Style<'_> {
         .filter_map(|pair| pair.split_once('='))
         .collect()
 }
-fn content(raw: &str, html: bool) -> String {
-    if !html {
-        return raw.to_owned();
+fn content(raw: &str, html: bool) -> (String, Vec<crate::label::Run>) {
+    if !html || (raw.len() <= 4096 && !raw.contains(['<', '&', '\n'])) {
+        return (raw.to_owned(), Vec::new());
     }
-    let mut text = TextBox::default();
-    crate::label::rich(&mut text, raw);
-    text.text
+    let mut t = TextBox::default();
+    crate::label::rich(&mut t, raw);
+    (t.text, t.runs)
 }
-fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
-    caption_with_default_size(p, b, raw, st, 16.)
+fn display_label(
+    raw: &str,
+    st: &Style,
+    cache: &HashMap<&str, &str>,
+) -> (String, Vec<crate::label::Run>) {
+    let html = st.get("html") == Some(&"1");
+    if html && let Some(text) = cache.get(raw) {
+        return ((*text).to_owned(), Vec::new());
+    }
+    content(raw, html)
 }
-fn caption_with_default_size(
+fn caption(
     p: &mut Page,
     b: Box2,
     raw: &str,
     st: &Style,
+    cache: &HashMap<&str, &str>,
+) -> Result<()> {
+    caption_with_default_size(p, b, display_label(raw, st, cache), st, 16.)
+}
+fn caption_with_default_size(
+    p: &mut Page,
+    b: Box2,
+    (text, runs): (String, Vec<crate::label::Run>),
+    st: &Style,
     default_size: f32,
 ) -> Result<()> {
-    let text = content(raw, st.get("html") == Some(&"1"));
     if text.trim().is_empty() {
         return Ok(());
     }
@@ -136,7 +155,8 @@ fn caption_with_default_size(
             .unwrap_or(default_size),
     )?;
     if let Some(Item::Text(t)) = p.items.last_mut() {
-        let angle = apply_style(t, raw, st);
+        t.runs = runs;
+        let angle = apply_style(t, st);
         if angle != 0. {
             let (x, y) = t.bounds.center();
             let item = p.items.pop().unwrap();
@@ -150,17 +170,17 @@ fn caption_with_default_size(
     }
     Ok(())
 }
-pub(crate) fn edit_style(t: &mut TextBox, raw: &str, source: &str, html: bool) -> f32 {
+pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
     // Shape-only styles have no label properties. Avoid allocating a style
     // table on every frame for the common unformatted shapes.
-    if !html
-        && (source.is_empty()
-            || source.split(';').all(|v| {
-                !v.contains('=')
-                    || v == "whiteSpace=wrap"
-                    || v.starts_with("rounded=")
-                    || v.starts_with("shape=")
-            }))
+    if source.is_empty()
+        || source.split(';').all(|v| {
+            !v.contains('=')
+                || v == "whiteSpace=wrap"
+                || v.starts_with("rounded=")
+                || v == "html=1"
+                || v.starts_with("shape=")
+        })
     {
         t.insets = [0.; 4];
         return 0.;
@@ -168,13 +188,9 @@ pub(crate) fn edit_style(t: &mut TextBox, raw: &str, source: &str, html: bool) -
     let mut st = style(source);
     // The editor's text_color already reflects textOpacity or its fallback.
     st.remove("opacity");
-    if html {
-        st.insert("html", "1");
-    }
-
-    apply_style(t, raw, &st)
+    apply_style(t, &st)
 }
-fn apply_style(t: &mut TextBox, raw: &str, st: &Style) -> f32 {
+fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
     let b = t.bounds;
     t.align = match st.get("align").copied() {
         Some("left") => Align::Left,
@@ -213,9 +229,6 @@ fn apply_style(t: &mut TextBox, raw: &str, st: &Style) -> f32 {
         t.color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
     }
 
-    if st.get("html") == Some(&"1") {
-        crate::label::rich(t, raw);
-    }
     let n = |k: &str| {
         st.get(k)
             .and_then(|s| num(s).ok())
@@ -273,12 +286,13 @@ fn edge_label(
     stroke: &mut Stroke,
     spatial: Option<&crate::arrow::SpatialIndex<'_>>,
     self_edge_idx: Option<usize>,
+    cache: &HashMap<&str, &str>,
 ) -> Result<()> {
     let Some(raw) = field(c, "value") else {
         return Ok(());
     };
     let st = style(field(c, "style").unwrap_or(""));
-    let text = content(raw, st.get("html") == Some(&"1"));
+    let (text, runs) = display_label(raw, &st, cache);
     if text.trim().is_empty() {
         return Ok(());
     }
@@ -335,7 +349,7 @@ fn edge_label(
     caption_with_default_size(
         p,
         Box2::new(a - w / 2., b - h / 2., w, h),
-        raw,
+        (text, runs),
         &st,
         default_fs,
     )?;
@@ -386,6 +400,7 @@ fn model(
     m: Node,
     name: &str,
     images: &mut crate::embedded::Budget,
+    cache: &HashMap<&str, &str>,
 ) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
     let mut p = Page::new(
@@ -664,6 +679,7 @@ fn model(
                 value
             },
             &st,
+            cache,
         )?;
         if let Some(rot) = rot {
             let items = p.items.split_off(item_start);
@@ -1019,6 +1035,7 @@ fn model(
             &mut st_tmp,
             spatial.as_ref(),
             Some(idx),
+            cache,
         );
         if let Some(children) = labels.remove(id) {
             ensure!(
@@ -1033,6 +1050,7 @@ fn model(
                     &mut st_tmp,
                     spatial.as_ref(),
                     Some(idx),
+                    cache,
                 );
             }
         }
@@ -1398,7 +1416,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             };
             let number = |key: &str, default: f32| st.get(key).map_or(Ok(default), |v| num(v));
             keys.insert(key_offset(c), format!("n{next_id}"));
+            let (label, runs) = content(cell_label(c), st.get("html") == Some(&"1"));
             page.nodes.push(DiagramNode {
+                html_edited: false,
+                runs: runs.into(),
+                lost_formatting: false,
                 local_position: None,
                 id: next_id,
                 kind,
@@ -1420,14 +1442,13 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     }
                 },
                 html_label: if st.get("html") == Some(&"1") {
-                    ensure!(cell_label(c).len() <= 16384, "html label limit");
                     Some(cell_label(c).into())
                 } else {
                     None
                 },
                 bounds: b,
                 rotation_deg: number("rotation", 0.)?,
-                label: content(cell_label(c), st.get("html") == Some(&"1")),
+                label,
                 rtl: direction(st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
                     .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
@@ -1496,7 +1517,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "vertex") == Some("1"));
-            let edge_label_text = content(cell_label(c), st.get("html") == Some(&"1"));
+            let (edge_label_text, runs) = content(cell_label(c), st.get("html") == Some(&"1"));
             if !edge_label_text.trim().is_empty() {
                 let hidden_stroke = st.get("strokeColor") == Some(&"none");
                 let eff_text_op = st
@@ -1687,6 +1708,9 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .filter(|v| v.is_finite() && *v > 0.0 && *v <= 256.0);
             keys.insert(key_offset(c), format!("e{next_id}"));
             page.edges.push(DiagramEdge {
+                runs: runs.into(),
+                lost_formatting: false,
+                html_label: (st.get("html") == Some(&"1")).then(|| cell_label(c).into()),
                 local_from: None,
                 local_to: None,
                 local_waypoints: None,

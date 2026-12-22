@@ -257,6 +257,9 @@ impl PictureOptions {
                     .as_deref()
                     .and_then(|s| crate::label::recolor(s, |c| legible(c, bg)))
                 {
+                    let mut parsed = crate::TextBox::default();
+                    crate::label::rich(&mut parsed, &html);
+                    n.runs = parsed.runs.into();
                     n.html_label = Some(html);
                 }
             }

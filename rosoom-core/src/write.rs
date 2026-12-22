@@ -656,13 +656,25 @@ pub(crate) fn canonical_page(
             parent = format!("n{}", container.id);
             (b.x, b.y) = node.relative_to(container.bounds);
         }
-        out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
+        // Both snapshots omit the value of an untouched HTML label. The
+        // overlay retains the original attribute, including its exact escaping.
+        // An explicit empty value still signals deletion of the label.
+        out.push_str(&format!("        <mxCell id=\"n{}\"", node.id));
         if node.html_label.is_some() {
             style.push_str("html=1;");
+        } else if node.lost_formatting {
+            style.push_str("html=0;");
         }
-        escape_xml_attr(node.html_label.as_deref().unwrap_or(&node.label), &mut out);
+        if node.html_label.is_none()
+            || node.html_edited
+            || (saving && !page.origin.contains_node(node.id))
+        {
+            out.push_str(" value=\"");
+            escape_xml_attr(node.html_label.as_deref().unwrap_or(&node.label), &mut out);
+            out.push('"');
+        }
         out.push_str(&format!(
-            "\" style=\"{style}\" vertex=\"1\" parent=\"{parent}\"{collapsed}>\n\
+            " style=\"{style}\" vertex=\"1\" parent=\"{parent}\"{collapsed}>\n\
                  <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
                  </mxCell>\n",
             b.x, b.y, b.w, b.h
@@ -815,7 +827,10 @@ pub(crate) fn canonical_page(
             .map(|(nid, _)| format!(" target=\"n{nid}\""))
             .unwrap_or_default();
         out.push_str(&format!("        <mxCell id=\"e{}\" value=\"", edge.id));
-        escape_xml_attr(&edge.label, &mut out);
+        if edge.html_label.is_some() {
+            edge_style = edge_style.replace("html=0;", "html=1;");
+        }
+        escape_xml_attr(edge.html_label.as_deref().unwrap_or(&edge.label), &mut out);
         out.push_str(&format!(
             "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
                  <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
@@ -870,7 +885,22 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     out.push_str("</mxfile>\n");
     ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     // Validate reader compatibility (XML nodes <= 30,000 and expanded scene <= 600,000) before returning.
-    crate::formats::parse(out.as_bytes())
+    // Validate the complete output with the same scene limits. Exact matches
+    // already have their decoded text, which is what the scene budget counts.
+    let mut labels = std::collections::HashMap::new();
+    for page in session.pages() {
+        for n in &page.nodes {
+            if let Some(html) = n.html_label.as_deref() {
+                labels.insert(html, n.label.as_str());
+            }
+        }
+        for e in &page.edges {
+            if let Some(html) = e.html_label.as_deref() {
+                labels.insert(html, e.label.as_str());
+            }
+        }
+    }
+    crate::formats::parse_cached(out.as_bytes(), None, &labels)
         .context("serialized .drawio exceeds reader compatibility limits")?;
     Ok(out)
 }

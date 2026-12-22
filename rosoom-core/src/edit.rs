@@ -692,6 +692,10 @@ pub struct DiagramNode {
     pub kind: NodeKind,
     pub source_style: crate::shapes::ShapeStyle,
     pub html_label: Option<std::sync::Arc<str>>,
+    /// An edited value must override the original HTML, even when cleared.
+    pub(crate) html_edited: bool,
+    pub(crate) runs: std::sync::Arc<[crate::label::Run]>,
+    pub(crate) lost_formatting: bool,
     pub bounds: Box2,
     pub rotation_deg: f32,
     pub label: String,
@@ -716,6 +720,9 @@ pub struct DiagramNode {
 /// Editable connector edge between two ports or explicit terminal coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramEdge {
+    pub(crate) html_label: Option<std::sync::Arc<str>>,
+    pub(crate) runs: std::sync::Arc<[crate::label::Run]>,
+    pub(crate) lost_formatting: bool,
     /// Preserve local values when a frame carries the entire route. Repeated
     /// subtraction of translated world coordinates loses fractional bits.
     pub(crate) local_from: Option<(f32, f32)>,
@@ -917,7 +924,12 @@ impl DiagramSession {
         Ok(session)
     }
 
-    /// Whether import flattened hierarchy, metadata or presentation.
+    /// True while an edit that required plain text is present.
+    pub fn lost_label_formatting(&self) -> bool {
+        self.pages.iter().any(|p| {
+            p.nodes.iter().any(|n| n.lost_formatting) || p.edges.iter().any(|e| e.lost_formatting)
+        })
+    }
     pub fn import_simplified(&self) -> bool {
         self.import_simplified
     }
@@ -1210,7 +1222,10 @@ impl DiagramSession {
             id,
             kind,
             source_style: Default::default(),
+            html_edited: false,
             html_label: None,
+            runs: Default::default(),
+            lost_formatting: false,
             bounds,
             rotation_deg: 0.0,
             label,
@@ -1272,9 +1287,21 @@ impl DiagramSession {
         );
         let labels = nodes
             .iter()
-            .map(|n| n.label.len() + n.html_label.as_deref().map_or(0, str::len))
+            .map(|n| n.label.len())
             .fold(0usize, usize::saturating_add);
         self.check_insert(page, layer, nodes.len(), labels)?;
+        let markup = self
+            .pages
+            .iter()
+            .flat_map(|p| &p.nodes)
+            .chain(nodes)
+            .filter_map(|n| n.html_label.as_deref())
+            .map(str::len)
+            .fold(0usize, usize::saturating_add);
+        ensure!(
+            markup <= crate::formats::XML_LIMIT,
+            "markup exceeds XML limit"
+        );
         let bytes = self
             .pages
             .iter()
@@ -1492,7 +1519,7 @@ impl DiagramSession {
             .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         let old = &self.pages[page_idx].nodes[pos];
-        let old_len = old.label.len() + old.html_label.as_deref().map_or(0, str::len);
+        let old_len = old.label.len();
         let next_total = session_text_bytes(&self.pages)
             .saturating_sub(old_len)
             .saturating_add(label.len());
@@ -1501,9 +1528,16 @@ impl DiagramSession {
             "session text budget exceeded"
         );
         self.checkpoint_node(page_idx, pos);
-        self.pages[page_idx].nodes[pos].html_label = None;
-        self.pages[page_idx].nodes[pos].label = label;
-        self.pages[page_idx].nodes[pos].rtl = rtl;
+        let node = &mut self.pages[page_idx].nodes[pos];
+        node.html_edited |= node.label != label;
+        update_label(
+            &mut node.label,
+            &mut node.html_label,
+            &mut node.runs,
+            &mut node.lost_formatting,
+            label,
+        );
+        node.rtl = rtl;
         Ok(())
     }
 
@@ -1888,6 +1922,9 @@ impl DiagramSession {
             ..Default::default()
         };
         self.pages[page_idx].edges.push(DiagramEdge {
+            html_label: None,
+            runs: Default::default(),
+            lost_formatting: false,
             local_from: None,
             local_to: None,
             local_waypoints: None,
@@ -1966,7 +2003,13 @@ impl DiagramSession {
         );
         self.checkpoint();
         let edge = &mut self.pages[page].edges[index];
-        edge.label = label;
+        update_label(
+            &mut edge.label,
+            &mut edge.html_label,
+            &mut edge.runs,
+            &mut edge.lost_formatting,
+            label,
+        );
         edge.rtl = rtl;
         Ok(())
     }
@@ -2140,6 +2183,19 @@ impl DiagramPage {
     fn movement(&self, index: usize, next: Box2) -> Result<Movement> {
         let root = &self.nodes[index];
         let mut delta = Movement::default();
+        // A top-level shape with no children, frames or connectors cannot
+        // affect a route or a container. Avoid rebuilding hierarchy maps.
+        if root.group_id.is_none()
+            && self.edges.is_empty()
+            && !self.layers[root.layer].hidden
+            && !self
+                .nodes
+                .iter()
+                .any(|n| n.frame.is_some() || n.group_id == Some(root.id))
+        {
+            delta.nodes.push((index, next, None, None));
+            return Ok(delta);
+        }
         if self.hidden().contains(&root.id) {
             return Ok(delta);
         }
@@ -2452,12 +2508,8 @@ impl DiagramPage {
                     rtl: node.rtl,
                     ..TextBox::default()
                 };
-                let angle = crate::formats::drawio::edit_style(
-                    &mut text,
-                    node.html_label.as_deref().unwrap_or(label),
-                    style,
-                    node.html_label.is_some(),
-                );
+                text.runs = node.runs.to_vec();
+                let angle = crate::formats::drawio::edit_style(&mut text, style);
                 if node.frame.is_some() {
                     text.align = if rtl { Align::Right } else { Align::Left };
                     text.insets = [38., 4., 38., 4.];
@@ -2717,6 +2769,7 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
                 anchor: Anchor::Middle,
                 bounds: Box2::new(mx - bw * 0.5, my - bh * 0.5, bw, bh),
                 text: edge.label.clone(),
+                runs: edge.runs.to_vec(),
                 size: font_size,
                 font: if edge.sleek && edge.font_family.is_empty() {
                     "Alexandria".into()
@@ -2940,6 +2993,30 @@ pub(crate) fn curve(
     out
 }
 
+fn update_label(
+    plain: &mut String,
+    html: &mut Option<std::sync::Arc<str>>,
+    runs: &mut std::sync::Arc<[crate::label::Run]>,
+    lost: &mut bool,
+    new: String,
+) {
+    if *plain == new {
+        return;
+    }
+    if let Some(raw) = html.take() {
+        if let Some((markup, parsed)) = crate::label::replace_text(&raw, plain, &new) {
+            *html = Some(markup);
+            *runs = parsed.into();
+        } else {
+            *lost = true;
+            *runs = Default::default();
+        }
+    }
+    *plain = new;
+}
+
+// The editing budget counts visible text. Retained source markup is bounded
+// separately by the XML limit and shared with undo.
 fn session_text_bytes(pages: &[DiagramPage]) -> usize {
     pages
         .iter()
@@ -2949,7 +3026,7 @@ fn session_text_bytes(pages: &[DiagramPage]) -> usize {
                 + p.layers.iter().map(|l| l.name.len()).sum::<usize>()
                 + p.nodes
                     .iter()
-                    .map(|n| n.label.len() + n.html_label.as_deref().map_or(0, str::len))
+                    .map(|n| n.label.len())
                     .fold(0usize, usize::saturating_add)
                 + p.edges
                     .iter()

@@ -398,6 +398,7 @@ impl Editor {
         ui: &EditorWindow,
         lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
     ) -> Result<()> {
+        ui.set_label_formatting_lost(self.session.lost_label_formatting());
         let target_page = self.page.min(self.session.pages().len() - 1);
         let page = &self.session.pages()[target_page];
         // Compute fit with the candidate dimensions before committing a page switch.
