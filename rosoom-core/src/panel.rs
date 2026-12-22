@@ -19,15 +19,32 @@ pub enum Row<'a> {
     GetOfficialSet(&'a AvailableSet<'a>),
 }
 fn normalize(s: &str) -> String {
-    s.chars()
+    s.trim()
+        .chars()
         .take(256)
         .filter(|c| !matches!(c, 'ـ' | 'ً'..='ْ'))
         .map(|c| match c {
-            'أ' | 'إ' | 'آ' => 'ا',
+            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+            'ة' => 'ه',
             'ى' => 'ي',
             _ => c.to_ascii_lowercase(),
         })
         .collect()
+}
+fn aliases(key: &str) -> &'static str {
+    match key {
+        "rectangle" => "box square rounded",
+        "ellipse" => "circle oval",
+        "rhombus" => "flowchart decision",
+        "cylinder3" => "db storage database قاعدة بيانات",
+        "umlActor" => "uml actor user stickman",
+        "callout" => "speech bubble",
+        "note" => "sticky",
+        "swimlane" => "pool",
+        "table" => "erd entity relationship",
+        "process" => "عملية",
+        _ => "",
+    }
 }
 pub fn search<'a>(
     query: &str,
@@ -42,11 +59,18 @@ pub fn search<'a>(
     };
     let mut rows: Vec<_> = LIBRARY
         .iter()
-        .filter(|e| matches(e.group, &[e.en, e.ar, e.key, e.group]))
+        .filter(|e| !matches!(e.key, "tableRow" | "flexArrow"))
+        .filter(|e| matches(e.group, &[e.en, e.ar, e.key, e.group, aliases(e.key)]))
         .map(Row::Shape)
         .collect();
     for &icon in icons {
-        if matches(&icon.set, &[&icon.id, &icon.en, &icon.ar, &icon.keywords]) {
+        if matches(&icon.set, &[&icon.id, &icon.en, &icon.ar, &icon.keywords])
+            || (group.is_none_or(|g| g == icon.set.as_ref())
+                && icon
+                    .drawio
+                    .iter()
+                    .any(|alias| normalize(alias).contains(&q)))
+        {
             rows.push(Row::Cloud(icon))
         }
     }
@@ -56,6 +80,18 @@ pub fn search<'a>(
         }
     }
     rows
+}
+fn style(key: &str) -> String {
+    let options = match key {
+        "mxgraph.bpmn.gateway2" => "symbol=plus;",
+        "mxgraph.bpmn.event" => "outline=standard;",
+        "table" => "startSize=12;container=1;",
+        "swimlane" => return "swimlane;startSize=23;container=1;whiteSpace=wrap;".into(),
+        "star" => return "shape=mxgraph.basic.star;whiteSpace=wrap;".into(),
+        "partialRectangle" => "left=0;right=0;",
+        _ => "",
+    };
+    format!("shape={key};{options}whiteSpace=wrap;")
 }
 impl Row<'_> {
     pub fn preview(&self, dark: bool) -> Result<Option<Page>> {
@@ -96,7 +132,7 @@ impl Row<'_> {
             "mxgraph.bpmn.event" | "mxgraph.bpmn.gateway2" | "star" => Box2::new(14., 6., 36., 36.),
             _ => Box2::new(7., 8., 50., 32.),
         };
-        for mut layer in geometry(e.key, b)?.layers {
+        for mut layer in geometry(&style(e.key), b)?.layers {
             layer.fill = None;
             if let Some(s) = &mut layer.stroke {
                 s.width = 1.5;
@@ -113,7 +149,7 @@ impl Row<'_> {
     }
     pub fn style(&self) -> Option<String> {
         match self {
-            Self::Shape(e) => Some(format!("shape={};whiteSpace=wrap;", e.key)),
+            Self::Shape(e) => Some(style(e.key)),
             Self::Cloud(icon) => Some(icon.style.to_string()),
             Self::GetOfficialSet(_) => None,
         }
@@ -132,11 +168,12 @@ mod tests {
             keywords: "S3".into(),
             size: (64, 64),
             style: "shape=example;".into(),
-            drawio: vec![],
+            drawio: vec!["mxgraph.storage.bucket".into()],
             light: crate::cloud::Artwork::Bundled(|| panic!("eager art")),
             dark: None,
         };
         let icons = [&icon];
+        assert_eq!(search("mxgraph.storage.bucket", None, &icons, &[]).len(), 1);
         assert!(matches!(
             search("s3", None, &icons, &[]).as_slice(),
             [Row::Cloud(_)]
@@ -154,6 +191,23 @@ mod tests {
             search("تخزين", None, &[], &sets).as_slice(),
             [Row::GetOfficialSet(_)]
         ));
+    }
+    #[test]
+    fn catalog_rows_have_distinct_names_and_styles() {
+        let mut names = std::collections::HashSet::new();
+        let mut arabic = std::collections::HashSet::new();
+        let mut styles = std::collections::HashSet::new();
+        for row in search("", None, &[], &[]) {
+            if let Row::Shape(e) = row {
+                assert!(
+                    names.insert(e.en)
+                        && arabic.insert(e.ar)
+                        && styles.insert(row.style().unwrap()),
+                    "{}",
+                    e.key
+                );
+            }
+        }
     }
     #[test]
     fn grouped() {

@@ -109,6 +109,14 @@ impl Registry {
                     && i.id.len() <= 256
                     && i.set.len() <= 128
                     && i.style.len() <= 4096
+                    && i.en.len() <= 512
+                    && i.ar.len() <= 512
+                    && i.keywords.len() <= 4096
+                    && i.drawio.len() <= 128
+                    && i.drawio.iter().all(|s| s.len() <= 512)
+                    && std::iter::once(&i.light).chain(&i.dark).all(
+                        |art| !matches!(art,Artwork::Bytes(bytes) if bytes.len()>MAX_ART_BYTES)
+                    )
                     && seen.insert(&i.id)
                     && !self.icons.contains_key(&i.id),
                 "invalid or duplicate icon"

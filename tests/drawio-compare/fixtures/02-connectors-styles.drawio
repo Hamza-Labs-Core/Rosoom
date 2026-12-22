@@ -1,0 +1,87 @@
+<mxfile>
+  <diagram name="Connector Styles">
+    <mxGraphModel dx="860" dy="560" grid="1" gridSize="10" page="1" pageScale="1" pageWidth="860" pageHeight="560" background="#ffffff">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <!-- Row 1: Straight + Floating perimeter -->
+        <mxCell id="s1" value="Straight A" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+          <mxGeometry x="30" y="30" width="100" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="s2" value="Straight B" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="240" y="55" width="100" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_straight" style="endArrow=classic;html=1;strokeColor=#334155;strokeWidth=1.5;" edge="1" parent="1" source="s1" target="s2">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- Row 1 right: Orthogonal right-angle -->
+        <mxCell id="o1" value="Ortho A" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="420" y="25" width="110" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="o2" value="Ortho B" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="1">
+          <mxGeometry x="660" y="100" width="110" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_ortho" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=classic;strokeColor=#1e40af;strokeWidth=1.5;" edge="1" parent="1" source="o1" target="o2">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- Row 2 left: Rounded orthogonal -->
+        <mxCell id="r1" value="Rounded A" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="30" y="160" width="110" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="r2" value="Rounded B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="1">
+          <mxGeometry x="250" y="235" width="110" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_round" style="edgeStyle=orthogonalEdgeStyle;rounded=1;arcSize=12;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;entryX=0;entryY=0.5;endArrow=classic;strokeColor=#7c3aed;strokeWidth=1.5;" edge="1" parent="1" source="r1" target="r2">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- Row 2 right: Curved connector -->
+        <mxCell id="c1" value="Curved A" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;" vertex="1" parent="1">
+          <mxGeometry x="420" y="190" width="110" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="c2" value="Curved B" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;" vertex="1" parent="1">
+          <mxGeometry x="660" y="255" width="110" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_curved" style="curved=1;endArrow=classic;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#06b6d4;strokeWidth=2;" edge="1" parent="1" source="c1" target="c2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="580" y="175"/>
+              <mxPoint x="610" y="295"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- Row 3 left: Entity relation style -->
+        <mxCell id="er1" value="Users" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="30" y="340" width="110" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="er2" value="Orders" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="1">
+          <mxGeometry x="250" y="400" width="110" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_er" style="edgeStyle=entityRelationEdgeStyle;rounded=0;html=1;startArrow=ERmandOne;endArrow=ERzeroToMany;strokeColor=#b45309;strokeWidth=1.5;" edge="1" parent="1" source="er1" target="er2">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- Row 3 right: Manual bend points -->
+        <mxCell id="w1" value="Bend Start" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="420" y="350" width="110" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="w2" value="Bend End" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;" vertex="1" parent="1">
+          <mxGeometry x="660" y="350" width="110" height="50" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_way" style="rounded=1;endArrow=classic;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=1;strokeColor=#be123c;strokeWidth=1.5;" edge="1" parent="1" source="w1" target="w2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="475" y="460"/>
+              <mxPoint x="595" y="460"/>
+              <mxPoint x="595" y="430"/>
+              <mxPoint x="715" y="430"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
