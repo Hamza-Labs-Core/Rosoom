@@ -200,7 +200,7 @@ fn grid_step(ui: &EditorWindow) -> f32 {
 /// colors and all exported pixels independent of the application theme.
 fn dark_paper(page: &mut rosoom_core::Page, source: &DiagramPage) -> Result<()> {
     use rosoom_core::{INK, Item};
-    const LIGHT: Color = [242, 242, 242, 255];
+    const LIGHT: Color = [233, 230, 223, 255];
     let on_fill = source
         .nodes
         .iter()
@@ -236,7 +236,7 @@ fn dark_paper(page: &mut rosoom_core::Page, source: &DiagramPage) -> Result<()> 
     let mut paper = rosoom_core::preset("rect", Box2::new(0., 0., page.width, page.height), &[])?;
     for shape in &mut paper {
         shape.stroke = None;
-        shape.recolor([20, 20, 20, 255]);
+        shape.recolor([57, 58, 60, 255]);
     }
     page.items.splice(0..0, paper.into_iter().map(Item::Shape));
     Ok(())
