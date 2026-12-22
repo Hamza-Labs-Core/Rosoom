@@ -16,6 +16,30 @@ fn click(ui: &EditorWindow, x: f32, y: f32, shift: bool) {
 }
 
 #[test]
+fn formatting_warning_follows_output_format_in_both_dialogs() {
+    let ui = window();
+    ui.set_rtl(false);
+    for (export, path, warn) in [
+        (false, "save.drawio", true),
+        (true, "copy.DrAwIo", true),
+        (true, "copy.drawio.svg", false),
+        (true, "copy.png", false),
+    ] {
+        ui.set_default_save_path(path.into());
+        ui.set_default_export_path(path.into());
+        ui.invoke_file_dialog(export);
+        ui.set_label_formatting_lost(true);
+        assert_eq!(
+            ui.get_file_hint().contains("embedded links"),
+            warn,
+            "{path}"
+        );
+        ui.set_label_formatting_lost(false);
+        assert!(!ui.get_file_hint().contains("embedded links"));
+    }
+}
+
+#[test]
 fn edit_and_history() {
     let ui = window();
     assert!(!ui.get_dirty());
