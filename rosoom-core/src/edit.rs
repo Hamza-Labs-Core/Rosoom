@@ -2841,7 +2841,10 @@ impl DiagramEdge {
 impl DiagramNode {
     pub(crate) fn frame_symbol(&self) -> &'static str {
         let title = self.label.to_lowercase();
-        if title.starts_with("zone ")
+        if title.starts_with("private subnet ") || title.starts_with("شبكة فرعية خاصة")
+        {
+            "Switch"
+        } else if title.starts_with("zone ")
             || title.starts_with("availability zone ")
             || title.starts_with("منطقة التوافر")
         {

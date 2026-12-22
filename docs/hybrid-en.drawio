@@ -1,23 +1,23 @@
 <mxfile host="Rosoom">
   <diagram name="Hybrid network">
-    <mxGraphModel pageWidth="1420" pageHeight="516">
+    <mxGraphModel pageWidth="1670" pageHeight="516">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="office" parent="1" vertex="1" value="Branch office   ·   192.168.1.0/24" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+        <mxCell id="office" parent="1" vertex="1" value="Branch office   ·   192.168.1.0/24" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;textDirection=ltr;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="24" y="24" width="400" height="468" as="geometry" />
         </mxCell>
-        <mxCell id="net" parent="1" vertex="1" value="Azure Virtual Network   ·   10.40.0.0/16" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+        <mxCell id="net" parent="1" vertex="1" value="Azure Virtual Network   ·   10.40.0.0/16" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;textDirection=ltr;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="596" y="24" width="800" height="468" as="geometry" />
         </mxCell>
-        <mxCell id="gwsub" parent="net" vertex="1" value="GatewaySubnet" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#599F82;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+        <mxCell id="gwsub" parent="net" vertex="1" value="GatewaySubnet" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#599F82;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;textDirection=ltr;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="20" y="56" width="180" height="392" as="geometry" />
         </mxCell>
-        <mxCell id="apps" parent="net" vertex="1" value="Application subnet" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#8689C3;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+        <mxCell id="apps" parent="net" vertex="1" value="Application subnet" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#8689C3;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;textDirection=ltr;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="220" y="56" width="316" height="392" as="geometry" />
         </mxCell>
-        <mxCell id="data" parent="net" vertex="1" value="Private endpoints" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="556" y="56" width="224" height="392" as="geometry" />
+        <mxCell id="data" parent="net" vertex="1" value="Private endpoints" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;textDirection=ltr;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="556" y="56" width="224" height="193" as="geometry" />
         </mxCell>
         <mxCell id="users" parent="office" vertex="1" value="Employees" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNOCA3QTQgNCAwIDEgMCAxNiA3QTQgNCAwIDEgMCA4IDdNNCAyMFE0IDE0IDEyIDE0VDIwIDIwWiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=User;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="70" y="89" width="64" height="64" as="geometry" />
@@ -31,27 +31,26 @@
         <mxCell id="gateway" parent="gwsub" vertex="1" value="VPN Gateway" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNSAyMFY0SDE5VjIwTTMgMjBIOE0xNiAyMEgyMU0zIDEySDE1TTEyIDlMMTUgMTJMMTIgMTUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Gateway;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="58" y="146" width="64" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="host1" parent="apps" vertex="1" value="Application A" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNiA2SDE4VjE4SDZaTTEwIDEwSDE0VjE0SDEwWk05IDNWNk0xNSAzVjZNOSAxOFYyMU0xNSAxOFYyMU0zIDlINk0zIDE1SDZNMTggOUgyMU0xOCAxNUgyMSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=azure.virtual_machines;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="124" y="64" width="64" height="64" as="geometry" />
+        <mxCell id="host1" parent="apps" vertex="1" value="Application A" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNiA2SDE4VjE4SDZaTTEwIDEwSDE0VjE0SDEwWk05IDNWNk0xNSAzVjZNOSAxOFYyMU0xNSAxOFYyMU0zIDlINk0zIDE1SDZNMTggOUgyMU0xOCAxNUgyMSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=azure.virtual_machines;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="124" y="90" width="64" height="64" as="geometry" />
         </mxCell>
         <mxCell id="host2" parent="apps" vertex="1" value="Application B" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNiA2SDE4VjE4SDZaTTEwIDEwSDE0VjE0SDEwWk05IDNWNk0xNSAzVjZNOSAxOFYyMU0xNSAxOFYyMU0zIDlINk0zIDE1SDZNMTggOUgyMU0xOCAxNUgyMSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=azure.virtual_machines;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="124" y="254" width="64" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="sql" parent="data" vertex="1" value="SQL endpoint" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNCA2QzQgMiAyMCAyIDIwIDZTNCAxMCA0IDZWMThDNCAyMiAyMCAyMiAyMCAxOFY2TTQgMTJDNCAxNiAyMCAxNiAyMCAxMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=azure.sql_database;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="80" y="64" width="64" height="64" as="geometry" />
+        <mxCell id="sql" parent="data" vertex="1" value="SQL endpoint" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNCA2QzQgMiAyMCAyIDIwIDZTNCAxMCA0IDZWMThDNCAyMiAyMCAyMiAyMCAxOFY2TTQgMTJDNCAxNiAyMCAxNiAyMCAxMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=azure.sql_database;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="80" y="90" width="64" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="mon" parent="data" vertex="1" value="Azure Monitor" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA0SDIxVjE3SDNaTTggMjFIMTZNMTIgMTdWMjFNNiAxM0wxMCA5TDEzIDEyTDE4IDciIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Monitor;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="80" y="254" width="64" height="64" as="geometry" />
+        <mxCell id="mon" parent="1" vertex="1" value="Azure Monitor" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA0SDIxVjE3SDNaTTggMjFIMTZNMTIgMTdWMjFNNiAxM0wxMCA5TDEzIDEyTDE4IDciIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Monitor;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="1510" y="334" width="64" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="users-router" parent="1" edge="1" source="users" target="router" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+        <mxCell id="users-router" parent="1" edge="1" source="users" target="router" value="" style="exitX=1;exitY=0.5;entryX=0.5;entryY=0;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="218" y="145" />
-              <mxPoint x="218" y="258" />
+              <mxPoint x="316" y="145" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="local-router" parent="1" edge="1" source="local" target="router" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+        <mxCell id="local-router" parent="1" edge="1" source="local" target="router" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="218" y="368" />
@@ -59,18 +58,17 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="router-gateway" parent="1" edge="1" source="router" target="gateway" value="IPsec VPN" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;curved=1;textDirection=ltr;">
+        <mxCell id="router-gateway" parent="1" edge="1" source="router" target="gateway" value="IPsec VPN" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="gateway-host1" parent="1" edge="1" source="gateway" target="host1" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+        <mxCell id="gateway-host1" parent="1" edge="1" source="gateway" target="host1" value="" style="exitX=0.5;exitY=0;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="868" y="258" />
-              <mxPoint x="868" y="176" />
+              <mxPoint x="706" y="202" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="gateway-host2" parent="1" edge="1" source="gateway" target="host2" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+        <mxCell id="gateway-host2" parent="1" edge="1" source="gateway" target="host2" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="868" y="258" />
@@ -78,19 +76,18 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="host1-sql" parent="1" edge="1" source="host1" target="sql" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+        <mxCell id="host1-sql" parent="1" edge="1" source="host1" target="sql" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="host2-sql" parent="1" edge="1" source="host2" target="sql" value="" style="exitX=0.5;exitY=0;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+        <mxCell id="host2-sql" parent="1" edge="1" source="host2" target="sql" value="" style="exitX=0.5;exitY=0;entryX=0.5;entryY=1;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="972" y="292" />
-              <mxPoint x="1080" y="292" />
-              <mxPoint x="1080" y="176" />
+              <mxPoint x="972" y="290" />
+              <mxPoint x="1264" y="290" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="host2-mon" parent="1" edge="1" source="host2" target="mon" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;html=0;dashed=1;">
+        <mxCell id="host2-mon" parent="1" edge="1" source="host2" target="mon" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;dashed=1;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
       </root>

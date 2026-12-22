@@ -142,6 +142,7 @@ fn regional_service() -> anyhow::Result<()> {
                         } else {
                             [180, 180, 255, 255]
                         };
+                        e.label_color = Some(e.stroke.color);
                     }
                 }
                 let mut p = model.lower_with_frame_ink(dark.then_some(cloud::DARK_SIGN_INK))?;
@@ -194,6 +195,7 @@ fn offline_templates_at_double_size() -> anyhow::Result<()> {
                         } else {
                             [180, 180, 255, 255]
                         };
+                        edge.label_color = Some(edge.stroke.color);
                     }
                 }
                 let mut page = model.lower_with_frame_ink(dark.then_some(cloud::DARK_SIGN_INK))?;
@@ -210,6 +212,94 @@ fn offline_templates_at_double_size() -> anyhow::Result<()> {
                     std::path::Path::new(&path).with_file_name(file),
                     pix.encode_png()?,
                 )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn starter_routes_clear_captions_and_do_not_share_segments() -> anyhow::Result<()> {
+    use cloud::Starter;
+    for kind in [
+        Starter::Web,
+        Starter::Hybrid,
+        Starter::Pipeline,
+        Starter::Events,
+    ] {
+        for ar in [false, true] {
+            let session = kind.create(ar)?;
+            let model = &session.pages()[0];
+            assert!(
+                model
+                    .edges
+                    .iter()
+                    .all(|e| e.rounded == Some(true) && !e.curved)
+            );
+            let mut page = model.lower()?;
+            let mut segments = Vec::new();
+            for (i, item) in page.items.iter().enumerate() {
+                if let Item::Connector { points, .. } = item {
+                    for pair in points.windows(2) {
+                        let [a, b] = [pair[0], pair[1]];
+                        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                        let length = dx.hypot(dy);
+                        if length < 0.01 {
+                            continue;
+                        }
+                        let along = |(x, y): (f32, f32)| ((x - a.0) * dx + (y - a.1) * dy) / length;
+                        let distance =
+                            |(x, y): (f32, f32)| ((x - a.0) * dy - (y - a.1) * dx).abs() / length;
+                        for &(j, c, d) in &segments {
+                            if i == j || distance(c) > 0.1 || distance(d) > 0.1 {
+                                continue;
+                            }
+                            let (u, v) = (along(c), along(d));
+                            assert!(
+                                u.max(v).min(length) - u.min(v).max(0.) < 0.1,
+                                "{} shared line {a:?} to {b:?} with {c:?} to {d:?}",
+                                model.name
+                            );
+                        }
+                        segments.push((i, a, b));
+                    }
+                }
+            }
+            // Compare actual glyphs against shafts and heads, including the gap
+            // under each connector label. Whitespace in a text box is harmless.
+            let w = page.width as u32;
+            let h = page.height as u32;
+            let ink = |p: &Page| {
+                rosoom_render::render_surface(
+                    p,
+                    w,
+                    h,
+                    Transform::identity(),
+                    &LocalText,
+                    &|| false,
+                    true,
+                )
+            };
+            let mut lines = page.clone();
+            lines.items.retain(|i| matches!(i, Item::Connector { .. }));
+            page.items.retain(|i| matches!(i, Item::Text(_)));
+            assert!(!page.items.is_empty() && !lines.items.is_empty());
+            let (text, arrows) = (ink(&page)?, ink(&lines)?);
+            assert!(!text.partial && !arrows.partial);
+            if let Some(k) = text
+                .pixmap
+                .pixels()
+                .iter()
+                .zip(arrows.pixmap.pixels())
+                .position(|(t, l)| t.alpha() > 12 && l.alpha() > 12)
+            {
+                panic!(
+                    "{} caption touches connector at {},{}",
+                    model.name,
+                    k % w as usize,
+                    k / w as usize
+                );
             }
         }
     }

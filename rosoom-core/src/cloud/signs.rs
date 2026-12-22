@@ -79,6 +79,10 @@ pub static SIGNS: &[(&str, &str)] = &[
         "Event",
         "M6 16V10A6 6 0 0 1 18 10V16L20 18H4ZM10 21H14M12 2V4",
     ),
+    (
+        "Clock",
+        "M12 3A9 9 0 1 1 12 21A9 9 0 1 1 12 3ZM12 7V12L16 14",
+    ),
     ("Message", "M3 5H21V17H10L5 21V17H3ZM7 9H17M7 13H13"),
     ("Mail", "M3 5H21V19H3ZM3 6L12 13L21 6"),
     ("Browser", "M3 4H21V20H3ZM3 9H21M6 6.5H7M10 6.5H11"),
