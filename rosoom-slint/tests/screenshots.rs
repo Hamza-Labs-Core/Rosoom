@@ -84,7 +84,17 @@ fn screenshots() {
             ui.invoke_toggle_theme();
         }
         save(&ui, &dir.join(format!("editor-{name}.png")));
-        if !dark {
+        if dark {
+            let shot = ui.window().take_snapshot().unwrap();
+            let paper = shot
+                .as_bytes()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| pixel[..3] == [57, 58, 60])
+                .count();
+            assert!(paper > 100_000, "expected a Graphite canvas");
+        } else {
             let tokens = ui.global::<rosoom_slint::Tokens>();
             let actual = ui.window().take_snapshot().unwrap();
             assert_eq!((actual.width(), actual.height()), (1440, 900));
