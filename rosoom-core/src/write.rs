@@ -177,7 +177,7 @@ fn svg_logo(out: &mut String, tree: &crate::SvgTree, b: crate::Box2, id: u64) ->
     let start = svg.find('>').context("invalid icon root")? + 1;
     let end = svg.rfind("</svg>").context("missing icon root")?;
     ensure!(
-        start <= end && out.len() + svg.len() <= 16 * 1024 * 1024,
+        start <= end && out.len() + svg.len() <= crate::MAX_DOCUMENT_BYTES,
         "SVG export budget"
     );
     out.push_str(&format!(r#"<g xmlns:xlink="http://www.w3.org/1999/xlink" transform="translate({x} {y}) scale({scale})">{}</g>"#,&svg[start..end]));
@@ -317,26 +317,48 @@ pub fn write_svg_with_options(
                 use crate::embedded::Content;
                 let r = pic.rect(b);
                 match &pic.content {
-                    Content::Svg(tree) => svg_logo(&mut out, tree, r, node.id)?,
-                    Content::Png {
-                        width,
-                        height,
-                        rgba,
+                    Content::Svg(tree) => {
+                        out.push_str(&format!(
+                            r#"<g transform="translate({} {}) scale({} {})">"#,
+                            r.x,
+                            r.y,
+                            r.w / tree.size().width(),
+                            r.h / tree.size().height()
+                        ));
+                        svg_logo(
+                            &mut out,
+                            tree,
+                            crate::Box2::new(0., 0., tree.size().width(), tree.size().height()),
+                            node.id,
+                        )?;
+                        out.push_str("</g>");
+                    }
+                    Content::Raster {
+                        original: bytes,
+                        mime,
+                        ..
                     } => {
                         use base64::{Engine, engine::general_purpose::STANDARD};
-                        let bytes = tiny_skia::PixmapRef::from_bytes(rgba, *width, *height)
-                            .context("invalid PNG pixels")?
-                            .encode_png()?;
                         ensure!(
-                            out.len() + bytes.len().div_ceil(3) * 4 + 256 <= 16 * 1024 * 1024,
+                            out.len() + bytes.len().div_ceil(3) * 4 + 256
+                                <= crate::MAX_DOCUMENT_BYTES,
                             "SVG image budget"
                         );
-                        out.push_str(&format!(r#"<image x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="data:image/png;base64,{}"/>"#,r.x,r.y,r.w,r.h,STANDARD.encode(bytes)));
+                        out.push_str(&format!(r#"<image x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="data:{mime};base64,{}"/>"#,r.x,r.y,r.w,r.h,STANDARD.encode(bytes)));
                     }
-                    Content::Link(url) => {
-                        out.push_str(&format!(r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#f0f3f7" stroke="#64748b"/><text x="{}" y="{}" text-anchor="middle" font-size="11">"##,r.x,r.y,r.w,r.h,r.center().0,r.y+r.h/4.));
-                        escape_xml_text(&url.chars().take(96).collect::<String>(), &mut out);
-                        out.push_str("</text>");
+                    Content::Link(url) | Content::Unavailable(url) => {
+                        out.push_str(&format!(r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#f0f3f7" stroke="#64748b"/>"##,r.x,r.y,r.w,r.h));
+                        let (x, y) = pic.message_bounds(r).center();
+                        let caption: String = url.chars().take(96).collect();
+                        let count = caption.lines().count() as f32;
+                        let size = if r.w >= 260. { 13. } else { 11. };
+                        for (i, line) in caption.lines().enumerate() {
+                            let baseline =
+                                y + (i as f32 - (count - 1.) / 2.) * size * 1.3 + size * 0.35;
+                            out.push_str(&format!(r#"<text x="{x}" y="{baseline}" text-anchor="middle" font-size="{size}">"#));
+                            escape_xml_text(line, &mut out);
+                            out.push_str("</text>");
+                        }
                     }
                 }
             }
@@ -427,7 +449,7 @@ pub fn write_svg_with_options(
     }
 
     out.push_str("</svg>\n");
-    ensure!(out.len() <= 16 * 1024 * 1024, "SVG export budget");
+    ensure!(out.len() <= crate::MAX_DOCUMENT_BYTES, "SVG export budget");
     roxmltree::Document::parse_with_options(
         &out,
         roxmltree::ParsingOptions {
@@ -606,10 +628,8 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             ));
         }
         let mut escaped = String::new();
-        if let Some(pic) = &node.picture {
-            // Keep the data URI intact, including its optional base64 delimiter.
-            style = format!("{};{}", pic.raw, style);
-        }
+        // Embedded data is immutable and already retained by Origin. Including
+        // it in both edit snapshots would duplicate megabytes of base64.
         if let Some(raw) = node.cloud_style.as_deref() {
             style = cloud_style(node, raw, &style)?;
         }
@@ -766,24 +786,18 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
 }
 /// Serialize all pages of `session` into a standards-compliant `.drawio` (`<mxfile>`) XML document.
 /// Fails closed if the output would exceed Rosoom's reader limits (4,096-byte label cap,
-/// 2 MiB XML limit, 30,000 XML node limit, or 600,000 expanded scene budget).
+/// 2 MiB structural XML limit plus picture data, 30,000 XML node limit, or 600,000 expanded scene budget).
 pub fn write_drawio(session: &DiagramSession) -> Result<String> {
-    const MAX_DRAWIO_XML_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_DRAWIO_XML_BYTES: usize = crate::MAX_DOCUMENT_BYTES;
     ensure!(!session.pages().is_empty(), "diagram has no pages");
     let mut out = String::with_capacity(2048);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
     for (p_idx, page) in session.pages().iter().enumerate() {
         page.origin.write(&canonical_page(page, p_idx)?, &mut out)?;
-        ensure!(
-            out.len() <= MAX_DRAWIO_XML_BYTES,
-            "serialized .drawio exceeds reader 2 MiB XML limit"
-        );
+        ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     }
     out.push_str("</mxfile>\n");
-    ensure!(
-        out.len() <= MAX_DRAWIO_XML_BYTES,
-        "serialized .drawio exceeds reader 2 MiB XML limit"
-    );
+    ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     // Validate reader compatibility (XML nodes <= 30,000 and expanded scene <= 600,000) before returning.
     crate::formats::parse(out.as_bytes())
         .context("serialized .drawio exceeds reader compatibility limits")?;

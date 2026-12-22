@@ -9,8 +9,6 @@ use rosoom_core::{
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 use std::{
     cell::RefCell,
-    fs,
-    io::Read,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -918,12 +916,28 @@ impl Editor {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn document_read_limit() {
+    let path = std::env::temp_dir().join(format!(
+        "rosoom-size-{}-{}.drawio",
+        std::process::id(),
+        line!()
+    ));
+    let f = std::fs::File::create_new(&path).unwrap();
+    let size = rosoom_core::MAX_DOCUMENT_BYTES as u64;
+    f.set_len(size - 1).unwrap();
+    assert_eq!(read_file(&path).unwrap().len() as u64, size - 1);
+    f.set_len(size + 1).unwrap();
+    let err = read_file(&path).unwrap_err();
+    assert_eq!(err.to_string(), rosoom_core::FILE_TOO_LARGE);
+    assert_eq!(f.metadata().unwrap().len(), size + 1);
+    drop(f);
+    std::fs::remove_file(path).unwrap();
+}
+
 fn read_file(path: &Path) -> Result<Vec<u8>> {
-    let mut bytes = vec![];
-    fs::File::open(path)?
-        .take(2 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
+    rosoom_core::read_document(path)
 }
 fn file_name(path: &Path) -> &str {
     path.file_name()

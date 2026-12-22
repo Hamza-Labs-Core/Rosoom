@@ -66,7 +66,10 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
                 let z = STANDARD.decode(text.split_whitespace().collect::<String>())?;
                 {
                     let mut stream = DeflateDecoder::new(&z[..]);
-                    let data = expand(&mut stream, z.len())?;
+                    let data = read_limit(
+                        &mut stream,
+                        (crate::MAX_DOCUMENT_BYTES - total).min(z.len() * 150),
+                    )?;
                     ensure!(
                         data.len() as u64 <= stream.total_in() * 150,
                         "draw.io expansion ratio"
@@ -75,8 +78,9 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
                 }
             };
             total += source.len();
-            ensure!(total <= MAX, "page expansion limit");
-            visit(xml(&source)?.root_element(), name)?
+            ensure!(total <= crate::MAX_DOCUMENT_BYTES, "page expansion limit");
+            let expanded = document_xml(&source)?;
+            visit(expanded.root_element(), name)?
         }
     }
     Ok(())
@@ -397,7 +401,7 @@ fn model(
         let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
         let sign = crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key));
         let picture = if sign.is_none() && icon.is_none() {
-            images.read(raw)?
+            images.read(raw)
         } else {
             None
         };
@@ -481,8 +485,9 @@ fn model(
             }
         }
         if let Some(image) = &picture {
-            if let crate::embedded::Content::Link(url) = &image.content {
-                ensure!(d.external.len() < 1024, "reference limit");
+            if let crate::embedded::Content::Link(url) = &image.content
+                && d.external.len() < 1024
+            {
                 d.external.push(url.clone());
             }
             image.place(&mut p.items, b);
@@ -699,7 +704,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
     let mut images = crate::embedded::Budget::default();
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
-    let doc = xml(std::str::from_utf8(bytes)?)?;
+    let doc = document_xml(std::str::from_utf8(bytes)?)?;
     let mut diagrams = doc
         .root_element()
         .children()
@@ -839,7 +844,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
             let sign = crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key));
             let picture = if icon.is_none() && sign.is_none() {
-                images.read(raw)?
+                images.read(raw)
             } else {
                 None
             };
