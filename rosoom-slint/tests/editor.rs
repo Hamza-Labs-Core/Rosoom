@@ -232,13 +232,13 @@ fn import_sample_and_edit_style() {
     let imported = editor(Some(&copy)).unwrap();
     imported.set_rtl(false);
     imported.invoke_quick_save(false);
-    assert!(imported.get_save_warning().contains("groups"));
-    assert_eq!(fs::read(&copy).unwrap(), fs::read(&file).unwrap());
-    imported.set_rtl(true);
-    imported.invoke_quick_save(false);
-    assert!(imported.get_save_warning().contains("المجموعات"));
-    imported.invoke_quick_save(true);
-    assert!(!imported.get_simplified());
+    assert!(imported.get_save_warning().is_empty());
+    assert!(imported.get_error().is_empty());
+    assert!(
+        fs::read_to_string(&copy)
+            .unwrap()
+            .contains("gradientColor=#B5E7DA")
+    );
     assert_eq!(ui.get_pages().row_count(), 2);
     assert_eq!((ui.get_nodes(), ui.get_edges()), (8, 5));
     assert!(!ui.get_dirty() && !ui.get_can_undo());
@@ -747,7 +747,10 @@ fn save_corpus_round_trip_or_warning() {
             ui.set_rtl(false);
             ui.invoke_quick_save(false);
             let warning = ui.get_save_warning();
-            if matches!(name, "risk.drawio" | "compressed.drawio") {
+            if matches!(
+                name,
+                "risk.drawio" | "compressed.drawio" | "tooltips.drawio"
+            ) {
                 assert!(warning.is_empty(), "{name}: {warning}");
             }
             let output = std::fs::read(&path).unwrap();
@@ -785,7 +788,7 @@ fn save_corpus_round_trip_or_warning() {
 }
 
 #[test]
-fn save_keeps_background_and_tooltip_and_warns_about_unknown_styles() {
+fn save_keeps_background_tooltip_and_unknown_styles() {
     i_slint_backend_testing::init_no_event_loop();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("test.drawio");
@@ -804,13 +807,49 @@ fn save_keeps_background_and_tooltip_and_warns_about_unknown_styles() {
     );
     fs::write(&path, bytes).unwrap();
     let ui = editor(Some(&path)).unwrap();
+    ui.invoke_insert(0);
     ui.invoke_quick_save(false);
-    assert!(!ui.get_save_warning().is_empty());
+    assert!(ui.get_save_warning().is_empty() && ui.get_error().is_empty());
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("unknownFeature=1;"));
+    assert!(saved.contains(r#"tooltip="A &amp; B""#));
+    assert_eq!(
+        read(saved.as_bytes()).pages()[0].background.as_deref(),
+        Some("#123456")
+    );
+}
+
+#[test]
+fn only_warn_when_file_details_or_edited_formatting_would_be_lost() {
+    i_slint_backend_testing::init_no_event_loop();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("formatted.drawio");
+    let bytes = br#"<mxfile custom="data"><diagram name="Plan"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="&lt;b&gt;Risk&lt;/b&gt;" style="html=1;"><mxGeometry x="100" y="100" width="90" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+    fs::write(&path, bytes).unwrap();
+    let ui = editor(Some(&path)).unwrap();
+    ui.set_rtl(false);
+    ui.invoke_quick_save(false);
+    assert!(ui.get_save_warning().contains("file details"));
+    assert!(!ui.get_save_warning().contains("formatting"));
     assert_eq!(fs::read(&path).unwrap(), bytes);
     ui.invoke_quick_save(true);
-    let s = rosoom_core::edit::DiagramSession::from_drawio(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(s.pages()[0].background.as_deref(), Some("#123456"));
-    assert_eq!(s.pages()[0].nodes[0].tooltip.as_deref(), Some("A & B"));
+    ui.invoke_quick_save(false);
+    assert!(ui.get_save_warning().is_empty() && ui.get_error().is_empty());
+    let baseline = fs::read_to_string(&path).unwrap();
+    assert!(baseline.contains("&lt;b&gt;Risk"));
+    click(&ui, 140., 130., false);
+    ui.invoke_edit(Field::Label, "Changed".into());
+    ui.invoke_quick_save(false);
+    assert!(ui.get_save_warning().contains("formatting"));
+    assert!(ui.get_dirty());
+    ui.set_rtl(true);
+    ui.invoke_quick_save(false);
+    assert!(ui.get_save_warning().contains("تنسيقه"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), baseline);
+    ui.invoke_quick_save(true);
+    assert!(!ui.get_dirty() && ui.get_can_undo());
+    ui.invoke_quick_save(false);
+    assert!(ui.get_save_warning().is_empty() && ui.get_error().is_empty());
 }
 
 #[test]

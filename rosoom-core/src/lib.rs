@@ -3,6 +3,7 @@
 pub mod cloud;
 pub mod edit;
 mod formats;
+mod preserve;
 pub mod write;
 use anyhow::{Result, bail, ensure};
 use betteroffice_drawingml::{self as dml, GeometryPathCommand as C};

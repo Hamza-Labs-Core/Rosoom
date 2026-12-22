@@ -99,7 +99,17 @@ component Inspector inherits Rectangle {
     }
     background: Tokens.panel;
     Rectangle { x: Tokens.rtl ? parent.width - 1px : 0px; width: 1px; background: Tokens.border-stage; }
+    if !root.item.node && !root.item.edge: VerticalLayout {
+        padding: 12px; spacing: 8px; alignment: start;
+        Caption { text: Tokens.rtl ? "الخصائص" : "Properties"; }
+        Text {
+            text: Tokens.rtl ? "حدّد شكلاً لتحريره" : "Select a shape to edit it";
+            font-size: 12px; color: Tokens.ink-body; wrap: word-wrap;
+            horizontal-alignment: Tokens.rtl ? right : left;
+        }
+    }
     Flickable {
+        visible: root.item.node || root.item.edge;
         content-width: self.width; content-height: max(self.height, sections.preferred-height);
         sections := VerticalLayout {
             x: 0px; y: 0px; width: parent.width; height: self.preferred-height;
@@ -909,7 +919,7 @@ export component EditorWindow inherits Window {
                         Text {
                             font-size: 12px; color: Tokens.ink-body; wrap: word-wrap; horizontal-alignment: root.rtl ? right : left;
                             text: root.error != "" ? root.error : root.simplified
-                                ? (root.rtl ? "يُحفظ الرسم بنسخة مبسّطة دون مجموعات أو بيانات وصفية وبأنماط مبسّطة. اختر مسارًا جديدًا." : "This copy flattens groups, omits metadata and simplifies styles. Choose a new path.")
+                                ? (root.rtl ? "تظهر بعض التفاصيل مبسّطة في المحرّر. يحتفظ الملف بالتفاصيل التي لم تعدّلها." : "Some details look simpler in the editor. Unedited details are preserved.")
                                 : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
                         }
                         HorizontalLayout {

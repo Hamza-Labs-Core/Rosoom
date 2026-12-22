@@ -161,7 +161,6 @@ struct PendingEdit {
 }
 
 struct Editor {
-    differs: bool,
     document: crate::store::Document,
     session: DiagramSession,
     page: usize,
@@ -902,6 +901,7 @@ impl Editor {
             let resolved = crate::update::resolve_against_cwd(path);
             self.session.mark_saved();
             self.document.saved(resolved.clone(), bytes);
+            self.document.keep_source();
             ui.set_can_replace(true);
             ui.set_simplified(false);
             self.current_file = Some(resolved.clone());
@@ -1089,17 +1089,8 @@ fn editor_internal(
         DiagramSession::new_blank(960., 640.)?
     };
     ui.set_simplified(session.import_simplified());
-    // Compare before edits. Every page, cell, style key and extension must
-    // survive serialization, including data outside the editable model.
     let recovery = document.recovery_notice(ui.get_rtl());
-    let differs = document.input().is_some_and(|input| {
-        write::write_drawio(&session).map_or(true, |xml| {
-            !maktab_kit::ooxml::same_xml(input, xml.as_bytes())
-                && !session.retains_drawing(input, xml.as_bytes())
-        })
-    });
     let state = Rc::new(RefCell::new(Editor {
-        differs,
         session,
         page: 0,
         cursor: Cursor::default(),
@@ -1441,23 +1432,40 @@ fn editor_internal(
             let Ok(xml) = s.flush().and_then(|_| write::write_drawio(&s.session)) else {
                 return;
             };
-            let loss = if s.document.imported() && (s.differs || s.session.import_simplified()) {
-                if rtl {
-                    "قد يفقد الرسم المجموعات وبعض الأنماط والبيانات الإضافية عند الحفظ."
-                } else {
-                    "Saving can flatten groups, simplify styles or remove other diagram content."
-                }
-            } else {
-                ""
+            let Ok(loss) = s
+                .document
+                .input()
+                .map(|input| write::save_loss(&s.session, input, &xml))
+                .transpose()
+            else {
+                return;
             };
+            let loss = loss.unwrap_or_default();
+            let mut warnings = Vec::new();
+            if loss.file_details {
+                warnings.push(if rtl {
+                    "سيؤدي الحفظ إلى حذف بعض بيانات الملف الإضافية."
+                } else {
+                    "Saving will remove extra file details."
+                });
+            }
+            if loss.label_formatting {
+                warnings.push(if rtl {
+                    "سيفقد النص الذي عدّلته تنسيقه."
+                } else {
+                    "The text you edited will lose its formatting."
+                });
+            }
+            let loss = warnings.join(" ");
             let result = s
                 .document
-                .save(&path, xml.into_bytes(), loss, rtl, yes, |data| {
+                .save(&path, xml.into_bytes(), &loss, rtl, yes, |data| {
                     DiagramSession::from_drawio(data).is_ok()
                 });
             match result {
                 Ok(()) => {
                     s.session.mark_saved();
+                    s.document.keep_source();
                     w.set_simplified(false);
                 }
                 Err(crate::store::Stop::Copy(message)) => {
@@ -1570,7 +1578,6 @@ mod tests {
             pending: Vec::new(),
             rendered: None,
             install_dir: None,
-            differs: false,
             document: Default::default(),
             current_file: None,
         };
@@ -1605,7 +1612,6 @@ mod tests {
             pending: Vec::new(),
             rendered: None,
             install_dir: None,
-            differs: false,
             document: Default::default(),
             current_file: None,
         };
@@ -1778,7 +1784,6 @@ mod tests {
             rendered: None,
             pending: Vec::new(),
             install_dir: None,
-            differs: false,
             document: Default::default(),
             current_file: None,
         };
