@@ -28,6 +28,8 @@ fn arrow_extends_across_its_shaft() {
     });
     let b = ink_bounds(&p, &LocalText).unwrap();
     assert_eq!((b.left(), b.right()), (28., 132.));
+    let frame = rosoom_render::drawio_bounds(&p, &LocalText).unwrap();
+    assert_eq!((frame.left(), frame.right()), (9., 151.));
     assert!(b.height() > 16. && b.height() < 17.);
 }
 

@@ -5,7 +5,7 @@ pub use resvg::tiny_skia as sk;
 use rosoom_core::*;
 use sk::{FillRule, Mask, Paint, Pixmap, Point, SpreadMode};
 mod ink;
-pub use ink::ink_bounds;
+pub use ink::{drawio_bounds, ink_bounds};
 mod picture;
 mod text;
 pub use nosos_text::FontRegistry;

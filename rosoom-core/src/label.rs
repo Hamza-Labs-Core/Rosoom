@@ -125,13 +125,16 @@ pub fn rich(t: &mut TextBox, raw: &str) {
             push(t, &run, &html_escape::decode_html_entities(tail));
             break;
         };
-        let tag = &tail[..i];
+        let tag = tail[..i].trim_end();
         input = &tail[i + 1..];
         let (name, attrs) = tag
             .trim_end_matches('/')
             .split_once(char::is_whitespace)
             .unwrap_or((tag.trim_end_matches('/'), ""));
         let name = name.to_ascii_lowercase();
+        if tag.ends_with('/') && name != "br" {
+            continue;
+        }
         if matches!(name.as_str(), "script" | "style") {
             let close = format!("</{name}");
             let Some(i) = input.to_ascii_lowercase().find(&close) else {
@@ -235,8 +238,69 @@ pub fn rich(t: &mut TextBox, raw: &str) {
         r.range.end = end;
     }
 }
+// Update only values consumed by the rich label parser. Keep original links,
+// text, unrecognised attributes and the enclosing markup byte for byte.
+pub(crate) fn recolor(html: &str, map: impl Fn(Color) -> Color) -> Option<std::sync::Arc<str>> {
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut rest = html;
+    while let Some((_, after)) = rest.split_once('<') {
+        let Some(end) = end_of_tag(after) else { break };
+        let tag = &after[..end];
+        rest = &after[end + 1..];
+        let Some((name, attrs)) = tag.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let font = if name.eq_ignore_ascii_case("font") {
+            attr(attrs, "color")
+        } else {
+            None
+        };
+        let css = attr(attrs, "style")
+            .unwrap_or_default()
+            .split(';')
+            .filter_map(|s| s.split_once(':'))
+            .filter(|(k, _)| k.trim() == "color")
+            .map(|(_, v)| v);
+        let mut values = font.into_iter().chain(css).collect::<Vec<_>>();
+        values.sort_by_key(|v| v.as_ptr());
+        for raw in values {
+            let v = raw.trim();
+            let mut run = Run::default();
+            apply(&mut run, "color", v);
+            let Some(c) = run.color else { continue };
+            let next = map(c);
+            if next == c {
+                continue;
+            }
+            let i = v.as_ptr() as usize - html.as_ptr() as usize;
+            out.push_str(&html[copied..i]);
+            let [r, g, b, a] = next;
+            out.push_str(&format!("#{r:02x}{g:02x}{b:02x}"));
+            if a < 255 {
+                out.push_str(&format!("{a:02x}"));
+            }
+            copied = i + v.len();
+        }
+    }
+    if copied == 0 {
+        return None;
+    }
+    out.push_str(&html[copied..]);
+    Some(out.into())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recolor_inline_ink_only() {
+        let src = r##"<a href="https://example.org/#000000"><font color="#000000"><span style="font-size:18px; color: black">#000000</span></font></a>"##;
+        let changed = super::recolor(src, |_| [120, 120, 120, 255]).unwrap();
+        assert_eq!(
+            &*changed,
+            r##"<a href="https://example.org/#000000"><font color="#787878"><span style="font-size:18px; color: #787878">#000000</span></font></a>"##
+        );
+    }
     use super::*;
     #[test]
     fn mixed() {
