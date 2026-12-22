@@ -10,7 +10,7 @@ pub(crate) mod drawio;
 pub(crate) mod office;
 pub(crate) mod svg;
 const MAX: usize = 8 * 1024 * 1024;
-const XML_LIMIT: usize = 2 * 1024 * 1024;
+pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
 fn xml(s: &str) -> Result<Xml<'_>> {
     ensure!(s.len() <= XML_LIMIT, "XML too large");
     let d = Xml::parse_with_options(
@@ -57,7 +57,7 @@ fn num(v: &str) -> Result<f32> {
 fn val(n: Node, k: &str, default: f32) -> Result<f32> {
     field(n, k).map(num).unwrap_or(Ok(default))
 }
-fn color(v: &str) -> Option<Color> {
+pub(crate) fn color(v: &str) -> Option<Color> {
     let s = v.trim_start_matches('#');
     if s.len() == 3 && s.is_ascii() {
         let v = u16::from_str_radix(s, 16).ok()?;

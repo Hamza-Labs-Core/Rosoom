@@ -83,9 +83,19 @@ fn regional_service() -> anyhow::Result<()> {
                 "shape=image;image=img/lib/azure2/storage/10086-icon-service-Storage-Accounts.svg;",
             ),
         ] {
-            let xml = std::str::from_utf8(input)?
-                .replace("shape=mxgraph.rosoom.Database;", database)
-                .replace("shape=mxgraph.rosoom.Storage;", storage);
+            let mut xml = std::str::from_utf8(input)?.to_owned();
+            if provider != "region" {
+                for (key, style) in [
+                    ("rosoomSign=Database;", database),
+                    ("rosoomSign=Storage;", storage),
+                ] {
+                    while let Some(marker) = xml.find(key) {
+                        let start = xml[..marker].rfind("shape=image;").unwrap();
+                        let end = marker + xml[marker..].find("verticalLabelPosition=").unwrap();
+                        xml.replace_range(start..end, style);
+                    }
+                }
+            }
             let mut s = DiagramSession::from_drawio(xml.as_bytes())?;
             let xml = write::write_drawio(&s)?;
             let saved = DiagramSession::from_drawio(xml.as_bytes())?;
@@ -134,11 +144,11 @@ fn regional_service() -> anyhow::Result<()> {
                         };
                     }
                 }
-                let mut p = model.lower()?;
+                let mut p = model.lower_with_frame_ink(dark.then_some(cloud::DARK_SIGN_INK))?;
                 if dark {
                     backdrop(&mut p, 0., 1440., [27, 30, 36, 255])?;
                 }
-                let pix = render(&p, 1440, 800, &LocalText)?;
+                let pix = render(&p, 2880, 1600, &LocalText)?;
                 if let Ok(path) = std::env::var("ROSOOM_SHEET") {
                     let name = format!(
                         "{provider}-{lang}-{}.png",

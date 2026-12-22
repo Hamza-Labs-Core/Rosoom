@@ -309,6 +309,26 @@ pub fn viewport_report(
 ) -> Result<Preview> {
     paint_viewport(p, w, h, tr, text, cancel, Some([255; 4]))
 }
+/// Render editor content over the workspace grid.
+pub fn render_surface(
+    p: &Page,
+    w: u32,
+    h: u32,
+    tr: Transform,
+    text: &dyn TextEngine,
+    cancel: &dyn Fn() -> bool,
+    transparent: bool,
+) -> Result<Preview> {
+    paint_viewport(
+        p,
+        w,
+        h,
+        tr,
+        text,
+        cancel,
+        (!transparent).then_some([255; 4]),
+    )
+}
 fn paint_viewport(
     p: &Page,
     w: u32,

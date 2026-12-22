@@ -3,6 +3,10 @@
 //! own build script publishes as `DEP_MAKTAB_KIT_UI_DIR`.
 fn main() {
     let kit = std::env::var_os("DEP_MAKTAB_KIT_UI_DIR").expect("maktab-kit is a dependency");
+    println!(
+        "cargo:rustc-env=KIT_FONTS={}/fonts",
+        std::path::Path::new(&kit).display()
+    );
     let config = slint_build::CompilerConfiguration::new()
         .with_library_paths(std::collections::HashMap::from([(
             "maktab-kit".to_string(),

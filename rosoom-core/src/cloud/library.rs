@@ -9,6 +9,8 @@ use std::{
 pub struct Library {
     pub registry: Registry,
     provider: String,
+    /// Products without a faithfully renderable variant in this archive.
+    pub unsupported: std::collections::BTreeSet<&'static str>,
     images: HashMap<&'static str, Arc<str>>,
 }
 impl Library {
@@ -55,14 +57,24 @@ impl Library {
             ..Default::default()
         };
         let mut indexed = HashMap::<&str, Icon>::new();
+        let mut entries = Vec::with_capacity(count);
         for i in 0..count {
-            ensure!(progress(i, count), "cancelled");
-            let mut entry = zip.by_index(i)?;
+            ensure!(progress(i, count * 2), "cancelled");
+            let entry = zip.by_index(i)?;
+            let name = entry.name()?;
             ensure!(
-                entry.enclosed_name().is_some() && !entry.is_symlink(),
+                !name.starts_with('/')
+                    && !name.contains([':', '\\', '\0'])
+                    && !name.split('/').any(|p| matches!(p, "." | ".."))
+                    && !entry.is_symlink(),
                 "invalid path"
             );
-            let filename = entry.name()?;
+            entries.push((name.to_ascii_lowercase(), name.to_owned(), i));
+        }
+        entries.sort_unstable();
+        for (position, (filename, _, i)) in entries.into_iter().enumerate() {
+            ensure!(progress(count + position, count * 2), "cancelled");
+            let mut entry = zip.by_index(i)?;
             let Some(stem) = filename
                 .rsplit('/')
                 .next()
@@ -73,10 +85,10 @@ impl Library {
             if stem.starts_with("._") {
                 continue;
             }
-            let lower = filename.to_ascii_lowercase();
+            let lower = &filename;
             let is_dark =
                 lower.contains("/dark/") || lower.contains("_dark.") || lower.contains("-dark.");
-            let stem = stem.strip_prefix("Arch_").unwrap_or(stem);
+            let stem = stem.strip_prefix("arch_").unwrap_or(stem);
             let stem = stem
                 .trim_end_matches("_64")
                 .trim_end_matches("_48")
@@ -95,17 +107,25 @@ impl Library {
                 continue;
             }
             ensure!(
-                entry.size() <= 262144 && entry.size() <= remaining as u64,
+                entry.size() <= MAX_ART_BYTES as u64 && entry.size() <= remaining as u64,
                 "icon budget"
             );
             let mut buf = Vec::new();
-            (&mut entry).take(262145).read_to_end(&mut buf)?;
+            (&mut entry)
+                .take(MAX_ART_BYTES.min(remaining) as u64 + 1)
+                .read_to_end(&mut buf)?;
             ensure!(
-                buf.len() <= 262144 && buf.len() <= remaining,
+                buf.len() <= MAX_ART_BYTES && buf.len() <= remaining,
                 "expanded limit"
             );
             remaining -= buf.len();
-            read_svg(&buf)?;
+            if read_svg(&buf).is_err() {
+                if !indexed.contains_key(p.style) {
+                    library.unsupported.insert(p.name);
+                }
+                continue;
+            }
+            library.unsupported.remove(p.name);
             let id: Arc<str> = format!(
                 "{}.{}",
                 set,
@@ -147,7 +167,7 @@ impl Library {
             }
             library.registry.add(vec![i])?;
         }
-        ensure!(progress(count, count), "cancelled");
+        ensure!(progress(count * 2, count * 2), "cancelled");
         ensure!(
             !library.images.is_empty(),
             "No supported SVG icons in this archive"

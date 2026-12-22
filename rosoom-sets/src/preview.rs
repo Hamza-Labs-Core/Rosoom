@@ -25,7 +25,33 @@ fn offline_lifecycle() -> Result<()> {
     let page = SetPage::open("aws", &root)?;
     assert_eq!(page.saved_bytes, None);
     let candidate = prepare("aws", Action::UseDownloadedFile(&file), |_| true)?;
+    let archive = root.join("aws.zip");
+    std::fs::create_dir(&archive)?;
+    assert!(candidate.remember(&root).is_err());
+    assert!(!root.join("aws.pin").exists());
+    std::fs::remove_dir(&archive)?;
+    std::fs::write(root.join("aws.pin"), "orphan")?;
     candidate.remember(&root)?;
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    w.start_file("rds.svg", zip::write::SimpleFileOptions::default())?;
+    w.write_all(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>"#)?;
+    std::fs::write(&file, w.finish()?.into_inner())?;
+    let other = prepare("aws", Action::UseDownloadedFile(&file), |_| true)?;
+    assert!(other.remember(&root).is_err());
+    assert!(other.replace(&root, "stale").is_err());
+    assert!(prepare("aws", Action::UseDownloadedFile(&file), |_| false).is_err());
+    assert!(
+        reopen("aws", &root)?
+            .lookup("shape=mxgraph.aws4.s3;")
+            .is_some()
+    );
+    other.replace(&root, candidate.fingerprint())?;
+    assert!(
+        reopen("aws", &root)?
+            .lookup("shape=mxgraph.aws4.rds;")
+            .is_some()
+    );
+    candidate.replace(&root, other.fingerprint())?;
     assert!(SetPage::open("aws", &root)?.saved_bytes.is_some());
     assert!(
         reopen("aws", &root)?

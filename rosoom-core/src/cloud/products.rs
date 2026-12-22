@@ -355,11 +355,17 @@ pub fn product_key(raw: &str) -> Option<(&str, &str)> {
         .or_else(|| get("prIcon"))
         .or_else(|| get("shape"))
         .unwrap_or(raw.split(';').next()?);
-    let (family, name) = key.strip_prefix("mxgraph.")?.split_once('.')?;
+    let (family, name) = if let Some(rest) = key.strip_prefix("mxgraph.") {
+        rest.split_once('.')?
+    } else {
+        let family = get("shape")?.strip_prefix("mxgraph.")?.split_once('.')?.0;
+        (family, key)
+    };
     let set = match family {
         "aws3" | "aws4" | "aws" => "aws",
         "azure" | "azure2" => "azure",
         "gcp" | "gcp2" => "gcp",
+        "cisco19" => "cisco",
         "kubernetes" | "cisco" | "oci" | "digitalocean" | "cloudflare" | "alibaba"
         | "postgresql" | "python" | "github" | "microsoft" | "reddit" => family,
         _ => return None,
@@ -458,11 +464,7 @@ pub(crate) fn service_name(raw: &str, label: &str) -> Option<String> {
         return None;
     }
     let name = display_name(raw)?;
-    (!name.is_empty()
-        && !label
-            .lines()
-            .any(|line| line.trim().eq_ignore_ascii_case(&name)))
-    .then_some(name)
+    (!name.is_empty() && !label.to_lowercase().contains(&name.to_lowercase())).then_some(name)
 }
 pub(crate) fn placeholder(raw: &str, b: Box2, sign: crate::Color) -> Result<Item> {
     Ok(place(colored_symbol(category(raw), sign)?, b))
