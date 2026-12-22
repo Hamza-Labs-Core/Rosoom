@@ -71,7 +71,7 @@ fn regional_service() -> anyhow::Result<()> {
         let saved = DiagramSession::from_drawio(xml.as_bytes())?;
         assert_eq!(xml, write::write_drawio(&saved)?);
         let page = &saved.pages()[0];
-        assert_eq!(page.edges.len(), 11);
+        assert_eq!(page.edges.len(), 12);
         for edge in &page.edges {
             assert!(edge.from_node.is_some() && edge.to_node.is_some());
         }
