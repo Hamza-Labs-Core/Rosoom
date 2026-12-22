@@ -8,7 +8,7 @@ import {
 } from "@maktab-kit/kit.slint";
 import { Tokens, Look, Tool, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
 import { DiagramIcons } from "icons.slint";
-export { PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
+export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
 export { ViewerWindow } from "viewer-window.slint";
 
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
@@ -163,7 +163,7 @@ export component EditorWindow inherits Window {
     callback launch(int);
     pure callback filter-commands([PaletteItem], string) -> [PaletteItem];
     // Rosoom opens in the light appearance with its cyan accent.
-    init => { Tokens.dark = false; Tokens.accent = Accents.rosoom; }
+    init => { Tokens.dark = false; Tokens.document-chrome = true; Tokens.accent = Accents.rosoom; }
     in-out property <bool> rail-open: true;
     in-out property <bool> inspector-open: true;
     in-out property <bool> grid;

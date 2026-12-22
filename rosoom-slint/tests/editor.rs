@@ -564,13 +564,13 @@ fn title_bar_reaches_existing_commands() {
             ),
         );
         assert!(
-            present(&ui, t("اكتب أمراً…", "Type a command…")),
+            present(&ui, t("اكتب أمرًا…", "Type a command…")),
             "palette, rtl={rtl}"
         );
         keys(&ui, t("بيضاوي", "ellipse"));
         keys(&ui, &String::from(char::from(slint::platform::Key::Return)));
         assert_eq!(ui.get_nodes(), nodes + 1, "palette command, rtl={rtl}");
-        assert!(!present(&ui, t("اكتب أمراً…", "Type a command…")));
+        assert!(!present(&ui, t("اكتب أمرًا…", "Type a command…")));
 
         // Theme and language pills.
         let dark = ui.get_dark();
@@ -595,10 +595,7 @@ fn title_bar_reaches_existing_commands() {
         assert!(
             present(
                 &ui,
-                t(
-                    "حزمة مكتب · التبديل السريع (7 تطبيقات)",
-                    "Maktab Suite · Quick Switch (7 Apps)"
-                )
+                t("التبديل بين تطبيقات مكتب", "Switch between Maktab apps")
             ),
             "switcher open, rtl={rtl}"
         );
