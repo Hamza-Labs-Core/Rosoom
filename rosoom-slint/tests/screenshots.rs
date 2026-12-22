@@ -88,7 +88,9 @@ fn screenshots() {
             let shot = ui.window().take_snapshot().unwrap();
             let paper = shot
                 .as_bytes()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|pixel| pixel[..3] == [57, 58, 60])
                 .count();
             assert!(paper > 100_000, "expected a Graphite canvas");
