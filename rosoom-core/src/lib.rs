@@ -7,6 +7,7 @@ pub mod label;
 pub mod layout;
 pub mod panel;
 pub mod shapes;
+pub mod templates;
 pub mod write;
 use anyhow::{Result, bail, ensure};
 use betteroffice_drawingml::{self as dml, GeometryPathCommand as C};

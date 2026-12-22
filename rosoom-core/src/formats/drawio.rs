@@ -772,6 +772,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             bail!("cyclic or deeply nested parents")
         };
         let mut ids = HashMap::new();
+        let mut parents = Vec::new();
         for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
             let raw = field(c, "style").unwrap_or_default();
             let st = style(raw);
@@ -825,9 +826,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 b.x.is_finite() && b.y.is_finite() && b.x.abs() <= 100000. && b.y.abs() <= 100000.,
                 "coordinate range"
             );
-            simplified |= field(c, "parent")
-                .and_then(|id| indexed.get(id))
-                .is_some_and(|p| field(*p, "vertex") == Some("1"));
+            parents.push(field(c, "parent"));
             ids.insert(cell_id(c).context("missing id")?, (next_id, b));
             let paint = |key: &str, opacity: &str, default: Color| {
                 let mut rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
@@ -877,6 +876,10 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 },
             });
             next_id += 1;
+        }
+        // Resolve forward references after all editable vertices have IDs.
+        for (node, parent) in page.nodes.iter_mut().zip(parents) {
+            node.group_id = parent.and_then(|id| ids.get(id)).map(|&(id, _)| id);
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             let st = style(field(c, "style").unwrap_or_default());

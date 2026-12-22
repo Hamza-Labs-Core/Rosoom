@@ -84,23 +84,46 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
         .enumerate()
         .map(|(i, node)| (node.id, i))
         .collect();
+    // Only top-level vertices occupy layout slots. Route through the owning
+    // table even when a connector is attached directly to a field.
+    let roots: Vec<_> = (0..n)
+        .map(|mut i| {
+            while let Some(parent) = page.nodes[i].group_id.and_then(|id| ids.get(&id)) {
+                i = *parent;
+            }
+            i
+        })
+        .collect();
+    let restore_children = |mut boxes: Vec<Box2>| {
+        for (i, &root) in roots.iter().enumerate() {
+            if root != i {
+                let mut b = page.nodes[i].bounds;
+                b.x += boxes[root].x - page.nodes[root].bounds.x;
+                b.y += boxes[root].y - page.nodes[root].bounds.y;
+                boxes[i] = b;
+            }
+        }
+        boxes
+    };
     let mut next = vec![vec![]; n];
     let mut degree = vec![0usize; n];
     for edge in &page.edges {
         if let (Some((a, _)), Some((b, _))) = (edge.from_node, edge.to_node)
             && let (Some(&i), Some(&j)) = (ids.get(&a), ids.get(&b))
-            && i != j
+            && roots[i] != roots[j]
         {
-            next[i].push(j);
-            degree[j] += 1;
+            next[roots[i]].push(roots[j]);
+            degree[roots[j]] += 1;
         }
     }
-    let mut queue: VecDeque<_> = (0..n).filter(|&i| degree[i] == 0).collect();
+    let mut queue: VecDeque<_> = (0..n)
+        .filter(|&i| roots[i] == i && degree[i] == 0)
+        .collect();
     let mut seen = vec![false; n];
     let mut depth = vec![0usize; n];
     let mut rows: Vec<Vec<usize>> = vec![];
     for seed in std::iter::once(n).chain(0..n) {
-        if seed < n && queue.is_empty() && !seen[seed] {
+        if seed < n && roots[seed] == seed && queue.is_empty() && !seen[seed] {
             queue.push_back(seed)
         }
         while let Some(i) = queue.pop_front() {
@@ -167,7 +190,7 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
             }
             y += height + 72.;
         }
-        return boxes;
+        return restore_children(boxes);
     }
     let widths: Vec<f32> = rows
         .iter()
@@ -195,7 +218,7 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
             b.x = distance - 32. - b.x - b.w;
         }
     }
-    boxes
+    restore_children(boxes)
 }
 #[cfg(test)]
 mod tests {

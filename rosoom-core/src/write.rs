@@ -400,7 +400,15 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             escape_xml_attr(&l.name, &mut out);
             out.push_str("\"/>\n");
         }
+        let bounds_by_id: std::collections::HashMap<_, _> =
+            page.nodes.iter().map(|n| (n.id, n.bounds)).collect();
         for node in &page.nodes {
+            let (parent, x, y) = if let Some(id) = node.group_id {
+                let b = bounds_by_id.get(&id).context("missing node parent")?;
+                (format!("n{id}"), node.bounds.x - b.x, node.bounds.y - b.y)
+            } else {
+                ((node.layer + 1).to_string(), node.bounds.x, node.bounds.y)
+            };
             ensure!(
                 node.label.len() <= crate::edit::MAX_LABEL_BYTES,
                 "node label exceeds reader 4,096-byte cap"
@@ -478,11 +486,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 "\" style=\"{style}\" vertex=\"1\" parent=\"{}\">\n\
                  <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
                  </mxCell>\n",
-                node.layer + 1,
-                node.bounds.x,
-                node.bounds.y,
-                node.bounds.w,
-                node.bounds.h
+                parent, x, y, node.bounds.w, node.bounds.h
             ));
         }
         for edge in &page.edges {

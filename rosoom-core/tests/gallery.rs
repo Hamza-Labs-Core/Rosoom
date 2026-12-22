@@ -3,25 +3,21 @@ use rosoom_core::{Arrow, Item, edit::DiagramSession, parse, write::write_drawio}
 
 #[test]
 fn gallery_round_trip_and_clearance() -> anyhow::Result<()> {
-    for (name, bytes) in [
-        (
-            "organization",
-            include_bytes!("../../docs/gallery/organization.drawio").as_slice(),
-        ),
-        (
-            "uml",
-            include_bytes!("../../docs/gallery/uml.drawio").as_slice(),
-        ),
-        (
-            "database",
-            include_bytes!("../../docs/gallery/database.drawio").as_slice(),
-        ),
-        (
-            "swimlanes",
-            include_bytes!("../../docs/gallery/swimlanes.drawio").as_slice(),
-        ),
-    ] {
+    for template in rosoom_core::templates::BUILTINS {
+        let name = template.id;
+        let bytes = template.source.as_bytes();
         let s = DiagramSession::from_drawio(bytes)?;
+        for ar in [false, true] {
+            for dark in [false, true] {
+                let fresh = template.instantiate(ar, dark)?;
+                assert_eq!(fresh.pages().len(), 1);
+                assert!(!fresh.can_undo());
+                assert_eq!(
+                    fresh.pages()[0].name,
+                    s.pages()[usize::from(ar) + 2 * usize::from(dark)].name
+                );
+            }
+        }
         let xml = write_drawio(&s)?;
         let reopened = DiagramSession::from_drawio(xml.as_bytes())?;
         assert_eq!(s.pages().len(), 4);
@@ -35,6 +31,7 @@ fn gallery_round_trip_and_clearance() -> anyhow::Result<()> {
                 assert_eq!(a.label, b.label);
                 assert_eq!(a.html_label, b.html_label);
                 assert_eq!(a.bounds, b.bounds);
+                assert_eq!(a.group_id, b.group_id);
             }
             for (a, b) in page.edges.iter().zip(&again.edges) {
                 assert_eq!(a.from_node, b.from_node);
@@ -59,7 +56,9 @@ fn gallery_round_trip_and_clearance() -> anyhow::Result<()> {
                     assert!(a.0 == b.0 || a.1 == b.1);
                     for node in &page.nodes {
                         // The swimlane body intentionally encloses its process.
-                        if node.source_style.contains("swimlane") && node.label.is_empty() {
+                        if (name == "sequence" && node.bounds.w == 2.)
+                            || node.source_style.contains("swimlane") && node.label.is_empty()
+                        {
                             continue;
                         }
                         let r = node.bounds;
@@ -115,6 +114,66 @@ fn new_labels_use_alexandria_and_imported_fonts_survive() -> anyhow::Result<()> 
         if let Item::Text(label) = item {
             assert_eq!(label.font, "Arial");
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn tables_move_with_rows_and_attached_relationships() -> anyhow::Result<()> {
+    let db = rosoom_core::templates::BUILTINS
+        .iter()
+        .find(|t| t.id == "database")
+        .unwrap();
+    for ar in [false, true] {
+        let mut s = db.instantiate(ar, false)?;
+        let original = s.pages()[0].clone();
+        let edge = &original.edges[0];
+        let id = edge.from_node.unwrap().0;
+        let start = s.resolve_edge_points(0, edge.id).unwrap();
+        assert_eq!(
+            original
+                .nodes
+                .iter()
+                .filter(|n| n.group_id == Some(id))
+                .count(),
+            5
+        );
+        s.move_node(0, id, 20., 30.)?;
+        let saved = write_drawio(&s)?;
+        let reopened = DiagramSession::from_drawio(saved.as_bytes())?;
+        let moved = reopened.resolve_edge_points(0, edge.id).unwrap();
+        assert_eq!(moved[0], (start[0].0 + 20., start[0].1 + 30.));
+        assert_eq!(moved.last(), start.last());
+        for (old, new) in original.nodes.iter().zip(&reopened.pages()[0].nodes) {
+            let mut expected = old.bounds;
+            if old.id == id || old.group_id == Some(id) {
+                expected.x += 20.;
+                expected.y += 30.;
+            }
+            assert_eq!(new.bounds, expected);
+            assert_eq!(new.group_id, old.group_id);
+        }
+        assert!(s.undo());
+        assert_eq!(s.pages()[0].nodes, original.nodes);
+        s.auto_layout(0, rosoom_core::layout::Layout::RightToLeft)?;
+        let origin = |nodes: &[rosoom_core::edit::DiagramNode]| {
+            nodes.iter().find(|n| n.id == id).unwrap().bounds
+        };
+        let before = origin(&original.nodes);
+        let after = origin(&s.pages()[0].nodes);
+        for (old, new) in original
+            .nodes
+            .iter()
+            .zip(&s.pages()[0].nodes)
+            .filter(|(n, _)| n.group_id == Some(id))
+        {
+            assert_eq!(
+                (old.bounds.x - before.x, old.bounds.y - before.y),
+                (new.bounds.x - after.x, new.bounds.y - after.y)
+            );
+        }
+        s.delete_node(0, id)?;
+        assert!(!s.pages()[0].nodes.iter().any(|n| n.group_id == Some(id)));
     }
     Ok(())
 }
