@@ -42,6 +42,11 @@ impl Raster {
         );
         Ok(Self(picture))
     }
+    pub fn item(&self, bounds: crate::Box2) -> Result<Item> {
+        let mut items = Vec::new();
+        self.0.place(&mut items, bounds);
+        items.pop().context("PNG placement")
+    }
     pub(crate) fn data(&self) -> &str {
         self.0
             .style
