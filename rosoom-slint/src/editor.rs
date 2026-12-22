@@ -967,8 +967,12 @@ fn editor_internal(
     ui.set_simplified(session.import_simplified());
     // Compare before edits. Every page, cell, style key and extension must
     // survive serialization, including data outside the editable model.
+    let recovery = document.recovery_notice(ui.get_rtl());
     let differs = document.input().is_some_and(|input| {
-        write::write_drawio(&session).map_or(true, |xml| xml.as_bytes() != input)
+        write::write_drawio(&session).map_or(true, |xml| {
+            !maktab_kit::ooxml::same_xml(input, xml.as_bytes())
+                && !session.retains_drawing(input, xml.as_bytes())
+        })
     });
     let state = Rc::new(RefCell::new(Editor {
         differs,
@@ -1373,6 +1377,10 @@ fn editor_internal(
             }
         }
     });
+    if let Some(message) = recovery {
+        ui.set_copy_only(true);
+        ui.set_save_warning(message.into());
+    }
     Ok(ui)
 }
 

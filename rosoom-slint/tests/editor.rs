@@ -747,10 +747,15 @@ fn save_corpus_round_trip_or_warning() {
             ui.set_rtl(false);
             ui.invoke_quick_save(false);
             let warning = ui.get_save_warning();
+            if matches!(name, "risk.drawio" | "compressed.drawio") {
+                assert!(warning.is_empty(), "{name}: {warning}");
+            }
             let output = std::fs::read(&path).unwrap();
             if warning.is_empty() {
                 assert!(ui.get_error().is_empty(), "{name}: {}", ui.get_error());
-                assert_eq!(output, bytes, "{name}");
+                let before = rosoom_core::edit::DiagramSession::from_drawio(&bytes).unwrap();
+                let after = rosoom_core::edit::DiagramSession::from_drawio(&output).unwrap();
+                assert_eq!(before.pages(), after.pages(), "{name}");
                 println!("retained {name}");
             } else {
                 assert_eq!(output, bytes, "{name}");
@@ -764,6 +769,17 @@ fn save_corpus_round_trip_or_warning() {
                 ui.invoke_quick_save(false);
                 assert!(ui.get_save_warning().is_empty(), "{name}");
             }
+            // Reopen the writer's output as a new document and make a real edit.
+            let second = editor(Some(&path)).unwrap();
+            second.invoke_insert(0);
+            assert!(second.get_dirty(), "{name}");
+            second.invoke_quick_save(false);
+            assert!(
+                second.get_save_warning().is_empty(),
+                "{name}: {}",
+                second.get_save_warning()
+            );
+            assert!(!second.get_dirty(), "{name}");
         }
     }
 }
@@ -773,7 +789,19 @@ fn save_keeps_background_and_tooltip_and_warns_about_unknown_styles() {
     i_slint_backend_testing::init_no_event_loop();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("test.drawio");
-    let bytes=br##"<mxfile><diagram name="Plan"><mxGraphModel background="#123456"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="Risk" tooltip="A &amp; B" style="opacity=30;"><mxGeometry x="1" y="1" width="90" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"##;
+    let bytes=br##"<mxfile><diagram name="Plan"><mxGraphModel background="#123456"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="Risk" tooltip="A &amp; B" style="opacity=30;unknownFeature=1;"><mxGeometry x="1" y="1" width="90" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"##;
+    let plain = std::str::from_utf8(bytes)
+        .unwrap()
+        .replace("unknownFeature=1;", "");
+    fs::write(&path, &plain).unwrap();
+    let simple = editor(Some(&path)).unwrap();
+    simple.invoke_quick_save(false);
+    assert!(simple.get_save_warning().is_empty() && simple.get_error().is_empty());
+    let read = |data: &[u8]| rosoom_core::edit::DiagramSession::from_drawio(data).unwrap();
+    assert_eq!(
+        read(plain.as_bytes()).pages(),
+        read(&fs::read(&path).unwrap()).pages()
+    );
     fs::write(&path, bytes).unwrap();
     let ui = editor(Some(&path)).unwrap();
     ui.invoke_quick_save(false);

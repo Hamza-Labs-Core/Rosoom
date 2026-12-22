@@ -839,6 +839,14 @@ impl DiagramSession {
         self.import_simplified
     }
 
+    /// Check the unedited writer projection before the first edit.
+    pub fn retains_drawing(&self, input: &[u8], output: &[u8]) -> bool {
+        input == output
+            || (!self.import_simplified
+                && crate::formats::drawio::plain_drawing(input).is_ok()
+                && Self::from_drawio(output).is_ok_and(|saved| saved.pages == self.pages))
+    }
+
     pub fn pages(&self) -> &[DiagramPage] {
         &self.pages
     }

@@ -80,6 +80,130 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
     }
     Ok(())
 }
+// Model equality alone is insufficient: an unknown field can disappear on
+// both reads. Accept only the flat, unlinked subset whose fields we retain.
+pub(crate) fn plain_drawing(bytes: &[u8]) -> Result<()> {
+    let doc = xml(std::str::from_utf8(bytes)?)?;
+    let root = doc.root_element();
+    fn attrs(n: Node, allowed: &[&str]) -> bool {
+        n.tag_name().namespace().is_none()
+            && n.namespaces().next().is_none()
+            && n.attributes()
+                .all(|a| a.namespace().is_none() && allowed.contains(&a.name()))
+    }
+    fn clean(n: Node) -> bool {
+        n.children()
+            .all(|c| c.is_element() || (c.is_text() && c.text().unwrap_or("").trim().is_empty()))
+    }
+    ensure!(
+        clean(doc.root()) && tag(root) == "mxfile" && attrs(root, &[]) && clean(root),
+        "metadata"
+    );
+    for page in root.children().filter(Node::is_element) {
+        ensure!(
+            tag(page) == "diagram" && attrs(page, &["name"]),
+            "page metadata"
+        );
+        if page.first_element_child().is_some() {
+            ensure!(
+                clean(page) && page.children().filter(Node::is_element).count() == 1,
+                "extra models"
+            );
+        } else {
+            ensure!(
+                page.children().count() == 1 && page.text().is_some(),
+                "extra payload"
+            );
+        }
+    }
+    visit_models(root, |model, _| {
+        ensure!(
+            tag(model) == "mxGraphModel"
+                && clean(model.document().root())
+                && attrs(model, &["background", "pageWidth", "pageHeight"])
+                && clean(model)
+                && model.children().filter(Node::is_element).count() == 1,
+            "model metadata"
+        );
+        let layer = model.first_element_child().context("missing root")?;
+        ensure!(
+            tag(layer) == "root" && attrs(layer, &[]) && clean(layer),
+            "layer metadata"
+        );
+        for cell in layer.children().filter(Node::is_element) {
+            ensure!(tag(cell) == "mxCell" && clean(cell), "wrapper");
+            if field(cell, "vertex") != Some("1") {
+                ensure!(
+                    matches!(
+                        (field(cell, "id"), field(cell, "parent")),
+                        (Some("0"), None) | (Some("1"), Some("0"))
+                    ) && attrs(cell, &["id", "parent"])
+                        && cell.first_element_child().is_none(),
+                    "custom layer"
+                );
+                continue;
+            }
+            ensure!(
+                field(cell, "parent") == Some("1")
+                    && attrs(
+                        cell,
+                        &["id", "parent", "vertex", "value", "tooltip", "style"]
+                    ),
+                "cell metadata"
+            );
+            let mut keys = std::collections::HashSet::new();
+            for (index, part) in field(cell, "style")
+                .unwrap_or_default()
+                .split(';')
+                .enumerate()
+            {
+                if part.is_empty() {
+                    continue;
+                }
+                if index == 0 && matches!(part, "ellipse" | "rectangle" | "rhombus") {
+                    continue;
+                }
+                let (key, value) = part.split_once('=').context("unknown style")?;
+                ensure!(keys.insert(key), "duplicate style");
+                let supported = match key {
+                    "opacity" | "fillOpacity" | "strokeOpacity" | "textOpacity" => {
+                        value.parse::<u8>().is_ok_and(|n| n <= 100)
+                    }
+                    "fillColor" | "strokeColor" | "fontColor" => {
+                        value.len() == 7
+                            && value.starts_with('#')
+                            && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+                    }
+                    "rounded" => index == 0 && matches!(value, "0" | "1"),
+                    "html" => value == "0",
+                    "whiteSpace" => value == "wrap",
+                    "textDirection" => matches!(value, "rtl" | "ltr"),
+                    "strokeWidth" | "fontSize" | "rotation" => {
+                        value.parse::<f32>().is_ok_and(f32::is_finite)
+                    }
+                    _ => false,
+                };
+                ensure!(supported, "unsupported style");
+            }
+            ensure!(
+                !keys.contains("opacity") || !keys.iter().any(|key| key.ends_with("Opacity")),
+                "combined opacity"
+            );
+            let g = cell.first_element_child().context("geometry")?;
+            ensure!(
+                tag(g) == "mxGeometry"
+                    && g.next_sibling_element().is_none()
+                    && g.first_element_child().is_none()
+                    && clean(g)
+                    && attrs(g, &["x", "y", "width", "height", "as"])
+                    && field(g, "as") == Some("geometry"),
+                "geometry metadata"
+            );
+        }
+        Ok(())
+    })
+}
+
 fn bounds(n: Node) -> Result<Box2> {
     Ok(Box2::new(
         val(n, "x", 0.)?,
