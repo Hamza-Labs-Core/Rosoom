@@ -96,11 +96,8 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let explicit =
-        !args.is_empty() && !(args.len() == 1 && (args[0] == "edit" || args[0] == "--edit"));
-    let resume = rosoom_slint::update::default_update_config()
-        .ok()
-        .and_then(|cfg| maktab_kit::update::reopen::startup(&cfg, explicit));
+    let resume =
+        maktab_kit::update::reopen::plain_start(&args, rosoom_slint::update::default_update_config);
     if let Some((path, data)) = resume {
         let mut files = Vec::new();
         if rosoom_slint::update::editor_request(&data) {

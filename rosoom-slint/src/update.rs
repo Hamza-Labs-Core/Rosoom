@@ -1517,7 +1517,8 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                 }
                 let replaces_in_place = backend.handoff_replaces_in_place();
                 let outcome = maktab_kit::update::reopen::handoff(&config,&staged.version,window,||backend.handoff(&config, &staged, lang));
-                let _ = weak_win.upgrade_in_event_loop(move |ui| match outcome {
+                let outcome = outcome.map(|pending| pending.after_launch(replaces_in_place));
+            let _ = weak_win.upgrade_in_event_loop(move |ui| match outcome {
                     Ok(pending) => {
                         let guards_snapshot = with_ui_guards(ui_rt_key, |guards| {
                             (
@@ -2048,11 +2049,24 @@ pub(crate) fn attach_viewer_with_backend(
 }
 
 type Place = (i32, f32, f32, f32, bool, Option<String>);
+fn decode_view(data: &str) -> Result<Place, serde_json::Error> {
+    let (page, z, x, y, dark, selection): Place = serde_json::from_str(data)?;
+    let finite = |v: f32, default: f32| if v.is_finite() { v } else { default };
+    let pan = |v| finite(v, 0.).clamp(-1_000_000., 1_000_000.);
+    Ok((
+        page,
+        finite(z, 1.).clamp(0.2, 10.),
+        pan(x),
+        pan(y),
+        dark,
+        selection,
+    ))
+}
 pub fn editor_request(data: &str) -> bool {
-    serde_json::from_str::<Place>(data).is_ok_and(|v| v.5.is_some())
+    decode_view(data).is_ok_and(|v| v.5.is_some())
 }
 pub fn resume_editor(ui: &EditorWindow, data: &str) {
-    if let Ok((page, z, x, y, dark, Some(selection))) = serde_json::from_str::<Place>(data) {
+    if let Ok((page, z, x, y, dark, Some(selection))) = decode_view(data) {
         if ui.get_dark() != dark {
             ui.invoke_toggle_theme()
         }
@@ -2063,7 +2077,7 @@ pub fn resume_editor(ui: &EditorWindow, data: &str) {
 }
 pub fn resume_viewer(ui: &ViewerWindow, data: &str) {
     use slint::Model;
-    if let Ok((page, _, _, _, dark, _)) = serde_json::from_str::<Place>(data)
+    if let Ok((page, _, _, _, dark, _)) = decode_view(data)
         && (page as usize) < ui.get_pages().row_count()
     {
         ui.set_dark(dark);
@@ -2073,7 +2087,7 @@ pub fn resume_viewer(ui: &ViewerWindow, data: &str) {
 }
 // A completed page render resets the camera to fit. Restore it only once.
 pub(crate) fn restore_rendered_page(ui: &ViewerWindow) {
-    if let Ok((page, z, x, y, _, _)) = serde_json::from_str::<Place>(ui.get_pending_view().as_str())
+    if let Ok((page, z, x, y, _, _)) = decode_view(ui.get_pending_view().as_str())
         && page == ui.get_page()
     {
         ui.set_pending_view(Default::default());
@@ -2697,4 +2711,15 @@ mod tests {
             let _ = child.wait();
         }
     }
+}
+
+#[test]
+fn restart_camera_and_unknown_ids() {
+    i_slint_backend_testing::init_no_event_loop();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/example.drawio");
+    let ui = crate::editor(Some(&path)).unwrap();
+    ui.invoke_resume_selection("[[18446744073709551615],18446744073709551615]".into());
+    assert_eq!(ui.get_restart_selection(), "[[],null]");
+    resume_editor(&ui, r#"[0,1.5,1e40,-1e40,false,"[[],null]"]"#);
+    assert!(ui.get_pan_x().is_finite() && ui.get_pan_y().is_finite());
 }
