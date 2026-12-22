@@ -287,23 +287,23 @@ fn window_pointer_mapping_tracks_the_mirrored_rails() {
         ui.window()
             .dispatch_event(WindowEvent::PointerReleased { position, button });
     };
-    drag(1200., 172., 0., 0.);
+    press(&ui, "مستدير");
     assert_eq!(ui.get_nodes(), 1);
     let scale = ui.get_scale();
     let node = ui.get_selection();
-    let cx = 666. + (node.left + node.w / 2. - 480.) * scale;
-    let cy = 449. + (node.top + node.h / 2. - 320.) * scale;
+    let cx = 697. + (node.left + node.w / 2. - 480.) * scale;
+    let cy = 444. + (node.top + node.h / 2. - 320.) * scale;
     drag(cx, cy, 50. * scale, 30. * scale);
     assert!((ui.get_selection().left - node.left - 50.).abs() < 0.01);
     assert!((ui.get_selection().top - node.top - 30.).abs() < 0.01);
-    drag(1336., 79., 0., 0.);
+    press(&ui, "الأشكال");
     assert!(!ui.get_rail_open());
     ui.invoke_toggle_language();
-    drag(24., 79., 0., 0.);
+    press(&ui, "Shapes");
     assert!(ui.get_rail_open());
-    drag(130., 216., 0., 0.);
+    press(&ui, "Ellipse");
     assert_eq!(ui.get_nodes(), 2);
-    drag(24., 163., 0., 0.);
+    press(&ui, "Inspector");
     assert!(!ui.get_inspector_open());
 }
 
@@ -680,5 +680,95 @@ fn title_bar_reaches_existing_commands() {
             hits,
             "{query}"
         );
+    }
+}
+
+#[test]
+fn guides_snap_preview_and_commit_and_can_be_disabled() {
+    let ui = window();
+    ui.invoke_insert(1);
+    ui.invoke_edit(Field::X, "100".into());
+    ui.invoke_edit(Field::Y, "110".into());
+    ui.invoke_insert(1);
+    ui.invoke_edit(Field::X, "300".into());
+    ui.invoke_edit(Field::Y, "290".into());
+    ui.invoke_pointer(Gesture::Down, 340., 330., false);
+    ui.invoke_pointer(Gesture::Drag, 142., 330., false);
+    assert!(ui.get_guide_x() >= 0.);
+    assert_eq!(ui.get_boxes().row_data(0).unwrap().left, 100.);
+    ui.invoke_pointer(Gesture::Up, 142., 330., false);
+    assert_eq!(ui.get_selection().left, 100.);
+    assert!(ui.get_guide_x() < 0.);
+    ui.set_guides(false);
+    ui.invoke_pointer(Gesture::Down, 140., 330., false);
+    ui.invoke_pointer(Gesture::Up, 142., 330., false);
+    assert_eq!(ui.get_selection().left, 102.);
+}
+
+#[test]
+fn layer_controls_and_two_line_labels() {
+    let ui = window();
+    ui.invoke_layer_action(1, 0, "Review".into());
+    assert_eq!(ui.get_layer(), 1);
+    ui.invoke_insert(1);
+    ui.invoke_edit(Field::Title, "Request".into());
+    ui.invoke_edit(Field::Subtitle, "Purchasing".into());
+    ui.invoke_edit(Field::Outline, "#238899".into());
+    ui.invoke_edit(Field::Radius, "12".into());
+    let original = ui.get_selection();
+    assert_eq!(original.label, "Request\nPurchasing");
+    assert_eq!(original.outline, "#238899");
+    assert_eq!(original.radius, 12.);
+    ui.invoke_layer_action(1, 2, "".into());
+    ui.invoke_insert(0);
+    assert_eq!(ui.get_nodes(), 1);
+    click(&ui, original.left + 30., original.top + 30., false);
+    assert!(!ui.get_selection().node);
+    ui.invoke_layer_action(1, 2, "".into());
+    ui.invoke_layer_action(1, 1, "".into());
+    click(&ui, original.left + 30., original.top + 30., false);
+    assert!(!ui.get_selection().node);
+    ui.invoke_command(Command::Undo);
+    click(&ui, original.left + 30., original.top + 30., false);
+    assert_eq!(ui.get_selection().label, original.label);
+}
+
+#[test]
+fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
+    use slint::{
+        PhysicalSize,
+        platform::{Key, WindowEvent},
+    };
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(Some(std::path::Path::new(
+        "../docs/Contract_approval.drawio",
+    )))
+    .unwrap();
+    ui.show().unwrap();
+    for (width, height, percent, raster_width) in [(1440, 900, 95, 962), (1024, 700, 54, 546)] {
+        ui.window().set_size(PhysicalSize::new(width, height));
+        ui.invoke_fit();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+        assert_eq!(ui.get_zoom_percent(), percent);
+        assert_eq!(ui.get_frame().size().width, raster_width);
+        ui.invoke_step_zoom(0.1);
+        assert_eq!(ui.get_zoom_percent(), percent + 10);
+        ui.invoke_step_zoom(-0.1);
+        assert_eq!(ui.get_zoom_percent(), percent);
+        send(
+            &ui,
+            WindowEvent::KeyPressed {
+                text: Key::Control.into(),
+            },
+        );
+        keys(&ui, "0");
+        send(
+            &ui,
+            WindowEvent::KeyReleased {
+                text: Key::Control.into(),
+            },
+        );
+        assert_eq!(ui.get_zoom_percent(), 100);
+        assert_eq!(ui.get_scale(), 1.);
     }
 }
