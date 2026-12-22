@@ -106,6 +106,14 @@ fn screenshots() {
                     &dir.join(format!("editor-{locale}{detail}-{theme}.png")),
                 );
             }
+            ui.set_zoom(1.);
+            ui.set_pan_x(0.);
+            ui.window().set_size(PhysicalSize::new(1024, 700));
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-compact-{theme}.png")),
+            );
+            ui.window().set_size(PhysicalSize::new(1440, 900));
             let shot = ui.window().take_snapshot().unwrap();
             assert_eq!((shot.width(), shot.height()), (1440, 900));
         }

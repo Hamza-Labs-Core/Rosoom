@@ -2,11 +2,12 @@
 // The chrome (title bar, tokens, UI font, window behaviour) comes from
 // Maktab-Kit. Diagram labels are drawn by rosoom-render with their own fonts.
 import {
-    TitleBar, ChromeKeys, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton,
+    ChromeKeys, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase,
 } from "@maktab-kit/kit.slint";
 import { Tokens, Look, Tool, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
+import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
 export { ViewerWindow } from "viewer-window.slint";
@@ -18,7 +19,7 @@ export struct BoxView { left: float, top: float, w: float, h: float, angle: floa
 export struct PointView { x: float, y: float, length: float, angle: float }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
-    headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float, curved:bool, dashed:bool,
+    dark-preview:bool, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float, curved:bool, dashed:bool,
     node: bool, edge: bool, text-box: bool, left: float, top: float, w: float, h: float, angle: float,
     label: string, rtl: bool, fill: color, stroke: color, ink: color, weight: float,
     start-arrow: bool, end-arrow: bool, start-kind: int, end-kind: int
@@ -28,10 +29,15 @@ component PropertyRow inherits Rectangle {
     in property <string> caption;
     in property <string> value;
     height:32px; background:Look.field; border-width:1px; border-color:Tokens.border-control; border-radius:6px;
-    FlexboxLayout {
-        flex-direction: Tokens.rtl ? row-reverse : row; padding-left:8px; padding-right:8px; spacing:5px;
-        Text { text:root.caption; color:Tokens.ink; font-size:12px; vertical-alignment:center; }
-        Text { text:root.value; horizontal-alignment:Tokens.rtl ? left : right; horizontal-stretch:1; color:Tokens.ink-body; font-size:11px; vertical-alignment:center; overflow:elide; }
+    Text {
+        x:Tokens.rtl ? parent.width - self.width - 8px : 8px;
+        width:self.preferred-width; text:root.caption; color:Tokens.ink;
+        font-size:12px; vertical-alignment:center;
+    }
+    Text {
+        x:Tokens.rtl ? 8px : parent.width - self.width - 8px;
+        width:parent.width - 74px; text:root.value; horizontal-alignment:Tokens.rtl ? left : right;
+        color:Tokens.ink-body; font-size:11px; vertical-alignment:center; overflow:elide;
     }
 }
 
@@ -144,8 +150,8 @@ component Inspector inherits Rectangle {
             if !root.item.edge: Rule {}
             if !root.item.edge: VerticalLayout {
                 padding: 12px; spacing: 8px;
-                if !root.item.text-box: Caption { text: Tokens.rtl ? "التعبئة" : "Fill"; accessible-role: none; }
-                if !root.item.text-box: Swatches { fill-row: true; enabled: !root.frozen; selected: root.item.fill; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.fill,c); } } }
+                if !root.item.text-box: Caption { text: root.item.dark-preview ? (Tokens.rtl ? "التعبئة · أبيض في الملف" : "Fill · white in file") : Tokens.rtl ? "التعبئة" : "Fill"; accessible-role: none; }
+                if !root.item.text-box: Swatches { fill-row: true; dark-preview:root.item.dark-preview; enabled: !root.frozen; selected: root.item.fill; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.fill,c); } } }
                 Caption { text: Tokens.rtl ? "لون النص" : "Ink"; accessible-role: none; }
                 Swatches { enabled: !root.frozen; selected: root.item.ink; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.ink,c); } } }
             }
@@ -550,6 +556,7 @@ export component EditorWindow inherits Window {
                         if e.text == "5" { root.command(Command.middle); return accept; }
                         if e.text == "6" { root.command(Command.bottom); return accept; }
                     }
+                    if e.text == Key.F2 && root.rail-open && !root.page-tab {root.renaming = root.layer; return accept;}
                     if e.text == "g" {root.grid = !root.grid; return accept;}
                     if e.text == "v" { root.command(Command.select); return accept; }
                     if e.text == "c" { root.command(Command.connect); return accept; }
@@ -610,7 +617,7 @@ export component EditorWindow inherits Window {
                             Tool { x:root.rtl ? 48px : 10px; y:10px; width:124px; label:root.rtl ? "الأشكال الهندسية" : "Shapes"; hint:root.rtl ? "مكتبة الأشكال" : "Shape library"; tip:self.hint; clicked => {root.page-tab = false;} }
                             IconButton { x:root.rtl ? 10px : 144px; y:10px; checked:root.page-tab; icon:NavIcons.thumbnails; text:root.rtl ? "الصفحات" : "Pages"; clicked => {root.page-tab = !root.page-tab;} }
                             if !root.page-tab: Flickable {
-                                y:44px; height:parent.height - 44px; content-width:self.width; content-height:max(self.height,300px + root.layers.length * 74px);
+                                y:44px; height:parent.height - 44px; content-width:self.width; content-height:max(self.height,300px + root.layers.length * 40px);
                                 for kind[i] in [1,3,2,0,4,5,6]: Preset {
                                     x:12px + (root.rtl ? 1 - mod(i,2) : mod(i,2)) * 85px; width:77px; y:floor(i/2) * 60px;
                                     index:kind; selected:root.selection.node && root.selection.kind == kind; enabled:!root.update-installing;
@@ -621,15 +628,35 @@ export component EditorWindow inherits Window {
                                 Caption { x:12px; y:250px; width:162px; text:root.rtl ? "الطبقات" : "Layers"; }
                                 Tool { x:root.rtl ? 12px : 140px; y:242px; label:"+"; hint:root.rtl ? "إضافة طبقة" : "Add layer"; clicked => {root.layer-action(root.layers.length,0,"");} }
                                 for l[i] in root.layers: Rectangle {
-                                    x:12px; y:280px + i * 74px; width:162px; height:68px;
-                                    if root.renaming != i: Tool { x:0px; y:0px; width:162px; height:30px; tab:true; active:i == root.layer; ghost:i == root.layer; label:l.name != "" ? l.name : (root.rtl ? "طبقة " : "Layer ") + (i+1); clicked => {root.layer = i;} }
-                                    if root.renaming == i: TextInput { x:0px; y:0px; init => { self.focus(); } width:162px; height:28px; text:l.name; color:Tokens.ink; accessible-label:root.rtl ? "اسم الطبقة" : "Layer name"; accepted => {root.layer-action(i,0,self.text);root.renaming = -1;} }
-                                    if i == root.layer: Rectangle { y:3px; x:root.rtl ? parent.width - 2px : 0px; width:2px; height:24px; background:Tokens.accent; }
-                                    HorizontalLayout {
-                                        x:0px; y:34px; width:162px; height:28px; spacing:2px; alignment:center;
-                                        Tool { quiet:true; label:l.hidden ? (root.rtl ? "إظهار" : "Show") : (root.rtl ? "إخفاء" : "Hide"); clicked => {root.layer-action(i,1,"");} }
-                                        Tool { quiet:true; label:l.locked ? (root.rtl ? "فتح" : "Unlock") : (root.rtl ? "قفل" : "Lock"); clicked => {root.layer-action(i,2,"");} }
-                                        Tool { quiet:true; label:root.rtl ? "تسمية" : "Rename"; clicked => {root.renaming = root.renaming == i ? -1 : i;} }
+                                    x:12px; y:280px + i * 40px; width:162px; height:32px;
+                                    background:i == root.layer ? Look.field : transparent;
+                                    border-radius:5px;
+                                    if root.renaming != i: Tool {
+                                        x:root.rtl ? 48px : 0px; y:0px; width:114px; height:32px; quiet:true;
+                                        label:l.name != "" ? l.name : (root.rtl ? "طبقة " : "Layer ") + (i+1);
+                                        tip:root.rtl ? "نقرتان لإعادة التسمية (F2)" : "Double-click to rename (F2)";
+                                        clicked => {root.layer = i;}
+                                        double-clicked => {root.layer = i; root.renaming = i;}
+                                    }
+                                    if root.renaming == i: TextInput {
+                                        x:root.rtl ? 52px : 4px; width:106px; height:30px;
+                                        init => { self.focus(); self.select-all(); }
+                                        text:l.name; color:Tokens.ink; font-size:11px;
+                                        accessible-label:root.rtl ? "اسم الطبقة" : "Layer name";
+                                        accepted => {root.layer-action(i,0,self.text);root.renaming = -1;}
+                                    }
+                                    if i == root.layer: Rectangle { y:2px; x:root.rtl ? parent.width - 2px : 0px; width:2px; height:28px; background:Tokens.accent; }
+                                    IconButton {
+                                        x:root.rtl ? 0px : 138px; y:4px; size:24px;
+                                        icon:l.hidden ? DiagramIcons.hidden : DiagramIcons.eye; checked:l.hidden;
+                                        text:l.hidden ? (root.rtl ? "إظهار الطبقة" : "Show layer") : (root.rtl ? "إخفاء الطبقة" : "Hide layer");
+                                        clicked => {root.layer-action(i,1,"");}
+                                    }
+                                    IconButton {
+                                        x:root.rtl ? 24px : 114px; y:4px; size:24px;
+                                        icon:l.locked ? DiagramIcons.locked : DiagramIcons.unlocked; checked:l.locked;
+                                        text:l.locked ? (root.rtl ? "فتح الطبقة" : "Unlock layer") : (root.rtl ? "قفل الطبقة" : "Lock layer");
+                                        clicked => {root.layer-action(i,2,"");}
                                     }
                                 }
                             }
@@ -692,8 +719,8 @@ export component EditorWindow inherits Window {
                                 if !root.connecting: Rectangle {
                                     for k in 9: Rectangle {
                                         visible: k != 4;
-                                        x: mod(k,3) * parent.width/2 - 4px; y: floor(k/3) * parent.height/2 - 4px;
-                                        width: 8px; height: 8px; border-width: 1.5px; border-color: Tokens.accent; background: white;
+                                        x: mod(k,3) * parent.width/2 - 3px; y: floor(k/3) * parent.height/2 - 3px;
+                                        width: 6px; height: 6px; border-width: 1px; border-color: Tokens.accent; background: white;
                                     }
                                 }
                             }

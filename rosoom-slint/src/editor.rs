@@ -355,7 +355,11 @@ impl Editor {
         ui.set_dirty(self.session.is_dirty());
         ui.set_connecting(self.cursor.connecting);
         ui.set_awaiting_target(self.cursor.source.is_some());
-        ui.set_selection(self.selection());
+        let mut selection = self.selection();
+        selection.dark_preview = ui.get_dark()
+            && page.background_color().is_none()
+            && self.node().is_some_and(|n| n.fill == Some([255; 4]));
+        ui.set_selection(selection);
         ui.set_boxes(model(
             page.nodes
                 .iter()
