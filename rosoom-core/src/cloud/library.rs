@@ -69,7 +69,7 @@ impl Library {
                     && !entry.is_symlink(),
                 "invalid path"
             );
-            entries.push((name.to_ascii_lowercase(), name.to_owned(), i));
+            entries.push((name.to_ascii_lowercase(), name.to_string(), i));
         }
         entries.sort_unstable();
         for (position, (filename, _, i)) in entries.into_iter().enumerate() {

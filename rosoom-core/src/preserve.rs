@@ -119,19 +119,60 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
 fn geometry<'a, 'b>(n: Node<'a, 'b>) -> Option<Node<'a, 'b>> {
     n.children().find(|g| g.has_tag_name("mxGeometry"))
 }
-fn update_geometry(changes: &mut Edits, cell: Node, old: Node, new: Node) -> Result<()> {
+fn subtract(value: Option<&str>, shift: f32) -> Result<Option<String>> {
+    value
+        .map(|s| Ok((s.parse::<f32>()? - shift).to_string()))
+        .transpose()
+}
+fn local_points(node: Node, offset: (f32, f32)) -> Result<String> {
+    if offset == (0., 0.) {
+        return Ok(raw(node).into());
+    }
+    let mut edits = vec![];
+    for point in node.descendants().filter(|n| n.has_tag_name("mxPoint")) {
+        for (key, shift) in [("x", offset.0), ("y", offset.1)] {
+            attribute(
+                &mut edits,
+                point,
+                key,
+                subtract(point.attribute(key), shift)?.as_deref(),
+            );
+        }
+    }
+    relative_edits(node, edits)
+}
+fn relative_edits(node: Node, mut edits: Edits) -> Result<String> {
+    for (r, _) in &mut edits {
+        r.start -= node.range().start;
+        r.end -= node.range().start;
+    }
+    apply(raw(node), edits)
+}
+fn update_geometry(
+    changes: &mut Edits,
+    cell: Node,
+    old: Node,
+    new: Node,
+    offset: (f32, f32),
+    reparented: bool,
+) -> Result<()> {
     let (Some(a), Some(b)) = (geometry(old), geometry(new)) else {
         return Ok(());
     };
-    if raw(a) == raw(b) {
+    if raw(a) == raw(b) && !reparented {
         return Ok(());
     }
     let Some(g) = geometry(cell) else {
-        return append_children(changes, cell, raw(b));
+        return append_children(changes, cell, &local_points(b, offset)?);
     };
     for k in ["x", "y", "width", "height"] {
-        if a.attribute(k) != b.attribute(k) {
-            attribute(changes, g, k, b.attribute(k));
+        let shift = match k {
+            "x" => offset.0,
+            "y" => offset.1,
+            _ => 0.,
+        };
+        if a.attribute(k) != b.attribute(k) || (reparented && matches!(k, "x" | "y")) {
+            attribute(changes, g, k, subtract(b.attribute(k), shift)?.as_deref());
         }
     }
     let mut added = String::new();
@@ -140,10 +181,12 @@ fn update_geometry(changes: &mut Edits, cell: Node, old: Node, new: Node) -> Res
             n.children().find(|v| v.attribute("as") == Some(role))
         }
         let previous = child(a, role).map(raw);
-        let current = child(b, role).map(raw);
-        if previous == current {
+        let next = child(b, role);
+        if previous == next.map(raw) && !reparented {
             continue;
         }
+        let local = next.map(|v| local_points(v, offset)).transpose()?;
+        let current = local.as_deref();
         if let Some(existing) = child(g, role) {
             changes.push((existing.range(), current.unwrap_or("").to_owned()));
         } else if let Some(v) = current {
@@ -257,6 +300,58 @@ impl Source {
             ids.insert(key, id);
             pending.push(cell);
         }
+        let cells: HashMap<_, _> = root
+            .descendants()
+            .filter(|n| n.has_tag_name("mxCell"))
+            .filter_map(|c| {
+                Some((
+                    c.attribute("id").or_else(|| container(c).attribute("id"))?,
+                    c,
+                ))
+            })
+            .collect();
+        // A skipped group has no editor node to delete. Remove its wrapper
+        // when the editable container holding it was deleted with its contents.
+        for &c in cells.values().filter(|c| {
+            c.attribute("vertex") == Some("1") && !self.keys.contains_key(&c.range().start)
+        }) {
+            let mut cursor = c;
+            for _ in 0..64 {
+                let Some(&parent) = cursor.attribute("parent").and_then(|id| cells.get(id)) else {
+                    break;
+                };
+                if let Some(k) = self.keys.get(&parent.range().start) {
+                    if !new.contains_key(k.as_str()) {
+                        changes.push((container(c).range(), String::new()));
+                    }
+                    break;
+                }
+                cursor = parent;
+            }
+        }
+        // The canonical writer already subtracted editable parents. Only
+        // subtract the origins of intervening groups omitted by the editor.
+        let skipped = |c: Node| -> Result<(f32, f32)> {
+            let mut offset = (0., 0.);
+            let mut next = c.attribute("parent").and_then(|id| cells.get(id)).copied();
+            for _ in 0..64 {
+                let Some(parent) = next else { break };
+                if self.keys.contains_key(&parent.range().start)
+                    || parent.attribute("vertex") != Some("1")
+                {
+                    break;
+                }
+                if let Some(g) = geometry(parent) {
+                    offset.0 += g.attribute("x").unwrap_or("0").parse::<f32>()?;
+                    offset.1 += g.attribute("y").unwrap_or("0").parse::<f32>()?;
+                }
+                next = parent
+                    .attribute("parent")
+                    .and_then(|id| cells.get(id))
+                    .copied();
+            }
+            Ok(offset)
+        };
         for (c, k) in original {
             let Some(&a) = old.get(k) else { continue };
             let Some(&b) = new.get(k) else {
@@ -287,7 +382,9 @@ impl Source {
                 }
             }
             update_style(&mut changes, c, a, b);
-            update_geometry(&mut changes, c, a, b)?;
+            let reparented = a.attribute("parent") != b.attribute("parent");
+            let offset = if reparented { (0., 0.) } else { skipped(c)? };
+            update_geometry(&mut changes, c, a, b, offset, reparented)?;
         }
         let mut added = String::new();
         for cell in pending {
@@ -297,11 +394,7 @@ impl Source {
                     attribute(&mut edits, cell, key, Some(id));
                 }
             }
-            for (r, _) in &mut edits {
-                r.start -= cell.range().start;
-                r.end -= cell.range().start;
-            }
-            added.push_str(&apply(raw(cell), edits)?);
+            added.push_str(&relative_edits(cell, edits)?);
         }
         append_children(
             &mut changes,
@@ -310,6 +403,68 @@ impl Source {
                 .unwrap_or(root),
             &added,
         )?;
-        apply(&self.model, changes)
+        let xml = apply(&self.model, changes)?;
+        let vertex_keys = |doc: &Document| {
+            doc.descendants()
+                .filter(|n| n.has_tag_name("mxCell") && n.attribute("vertex") == Some("1"))
+                .filter_map(|n| n.attribute("id").map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        if vertex_keys(&before) == vertex_keys(current) {
+            return Ok(xml);
+        }
+        let ordered: Vec<_> = current
+            .descendants()
+            .filter(|n| n.has_tag_name("mxCell") && n.attribute("vertex") == Some("1"))
+            .filter_map(|c| ids.get(c.attribute("id")?).map(String::as_str))
+            .collect();
+        reorder(&xml, &ordered)
     }
+}
+
+// Reuse the original XML slots. Comments, whitespace, layer cells and edge
+// records stay in place. A wrapped cell travels with its complete wrapper.
+fn reorder(xml: &str, order: &[&str]) -> Result<String> {
+    let doc = Document::parse(xml)?;
+    let mut slots = Vec::new();
+    let mut nodes = HashMap::new();
+    let mut original = Vec::new();
+    for c in doc
+        .descendants()
+        .filter(|n| n.has_tag_name("mxCell") && n.attribute("vertex") == Some("1"))
+    {
+        let wrapper = container(c);
+        let Some(id) = c.attribute("id").or_else(|| wrapper.attribute("id")) else {
+            continue;
+        };
+        original.push(id);
+        slots.push(wrapper);
+        nodes.insert(id, (wrapper, c.attribute("parent")));
+    }
+    let mut seen = HashSet::new();
+    let mut sorted = Vec::new();
+    for &id in order.iter().chain(original.iter()) {
+        let mut cursor = id;
+        let mut chain = Vec::new();
+        while seen.insert(cursor) {
+            let Some(&(wrapper, parent)) = nodes.get(cursor) else {
+                break;
+            };
+            chain.push(wrapper);
+            let Some(next) = parent else { break };
+            cursor = next;
+        }
+        sorted.extend(chain.into_iter().rev());
+    }
+    ensure!(
+        slots.len() == sorted.len(),
+        "inconsistent source cell order"
+    );
+    let edits = slots
+        .into_iter()
+        .zip(sorted)
+        .filter(|(a, b)| a != b)
+        .map(|(a, b)| (a.range(), raw(b).to_owned()))
+        .collect();
+    apply(xml, edits)
 }
