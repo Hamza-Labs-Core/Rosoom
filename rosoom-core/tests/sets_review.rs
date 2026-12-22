@@ -269,3 +269,42 @@ fn artwork_variants_and_active_content() {
         );
     }
 }
+
+#[test]
+fn hundred_distinct_large_images_reopen_without_library() {
+    use rosoom_core::cloud::Artwork;
+    let mut session = DiagramSession::new_blank(1200., 1200.).unwrap();
+    let archive = make_zip(&[("s3.svg", SIMPLE_SVG)]);
+    let set = Library::from_zip("aws", &archive, |_, _| true).unwrap();
+    let mut icon = set.registry.icons().next().unwrap().clone();
+    for i in 0..100 {
+        let data = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><!--{}--><rect width="16" height="16" fill="#4020{i:02x}"/></svg>"##,
+            "a".repeat(35 * 1024)
+        );
+        icon.light = Artwork::Bytes(data.into_bytes().into());
+        session
+            .drop_icon(
+                0,
+                0,
+                &icon,
+                (i % 10) as f32 * 110.,
+                (i / 10) as f32 * 110.,
+                true,
+            )
+            .unwrap();
+    }
+    let xml = write_drawio(&session).unwrap();
+    let reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(reopened.pages()[0].nodes.len(), 100);
+    for (i, node) in reopened.pages()[0].nodes.iter().enumerate() {
+        assert_eq!(node.rtl, Some(false));
+        assert!(
+            node.art
+                .as_ref()
+                .unwrap()
+                .to_string(&Default::default())
+                .contains(&format!("#4020{i:02x}"))
+        );
+    }
+}
