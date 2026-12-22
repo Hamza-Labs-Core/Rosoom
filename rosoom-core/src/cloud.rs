@@ -84,12 +84,11 @@ pub struct Icon {
     pub dark: Option<Artwork>,
 }
 impl Icon {
-    /// The second value requests a light plate behind the original artwork.
-    pub fn preview(&self, dark: bool) -> Result<(SvgTree, bool)> {
+    pub fn preview(&self, dark: bool) -> Result<SvgTree> {
         if dark && let Some(art) = &self.dark {
-            return Ok((art.load()?, false));
+            return art.load();
         }
-        Ok((self.light.load()?, dark))
+        self.light.load()
     }
 }
 
@@ -127,7 +126,7 @@ impl Registry {
     pub fn icons(&self) -> impl Iterator<Item = &Icon> {
         self.icons.values()
     }
-    pub fn preview(&mut self, id: &str, dark: bool) -> Result<(SvgTree, bool)> {
+    pub fn preview(&mut self, id: &str, dark: bool) -> Result<SvgTree> {
         let i = self
             .icons
             .get(id)
@@ -140,14 +139,14 @@ impl Registry {
         {
             self.previews.remove(pos).unwrap().2
         } else {
-            i.preview(dark)?.0
+            i.preview(dark)?
         };
         if self.previews.len() == PREVIEWS {
             self.previews.pop_front();
         }
         self.previews
             .push_back((i.id.clone(), variant, tree.clone()));
-        Ok((tree, dark && !variant))
+        Ok(tree)
     }
 }
 mod kubernetes;
@@ -204,11 +203,8 @@ pub const FRAMES: &[(&str, &str)] = &[
 fn cloud_panel() {
     let mut panel = Panel::default();
     for icon in RESOURCES.iter() {
-        assert!(
-            icon.preview(true)
-                .unwrap_or_else(|e| panic!("{}: {e}", icon.id))
-                .1
-        );
+        icon.preview(true)
+            .unwrap_or_else(|e| panic!("{}: {e}", icon.id));
     }
     let pod = panel.search("بود")[0];
     panel.used(pod);
@@ -264,7 +260,7 @@ mod tests {
         for i in 0..=PREVIEWS {
             r.add(vec![icon(i.to_string(), Artwork::Bytes(SVG.into()))])
                 .unwrap();
-            assert!(r.preview(&i.to_string(), true).unwrap().1);
+            r.preview(&i.to_string(), true).unwrap();
         }
         assert_eq!(r.previews.len(), PREVIEWS);
         assert_eq!(&*r.previews[0].0, "1");
@@ -296,8 +292,8 @@ mod tests {
         fs::write(&path, vec![0; MAX_ART_BYTES + 1]).unwrap();
         assert!(r.preview("one", false).is_err());
         fs::write(&path, SVG).unwrap();
-        let first = r.preview("one", false).unwrap().0;
-        assert!(Arc::ptr_eq(&first.0, &r.preview("one", true).unwrap().0.0));
+        let first = r.preview("one", false).unwrap();
+        assert!(Arc::ptr_eq(&first.0, &r.preview("one", true).unwrap().0));
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
     }

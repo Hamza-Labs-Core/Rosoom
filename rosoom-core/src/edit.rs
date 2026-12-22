@@ -1089,6 +1089,7 @@ impl DiagramSession {
         let id = self.add_node(page, NodeKind::Rectangle, Box2::new(x, y, 56., 56.), name)?;
         let n = self.pages[page].nodes.last_mut().unwrap();
         n.art = Some(tree);
+        n.stroke = crate::cloud::SIGN_INK;
         n.cloud_style = Some(
             format!(
                 "shape=mxgraph.rosoom.{};verticalLabelPosition=bottom;verticalAlign=top;html=0;",
@@ -1615,20 +1616,16 @@ impl DiagramPage {
                 .cloud_style
                 .as_deref()
                 .and_then(crate::cloud::from_style);
-            if icon.is_some() && node.text_color[0] > 150 {
-                let b = node.bounds;
-                let mut plate = preset(
-                    "roundRect",
-                    Box2::new(b.x - 3., b.y - 3., b.w + 6., b.h + 6.),
-                    &[("adj", 11000.)],
-                )?;
-                for mut shape in plate.drain(..) {
-                    shape.recolor([255; 4]);
-                    shape.stroke = None;
-                    group_items.push(Item::Shape(shape));
-                }
-            }
-            if let Some(tree) = node.art.clone() {
+            if let Some(name) = node
+                .cloud_style
+                .as_deref()
+                .and_then(crate::cloud::style_sign)
+            {
+                group_items.push(crate::cloud::place(
+                    crate::cloud::colored_symbol(name, node.stroke)?,
+                    node.bounds,
+                ));
+            } else if let Some(tree) = node.art.clone() {
                 group_items.push(crate::cloud::place(tree, node.bounds));
             } else if let Some(icon) = icon {
                 group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
@@ -1800,6 +1797,24 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     }
     if let Some(e) = end {
         pts.push(e);
+    }
+    if pts.len() >= 2 {
+        let last = pts.len() - 1;
+        for (idx, near, terminal) in [(0, 1, edge.from_node), (last, last - 1, edge.to_node)] {
+            if let Some((id, _)) = terminal
+                && page
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == id && n.cloud_style.is_some())
+            {
+                let (dx, dy) = (pts[near].0 - pts[idx].0, pts[near].1 - pts[idx].1);
+                let len = dx.hypot(dy);
+                if len > 16. {
+                    pts[idx].0 += 6. * dx / len;
+                    pts[idx].1 += 6. * dy / len;
+                }
+            }
+        }
     }
     pts
 }

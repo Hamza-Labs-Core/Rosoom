@@ -369,7 +369,17 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 style.push_str(&format!("container=1;rosoomFrame={};", u8::from(fold)));
             }
             let mut escaped = String::new();
-            escape_xml_attr(node.cloud_style.as_deref().unwrap_or(&style), &mut escaped);
+            let raw = node.cloud_style.as_deref().unwrap_or(&style);
+            escape_xml_attr(raw, &mut escaped);
+            if crate::cloud::style_sign(raw).is_some() && node.stroke != crate::cloud::SIGN_INK {
+                let color = format!("strokeColor={sh};");
+                if !raw.ends_with(&color) {
+                    if !raw.ends_with(';') {
+                        escaped.push(';');
+                    }
+                    escaped.push_str(&color);
+                }
+            }
             let style = escaped;
             let mut parent = "1".to_owned();
             let mut b = node.bounds;

@@ -118,12 +118,16 @@ pub static SIGNS: &[(&str, &str)] = &[
         "M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z",
     ),
 ];
-pub fn symbol(name: &str, dark: bool) -> Result<SvgTree> {
+pub const SIGN_INK: crate::Color = [70, 142, 173, 255];
+pub fn symbol(name: &str, _dark: bool) -> Result<SvgTree> {
+    colored_symbol(name, SIGN_INK)
+}
+pub fn colored_symbol(name: &str, color: crate::Color) -> Result<SvgTree> {
     let (_, path) = SIGNS
         .iter()
         .find(|(n, _)| *n == name)
         .ok_or_else(|| anyhow::anyhow!("unknown symbol"))?;
-    let ink = if dark { "#c9e2ff" } else { "#254b73" };
+    let ink = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="{path}" fill="none" stroke="{ink}" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"/></svg>"#
     );
@@ -136,4 +140,31 @@ pub(crate) fn sign_key(key: &str) -> Option<&'static str> {
         .iter()
         .find(|(name, _)| name.replace(' ', "_") == key)
         .map(|(name, _)| *name)
+}
+
+pub(crate) fn style_sign(style: &str) -> Option<&'static str> {
+    style
+        .split(';')
+        .find_map(|p| p.strip_prefix("shape="))
+        .and_then(sign_key)
+}
+#[test]
+fn neutral_contrast() {
+    let luminance = |[r, g, b, _]: crate::Color| {
+        let linear = |v: u8| {
+            let n = f64::from(v) / 255.;
+            if n <= 0.04045 {
+                n / 12.92
+            } else {
+                ((n + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    };
+    let ink = luminance(SIGN_INK) + 0.05;
+    assert!(ink / (luminance([57, 58, 60, 255]) + 0.05) >= 3.);
+    assert!(1.05 / ink >= 3. && ink / (luminance([27, 30, 36, 255]) + 0.05) >= 3.);
+    for (name, _) in SIGNS {
+        assert_eq!(symbol(name, false).unwrap(), symbol(name, true).unwrap());
+    }
 }

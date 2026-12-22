@@ -766,7 +766,15 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 rtl: direction(&st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
                     .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
-                stroke: paint("strokeColor", "strokeOpacity", INK),
+                stroke: paint(
+                    "strokeColor",
+                    "strokeOpacity",
+                    if sign.is_some() {
+                        crate::cloud::SIGN_INK
+                    } else {
+                        INK
+                    },
+                ),
                 stroke_width: if kind == NodeKind::TextBox || st.get("strokeColor") == Some(&"none")
                 {
                     0.
