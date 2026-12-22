@@ -772,3 +772,24 @@ fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
         assert_eq!(ui.get_scale(), 1.);
     }
 }
+
+#[test]
+fn cloud_panel_keeps_the_active_layer_and_rejects_locked_placement() {
+    let ui = window();
+    ui.invoke_layer_action(1, 0, "Operations".into());
+    assert_eq!(ui.get_layer(), 1);
+    ui.set_cloud_open(true);
+    for query in ["kubernetes pod", "s3"] {
+        ui.invoke_search_cloud(query.into());
+        assert!(ui.get_cloud_tiles().row_count() > 0);
+        ui.invoke_place_cloud(0);
+        assert!(ui.get_error().is_empty());
+        assert!(ui.get_cloud_open());
+        assert_eq!(ui.get_layer(), 1);
+    }
+    assert_eq!(ui.get_nodes(), 2);
+    ui.invoke_layer_action(1, 2, Default::default());
+    ui.invoke_place_cloud(0);
+    assert!(!ui.get_error().is_empty());
+    assert_eq!(ui.get_nodes(), 2);
+}

@@ -81,14 +81,7 @@ fn screenshots() {
     };
     let dir = Path::new(&dir);
     std::fs::create_dir_all(dir).unwrap();
-    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions {
-            mock_time: true,
-            threading: false,
-            renderer_name: Some("software".into()),
-        },
-    )))
-    .unwrap();
+    init_renderer();
     // Tests run in the crate folder; the example drawing is in the repository.
     std::env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap();
 
@@ -195,4 +188,93 @@ fn screenshots() {
         save(&ui, &dir.join("viewer-ar-light-tooltip.png"));
     }
     ui.hide().unwrap();
+}
+
+fn init_renderer() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
+    )))
+    .unwrap();
+}
+
+#[test]
+#[ignore = "writes the offline cloud panel previews"]
+fn cloud_panel() {
+    use rosoom_core::{
+        cloud::RESOURCES,
+        edit::{DiagramSession, Port},
+        write,
+    };
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    let work = dir.join(format!("cloud-{}", std::process::id()));
+    std::fs::create_dir(&work).unwrap();
+    init_renderer();
+    for (locale, rtl, file) in [
+        ("ar", true, "خدمات_التطبيق.drawio"),
+        ("en", false, "Application_services.drawio"),
+    ] {
+        let mut doc = DiagramSession::new_blank(960., 640.).unwrap();
+        let mut ids = Vec::new();
+        for (name, x, y) in [
+            ("Ingress", 120., 285.),
+            ("Service", 325., 285.),
+            ("Pod", 560., 160.),
+            ("Pod", 560., 410.),
+            ("ConfigMap", 760., 160.),
+            ("Secret", 760., 410.),
+        ] {
+            let icon = RESOURCES.iter().find(|i| &*i.en == name).unwrap();
+            ids.push(
+                doc.drop_icon(0, 0, icon, if rtl { 896. - x } else { x }, y, false)
+                    .unwrap(),
+            );
+        }
+        let (exit, entry) = if rtl {
+            (Port::West, Port::East)
+        } else {
+            (Port::East, Port::West)
+        };
+        for (from, to) in [(0, 1), (1, 2), (1, 3), (2, 4), (3, 5)] {
+            doc.add_edge(0, (ids[from], exit), (ids[to], entry), true, "")
+                .unwrap();
+        }
+        let path = work.join(file);
+        std::fs::write(&path, write::write_drawio(&doc).unwrap()).unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        ui.window().set_size(PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
+        ui.set_rtl(rtl);
+        ui.set_cloud_open(true);
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            for (view, filter, query, provider) in [
+                ("bundled", 0, "", -1),
+                ("search", 1, "kubernetes", -1),
+                ("aws", 2, "", -1),
+                ("terms", 2, "", 0),
+            ] {
+                ui.set_cloud_filter(filter);
+                ui.set_cloud_query(query.into());
+                ui.invoke_search_cloud(query.into());
+                ui.set_provider(provider);
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-cloud-{view}-{theme}.png")),
+                );
+            }
+        }
+        ui.hide().unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+    std::fs::remove_dir(work).unwrap();
 }

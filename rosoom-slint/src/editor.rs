@@ -207,7 +207,12 @@ fn dark_page(source: &DiagramPage) -> DiagramPage {
     let mut page = source.clone();
     let ink = [236, 241, 249, 255];
     let neutral = |c| c == rosoom_core::INK || c == [0, 0, 0, 255];
+    rosoom_core::cloud::brighten_signs(&mut page);
     for n in &mut page.nodes {
+        // Cloud captions sit outside the artwork, directly on the canvas.
+        if n.cloud_style.is_some() && neutral(n.text_color) {
+            n.text_color = ink;
+        }
         if n.fill == Some([255; 4]) {
             n.fill = Some([28, 31, 36, 255]);
         }
@@ -1323,6 +1328,14 @@ fn editor_internal(
         });
     }
     let catalog = cloud_window::wire(&ui);
+    {
+        let catalog = catalog.clone();
+        bind!(on_apply_cloud_art, |s, _w| {
+            catalog.lock().unwrap().apply(&mut s.session);
+            s.rendered = None;
+            Ok(())
+        });
+    }
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(
             s.active()
@@ -1492,6 +1505,19 @@ fn editor_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dark_cloud_captions_follow_the_canvas_after_reopening() {
+        let mut doc = DiagramSession::new_blank(640., 480.).unwrap();
+        doc.drop_icon(0, 0, &rosoom_core::cloud::RESOURCES[0], 100., 100., false)
+            .unwrap();
+        let bytes = write::write_drawio(&doc).unwrap();
+        let reopened = DiagramSession::from_drawio(bytes.as_bytes()).unwrap();
+        let page = &reopened.pages()[0];
+        let preview = dark_page(page);
+        assert_eq!(preview.nodes[0].text_color, [236, 241, 249, 255]);
+        assert_eq!(page.nodes[0].text_color, rosoom_core::INK);
+    }
 
     #[test]
     fn active_preview_survives_failed_revision_and_undo() {
