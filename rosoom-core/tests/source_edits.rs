@@ -5,6 +5,23 @@ use rosoom_core::{
     write::write_drawio,
 };
 #[test]
+fn deleting_a_page_does_not_confuse_reused_cell_ids() {
+    let page = r#"<diagram name="Plan"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="&lt;b&gt;First&lt;/b&gt;" style="html=1;"><mxGeometry x="100" y="100" width="90" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram>"#;
+    let input = format!("<mxfile>{page}{}</mxfile>", page.replace("First", "Second"));
+    let mut s = DiagramSession::from_drawio(input.as_bytes()).unwrap();
+    let loses_formatting = |s: &DiagramSession| {
+        rosoom_core::write::save_loss(s, input.as_bytes(), &write_drawio(s).unwrap())
+            .unwrap()
+            .label_formatting
+    };
+    s.delete_page(0).unwrap();
+    assert!(!loses_formatting(&s));
+    let id = s.pages()[0].nodes[0].id;
+    s.set_node_label(0, id, "Changed", None).unwrap();
+    assert!(loses_formatting(&s));
+}
+
+#[test]
 fn zorder_round_trip() {
     let raw = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="First" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="80" height="50" as="geometry"/></mxCell><mxCell id="b" value="Second" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="60" y="50" width="80" height="50" as="geometry"/></mxCell></root></mxGraphModel>"#;
     let mut s = DiagramSession::from_drawio(raw.as_bytes()).unwrap();
@@ -237,18 +254,34 @@ fn grouped_waypoints_and_detached_ends_keep_local_coordinates() {
 }
 
 #[test]
-fn deleting_a_page_does_not_confuse_reused_cell_ids() {
-    let page = r#"<diagram name="Plan"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="&lt;b&gt;First&lt;/b&gt;" style="html=1;"><mxGeometry x="100" y="100" width="90" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram>"#;
-    let input = format!("<mxfile>{page}{}</mxfile>", page.replace("First", "Second"));
-    let mut s = DiagramSession::from_drawio(input.as_bytes()).unwrap();
-    let loses_formatting = |s: &DiagramSession| {
-        rosoom_core::write::save_loss(s, input.as_bytes(), &write_drawio(s).unwrap())
-            .unwrap()
-            .label_formatting
-    };
-    s.delete_page(0).unwrap();
-    assert!(!loses_formatting(&s));
+fn grouped_detached_edge_without_geometry() {
+    let no_geom_xml = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+      <mxCell id="g" value="" style="group" vertex="1" parent="1"><mxGeometry x="100" y="100" width="300" height="200" as="geometry"/></mxCell>
+      <mxCell id="a" value="A" style="rounded=0;html=0;" vertex="1" parent="g"><mxGeometry x="10" y="10" width="60" height="40" as="geometry"/></mxCell>
+      <mxCell id="b" value="B" style="rounded=0;html=0;" vertex="1" parent="g"><mxGeometry x="150" y="100" width="60" height="40" as="geometry"/></mxCell>
+      <mxCell id="e" edge="1" parent="g" source="a" target="b" style="html=0;"/>
+    </root></mxGraphModel>"#;
+    let mut s2 = DiagramSession::from_drawio(no_geom_xml.as_bytes()).unwrap();
+    let a2 = s2.pages()[0].nodes[0].id;
+    s2.delete_node(0, a2).unwrap();
+    let expected_from2 = s2.pages()[0].edges[0].from_point.unwrap();
+    let saved2 = write_drawio(&s2).unwrap();
+    let reopened2 = DiagramSession::from_drawio(saved2.as_bytes()).unwrap();
+    assert_eq!(
+        reopened2.pages()[0].edges[0].from_point,
+        Some(expected_from2),
+        "edge without <mxGeometry> inside group double-shifted sourcePoint: {saved2}"
+    );
+}
+
+#[test]
+fn detached_endpoint_cannot_move_past_coordinate_limit() {
+    let raw = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+    <mxCell id="c" vertex="1" parent="1" style="container=1;"><mxGeometry x="20" y="10" width="100" height="100" as="geometry"/></mxCell>
+    <mxCell id="e" edge="1" parent="c"><mxGeometry relative="1" as="geometry"><mxPoint x="49979" y="20" as="sourcePoint"/><mxPoint x="100" y="110" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(raw.as_bytes()).unwrap();
     let id = s.pages()[0].nodes[0].id;
-    s.set_node_label(0, id, "Changed", None).unwrap();
-    assert!(loses_formatting(&s));
+    assert!(s.move_node(0, id, 5., 0.).is_err());
+    assert!(!s.can_undo());
+    assert!(write_drawio(&s).unwrap().contains(raw));
 }

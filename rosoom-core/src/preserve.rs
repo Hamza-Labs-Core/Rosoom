@@ -163,7 +163,7 @@ fn update_geometry(
         return Ok(());
     }
     let Some(g) = geometry(cell) else {
-        return append_children(changes, cell, raw(b));
+        return append_children(changes, cell, &local_points(b, offset)?);
     };
     for k in ["x", "y", "width", "height"] {
         let shift = match k {
