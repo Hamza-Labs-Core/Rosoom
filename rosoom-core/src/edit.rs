@@ -2,7 +2,10 @@
 //! Reversible diagram editing session (`DiagramSession`), port-attached connectors,
 //! z-order/alignment/grouping operations, and lowering to paintable [`crate::Document`].
 
-use crate::{Align, Anchor, Box2, Color, Document, INK, Item, Page, Stroke, TextBox, Transform};
+use crate::{
+    Align, Anchor, Box2, Color, ConnectorCurve, Document, INK, Item, Page, Stroke, TextBox,
+    Transform,
+};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -72,7 +75,7 @@ impl NodeKind {
 }
 
 /// Anchor port on a [`DiagramNode`] where connectors attach.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Port {
     North,
     South,
@@ -668,27 +671,6 @@ pub(crate) fn orthogonal_elbows(
     simplify_orthogonal(s, e, vec![s1, (s1.0, clear_y), (e1.0, clear_y), e1])
 }
 
-/// Arc-length midpoint of a polyline (matches `formats::drawio::edge_position(pts, 0.5, 0.0)`).
-pub(crate) fn polyline_midpoint(pts: &[(f32, f32)]) -> (f32, f32) {
-    if pts.is_empty() {
-        return (0.0, 0.0);
-    }
-    let seg_len = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
-    let mut left = pts.windows(2).map(seg_len).sum::<f32>() * 0.5;
-    for w in pts.windows(2) {
-        let len = seg_len(w);
-        if len > 0.0 && left <= len {
-            let t = left / len;
-            return (
-                w[0].0 + (w[1].0 - w[0].0) * t,
-                w[0].1 + (w[1].1 - w[0].1) * t,
-            );
-        }
-        left -= len;
-    }
-    pts[pts.len() - 1]
-}
-
 /// Alignment axis for [`DiagramSession::align_nodes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlignOp {
@@ -703,6 +685,9 @@ pub enum AlignOp {
 /// Editable vector shape / text node on a diagram page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramNode {
+    /// Retain the parent-local geometry across inherited translations. Subtracting
+    /// two large f32 world coordinates again can change an untouched XML cell.
+    pub(crate) local_position: Option<(f32,f32)>,
     pub id: u64,
     pub kind: NodeKind,
     pub source_style: crate::shapes::ShapeStyle,
@@ -744,8 +729,26 @@ pub struct DiagramEdge {
     pub rtl: Option<bool>,
     pub stroke: Stroke,
     pub orthogonal: bool,
+    /// Orientation of an unpinned draw.io elbow connector.
+    pub elbow_vertical: Option<bool>,
     pub layer: usize,
     pub curved: bool,
+    /// Explicit draw.io `rounded` key (`None` = omitted -> rounded bends matching draw.io default,
+    /// `Some(false)` = explicit `rounded=0` square bends, `Some(true)` = explicit `rounded=1`).
+    pub rounded: Option<bool>,
+    /// Explicit label ink color (`None` = draw.io default ink `INK`, not the line color).
+    pub label_color: Option<Color>,
+    /// True when `label_color` came explicitly from `fontColor=` in a loaded file (so recoloring
+    /// the stroke alone does not overwrite the file's explicit label ink).
+    pub label_color_explicit: bool,
+    /// Explicit label font size from `fontSize=` (`None` = 14 px for sleek edges, 12 px otherwise).
+    pub font_size: Option<f32>,
+    pub font_family: String,
+    /// draw.io fontStyle bitmask (bold, italic, underline).
+    pub font_style: u8,
+    /// True for Rosoom-authored sleek connectors (`rosoomAutoCurve=1` / new curved edges);
+    /// false for imported draw.io files so they keep draw.io's native head sizing and typography.
+    pub sleek: bool,
 }
 
 /// A named drawing layer inside a [`DiagramSession`].
@@ -787,16 +790,19 @@ enum Change {
 /// detached points or waypoints actually changed.
 #[derive(Clone, Debug, Default)]
 struct Movement {
-    nodes: Vec<(usize, Box2, Option<u64>)>,
+    nodes: Vec<MovedNode>,
     edges: Vec<(usize, DiagramEdge)>,
 }
 
+type MovedNode = (usize, Box2, Option<u64>, Option<(f32,f32)>);
+
 impl Movement {
     fn swap(&mut self, page: &mut DiagramPage) -> usize {
-        for (i, b, parent) in &mut self.nodes {
+        for (i, b, parent, local) in &mut self.nodes {
             let n = &mut page.nodes[*i];
             std::mem::swap(b, &mut n.bounds);
             std::mem::swap(parent, &mut n.group_id);
+            std::mem::swap(local, &mut n.local_position);
         }
         let mut size = std::mem::size_of::<Self>() + std::mem::size_of_val(self.nodes.as_slice());
         for (i, e) in &mut self.edges {
@@ -1148,6 +1154,12 @@ impl DiagramSession {
         let e = &mut self.pages[page].edges[idx];
         e.curved = curved;
         e.orthogonal = !curved;
+        if curved {
+            e.sleek = true;
+            if e.label_color.is_none() {
+                e.label_color = Some(e.stroke.color);
+            }
+        }
         Ok(())
     }
     pub fn add_node(
@@ -1184,6 +1196,7 @@ impl DiagramSession {
         let stroke_width = if kind == NodeKind::TextBox { 0.0 } else { 1.5 };
         let parent = self.pages[page_idx].container(bounds, layer);
         self.pages[page_idx].nodes.push(DiagramNode {
+            local_position: None,
             id,
             kind,
             source_style: Default::default(),
@@ -1279,6 +1292,7 @@ impl DiagramSession {
         for source in nodes {
             let mut n = source.clone();
             n.id = ids[&source.id];
+            n.local_position = None;
             n.bounds.x += dx;
             n.bounds.y += dy;
             validate_box(n.bounds)?;
@@ -1367,6 +1381,7 @@ impl DiagramSession {
                 && b.contains(c.x + c.w, c.y + c.h)
             {
                 child.group_id = Some(id);
+                child.local_position = None;
             }
         }
         Ok(id)
@@ -1689,6 +1704,7 @@ impl DiagramSession {
                     break;
                 };
                 n.group_id = *parent;
+                n.local_position = None;
             }
         }
         Ok(())
@@ -1718,8 +1734,12 @@ impl DiagramSession {
         let parent = node.group_id;
         let mut ids = page.below(vec![node_id]);
         ids.insert(node_id);
+        // Reparenting can leave a child earlier than its new container. Use
+        // the same parent-first ordering as save before partitioning siblings.
+        let order:HashMap<_,_>=page.parent_first()?.into_iter().enumerate().map(|(i,n)|(n.id,i)).collect();
         self.checkpoint();
         let nodes = &mut self.pages[page_idx].nodes;
+        nodes.sort_by_key(|n|order[&n.id]);
         // Stable ordering keeps the background below its fields.
         let start = parent
             .and_then(|id| nodes.iter().position(|n| n.id == id))
@@ -1842,7 +1862,7 @@ impl DiagramSession {
             } else {
                 Stroke::default().color
             },
-            width: if curved { 2.5 } else { Stroke::default().width },
+            width: if curved { 2.0 } else { Stroke::default().width },
             end_arrow: true,
             ..Default::default()
         };
@@ -1856,10 +1876,18 @@ impl DiagramSession {
             waypoints: Vec::new(),
             label,
             rtl: None,
+            label_color: curved.then_some(stroke.color),
+            label_color_explicit: false,
+            font_size: None,
+            font_family: String::new(),
+            font_style: 0,
+            sleek: curved,
             stroke,
             orthogonal,
+            elbow_vertical: None,
             layer,
             curved,
+            rounded: None,
         });
         Ok(id)
     }
@@ -1930,10 +1958,13 @@ impl DiagramSession {
         let index = self.edge_index(page, id)?;
         ensure!((0.0..=64.).contains(&width), "invalid width");
         self.checkpoint();
-        let stroke = &mut self.pages[page].edges[index].stroke;
-        stroke.color = color;
-        stroke.width = width;
-        (stroke.start_arrow, stroke.end_arrow) = arrows;
+        let edge = &mut self.pages[page].edges[index];
+        if !edge.label_color_explicit && edge.label_color == Some(edge.stroke.color) {
+            edge.label_color = Some(color);
+        }
+        edge.stroke.color = color;
+        edge.stroke.width = width;
+        (edge.stroke.start_arrow, edge.stroke.end_arrow) = arrows;
         Ok(())
     }
 
@@ -2072,10 +2103,12 @@ impl DiagramPage {
         } else {
             self.container_except(next, root.layer, &children)
         };
-        delta.nodes.push((index, next, parent));
+        let local = root.local_after_move(next,parent);
+        delta.nodes.push((index, next, parent,local));
         let shift = (next.x - root.bounds.x, next.y - root.bounds.y);
         let mut moves = HashMap::from([(root.id, shift)]);
         if !children.is_empty() {
+            let positions: HashMap<_,_>=self.nodes.iter().map(|n|(n.id,n.bounds)).collect();
             for (i, n) in self
                 .nodes
                 .iter()
@@ -2088,7 +2121,8 @@ impl DiagramPage {
                 b.y += shift.1;
                 validate_box(b)?;
                 moves.insert(n.id, shift);
-                delta.nodes.push((i, b, n.group_id));
+                let local=n.group_id.map(|id|n.relative_to(positions[&id]));
+                delta.nodes.push((i, b, n.group_id,local));
             }
         }
         for (i, e) in self.edges.iter().enumerate() {
@@ -2153,6 +2187,14 @@ impl DiagramPage {
             }
             let descendants = page.below(vec![n.id]);
             page.nodes[i].group_id = page.container_except(n.bounds, n.layer, &descendants);
+        }
+        let positions:HashMap<_,_>=self.nodes.iter().map(|n|(n.id,n.bounds)).collect();
+        for (n,old) in page.nodes.iter_mut().zip(&self.nodes) {
+            n.local_position=match n.group_id {
+                Some(id) if old.group_id==Some(id) && moves.contains_key(&id) =>
+                    Some(old.relative_to(positions[&id])),
+                _ => old.local_after_move(n.bounds,n.group_id),
+            };
         }
         for e in &mut page.edges {
             Self::translate_edge(e, &moves)?;
@@ -2369,66 +2411,317 @@ impl DiagramPage {
                 }
             }
         }
-        // 2. Render connectors & edge labels.
-        for edge in &dp.edges {
-            if edge.hidden(&hidden) || dp.layers[edge.layer].hidden {
-                continue;
+        // 2. Render connectors & edge labels using the shared high-craft connector resolver
+        //    (same geometry serves screen, PNG, SVG, and PDF).
+        for conn in resolve_page_connectors(dp) {
+            if conn.stroke.width > 0.0 && conn.points.len() >= 2 {
+                page.items.push(Item::Connector {
+                    points: conn.points,
+                    stroke: conn.stroke,
+                });
             }
-            let pts = compute_edge_points(dp, edge);
-            if pts.len() >= 2 {
-                if edge.stroke.width > 0.0 {
-                    page.items.push(Item::Connector {
-                        points: pts.clone(),
-                        stroke: edge.stroke.clone(),
-                    });
-                }
-                if !edge.label.trim().is_empty() {
-                    let (mx, my) = label_position(edge, &pts);
-                    page.items.push(Item::Text(TextBox {
-                        align: Align::Center,
-                        anchor: Anchor::Middle,
-                        bounds: Box2::new(mx - 60.0, my - 14.0, 120.0, 28.0),
-                        text: edge.label.clone(),
-                        size: if edge.curved { 14. } else { 12. },
-                        font: if edge.curved {
-                            "Alexandria".into()
-                        } else {
-                            String::new()
-                        },
-                        color: edge.stroke.color,
-                        rtl: edge.rtl,
-                        ..TextBox::default()
-                    }));
-                }
+            if let Some(lbl) = conn.label {
+                page.items.push(Item::Text(lbl));
             }
         }
         Ok(page)
     }
 }
 
-pub(crate) fn arrow_size(stroke: &crate::Stroke) -> f32 {
-    stroke.arrow_size.clamp(0.5, 32.) * stroke.width
-}
-pub(crate) fn arrow_extent(stroke: &crate::Stroke, kind: crate::Arrow) -> f32 {
-    arrow_size(stroke)
-        * if kind == crate::Arrow::Diamond {
-            1.8
-        } else {
-            1.
-        }
+/// Resolved connector geometry + optional centered label shared by screen/PNG/PDF (`lower`),
+/// SVG export (`write_svg`), and transparent picture bounds (`picture_bounds`).
+pub(crate) struct ResolvedConnector {
+    pub points: Vec<(f32, f32)>,
+    pub stroke: Stroke,
+    pub label: Option<TextBox>,
 }
 
-pub(crate) fn label_position(edge: &DiagramEdge, pts: &[(f32, f32)]) -> (f32, f32) {
-    let (x, y) = polyline_midpoint(pts);
-    if !edge.curved {
-        return (x, y);
+pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector> {
+    let hidden = dp.hidden();
+    let visible: Vec<(usize, &DiagramEdge)> = dp
+        .edges
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.hidden(&hidden) && !dp.layers[e.layer].hidden)
+        .collect();
+    if visible.is_empty() {
+        return Vec::new();
     }
-    let (a, b) = (pts[0], pts[pts.len() - 1]);
-    if (a.0 - b.0).abs() < (a.1 - b.1).abs() {
-        (x + if edge.rtl == Some(true) { -36. } else { 36. }, y)
+
+    let node_map: std::collections::HashMap<u64, &DiagramNode> =
+        dp.nodes.iter().map(|n| (n.id, n)).collect();
+    let attach = |endpoint: Option<(u64, Port)>| -> Option<crate::arrow::PortAttachment> {
+        let (nid, port) = endpoint?;
+        let node = node_map.get(&nid)?;
+        Some(crate::arrow::PortAttachment {
+            node_id: nid,
+            is_diamond: node.kind == NodeKind::Diamond,
+            bounds: node.bounds,
+            rotation_deg: node.rotation_deg,
+            stroke_width: node.stroke_width,
+            port,
+            anchor: port.anchor_on_node(node),
+        })
+    };
+
+    let multi_inputs: Vec<crate::arrow::MultiEdgeInput> = visible
+        .iter()
+        .map(|(_, edge)| crate::arrow::MultiEdgeInput {
+            from: attach(edge.from_node),
+            to: attach(edge.to_node),
+            from_point: edge.from_point,
+            to_point: edge.to_point,
+            stroke: edge.stroke.clone(),
+            sleek: edge.sleek,
+        })
+        .collect();
+    let resolved = crate::arrow::resolve_shared_endpoints(&multi_inputs);
+
+    let mut staged = Vec::with_capacity(visible.len());
+    for (vis_idx, &(_, edge)) in visible.iter().enumerate() {
+        let mut stroke = edge.stroke.clone();
+        stroke.sleek = edge.sleek;
+
+        let start_node = edge
+            .from_node
+            .and_then(|(id, p)| node_map.get(&id).copied().map(|n| (n, p)));
+        let end_node = edge
+            .to_node
+            .and_then(|(id, p)| node_map.get(&id).copied().map(|n| (n, p)));
+
+        let (start_pt, s_inset, suppress_s_arrow) =
+            if let Some(&ov) = resolved.start_overrides.get(&vis_idx) {
+                ov
+            } else if let Some((n, p)) = start_node {
+                (
+                    p.anchor_on_node(n),
+                    crate::arrow::border_inset(n.kind, n.bounds, n.stroke_width, p),
+                    false,
+                )
+            } else {
+                (edge.from_point.unwrap_or((0.0, 0.0)), 0.0, false)
+            };
+
+        let (end_pt, e_inset, suppress_e_arrow) =
+            if let Some(&ov) = resolved.end_overrides.get(&vis_idx) {
+                ov
+            } else if let Some((n, p)) = end_node {
+                (
+                    p.anchor_on_node(n),
+                    crate::arrow::border_inset(n.kind, n.bounds, n.stroke_width, p),
+                    false,
+                )
+            } else {
+                (edge.to_point.unwrap_or((0.0, 0.0)), 0.0, false)
+            };
+
+        let has_start = start_node.is_some() || edge.from_point.is_some();
+        let has_end = end_node.is_some() || edge.to_point.is_some();
+        if !has_start || !has_end {
+            continue;
+        }
+
+        stroke.start_inset = s_inset;
+        stroke.end_inset = e_inset;
+        if suppress_s_arrow {
+            stroke.start_arrow = false;
+        }
+        if suppress_e_arrow {
+            stroke.end_arrow = false;
+        }
+
+        let points = if let (Some(vertical), Some((a, _)), Some((b, _))) =
+            (edge.elbow_vertical, start_node, end_node)
+            && edge.waypoints.len() <= 1
+            && a.rotation_deg == 0.
+            && b.rotation_deg == 0.
+        {
+            drawio_elbow(a.bounds, b.bounds, vertical, &edge.waypoints)
+        } else if edge.curved {
+            if edge.waypoints.is_empty() {
+                let vs = edge.from_node.is_some_and(|(_, p)| p.is_vertical());
+                let ve = edge.to_node.is_some_and(|(_, p)| p.is_vertical());
+                let [c1, c2] = curve_controls(start_pt, end_pt, vs, ve);
+                stroke.curve = ConnectorCurve::SmoothCubic;
+                vec![start_pt, c1, c2, end_pt]
+            } else {
+                stroke.curve = ConnectorCurve::Curved;
+                let mut pts = Vec::with_capacity(edge.waypoints.len() + 2);
+                pts.push(start_pt);
+                pts.extend_from_slice(&edge.waypoints);
+                pts.push(end_pt);
+                pts
+            }
+        } else if edge.orthogonal && edge.waypoints.is_empty() {
+            let start_dir = start_node.and_then(|(n, p)| {
+                let (rx, ry) = p.drawio_ratio();
+                port_exit_dir(rx, ry, n.rotation_deg)
+            });
+            let end_dir = end_node.and_then(|(n, p)| {
+                let (rx, ry) = p.drawio_ratio();
+                port_exit_dir(rx, ry, n.rotation_deg)
+            });
+            let start_box = start_node.map(|(n, _)| rotated_aabb(n.bounds, n.rotation_deg));
+            let end_box = end_node.map(|(n, _)| rotated_aabb(n.bounds, n.rotation_deg));
+            let mut pts = vec![start_pt];
+            pts.extend(orthogonal_elbows(
+                start_pt, end_pt, start_dir, end_dir, start_box, end_box,
+            ));
+            pts.push(end_pt);
+            pts
+        } else {
+            let mut pts = Vec::with_capacity(edge.waypoints.len() + 2);
+            pts.push(start_pt);
+            pts.extend_from_slice(&edge.waypoints);
+            pts.push(end_pt);
+            pts
+        };
+        if !edge.curved && points.len() >= 3 && edge.rounded.unwrap_or(true) {
+            stroke.curve = ConnectorCurve::Rounded { radius: 10.0 };
+        }
+        staged.push((edge, points, stroke));
+    }
+
+    let need_spatial = staged
+        .iter()
+        .any(|(edge, _, _)| edge.sleek && !edge.label.trim().is_empty());
+
+    let node_boxes: Vec<Box2> = if need_spatial {
+        dp.nodes
+            .iter()
+            .filter(|n| !hidden.contains(&n.id) && !dp.layers[n.layer].hidden)
+            .map(|n| rotated_aabb(n.bounds, n.rotation_deg))
+            .collect()
     } else {
-        (x, y - 15.)
+        Vec::new()
+    };
+
+    let edge_slices: Vec<&[(f32, f32)]> = if need_spatial {
+        staged
+            .iter()
+            .map(|(_, pts, _)| pts.as_slice())
+            .chain(resolved.trunks.iter().map(|(pts, _)| pts.as_slice()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let spatial = need_spatial.then(|| crate::arrow::SpatialIndex::new(&node_boxes, &edge_slices));
+
+    let mut labels: Vec<Option<TextBox>> = Vec::with_capacity(staged.len());
+    let mut label_gaps: Vec<Option<Box2>> = Vec::with_capacity(staged.len());
+    for (idx, &(edge, ref points, ref stroke)) in staged.iter().enumerate() {
+        if !edge.label.trim().is_empty() {
+            let font_size = edge
+                .font_size
+                .unwrap_or(if edge.sleek { 14.0 } else { 12.0 });
+            let placed = crate::arrow::place_edge_label_indexed(
+                points,
+                stroke,
+                &edge.label,
+                font_size,
+                spatial.as_ref(),
+                Some(idx),
+            );
+            label_gaps.push(placed.gap);
+            let (mx, my) = placed.center;
+            let text_color = edge.label_color.unwrap_or(if stroke.width == 0.0 {
+                edge.stroke.color
+            } else {
+                INK
+            });
+            let bw = (placed.text_size.0 + 12.0).max(120.0);
+            let bh = (placed.text_size.1 + 8.0).max(28.0);
+            labels.push(Some(TextBox {
+                align: Align::Center,
+                anchor: Anchor::Middle,
+                bounds: Box2::new(mx - bw * 0.5, my - bh * 0.5, bw, bh),
+                text: edge.label.clone(),
+                size: font_size,
+                font: if edge.sleek && edge.font_family.is_empty() {
+                    "Alexandria".into()
+                } else {
+                    edge.font_family.clone()
+                },
+                bold: edge.font_style & 1 != 0,
+                italic: edge.font_style & 2 != 0,
+                underline: edge.font_style & 4 != 0,
+                color: text_color,
+                rtl: edge.rtl,
+                ..TextBox::default()
+            }));
+        } else {
+            label_gaps.push(None);
+            labels.push(None);
+        }
     }
+    drop(spatial);
+    drop(edge_slices);
+
+    let mut out = Vec::with_capacity(staged.len() + resolved.trunks.len());
+    for (((_, points, mut stroke), gap), label) in staged.into_iter().zip(label_gaps).zip(labels) {
+        stroke.label_gap = gap;
+        out.push(ResolvedConnector {
+            points,
+            stroke,
+            label,
+        });
+    }
+    for (points, stroke) in resolved.trunks {
+        out.push(ResolvedConnector {
+            points,
+            stroke,
+            label: None,
+        });
+    }
+    out
+}
+
+pub(crate) fn drawio_elbow(
+    a: Box2,
+    b: Box2,
+    vertical: bool,
+    waypoints: &[(f32, f32)],
+) -> Vec<(f32, f32)> {
+    // An elbow waypoint locates the shared segment, not a diagonal
+    // vertex. Clip the two perpendicular legs to the shape borders.
+    let mut points = Vec::with_capacity(4);
+    let (x, y) = waypoints.first().copied().unwrap_or((
+        (a.x.max(b.x) + (a.x + a.w).min(b.x + b.w)) * 0.5,
+        (a.y.max(b.y) + (a.y + a.h).min(b.y + b.h)) * 0.5,
+    ));
+    // When the shared segment crosses a box, meet its side on
+    // that segment. A ray from the centre would tilt the connector.
+    let leg = |r: Box2, other: Box2| {
+        let (cx, cy) = r.center();
+        let (ox, oy) = other.center();
+        if vertical && (r.y..=r.y + r.h).contains(&y) {
+            ((if ox > cx { r.x + r.w } else { r.x }, y), None)
+        } else if !vertical && (r.x..=r.x + r.w).contains(&x) {
+            ((x, if oy > cy { r.y + r.h } else { r.y }), None)
+        } else if vertical {
+            let px = if !waypoints.is_empty() && (r.x..=r.x + r.w).contains(&x) {
+                x
+            } else {
+                cx
+            };
+            ((px, if y > cy { r.y + r.h } else { r.y }), Some((px, y)))
+        } else {
+            let py = if !waypoints.is_empty() && (r.y..=r.y + r.h).contains(&y) {
+                y
+            } else {
+                cy
+            };
+            ((if x > cx { r.x + r.w } else { r.x }, py), Some((x, py)))
+        }
+    };
+    let (start, first) = leg(a, b);
+    let (end, last) = leg(b, a);
+    points.push(start);
+    points.extend(first);
+    points.extend(last);
+    points.push(end);
+    points.dedup();
+    points
 }
 
 pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec<(f32, f32)> {
@@ -2452,6 +2745,12 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
             )
         })
     });
+    if let (Some(vertical), Some((_, _, a)), Some((_, _, b))) =
+        (edge.elbow_vertical, start_info, end_info)
+        && edge.waypoints.len() <= 1
+    {
+        return drawio_elbow(a, b, vertical, &edge.waypoints);
+    }
     let start = start_info.map(|(pt, _, _)| pt).or(edge.from_point);
     let end = end_info.map(|(pt, _, _)| pt).or(edge.to_point);
     let mut pts = Vec::new();
@@ -2512,18 +2811,12 @@ pub(crate) fn curve_controls(
     vertical_start: bool,
     vertical_end: bool,
 ) -> [(f32, f32); 2] {
-    let m = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-    [
-        if vertical_start {
-            (a.0, m.1)
-        } else {
-            (m.0, a.1)
-        },
-        if vertical_end { (b.0, m.1) } else { (m.0, b.1) },
-    ]
+    crate::arrow::curve_controls(a, b, vertical_start, vertical_end)
 }
 
 // Bound tessellation independently of page dimensions and waypoint count.
+// Auto-curves (no explicit waypoints) use a single smooth cubic Bezier curve;
+// explicit waypoints preserve draw.io's quadratic B-spline.
 pub(crate) fn curve(
     a: (f32, f32),
     b: (f32, f32),
@@ -2531,14 +2824,27 @@ pub(crate) fn curve(
     vertical_start: bool,
     vertical_end: bool,
 ) -> Vec<(f32, f32)> {
+    if via.is_empty() {
+        let [c1, c2] = curve_controls(a, b, vertical_start, vertical_end);
+        let steps = 48usize;
+        let mut out = Vec::with_capacity(steps + 1);
+        for j in 0..=steps {
+            out.push(crate::arrow::eval_cubic(
+                a,
+                c1,
+                c2,
+                b,
+                j as f32 / steps as f32,
+            ));
+        }
+        return out;
+    }
     let mid = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-    let auto = curve_controls(a, b, vertical_start, vertical_end);
-    let controls = if via.is_empty() { &auto[..] } else { via };
     let mut out = vec![a];
     let mut start = a;
-    let steps = (48 / controls.len()).max(1);
-    for (i, &c) in controls.iter().enumerate() {
-        let end = controls.get(i + 1).map_or(b, |&next| mid(c, next));
+    let steps = (48 / via.len()).max(1);
+    for (i, &c) in via.iter().enumerate() {
+        let end = via.get(i + 1).map_or(b, |&next| mid(c, next));
         for j in 1..=steps {
             let t = j as f32 / steps as f32;
             let u = 1. - t;
@@ -2622,6 +2928,15 @@ impl DiagramEdge {
     }
 }
 impl DiagramNode {
+    pub(crate) fn relative_to(&self, parent:Box2) -> (f32,f32) {
+        self.local_position.unwrap_or((self.bounds.x-parent.x,self.bounds.y-parent.y))
+    }
+
+    fn local_after_move(&self, next:Box2,parent: Option<u64>)->Option<(f32,f32)> {
+        let (x,y)=self.local_position?;
+        (parent==self.group_id).then_some((x+(next.x-self.bounds.x),y+(next.y-self.bounds.y)))
+    }
+
     fn history_size(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.label.len()

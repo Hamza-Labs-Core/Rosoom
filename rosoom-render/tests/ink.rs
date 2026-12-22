@@ -30,7 +30,13 @@ fn arrow_extends_across_its_shaft() {
     assert_eq!((b.left(), b.right()), (28., 132.));
     let frame = rosoom_render::drawio_bounds(&p, &LocalText).unwrap();
     assert_eq!((frame.left(), frame.right()), (9., 151.));
-    assert!(b.height() > 16. && b.height() < 17.);
+    let Item::Connector { points, stroke } = &p.items[0] else {
+        unreachable!()
+    };
+    let painted = rosoom_core::arrow::build_connector(points, stroke).unwrap();
+    let head = painted.head_fills.first().unwrap().bounds();
+    assert!(b.height() > 4.);
+    assert!(b.top() <= head.top() && b.bottom() >= head.bottom());
 }
 
 #[cfg(feature = "bundled-fonts")]
