@@ -451,7 +451,10 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 style.push_str(&format!("rotation={};", node.rotation_deg));
             }
             out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
-            escape_xml_attr(&node.label, &mut out);
+            if node.html_label.is_some() {
+                style.push_str("html=1;");
+            }
+            escape_xml_attr(node.html_label.as_deref().unwrap_or(&node.label), &mut out);
             out.push_str(&format!(
                 "\" style=\"{style}\" vertex=\"1\" parent=\"{}\">\n\
                  <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\

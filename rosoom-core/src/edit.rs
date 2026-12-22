@@ -702,6 +702,7 @@ pub struct DiagramNode {
     pub id: u64,
     pub kind: NodeKind,
     pub source_style: String,
+    pub html_label: Option<String>,
     pub bounds: Box2,
     pub rotation_deg: f32,
     pub label: String,
@@ -1149,6 +1150,7 @@ impl DiagramSession {
             id,
             kind,
             source_style: String::new(),
+            html_label: None,
             bounds,
             rotation_deg: 0.0,
             label,
@@ -1247,6 +1249,7 @@ impl DiagramSession {
             "session text budget exceeded"
         );
         self.checkpoint();
+        self.pages[page_idx].nodes[pos].html_label = None;
         self.pages[page_idx].nodes[pos].label = label;
         self.pages[page_idx].nodes[pos].rtl = rtl;
         Ok(())
@@ -1724,6 +1727,7 @@ impl DiagramPage {
                 let mut bounds = label_bounds;
                 let mut title = label;
                 if node.headline
+                    && node.html_label.is_none()
                     && let Some((first, rest)) = title.split_once('\n')
                 {
                     title = first;
@@ -1747,7 +1751,7 @@ impl DiagramPage {
                         ..Default::default()
                     }));
                 }
-                group_items.push(Item::Text(TextBox {
+                let mut text = TextBox {
                     align: Align::Center,
                     anchor: Anchor::Middle,
                     insets: [6.0; 4],
@@ -1764,7 +1768,25 @@ impl DiagramPage {
                     color: node.text_color,
                     rtl: node.rtl,
                     ..TextBox::default()
-                }));
+                };
+                let angle = crate::formats::drawio::edit_style(
+                    &mut text,
+                    node.html_label.as_deref().unwrap_or(label),
+                    style,
+                    node.html_label.is_some(),
+                );
+                let (x, y) = text.bounds.center();
+                let item = Item::Text(text);
+                group_items.push(if angle == 0. {
+                    item
+                } else {
+                    Item::Group {
+                        opacity: 1.,
+                        transform: Transform::from_rotate_at(angle, x, y),
+                        clip: None,
+                        items: vec![item],
+                    }
+                });
             }
             if !group_items.is_empty() {
                 if node.rotation_deg.abs() > 0.01 {
@@ -1963,7 +1985,11 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
                 + p.layers.iter().map(|l| l.name.len()).sum::<usize>()
                 + p.nodes
                     .iter()
-                    .map(|n| 216 + n.label.len() + n.source_style.len())
+                    .map(|n| {
+                        240 + n.label.len()
+                            + n.source_style.len()
+                            + n.html_label.as_ref().map_or(0, String::len)
+                    })
                     .fold(0usize, usize::saturating_add)
                 + p.edges
                     .iter()

@@ -149,39 +149,94 @@ fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
         st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.),
     )?;
     if let Some(Item::Text(t)) = p.items.last_mut() {
-        t.align = match st.get("align").copied() {
-            Some("left") => Align::Left,
-            Some("right") => Align::Right,
-            _ => Align::Center,
-        };
-        t.anchor = match st.get("verticalAlign").copied() {
-            Some("top") => Anchor::Top,
-            Some("bottom") => Anchor::Bottom,
-            _ => Anchor::Middle,
-        };
-        t.rtl = match st.get("textDirection").copied() {
-            Some("rtl") => Some(true),
-            Some("ltr") => Some(false),
-            _ => None,
-        };
-        t.font = st.get("fontFamily").copied().unwrap_or("").into();
-        let bits = st
-            .get("fontStyle")
-            .and_then(|s| s.parse::<u8>().ok())
-            .unwrap_or(0);
-        t.bold = bits & 1 != 0;
-        t.italic = bits & 2 != 0;
-        t.color = st.get("fontColor").and_then(|s| color(s)).unwrap_or(INK);
-        if let Some(pct) = st
-            .get("textOpacity")
-            .or_else(|| st.get("opacity"))
-            .and_then(|v| num(v).ok())
-        {
-            t.color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+        let angle = apply_style(t, raw, st);
+        if angle != 0. {
+            let (x, y) = t.bounds.center();
+            let item = p.items.pop().unwrap();
+            p.items.push(Item::Group {
+                items: vec![item],
+                opacity: 1.,
+                clip: None,
+                transform: Transform::from_rotate_at(angle, x, y),
+            });
         }
-        t.insets = [st.get("spacing").and_then(|s| num(s).ok()).unwrap_or(0.); 4];
     }
     Ok(())
+}
+pub(crate) fn edit_style(t: &mut TextBox, raw: &str, source: &str, html: bool) -> f32 {
+    let mut st = style(source);
+    if html {
+        st.insert("html", "1");
+    }
+    st.entry("spacing").or_insert("6");
+    apply_style(t, raw, &st)
+}
+fn apply_style(t: &mut TextBox, raw: &str, st: &Style) -> f32 {
+    let b = t.bounds;
+    t.align = match st.get("align").copied() {
+        Some("left") => Align::Left,
+        Some("right") => Align::Right,
+        _ => Align::Center,
+    };
+    t.anchor = match st.get("verticalAlign").copied() {
+        Some("top") => Anchor::Top,
+        Some("bottom") => Anchor::Bottom,
+        _ => Anchor::Middle,
+    };
+    t.rtl = match st.get("textDirection").copied() {
+        Some("rtl") => Some(true),
+        Some("ltr") => Some(false),
+        _ => t.rtl,
+    };
+    if let Some(font) = st.get("fontFamily") {
+        t.font = (*font).into();
+    }
+    let bits = st
+        .get("fontStyle")
+        .and_then(|s| s.parse::<u8>().ok())
+        .unwrap_or(0);
+    t.bold |= bits & 1 != 0;
+    t.italic = bits & 2 != 0;
+    t.color = st
+        .get("fontColor")
+        .and_then(|s| color(s))
+        .unwrap_or(t.color);
+    if let Some(pct) = st
+        .get("textOpacity")
+        .or_else(|| st.get("opacity"))
+        .and_then(|v| num(v).ok())
+    {
+        t.color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+    }
+
+    if st.get("html") == Some(&"1") {
+        crate::label::rich(t, raw);
+    }
+    let n = |k: &str| {
+        st.get(k)
+            .and_then(|s| num(s).ok())
+            .unwrap_or(0.)
+            .clamp(-10000., 10000.)
+    };
+    t.insets =
+        ["spacingLeft", "spacingTop", "spacingRight", "spacingBottom"].map(|k| n("spacing") + n(k));
+    t.no_wrap = st.get("whiteSpace") == Some(&"nowrap");
+    t.bounds.x += match st.get("labelPosition").copied() {
+        Some("left") => -b.w,
+        Some("right") => b.w,
+        _ => 0.,
+    };
+    t.bounds.y += match st.get("verticalLabelPosition").copied() {
+        Some("top") => -b.h,
+        Some("bottom") => b.h,
+        _ => 0.,
+    };
+    n("textRotation")
+        + if st.get("horizontal") == Some(&"0") {
+            -90.
+        } else {
+            0.
+        }
 }
 fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
     let length = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
@@ -788,6 +843,12 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 id: next_id,
                 kind,
                 source_style: crate::shapes::retain(raw)?,
+                html_label: if st.get("html") == Some(&"1") {
+                    ensure!(cell_label(c).len() <= 16384, "html label limit");
+                    Some(cell_label(c).into())
+                } else {
+                    None
+                },
                 bounds: b,
                 rotation_deg: number("rotation", 0.)?,
                 label: content(cell_label(c), st.get("html") == Some(&"1")),
