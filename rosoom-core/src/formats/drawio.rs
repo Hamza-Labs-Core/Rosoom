@@ -276,13 +276,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         field(*c, "visible") != Some("0")
             && !field(*c, "parent").is_some_and(|id| hidden.contains(id))
     });
-    if let Some(bg) = field(m, "background").and_then(color) {
-        for mut shape in preset("rect", Box2::new(0., 0., p.width, p.height), &[])? {
-            shape.stroke = None;
-            shape.recolor(bg);
-            p.items.push(Item::Shape(shape));
-        }
-    }
+    p.background = field(m, "background").and_then(color);
     let edge_ids: std::collections::HashSet<_> = cells
         .clone()
         .filter(|n| field(*n, "edge") == Some("1"))

@@ -1667,13 +1667,7 @@ impl DiagramPage {
         let dp = self;
         let mut page = Page::new(&dp.name, dp.width, dp.height);
         // 1. Render shapes & labels in z-order.
-        if let Some(bg) = dp.background_color() {
-            for mut shape in crate::preset("rect", Box2::new(0., 0., dp.width, dp.height), &[])? {
-                shape.stroke = None;
-                shape.recolor(bg);
-                page.items.push(Item::Shape(shape));
-            }
-        }
+        page.background = dp.background_color();
         for node in &dp.nodes {
             if dp.layers[node.layer].hidden {
                 continue;

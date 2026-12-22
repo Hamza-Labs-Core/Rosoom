@@ -135,6 +135,8 @@ jobs:
           WORK="${{ runner.temp }}/drawio-compare"
           cargo run --release --locked -j 4 -p rosoom-render --example render_drawio -- \
             --batch "$WORK/variants/full" "$WORK/rosoom" --border 16 --scale 1
+      - name: Check tight export bounds
+        run: python3 tools/drawio-compare/test_frames.py "${{ runner.temp }}/drawio-compare/rosoom/full"
       - name: Render diagrams with official draw.io Desktop (headless)
         run: |
           WORK="${{ runner.temp }}/drawio-compare"
