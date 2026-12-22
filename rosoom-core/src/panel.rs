@@ -19,15 +19,32 @@ pub enum Row<'a> {
     GetOfficialSet(&'a AvailableSet<'a>),
 }
 fn normalize(s: &str) -> String {
-    s.chars()
+    s.trim()
+        .chars()
         .take(256)
         .filter(|c| !matches!(c, 'ـ' | 'ً'..='ْ'))
         .map(|c| match c {
-            'أ' | 'إ' | 'آ' => 'ا',
+            'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
+            'ة' => 'ه',
             'ى' => 'ي',
             _ => c.to_ascii_lowercase(),
         })
         .collect()
+}
+fn aliases(key: &str) -> &'static str {
+    match key {
+        "rectangle" => "box square rounded",
+        "ellipse" => "circle oval",
+        "rhombus" => "flowchart decision",
+        "cylinder3" => "db storage database قاعدة بيانات",
+        "umlActor" => "uml actor user stickman",
+        "callout" => "speech bubble",
+        "note" => "sticky",
+        "swimlane" => "pool",
+        "table" => "erd entity relationship",
+        "process" => "عملية",
+        _ => "",
+    }
 }
 pub fn search<'a>(
     query: &str,
@@ -43,11 +60,17 @@ pub fn search<'a>(
     let mut rows: Vec<_> = LIBRARY
         .iter()
         .filter(|e| !matches!(e.key, "tableRow" | "flexArrow"))
-        .filter(|e| matches(e.group, &[e.en, e.ar, e.key, e.group]))
+        .filter(|e| matches(e.group, &[e.en, e.ar, e.key, e.group, aliases(e.key)]))
         .map(Row::Shape)
         .collect();
     for &icon in icons {
-        if matches(&icon.set, &[&icon.id, &icon.en, &icon.ar, &icon.keywords]) {
+        if matches(&icon.set, &[&icon.id, &icon.en, &icon.ar, &icon.keywords])
+            || (group.is_none_or(|g| g == icon.set.as_ref())
+                && icon
+                    .drawio
+                    .iter()
+                    .any(|alias| normalize(alias).contains(&q)))
+        {
             rows.push(Row::Cloud(icon))
         }
     }
@@ -63,7 +86,8 @@ fn style(key: &str) -> String {
         "mxgraph.bpmn.gateway2" => "symbol=plus;",
         "mxgraph.bpmn.event" => "outline=standard;",
         "table" => "startSize=12;container=1;",
-        "swimlane" => "startSize=24;container=1;",
+        "swimlane" => return "swimlane;startSize=23;container=1;whiteSpace=wrap;".into(),
+        "star" => return "shape=mxgraph.basic.star;whiteSpace=wrap;".into(),
         "partialRectangle" => "left=0;right=0;",
         _ => "",
     };
@@ -144,11 +168,12 @@ mod tests {
             keywords: "S3".into(),
             size: (64, 64),
             style: "shape=example;".into(),
-            drawio: vec![],
+            drawio: vec!["mxgraph.storage.bucket".into()],
             light: crate::cloud::Artwork::Bundled(|| panic!("eager art")),
             dark: None,
         };
         let icons = [&icon];
+        assert_eq!(search("mxgraph.storage.bucket", None, &icons, &[]).len(), 1);
         assert!(matches!(
             search("s3", None, &icons, &[]).as_slice(),
             [Row::Cloud(_)]

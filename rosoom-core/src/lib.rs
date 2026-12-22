@@ -6,6 +6,7 @@ mod formats;
 pub mod label;
 pub mod layout;
 pub mod panel;
+mod preserve;
 pub mod shapes;
 pub mod templates;
 pub mod write;
@@ -264,6 +265,8 @@ pub struct Page {
     pub name: String,
     pub width: f32,
     pub height: f32,
+    /// Canvas paint, excluded from content extents.
+    pub background: Option<Color>,
     pub items: Vec<Item>,
     pub links: Vec<(Box2, String)>,
 }
@@ -273,6 +276,7 @@ impl Page {
             name: name.into(),
             width,
             height,
+            background: None,
             items: vec![],
             links: vec![],
         }

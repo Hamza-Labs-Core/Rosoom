@@ -30,32 +30,31 @@ component AlignmentActions inherits Rectangle {
     in property <bool> multiple;
     callback command(Command);
     width:188px; height:30px;
-    FlexboxLayout {
-        flex-direction:Tokens.rtl ? row-reverse : row; spacing:4px; cross-axis-alignment:center;
-        // Left and right are the page's sides, whatever the language.
-        for op[i] in [Command.left,Command.center,Command.right,Command.top,Command.middle,Command.bottom]: IconButton {
-            enabled: !root.frozen && root.multiple;
-            icon: [DiagramIcons.align-left, DiagramIcons.align-center, DiagramIcons.align-right, DiagramIcons.align-top, DiagramIcons.align-middle, DiagramIcons.align-bottom][i];
-            text: Tokens.rtl ? ["محاذاة إلى اليسار","توسيط أفقي","محاذاة إلى اليمين","محاذاة إلى الأعلى","توسيط عمودي","محاذاة إلى الأسفل"][i]
-                : ["Align left","Align center","Align right","Align top","Align middle","Align bottom"][i];
-            clicked => { root.command(op); }
-        }
+    // Left and right are the page's sides, whatever the language.
+    for op[i] in [Command.left,Command.center,Command.right,Command.top,Command.middle,Command.bottom]: IconButton {
+        x: (Tokens.rtl ? 5 - i : i) * 32px; y: 1px; size: 28px;
+        enabled: !root.frozen && root.multiple;
+        icon: [DiagramIcons.align-left, DiagramIcons.align-center, DiagramIcons.align-right, DiagramIcons.align-top, DiagramIcons.align-middle, DiagramIcons.align-bottom][i];
+        text: Tokens.rtl ? ["محاذاة إلى اليسار","توسيط أفقي","محاذاة إلى اليمين","محاذاة إلى الأعلى","توسيط عمودي","محاذاة إلى الأسفل"][i]
+            : ["Align left","Align center","Align right","Align top","Align middle","Align bottom"][i];
+        clicked => { root.command(op); }
     }
 }
 
 component PropertyRow inherits Rectangle {
     in property <string> caption;
     in property <string> value;
-    height:32px; background:Look.field; border-width:1px; border-color:Tokens.border-control; border-radius:6px;
+    height:32px; background:Look.field; border-width:1px; border-color:hover.has-hover ? Tokens.border-control : Look.field-border; border-radius:6px;
+    hover := TouchArea { }
     Text {
         x:Tokens.rtl ? parent.width - self.width - 8px : 8px;
-        width:self.preferred-width; text:root.caption; color:Tokens.ink;
+        width:self.preferred-width; text:root.caption; color:Tokens.ink-body;
         font-size:12px; vertical-alignment:center;
     }
     Text {
         x:Tokens.rtl ? 8px : parent.width - self.width - 8px;
         width:parent.width - 74px; text:root.value; horizontal-alignment:Tokens.rtl ? left : right;
-        color:Tokens.ink-body; font-size:11px; vertical-alignment:center; overflow:elide;
+        color:Tokens.ink; font-size:11px; vertical-alignment:center; overflow:elide;
     }
 }
 
@@ -121,6 +120,10 @@ component Inspector inherits Rectangle {
                     Tool { label:Tokens.rtl ? "متقطع" : "Dashed"; active:root.item.dashed; clicked => {root.edit(Field.dash,"1");} }
                 }
                 PropertyRow { caption:Tokens.rtl ? "الاتجاه" : "Direction"; value:root.item.rtl ? (Tokens.rtl ? "من اليمين" : "Right to left") : (Tokens.rtl ? "من اليسار" : "Left to right"); }
+            }
+            Rule {}
+            VerticalLayout {
+                padding: 12px; spacing: 8px;
                 Caption { text: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label"); accessible-role: none; }
                 label-entry := Entry {
                     live: true;
@@ -626,12 +629,12 @@ export component EditorWindow inherits Window {
                             Divider {}
                             IconButton { icon: DiagramIcons.bring-front; text: root.rtl ? "إحضار للأمام" : "Bring to front"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.front); } }
                             IconButton { icon: DiagramIcons.send-back; text: root.rtl ? "إرسال للخلف" : "Send to back"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.back); } }
-                            Divider {}
-                            if !root.compact-tools: AlignmentActions {
+                            if root.boxes.length > 1: Divider {}
+                            if !root.compact-tools && root.boxes.length > 1: AlignmentActions {
                                 frozen:root.update-installing; multiple:root.boxes.length > 1;
                                 command(op) => {root.command(op);}
                             }
-                            if root.compact-tools: IconButton {
+                            if root.compact-tools && root.boxes.length > 1: IconButton {
                                 size:30px; icon:DiagramIcons.more; checked:root.more-tools;
                                 text:root.rtl ? "أدوات التحرير" : "Editing tools";
                                 clicked => {root.more-tools = !root.more-tools;}
@@ -645,13 +648,13 @@ export component EditorWindow inherits Window {
                             Tool { label:root.rtl ? "تصدير" : "Export"; clicked => {keys.focus();root.file-dialog(true);} }
                         }
                     }
-                    if root.compact-tools && root.more-tools: AlignmentActions {
+                    if root.compact-tools && root.more-tools && root.boxes.length > 1: AlignmentActions {
                         y:44px; x:(parent.width - self.width)/2;
                         frozen:root.update-installing; multiple:root.boxes.length > 1;
                         command(op) => {root.command(op);}
                     }
                     workspace := Rectangle {
-                        y: root.compact-tools && root.more-tools ? 78px : 40px; height: parent.height - self.y - 32px;
+                        y: root.compact-tools && root.more-tools && root.boxes.length > 1 ? 78px : 40px; height: parent.height - self.y - 32px;
                         if root.rail-open: Rectangle {
                             x: root.rtl ? parent.width - self.width : 0px; width: 186px; background: Tokens.panel;
                             Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Tokens.border-stage; }
@@ -758,16 +761,16 @@ export component EditorWindow inherits Window {
                             if root.guide-x >= 0: Rectangle { x:sheet.x + root.guide-x * root.scale * 1px; width:1px; background:Tokens.accent-ink; }
                             if root.guide-y >= 0: Rectangle { y:sheet.y + root.guide-y * root.scale * 1px; height:1px; background:Tokens.accent-ink; }
                             for b in root.boxes: Rectangle {
-                                x: sheet.x + b.left * root.scale * 1px;
-                                y: sheet.y + b.top * root.scale * 1px;
-                                width: b.w * root.scale * 1px; height: b.h * root.scale * 1px;
+                                x: sheet.x + b.left * root.scale * 1px - 4px;
+                                y: sheet.y + b.top * root.scale * 1px - 4px;
+                                width: b.w * root.scale * 1px + 8px; height: b.h * root.scale * 1px + 8px;
                                 transform-rotation: b.angle * 1deg;
-                                border-width: 1.5px; border-color: Tokens.accent;
+                                border-width: 1px; border-radius: 5px; border-color: Tokens.accent;
                                 if !root.connecting: Rectangle {
                                     for k in 9: Rectangle {
                                         visible: k != 4;
                                         x: mod(k,3) * parent.width/2 - 3px; y: floor(k/3) * parent.height/2 - 3px;
-                                        width: 6px; height: 6px; border-width: 1px; border-color: Tokens.accent; background: white;
+                                        width: 6px; height: 6px; border-radius: 3px; border-width: 1px; border-color: Tokens.accent; background: white;
                                     }
                                 }
                             }

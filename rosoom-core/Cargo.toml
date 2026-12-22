@@ -7,6 +7,7 @@ publish=false
 [dependencies]
 betteroffice_drawingml={package="betteroffice-drawingml",version="0.6"}
 svgtypes="0.16"
+html-escape="0.2.15"
 roxmltree="0.21"
 flate2="1"
 base64="0.22"

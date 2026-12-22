@@ -70,7 +70,9 @@ pub fn initial_bounds(key: &str, x: f32, y: f32) -> Box2 {
         "rhombus" => (124., 108.),
         "umlActor" => (48., 96.),
         "table" | "swimlane" => (320., 192.),
-        "mxgraph.bpmn.event" | "mxgraph.bpmn.gateway2" => (76., 76.),
+        "star" | "mxgraph.basic.star" | "mxgraph.bpmn.event" | "mxgraph.bpmn.gateway2" => {
+            (76., 76.)
+        }
         _ => (168., 76.),
     };
     Box2::new(x, y, w, h)
@@ -94,9 +96,16 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
             i
         })
         .collect();
+    // A locked child pins the whole container.
+    let mut pinned = vec![false; n];
+    for (i, node) in page.nodes.iter().enumerate() {
+        pinned[roots[i]] |= node.locked || !page.layers[node.layer].editable();
+    }
     let restore_children = |mut boxes: Vec<Box2>| {
         for (i, &root) in roots.iter().enumerate() {
-            if root != i {
+            if pinned[root] {
+                boxes[i] = page.nodes[i].bounds;
+            } else if root != i {
                 let mut b = page.nodes[i].bounds;
                 b.x += boxes[root].x - page.nodes[root].bounds.x;
                 b.y += boxes[root].y - page.nodes[root].bounds.y;
@@ -110,6 +119,9 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
     for edge in &page.edges {
         if let (Some((a, _)), Some((b, _))) = (edge.from_node, edge.to_node)
             && let (Some(&i), Some(&j)) = (ids.get(&a), ids.get(&b))
+            && page.layers[edge.layer].editable()
+            && !pinned[roots[i]]
+            && !pinned[roots[j]]
             && roots[i] != roots[j]
         {
             next[roots[i]].push(roots[j]);
@@ -117,13 +129,13 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
         }
     }
     let mut queue: VecDeque<_> = (0..n)
-        .filter(|&i| roots[i] == i && degree[i] == 0)
+        .filter(|&i| !pinned[i] && roots[i] == i && degree[i] == 0)
         .collect();
     let mut seen = vec![false; n];
     let mut depth = vec![0usize; n];
     let mut rows: Vec<Vec<usize>> = vec![];
     for seed in std::iter::once(n).chain(0..n) {
-        if seed < n && roots[seed] == seed && queue.is_empty() && !seen[seed] {
+        if seed < n && !pinned[seed] && roots[seed] == seed && queue.is_empty() && !seen[seed] {
             queue.push_back(seed)
         }
         while let Some(i) = queue.pop_front() {
@@ -154,6 +166,34 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
         Layout::Organization => 48.,
         Layout::Tree => 24.,
         _ => 32.,
+    };
+    // Very wide ranks and deep chains need more than one strip. Keep
+    // breadth-first order and wrap on whole cells so siblings never overlap.
+    let finish = |mut positions: Vec<Box2>| {
+        let mut order = rows.iter().flatten().copied();
+        let limit = crate::edit::MAX_COORD - 40.;
+        if order.clone().any(|i| {
+            let b = positions[i];
+            b.x + b.w > limit || b.y + b.h > limit
+        }) {
+            let (w, h) = order.clone().fold((0f32, 0f32), |(w, h), i| {
+                (w.max(positions[i].w), h.max(positions[i].h))
+            });
+            let count = order.clone().count();
+            let cols = ((count as f32 * (h + gap) / (w + gap)).sqrt().ceil() as usize)
+                .max(count.div_ceil((((limit - 40. + gap) / (h + gap)) as usize).max(1)))
+                .min((((limit - 40. + gap) / (w + gap)) as usize).max(1));
+            for (idx, i) in order.by_ref().enumerate() {
+                let col = if layout == Layout::RightToLeft {
+                    cols - 1 - idx % cols
+                } else {
+                    idx % cols
+                };
+                positions[i].x = 40. + col as f32 * (w + gap);
+                positions[i].y = 40. + (idx / cols) as f32 * (h + gap);
+            }
+        }
+        restore_children(positions)
     };
     if matches!(layout, Layout::Tree | Layout::Organization) {
         // Pick one forward parent for each shared child. Back edges stay
@@ -190,7 +230,7 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
             }
             y += height + 72.;
         }
-        return restore_children(boxes);
+        return finish(boxes);
     }
     let widths: Vec<f32> = rows
         .iter()
@@ -218,7 +258,7 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
             b.x = distance - 32. - b.x - b.w;
         }
     }
-    restore_children(boxes)
+    finish(boxes)
 }
 #[cfg(test)]
 mod tests {

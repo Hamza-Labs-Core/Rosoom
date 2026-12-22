@@ -16,5 +16,6 @@ anyhow="1"
 nosos-text={git="https://github.com/Hamza-Labs-Core/Nosos",rev="dd99505fecb474f29cdb7685ac7dfb56e2e451c0",default-features=false}
 
 [dev-dependencies]
+roxmltree="0.21"
 flate2="1"
 base64="0.22"

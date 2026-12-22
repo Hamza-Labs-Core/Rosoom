@@ -37,6 +37,9 @@ fn gallery_round_trip_and_clearance() -> anyhow::Result<()> {
                 assert_eq!(a.from_node, b.from_node);
                 assert_eq!(a.to_node, b.to_node);
                 assert_eq!(a.waypoints, b.waypoints);
+                if name == "timeline" {
+                    assert!(a.waypoints.is_empty(), "milestones must connect directly");
+                }
             }
             if name == "database" {
                 assert!(
@@ -51,6 +54,13 @@ fn gallery_round_trip_and_clearance() -> anyhow::Result<()> {
                 let Item::Connector { points, .. } = item else {
                     continue;
                 };
+                if name == "timeline" {
+                    let (x, y) = points[0];
+                    assert!(
+                        points.iter().all(|p| p.0 == x) || points.iter().all(|p| p.1 == y),
+                        "stepped timeline connector {points:?}"
+                    );
+                }
                 for segment in points.windows(2) {
                     let [a, b] = segment else { unreachable!() };
                     assert!(a.0 == b.0 || a.1 == b.1);
