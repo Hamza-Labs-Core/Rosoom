@@ -1,0 +1,51 @@
+<mxfile>
+  <diagram name="Paint Gradients Effects">
+    <mxGraphModel dx="840" dy="540" grid="1" gridSize="10" page="1" pageScale="1" pageWidth="840" pageHeight="540" background="#ffffff">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <!-- Row 1: Gradients in all 4 directions -->
+        <mxCell id="g_south" value="South (default)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;gradientColor=#7ea6e0;gradientDirection=south;strokeColor=#6c8ebf;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="30" y="30" width="160" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="g_north" value="North" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;gradientColor=#97d077;gradientDirection=north;strokeColor=#82b366;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="220" y="30" width="160" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="g_east" value="East" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;gradientColor=#ffd966;gradientDirection=east;strokeColor=#d6b656;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="410" y="30" width="160" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="g_west" value="West" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;gradientColor=#ea6b66;gradientDirection=west;strokeColor=#b85450;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="600" y="30" width="160" height="70" as="geometry"/>
+        </mxCell>
+
+        <!-- Row 2: Shadow, Glass, Sketch -->
+        <mxCell id="eff_shadow" value="Soft Shadow" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#ffffff;strokeColor=#334155;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="30" y="150" width="160" height="74" as="geometry"/>
+        </mxCell>
+        <mxCell id="eff_glass" value="Glass Effect" style="rounded=1;whiteSpace=wrap;html=1;glass=1;fillColor=#06b6d4;strokeColor=#0e7490;fontColor=#ffffff;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="230" y="150" width="160" height="74" as="geometry"/>
+        </mxCell>
+        <mxCell id="eff_sketch" value="Sketch Style" style="rounded=1;whiteSpace=wrap;html=1;sketch=1;fillColor=#ffe6cc;strokeColor=#d79b00;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="430" y="150" width="160" height="74" as="geometry"/>
+        </mxCell>
+        <mxCell id="eff_both" value="Shadow + Gradient" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#e1d5e7;gradientColor=#9673a6;gradientDirection=south;strokeColor=#5b3a70;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="620" y="150" width="160" height="74" as="geometry"/>
+        </mxCell>
+
+        <!-- Row 3: Opacity overlapping shapes -->
+        <mxCell id="op_back" value="Base 100%" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#3b82f6;strokeColor=#1d4ed8;fontColor=#ffffff;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="40" y="290" width="150" height="90" as="geometry"/>
+        </mxCell>
+        <mxCell id="op_mid" value="Opacity 50%" style="rounded=1;whiteSpace=wrap;html=1;opacity=50;fillColor=#ef4444;strokeColor=#991b1b;fontColor=#ffffff;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="130" y="325" width="150" height="90" as="geometry"/>
+        </mxCell>
+        <mxCell id="op_fill" value="Fill 35% Stroke 100%" style="rounded=1;whiteSpace=wrap;html=1;fillOpacity=35;strokeOpacity=100;fillColor=#10b981;strokeColor=#047857;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="340" y="295" width="180" height="86" as="geometry"/>
+        </mxCell>
+        <mxCell id="op_stroke" value="Stroke 30% Text 60%" style="rounded=1;whiteSpace=wrap;html=1;strokeOpacity=30;textOpacity=60;fillColor=#f1f5f9;strokeColor=#0f172a;strokeWidth=4;" vertex="1" parent="1">
+          <mxGeometry x="560" y="295" width="190" height="86" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
