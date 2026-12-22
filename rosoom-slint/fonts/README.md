@@ -1,0 +1,1 @@
+Alexandria Bold is a static weight 700 instance of Maktab-Kit v0.9.4 Alexandria-UI.ttf, generated with fontTools varLib.instancer and updated font names. Regular uses the kit directly. Both are covered by the included SIL Open Font License 1.1. The contract samples use only these fonts and native diagram geometry.

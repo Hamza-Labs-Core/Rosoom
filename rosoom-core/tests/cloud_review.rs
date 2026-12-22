@@ -10,7 +10,7 @@ use rosoom_core::{
 #[test]
 fn portable_and_editable() {
     let mut s = DiagramSession::new_blank(640., 400.).unwrap();
-    let p = s.drop_icon(0, &RESOURCES[0], 40., 40., true).unwrap();
+    let p = s.drop_icon(0, 0, &RESOURCES[0], 40., 40., true).unwrap();
     let d = s.drop_symbol(0, "Database", 200., 40., false).unwrap();
     s.rotate_node(0, p, 45.).unwrap();
     s.rotate_node(0, d, 30.).unwrap();
@@ -213,4 +213,27 @@ fn later_parent_and_reroute() {
     assert!(s.pages()[0].edges[i].waypoints.is_empty() && s.pages()[0].edges[i].orthogonal);
     assert!(s.undo());
     assert_eq!(edge, s.pages()[0].edges[i]);
+}
+
+#[test]
+fn resource_uses_active_layer() {
+    let mut s = DiagramSession::new_blank(600., 400.).unwrap();
+    s.change_layer(
+        0,
+        1,
+        rosoom_core::edit::Layer {
+            name: "Services".into(),
+            hidden: false,
+            locked: false,
+        },
+    )
+    .unwrap();
+    s.add_frame(0, Box2::new(10., 10., 400., 300.), "Other layer")
+        .unwrap();
+    s.drop_icon(0, 1, &RESOURCES[0], 40., 40., false).unwrap();
+    let xml = write_drawio(&s).unwrap();
+    let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let n = &session.pages()[0].nodes[1];
+    assert_eq!(n.layer, 1);
+    assert_eq!(n.group_id, None);
 }
