@@ -1131,7 +1131,7 @@ fn editor_internal(
                         $window.set_error(Default::default());
                         let result:Result<()>=match $state.flush() { Ok(()) => $body, Err(e) => Err(e) };
                         if $state.sync(&$window).is_err()||result.is_err(){
-                            $window.set_error(if $window.get_rtl(){"تعذر تنفيذ العملية. تحقق من القيم أو اختر اسم ملف جديدًا."}else{"Could not complete the action. Check the values or choose a new filename."}.into());
+                            $window.set_error(if $window.get_rtl(){"تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا."}else{"Could not complete the action. Check the values or choose a new filename."}.into());
                         }
                     }
                 });
@@ -1170,7 +1170,7 @@ fn editor_internal(
                     w.set_can_redo(s.session.can_redo());
                     w.set_error(
                         if w.get_rtl() {
-                            "تعذر تنفيذ العملية. تحقق من القيم أو اختر اسم ملف جديدًا."
+                            "تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا."
                         } else {
                             "Could not complete the action. Check the values or choose a new filename."
                         }
@@ -1214,7 +1214,7 @@ fn editor_internal(
                     w.set_can_redo(s.session.can_redo());
                     w.set_error(
                         if w.get_rtl() {
-                            "تعذر عرض الصفحة المحددة."
+                            "تعذّر عرض الصفحة المحددة."
                         } else {
                             "Could not display the selected page."
                         }
@@ -1249,7 +1249,7 @@ fn editor_internal(
                 if s.sync(&w).is_err() || result.is_err() {
                     w.set_error(
                         if w.get_rtl() {
-                            "تعذر تنفيذ العملية. تحقق من القيم أو اختر اسم ملف جديدًا."
+                            "تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا."
                         } else {
                             "Could not complete the action. Check the values or choose a new filename."
                         }
@@ -1285,7 +1285,7 @@ fn editor_internal(
             if s.sync(&w).is_err() || result.is_err() {
                 w.set_error(
                     if w.get_rtl() {
-                        "تعذر تعديل الرسم"
+                        "تعذّر تعديل الرسم"
                     } else {
                         "Unable to edit diagram"
                     }
