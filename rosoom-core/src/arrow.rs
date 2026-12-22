@@ -86,6 +86,7 @@ pub fn border_inset(
             crate::edit::Port::East | crate::edit::Port::West => half * (hyp / h),
             crate::edit::Port::North | crate::edit::Port::South => half * (hyp / w),
             crate::edit::Port::Center => 0.0,
+            crate::edit::Port::Fraction(..) => half,
         };
         return miter.min(half * 4.0);
     }
@@ -493,7 +494,7 @@ fn port_basis(port: crate::edit::Port, rot_deg: f32) -> ((f32, f32), (f32, f32))
         crate::edit::Port::West => (-1.0, 0.0),
         crate::edit::Port::South => (0.0, 1.0),
         crate::edit::Port::North => (0.0, -1.0),
-        crate::edit::Port::Center => (1.0, 0.0),
+        crate::edit::Port::Center | crate::edit::Port::Fraction(..) => (1.0, 0.0),
     };
     let (s, c) = rot_deg.to_radians().sin_cos();
     let rn = (nx * c - ny * s, nx * s + ny * c);
@@ -514,7 +515,10 @@ pub fn resolve_shared_endpoints(edges: &[MultiEdgeInput]) -> MultiEdgeResolution
             continue;
         }
         if let Some(att) = edge.from
-            && att.port != crate::edit::Port::Center
+            && !matches!(
+                att.port,
+                crate::edit::Port::Center | crate::edit::Port::Fraction(..)
+            )
         {
             leave_groups
                 .entry((att.node_id, att.port))
@@ -522,7 +526,10 @@ pub fn resolve_shared_endpoints(edges: &[MultiEdgeInput]) -> MultiEdgeResolution
                 .push(ei);
         }
         if let Some(att) = edge.to
-            && att.port != crate::edit::Port::Center
+            && !matches!(
+                att.port,
+                crate::edit::Port::Center | crate::edit::Port::Fraction(..)
+            )
         {
             arrive_groups
                 .entry((att.node_id, att.port))
