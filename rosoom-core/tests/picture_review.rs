@@ -325,21 +325,29 @@ fn picture_bounds_must_include_curved_edge_label() {
 
         let page = &s.pages()[0];
         let bounds = page.picture_bounds();
-        let expected_left = if rtl {
-            140. - 36. - 60.
-        } else {
-            140. + 36. - 60.
-        };
-        let expected_right = if rtl {
-            140. - 36. + 60.
-        } else {
-            140. + 36. + 60.
-        };
+        let lowered = page.lower().unwrap();
+        let lbl = lowered
+            .items
+            .iter()
+            .find_map(|i| match i {
+                rosoom_core::Item::Text(t) if t.text == label => Some(t),
+                _ => None,
+            })
+            .expect("curved edge label must be emitted");
+        let expected_left = lbl.bounds.x;
+        let expected_right = lbl.bounds.x + lbl.bounds.w;
+        let expected_top = lbl.bounds.y;
+        let expected_bottom = lbl.bounds.y + lbl.bounds.h;
         assert!(
-            bounds.x <= expected_left && bounds.x + bounds.w >= expected_right,
-            "curved edge label [{expected_left}, {expected_right}] clipped by picture_bounds [{}, {}] (rtl={rtl})",
+            bounds.x <= expected_left
+                && bounds.x + bounds.w >= expected_right
+                && bounds.y <= expected_top
+                && bounds.y + bounds.h >= expected_bottom,
+            "curved edge label [{expected_left}, {expected_right}]x[{expected_top}, {expected_bottom}] clipped by picture_bounds [{}, {}]x[{}, {}] (rtl={rtl})",
             bounds.x,
-            bounds.x + bounds.w
+            bounds.x + bounds.w,
+            bounds.y,
+            bounds.y + bounds.h,
         );
     }
 }

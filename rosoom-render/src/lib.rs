@@ -5,6 +5,7 @@ pub use resvg::tiny_skia as sk;
 use rosoom_core::*;
 use sk::{FillRule, Mask, Paint, Pixmap, Point, SpreadMode};
 mod picture;
+mod sharp;
 mod text;
 pub use nosos_text::FontRegistry;
 pub use picture::picture;
@@ -1019,27 +1020,147 @@ impl Painter<'_> {
                 tr,
                 mask,
             ),
-            Item::Connector { points, stroke } => {
-                ensure!(points.len() >= 2, "connector endpoints");
-                let mut p = PathBuilder::new();
-                p.move_to(points[0].0, points[0].1);
-                for &(x, y) in &points[1..] {
-                    p.line_to(x, y)
-                }
-                let Some(path) = p.finish() else {
-                    return Ok(());
-                };
-                self.paint(
-                    &path,
-                    None,
-                    Some(stroke),
-                    rosoom_core::FillRule::Winding,
-                    tr,
-                    mask,
-                )
-            }
+            Item::Connector { points, stroke } => self.paint_connector(points, stroke, tr, mask),
         }
     }
+    fn paint_connector(
+        &mut self,
+        points: &[(f32, f32)],
+        stroke: &Stroke,
+        tr: Transform,
+        mask: Option<&Mask>,
+    ) -> Result<()> {
+        ensure!(
+            points.len() >= 2 && points.iter().all(|&(x, y)| x.is_finite() && y.is_finite()),
+            "connector endpoints"
+        );
+        ensure!(
+            stroke.width > 0.
+                && stroke.width <= 512.
+                && stroke.dash.len() <= 64
+                && stroke.dash.iter().all(|v| *v >= 0.5 && v.is_finite()),
+            "invalid stroke"
+        );
+
+        // Compute user-space visible viewport box for offscreen culling & clipping huge dashed lines.
+        let mut clip_for_build: Option<Box2> = None;
+        if let Some(inv) = tr.invert() {
+            let w = self.pix.width() as f32;
+            let h = self.pix.height() as f32;
+            let mut corners = [
+                Point::from_xy(0.0, 0.0),
+                Point::from_xy(w, 0.0),
+                Point::from_xy(w, h),
+                Point::from_xy(0.0, h),
+            ];
+            inv.map_points(&mut corners);
+            let mut vx0 = f32::INFINITY;
+            let mut vy0 = f32::INFINITY;
+            let mut vx1 = f32::NEG_INFINITY;
+            let mut vy1 = f32::NEG_INFINITY;
+            for c in corners {
+                vx0 = vx0.min(c.x);
+                vy0 = vy0.min(c.y);
+                vx1 = vx1.max(c.x);
+                vy1 = vy1.max(c.y);
+            }
+            if vx0.is_finite() && vy0.is_finite() && vx1.is_finite() && vy1.is_finite() {
+                let head_pad = (stroke.width * 8.0 + 32.0).max(48.0);
+                let vis = Box2::new(
+                    vx0 - head_pad,
+                    vy0 - head_pad,
+                    (vx1 - vx0) + head_pad * 2.0,
+                    (vy1 - vy0) + head_pad * 2.0,
+                );
+                let mut px0 = f32::INFINITY;
+                let mut py0 = f32::INFINITY;
+                let mut px1 = f32::NEG_INFINITY;
+                let mut py1 = f32::NEG_INFINITY;
+                for &(x, y) in points {
+                    px0 = px0.min(x);
+                    py0 = py0.min(y);
+                    px1 = px1.max(x);
+                    py1 = py1.max(y);
+                }
+                // Offscreen fast cull (accounting for curve bulge & stroke margin).
+                let bulge = if matches!(
+                    stroke.curve,
+                    ConnectorCurve::SmoothCubic | ConnectorCurve::Curved
+                ) {
+                    (px1 - px0).max(py1 - py0) * 0.5 + head_pad
+                } else {
+                    head_pad
+                };
+                if px1 + bulge < vis.x
+                    || px0 - bulge > vis.x + vis.w
+                    || py1 + bulge < vis.y
+                    || py0 - bulge > vis.y + vis.h
+                {
+                    return Ok(());
+                }
+                // Only pass clip when a dashed connector extends beyond the visible viewport
+                // (so normal in-view connectors stay viewport-independent in the geometry cache).
+                if !stroke.dash.is_empty()
+                    && (px0 < vis.x || px1 > vis.x + vis.w || py0 < vis.y || py1 > vis.y + vis.h)
+                {
+                    clip_for_build = Some(vis);
+                }
+            }
+        }
+
+        let built = cached_build_connector(points, stroke, clip_for_build)?;
+        let mut paint = Paint::default();
+        paint.set_color(rgba(stroke.color));
+        paint.shader.apply_opacity(self.alpha);
+        let px = self.solid(stroke.color[3]);
+
+        for path in &built.shaft_paths {
+            self.budget = self.budget.checked_sub(path.len()).ok_or(WorkLimit)?;
+            ensure!(
+                path.bounds().transform(tr).is_some(),
+                "invalid device bounds"
+            );
+            if !built.is_curved
+                && let Some((dev_path, dev_w)) =
+                    sharp::snap_orthogonal_line_in_device(path, stroke.width, built.shaft_cap, tr)
+            {
+                let st = sk::Stroke {
+                    width: dev_w,
+                    dash: None,
+                    line_cap: built.shaft_cap,
+                    line_join: built.shaft_join,
+                    miter_limit: stroke.miter.clamp(1., 32.),
+                };
+                self.stroke(&dev_path, &paint, px, &st, Transform::identity(), mask)?;
+            } else {
+                let st = sk::Stroke {
+                    width: stroke.width,
+                    dash: None,
+                    line_cap: built.shaft_cap,
+                    line_join: built.shaft_join,
+                    miter_limit: stroke.miter.clamp(1., 32.),
+                };
+                self.stroke(path, &paint, px, &st, tr, mask)?;
+            }
+        }
+        for path in &built.head_fills {
+            self.budget = self.budget.checked_sub(path.len()).ok_or(WorkLimit)?;
+            self.fill(path, &paint, px, FillRule::Winding, tr, mask)?;
+        }
+        for path in &built.head_strokes {
+            self.budget = self.budget.checked_sub(path.len()).ok_or(WorkLimit)?;
+            let st = sk::Stroke {
+                width: built.head_stroke_width,
+                dash: None,
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                miter_limit: 4.0,
+            };
+            self.stroke(path, &paint, px, &st, tr, mask)?;
+        }
+        Ok(())
+    }
+
     fn paint(
         &mut self,
         path: &Path,
@@ -1054,6 +1175,13 @@ impl Painter<'_> {
             path.bounds().transform(tr).is_some(),
             "invalid device bounds"
         );
+        // Whole-pixel sharpness for axis-aligned straight borders (rects & roundRects):
+        // snap both fill and stroke together so straight edges have zero grey fuzz while
+        // rounded corners remain smoothly anti-aliased.
+        let snapped = stroke
+            .filter(|s| !s.preserve_border && s.dash.is_empty() && !s.start_arrow && !s.end_arrow)
+            .and_then(|s| sharp::snap_rect_transform(path, s.width, tr));
+        let draw_tr = snapped.map_or(tr, |(t, _)| t);
         if let Some(f) = fill {
             let tile = if let Fill::Hatch {
                 foreground,
@@ -1173,7 +1301,7 @@ impl Painter<'_> {
                     }
                 };
                 paint.shader.apply_opacity(me.alpha);
-                me.fill(path, &paint, px, rule, tr, mask)
+                me.fill(path, &paint, px, rule, draw_tr, mask)
             });
             // Keep the outline of a shape whose fill does not fit.
             match result {
@@ -1204,8 +1332,17 @@ impl Painter<'_> {
                 dash = sk::StrokeDash::new(s.dash.clone(), s.dash_offset);
             }
         }
+        let (stroke_width, stroke_tr, stroke_path_owned) = if let Some((s_tr, dev_w)) = snapped {
+            if let Some(dev_path) = path.clone().transform(s_tr) {
+                (dev_w, Transform::identity(), Some(dev_path))
+            } else {
+                (s.width, draw_tr, None)
+            }
+        } else {
+            (s.width, draw_tr, None)
+        };
         let st = sk::Stroke {
-            width: s.width,
+            width: stroke_width,
             dash,
             line_cap: s.cap,
             line_join: s.join,
@@ -1215,7 +1352,14 @@ impl Painter<'_> {
         paint.set_color(rgba(s.color));
         paint.shader.apply_opacity(self.alpha);
         let px = self.solid(s.color[3]);
-        self.stroke(path, &paint, px, &st, tr, mask)?;
+        self.stroke(
+            stroke_path_owned.as_ref().unwrap_or(path),
+            &paint,
+            px,
+            &st,
+            stroke_tr,
+            mask,
+        )?;
         if pts.len() < 2 {
             return Ok(());
         }
@@ -1280,4 +1424,265 @@ impl Painter<'_> {
         }
         Ok(())
     }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ConnectorStrokeKey {
+    width: u32,
+    dash_offset: u32,
+    start_inset: u32,
+    end_inset: u32,
+    start_size: Option<u32>,
+    end_size: Option<u32>,
+    label_gap: Option<[u32; 4]>,
+    curve: (u8, u32),
+    flags: u32,
+    dash: Vec<u32>,
+}
+
+impl ConnectorStrokeKey {
+    fn from_stroke(s: &Stroke) -> Self {
+        let curve = match s.curve {
+            ConnectorCurve::Straight => (0, 0),
+            ConnectorCurve::SmoothCubic => (1, 0),
+            ConnectorCurve::Curved => (2, 0),
+            ConnectorCurve::Rounded { radius } => (3, radius.to_bits()),
+        };
+        let cap = match s.cap {
+            LineCap::Butt => 0u32,
+            LineCap::Round => 1,
+            LineCap::Square => 2,
+        };
+        let join = match s.join {
+            LineJoin::Miter => 0u32,
+            LineJoin::MiterClip => 1,
+            LineJoin::Round => 2,
+            LineJoin::Bevel => 3,
+        };
+        let flags = u32::from(s.start_arrow)
+            | (u32::from(s.end_arrow) << 1)
+            | (u32::from(s.start_fill) << 2)
+            | (u32::from(s.end_fill) << 3)
+            | (u32::from(s.sleek) << 4)
+            | ((s.start_kind as u32) << 5)
+            | ((s.end_kind as u32) << 12)
+            | (cap << 19)
+            | (join << 21);
+        Self {
+            width: s.width.to_bits(),
+            dash_offset: s.dash_offset.to_bits(),
+            start_inset: s.start_inset.to_bits(),
+            end_inset: s.end_inset.to_bits(),
+            start_size: s.start_size.map(f32::to_bits),
+            end_size: s.end_size.map(f32::to_bits),
+            label_gap: s
+                .label_gap
+                .map(|g| [g.x.to_bits(), g.y.to_bits(), g.w.to_bits(), g.h.to_bits()]),
+            curve,
+            flags,
+            dash: s.dash.iter().map(|v| v.to_bits()).collect(),
+        }
+    }
+
+    fn matches_stroke(&self, s: &Stroke) -> bool {
+        if self.width != s.width.to_bits()
+            || self.dash_offset != s.dash_offset.to_bits()
+            || self.start_inset != s.start_inset.to_bits()
+            || self.end_inset != s.end_inset.to_bits()
+            || self.start_size != s.start_size.map(f32::to_bits)
+            || self.end_size != s.end_size.map(f32::to_bits)
+            || self.dash.len() != s.dash.len()
+        {
+            return false;
+        }
+        let curve = match s.curve {
+            ConnectorCurve::Straight => (0, 0),
+            ConnectorCurve::SmoothCubic => (1, 0),
+            ConnectorCurve::Curved => (2, 0),
+            ConnectorCurve::Rounded { radius } => (3, radius.to_bits()),
+        };
+        if self.curve != curve {
+            return false;
+        }
+        let gap = s
+            .label_gap
+            .map(|g| [g.x.to_bits(), g.y.to_bits(), g.w.to_bits(), g.h.to_bits()]);
+        if self.label_gap != gap {
+            return false;
+        }
+        let cap = match s.cap {
+            LineCap::Butt => 0u32,
+            LineCap::Round => 1,
+            LineCap::Square => 2,
+        };
+        let join = match s.join {
+            LineJoin::Miter => 0u32,
+            LineJoin::MiterClip => 1,
+            LineJoin::Round => 2,
+            LineJoin::Bevel => 3,
+        };
+        let flags = u32::from(s.start_arrow)
+            | (u32::from(s.end_arrow) << 1)
+            | (u32::from(s.start_fill) << 2)
+            | (u32::from(s.end_fill) << 3)
+            | (u32::from(s.sleek) << 4)
+            | ((s.start_kind as u32) << 5)
+            | ((s.end_kind as u32) << 12)
+            | (cap << 19)
+            | (join << 21);
+        self.flags == flags
+            && self
+                .dash
+                .iter()
+                .zip(&s.dash)
+                .all(|(&a, &b)| a == b.to_bits())
+    }
+}
+
+struct CachedConnector {
+    hash: u64,
+    points: Vec<(u32, u32)>,
+    stroke: ConnectorStrokeKey,
+    clip: Option<[u32; 4]>,
+    built: std::sync::Arc<rosoom_core::arrow::BuiltConnector>,
+}
+
+const CONNECTOR_CACHE_BUCKETS: usize = 2048;
+
+struct ConnectorCache {
+    buckets: Vec<[Option<CachedConnector>; 2]>,
+    toggle: u64,
+}
+
+impl ConnectorCache {
+    fn new() -> Self {
+        let mut buckets = Vec::with_capacity(CONNECTOR_CACHE_BUCKETS);
+        for _ in 0..CONNECTOR_CACHE_BUCKETS {
+            buckets.push([None, None]);
+        }
+        Self { buckets, toggle: 0 }
+    }
+}
+
+thread_local! {
+    static CONNECTOR_CACHE: std::cell::RefCell<ConnectorCache> =
+        std::cell::RefCell::new(ConnectorCache::new());
+}
+
+#[inline]
+fn fnv_u32(mut h: u64, v: u32) -> u64 {
+    h ^= u64::from(v);
+    h.wrapping_mul(0x100000001b3)
+}
+
+fn hash_connector(points: &[(f32, f32)], s: &Stroke, clip: Option<[u32; 4]>) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    h = fnv_u32(h, points.len() as u32);
+    for &(x, y) in points {
+        h = fnv_u32(h, x.to_bits());
+        h = fnv_u32(h, y.to_bits());
+    }
+    h = fnv_u32(h, s.width.to_bits());
+    h = fnv_u32(h, s.dash_offset.to_bits());
+    h = fnv_u32(h, s.start_inset.to_bits());
+    h = fnv_u32(h, s.end_inset.to_bits());
+    h = fnv_u32(h, s.start_size.map_or(0, f32::to_bits));
+    h = fnv_u32(h, s.end_size.map_or(0, f32::to_bits));
+    h = fnv_u32(
+        h,
+        u32::from(s.start_arrow)
+            | (u32::from(s.end_arrow) << 1)
+            | (u32::from(s.start_fill) << 2)
+            | (u32::from(s.end_fill) << 3)
+            | (u32::from(s.sleek) << 4)
+            | ((s.start_kind as u32) << 5)
+            | ((s.end_kind as u32) << 12),
+    );
+    match s.curve {
+        ConnectorCurve::Straight => h = fnv_u32(h, 0),
+        ConnectorCurve::SmoothCubic => h = fnv_u32(h, 1),
+        ConnectorCurve::Curved => h = fnv_u32(h, 2),
+        ConnectorCurve::Rounded { radius } => {
+            h = fnv_u32(h, 3);
+            h = fnv_u32(h, radius.to_bits());
+        }
+    }
+    if let Some(g) = s.label_gap {
+        h = fnv_u32(h, g.x.to_bits());
+        h = fnv_u32(h, g.y.to_bits());
+        h = fnv_u32(h, g.w.to_bits());
+        h = fnv_u32(h, g.h.to_bits());
+    }
+    for &d in &s.dash {
+        h = fnv_u32(h, d.to_bits());
+    }
+    if let Some(c) = clip {
+        for v in c {
+            h = fnv_u32(h, v);
+        }
+    }
+    h
+}
+
+fn cached_build_connector(
+    points: &[(f32, f32)],
+    stroke: &Stroke,
+    clip: Option<Box2>,
+) -> Result<std::sync::Arc<rosoom_core::arrow::BuiltConnector>> {
+    if points.len() > 64 {
+        return Ok(std::sync::Arc::new(
+            rosoom_core::arrow::build_connector_clipped(points, stroke, clip)?,
+        ));
+    }
+    let clip_bits = clip.map(|c| [c.x.to_bits(), c.y.to_bits(), c.w.to_bits(), c.h.to_bits()]);
+    let hash = hash_connector(points, stroke, clip_bits);
+    let bucket_idx = (hash as usize) & (CONNECTOR_CACHE_BUCKETS - 1);
+
+    let hit = CONNECTOR_CACHE.with(|cell| {
+        let cache = cell.borrow();
+        for entry in cache.buckets[bucket_idx].iter().flatten() {
+            if entry.hash == hash
+                && entry.clip == clip_bits
+                && entry.points.len() == points.len()
+                && entry
+                    .points
+                    .iter()
+                    .zip(points)
+                    .all(|(&(ax, ay), &(bx, by))| ax == bx.to_bits() && ay == by.to_bits())
+                && entry.stroke.matches_stroke(stroke)
+            {
+                return Some(std::sync::Arc::clone(&entry.built));
+            }
+        }
+        None
+    });
+    if let Some(built) = hit {
+        return Ok(built);
+    }
+
+    let built = std::sync::Arc::new(rosoom_core::arrow::build_connector_clipped(
+        points, stroke, clip,
+    )?);
+    CONNECTOR_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        cache.toggle = cache.toggle.wrapping_add(1);
+        let slot = if cache.buckets[bucket_idx][0].is_none() {
+            0
+        } else if cache.buckets[bucket_idx][1].is_none() {
+            1
+        } else {
+            (cache.toggle as usize) & 1
+        };
+        cache.buckets[bucket_idx][slot] = Some(CachedConnector {
+            hash,
+            points: points
+                .iter()
+                .map(|&(x, y)| (x.to_bits(), y.to_bits()))
+                .collect(),
+            stroke: ConnectorStrokeKey::from_stroke(stroke),
+            clip: clip_bits,
+            built: std::sync::Arc::clone(&built),
+        });
+    });
+    Ok(built)
 }

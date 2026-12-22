@@ -260,7 +260,12 @@ fn connector_style_survives_drawio_and_svg() {
         reopened.resolve_edge_points(0, edge.id)
     );
     let svg = write::write_svg(&reopened, 0).unwrap();
-    assert!(svg.contains("<polygon ") && svg.contains("<polyline ") && svg.contains("#2686eb"));
+    assert!(
+        !svg.contains("marker")
+            && svg.contains(r##"fill="#2686eb""##)
+            && svg.matches(r##"stroke="#2686eb""##).count() >= 2,
+        "expected filled diamond start head + stroked open end head & shaft in #2686eb: {svg}"
+    );
     rosoom_core::parse(svg.as_bytes()).unwrap();
     session.delete_node(0, a).unwrap();
     let detached = write::write_drawio(&session).unwrap();
