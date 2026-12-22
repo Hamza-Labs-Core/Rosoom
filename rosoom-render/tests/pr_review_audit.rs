@@ -91,7 +91,21 @@ fn check1_roundtrip_preservation() {
         .unwrap()
         .replace("x=\"300\" y=\"160\"", "x=\"315\" y=\"170\"");
     assert!(saved.contains(&expected), "{saved}");
-    assert!(saved.contains(inner_page2));
+    let untouched =
+        format!(r#"<diagram id="d-comp-2" name="CompressedPage">{compressed}</diagram>"#);
+    assert!(saved.contains(&untouched));
+    let mut edited = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    edited
+        .move_node(1, edited.pages()[1].nodes[0].id, 5., 7.)
+        .unwrap();
+    let changed = write_drawio(&edited).unwrap();
+    assert!(changed.contains(&inner_page2.replace(r#"x="20" y="20""#, r#"x="25" y="27""#)));
+    if let Some(dir) = std::env::var_os("ROSOOM_COMPARE_PAGES") {
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("original-compression.drawio"), &saved).unwrap();
+        std::fs::write(dir.join("after-edit.drawio"), changed).unwrap();
+    }
     let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
     let child = &again.pages()[0]
         .nodes

@@ -421,3 +421,48 @@ fn fitted_art_keeps_its_position_inside_a_moved_frame() {
     assert!(logo.group_id.is_some());
     assert_eq!(logo.bounds, bounds);
 }
+
+fn edited_fallback() -> (String, Library) {
+    let mut session = DiagramSession::new_blank(400., 240.).unwrap();
+    session
+        .drop_product(0, 0, &PRODUCTS[0], 70., 80., false)
+        .unwrap();
+    let xml = write_drawio(&session).unwrap();
+    let zip = make_zip(&[("s3.svg", SIMPLE_SVG)]);
+    (xml, Library::from_zip("aws", &zip, |_, _| true).unwrap())
+}
+
+#[test]
+fn replacement_with_stale_fallback_marker_belongs_to_user() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let (xml, mut set) = edited_fallback();
+    let data = STANDARD.encode(
+        String::from_utf8(SIMPLE_SVG.to_vec())
+            .unwrap()
+            .replace("#123456", "#ed1435"),
+    );
+    let (_, tail) = xml.split_once("image=data:image/svg+xml,").unwrap();
+    let changed = xml.replace(tail.split(';').next().unwrap(), &data);
+    let mut session = DiagramSession::from_drawio(changed.as_bytes()).unwrap();
+    session.apply_icons(&mut set, false);
+    assert!(write_svg(&session, 0).unwrap().contains("#ed1435"));
+    assert!(write_drawio(&session).unwrap().contains(&data));
+}
+
+#[test]
+fn installed_art_does_not_inherit_placeholder_transforms() {
+    let (xml, mut set) = edited_fallback();
+    let flipped = xml.replace(
+        "rosoomFallback=1;",
+        "rosoomFallback=1;flipH=1;flipV=1;rotation=90;",
+    );
+    let mut session = DiagramSession::from_drawio(flipped.as_bytes()).unwrap();
+    session.apply_icons(&mut set, false);
+    let saved = write_drawio(&session).unwrap();
+    assert!(
+        !saved.contains("flipH=1") && !saved.contains("flipV=1") && !saved.contains("rotation=90")
+    );
+    let reopened = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    assert_eq!(reopened.pages()[0].nodes[0].rotation_deg, 0.);
+    assert!(write_svg(&reopened, 0).unwrap().contains("#123456"));
+}

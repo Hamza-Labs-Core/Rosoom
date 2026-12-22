@@ -423,13 +423,39 @@ pub fn category(raw: &str) -> &'static str {
     }
     "Service"
 }
+/// Only the exact symbol we generated may be upgraded. draw.io can
+/// replace a picture without clearing the custom marker on its cell.
+pub(crate) fn has_product_picture(raw: &str) -> bool {
+    if !raw.contains("rosoomProduct=") {
+        return false;
+    }
+    let Some((url, tail)) = crate::embedded::source(raw) else {
+        return false;
+    };
+    if !raw.split(';').any(|v| v == "rosoomFallback=1") {
+        return true;
+    }
+    let Ok(expected) = symbol_svg(category(raw), SIGN_INK) else {
+        return true;
+    };
+    let encoded = if let Some(data) = url.strip_prefix("data:image/svg+xml,") {
+        if data.starts_with('%') || data.starts_with('<') {
+            return !percent_encoding::percent_decode_str(data).eq(expected.bytes());
+        }
+        data
+    } else if url == "data:image/svg+xml"
+        && let Some(data) = tail.strip_prefix("base64,")
+    {
+        data.split(';').next().unwrap_or_default()
+    } else {
+        return true;
+    };
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    encoded != STANDARD.encode(expected)
+}
 pub(crate) fn service_name(raw: &str, label: &str) -> Option<String> {
     let (set, _) = product_key(raw)?;
-    if (raw.contains("rosoomProduct=")
-        && raw.contains("image=data:image/")
-        && !raw.contains("rosoomFallback=1;"))
-        || matches!(set, "kubernetes" | "local")
-    {
+    if has_product_picture(raw) || matches!(set, "kubernetes" | "local") {
         return None;
     }
     let name = display_name(raw)?;
@@ -461,7 +487,20 @@ pub(crate) fn inline_art(raw: &str, mime: &str, encoded: &str) -> Arc<str> {
     for pair in raw.split(';').filter(|p| !p.is_empty()) {
         if !matches!(
             pair.split_once('=').map(|p| p.0),
-            Some("shape" | "aspect" | "image" | "fillColor" | "strokeColor" | "rosoomFallback")
+            Some(
+                "shape"
+                    | "aspect"
+                    | "image"
+                    | "fillColor"
+                    | "strokeColor"
+                    | "rosoomFallback"
+                    | "flipH"
+                    | "flipV"
+                    | "rotation"
+                    | "direction"
+                    | "imageFlipH"
+                    | "imageFlipV"
+            )
         ) {
             out.push_str(pair);
             out.push(';');

@@ -1313,17 +1313,16 @@ impl DiagramSession {
     pub fn apply_icons(&mut self, set: &mut crate::cloud::Library, dark: bool) {
         for n in self.pages.iter_mut().flat_map(|p| p.nodes.iter_mut()) {
             if let Some(raw) = n.cloud_style.as_deref() {
-                if raw.contains("rosoomProduct=")
-                    && raw.contains("image=data:image/")
-                    && !raw.contains("rosoomFallback=1;")
-                {
+                if crate::cloud::has_product_picture(raw) {
                     continue;
                 }
                 if let Some(art) = set.lookup_variant(raw, dark) {
+                    n.rotation_deg = 0.;
                     n.cloud_style = Some(crate::cloud::portable_style(raw, set.artwork(raw, dark)));
                     n.art = Some(art);
                     n.picture = None;
                 } else if let Some(png) = set.lookup_png(raw, dark) {
+                    n.rotation_deg = 0.;
                     n.art = None;
                     n.cloud_style = Some(crate::cloud::inline_art(raw, "png", png.data()));
                     n.picture = Some(png.0);

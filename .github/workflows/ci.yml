@@ -156,6 +156,15 @@ jobs:
             --out-dir "$WORK/variants"
       - name: Round-trip benchmark cells through the editor
         run: ROSOOM_COMPARE_FIXTURES="${{ runner.temp }}/drawio-compare/variants/full" cargo test --release --locked -j 4 -p rosoom-render --test pr_review_audit comparison_files_survive_editing
+      - name: Open untouched and edited compressed pages in draw.io Desktop
+        run: |
+          WORK="${{ runner.temp }}/drawio-compare/pages"
+          ROSOOM_COMPARE_PAGES="$WORK" cargo test --release --locked -j 4 -p rosoom-render --test pr_review_audit check1_roundtrip_preservation
+          for file in original-compression after-edit; do
+            xvfb-run -a drawio --no-sandbox --disable-gpu --export --timeout 30 \
+              --format png --page-index 2 --output "$WORK/$file.png" "$WORK/$file.drawio"
+            test -s "$WORK/$file.png"
+          done
       - name: Render diagrams with Rosoom
         run: |
           WORK="${{ runner.temp }}/drawio-compare"
