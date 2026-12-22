@@ -213,3 +213,127 @@ fn individual_encoded_limit_preserves_bad_data() -> anyhow::Result<()> {
         "A".repeat(16 * 1024 * 1024 + 1)
     ))
 }
+
+#[test]
+fn picture_clipboard_survives_without_source_cells() -> anyhow::Result<()> {
+    use rosoom_core::write::write_drawio;
+    let uri = |mime: &str| {
+        let start = SAMPLE.find(mime).unwrap();
+        SAMPLE[start..].split(';').next().unwrap()
+    };
+    for (url, label) in [
+        (JPEG, false),
+        (uri("data:image/png,"), false),
+        (uri("data:image/svg+xml,"), false),
+        (uri("data:image/png,"), true),
+        ("data:image/png,bad!", false),
+        ("data:image/webp,AAAA", false),
+        ("https://example.invalid/photo", false),
+    ] {
+        let mut xml = image(url);
+        if label {
+            xml = xml.replace(
+                "shape=image;",
+                "shape=label;imageAlign=right;imageWidth=32;",
+            );
+        }
+        let mut s = DiagramSession::from_drawio(xml.as_bytes())?;
+        let src = s.pages()[0].nodes[0].clone();
+
+        let check = |session: &DiagramSession, count: usize| -> anyhow::Result<()> {
+            let saved = write_drawio(session)?;
+            assert_eq!(saved.matches(url).count(), count);
+            let reopened = DiagramSession::from_drawio(saved.as_bytes())?;
+            assert_eq!(write_drawio(&reopened)?.matches(url).count(), count);
+            let d = parse(saved.as_bytes())?;
+            let pictures = d
+                .pages
+                .iter()
+                .flat_map(|p| &p.items)
+                .filter(|i| match i {
+                    Item::Placeholder { .. } | Item::Group { .. } => true,
+                    Item::Shape(s) => matches!(s.fill, Some(rosoom_core::Fill::Image { .. })),
+                    _ => false,
+                })
+                .count();
+            assert_eq!(pictures, count, "{url}");
+            if label {
+                assert_eq!(
+                    saved
+                        .matches("shape=label;imageAlign=right;imageWidth=32;")
+                        .count(),
+                    count
+                );
+            }
+            Ok(())
+        };
+        let duplicate = s.paste_nodes(0, 0, std::slice::from_ref(&src), 230., 10.)?[0];
+        check(&s, 2)?;
+        s.delete_node(0, duplicate)?;
+        check(&s, 1)?;
+        assert!(s.undo());
+        check(&s, 2)?;
+        let page = s.add_page("Other", 640., 480.)?;
+        s.paste_nodes(page, 0, std::slice::from_ref(&src), 230., 10.)?;
+        check(&s, 3)?;
+        s.delete_node(0, src.id)?;
+        check(&s, 2)?;
+        s.paste_nodes(0, 0, std::slice::from_ref(&src), 0., 0.)?;
+        check(&s, 3)?;
+        let mut blank = DiagramSession::new_blank(640., 480.)?;
+        blank.paste_nodes(0, 0, std::slice::from_ref(&src), 230., 10.)?;
+        drop(s);
+        drop(src);
+        check(&blank, 1)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn paste_is_one_checked_edit_in_input_order() -> anyhow::Result<()> {
+    let mut s = DiagramSession::from_drawio(SAMPLE.as_bytes())?;
+    let nodes = s.pages()[0].nodes.clone();
+    let mut invalid = nodes.clone();
+    invalid[2].bounds.x = f32::NAN;
+    let rev = s.revision();
+    assert!(s.paste_nodes(0, 0, &invalid, 0., 0.).is_err());
+    assert_eq!(s.revision(), rev);
+    assert_eq!(s.pages()[0].nodes, nodes);
+    let ids = s.paste_nodes(0, 0, &nodes, 0., 140.)?;
+    for (i, copy) in s.pages()[0].nodes[3..].iter().enumerate() {
+        assert_eq!(copy.id, ids[i]);
+        let mut expected = nodes[i].clone();
+        expected.id = ids[i];
+        expected.bounds.y += 140.;
+        assert_eq!(copy, &expected);
+    }
+    assert!(s.undo());
+    assert_eq!(s.pages()[0].nodes, nodes);
+    assert!(s.redo());
+    let out = rosoom_core::write::write_drawio(&s)?;
+    assert_eq!(out.matches("image=data:image/").count(), 6);
+    Ok(())
+}
+
+#[test]
+fn pasted_children_use_destination_ids_even_if_parent_comes_last() -> anyhow::Result<()> {
+    use rosoom_core::Box2;
+    let mut source = DiagramSession::from_drawio(image(JPEG).as_bytes())?;
+    let id = source.add_frame(0, Box2::new(0., 0., 300., 200.), "Group")?;
+    let mut nodes = source.pages()[0].nodes.clone();
+    nodes[0].group_id = Some(id);
+    let mut dst = DiagramSession::new_blank(900., 500.)?;
+    dst.add_frame(0, Box2::new(0., 0., 50., 50.), "Other")?;
+    let ids = dst.paste_nodes(0, 0, &nodes, 400., 0.)?;
+    assert_ne!(ids[1], id);
+    assert_eq!(dst.pages()[0].nodes[1].group_id, Some(ids[1]));
+    let xml = rosoom_core::write::write_drawio(&dst)?;
+    assert!(xml.contains(JPEG));
+    let reopened = DiagramSession::from_drawio(xml.as_bytes())?;
+    let n = &reopened.pages()[0].nodes;
+    assert_eq!(
+        n.iter().find(|n| n.bounds.w == 180.).unwrap().group_id,
+        Some(n.iter().find(|n| n.label == "Group").unwrap().id)
+    );
+    Ok(())
+}

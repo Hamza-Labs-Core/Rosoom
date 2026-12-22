@@ -1148,7 +1148,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         page.origin = crate::preserve::Origin::capture(
             m,
             diagrams.next(),
-            crate::write::canonical_page(&page, pages.len())?,
+            crate::write::canonical_page(&page, pages.len(), false)?,
             keys,
         );
         pages.push(page);

@@ -22,6 +22,8 @@ pub(crate) enum Content {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Picture {
     pub content: Content,
+    /// Immutable draw.io style including the original URI, even if decoding failed.
+    pub style: Arc<str>,
     pub label: bool,
     size: (f32, f32),
     spacing: f32,
@@ -206,6 +208,7 @@ impl Budget {
                 .clamp(0., 8192.)
         };
         Some(Arc::new(Picture {
+            style: raw.into(),
             content,
             label: get("shape") == Some("label") || raw.starts_with("label;"),
             size: (n("imageWidth", 24.), n("imageHeight", 24.)),

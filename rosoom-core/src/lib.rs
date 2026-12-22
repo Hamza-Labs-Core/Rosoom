@@ -374,8 +374,7 @@ pub use formats::svg::{
 
 /// Maximum source bytes, including pictures retained for lossless save.
 pub const MAX_DOCUMENT_BYTES: usize = 80 * 1024 * 1024;
-pub const FILE_TOO_LARGE: &str =
-    "This file exceeds 80 MiB. / يتجاوز حجم الملف الحد المسموح به وهو ٨٠ ميبيبايت.";
+pub const FILE_TOO_LARGE: &str = "This file is larger than 80 MB, the most Rosoom can open. / حجم هذا الملف أكبر من 80 MB، وهو أقصى حجم يمكن لرسوم فتحه.";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_document(path: &std::path::Path) -> Result<Vec<u8>> {

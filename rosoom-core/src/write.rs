@@ -549,7 +549,11 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
     }
     Ok(out)
 }
-pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> Result<String> {
+pub(crate) fn canonical_page(
+    page: &crate::edit::DiagramPage,
+    p_idx: usize,
+    saving: bool,
+) -> Result<String> {
     let mut out = String::new();
     out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
     escape_xml_attr(&page.name, &mut out);
@@ -628,8 +632,19 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             ));
         }
         let mut escaped = String::new();
-        // Embedded data is immutable and already retained by Origin. Including
-        // it in both edit snapshots would duplicate megabytes of base64.
+        // Source cells already retain the exact attribute. Newly pasted cells
+        // have no such backing, even when the destination has its own Origin.
+        if saving
+            && let Some(pic) = &node.picture
+            && !page.origin.contains_node(node.id)
+        {
+            ensure!(
+                out.len() + pic.style.len() <= crate::MAX_DOCUMENT_BYTES,
+                crate::FILE_TOO_LARGE
+            );
+            escape_xml_attr(&pic.style, &mut escaped);
+            escaped.push(';');
+        }
         if let Some(raw) = node.cloud_style.as_deref() {
             style = cloud_style(node, raw, &style)?;
         }
@@ -793,7 +808,8 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     let mut out = String::with_capacity(2048);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
     for (p_idx, page) in session.pages().iter().enumerate() {
-        page.origin.write(&canonical_page(page, p_idx)?, &mut out)?;
+        page.origin
+            .write(&canonical_page(page, p_idx, true)?, &mut out)?;
         ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     }
     out.push_str("</mxfile>\n");
