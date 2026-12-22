@@ -221,6 +221,7 @@ fn offline_templates_at_double_size() -> anyhow::Result<()> {
 #[cfg(feature = "bundled-fonts")]
 #[test]
 fn starter_routes_clear_captions_and_do_not_share_segments() -> anyhow::Result<()> {
+    let mut collisions = Vec::new();
     use cloud::Starter;
     for kind in [
         Starter::Web,
@@ -294,14 +295,15 @@ fn starter_routes_clear_captions_and_do_not_share_segments() -> anyhow::Result<(
                 .zip(arrows.pixmap.pixels())
                 .position(|(t, l)| t.alpha() > 12 && l.alpha() > 12)
             {
-                panic!(
+                collisions.push(format!(
                     "{} caption touches connector at {},{}",
                     model.name,
                     k % w as usize,
                     k / w as usize
-                );
+                ));
             }
         }
     }
+    assert!(collisions.is_empty(), "{}", collisions.join("\n"));
     Ok(())
 }

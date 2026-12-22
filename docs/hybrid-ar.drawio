@@ -58,7 +58,7 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="router-gateway" parent="1" edge="1" source="router" target="gateway" value="IPsec VPN" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=rtl;">
+        <mxCell id="router-gateway" parent="1" edge="1" source="router" target="gateway" value="IPsec VPN" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="gateway-host1" parent="1" edge="1" source="gateway" target="host1" value="" style="exitX=0.5;exitY=0;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
