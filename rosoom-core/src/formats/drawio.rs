@@ -394,9 +394,12 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             p.items.push(crate::cloud::place(
                 crate::cloud::colored_symbol(
                     name,
-                    st.get("rosoomStroke")
-                        .and_then(|s| color(s))
-                        .unwrap_or(crate::cloud::SIGN_INK),
+                    apply_opacity(
+                        st.get("rosoomStroke")
+                            .and_then(|s| color(s))
+                            .unwrap_or(crate::cloud::SIGN_INK),
+                        "strokeOpacity",
+                    ),
                 )?,
                 b,
             ));
@@ -676,13 +679,20 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
     let doc = xml(std::str::from_utf8(bytes)?)?;
+    let mut diagrams = doc
+        .root_element()
+        .children()
+        .filter(|n| tag(*n) == "diagram");
     let mut pages = Vec::new();
     let mut next_id = 2;
     visit_models(doc.root_element(), |m, name| {
         ensure!(tag(m) == "mxGraphModel", "expected graph");
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
         ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
+        let mut keys = HashMap::new();
+        let key_offset = |cell: Node| cell.range().start - m.range().start;
         let mut page = DiagramPage {
+            origin: Default::default(),
             background: field(m, "background").map(str::to_owned),
             name: name.to_owned(),
             width: val(m, "pageWidth", 850.)?,
@@ -702,6 +712,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             if layer {
                 let name = cell_label(c);
                 ensure!(name.len() <= 128, "layer name limit");
+                keys.insert(key_offset(c), (page.layers.len() + 1).to_string());
                 layers.insert(cell_id(c).context("layer id")?, page.layers.len());
                 page.layers.push(crate::edit::Layer {
                     name: name.to_owned(),
@@ -865,6 +876,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 rgba
             };
             let number = |key: &str, default: f32| st.get(key).map_or(Ok(default), |v| num(v));
+            keys.insert(key_offset(c), format!("n{next_id}"));
             page.nodes.push(DiagramNode {
                 id: next_id,
                 kind,
@@ -1072,6 +1084,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     waypoints.clear();
                 }
             }
+            keys.insert(key_offset(c), format!("e{next_id}"));
             page.edges.push(DiagramEdge {
                 id: next_id,
                 from_node,
@@ -1093,6 +1106,12 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         remaining = remaining
             .checked_sub(scene_cost(&page.lower()?.items))
             .context("expanded scene limit")?;
+        page.origin = crate::preserve::Origin::capture(
+            m,
+            diagrams.next(),
+            crate::write::canonical_page(&page, pages.len())?,
+            keys,
+        );
         pages.push(page);
         Ok(())
     })?;

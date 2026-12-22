@@ -40,10 +40,9 @@ macro_rules! resource {
                 concat!("mxgraph.kubernetes.", $code).into(),
                 concat!("mxgraph.kubernetes.", $alias).into(),
             ],
-            style: concat!(
-                "shape=mxgraph.kubernetes.icon2;prIcon=",
-                $code,
-                ";verticalLabelPosition=bottom;verticalAlign=top;html=0;"
+            style: format!(
+                "{}verticalLabelPosition=bottom;verticalAlign=top;html=0;",
+                kubernetes_style($code)
             )
             .into(),
             light: Artwork::Bundled(load),
@@ -121,3 +120,18 @@ pub static RESOURCES: std::sync::LazyLock<Vec<Icon>> = std::sync::LazyLock::new(
         ),
     ]
 });
+
+pub(crate) fn kubernetes_style(code: &str) -> String {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    if code == "vpa" {
+        format!(
+            "shape=image;image=data:image/svg+xml,{};rosoomKube=vpa;fillColor=none;strokeColor=none;",
+            STANDARD.encode(include_bytes!("../../../assets/kubernetes/vpa.svg"))
+        )
+    } else {
+        let key = if code == "c-role" { "c_role" } else { code };
+        format!(
+            "shape=mxgraph.kubernetes.icon2;prIcon={key};fillColor=#326ce5;strokeColor=#ffffff;"
+        )
+    }
+}
