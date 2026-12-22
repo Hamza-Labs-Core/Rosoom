@@ -515,7 +515,10 @@ pub fn resolve_shared_endpoints(edges: &[MultiEdgeInput]) -> MultiEdgeResolution
             continue;
         }
         if let Some(att) = edge.from
-            && !matches!(att.port, crate::edit::Port::Center | crate::edit::Port::Fraction(..))
+            && !matches!(
+                att.port,
+                crate::edit::Port::Center | crate::edit::Port::Fraction(..)
+            )
         {
             leave_groups
                 .entry((att.node_id, att.port))
@@ -523,7 +526,10 @@ pub fn resolve_shared_endpoints(edges: &[MultiEdgeInput]) -> MultiEdgeResolution
                 .push(ei);
         }
         if let Some(att) = edge.to
-            && !matches!(att.port, crate::edit::Port::Center | crate::edit::Port::Fraction(..))
+            && !matches!(
+                att.port,
+                crate::edit::Port::Center | crate::edit::Port::Fraction(..)
+            )
         {
             arrive_groups
                 .entry((att.node_id, att.port))

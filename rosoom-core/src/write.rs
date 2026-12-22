@@ -654,7 +654,7 @@ pub(crate) fn canonical_page(
             .and_then(|id| page.nodes.iter().find(|n| n.id == id))
         {
             parent = format!("n{}", container.id);
-            (b.x,b.y) = node.relative_to(container.bounds);
+            (b.x, b.y) = node.relative_to(container.bounds);
         }
         out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
         escape_xml_attr(&node.label, &mut out);

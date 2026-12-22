@@ -687,7 +687,7 @@ pub enum AlignOp {
 pub struct DiagramNode {
     /// Retain the parent-local geometry across inherited translations. Subtracting
     /// two large f32 world coordinates again can change an untouched XML cell.
-    pub(crate) local_position: Option<(f32,f32)>,
+    pub(crate) local_position: Option<(f32, f32)>,
     pub id: u64,
     pub kind: NodeKind,
     pub source_style: crate::shapes::ShapeStyle,
@@ -794,7 +794,7 @@ struct Movement {
     edges: Vec<(usize, DiagramEdge)>,
 }
 
-type MovedNode = (usize, Box2, Option<u64>, Option<(f32,f32)>);
+type MovedNode = (usize, Box2, Option<u64>, Option<(f32, f32)>);
 
 impl Movement {
     fn swap(&mut self, page: &mut DiagramPage) -> usize {
@@ -1153,7 +1153,11 @@ impl DiagramSession {
         self.checkpoint();
         let e = &mut self.pages[page].edges[idx];
         e.curved = curved;
-        e.orthogonal = !curved;
+        // An imported elbow retains its orientation while the curve is active.
+        e.orthogonal = !curved && e.elbow_vertical.is_none();
+        if !curved && e.elbow_vertical.is_some() {
+            e.sleek = false;
+        }
         if curved {
             e.sleek = true;
             if e.label_color.is_none() {
@@ -1736,10 +1740,15 @@ impl DiagramSession {
         ids.insert(node_id);
         // Reparenting can leave a child earlier than its new container. Use
         // the same parent-first ordering as save before partitioning siblings.
-        let order:HashMap<_,_>=page.parent_first()?.into_iter().enumerate().map(|(i,n)|(n.id,i)).collect();
+        let order: HashMap<_, _> = page
+            .parent_first()?
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| (n.id, i))
+            .collect();
         self.checkpoint();
         let nodes = &mut self.pages[page_idx].nodes;
-        nodes.sort_by_key(|n|order[&n.id]);
+        nodes.sort_by_key(|n| order[&n.id]);
         // Stable ordering keeps the background below its fields.
         let start = parent
             .and_then(|id| nodes.iter().position(|n| n.id == id))
@@ -2103,12 +2112,12 @@ impl DiagramPage {
         } else {
             self.container_except(next, root.layer, &children)
         };
-        let local = root.local_after_move(next,parent);
-        delta.nodes.push((index, next, parent,local));
+        let local = root.local_after_move(next, parent);
+        delta.nodes.push((index, next, parent, local));
         let shift = (next.x - root.bounds.x, next.y - root.bounds.y);
         let mut moves = HashMap::from([(root.id, shift)]);
         if !children.is_empty() {
-            let positions: HashMap<_,_>=self.nodes.iter().map(|n|(n.id,n.bounds)).collect();
+            let positions: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.bounds)).collect();
             for (i, n) in self
                 .nodes
                 .iter()
@@ -2121,8 +2130,8 @@ impl DiagramPage {
                 b.y += shift.1;
                 validate_box(b)?;
                 moves.insert(n.id, shift);
-                let local=n.group_id.map(|id|n.relative_to(positions[&id]));
-                delta.nodes.push((i, b, n.group_id,local));
+                let local = n.group_id.map(|id| n.relative_to(positions[&id]));
+                delta.nodes.push((i, b, n.group_id, local));
             }
         }
         for (i, e) in self.edges.iter().enumerate() {
@@ -2188,12 +2197,13 @@ impl DiagramPage {
             let descendants = page.below(vec![n.id]);
             page.nodes[i].group_id = page.container_except(n.bounds, n.layer, &descendants);
         }
-        let positions:HashMap<_,_>=self.nodes.iter().map(|n|(n.id,n.bounds)).collect();
-        for (n,old) in page.nodes.iter_mut().zip(&self.nodes) {
-            n.local_position=match n.group_id {
-                Some(id) if old.group_id==Some(id) && moves.contains_key(&id) =>
-                    Some(old.relative_to(positions[&id])),
-                _ => old.local_after_move(n.bounds,n.group_id),
+        let positions: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.bounds)).collect();
+        for (n, old) in page.nodes.iter_mut().zip(&self.nodes) {
+            n.local_position = match n.group_id {
+                Some(id) if old.group_id == Some(id) && moves.contains_key(&id) => {
+                    Some(old.relative_to(positions[&id]))
+                }
+                _ => old.local_after_move(n.bounds, n.group_id),
             };
         }
         for e in &mut page.edges {
@@ -2532,6 +2542,7 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
 
         let points = if let (Some(vertical), Some((a, _)), Some((b, _))) =
             (edge.elbow_vertical, start_node, end_node)
+            && !edge.curved
             && edge.waypoints.len() <= 1
             && a.rotation_deg == 0.
             && b.rotation_deg == 0.
@@ -2747,6 +2758,7 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     });
     if let (Some(vertical), Some((_, _, a)), Some((_, _, b))) =
         (edge.elbow_vertical, start_info, end_info)
+        && !edge.curved
         && edge.waypoints.len() <= 1
     {
         return drawio_elbow(a, b, vertical, &edge.waypoints);
@@ -2928,13 +2940,15 @@ impl DiagramEdge {
     }
 }
 impl DiagramNode {
-    pub(crate) fn relative_to(&self, parent:Box2) -> (f32,f32) {
-        self.local_position.unwrap_or((self.bounds.x-parent.x,self.bounds.y-parent.y))
+    pub(crate) fn relative_to(&self, parent: Box2) -> (f32, f32) {
+        self.local_position
+            .unwrap_or((self.bounds.x - parent.x, self.bounds.y - parent.y))
     }
 
-    fn local_after_move(&self, next:Box2,parent: Option<u64>)->Option<(f32,f32)> {
-        let (x,y)=self.local_position?;
-        (parent==self.group_id).then_some((x+(next.x-self.bounds.x),y+(next.y-self.bounds.y)))
+    fn local_after_move(&self, next: Box2, parent: Option<u64>) -> Option<(f32, f32)> {
+        let (x, y) = self.local_position?;
+        (parent == self.group_id)
+            .then_some((x + (next.x - self.bounds.x), y + (next.y - self.bounds.y)))
     }
 
     fn history_size(&self) -> usize {
