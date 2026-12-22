@@ -1844,6 +1844,10 @@ impl DiagramPage {
             for point in [&mut e.from_point, &mut e.to_point].into_iter().flatten() {
                 point.0 += parent_delta.0;
                 point.1 += parent_delta.1;
+                ensure!(
+                    point.0.abs() <= MAX_COORD && point.1.abs() <= MAX_COORD,
+                    "detached endpoint outside canvas limits"
+                );
             }
             let delta = |end: Option<(u64, Port)>| {
                 if end.is_none() {
@@ -1938,6 +1942,9 @@ impl DiagramPage {
     }
     /// Lower just this page, independent of the rest of the session.
     pub fn lower(&self) -> Result<Page> {
+        self.lower_with_frame_ink(None)
+    }
+    pub fn lower_with_frame_ink(&self, ink: Option<Color>) -> Result<Page> {
         let dp = self;
         let mut page = Page::new(&dp.name, dp.width, dp.height);
         // 1. Render shapes & labels in z-order.
@@ -1961,7 +1968,8 @@ impl DiagramPage {
                 .and_then(crate::cloud::style_sign)
             {
                 group_items.push(crate::cloud::place(
-                    if node.stroke == crate::cloud::SIGN_INK && node.art.is_some() {
+                    if ink.is_none() && node.stroke == crate::cloud::SIGN_INK && node.art.is_some()
+                    {
                         crate::cloud::symbol(name, true)?
                     } else {
                         crate::cloud::colored_symbol(name, node.stroke)?
@@ -2018,8 +2026,10 @@ impl DiagramPage {
             if node.frame.is_some() && node.bounds.w >= 54. && node.bounds.h >= 36. {
                 let b = node.bounds;
                 let key = node.frame_symbol();
-                let dark = node.text_color[0] > 150;
-                let icon = crate::cloud::symbol(key, dark)?;
+                let icon = match ink {
+                    Some(c) => crate::cloud::colored_symbol(key, c)?,
+                    None => crate::cloud::symbol(key, node.text_color[0] > 150)?,
+                };
                 group_items.push(crate::cloud::place(
                     icon,
                     Box2::new(
@@ -2116,8 +2126,8 @@ impl DiagramPage {
     }
 }
 
-/// Resolved connector geometry + optional centered label shared by screen/PNG/PDF (`lower`)
-/// and SVG export (`write_svg`).
+/// Resolved connector geometry + optional centered label shared by screen/PNG/PDF (`lower`),
+/// SVG export (`write_svg`), and transparent picture bounds (`picture_bounds`).
 pub(crate) struct ResolvedConnector {
     pub points: Vec<(f32, f32)>,
     pub stroke: Stroke,
@@ -2310,10 +2320,12 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
             } else {
                 INK
             });
+            let bw = (placed.text_size.0 + 12.0).max(120.0);
+            let bh = (placed.text_size.1 + 8.0).max(28.0);
             labels.push(Some(TextBox {
                 align: Align::Center,
                 anchor: Anchor::Middle,
-                bounds: Box2::new(mx - 60.0, my - 14.0, 120.0, 28.0),
+                bounds: Box2::new(mx - bw * 0.5, my - bh * 0.5, bw, bh),
                 text: edge.label.clone(),
                 size: font_size,
                 font: if edge.sleek {

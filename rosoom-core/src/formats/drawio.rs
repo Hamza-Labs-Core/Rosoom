@@ -261,10 +261,15 @@ fn edge_label(
         let (a, b) = edge_position(points, 0.5, 0.);
         (a + x + ox, b + y + oy)
     };
-    let (w, h) = (
+    let (mut w, mut h) = (
         val(g, "width", 120.)?.max(1.),
         val(g, "height", 28.)?.max(1.),
     );
+    if centered_on_line && stroke.sleek {
+        let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
+        w = w.max(tw + 12.0);
+        h = h.max(th + 8.0);
+    }
     let before_len = p.items.len();
     caption_with_default_size(
         p,
@@ -1119,6 +1124,16 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 );
             }
             simplified |= wrapper(c) != c
+                || (field(c, "edge") == Some("1")
+                    && st.get("rounded") == Some(&"1")
+                    && st.get("curved") != Some(&"1")
+                    && (st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
+                        || c.descendants()
+                            .any(|n| tag(n) == "mxPoint" && field(n, "as").is_none())))
+                || (field(c, "vertex") == Some("1")
+                    && st.get("dashed") == Some(&"1")
+                    && st.get("strokeColor") != Some(&"none")
+                    && st.get("strokeWidth") != Some(&"0"))
                 || st.get("html") == Some(&"1")
                 || st.keys().any(|k| matches!(*k, "gradientColor" | "shadow"))
                 || (!st.contains_key("rosoomFrame")

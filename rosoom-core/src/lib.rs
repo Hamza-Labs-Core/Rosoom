@@ -4,6 +4,7 @@ pub mod arrow;
 pub mod cloud;
 pub mod edit;
 mod formats;
+pub mod picture;
 mod preserve;
 pub mod write;
 use anyhow::{Result, bail, ensure};

@@ -4,9 +4,11 @@ use anyhow::{Context, Result, ensure};
 pub use resvg::tiny_skia as sk;
 use rosoom_core::*;
 use sk::{FillRule, Mask, Paint, Pixmap, Point, SpreadMode};
+mod picture;
 mod sharp;
 mod text;
 pub use nosos_text::FontRegistry;
+pub use picture::picture;
 pub use text::LocalText;
 const PIXELS: u64 = 8_388_608;
 fn rgba([r, g, b, a]: Color) -> sk::Color {
@@ -306,7 +308,7 @@ pub fn viewport_report(
     text: &dyn TextEngine,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Preview> {
-    render_surface(p, w, h, tr, text, cancel, false)
+    paint_viewport(p, w, h, tr, text, cancel, Some([255; 4]))
 }
 /// Render editor content over the workspace grid.
 pub fn render_surface(
@@ -318,14 +320,33 @@ pub fn render_surface(
     cancel: &dyn Fn() -> bool,
     transparent: bool,
 ) -> Result<Preview> {
+    paint_viewport(
+        p,
+        w,
+        h,
+        tr,
+        text,
+        cancel,
+        (!transparent).then_some([255; 4]),
+    )
+}
+fn paint_viewport(
+    p: &Page,
+    w: u32,
+    h: u32,
+    tr: Transform,
+    text: &dyn TextEngine,
+    cancel: &dyn Fn() -> bool,
+    background: Option<Color>,
+) -> Result<Preview> {
     let paint = || {
         ensure!(
             w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= PIXELS && tr.is_valid(),
             "invalid viewport"
         );
         let mut pix = Pixmap::new(w, h).context("empty canvas")?;
-        if !transparent {
-            pix.fill(sk::Color::WHITE);
+        if let Some(color) = background {
+            pix.fill(rgba(color));
         }
         let mut painter = Painter {
             pix: &mut pix,

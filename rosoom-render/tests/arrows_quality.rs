@@ -1081,3 +1081,69 @@ fn review_mixed_rtl_self_loop_extreme_zooms() {
         );
     }
 }
+
+#[test]
+fn long_edge_label_at_canvas_edge_fits_inside_exported_picture() {
+    let mut s = DiagramSession::new_blank(400., 300.).unwrap();
+    // Place two nodes right at the top-left canvas edge connected by a short link with a very long label
+    // so the label moves beside the line AND extends horizontally beyond the boxes!
+    let a = s
+        .add_node(0, NodeKind::RoundedRect, Box2::new(8., 12., 70., 40.), "A")
+        .unwrap();
+    let b = s
+        .add_node(
+            0,
+            NodeKind::RoundedRect,
+            Box2::new(118., 12., 70., 40.),
+            "B",
+        )
+        .unwrap();
+    let long_label = "Long edge approval label extending past edge";
+    s.insert_edge(
+        0,
+        0,
+        (a, Port::East),
+        (b, Port::West),
+        (false, true),
+        long_label,
+    )
+    .unwrap();
+    let page = &s.pages()[0];
+    let bounds = page.picture_bounds();
+    let lowered = page.lower().unwrap();
+    let lbl = lowered
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Text(t) if t.text == long_label => Some(t),
+            _ => None,
+        })
+        .expect("long edge label must exist");
+    let (tw, th) = rosoom_core::arrow::estimate_label_size(&lbl.text, lbl.size);
+    let (cx, cy) = lbl.bounds.center();
+    assert!(
+        cx - tw * 0.5 >= bounds.x + 4.0
+            && cx + tw * 0.5 <= bounds.x + bounds.w - 4.0
+            && cy - th * 0.5 >= bounds.y + 4.0
+            && cy + th * 0.5 <= bounds.y + bounds.h - 4.0,
+        "long edge label ({cx},{cy}, {tw}x{th}) must sit fully inside picture_bounds {bounds:?}"
+    );
+    // Also render the transparent exported picture and verify zero ink touches the outer 2px border!
+    let exported = rosoom_render::picture(
+        page,
+        rosoom_core::picture::PictureOptions::default(),
+        2.0,
+        &LocalText,
+    )
+    .unwrap();
+    let (w, h) = (exported.width(), exported.height());
+    let border_ink = (0..w)
+        .flat_map(|x| [(x, 0), (x, h - 1)])
+        .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]))
+        .filter(|&(x, y)| exported.pixel(x, y).unwrap().alpha() > 10)
+        .count();
+    assert_eq!(
+        border_ink, 0,
+        "exported picture clipped ink against outer edge ({border_ink} border pixels)"
+    );
+}
