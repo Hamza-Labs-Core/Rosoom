@@ -1,0 +1,46 @@
+<mxfile>
+  <diagram name="مسار اعتماد العقود">
+    <mxGraphModel dx="820" dy="420" grid="1" gridSize="10" page="1" pageScale="1" pageWidth="820" pageHeight="420" background="#ffffff">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="start" value="استلام الطلب&lt;br&gt;البداية" style="rounded=1;absoluteArcSize=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#06b6d4;strokeWidth=2;fontSize=15;fontColor=#0f172a;textDirection=rtl;" vertex="1" parent="1">
+          <mxGeometry x="560" y="155" width="175" height="72" as="geometry"/>
+        </mxCell>
+        <mxCell id="legal" value="المراجعة القانونية&lt;br&gt;يومان" style="rounded=1;absoluteArcSize=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#94a3b8;strokeWidth=1.5;fontSize=15;fontColor=#0f172a;textDirection=rtl;" vertex="1" parent="1">
+          <mxGeometry x="290" y="75" width="175" height="72" as="geometry"/>
+        </mxCell>
+        <mxCell id="finance" value="المراجعة المالية&lt;br&gt;3 أيام (SLA)" style="rounded=1;absoluteArcSize=1;arcSize=20;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#94a3b8;strokeWidth=1.5;fontSize=15;fontColor=#0f172a;textDirection=rtl;" vertex="1" parent="1">
+          <mxGeometry x="290" y="235" width="175" height="72" as="geometry"/>
+        </mxCell>
+        <mxCell id="approve" value="اعتماد" style="rhombus;whiteSpace=wrap;html=1;fillColor=#eef2ff;strokeColor=#6366f1;strokeWidth=2;fontSize=15;fontColor=#1e1b4b;textDirection=rtl;" vertex="1" parent="1">
+          <mxGeometry x="80" y="135" width="110" height="110" as="geometry"/>
+        </mxCell>
+        <mxCell id="e_legal" style="curved=1;endArrow=classic;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#06b6d4;strokeWidth=2;" edge="1" parent="1" source="start" target="legal">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="515" y="191"/>
+              <mxPoint x="515" y="111"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_finance" style="curved=1;endArrow=classic;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#06b6d4;strokeWidth=2;" edge="1" parent="1" source="start" target="finance">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="515" y="191"/>
+              <mxPoint x="515" y="271"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_approve" style="curved=1;dashed=1;dashPattern=4 4;endArrow=none;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#6366f1;strokeWidth=2;" edge="1" parent="1" source="legal" target="approve">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="240" y="111"/>
+              <mxPoint x="240" y="190"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
