@@ -8,9 +8,35 @@ use std::{
 #[derive(Default)]
 pub struct Library {
     pub registry: Registry,
+    rasters: HashMap<(&'static str, bool), Raster>,
     images: HashMap<&'static str, Arc<str>>,
 }
 impl Library {
+    pub fn lookup_png(&self, style: &str, dark: bool) -> Option<Raster> {
+        let (set, key) = product_key(style)?;
+        let style = identify(set, key)?.style;
+        self.rasters
+            .get(&(style, dark))
+            .or_else(|| self.rasters.get(&(style, !dark)))
+            .cloned()
+    }
+    fn add_png(
+        &mut self,
+        p: &'static Product,
+        dark: bool,
+        bytes: &[u8],
+        budget: &mut usize,
+    ) -> Result<()> {
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.rasters.entry((p.style, dark))
+        {
+            let raster = Raster::decode(bytes)?;
+            let cost = raster.memory();
+            ensure!(cost <= *budget, "PNG memory budget");
+            *budget -= cost;
+            slot.insert(raster);
+        }
+        Ok(())
+    }
     pub fn lookup(&mut self, style: &str) -> Option<SvgTree> {
         self.lookup_variant(style, false)
     }
@@ -35,6 +61,8 @@ impl Library {
         ensure!(count <= 20000, "entry limit");
         let mut remaining = 16 * 1024 * 1024usize;
         let mut library = Self::default();
+        let mut pixels = 32 * 1024 * 1024;
+        let mut stencils = Vec::new();
         let mut indexed = HashMap::<&str, Icon>::new();
         for i in 0..count {
             ensure!(progress(i, count), "cancelled");
@@ -44,13 +72,25 @@ impl Library {
                 "invalid path"
             );
             let filename = entry.name()?;
-            let Some(stem) = filename
-                .rsplit('/')
-                .next()
-                .and_then(|s| s.strip_suffix(".svg"))
+            let Some((stem, ext)) = filename.rsplit('/').next().and_then(|s| s.rsplit_once('.'))
             else {
                 continue;
             };
+            let ext = ext.to_ascii_lowercase();
+            if matches!(ext.as_str(), "xml" | "mxlibrary" | "drawio") && set == "oci" {
+                let limit = remaining.min(2 * 1024 * 1024);
+                let mut data = Vec::new();
+                (&mut entry).take(limit as u64 + 1).read_to_end(&mut data)?;
+                ensure!(data.len() <= limit, "stencil budget");
+                remaining -= data.len();
+                if data.windows(10).any(|w| w == b"<mxlibrary") {
+                    stencils.extend(stencil::extract(set, &data, &mut remaining)?);
+                }
+                continue;
+            }
+            if !matches!(ext.as_str(), "svg" | "png") {
+                continue;
+            }
             if stem.starts_with("._") {
                 continue;
             }
@@ -86,6 +126,10 @@ impl Library {
                 "expanded limit"
             );
             remaining -= buf.len();
+            if ext == "png" {
+                library.add_png(p, is_dark, &buf, &mut pixels)?;
+                continue;
+            }
             read_svg(&buf)?;
             let id: Arc<str> = format!(
                 "{}.{}",
@@ -119,6 +163,32 @@ impl Library {
             }
             library.images.insert(p.style, id);
         }
+        for (p, data) in stencils {
+            if data.starts_with(b"\x89PNG") {
+                library.add_png(p, false, &data, &mut pixels)?;
+            } else if let std::collections::hash_map::Entry::Vacant(slot) = indexed.entry(p.style) {
+                read_svg(&data)?;
+                let id: Arc<str> = format!(
+                    "{}.{}",
+                    set,
+                    p.aliases.split_whitespace().next().unwrap_or_default()
+                )
+                .into();
+                library.images.insert(p.style, id.clone());
+                slot.insert(Icon {
+                    set: set.into(),
+                    id,
+                    en: p.name.into(),
+                    ar: p.name.into(),
+                    keywords: format!("{} {}", p.ar, p.aliases).into(),
+                    style: p.style.into(),
+                    drawio: vec![p.style.into()],
+                    size: (64, 64),
+                    light: Artwork::Bytes(data.into()),
+                    dark: None,
+                });
+            }
+        }
         for mut i in indexed.into_values() {
             if matches!(&i.light,Artwork::Bytes(b) if b.is_empty()) {
                 i.light = i
@@ -130,8 +200,8 @@ impl Library {
         }
         ensure!(progress(count, count), "cancelled");
         ensure!(
-            !library.images.is_empty(),
-            "No supported SVG icons in this archive"
+            !library.images.is_empty() || !library.rasters.is_empty(),
+            "No supported SVG or PNG icons in this archive"
         );
         Ok(library)
     }
@@ -150,6 +220,15 @@ mod tests {
     #[test]
     fn local_archive() {
         let data=br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>"#;
+        let mut png = Vec::new();
+        let mut enc = png::Encoder::new(&mut png, 1, 1);
+        enc.set_color(png::ColorType::Rgba);
+        enc.write_header()
+            .unwrap()
+            .write_image_data(&[1, 2, 3, 255])
+            .unwrap();
+        let icons = Library::from_zip("aws", &archive("s3.png", &png), |_, _| true).unwrap();
+        assert!(icons.lookup_png("shape=mxgraph.aws4.s3;", false).is_some());
         let zip = archive("icons/Arch_Amazon-S3_64.svg", data);
         let mut library = Library::from_zip("aws", &zip, |_, _| true).unwrap();
         assert!(library.lookup("shape=mxgraph.aws3.s3;").is_some());

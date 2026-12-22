@@ -157,6 +157,7 @@ mod products;
 mod starters;
 pub use starters::Starter;
 mod raster;
+mod stencil;
 pub use raster::Raster;
 #[cfg(not(target_arch = "wasm32"))]
 mod personal;

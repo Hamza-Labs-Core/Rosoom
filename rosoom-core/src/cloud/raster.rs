@@ -10,6 +10,9 @@ pub struct Raster {
     encoded: Arc<[u8]>,
 }
 impl Raster {
+    pub(super) fn memory(&self) -> usize {
+        self.encoded.len() + self.premultiplied.len()
+    }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() <= 2 * 1024 * 1024, "PNG file size limit");
         let mut d = png::Decoder::new_with_limits(
