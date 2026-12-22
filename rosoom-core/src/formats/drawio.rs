@@ -605,6 +605,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
         ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
         let mut page = DiagramPage {
+            background: field(m, "background").and_then(color),
             name: name.to_owned(),
             width: val(m, "pageWidth", 850.)?,
             height: val(m, "pageHeight", 1100.)?,

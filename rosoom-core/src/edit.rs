@@ -740,6 +740,7 @@ pub struct DiagramEdge {
 /// Single editable page inside a [`DiagramSession`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramPage {
+    pub background: Option<Color>,
     pub name: String,
     pub width: f32,
     pub height: f32,
@@ -776,6 +777,7 @@ impl DiagramSession {
         validate_size(width, height)?;
         Ok(Self {
             pages: vec![DiagramPage {
+                background: None,
                 name: "Page 1".to_string(),
                 width,
                 height,
@@ -983,6 +985,7 @@ impl DiagramSession {
         self.checkpoint();
         let idx = self.pages.len();
         self.pages.push(DiagramPage {
+            background: None,
             name: clean.to_string(),
             width,
             height,
@@ -1664,16 +1667,7 @@ impl DiagramPage {
             let rtl = label_rtl(node.rtl, &node.label);
             if node.frame.is_some() && node.bounds.w >= 54. && node.bounds.h >= 36. {
                 let b = node.bounds;
-                let title = node.label.to_lowercase();
-                let key = if title.contains("region") || title.contains("منطقة") {
-                    "Region"
-                } else if title.contains("cluster") || title.contains("عنقود") {
-                    "Cluster"
-                } else if title.contains("subnet") || title.contains("فرعية") {
-                    "Switch"
-                } else {
-                    "Network"
-                };
+                let key = node.frame_symbol();
                 let dark = node.text_color[0] > 150;
                 let icon = crate::cloud::symbol(key, dark)?;
                 group_items.push(crate::cloud::place(
@@ -1887,6 +1881,35 @@ impl DiagramEdge {
     }
 }
 impl DiagramNode {
+    pub(crate) fn frame_symbol(&self) -> &'static str {
+        let title = self.label.to_lowercase();
+        if title.contains("region") || title.contains("منطقة") {
+            "Region"
+        } else if title.contains("cluster") || title.contains("عنقود") {
+            "Cluster"
+        } else if title.contains("subnet") || title.contains("فرعية") {
+            "Switch"
+        } else {
+            "Network"
+        }
+    }
+    pub(crate) fn logo(&self) -> Result<Option<crate::SvgTree>> {
+        if let Some(name) = self
+            .cloud_style
+            .as_deref()
+            .and_then(crate::cloud::style_sign)
+        {
+            return Ok(Some(crate::cloud::colored_symbol(name, self.stroke)?));
+        }
+        if let Some(tree) = &self.art {
+            return Ok(Some(tree.clone()));
+        }
+        self.cloud_style
+            .as_deref()
+            .and_then(crate::cloud::from_style)
+            .map(|icon| icon.light.load())
+            .transpose()
+    }
     pub(crate) fn caption_bounds(&self) -> Box2 {
         if self.cloud_style.is_some() {
             crate::cloud::caption(self.bounds)

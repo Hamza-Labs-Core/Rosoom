@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MPL-2.0
+use super::*;
+use rosoom_core::{edit::DiagramPage, picture::PictureOptions};
+
+/// Common PNG and copy-as-picture path. Source pixels are premultiplied RGBA.
+pub fn picture(
+    page: &DiagramPage,
+    options: PictureOptions,
+    w: u32,
+    h: u32,
+    text: &dyn TextEngine,
+) -> Result<Pixmap> {
+    let p = options.prepare(page).lower()?;
+    let scale = (w as f32 / p.width).min(h as f32 / p.height);
+    let transform = Transform::from_row(
+        scale,
+        0.,
+        0.,
+        scale,
+        (w as f32 - p.width * scale) / 2.,
+        (h as f32 - p.height * scale) / 2.,
+    );
+    let output = paint_viewport(
+        &p,
+        w,
+        h,
+        transform,
+        text,
+        &|| false,
+        options.background(page),
+    )?;
+    ensure!(!output.partial, "incomplete picture export");
+    Ok(output.pixmap)
+}
+#[cfg(all(test, feature = "bundled-fonts"))]
+mod tests {
+    use super::*;
+    use rosoom_core::{edit::DiagramSession, write::*};
+    #[test]
+    fn transparent_exports() -> Result<()> {
+        for (lang, bytes) in [
+            (
+                "ar",
+                include_bytes!("../../docs/orders-ar.drawio").as_slice(),
+            ),
+            (
+                "en",
+                include_bytes!("../../docs/orders-en.drawio").as_slice(),
+            ),
+        ] {
+            let s = DiagramSession::from_drawio(bytes)?;
+            let source = write_drawio(&s)?;
+            let page = &s.pages()[0];
+            for for_dark in [false, true] {
+                let opts = PictureOptions {
+                    for_dark,
+                    ..Default::default()
+                };
+                let svg = write_svg_with_options(&s, 0, opts)?;
+                assert!(!svg.contains("id=\"page-background\""));
+                let pix = picture(page, opts, 1440, 800, &LocalText)?;
+                assert_eq!(pix.pixel(0, 0).unwrap().alpha(), 0);
+                let png = pix.encode_png()?;
+                assert_eq!(Pixmap::decode_png(&png)?.pixel(0, 0).unwrap().alpha(), 0);
+                if let Ok(dir) = std::env::var("ROSOOM_EXPORT") {
+                    let mut sheet = Pixmap::new(1440, 800).unwrap();
+                    for (i, c) in [
+                        [255; 4],
+                        [232, 237, 244, 255],
+                        [27, 30, 36, 255],
+                        [255, 204, 52, 255],
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let mut cell = Pixmap::new(720, 400).unwrap();
+                        cell.fill(rgba(c));
+                        cell.draw_pixmap(
+                            0,
+                            0,
+                            pix.as_ref(),
+                            &sk::PixmapPaint::default(),
+                            Transform::from_scale(0.5, 0.5),
+                            None,
+                        );
+                        sheet.draw_pixmap(
+                            i as i32 % 2 * 720,
+                            i as i32 / 2 * 400,
+                            cell.as_ref(),
+                            &sk::PixmapPaint::default(),
+                            Transform::identity(),
+                            None,
+                        );
+                    }
+                    let path = std::path::Path::new(&dir).join(format!(
+                        "paste-{lang}-{}.png",
+                        if for_dark { "dark" } else { "light" }
+                    ));
+                    std::fs::write(path, sheet.encode_png()?)?;
+                }
+            }
+            assert_eq!(write_drawio(&s)?, source);
+            let opts = PictureOptions {
+                white_background: true,
+                for_dark: false,
+            };
+            assert_eq!(
+                picture(page, opts, 720, 400, &LocalText)?
+                    .pixel(0, 0)
+                    .unwrap()
+                    .alpha(),
+                255
+            );
+            assert!(write_svg_with_options(&s, 0, opts)?.contains("id=\"page-background\""));
+        }
+        Ok(())
+    }
+}

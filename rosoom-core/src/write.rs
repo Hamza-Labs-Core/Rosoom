@@ -78,7 +78,10 @@ fn svg_connector(
             .windows(2)
             .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
             .sum();
-        ensure!(length <= 100_000. && out.len() <= 32_768, "SVG dash budget");
+        ensure!(
+            length <= 100_000. && out.len() <= 2 * 1024 * 1024,
+            "SVG dash budget"
+        );
         let dash =
             StrokeDash::new(stroke.dash.clone(), stroke.dash_offset).context("invalid dash")?;
         path = path.dash(&dash, 1.).context("invalid dashed path")?;
@@ -151,9 +154,35 @@ fn svg_connector(
     Ok(())
 }
 
+fn svg_logo(out: &mut String, tree: &crate::SvgTree, b: crate::Box2, id: u64) -> Result<()> {
+    let (cx, cy) = b.center();
+    let size = tree.size();
+    let scale = (b.w / size.width()).min(b.h / size.height());
+    let x = cx - size.width() * scale / 2.;
+    let y = cy - size.height() * scale / 2.;
+    let svg = tree.to_string(&usvg::WriteOptions {
+        id_prefix: Some(format!("logo{}_", id)),
+        ..Default::default()
+    });
+    let start = svg.find('>').context("invalid icon root")? + 1;
+    let end = svg.rfind("</svg>").context("missing icon root")?;
+    ensure!(
+        start <= end && out.len() + svg.len() <= 16 * 1024 * 1024,
+        "SVG export budget"
+    );
+    out.push_str(&format!(r#"<g xmlns:xlink="http://www.w3.org/1999/xlink" transform="translate({x} {y}) scale({scale})">{}</g>"#,&svg[start..end]));
+    Ok(())
+}
 /// Serialize page `page_idx` of `session` into a sanitized standalone SVG 1.1 document
 /// (zero scripts, zero external URLs, strictly escaped XML, explicit RTL direction on Arabic labels).
 pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
+    write_svg_with_options(session, page_idx, Default::default())
+}
+pub fn write_svg_with_options(
+    session: &DiagramSession,
+    page_idx: usize,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
     let page = session
         .pages()
         .get(page_idx)
@@ -165,6 +194,11 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
         page.width, page.height, page.width, page.height
     ));
 
+    let page = &options.prepare(page);
+    if let Some(color) = options.background(page) {
+        let (hex, a) = hex_rgba(color);
+        out.push_str(&format!(r#"<rect id="page-background" width="100%" height="100%" fill="{hex}" fill-opacity="{a}"/>"#));
+    }
     let hidden = page.hidden();
     for node in page.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
         let b = node.bounds;
@@ -191,57 +225,64 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
         } else {
             "stroke=\"none\"".to_string()
         };
-        match node.kind {
-            NodeKind::Rectangle => {
-                out.push_str(&format!(
+        if let Some(tree) = node.logo()? {
+            svg_logo(&mut out, &tree, b, node.id)?;
+        } else {
+            match node.kind {
+                NodeKind::Rectangle => {
+                    out.push_str(&format!(
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {fill_attr} {stroke_attr}/>",
                     b.x, b.y, b.w, b.h
                 ));
-            }
-            NodeKind::RoundedRect => {
-                let rx = (b.w.min(b.h) * 0.12).min(12.0);
-                out.push_str(&format!(
+                }
+                NodeKind::RoundedRect => {
+                    let rx = if node.frame.is_some() {
+                        8.
+                    } else {
+                        (b.w.min(b.h) * 0.12).min(12.)
+                    };
+                    out.push_str(&format!(
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{rx}\" ry=\"{rx}\" {fill_attr} {stroke_attr}/>",
                     b.x, b.y, b.w, b.h
                 ));
-            }
-            NodeKind::Ellipse => {
-                out.push_str(&format!(
+                }
+                NodeKind::Ellipse => {
+                    out.push_str(&format!(
                     "<ellipse cx=\"{cx}\" cy=\"{cy}\" rx=\"{}\" ry=\"{}\" {fill_attr} {stroke_attr}/>",
                     b.w * 0.5,
                     b.h * 0.5
                 ));
-            }
-            NodeKind::Diamond => {
-                out.push_str(&format!(
-                    "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
-                    cx,
-                    b.y,
-                    b.x + b.w,
-                    cy,
-                    cx,
-                    b.y + b.h,
-                    b.x,
-                    cy
-                ));
-            }
-            NodeKind::Parallelogram => {
-                let skew = b.w * 0.18;
-                out.push_str(&format!(
-                    "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
-                    b.x + skew,
-                    b.y,
-                    b.x + b.w,
-                    b.y,
-                    b.x + b.w - skew,
-                    b.y + b.h,
-                    b.x,
-                    b.y + b.h
-                ));
-            }
-            NodeKind::Cylinder => {
-                let ry = (b.h * 0.14).min(18.0);
-                out.push_str(&format!(
+                }
+                NodeKind::Diamond => {
+                    out.push_str(&format!(
+                        "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
+                        cx,
+                        b.y,
+                        b.x + b.w,
+                        cy,
+                        cx,
+                        b.y + b.h,
+                        b.x,
+                        cy
+                    ));
+                }
+                NodeKind::Parallelogram => {
+                    let skew = b.w * 0.18;
+                    out.push_str(&format!(
+                        "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
+                        b.x + skew,
+                        b.y,
+                        b.x + b.w,
+                        b.y,
+                        b.x + b.w - skew,
+                        b.y + b.h,
+                        b.x,
+                        b.y + b.h
+                    ));
+                }
+                NodeKind::Cylinder => {
+                    let ry = (b.h * 0.14).min(18.0);
+                    out.push_str(&format!(
                     "<path d=\"M {} {} A {} {} 0 0 1 {} {} L {} {} A {} {} 0 0 1 {} {} Z\" {fill_attr} {stroke_attr}/>",
                     b.x,
                     b.y + ry,
@@ -256,11 +297,25 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
                     b.x,
                     b.y + b.h - ry
                 ));
+                }
+                NodeKind::TextBox => {}
             }
-            NodeKind::TextBox => {}
         }
         if !node.label.is_empty() {
-            let (cx, cy) = node.caption_bounds().center();
+            let (mut cx, cy) = node.caption_bounds().center();
+            let mut anchor = "middle";
+            if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
+                let rtl = crate::edit::label_rtl(node.rtl, &node.label);
+                let x = if rtl { b.x + b.w - 32. } else { b.x + 12. };
+                svg_logo(
+                    &mut out,
+                    &crate::cloud::symbol(node.frame_symbol(), false)?,
+                    crate::Box2::new(x, b.y + 9., 20., 20.),
+                    node.id,
+                )?;
+                cx = if rtl { b.x + b.w - 38. } else { b.x + 38. };
+                anchor = "start";
+            }
             let (th, ta) = hex_rgba(node.text_color);
             let dir = if crate::edit::label_rtl(node.rtl, &node.label) {
                 " direction=\"rtl\""
@@ -268,7 +323,7 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
                 " direction=\"ltr\""
             };
             out.push_str(&format!(
-                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}>",
+                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"{anchor}\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}>",
                 node.font_size
             ));
             escape_xml_text(&node.label, &mut out);
@@ -321,8 +376,12 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     for (p_idx, page) in session.pages().iter().enumerate() {
         out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
         escape_xml_attr(&page.name, &mut out);
+        let paper = page
+            .background
+            .map(|c| format!(r#" background="{}""#, hex_rgba(c).0))
+            .unwrap_or_default();
         out.push_str(&format!(
-            "\">\n    <mxGraphModel pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
+            "\">\n    <mxGraphModel{paper} pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
              <mxCell id=\"0\"/>\n\
              <mxCell id=\"1\" parent=\"0\"/>\n",
             page.width, page.height
