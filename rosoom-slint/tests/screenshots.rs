@@ -68,70 +68,77 @@ fn screenshots() {
     // Tests run in the crate folder; the example drawing is in the repository.
     std::env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap();
 
-    let ui = editor(Some(Path::new("docs/example.drawio"))).unwrap();
-    ui.window().set_size(PhysicalSize::new(1440, 900));
-    ui.show().unwrap();
-    ui.invoke_pointer(Gesture::Down, 510., 200., false);
-    ui.invoke_pointer(Gesture::Up, 510., 200., false);
-    for (name, rtl, dark) in [
-        ("ar-dark", true, true),
-        ("ar-light", true, false),
-        ("en-dark", false, true),
-        ("en-light", false, false),
+    for (locale, rtl, path) in [
+        ("ar", true, "docs/اعتماد_العقود.drawio"),
+        ("en", false, "docs/Contract_approval.drawio"),
     ] {
+        let ui = editor(Some(Path::new(path))).unwrap();
+        ui.window().set_size(PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
         ui.set_rtl(rtl);
-        if ui.get_dark() != dark {
-            ui.invoke_toggle_theme();
-        }
-        save(&ui, &dir.join(format!("editor-{name}.png")));
-        if dark {
-            let shot = ui.window().take_snapshot().unwrap();
-            let paper = shot
-                .as_bytes()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .filter(|pixel| pixel[..3] == [57, 58, 60])
-                .count();
-            assert!(paper > 100_000, "expected a Graphite canvas");
-        } else {
-            let tokens = ui.global::<rosoom_slint::Tokens>();
-            let actual = ui.window().take_snapshot().unwrap();
-            assert_eq!((actual.width(), actual.height()), (1440, 900));
-            tokens.set_document_chrome(false);
-            let baseline = ui.window().take_snapshot().unwrap();
-            assert!(actual.as_bytes() == baseline.as_bytes());
-            tokens.set_document_chrome(true);
-        }
-    }
-    // Use the actual editor export callbacks on the same open document.
-    for extension in ["drawio", "svg", "png"] {
-        let mut outputs = Vec::new();
-        for dark in [true, false] {
+        let start = if rtl { 746. } else { 124. };
+        ui.invoke_pointer(Gesture::Down, start, 65., false);
+        ui.invoke_pointer(Gesture::Up, start, 65., false);
+        assert!(ui.get_selection().node);
+        for (theme, dark) in [("dark", true), ("light", false)] {
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
-            let path = dir.join(format!("proof-{}-{dark}.{extension}", std::process::id()));
-            ui.invoke_write_file(path.to_string_lossy().as_ref().into(), true);
-            outputs.push(std::fs::read(&path).unwrap());
-            std::fs::remove_file(path).unwrap();
+            for (detail, zoom) in [("", 1.), ("-detail", 1.74)] {
+                let detail_view = zoom > 1.;
+                let (x, y) = if detail_view {
+                    (435., 219.)
+                } else {
+                    (start, 65.)
+                };
+                ui.invoke_pointer(Gesture::Down, x, y, false);
+                ui.invoke_pointer(Gesture::Up, x, y, false);
+                ui.set_zoom(zoom);
+                ui.set_pan_x(if !detail_view {
+                    0.
+                } else if rtl {
+                    -277.
+                } else {
+                    277.
+                });
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}{detail}-{theme}.png")),
+                );
+            }
+            let shot = ui.window().take_snapshot().unwrap();
+            assert_eq!((shot.width(), shot.height()), (1440, 900));
         }
-        assert!(
-            outputs[0] == outputs[1],
-            "{extension} changed with the theme"
-        );
+        ui.set_zoom(1.);
+        ui.set_pan_x(0.);
+        // Use the actual editor export callbacks on the same open document.
+        for extension in ["drawio", "svg", "png"] {
+            let mut outputs = Vec::new();
+            for dark in [true, false] {
+                if ui.get_dark() != dark {
+                    ui.invoke_toggle_theme();
+                }
+                let path = dir.join(format!("proof-{}-{dark}.{extension}", std::process::id()));
+                ui.invoke_write_file(path.to_string_lossy().as_ref().into(), true);
+                outputs.push(std::fs::read(&path).unwrap());
+                std::fs::remove_file(path).unwrap();
+            }
+            assert!(
+                outputs[0] == outputs[1],
+                "{extension} changed with the theme"
+            );
+        }
+        if hover(&ui, &["Undo (Ctrl+Z)", "Undo"]) {
+            save(&ui, &dir.join("editor-en-light-tooltip.png"));
+        }
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        ui.set_rtl(true);
+        if hover(&ui, &["توصيل (C)", "توصيل"]) {
+            save(&ui, &dir.join("editor-ar-light-tooltip.png"));
+        }
+        ui.window().dispatch_event(WindowEvent::PointerExited);
+        ui.hide().unwrap();
     }
-    if hover(&ui, &["Undo (Ctrl+Z)", "Undo"]) {
-        save(&ui, &dir.join("editor-en-light-tooltip.png"));
-    }
-    ui.window().dispatch_event(WindowEvent::PointerExited);
-    ui.set_rtl(true);
-    if hover(&ui, &["توصيل (C)", "توصيل"]) {
-        save(&ui, &dir.join("editor-ar-light-tooltip.png"));
-    }
-    ui.window().dispatch_event(WindowEvent::PointerExited);
-    ui.hide().unwrap();
-
     let doc = rosoom_core::parse(include_bytes!("../../docs/example.drawio")).unwrap();
     let ui = viewer(doc).unwrap();
     ui.window().set_size(PhysicalSize::new(1440, 900));

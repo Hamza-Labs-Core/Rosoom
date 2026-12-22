@@ -26,6 +26,16 @@ fn escape_xml_text(s: &str, out: &mut String) {
     }
 }
 
+fn optional_attr(name: &str, value: Option<&str>, out: &mut String) {
+    if let Some(value) = value {
+        out.push(' ');
+        out.push_str(name);
+        out.push_str("=\"");
+        escape_xml_attr(value, out);
+        out.push('"');
+    }
+}
+
 /// XML attribute escaping that also encodes `\n`, `\r`, `\t` as numeric character references
 /// so XML attribute-value normalization never collapses multiline labels.
 fn escape_xml_attr(s: &str, out: &mut String) {
@@ -165,7 +175,16 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
         page.width, page.height, page.width, page.height
     ));
 
+    if let Some(bg) = page.background_color() {
+        out.push_str(&format!(
+            r#"<rect width="100%" height="100%" fill="{}"/>"#,
+            hex_rgba(bg).0
+        ));
+    }
     for node in &page.nodes {
+        if page.layers[node.layer].hidden {
+            continue;
+        }
         let b = node.bounds;
         let (cx, cy) = b.center();
         let tf = if node.rotation_deg.abs() > 0.01 {
@@ -198,7 +217,7 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
                 ));
             }
             NodeKind::RoundedRect => {
-                let rx = (b.w.min(b.h) * 0.12).min(12.0);
+                let rx = node.radius.unwrap_or((b.w.min(b.h) * 0.12).min(12.0));
                 out.push_str(&format!(
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{rx}\" ry=\"{rx}\" {fill_attr} {stroke_attr}/>",
                     b.x, b.y, b.w, b.h
@@ -269,13 +288,42 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
                 "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}>",
                 node.font_size
             ));
-            escape_xml_text(&node.label, &mut out);
+            if node.headline {
+                let (title, sub) = node
+                    .label
+                    .split_once('\n')
+                    .map_or((node.label.as_str(), None), |(a, b)| (a, Some(b)));
+                let shift = if sub.is_some() {
+                    -0.62 * node.font_size
+                } else {
+                    0.
+                };
+                out.push_str(&format!(
+                    r#"<tspan font-family="Alexandria" font-weight="700" dy="{shift}">"#
+                ));
+                escape_xml_text(title, &mut out);
+                out.push_str("</tspan>");
+                if let Some(rest) = sub {
+                    out.push_str(&format!(
+                        r#"<tspan x="{cx}" dy="{}" font-family="Alexandria" font-size="{}">"#,
+                        1.37 * node.font_size,
+                        0.78 * node.font_size
+                    ));
+                    escape_xml_text(rest, &mut out);
+                    out.push_str("</tspan>");
+                }
+            } else {
+                escape_xml_text(&node.label, &mut out);
+            }
             out.push_str("</text>");
         }
         out.push_str("</g>\n");
     }
 
     for edge in &page.edges {
+        if page.layers[edge.layer].hidden {
+            continue;
+        }
         let pts = compute_edge_points(page, edge);
         if pts.len() < 2 {
             continue;
@@ -285,7 +333,7 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
             svg_connector(&mut out, &pts, &edge.stroke, &sh, sa)?;
         }
         if !edge.label.is_empty() {
-            let (mx, my) = crate::edit::polyline_midpoint(&pts);
+            let (mx, my) = crate::edit::label_position(edge, &pts);
             let my = my - 6.0;
             let dir = if crate::edit::label_rtl(edge.rtl, &edge.label) {
                 " direction=\"rtl\""
@@ -316,18 +364,35 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     for (p_idx, page) in session.pages().iter().enumerate() {
         out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
         escape_xml_attr(&page.name, &mut out);
+        out.push_str("\">\n    <mxGraphModel");
+        optional_attr("background", page.background.as_deref(), &mut out);
         out.push_str(&format!(
-            "\">\n    <mxGraphModel pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
-             <mxCell id=\"0\"/>\n\
-             <mxCell id=\"1\" parent=\"0\"/>\n",
+            " pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
+             <mxCell id=\"0\"/>\n",
             page.width, page.height
         ));
+        for (i, l) in page.layers.iter().enumerate() {
+            out.push_str(&format!(
+                "<mxCell id=\"{}\" parent=\"0\" visible=\"{}\" style=\"locked={};\" value=\"",
+                i + 1,
+                u8::from(!l.hidden),
+                u8::from(l.locked)
+            ));
+            escape_xml_attr(&l.name, &mut out);
+            out.push_str("\"/>\n");
+        }
         for node in &page.nodes {
             ensure!(
                 node.label.len() <= crate::edit::MAX_LABEL_BYTES,
                 "node label exceeds reader 4,096-byte cap"
             );
             let mut style = node.kind.drawio_style().to_string();
+            if node.headline {
+                style.push_str("fontFamily=Alexandria;fontStyle=1;");
+            }
+            if let Some(radius) = node.radius {
+                style.push_str(&format!("absoluteArcSize=1;arcSize={};", radius * 2.));
+            }
             if let Some(fill) = node.fill {
                 let (h, a) = hex_rgba(fill);
                 style.push_str(&format!("fillColor={h};"));
@@ -363,10 +428,14 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
             escape_xml_attr(&node.label, &mut out);
             out.push_str(&format!(
-                "\" style=\"{style}\" vertex=\"1\" parent=\"1\">\n\
+                "\" style=\"{style}\" vertex=\"1\" parent=\"{}\">\n\
                  <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
                  </mxCell>\n",
-                node.bounds.x, node.bounds.y, node.bounds.w, node.bounds.h
+                node.layer + 1,
+                node.bounds.x,
+                node.bounds.y,
+                node.bounds.w,
+                node.bounds.h
             ));
         }
         for edge in &page.edges {
@@ -387,6 +456,23 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                     edge.stroke.width
                 )
             };
+            let mut controls = edge.waypoints.clone();
+            if edge.curved {
+                edge_style.push_str("curved=1;");
+                if controls.is_empty() {
+                    // diagrams.net needs explicit control points even for automatic curves.
+                    let points = compute_edge_points(page, edge);
+                    if let (Some(&a), Some(&b)) = (points.first(), points.last()) {
+                        controls.extend(crate::edit::curve_controls(
+                            a,
+                            b,
+                            edge.from_node.is_some_and(|(_, p)| p.is_vertical()),
+                            edge.to_node.is_some_and(|(_, p)| p.is_vertical()),
+                        ));
+                        edge_style.push_str("rosoomAutoCurve=1;");
+                    }
+                }
+            }
             let marker = |enabled: bool, kind: crate::Arrow| {
                 if !enabled {
                     "none"
@@ -431,6 +517,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                     "textDirection=ltr;"
                 });
             }
+            let parent = edge.layer + 1;
             let src_attr = edge
                 .from_node
                 .map(|(nid, _)| format!(" source=\"n{nid}\""))
@@ -442,7 +529,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             out.push_str(&format!("        <mxCell id=\"e{}\" value=\"", edge.id));
             escape_xml_attr(&edge.label, &mut out);
             out.push_str(&format!(
-                "\" style=\"{edge_style}\" edge=\"1\" parent=\"1\"{src_attr}{tgt_attr}>\n\
+                "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
                  <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
             ));
             if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point) {
@@ -455,9 +542,9 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                     "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
                 ));
             }
-            if !edge.waypoints.is_empty() {
+            if !controls.is_empty() {
                 out.push_str("          <Array as=\"points\">\n");
-                for &(wx, wy) in &edge.waypoints {
+                for &(wx, wy) in &controls {
                     out.push_str(&format!("            <mxPoint x=\"{wx}\" y=\"{wy}\"/>\n"));
                 }
                 out.push_str("          </Array>\n");

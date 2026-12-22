@@ -305,13 +305,27 @@ pub fn viewport_report(
     text: &dyn TextEngine,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Preview> {
+    render_surface(p, w, h, tr, text, cancel, false)
+}
+/// Render editor content over the workspace grid.
+pub fn render_surface(
+    p: &Page,
+    w: u32,
+    h: u32,
+    tr: Transform,
+    text: &dyn TextEngine,
+    cancel: &dyn Fn() -> bool,
+    transparent: bool,
+) -> Result<Preview> {
     let paint = || {
         ensure!(
             w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= PIXELS && tr.is_valid(),
             "invalid viewport"
         );
         let mut pix = Pixmap::new(w, h).context("empty canvas")?;
-        pix.fill(sk::Color::WHITE);
+        if !transparent {
+            pix.fill(sk::Color::WHITE);
+        }
         let mut painter = Painter {
             pix: &mut pix,
             text,

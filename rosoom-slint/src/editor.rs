@@ -196,50 +196,34 @@ fn grid_step(ui: &EditorWindow) -> f32 {
     }
 }
 
-/// Apply the dark paper and contrast to the preview only. Keep user-selected
-/// colors and all exported pixels independent of the application theme.
-fn dark_paper(page: &mut rosoom_core::Page, source: &DiagramPage) -> Result<()> {
-    use rosoom_core::{INK, Item};
-    const LIGHT: Color = [233, 230, 223, 255];
-    let on_fill = source
-        .nodes
-        .iter()
-        .filter(|n| n.fill.is_some())
-        .map(|n| {
-            let b = n.bounds;
-            [b.x, b.y, b.w, b.h].map(f32::to_bits)
-        })
-        .collect::<std::collections::HashSet<_>>();
-    fn contrast(items: &mut [Item], filled: &std::collections::HashSet<[u32; 4]>) {
-        for item in items {
-            match item {
-                Item::Connector { stroke, .. } if stroke.color == INK => stroke.color = LIGHT,
-                Item::Text(t) if t.color == INK => {
-                    let b = t.bounds;
-                    if !filled.contains(&[b.x, b.y, b.w, b.h].map(f32::to_bits)) {
-                        t.color = LIGHT;
-                    }
-                }
-                Item::Shape(s) if s.fill.is_none() => {
-                    if let Some(stroke) = &mut s.stroke
-                        && stroke.color == INK
-                    {
-                        stroke.color = LIGHT;
-                    }
-                }
-                Item::Group { items, .. } => contrast(items, filled),
-                _ => {}
+fn outline([r, g, b, _]: Color) -> slint::SharedString {
+    format!("#{r:02X}{g:02X}{b:02X}").into()
+}
+
+// Theme only neutral defaults in the preview. Exports use the source page.
+fn dark_page(source: &DiagramPage) -> DiagramPage {
+    let mut page = source.clone();
+    let ink = [236, 241, 249, 255];
+    let neutral = |c| c == rosoom_core::INK || c == [0, 0, 0, 255];
+    for n in &mut page.nodes {
+        if n.fill == Some([255; 4]) {
+            n.fill = Some([28, 31, 36, 255]);
+        }
+        if n.fill.is_none() || n.fill == Some([28, 31, 36, 255]) {
+            if neutral(n.stroke) {
+                n.stroke = ink;
+            }
+            if neutral(n.text_color) {
+                n.text_color = ink;
             }
         }
     }
-    contrast(&mut page.items, &on_fill);
-    let mut paper = rosoom_core::preset("rect", Box2::new(0., 0., page.width, page.height), &[])?;
-    for shape in &mut paper {
-        shape.stroke = None;
-        shape.recolor([57, 58, 60, 255]);
+    for e in &mut page.edges {
+        if neutral(e.stroke.color) {
+            e.stroke.color = ink;
+        }
     }
-    page.items.splice(0..0, paper.into_iter().map(Item::Shape));
-    Ok(())
+    page
 }
 
 impl Editor {
@@ -253,8 +237,15 @@ impl Editor {
     fn selection(&self) -> Selection {
         if let Some(n) = self.node() {
             let b = n.bounds;
+            let (first, sub) = n.label.split_once('\n').unwrap_or((&n.label, ""));
             Selection {
+                headline: n.headline,
+                first_line: first.into(),
+                subtitle: sub.into(),
                 node: true,
+                kind: n.kind as i32,
+                radius: n.radius.unwrap_or(n.bounds.h.min(n.bounds.w) / 6.),
+                outline: outline(n.stroke),
                 text_box: n.kind == NodeKind::TextBox,
                 left: b.x,
                 top: b.y,
@@ -277,6 +268,9 @@ impl Editor {
         {
             Selection {
                 edge: true,
+                curved: edge.curved,
+                dashed: !edge.stroke.dash.is_empty(),
+                outline: outline(edge.stroke.color),
                 label: edge.label.as_str().into(),
                 rtl: label_rtl(edge.rtl, &edge.label),
                 stroke: color(edge.stroke.color),
@@ -307,20 +301,22 @@ impl Editor {
         let new_frame = if self.rendered != Some(key) {
             // Render the candidate page before mutating any UI page/selection state so
             // failed switches or edits never pair old pixels with new page controls.
-            let mut p = lower(page)?;
-            if ui.get_dark() {
-                dark_paper(&mut p, page)?;
-            }
+            let p = if ui.get_dark() && page.background_color().is_none() {
+                lower(&dark_page(page))?
+            } else {
+                lower(page)?
+            };
             let scale = (2048. / page.width.max(page.height)).min(2.);
             let w = (page.width * scale).round().max(1.) as u32;
             let h = (page.height * scale).round().max(1.) as u32;
-            let frame = rosoom_render::viewport_report(
+            let frame = rosoom_render::render_surface(
                 &p,
                 w,
                 h,
                 rosoom_core::Transform::from_scale(scale, scale),
                 &rosoom_render::LocalText,
                 &|| false,
+                true,
             )?;
             ensure!(!frame.partial, "incomplete preview");
             Some(Image::from_rgba8_premultiplied(
@@ -331,13 +327,24 @@ impl Editor {
         };
         self.page = target_page;
         let page = &self.session.pages()[self.page];
-        self.cursor
-            .nodes
-            .retain(|id| page.nodes.iter().any(|n| n.id == *id));
-        self.cursor.edge = self
-            .cursor
-            .edge
-            .filter(|id| page.edges.iter().any(|e| e.id == *id));
+        self.cursor.nodes.retain(|id| {
+            page.nodes
+                .iter()
+                .any(|n| n.id == *id && page.layers[n.layer].editable())
+        });
+        self.cursor.edge = self.cursor.edge.filter(|id| {
+            page.edges
+                .iter()
+                .any(|e| e.id == *id && page.layers[e.layer].editable())
+        });
+        if ui.get_page() != self.page as i32 || ui.get_layer() as usize >= page.layers.len() {
+            ui.set_layer(0);
+        }
+        ui.set_layers(model(page.layers.iter().map(|l| LayerView {
+            name: l.name.as_str().into(),
+            hidden: l.hidden,
+            locked: l.locked,
+        })));
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);
         ui.set_edges(page.edges.len() as i32);
@@ -358,7 +365,7 @@ impl Editor {
         ui.set_ports(model(
             page.nodes
                 .iter()
-                .filter(|_| self.cursor.connecting)
+                .filter(|n| self.cursor.connecting && page.layers[n.layer].editable())
                 .flat_map(|n| {
                     PORTS.map(|port| {
                         let (x, y) = port.anchor_on_node(n);
@@ -394,7 +401,11 @@ impl Editor {
         Ok(())
     }
 
+    #[cfg(test)]
     fn insert(&mut self, index: i32, rtl: bool) -> Result<()> {
+        self.place(index, rtl, 0)
+    }
+    fn place(&mut self, index: i32, rtl: bool, layer: usize) -> Result<()> {
         let kind = *PRESETS.get(index as usize).context("unknown preset")?;
         let page = self.active();
         let w = 140f32.min(page.width * 0.3);
@@ -415,7 +426,7 @@ impl Editor {
         } else {
             ""
         };
-        let id = self.session.add_node(self.page, kind, b, label)?;
+        let id = self.session.insert_node(self.page, layer, kind, b, label)?;
         self.cursor = Cursor {
             nodes: vec![id],
             ..Default::default()
@@ -553,6 +564,29 @@ impl Editor {
     fn edit(&mut self, field: Field, value: &str) -> Result<()> {
         let page = self.page;
         let s = self.selection();
+        if field == Field::Outline {
+            let digits = value.trim().trim_start_matches('#');
+            ensure!(
+                digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()),
+                "outline colour"
+            );
+            let [_, r, g, b] = u32::from_str_radix(digits, 16)?.to_be_bytes();
+            return self.paint(Field::Stroke, [r, g, b, 255]);
+        }
+        if matches!(field, Field::Title | Field::Subtitle) {
+            let node = self.node().context("select node")?;
+            let (title, subtitle) = if field == Field::Title {
+                (value, s.subtitle.as_str())
+            } else {
+                (s.first_line.as_str(), value)
+            };
+            let label = if subtitle.is_empty() {
+                title.to_owned()
+            } else {
+                format!("{title}\n{subtitle}")
+            };
+            return self.session.set_node_label(page, node.id, label, node.rtl);
+        }
         if matches!(field, Field::Label | Field::Direction) {
             let (label, rtl) = if field == Field::Label {
                 let rtl = if let Some(n) = self.node() {
@@ -582,6 +616,12 @@ impl Editor {
         let num = value.trim().parse::<f32>()?;
         ensure!(num.is_finite(), "finite number required");
         if let Some(id) = self.cursor.edge {
+            if field == Field::Curve {
+                return self.session.set_curve(page, id, num != 0.);
+            }
+            if field == Field::Dash {
+                return self.session.toggle_dash(page, id);
+            }
             ensure!(field == Field::Weight, "invalid edge property");
             return self.session.set_edge_style(
                 page,
@@ -595,6 +635,7 @@ impl Editor {
         let id = n.id;
         let mut b = n.bounds;
         match field {
+            Field::Radius => return self.session.set_radius(page, id, num),
             Field::X => b.x = num,
             Field::Y => b.y = num,
             Field::Width => b.w = num,
@@ -635,6 +676,42 @@ impl Editor {
         }
     }
 
+    fn guided(&self, ui: &EditorWindow, d: Drag, p: Point) -> Box2 {
+        let mut b = d.preview(p, grid_step(ui));
+        if !ui.get_guides() || d.handle != (0., 0.) || d.origin == p {
+            return b;
+        }
+        let tolerance = 5. / ui.get_scale().max(0.05);
+        let mut best = [tolerance; 2];
+        let mut delta = [0.; 2];
+        let mut line = [-1.; 2];
+        for n in &self.active().nodes {
+            if self.cursor.nodes.contains(&n.id) || self.active().layers[n.layer].hidden {
+                continue;
+            }
+            let t = n.bounds;
+            for (i, (v, len, w, size)) in [(b.x, b.w, t.x, t.w), (b.y, b.h, t.y, t.h)]
+                .into_iter()
+                .enumerate()
+            {
+                for src in [v, v + len / 2., v + len] {
+                    for dst in [w, w + size / 2., w + size] {
+                        if (dst - src).abs() < best[i] {
+                            best[i] = (dst - src).abs();
+                            delta[i] = dst - src;
+                            line[i] = dst;
+                        }
+                    }
+                }
+            }
+        }
+        b.x += delta[0];
+        b.y += delta[1];
+        ui.set_guide_x(line[0]);
+        ui.set_guide_y(line[1]);
+        b
+    }
+
     fn pointer(&mut self, ui: &EditorWindow, phase: Gesture, p: Point, shift: bool) -> Result<()> {
         let page = self.page;
         let tolerance = 6. / ui.get_scale().max(0.05);
@@ -642,20 +719,33 @@ impl Editor {
             Gesture::Down => {
                 let hit = self.session.hit_test_node(page, p.0, p.1);
                 if self.cursor.connecting {
-                    let anchor = self.active().nodes.iter().rev().find_map(|n| {
-                        let (distance, port) = PORTS
-                            .into_iter()
-                            .map(|port| {
-                                let (x, y) = port.anchor_on_node(n);
-                                ((x - p.0).hypot(y - p.1), port)
-                            })
-                            .min_by(|a, b| a.0.total_cmp(&b.0))?;
-                        (distance <= tolerance || hit == Some(n.id)).then_some((n.id, port))
-                    });
+                    let anchor = self
+                        .active()
+                        .nodes
+                        .iter()
+                        .rev()
+                        .filter(|n| self.active().layers[n.layer].editable())
+                        .find_map(|n| {
+                            let (distance, port) = PORTS
+                                .into_iter()
+                                .map(|port| {
+                                    let (x, y) = port.anchor_on_node(n);
+                                    ((x - p.0).hypot(y - p.1), port)
+                                })
+                                .min_by(|a, b| a.0.total_cmp(&b.0))?;
+                            (distance <= tolerance || hit == Some(n.id)).then_some((n.id, port))
+                        });
                     if let Some(to) = anchor {
                         if let Some(from) = self.cursor.source {
                             if from.0 != to.0 {
-                                let edge = self.session.add_edge(page, from, to, true, "")?;
+                                let edge = self.session.insert_edge(
+                                    page,
+                                    ui.get_layer() as usize,
+                                    from,
+                                    to,
+                                    (false, true),
+                                    "",
+                                )?;
                                 self.cursor = Cursor {
                                     edge: Some(edge),
                                     ..Default::default()
@@ -697,6 +787,7 @@ impl Editor {
                         .edges
                         .iter()
                         .rev()
+                        .filter(|e| self.active().layers[e.layer].editable())
                         .find(|edge| {
                             self.session
                                 .resolve_edge_points(page, edge.id)
@@ -720,7 +811,7 @@ impl Editor {
                 if let Some(drag) = self.cursor.drag.take()
                     && let Some(&id) = self.cursor.nodes.last()
                 {
-                    let b = drag.preview(p, grid_step(ui));
+                    let b = self.guided(ui, drag, p);
                     if b != drag.bounds {
                         if drag.handle == (0., 0.) {
                             self.session.move_node(
@@ -920,6 +1011,20 @@ fn editor_internal(
     custom_updater: Option<CustomUpdater>,
 ) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
+    rosoom_render::FontRegistry::default().register(
+        "Alexandria",
+        700,
+        false,
+        include_bytes!("../fonts/Alexandria-Bold.ttf"),
+        0,
+    )?;
+    rosoom_render::FontRegistry::default().register(
+        "Alexandria",
+        400,
+        false,
+        include_bytes!(concat!(env!("KIT_FONTS"), "/Alexandria-UI.ttf")),
+        0,
+    )?;
     install_chrome(&ui);
     ui.global::<TextOps>()
         .on_splice_preedit(|base, preedit, anchor, cursor| {
@@ -1180,7 +1285,35 @@ fn editor_internal(
             }
         });
     }
-    bind!(on_insert, |s, w, index| s.insert(index, w.get_rtl()));
+    bind!(on_insert, |s, w, index| s.place(
+        index,
+        w.get_rtl(),
+        w.get_layer() as usize
+    ));
+    bind!(on_layer_action, |s, w, index, action, name| {
+        let i = index as usize;
+        let mut layer = s
+            .active()
+            .layers
+            .get(i)
+            .cloned()
+            .unwrap_or(rosoom_core::edit::Layer {
+                name: String::new(),
+                locked: false,
+                hidden: false,
+            });
+        match action {
+            1 => layer.hidden = !layer.hidden,
+            2 => layer.locked = !layer.locked,
+            _ => layer.name = name.to_string(),
+        }
+        let result = s.session.change_layer(s.page, i, layer);
+        if result.is_ok() {
+            s.cursor = Cursor::default();
+            w.set_layer(index);
+        }
+        result
+    });
     bind!(on_edit, |s, w, field, value| s.edit(field, &value));
     bind!(on_paint, |s, w, field, c| s.paint(field, rgba(c)));
     {
@@ -1274,7 +1407,7 @@ fn editor_internal(
             if phase == Gesture::Drag {
                 if let Some(d) = s.cursor.drag {
                     w.set_boxes(model(std::iter::once(box_view(
-                        d.preview((x, y), grid_step(&w)),
+                        s.guided(&w, d, (x, y)),
                         d.angle,
                     ))));
                 }
@@ -1282,6 +1415,8 @@ fn editor_internal(
             }
             w.set_error(Default::default());
             let result = s.flush().and_then(|()| s.pointer(&w, phase, (x, y), shift));
+            w.set_guide_x(-1.);
+            w.set_guide_y(-1.);
             if s.sync(&w).is_err() || result.is_err() {
                 w.set_error(
                     if w.get_rtl() {

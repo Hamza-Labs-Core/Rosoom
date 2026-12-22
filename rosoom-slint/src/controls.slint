@@ -10,7 +10,7 @@ export global Look {
 }
 
 export component Caption inherits Text {
-    color: Tokens.ink-muted; font-weight: 600; font-size: 11px;
+    color: Tokens.ink-body; font-weight: 600; font-size: 11px;
     horizontal-alignment: Tokens.rtl ? right : left;
     vertical-alignment: center;
 }
@@ -38,14 +38,14 @@ export component Tool inherits Rectangle {
     width: rail ? 34px : icon != "" ? 30px : max(30px,txt.preferred-width + (primary ? 24px : ghost ? 20px : 12px));
     border-radius: tab ? 4px : Tokens.radius;
     opacity: enabled ? 1 : 0.4;
-    border-width: ghost ? 1px : 0px; border-color: Tokens.border-card;
+    border-width: ghost || key.has-focus ? 1px : 0px; border-color: key.has-focus ? Tokens.focus : Tokens.border-control;
     background: rail ? (active ? Tokens.control : hit.has-hover ? Tokens.surface : transparent)
         : primary ? (hit.has-hover ? Tokens.accent-hover : Tokens.accent)
         : active ? (tab ? Tokens.panel : Tokens.accent)
         : hit.has-hover ? Tokens.surface : ghost ? Look.field : transparent;
-    txt := Text {
+    txt := Text { accessible-role:none;
         visible: root.icon == "";
-        text: root.label;
+        text: root.label; overflow: elide;
         font-size: root.glyph ? 17px : root.quiet || root.tab ? 11.5px : 12.5px;
         font-weight: root.primary || (root.tab && root.active) ? 600 : 500;
         color: root.rail ? (root.active ? Tokens.ink : Tokens.ink-body)
@@ -66,6 +66,13 @@ export component Tool inherits Rectangle {
     if rail && active: Rectangle {
         x: Tokens.rtl ? parent.width + 4px : -7px; y: 8px;
         width: 3px; height: 18px; background: Tokens.accent;
+    }
+    key := FocusScope {
+        enabled:root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.clicked(); return accept; }
+            return reject;
+        }
     }
     hit := TouchArea {
         enabled: root.enabled;
@@ -126,14 +133,15 @@ export component Entry inherits Rectangle {
         }
         return true;
     }
-    height: 30px;
+    height: 32px;
     background: Look.field; border-radius: 6px;
     border-width: 1px; border-color: input.has-focus ? Tokens.focus : Tokens.dark ? Tokens.border-control : Tokens.border-card;
     changed value => { if input.text != root.value { input.text = root.value; } }
-    HorizontalLayout {
+    FlexboxLayout {
+        flex-direction:Tokens.rtl ? row-reverse : row;
         padding-left: 8px; padding-right: 8px; spacing: 4px;
         Text {
-            text: root.label; font-size: 11px; color: Tokens.ink-body;
+            text: root.label; horizontal-stretch:0; font-size: 11px; color: Tokens.ink-body;
             vertical-alignment: center;
             accessible-role: none;
         }
@@ -143,7 +151,7 @@ export component Entry inherits Rectangle {
             enabled: root.enabled && !root.read-only;
             read-only: root.read-only;
             vertical-alignment: center;
-            horizontal-alignment: root.rtl ? right : left;
+            horizontal-alignment: root.live ? (root.rtl ? right : left) : Tokens.rtl ? left : right;
             accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
             edited => { if !root.read-only { root.submit(self.text); } }
             changed has-focus => {
@@ -171,7 +179,7 @@ export component Swatches inherits Rectangle {
         ? ["أسود", "رمادي", "أزرق", "بنفسجي", "أخضر", "برتقالي", "أبيض", "بلا تعبئة"]
         : ["Black", "Grey", "Blue", "Purple", "Green", "Orange", "White", "No fill"];
     for shade[i] in [#080808, #555555, #2686eb, #705bea, #3f8f52, #e37435, #ffffff, #00000000]: Rectangle {
-        x: Tokens.rtl ? parent.width - 26px - i * 27px : i * 27px;
+        x: Tokens.rtl ? parent.width - 26px - i * 24px : i * 24px;
         width: 26px; height: 26px; y: 1px;
         visible: i != 7 || root.fill-row;
         border-radius: 13px;
@@ -198,24 +206,35 @@ export component Preset inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
     callback clicked;
-    height: 42px; border-radius: 6px;
+    in property <bool> selected;
+    accessible-role: button; accessible-label: label;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    height: 52px; border-radius: 7px;
+    border-width: 1px; border-color: selected || key.has-focus ? Tokens.accent-ink : Tokens.border-control;
+    key := FocusScope {
+        enabled:root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " { root.clicked(); return accept; }
+            return reject;
+        }
+    }
     opacity: root.enabled ? 1 : 0.4;
-    background: hit.has-hover && root.enabled ? Tokens.surface : transparent;
+    background: hit.has-hover && root.enabled ? Tokens.surface : Look.field;
     Rectangle {
-        x: Tokens.rtl ? parent.width - 41px : 9px; width: 32px; height: 24px; y: 9px;
+        x: (parent.width - 32px)/2; width: 32px; height: 24px; y: 3px;
         if root.index < 3: Rectangle {
-            y: 2px; height: 20px; border-radius: root.index == 2 ? 10px : root.index == 1 ? 5px : 0px;
+            x:5px; width:22px; y:5px; height:14px; border-radius: root.index == 2 ? 10px : root.index == 1 ? 5px : 0px;
             border-width: 1.5px; border-color: Tokens.ink-secondary;
         }
-        if root.index == 3: Path { stroke: Tokens.ink-secondary; stroke-width: 1.5px; commands: "M16 1 L31 12 L16 23 L1 12 Z"; }
+        if root.index == 3: Path { x:5px;y:4px;width:22px;height:16px;viewbox-width:32;viewbox-height:24;stroke: Tokens.ink-secondary; stroke-width: 1.5px; commands: "M16 1 L31 12 L16 23 L1 12 Z"; }
         if root.index == 4: Path { stroke: Tokens.ink-secondary; stroke-width: 1.5px; commands: "M3 5 C3 0 29 0 29 5 L29 19 C29 24 3 24 3 19 Z M3 5 C3 10 29 10 29 5"; }
         if root.index == 5: Path { stroke: Tokens.ink-secondary; stroke-width: 1.5px; commands: "M7 2 H31 L25 22 H1 Z"; }
         if root.index == 6: Text { text: "T"; font-size: 18px; color: Tokens.ink-secondary; horizontal-alignment: center; }
     }
     Text {
-        x: Tokens.rtl ? 9px : 53px; width: parent.width - 62px;
-        text: root.label; font-size: 12px; color: Tokens.ink;
-        horizontal-alignment: Tokens.rtl ? right : left; vertical-alignment: center;
+        y: 26px; height: 22px; width: parent.width; accessible-role:none;
+        text: root.label; horizontal-stretch:0; font-size: 11px; color: Tokens.ink;
+        horizontal-alignment: center; vertical-alignment: center;
     }
     hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { if root.enabled { root.clicked(); } } }
 }

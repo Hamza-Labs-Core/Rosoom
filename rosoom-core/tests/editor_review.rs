@@ -49,11 +49,11 @@ fn nested_wrappers_flatten_with_warning_and_keep_labels_and_attachments() {
           <mxGeometry><Array><mxPoint x="15" y="25"/></Array></mxGeometry>
         </mxCell></object>"#).unwrap();
     assert!(s.import_simplified());
-    assert!(
+    let layered =
         import(r#"<mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="0"/>"#)
-            .unwrap()
-            .import_simplified()
-    );
+            .unwrap();
+    assert!(!layered.import_simplified());
+    assert_eq!(reopen(&layered).pages()[0].layers.len(), 2);
     let restored = reopen(&s);
     let page = &restored.pages()[0];
     assert_eq!(page.nodes.len(), 2);

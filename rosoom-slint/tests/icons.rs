@@ -63,6 +63,8 @@ fn editor_buttons_are_named_in_both_languages() {
     let ui = editor_window();
     ui.set_rtl(false);
     wait(1);
+    shown(&ui, "Editing tools")[0].invoke_accessible_default_action();
+    wait(1);
     assert_named(
         &ui,
         &[
@@ -92,7 +94,7 @@ fn editor_buttons_are_named_in_both_languages() {
             "Label right to left",
         ],
     );
-    assert_eq!(shown(&ui, "Grid").len(), 2, "the rail and the toolbar");
+    assert_eq!(shown(&ui, "Grid").len(), 1, "the editing tools");
     ui.set_rtl(true);
     wait(1);
     assert_named(

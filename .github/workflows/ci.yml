@@ -70,6 +70,7 @@ jobs:
           path: |
             ${{ runner.temp }}/website/editor-??-dark.png
             ${{ runner.temp }}/website/editor-??-light.png
+            ${{ runner.temp }}/website/editor-??-detail-*.png
           if-no-files-found: error
 
       - name: Capture editor in Arabic and English
