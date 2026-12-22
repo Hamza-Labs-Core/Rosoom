@@ -118,7 +118,7 @@ fn behind(
 
 impl PictureOptions {
     pub fn background(self, page: &DiagramPage) -> Option<Color> {
-        page.background
+        page.background_color()
             .or_else(|| (self.target == Background::White).then_some(WHITE))
     }
     fn papers(self, page: &DiagramPage) -> [Color; 2] {
@@ -160,7 +160,7 @@ impl PictureOptions {
             }
         }
         for e in &mut p.edges {
-            if e.hidden(&hidden) {
+            if e.hidden(&hidden) || page.layers[e.layer].hidden {
                 continue;
             }
             let pts = crate::edit::compute_edge_points(page, e);
@@ -231,7 +231,11 @@ impl DiagramPage {
                 }
             }
         }
-        for e in self.edges.iter().filter(|e| !e.hidden(&hidden)) {
+        for e in self
+            .edges
+            .iter()
+            .filter(|e| !e.hidden(&hidden) && !self.layers[e.layer].hidden)
+        {
             let pts = compute_edge_points(self, e);
             if pts.len() < 2 {
                 continue;
@@ -322,7 +326,7 @@ mod tests {
         assert_eq!((b.x, b.y, b.w, b.h), (-136., -96., 132., 92.));
         assert!(write_svg(&s, 0)?.contains("viewBox=\"-136 -96 132 92\""));
         p.nodes[0].text_color = [0, 0, 0, 90];
-        p.background = Some(GRAPHITE);
+        p.background = Some("#1b1e25".into());
         let ink = PictureOptions::default().prepare(&p).nodes[0].text_color;
         assert!(contrast(ink, GRAPHITE) >= 3.);
         p.background = None;
@@ -368,7 +372,7 @@ mod tests {
     #[test]
     fn text_over_art_and_translucent_fill() -> anyhow::Result<()> {
         let mut s = DiagramSession::new_blank(500., 500.)?;
-        s.drop_icon(0, &crate::cloud::RESOURCES[0], 20., 20., false)?;
+        s.drop_icon(0, 0, &crate::cloud::RESOURCES[0], 20., 20., false)?;
         let label = s.add_node(0, NodeKind::TextBox, Box2::new(20., 20., 64., 64.), "tag")?;
         s.set_node_ink(0, label, WHITE)?;
         let card = s.add_node(

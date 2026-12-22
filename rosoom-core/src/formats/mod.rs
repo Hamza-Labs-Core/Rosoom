@@ -57,7 +57,7 @@ fn num(v: &str) -> Result<f32> {
 fn val(n: Node, k: &str, default: f32) -> Result<f32> {
     field(n, k).map(num).unwrap_or(Ok(default))
 }
-fn color(v: &str) -> Option<Color> {
+pub(crate) fn color(v: &str) -> Option<Color> {
     let s = v.trim_start_matches('#');
     if s.len() == 3 && s.is_ascii() {
         let v = u16::from_str_radix(s, 16).ok()?;

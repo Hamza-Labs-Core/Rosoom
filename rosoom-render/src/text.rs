@@ -67,7 +67,15 @@ impl TextEngine for LocalText {
             range: 0..source.len(),
             style: Style {
                 size: t.size,
-                font: nosos_text::Font::resolve(&t.font, t.bold, t.italic),
+                font: if t.font == "Alexandria" {
+                    nosos_text::FontRegistry::default().resolve(
+                        &t.font,
+                        if t.bold { 700 } else { 400 },
+                        t.italic,
+                    )
+                } else {
+                    nosos_text::Font::resolve(&t.font, t.bold, t.italic)
+                },
                 ..Default::default()
             },
         }];

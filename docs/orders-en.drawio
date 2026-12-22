@@ -4,19 +4,19 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="r" parent="1" vertex="1" value="North region" style="rounded=1;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;">
+        <mxCell id="r" parent="1" vertex="1" value="North region" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;">
           <mxGeometry x="150" y="32" width="1260" height="736" as="geometry" />
         </mxCell>
-        <mxCell id="v" parent="r" vertex="1" value="Orders network   ·   10.20.0.0/16" style="rounded=1;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;">
+        <mxCell id="v" parent="r" vertex="1" value="Orders network   ·   10.20.0.0/16" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;">
           <mxGeometry x="24" y="58" width="1212" height="654" as="geometry" />
         </mxCell>
-        <mxCell id="pub" parent="v" vertex="1" value="Public subnet" style="rounded=1;container=1;rosoomFrame=0;strokeColor=#68A38A;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;">
+        <mxCell id="pub" parent="v" vertex="1" value="Public subnet" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#68A38A;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;">
           <mxGeometry x="24" y="58" width="205" height="572" as="geometry" />
         </mxCell>
-        <mxCell id="priv" parent="v" vertex="1" value="Private subnet   ·   10.20.2.0/24" style="rounded=1;container=1;rosoomFrame=0;strokeColor=#8689C3;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;">
+        <mxCell id="priv" parent="v" vertex="1" value="Private subnet   ·   10.20.2.0/24" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#8689C3;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;">
           <mxGeometry x="253" y="58" width="935" height="572" as="geometry" />
         </mxCell>
-        <mxCell id="k" parent="priv" vertex="1" value="Orders cluster" style="rounded=1;container=1;rosoomFrame=0;strokeColor=#5D8FCF;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;">
+        <mxCell id="k" parent="priv" vertex="1" value="Orders cluster" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5D8FCF;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;">
           <mxGeometry x="24" y="58" width="572" height="490" as="geometry" />
         </mxCell>
         <mxCell id="u" parent="1" vertex="1" value="Customers" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCI+PHBhdGggZD0iTTggN0E0IDQgMCAxIDAgMTYgN0E0IDQgMCAxIDAgOCA3TTQgMjBRNCAxNCAxMiAxNFQyMCAyMFoiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=User;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;">
@@ -31,7 +31,7 @@
         <mxCell id="s" parent="k" vertex="1" value="Orders service" style="shape=mxgraph.kubernetes.icon2;prIcon=svc;fillColor=#326ce5;strokeColor=#ffffff;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;">
           <mxGeometry x="199" y="170" width="64" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="p1" parent="k" vertex="1" value="Pod 01" style="shape=mxgraph.kubernetes.icon2;prIcon=pod;fillColor=#326ce5;strokeColor=#ffffff;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;">
+        <mxCell id="p1" parent="k" vertex="1" value="Pod 01" style="shape=mxgraph.kubernetes.icon2;prIcon=pod;fillColor=#326ce5;strokeColor=#ffffff;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;">
           <mxGeometry x="423" y="54" width="64" height="64" as="geometry" />
         </mxCell>
         <mxCell id="p2" parent="k" vertex="1" value="Pod 02" style="shape=mxgraph.kubernetes.icon2;prIcon=pod;fillColor=#326ce5;strokeColor=#ffffff;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;">
@@ -64,16 +64,16 @@
         <mxCell id="t3" parent="priv" vertex="1" value="sync" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;">
           <mxGeometry x="727" y="104" width="86" height="32" as="geometry" />
         </mxCell>
-        <mxCell id="u-lb" edge="1" parent="1" source="u" target="lb" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
+        <mxCell id="u-lb" edge="1" parent="1" source="u" target="lb" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="lb-in" edge="1" parent="1" source="lb" target="in" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
+        <mxCell id="lb-in" edge="1" parent="1" source="lb" target="in" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="in-s" edge="1" parent="1" source="in" target="s" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
+        <mxCell id="in-s" edge="1" parent="1" source="in" target="s" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="s-p1" edge="1" parent="1" source="s" target="p1" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
+        <mxCell id="s-p1" edge="1" parent="1" source="s" target="p1" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="762" y="408" />
@@ -81,15 +81,16 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="d-p1" edge="1" parent="1" source="d" target="p1" style="exitX=0;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;">
+        <mxCell id="d-p1" edge="1" parent="1" source="d" target="p1" style="exitX=0;exitY=0.5;entryX=0.5;entryY=1;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="840" y="425" />
-              <mxPoint x="840" y="324" />
+              <mxPoint x="840" y="365" />
+              <mxPoint x="906" y="365" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="s-p2" edge="1" parent="1" source="s" target="p2" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
+        <mxCell id="s-p2" edge="1" parent="1" source="s" target="p2" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="762" y="408" />
@@ -97,31 +98,32 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="d-p2" edge="1" parent="1" source="d" target="p2" style="exitX=0;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;">
+        <mxCell id="d-p2" edge="1" parent="1" source="d" target="p2" style="exitX=0;exitY=0.5;entryX=0.5;entryY=0;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="840" y="425" />
-              <mxPoint x="840" y="530" />
+              <mxPoint x="840" y="500" />
+              <mxPoint x="906" y="500" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="p1-db" edge="1" parent="1" source="p1" target="db" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
+        <mxCell id="p1-db" edge="1" parent="1" source="p1" target="db" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="db-rep" edge="1" parent="1" source="db" target="rep" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
+        <mxCell id="db-rep" edge="1" parent="1" source="db" target="rep" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="p2-storage" edge="1" parent="1" source="p2" target="storage" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
+        <mxCell id="p2-storage" edge="1" parent="1" source="p2" target="storage" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="storage-mon" edge="1" parent="1" source="storage" target="mon" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;">
+        <mxCell id="storage-mon" edge="1" parent="1" source="storage" target="mon" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="rep-mon" edge="1" parent="1" source="rep" target="mon" style="exitX=1;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;">
+        <mxCell id="rep-mon" edge="1" parent="1" source="rep" target="mon" style="exitX=1;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;rounded=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="1333" y="292" />
-              <mxPoint x="1333" y="562" />
+              <mxPoint x="1348" y="292" />
+              <mxPoint x="1348" y="562" />
             </Array>
           </mxGeometry>
         </mxCell>

@@ -278,13 +278,17 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         let Some(id) = cell_id(c) else {
             continue;
         };
+        if field(c, "visible") == Some("0") {
+            hidden.insert(id);
+        }
         let mut cursor = field(c, "parent");
         let (mut dx, mut dy) = (0., 0.);
         for _ in 0..64 {
             let Some(parent) = cursor.and_then(|k| parents.get(k)).copied() else {
                 break;
             };
-            if field(parent, "collapsed") == Some("1")
+            if field(parent, "visible") == Some("0")
+                || field(parent, "collapsed") == Some("1")
                 || field(parent, "style")
                     .unwrap_or("")
                     .split(';')
@@ -309,6 +313,13 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             .flatten()
             .any(|id| hidden.contains(id))
     });
+    if let Some(bg) = field(m, "background").and_then(color) {
+        for mut shape in preset("rect", Box2::new(0., 0., p.width, p.height), &[])? {
+            shape.stroke = None;
+            shape.recolor(bg);
+            p.items.push(Item::Shape(shape));
+        }
+    }
     let edge_ids: std::collections::HashSet<_> = cells
         .clone()
         .filter(|n| field(*n, "edge") == Some("1"))
@@ -396,7 +407,17 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
             reference(d, &mut p, b, key, false)?
         } else if key != "text" {
-            let Ok(shapes) = preset(kind, b, &[]) else {
+            let radius = if st.get("absoluteArcSize") == Some(&"1") {
+                st.get("arcSize").and_then(|v| num(v).ok()).map(|v| v * 0.5)
+            } else if st.contains_key("rosoomFrame") {
+                Some(8.)
+            } else {
+                None
+            };
+            let adj = radius
+                .filter(|_| kind == "roundRect")
+                .map(|v| [("adj", (100000. * v / b.w.min(b.h)).clamp(0., 50000.) as f64)]);
+            let Ok(shapes) = preset(kind, b, adj.as_slice().as_flattened()) else {
                 continue;
             };
             let stroke_w = st
@@ -451,7 +472,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         caption(
             &mut p,
             if icon.is_some() || sign.is_some() {
-                crate::cloud::caption(b)
+                crate::cloud::caption(b, raw)
             } else {
                 b
             },
@@ -555,6 +576,15 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             points.extend_from_slice(&waypoints);
             points.push(clip_vertex(dst.1, dst.2, dst.0, last_toward));
         }
+        if st.get("curved") == Some(&"1") {
+            points = crate::edit::curve(
+                points[0],
+                points[points.len() - 1],
+                &waypoints,
+                st.get("exitX").and_then(|x| num(x).ok()) == Some(0.5),
+                st.get("entryX").and_then(|x| num(x).ok()) == Some(0.5),
+            );
+        }
         let stroke = edge_stroke(&st);
         let id = field(c, "id").unwrap_or("");
         let (x, y) = edge_position(&points, 0.5, 0.);
@@ -653,24 +683,32 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
         ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
         let mut page = DiagramPage {
-            background: field(m, "background").and_then(color),
+            background: field(m, "background").map(str::to_owned),
             name: name.to_owned(),
             width: val(m, "pageWidth", 850.)?,
             height: val(m, "pageHeight", 1100.)?,
             nodes: vec![],
             edges: vec![],
+            layers: vec![],
         };
         // Index first so parent offsets are independent of XML order. Bound
         // ancestor work even for cyclic or adversarial parent references.
         let mut indexed = HashMap::new();
-        let mut layers = 0;
+        let mut layers = HashMap::new();
         for c in cells.clone() {
-            if field(c, "parent") == Some("0")
+            let layer = field(c, "parent") == Some("0")
                 && field(c, "vertex") != Some("1")
-                && field(c, "edge") != Some("1")
-            {
-                layers += 1;
-                simplified |= layers > 1;
+                && field(c, "edge") != Some("1");
+            if layer {
+                let name = cell_label(c);
+                ensure!(name.len() <= 128, "layer name limit");
+                layers.insert(cell_id(c).context("layer id")?, page.layers.len());
+                page.layers.push(crate::edit::Layer {
+                    name: name.to_owned(),
+                    hidden: field(c, "visible") == Some("0"),
+                    locked: matches!(field(c, "locked"), Some("1" | "true"))
+                        || style(field(c, "style").unwrap_or_default()).get("locked") == Some(&"1"),
+                });
             }
             if let Some(id) = cell_id(c) {
                 ensure!(indexed.insert(id, c).is_none(), "duplicate cell id");
@@ -682,14 +720,15 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     "links require the viewer"
                 );
                 ensure!(
-                    !matches!(field(object, "locked"), Some("1" | "true"))
-                        && !matches!(st.get("locked").copied(), Some("1" | "true"))
-                        && st.get("movable") != Some(&"0")
-                        && st.get("editable") != Some(&"0"),
+                    layer
+                        || !matches!(field(object, "locked"), Some("1" | "true"))
+                            && !matches!(st.get("locked").copied(), Some("1" | "true"))
+                            && st.get("movable") != Some(&"0")
+                            && st.get("editable") != Some(&"0"),
                     "locked objects require the viewer"
                 );
                 ensure!(
-                    field(object, "visible") != Some("0")
+                    (layer || field(object, "visible") != Some("0"))
                         && (field(object, "collapsed") != Some("1")
                             || st.contains_key("rosoomFrame")),
                     "hidden or collapsed content requires the viewer"
@@ -699,29 +738,39 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 || (field(c, "edge") == Some("1") && st.get("rounded") == Some(&"1"))
                 || (field(c, "vertex") == Some("1") && st.get("dashed") == Some(&"1"))
                 || st.get("html") == Some(&"1")
-                || st.keys().any(|k| {
-                    matches!(
-                        *k,
-                        "gradientColor" | "fontFamily" | "fontStyle" | "shadow" | "curved"
-                    )
-                })
+                || st.keys().any(|k| matches!(*k, "gradientColor" | "shadow"))
                 || (!st.contains_key("rosoomFrame")
                     && st.get("align").is_some_and(|v| *v != "center"))
                 || (!st.contains_key("rosoomFrame")
                     && !st.contains_key("verticalLabelPosition")
                     && st.get("verticalAlign").is_some_and(|v| *v != "middle"))
-                || (field(c, "vertex") != Some("1")
+                || st.get("fontFamily").is_some_and(|v| *v != "Alexandria")
+                || st.get("fontStyle").is_some_and(|v| *v != "1")
+                || (!layer
+                    && field(c, "vertex") != Some("1")
                     && field(c, "edge") != Some("1")
                     && !cell_label(c).is_empty());
         }
-        let parent_offset = |cell: Node| -> Result<(f32, f32)> {
+        if page.layers.is_empty() {
+            page.layers.push(crate::edit::Layer {
+                name: String::new(),
+                hidden: false,
+                locked: false,
+            });
+        }
+        let parent_offset = |cell: Node| -> Result<(f32, f32, usize)> {
             let mut parent = field(cell, "parent");
             let (mut x, mut y) = (0., 0.);
             for _ in 0..64 {
-                let Some(id) = parent else { return Ok((x, y)) };
+                let Some(id) = parent else {
+                    return Ok((x, y, 0));
+                };
+                if let Some(&layer) = layers.get(id) {
+                    return Ok((x, y, layer));
+                }
                 let Some(&p) = indexed.get(id) else {
                     ensure!(matches!(id, "0" | "1"), "missing parent");
-                    return Ok((x, y));
+                    return Ok((x, y, 0));
                 };
                 ensure!(
                     field(p, "edge") != Some("1"),
@@ -792,7 +841,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .context("missing geometry")?;
             ensure!(field(geom, "relative") != Some("1"), "relative geometry");
             let mut b = bounds(geom)?;
-            let (dx, dy) = parent_offset(c)?;
+            let (dx, dy, layer) = parent_offset(c)?;
             b.x += dx;
             b.y += dy;
             ensure!(
@@ -855,6 +904,13 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 frame: st
                     .get("rosoomFrame")
                     .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),
+                layer,
+                headline: st.get("fontStyle") == Some(&"1"),
+                radius: if st.get("absoluteArcSize") == Some(&"1") {
+                    Some(number("arcSize", 20.)?.max(0.) * 0.5)
+                } else {
+                    None
+                },
             });
             next_id += 1;
         }
@@ -880,7 +936,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             let st = style(field(c, "style").unwrap_or_default());
-            let (dx, dy) = parent_offset(c)?;
+            let (dx, dy, layer) = parent_offset(c)?;
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "vertex") == Some("1"));
@@ -989,11 +1045,35 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 endpoint("source", "sourcePoint", "exitX", "exitY", "target")?;
             let (to_node, to_point) =
                 endpoint("target", "targetPoint", "entryX", "entryY", "source")?;
-            let waypoints = c
+            let mut waypoints = c
                 .descendants()
                 .filter(|n| tag(*n) == "mxPoint" && field(*n, "as").is_none())
                 .map(point)
                 .collect::<Result<Vec<_>>>()?;
+            if st.get("rosoomAutoCurve") == Some(&"1") && st.get("curved") == Some(&"1") {
+                let anchor = |terminal: Option<(u64, Port)>, point| {
+                    terminal
+                        .and_then(|(id, port)| {
+                            page.nodes
+                                .iter()
+                                .find(|n| n.id == id)
+                                .map(|n| port.anchor_on_node(n))
+                        })
+                        .or(point)
+                };
+                if let (Some(a), Some(b)) =
+                    (anchor(from_node, from_point), anchor(to_node, to_point))
+                    && waypoints
+                        == crate::edit::curve_controls(
+                            a,
+                            b,
+                            from_node.is_some_and(|(_, p)| p.is_vertical()),
+                            to_node.is_some_and(|(_, p)| p.is_vertical()),
+                        )
+                {
+                    waypoints.clear();
+                }
+            }
             page.edges.push(DiagramEdge {
                 id: next_id,
                 from_node,
@@ -1005,6 +1085,8 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 rtl: direction(&st),
                 stroke: edge_stroke(&st),
                 orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
+                layer,
+                curved: st.get("curved") == Some(&"1"),
             });
             next_id += 1;
         }

@@ -10,9 +10,10 @@ pub fn picture(
     h: u32,
     text: &dyn TextEngine,
 ) -> Result<Pixmap> {
-    let p = options
-        .prepare(page)
-        .lower_with_frame_ink(Some(options.frame_ink(page)))?;
+    let mut prepared = options.prepare(page);
+    // Paint the entire cropped viewport once, including the padding.
+    prepared.background = None;
+    let p = prepared.lower_with_frame_ink(Some(options.frame_ink(page)))?;
     let view = page.picture_bounds();
     let scale = (w as f32 / view.w).min(h as f32 / view.h);
     let transform = Transform::from_row(
