@@ -209,6 +209,15 @@ impl TextEngine for LocalText {
                 }
             }
             flush(&mut path, ink);
+            if t.underline && line.width > 0. {
+                let y = baseline + t.size * 0.1;
+                path.move_to(left, y);
+                path.line_to(left + line.width, y);
+                path.line_to(left + line.width, y + t.size * 0.06);
+                path.line_to(left, y + t.size * 0.06);
+                path.close();
+                flush(&mut path, ink);
+            }
             baseline += sizes.get(i + 1).copied().unwrap_or(t.size) * 1.3;
         }
         Ok(items)

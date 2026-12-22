@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! GUI-independent drawing primitives. Coordinates use CSS pixels, origin at top left.
+pub mod arrow;
 pub mod cloud;
 pub mod edit;
+mod embedded;
 mod formats;
 pub mod label;
 pub mod panel;
@@ -16,7 +18,7 @@ pub use formats::{office::parse_drawingml, parse, svg::max_scale};
 pub use usvg::tiny_skia_path::{LineCap, LineJoin};
 mod geometry;
 pub use geometry::{ConnectionSite, PresetGeometry, preset_geometry};
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Arrow {
     #[default]
     Triangle,
@@ -24,6 +26,40 @@ pub enum Arrow {
     Stealth,
     Diamond,
     Oval,
+    Classic,
+    ClassicThin,
+    Block,
+    BlockThin,
+    OpenThin,
+    Async,
+    OpenAsync,
+    DiamondThin,
+    DoubleBlock,
+    ErOne,
+    ErMandOne,
+    ErMany,
+    ErOneToMany,
+    ErZeroToOne,
+    ErZeroToMany,
+    Cross,
+    Dash,
+    CirclePlus,
+    HalfCircle,
+    Box,
+    BaseDash,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ConnectorCurve {
+    #[default]
+    Straight,
+    Rounded {
+        radius: f32,
+    },
+    /// draw.io quadratic B-spline through waypoints.
+    Curved,
+    /// Single smooth cubic Bezier curve (`[start, c1, c2, end]`).
+    SmoothCubic,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum FillRule {
@@ -118,13 +154,29 @@ pub struct Stroke {
     pub dash_offset: f32,
     pub start_kind: Arrow,
     pub end_kind: Arrow,
-    /// Marker length in multiples of stroke width.
+    pub start_fill: bool,
+    pub end_fill: bool,
+    /// Optional explicit marker size in CSS px (draw.io `startSize`/`endSize`).
+    pub start_size: Option<f32>,
+    pub end_size: Option<f32>,
+    /// Marker length in multiples of stroke width when explicit size is `None`.
     pub arrow_size: f32,
+    /// Outward border inset at start/end so tips kiss the outside edge of shape borders.
+    pub start_inset: f32,
+    pub end_inset: f32,
     pub color: Color,
     pub width: f32,
     pub dash: Vec<f32>,
     pub start_arrow: bool,
     pub end_arrow: bool,
+    /// Path smoothing mode for connectors (`Straight`, `Rounded`, `Curved`, `SmoothCubic`).
+    pub curve: ConnectorCurve,
+    /// Transparent cutout rectangle along the shaft behind a centered edge label.
+    pub label_gap: Option<Box2>,
+    /// Use Rosoom's refined slim slightly-rounded arrowheads and fitted round-cap dashes.
+    pub sleek: bool,
+    /// Preserve fractional border coverage on imported shapes.
+    pub preserve_border: bool,
 }
 impl Default for Stroke {
     fn default() -> Self {
@@ -137,10 +189,20 @@ impl Default for Stroke {
             dash_offset: 0.,
             start_kind: Arrow::Triangle,
             end_kind: Arrow::Triangle,
+            start_fill: true,
+            end_fill: true,
+            start_size: None,
+            end_size: None,
             arrow_size: 7.,
+            start_inset: 0.,
+            end_inset: 0.,
             dash: vec![],
             start_arrow: false,
             end_arrow: false,
+            curve: ConnectorCurve::Straight,
+            label_gap: None,
+            sleek: false,
+            preserve_border: false,
         }
     }
 }
@@ -163,6 +225,7 @@ pub struct TextBox {
     pub font: String,
     pub bold: bool,
     pub italic: bool,
+    pub underline: bool,
     pub eastern_digits: bool,
     pub bounds: Box2,
     pub text: String,
@@ -181,6 +244,7 @@ impl Default for TextBox {
             font: String::new(),
             bold: false,
             italic: false,
+            underline: false,
             eastern_digits: false,
             bounds: Box2::default(),
             text: String::new(),
@@ -380,3 +444,20 @@ pub use formats::svg::{
     MAX_SVG_FONT_BYTES, MAX_SVG_FONT_FACES, MAX_SVG_FONT_FILES, SvgFonts,
     options as local_svg_options,
 };
+
+/// Maximum source bytes, including pictures retained for lossless save.
+pub const MAX_DOCUMENT_BYTES: usize = 80 * 1024 * 1024;
+pub const FILE_TOO_LARGE: &str = "This file is larger than 80 MB, the most Rosoom can open. / حجم هذا الملف أكبر من 80 MB، وهو أقصى حجم يمكن لرسوم فتحه.";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_document(path: &std::path::Path) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    ensure!(len <= MAX_DOCUMENT_BYTES as u64, FILE_TOO_LARGE);
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(MAX_DOCUMENT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= MAX_DOCUMENT_BYTES, FILE_TOO_LARGE);
+    Ok(bytes)
+}
