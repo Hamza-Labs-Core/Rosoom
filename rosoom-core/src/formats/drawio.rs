@@ -731,6 +731,16 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 );
             }
             simplified |= wrapper(c) != c
+                || (field(c, "edge") == Some("1")
+                    && st.get("rounded") == Some(&"1")
+                    && st.get("curved") != Some(&"1")
+                    && (st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
+                        || c.descendants()
+                            .any(|n| tag(n) == "mxPoint" && field(n, "as").is_none())))
+                || (field(c, "vertex") == Some("1")
+                    && st.get("dashed") == Some(&"1")
+                    && st.get("strokeColor") != Some(&"none")
+                    && st.get("strokeWidth") != Some(&"0"))
                 || st.get("html") == Some(&"1")
                 || st.keys().any(|k| matches!(*k, "gradientColor" | "shadow"))
                 || (!st.contains_key("rosoomFrame")
@@ -801,7 +811,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 simplified = true;
                 continue;
             }
-            if st.contains_key("image") {
+            if st.contains_key("image") && icon.is_none() && sign.is_none() {
                 simplified = true;
             }
             if key == "group" {

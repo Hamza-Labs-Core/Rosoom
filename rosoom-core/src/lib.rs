@@ -3,6 +3,7 @@
 pub mod cloud;
 pub mod edit;
 mod formats;
+pub mod picture;
 mod preserve;
 pub mod shapes;
 pub mod write;

@@ -126,7 +126,7 @@ fn svg_connector(
         }
         let Some(&(x, y)) = neighbor else { continue };
         let (sin, cos) = (tip.1 - y).atan2(tip.0 - x).sin_cos();
-        let size = stroke.arrow_size.clamp(0.5, 32.) * stroke.width;
+        let size = crate::edit::arrow_size(stroke);
         let at = |u: f32, v: f32| {
             (
                 tip.0 + size * (u * cos - v * sin),
@@ -186,27 +186,35 @@ fn svg_logo(out: &mut String, tree: &crate::SvgTree, b: crate::Box2, id: u64) ->
 /// Serialize page `page_idx` of `session` into a sanitized standalone SVG 1.1 document
 /// (zero scripts, zero external URLs, strictly escaped XML, explicit RTL direction on Arabic labels).
 pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
+    write_svg_with_options(session, page_idx, Default::default())
+}
+pub fn write_svg_with_options(
+    session: &DiagramSession,
+    page_idx: usize,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
     let page = session
         .pages()
         .get(page_idx)
         .ok_or_else(|| anyhow::anyhow!("page index out of bounds"))?;
-    write_svg_region(
-        session,
-        page_idx,
-        Box2::new(0., 0., page.width, page.height),
-    )
+    svg_view(page, page.picture_bounds(), options)
 }
-
-/// Export the visible drawing in page coordinates, including negative origins.
 pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
     let page = session
         .pages()
         .get(page_idx)
         .context("page index out of bounds")?;
+    svg_view(page, region, Default::default())
+}
+fn svg_view(
+    page: &crate::edit::DiagramPage,
+    view: Box2,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
     ensure!(
-        region.w > 0.
-            && region.h > 0.
-            && [region.x, region.y, region.w, region.h]
+        view.w > 0.
+            && view.h > 0.
+            && [view.x, view.y, view.w, view.h]
                 .iter()
                 .all(|v| v.is_finite()),
         "invalid SVG viewport"
@@ -215,15 +223,13 @@ pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2)
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">\n",
-        region.w,region.h,region.x,region.y,region.w,region.h
+        view.w, view.h, view.x, view.y, view.w, view.h
     ));
-    if let Some(bg) = page.background_color() {
-        out.push_str(&format!(
-            r#"<rect x="{}" y="{}" width="100%" height="100%" fill="{}"/>"#,
-            region.x,
-            region.y,
-            hex_rgba(bg).0
-        ));
+
+    let page = &options.prepare(page);
+    if let Some(color) = options.background(page) {
+        let (hex, a) = hex_rgba(color);
+        out.push_str(&format!(r#"<rect id="page-background" x="{}" y="{}" width="{}" height="{}" fill="{hex}" fill-opacity="{a}"/>"#,view.x,view.y,view.w,view.h));
     }
     let hidden = page.hidden();
     for node in page.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
@@ -344,7 +350,7 @@ pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2)
                 NodeKind::TextBox => {}
             }
         }
-        if !node.label.is_empty() {
+        {
             let (mut cx, cy) = node.caption_bounds().center();
             let mut anchor = "middle";
             if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
@@ -352,51 +358,53 @@ pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2)
                 let x = if rtl { b.x + b.w - 32. } else { b.x + 12. };
                 svg_logo(
                     &mut out,
-                    &crate::cloud::colored_symbol(node.frame_symbol(), crate::cloud::SIGN_INK)?,
+                    &crate::cloud::colored_symbol(node.frame_symbol(), options.frame_ink(page))?,
                     crate::Box2::new(x, b.y + 9., 20., 20.),
                     node.id,
                 )?;
                 cx = if rtl { b.x + b.w - 38. } else { b.x + 38. };
                 anchor = "start";
             }
-            let (th, ta) = hex_rgba(node.text_color);
-            let dir = if crate::edit::label_rtl(node.rtl, &node.label) {
-                " direction=\"rtl\""
-            } else {
-                " direction=\"ltr\""
-            };
-            out.push_str(&format!(
+            if !node.label.is_empty() {
+                let (th, ta) = hex_rgba(node.text_color);
+                let dir = if crate::edit::label_rtl(node.rtl, &node.label) {
+                    " direction=\"rtl\""
+                } else {
+                    " direction=\"ltr\""
+                };
+                out.push_str(&format!(
                 "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"{anchor}\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}>",
                 node.font_size
             ));
-            if node.headline {
-                let (title, sub) = node
-                    .label
-                    .split_once('\n')
-                    .map_or((node.label.as_str(), None), |(a, b)| (a, Some(b)));
-                let shift = if sub.is_some() {
-                    -0.62 * node.font_size
-                } else {
-                    0.
-                };
-                out.push_str(&format!(
-                    r#"<tspan font-family="Alexandria" font-weight="700" dy="{shift}">"#
-                ));
-                escape_xml_text(title, &mut out);
-                out.push_str("</tspan>");
-                if let Some(rest) = sub {
+                if node.headline {
+                    let (title, sub) = node
+                        .label
+                        .split_once('\n')
+                        .map_or((node.label.as_str(), None), |(a, b)| (a, Some(b)));
+                    let shift = if sub.is_some() {
+                        -0.62 * node.font_size
+                    } else {
+                        0.
+                    };
                     out.push_str(&format!(
-                        r#"<tspan x="{cx}" dy="{}" font-family="Alexandria" font-size="{}">"#,
-                        1.37 * node.font_size,
-                        0.72 * node.font_size
+                        r#"<tspan font-family="Alexandria" font-weight="700" dy="{shift}">"#
                     ));
-                    escape_xml_text(rest, &mut out);
+                    escape_xml_text(title, &mut out);
                     out.push_str("</tspan>");
+                    if let Some(rest) = sub {
+                        out.push_str(&format!(
+                            r#"<tspan x="{cx}" dy="{}" font-family="Alexandria" font-size="{}">"#,
+                            1.37 * node.font_size,
+                            0.72 * node.font_size
+                        ));
+                        escape_xml_text(rest, &mut out);
+                        out.push_str("</tspan>");
+                    }
+                } else {
+                    escape_xml_text(&node.label, &mut out);
                 }
-            } else {
-                escape_xml_text(&node.label, &mut out);
+                out.push_str("</text>");
             }
-            out.push_str("</text>");
         }
         out.push_str("</g>\n");
     }
@@ -422,7 +430,7 @@ pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2)
                 " direction=\"ltr\""
             };
             out.push_str(&format!(
-                "<text x=\"{mx}\" y=\"{my}\" text-anchor=\"middle\" font-size=\"12\" fill=\"{sh}\"{dir}>"
+                "<text x=\"{mx}\" y=\"{my}\" text-anchor=\"middle\" font-size=\"12\" fill=\"{sh}\" fill-opacity=\"{sa:.3}\"{dir}>"
             ));
             escape_xml_text(&edge.label, &mut out);
             out.push_str("</text>\n");
