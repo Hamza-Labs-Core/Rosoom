@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#![cfg(feature = "bundled-fonts")]
 use rosoom_core::{
     Align, Anchor, Box2, Item, Page, TextBox, TextEngine, edit::DiagramSession, label::rich, parse,
     picture::PictureOptions,
