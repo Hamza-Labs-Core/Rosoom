@@ -6,7 +6,7 @@ use rosoom_core::*;
 use sk::{FillRule, Mask, Paint, Pixmap, Point, SpreadMode};
 mod text;
 pub use nosos_text::FontRegistry;
-pub use text::LocalText;
+pub use text::{LocalText, hit_link};
 const PIXELS: u64 = 8_388_608;
 fn rgba([r, g, b, a]: Color) -> sk::Color {
     sk::Color::from_rgba8(r, g, b, a)
@@ -1227,6 +1227,28 @@ impl Painter<'_> {
                     b.y + size * (x * angle.sin() + y * angle.cos()),
                 )
             };
+            if !kind.cardinality().is_empty() {
+                for &[(a, b), (c, d)] in kind.cardinality() {
+                    let (x, y) = at(a, b);
+                    arrow.move_to(x, y);
+                    let (x, y) = at(c, d);
+                    arrow.line_to(x, y);
+                }
+                if let Some(path) = arrow.finish() {
+                    self.stroke(
+                        &path,
+                        &paint,
+                        px,
+                        &sk::Stroke {
+                            width: s.width,
+                            ..Default::default()
+                        },
+                        tr,
+                        mask,
+                    )?;
+                }
+                continue;
+            }
             if kind == Arrow::Oval {
                 let (x, y) = at(-0.5, 0.);
                 if let Some(c) = PathBuilder::from_circle(x, y, size / 2.) {

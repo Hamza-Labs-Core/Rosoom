@@ -211,7 +211,7 @@ fn viewer_internal(
     ui.on_hit_link(move |x, y| {
         if let Some(ui) = weak.upgrade()
             && let Some(p) = links.get(ui.get_page() as usize)
-            && let Some(url) = p.hit(x * p.width, y * p.height)
+            && let Some(url) = rosoom_render::hit_link(p, x * p.width, y * p.height)
         {
             ui.invoke_link(url.into())
         }

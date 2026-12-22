@@ -49,6 +49,16 @@ impl OutlineBuilder for Outline<'_> {
 }
 impl TextEngine for LocalText {
     fn layout(&self, t: &TextBox) -> Result<Vec<Item>> {
+        self.shape(t, None, &mut None)
+    }
+}
+impl LocalText {
+    fn shape(
+        &self,
+        t: &TextBox,
+        probe: Option<Point>,
+        hit: &mut Option<usize>,
+    ) -> Result<Vec<Item>> {
         ensure!(t.size.is_finite() && t.size >= 1., "invalid text size");
         let [l, top, r, bottom] = t.insets;
         let b = Box2::new(
@@ -124,7 +134,13 @@ impl TextEngine for LocalText {
             })
             .collect();
         let first = sizes.first().copied().unwrap_or(t.size);
-        let extra = sizes.iter().skip(1).sum::<f32>() * 1.3;
+        // A smaller subtitle must still clear the descenders of a larger
+        // heading. Keep single-size paragraphs at their original leading.
+        let steps: Vec<_> = sizes
+            .windows(2)
+            .map(|pair| pair[0].max(pair[1]) * 1.3)
+            .collect();
+        let extra = steps.iter().sum::<f32>();
         let mut baseline = match t.anchor {
             Anchor::Top => b.y + first,
             Anchor::Middle => cy + first * 0.30 - extra * 0.5,
@@ -154,6 +170,20 @@ impl TextEngine for LocalText {
                 }
             };
             for glyph in line.glyphs {
+                if let Some(p) = probe {
+                    let start = left + glyph.x;
+                    let end = start + glyph.advance;
+                    let y = baseline + glyph.y;
+                    if p.x >= start.min(end)
+                        && p.x < start.max(end)
+                        && p.y >= y - glyph.size
+                        && p.y <= y + glyph.size * 0.25
+                    {
+                        *hit = glyph.span;
+                        return Ok(vec![]);
+                    }
+                    continue;
+                }
                 let mut color = glyph
                     .span
                     .and_then(|i| t.runs.get(i))
@@ -181,8 +211,73 @@ impl TextEngine for LocalText {
                 }
             }
             flush(&mut path, ink);
-            baseline += sizes.get(i + 1).copied().unwrap_or(t.size) * 1.3;
+            baseline += steps.get(i).copied().unwrap_or_default();
         }
         Ok(items)
+    }
+}
+
+/// Resolve an inline URL from the same visual glyph advances used for paint.
+/// Whole-cell links remain available when there is no inline target.
+pub fn hit_link(page: &Page, x: f32, y: f32) -> Option<&str> {
+    fn visit<'a>(items: &'a [Item], p: Point, depth: u8, budget: &mut usize) -> Option<&'a str> {
+        if depth > 32 {
+            return None;
+        }
+        for item in items.iter().rev() {
+            match item {
+                Item::Text(t)
+                    if t.bounds.contains(p.x, p.y) && t.runs.iter().any(|r| r.link.is_some()) =>
+                {
+                    *budget = budget.checked_sub(1)?;
+                    let mut index = None;
+                    if LocalText.shape(t, Some(p), &mut index).is_ok()
+                        && let Some(i) = index
+                        && let Some(url) = t.runs.get(i).and_then(|r| r.link.as_deref())
+                    {
+                        return Some(url);
+                    }
+                }
+                Item::Group {
+                    items,
+                    transform,
+                    opacity,
+                    clip: None,
+                } if *opacity > 0. => {
+                    if let Some(inv) = transform.invert() {
+                        let mut q = p;
+                        inv.map_point(&mut q);
+                        if let Some(url) = visit(items, q, depth + 1, budget) {
+                            return Some(url);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    visit(&page.items, Point::from_xy(x, y), 0, &mut 8).or_else(|| page.hit(x, y))
+}
+#[cfg(all(test, feature = "bundled-fonts"))]
+mod tests {
+    use super::*;
+    #[test]
+    fn inline_target_is_smaller_than_label_and_rotates() {
+        let mut page = Page::new("", 200., 200.);
+        let mut t = TextBox {
+            bounds: Box2::new(0., 80., 200., 40.),
+            ..Default::default()
+        };
+        label::rich(&mut t, "<a href='https://example.org'>Review</a>");
+        page.items.push(Item::Group {
+            transform: Transform::from_rotate_at(90., 100., 100.),
+            opacity: 1.,
+            clip: None,
+            items: vec![Item::Text(t)],
+        });
+        assert_eq!(hit_link(&page, 100., 100.), Some("https://example.org"));
+        assert_eq!(hit_link(&page, 100., 20.), None);
+        assert_eq!(hit_link(&page, 130., 100.), None);
     }
 }

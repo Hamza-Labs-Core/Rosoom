@@ -78,6 +78,8 @@ pub enum Port {
     South,
     East,
     West,
+    UpperEast,
+    UpperWest,
     Center,
 }
 
@@ -88,6 +90,8 @@ impl Port {
             Self::South => (b.x + b.w * 0.5, b.y + b.h),
             Self::East => (b.x + b.w, b.y + b.h * 0.5),
             Self::West => (b.x, b.y + b.h * 0.5),
+            Self::UpperEast => (b.x + b.w, b.y + b.h / 3.),
+            Self::UpperWest => (b.x, b.y + b.h / 3.),
             Self::Center => b.center(),
         }
     }
@@ -109,6 +113,8 @@ impl Port {
             Self::South => (0.5, 1.0),
             Self::East => (1.0, 0.5),
             Self::West => (0.0, 0.5),
+            Self::UpperEast => (1., 1. / 3.),
+            Self::UpperWest => (0., 1. / 3.),
             Self::Center => (0.5, 0.5),
         }
     }
@@ -1343,6 +1349,49 @@ impl DiagramSession {
         Ok(())
     }
 
+    /// Move a shape adjustment in page coordinates, including rotated and
+    /// mirrored lane headers. A drag is a single history operation.
+    pub fn move_shape_handle(
+        &mut self,
+        page: usize,
+        id: u64,
+        name: &str,
+        point: (f32, f32),
+    ) -> Result<()> {
+        let node = self
+            .pages
+            .get(page)
+            .and_then(|p| p.nodes.iter().find(|n| n.id == id))
+            .context("missing node")?;
+        let b = node.bounds;
+        let (x, y) = rotate_point(point, b.center(), -node.rotation_deg);
+        ensure!(x.is_finite() && y.is_finite(), "invalid pointer");
+        let style = &node.source_style;
+        let flag = |s: &str| style.split(';').any(|v| v == s);
+        let short = b.w.min(b.h);
+        let value = match name {
+            "startSize" if flag("horizontal=0") => {
+                if flag("flipH=1") {
+                    b.x + b.w - x
+                } else {
+                    x - b.x
+                }
+            }
+            .clamp(0., b.w),
+            "startSize" => (y - b.y).clamp(0., b.h),
+            "arcSize" => {
+                let radius = (x - b.x).clamp(0., short / 2.);
+                if node.radius.is_some() || flag("absoluteArcSize=1") {
+                    radius * 2.
+                } else {
+                    100. * radius / short
+                }
+            }
+            "size" => (b.x + b.w - x).clamp(0., short),
+            _ => bail!("unknown adjustment"),
+        };
+        self.set_shape_handle(page, id, name, value)
+    }
     pub fn set_shape_handle(&mut self, page: usize, id: u64, name: &str, value: f32) -> Result<()> {
         let nodes = &self
             .pages
@@ -1814,6 +1863,10 @@ impl DiagramPage {
             if !label.trim().is_empty() {
                 let mut bounds = label_bounds;
                 let mut title = label;
+                let family = style
+                    .rsplit(';')
+                    .find_map(|s| s.strip_prefix("fontFamily="))
+                    .unwrap_or(if node.headline { "Alexandria" } else { "" });
                 if node.headline
                     && node.html_label.is_none()
                     && let Some((first, rest)) = title.split_once('\n')
@@ -1827,7 +1880,7 @@ impl DiagramPage {
                         anchor: Anchor::Middle,
                         bounds: sub,
                         text: rest.into(),
-                        font: "Alexandria".into(),
+                        font: family.into(),
                         size: (node.font_size * 0.78).max(1.),
                         color: match (node.fill, node.text_color) {
                             (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
@@ -1845,11 +1898,7 @@ impl DiagramPage {
                     insets: [6.0; 4],
                     bounds,
                     bold: node.headline,
-                    font: if node.headline {
-                        "Alexandria".into()
-                    } else {
-                        String::new()
-                    },
+                    font: family.into(),
                     eastern_digits: false,
                     text: title.into(),
                     size: node.font_size,

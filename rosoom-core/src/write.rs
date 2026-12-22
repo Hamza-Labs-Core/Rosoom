@@ -130,6 +130,14 @@ fn svg_connector(
                 tip.1 + size * (u * sin + v * cos),
             )
         };
+        if !kind.cardinality().is_empty() {
+            for &[(a, b), (c, d)] in kind.cardinality() {
+                let (x, y) = at(a, b);
+                let (u, v) = at(c, d);
+                out.push_str(&format!(r#"<path d="M{x} {y} L{u} {v}" {line}/>"#));
+            }
+            continue;
+        }
         if kind == crate::Arrow::Oval {
             let (cx, cy) = at(-0.5, 0.);
             out.push_str(&format!(
@@ -506,6 +514,8 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                     "none"
                 } else {
                     match kind {
+                        crate::Arrow::ErOne => "ERone",
+                        crate::Arrow::ErMany => "ERmany",
                         crate::Arrow::Open => "open",
                         crate::Arrow::Diamond => "diamond",
                         crate::Arrow::Oval => "oval",

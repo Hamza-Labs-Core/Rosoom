@@ -29,7 +29,7 @@ pub static LIBRARY: &[Entry] = &[
         key: "rhombus",
         group: "General",
         en: "Diamond",
-        ar: "معين قرار",
+        ar: "معين",
         preset: "diamond",
     },
     Entry {
@@ -159,6 +159,13 @@ pub static LIBRARY: &[Entry] = &[
         preset: "ellipse",
     },
     Entry {
+        key: "partialRectangle",
+        group: "UML",
+        en: "Class compartment",
+        ar: "حقل فئة",
+        preset: "rect",
+    },
+    Entry {
         key: "umlFrame",
         group: "UML",
         en: "Frame",
@@ -259,7 +266,7 @@ pub static LIBRARY: &[Entry] = &[
     Entry {
         key: "tableRow",
         group: "Tables",
-        en: "Row",
+        en: "Table row",
         ar: "صف",
         preset: "rect",
     },
@@ -393,6 +400,21 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
             g.layers.first_mut().context("empty outline")?.path =
                 outline.finish().context("invalid outline")?;
         }
+        "partialRectangle" => {
+            for layer in &mut g.layers {
+                layer.stroke = None;
+            }
+            for (side, a, z) in [
+                ("top", (0., 0.), (1., 0.)),
+                ("right", (1., 0.), (1., 1.)),
+                ("bottom", (1., 1.), (0., 1.)),
+                ("left", (0., 1.), (0., 0.)),
+            ] {
+                if get(side) != Some("0") {
+                    line(&[a, z]);
+                }
+            }
+        }
         "swimlane" | "table" | "umlFrame" => {
             let horizontal = get("horizontal") != Some("0");
             let len = if horizontal { b.h } else { b.w };
@@ -403,6 +425,12 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
                     line(&[(0., t), (1., t)]);
                     g.text_rect.h = size
                 } else {
+                    let t = if get("flipH") == Some("1") {
+                        g.text_rect.x += b.w - size;
+                        1. - t
+                    } else {
+                        t
+                    };
                     line(&[(t, 0.), (t, 1.)]);
                     g.text_rect.w = size
                 }
@@ -422,13 +450,42 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         "umlActor" => {
             g.layers = crate::preset(
                 "ellipse",
-                Box2::new(b.x + b.w * 0.3, b.y, b.w * 0.4, b.h * 0.25),
+                Box2::new(b.x + b.w * 0.25, b.y, b.w * 0.5, b.h * 0.25),
                 &[],
             )?;
-            line(&[(0.5, 0.25), (0.5, 0.62), (0., 1.)]);
-            line(&[(0.5, 0.62), (1., 1.)]);
-            line(&[(0., 0.38), (1., 0.38)]);
-            g.text_rect = Box2::new(b.x, b.y + b.h, b.w, 24.);
+            line(&[(0.5, 0.25), (0.5, 2. / 3.), (0., 1.)]);
+            line(&[(0.5, 2. / 3.), (1., 1.)]);
+            line(&[(0., 1. / 3.), (1., 1. / 3.)]);
+            if get("verticalLabelPosition").is_none() {
+                g.text_rect = Box2::new(b.x - b.w / 2., b.y + b.h, b.w * 2., 30.);
+            } else {
+                g.text_rect = b;
+            }
+            g.sites.clear();
+            for (x, y, degrees) in [
+                (0., 1. / 3., 180.),
+                (1., 1. / 3., 0.),
+                (0.5, 0., 270.),
+                (0., 1., 90.),
+                (1., 1., 90.),
+            ] {
+                g.sites.push(ConnectionSite {
+                    x: b.x + b.w * x,
+                    y: b.y + b.h * y,
+                    degrees,
+                });
+            }
+        }
+        "mxgraph.bpmn.event" if get("outline") == Some("standard") => {
+            let inset = short * 0.09;
+            for mut circle in crate::preset(
+                "ellipse",
+                Box2::new(b.x + inset, b.y + inset, b.w - 2. * inset, b.h - 2. * inset),
+                &[],
+            )? {
+                circle.fill = None;
+                g.layers.push(circle);
+            }
         }
         "mxgraph.bpmn.gateway2" if get("symbol") == Some("plus") => {
             line(&[(0.25, 0.5), (0.75, 0.5)]);
@@ -476,6 +533,17 @@ pub fn handles(style: &str) -> &'static [&'static str] {
 mod tests {
     use super::*;
     #[test]
+    fn actor_stretches_and_lane_header_can_move_right() {
+        let b = Box2::new(10., 20., 120., 80.);
+        let actor = geometry("shape=umlActor", b).unwrap();
+        let head = actor.layers[0].path.bounds();
+        assert_eq!((head.width(), head.height()), (60., 20.));
+        let lane = geometry("swimlane;horizontal=0;startSize=32;flipH=1", b).unwrap();
+        assert_eq!(lane.text_rect, Box2::new(98., 20., 32., 80.));
+        let row = geometry("shape=partialRectangle;left=0;bottom=0;right=0", b).unwrap();
+        assert_eq!(row.layers.last().unwrap().path.points().len(), 2);
+    }
+    #[test]
     fn catalog_is_drawable() {
         for entry in LIBRARY {
             let geo = geometry(entry.key, Box2::new(10., 20., 140., 80.))
@@ -489,6 +557,15 @@ mod tests {
                 entry.key
             );
         }
+    }
+    #[test]
+    fn mirrored_header_drag_round_trips_and_undoes() {
+        let xml=br#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" style="swimlane;horizontal=0;flipH=1;startSize=20;"><mxGeometry x="10" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel>"#;
+        let mut s = edit::DiagramSession::from_drawio(xml).unwrap();
+        s.move_shape_handle(0, 2, "startSize", (100., 30.)).unwrap();
+        assert!(write::write_drawio(&s).unwrap().contains("startSize=30;"));
+        assert!(s.undo());
+        assert!(write::write_drawio(&s).unwrap().contains("startSize=20;"));
     }
     #[test]
     fn handles_are_bounded() {

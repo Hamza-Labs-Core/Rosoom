@@ -23,6 +23,18 @@ pub enum Arrow {
     Stealth,
     Diamond,
     Oval,
+    ErOne,
+    ErMany,
+}
+impl Arrow {
+    /// Local coordinates measured in arrow lengths from the terminal.
+    pub fn cardinality(self) -> &'static [[(f32, f32); 2]] {
+        match self {
+            Self::ErOne => &[[(-0.65, -0.55), (-0.65, 0.55)]],
+            Self::ErMany => &[[(-1., 0.), (0., -0.6)], [(-1., 0.), (0., 0.6)]],
+            _ => &[],
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum FillRule {

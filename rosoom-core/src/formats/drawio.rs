@@ -637,6 +637,8 @@ fn edge_stroke(st: &Style) -> Stroke {
         ..Default::default()
     };
     let arrow = |k| match st.get(k).copied() {
+        Some("ERone") => Arrow::ErOne,
+        Some("ERmany") => Arrow::ErMany,
         Some("open") => Arrow::Open,
         Some("diamond") => Arrow::Diamond,
         Some("oval") => Arrow::Oval,
@@ -958,6 +960,8 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                                 (0.5, 1.) => Port::South,
                                 (0., 0.5) => Port::West,
                                 (1., 0.5) => Port::East,
+                                (0., y) if (y - 1. / 3.).abs() < 1e-6 => Port::UpperWest,
+                                (1., y) if (y - 1. / 3.).abs() < 1e-6 => Port::UpperEast,
                                 (0.5, 0.5) => Port::Center,
                                 _ => bail!("unsupported anchor"),
                             }
