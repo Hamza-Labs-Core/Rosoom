@@ -1,0 +1,2323 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Shared connector & arrowhead vector geometry engine serving screen, PNG, SVG, and PDF.
+//!
+//! Guarantees:
+//! - Smooth single cubic Bezier S-curves and relaxed vertical-to-horizontal curves.
+//! - Slim, slightly rounded arrowheads (`5x` line weight long, `4x` wide, sensible min for thin lines).
+//! - Tips land cleanly on the outside edge of shape borders via exact `start_inset`/`end_inset`.
+//! - Line ends cleanly inside filled heads (zero stub or notch) and at the base of hollow heads.
+//! - Head orientation follows the curve's real chord direction where the shaft meets the head.
+//! - Arc-length fitted dashes with round caps, even spacing around bends, no colliding half-dashes.
+//! - Transparent label gaps cut directly into the vector shaft (works on dotted dark/light canvases).
+
+use crate::{Arrow, Box2, ConnectorCurve, LineCap, LineJoin, Path, PathBuilder, Stroke};
+use anyhow::{Result, ensure};
+use std::collections::HashMap;
+
+/// Maximum fitted dash sub-paths emitted for a single connector before falling back
+/// to a solid line (prevents unbounded allocations on adversarial/huge dashed edges).
+pub const MAX_DASH_SUBPATHS: usize = 4096;
+
+/// Compute smooth cubic Bezier control points `[c1, c2]` between `a` and `b`.
+/// - Parallel ports (H->H or V->V): smooth cubic S-curve leaving and arriving square (`0.48` tension),
+///   never turning vertical halfway.
+/// - Perpendicular ports (V->H or H->V): relaxed modern curve (`0.38` tension) rather than a stiff
+///   quarter-circle (`0.55`).
+pub fn curve_controls(
+    a: (f32, f32),
+    b: (f32, f32),
+    vertical_start: bool,
+    vertical_end: bool,
+) -> [(f32, f32); 2] {
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let t = if vertical_start == vertical_end {
+        0.48
+    } else {
+        0.38
+    };
+    let c1 = if vertical_start {
+        (a.0, a.1 + dy * t)
+    } else {
+        (a.0 + dx * t, a.1)
+    };
+    let c2 = if vertical_end {
+        (b.0, b.1 - dy * t)
+    } else {
+        (b.0 - dx * t, b.1)
+    };
+    [c1, c2]
+}
+
+/// Evaluate cubic Bezier `(a, c1, c2, b)` at `t in [0, 1]`.
+pub fn eval_cubic(
+    a: (f32, f32),
+    c1: (f32, f32),
+    c2: (f32, f32),
+    b: (f32, f32),
+    t: f32,
+) -> (f32, f32) {
+    let u = 1.0 - t;
+    let u2 = u * u;
+    let t2 = t * t;
+    (
+        u2 * u * a.0 + 3.0 * u2 * t * c1.0 + 3.0 * u * t2 * c2.0 + t2 * t * b.0,
+        u2 * u * a.1 + 3.0 * u2 * t * c1.1 + 3.0 * u * t2 * c2.1 + t2 * t * b.1,
+    )
+}
+
+/// Exact distance from a shape's geometric border centerline to its outer painted edge
+/// along the outward port direction (including miter protrusion at diamond vertices).
+pub fn border_inset(
+    kind: crate::edit::NodeKind,
+    bounds: Box2,
+    stroke_width: f32,
+    port: crate::edit::Port,
+) -> f32 {
+    if stroke_width <= 0.0 || kind == crate::edit::NodeKind::TextBox {
+        return 0.0;
+    }
+    let half = stroke_width * 0.5;
+    if kind == crate::edit::NodeKind::Diamond {
+        let w = bounds.w.max(1.0);
+        let h = bounds.h.max(1.0);
+        let hyp = w.hypot(h);
+        let miter = match port {
+            crate::edit::Port::East | crate::edit::Port::West => half * (hyp / h),
+            crate::edit::Port::North | crate::edit::Port::South => half * (hyp / w),
+            crate::edit::Port::Center => 0.0,
+        };
+        return miter.min(half * 4.0);
+    }
+    if port == crate::edit::Port::Center {
+        0.0
+    } else {
+        half
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ArrowTip {
+    pub tip: (f32, f32),
+    /// Unit vector pointing INTO the tip (direction the arrowhead points).
+    pub dir: (f32, f32),
+    pub kind: Arrow,
+    pub filled: bool,
+    pub length: f32,
+    pub width: f32,
+    pub sleek: bool,
+}
+
+/// Paintable vector geometry emitted by [`build_connector`] and consumed identically
+/// by `rosoom-render` (screen, PNG, PDF) and `rosoom-core::write` (SVG).
+#[derive(Clone, Debug)]
+pub struct BuiltConnector {
+    /// Continuous shaft path(s) (or individually fitted arc-length dash sub-paths when dashed).
+    pub shaft_paths: Vec<Path>,
+    /// Line cap to stroke `shaft_paths` with (`Round` for fitted dashes/sleek lines).
+    pub shaft_cap: LineCap,
+    /// Line join to stroke `shaft_paths` with.
+    pub shaft_join: LineJoin,
+    /// Whether `shaft_paths` already encode fitted dashes (so caller must NOT re-dash!).
+    pub pre_dashed: bool,
+    /// Whether `shaft_paths` contain curved geometry (used to keep curves smooth & un-snapped).
+    pub is_curved: bool,
+    /// Filled arrowhead paths.
+    pub head_fills: Vec<Path>,
+    /// Stroked (open/hollow/ER) arrowhead paths.
+    pub head_strokes: Vec<Path>,
+    /// Stroke width for `head_strokes`.
+    pub head_stroke_width: f32,
+}
+
+/// Compute arrowhead `(length, full_width)` in CSS px.
+/// - Rosoom `sleek` defaults: eases smoothly from `6.0 × 4.5` times line width at `1..=2 px`
+///   down to `4.0 × 3.2` at `>= 6 px` (min `10.0 × 7.6` for thin lines) so thick lines don't
+///   grow huge heads.
+/// - Imported draw.io files (explicit `startSize`/`endSize`, or draw.io default `6` when
+///   `sleek = false`): preserves draw.io's real marker size.
+pub fn head_dimensions(kind: Arrow, explicit: Option<f32>, stroke: &Stroke) -> (f32, f32) {
+    let w = stroke.width.clamp(0.5, 64.0);
+    let thin = matches!(
+        kind,
+        Arrow::BlockThin | Arrow::ClassicThin | Arrow::OpenThin | Arrow::DiamondThin
+    );
+    if let Some(s) = explicit {
+        // draw.io marker visual span matches `size + 2*strokeWidth + 2` (~12px for default 6 on 2px line).
+        let len = (s.clamp(1.0, 64.0) + 2.0 * w + 2.0).clamp(4.0, 128.0);
+        let ratio = if thin { 0.62 } else { 0.90 };
+        return (len, len * ratio);
+    }
+    if stroke.sleek {
+        let t = ((w - 2.0) / 4.0).clamp(0.0, 1.0);
+        let len_mul = 6.0 - 2.0 * t;
+        let wid_mul = 4.5 - 1.3 * t;
+        let len = (w * len_mul).max(10.0);
+        let wid = if thin {
+            (w * wid_mul * 0.72).max(6.0)
+        } else {
+            (w * wid_mul).max(7.6)
+        };
+        return (len, wid);
+    }
+    // Draw.io default `DEFAULT_MARKERSIZE = 6` when no explicit size and no Rosoom style.
+    let len = (6.0 + 2.0 * w + 2.0).clamp(6.0, 96.0);
+    let ratio = if thin { 0.62 } else { 0.90 };
+    (len, len * ratio)
+}
+
+/// Equivalent normal draw.io `startSize`/`endSize` value for a Rosoom `sleek` arrowhead so
+/// opening Rosoom-authored `.drawio` files in draw.io reproduces the same marker length.
+pub fn sleek_drawio_marker_size(stroke: &Stroke, kind: Arrow) -> f32 {
+    let w = stroke.width.clamp(0.5, 64.0);
+    let mut s = stroke.clone();
+    s.sleek = true;
+    let (len, _) = head_dimensions(kind, None, &s);
+    ((len - 2.0 * w - 2.0).max(4.0) * 10.0).round() / 10.0
+}
+
+/// Result of unified edge-label placement shared by viewer, editor, screen, PNG, SVG, and PDF.
+#[derive(Clone, Copy, Debug)]
+pub struct PlacedLabel {
+    /// Center point `(x, y)` where the label `TextBox` should be centered.
+    pub center: (f32, f32),
+    /// Transparent cutout rectangle on the shaft (`Some` when centered on the line,
+    /// `None` when placed beside a short link so `>= 60%` of the line stays visible).
+    pub gap: Option<Box2>,
+    /// Estimated tight text dimensions `(width, height)` in CSS px.
+    pub text_size: (f32, f32),
+}
+
+/// Estimate tight visual text width & height for single- or multi-line Arabic/English labels.
+pub fn estimate_label_size(text: &str, font_size: f32) -> (f32, f32) {
+    let fs = font_size.max(6.0);
+    let mut max_w = 0.0f32;
+    let mut lines = 0usize;
+    for line in text.lines() {
+        lines += 1;
+        let mut lw = 0.0f32;
+        for ch in line.chars() {
+            let code = ch as u32;
+            let adv = if matches!(code, 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06ED) {
+                0.0
+            } else if matches!(code, 0x0600..=0x06FF | 0x0750..=0x077F | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF)
+            {
+                0.42
+            } else if ch == ' ' {
+                0.28
+            } else if matches!(
+                ch,
+                'i' | 'l' | 'I' | '!' | '|' | '.' | ',' | ':' | ';' | '\'' | 't' | 'f' | 'j' | 'r'
+            ) {
+                0.32
+            } else if matches!(ch, 'W' | 'M' | 'w' | 'm' | '@' | '%') {
+                0.76
+            } else if ch.is_ascii_uppercase() {
+                0.62
+            } else {
+                0.53
+            };
+            lw += adv * fs;
+        }
+        max_w = max_w.max(lw);
+    }
+    let lines = lines.max(1) as f32;
+    (max_w.max(fs * 0.75), lines * fs * 1.15)
+}
+
+fn rect_overlap_area(a: Box2, b: Box2) -> f32 {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = (a.x + a.w).min(b.x + b.w);
+    let y1 = (a.y + a.h).min(b.y + b.h);
+    if x1 > x0 && y1 > y0 {
+        (x1 - x0) * (y1 - y0)
+    } else {
+        0.0
+    }
+}
+
+/// Exact analytical Liang-Barsky clip of line segment `a -> b` against axis-aligned box `r`.
+/// Returns `Some((t_enter, t_exit))` with `0.0 <= t_enter <= t_exit <= 1.0` if the segment
+/// intersects `r`, or `None` otherwise.
+fn segment_clip_aabb(a: (f32, f32), b: (f32, f32), r: Box2) -> Option<(f32, f32)> {
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let mut t0 = 0.0f32;
+    let mut t1 = 1.0f32;
+    let clip = |p: f32, q: f32, t0: &mut f32, t1: &mut f32| -> bool {
+        if p.abs() <= 1e-12 {
+            return q >= 0.0;
+        }
+        let u = q / p;
+        if p < 0.0 {
+            if u > *t1 {
+                return false;
+            }
+            if u > *t0 {
+                *t0 = u;
+            }
+        } else {
+            if u < *t0 {
+                return false;
+            }
+            if u < *t1 {
+                *t1 = u;
+            }
+        }
+        true
+    };
+    if !clip(-dx, a.0 - r.x, &mut t0, &mut t1)
+        || !clip(dx, (r.x + r.w) - a.0, &mut t0, &mut t1)
+        || !clip(-dy, a.1 - r.y, &mut t0, &mut t1)
+        || !clip(dy, (r.y + r.h) - a.1, &mut t0, &mut t1)
+    {
+        return None;
+    }
+    Some((t0, t1))
+}
+
+fn rect_hits_polyline(r: Box2, pts: &[(f32, f32)]) -> bool {
+    if pts.len() < 2 {
+        return false;
+    }
+    let expanded = Box2::new(r.x - 1.5, r.y - 1.5, r.w + 3.0, r.h + 3.0);
+    pts.windows(2)
+        .any(|w| segment_clip_aabb(w[0], w[1], expanded).is_some())
+}
+
+fn polyline_aabb(pts: &[(f32, f32)]) -> Option<Box2> {
+    if pts.is_empty() {
+        return None;
+    }
+    let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
+    let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for &(x, y) in pts {
+        if x.is_finite() && y.is_finite() {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    }
+    if min_x <= max_x && min_y <= max_y {
+        Some(Box2::new(min_x, min_y, max_x - min_x, max_y - min_y))
+    } else {
+        None
+    }
+}
+
+/// Borrowed uniform-grid spatial index over node obstacle boxes and connector polylines.
+/// Avoids O(N^2) cloning and linear scans during multi-connector label placement.
+pub struct SpatialIndex<'a> {
+    obstacles: &'a [Box2],
+    edges: &'a [&'a [(f32, f32)]],
+    edge_aabbs: Vec<Option<Box2>>,
+    obs_cells: HashMap<(i32, i32), Vec<usize>>,
+    edge_cells: HashMap<(i32, i32), Vec<usize>>,
+    /// Obstacles/edges spanning too many cells fall back to a tiny overflow list.
+    obs_overflow: Vec<usize>,
+    edge_overflow: Vec<usize>,
+}
+
+impl<'a> SpatialIndex<'a> {
+    const CELL: f32 = 128.0;
+    const MAX_CELLS_PER_ITEM: i64 = 64;
+
+    pub fn new(obstacles: &'a [Box2], edges: &'a [&'a [(f32, f32)]]) -> Self {
+        let mut obs_cells: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let mut obs_overflow = Vec::new();
+        for (idx, &b) in obstacles.iter().enumerate() {
+            Self::insert_box(b, idx, &mut obs_cells, &mut obs_overflow);
+        }
+
+        let mut edge_aabbs = Vec::with_capacity(edges.len());
+        let mut edge_cells: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let mut edge_overflow = Vec::new();
+        for (idx, pts) in edges.iter().enumerate() {
+            let aabb = polyline_aabb(pts);
+            if let Some(b) = aabb {
+                Self::insert_box(b, idx, &mut edge_cells, &mut edge_overflow);
+            }
+            edge_aabbs.push(aabb);
+        }
+
+        Self {
+            obstacles,
+            edges,
+            edge_aabbs,
+            obs_cells,
+            edge_cells,
+            obs_overflow,
+            edge_overflow,
+        }
+    }
+
+    fn cell_range(b: Box2) -> (i32, i32, i32, i32) {
+        let inv = 1.0 / Self::CELL;
+        let x0 = ((b.x - 4.0) * inv).floor().clamp(-100_000.0, 100_000.0) as i32;
+        let y0 = ((b.y - 4.0) * inv).floor().clamp(-100_000.0, 100_000.0) as i32;
+        let x1 = ((b.x + b.w + 4.0) * inv)
+            .floor()
+            .clamp(-100_000.0, 100_000.0) as i32;
+        let y1 = ((b.y + b.h + 4.0) * inv)
+            .floor()
+            .clamp(-100_000.0, 100_000.0) as i32;
+        (x0, y0, x1, y1)
+    }
+
+    fn insert_box(
+        b: Box2,
+        idx: usize,
+        cells: &mut HashMap<(i32, i32), Vec<usize>>,
+        overflow: &mut Vec<usize>,
+    ) {
+        if !b.x.is_finite() || !b.y.is_finite() || !b.w.is_finite() || !b.h.is_finite() {
+            return;
+        }
+        let (x0, y0, x1, y1) = Self::cell_range(b);
+        let count = i64::from(x1 - x0 + 1) * i64::from(y1 - y0 + 1);
+        if count <= 0 || count > Self::MAX_CELLS_PER_ITEM {
+            overflow.push(idx);
+            return;
+        }
+        for cy in y0..=y1 {
+            for cx in x0..=x1 {
+                cells.entry((cx, cy)).or_default().push(idx);
+            }
+        }
+    }
+
+    /// Collect candidate obstacle and edge indices whose AABB overlaps `query`.
+    fn query(
+        &self,
+        query: Box2,
+        skip_edge: Option<usize>,
+        obs_out: &mut Vec<usize>,
+        edge_out: &mut Vec<usize>,
+    ) {
+        obs_out.clear();
+        edge_out.clear();
+        let (x0, y0, x1, y1) = Self::cell_range(query);
+        let count = i64::from(x1 - x0 + 1) * i64::from(y1 - y0 + 1);
+        if count > 0 && count <= 128 {
+            for cy in y0..=y1 {
+                for cx in x0..=x1 {
+                    if let Some(list) = self.obs_cells.get(&(cx, cy)) {
+                        for &i in list {
+                            if rect_overlap_area(query, self.obstacles[i]) > 0.0
+                                && !obs_out.contains(&i)
+                            {
+                                obs_out.push(i);
+                            }
+                        }
+                    }
+                    if let Some(list) = self.edge_cells.get(&(cx, cy)) {
+                        for &i in list {
+                            if Some(i) == skip_edge {
+                                continue;
+                            }
+                            if let Some(eb) = self.edge_aabbs[i]
+                                && rect_overlap_area(
+                                    query,
+                                    Box2::new(eb.x - 4.0, eb.y - 4.0, eb.w + 8.0, eb.h + 8.0),
+                                ) > 0.0
+                                && !edge_out.contains(&i)
+                            {
+                                edge_out.push(i);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for &i in &self.obs_overflow {
+            if rect_overlap_area(query, self.obstacles[i]) > 0.0 && !obs_out.contains(&i) {
+                obs_out.push(i);
+            }
+        }
+        for &i in &self.edge_overflow {
+            if Some(i) == skip_edge {
+                continue;
+            }
+            if let Some(eb) = self.edge_aabbs[i]
+                && rect_overlap_area(
+                    query,
+                    Box2::new(eb.x - 4.0, eb.y - 4.0, eb.w + 8.0, eb.h + 8.0),
+                ) > 0.0
+                && !edge_out.contains(&i)
+            {
+                edge_out.push(i);
+            }
+        }
+    }
+}
+
+/// Shared endpoint descriptor for a single connector side attached to a node port.
+#[derive(Clone, Copy, Debug)]
+pub struct PortAttachment {
+    pub node_id: u64,
+    pub is_diamond: bool,
+    pub bounds: Box2,
+    pub rotation_deg: f32,
+    pub stroke_width: f32,
+    pub port: crate::edit::Port,
+    pub anchor: (f32, f32),
+}
+
+/// Per-edge input for [`resolve_shared_endpoints`], shared identically by both
+/// `drawio.rs` (viewer) and `edit.rs` (editor/SVG/PNG/PDF).
+#[derive(Clone, Debug)]
+pub struct MultiEdgeInput {
+    pub from: Option<PortAttachment>,
+    pub to: Option<PortAttachment>,
+    pub from_point: Option<(f32, f32)>,
+    pub to_point: Option<(f32, f32)>,
+    pub stroke: Stroke,
+    /// Only visible Rosoom-authored (`sleek`) edges participate in multi-port
+    /// spreading and diamond-tip trunk merging.
+    pub sleek: bool,
+}
+
+/// Output of [`resolve_shared_endpoints`]: per-edge endpoint overrides `(point, inset, suppress_arrow)`
+/// plus any merged solid diamond-tip trunks.
+pub struct MultiEdgeResolution {
+    pub start_overrides: HashMap<usize, ((f32, f32), f32, bool)>,
+    pub end_overrides: HashMap<usize, ((f32, f32), f32, bool)>,
+    pub trunks: Vec<(Vec<(f32, f32)>, Stroke)>,
+}
+
+fn port_basis(port: crate::edit::Port, rot_deg: f32) -> ((f32, f32), (f32, f32)) {
+    let (nx, ny) = match port {
+        crate::edit::Port::East => (1.0f32, 0.0f32),
+        crate::edit::Port::West => (-1.0, 0.0),
+        crate::edit::Port::South => (0.0, 1.0),
+        crate::edit::Port::North => (0.0, -1.0),
+        crate::edit::Port::Center => (1.0, 0.0),
+    };
+    let (s, c) = rot_deg.to_radians().sin_cos();
+    let rn = (nx * c - ny * s, nx * s + ny * c);
+    let rt = (-rn.1, rn.0);
+    (rn, rt)
+}
+
+/// Resolve multi-edge port spreading (boxes) and single solid trunk + single arrowhead merging
+/// (diamond vertices) identically for BOTH viewer (`drawio.rs`) and editor (`edit.rs`).
+/// Invisible connectors (`stroke.width <= 0` or zero alpha) never participate in merges or spreads.
+pub fn resolve_shared_endpoints(edges: &[MultiEdgeInput]) -> MultiEdgeResolution {
+    let mut leave_groups: HashMap<(u64, crate::edit::Port), Vec<usize>> = HashMap::new();
+    let mut arrive_groups: HashMap<(u64, crate::edit::Port), Vec<usize>> = HashMap::new();
+
+    for (ei, edge) in edges.iter().enumerate() {
+        // Invisible connectors and imported draw.io edges never enter merge/spread groups.
+        if !edge.sleek || edge.stroke.width <= 0.0 || edge.stroke.color[3] == 0 {
+            continue;
+        }
+        if let Some(att) = edge.from
+            && att.port != crate::edit::Port::Center
+        {
+            leave_groups
+                .entry((att.node_id, att.port))
+                .or_default()
+                .push(ei);
+        }
+        if let Some(att) = edge.to
+            && att.port != crate::edit::Port::Center
+        {
+            arrive_groups
+                .entry((att.node_id, att.port))
+                .or_default()
+                .push(ei);
+        }
+    }
+
+    let mut start_overrides = HashMap::new();
+    let mut end_overrides = HashMap::new();
+    let mut trunks = Vec::new();
+
+    for (is_start, groups) in [(true, &leave_groups), (false, &arrive_groups)] {
+        for edge_indices in groups.values() {
+            if edge_indices.len() < 2 {
+                continue;
+            }
+            let first = &edges[edge_indices[0]];
+            let Some(att) = (if is_start { first.from } else { first.to }) else {
+                continue;
+            };
+            let kind = if att.is_diamond {
+                crate::edit::NodeKind::Diamond
+            } else {
+                crate::edit::NodeKind::Rectangle
+            };
+            let (norm, tang) = port_basis(att.port, att.rotation_deg);
+            let inset = border_inset(kind, att.bounds, att.stroke_width, att.port);
+
+            if att.is_diamond {
+                // Representative stroke comes from the first visible edge in the group.
+                let mut trunk_stroke = first.stroke.clone();
+                trunk_stroke.dash.clear();
+                trunk_stroke.sleek = true;
+                trunk_stroke.curve = ConnectorCurve::Straight;
+                trunk_stroke.label_gap = None;
+                trunk_stroke.start_inset = 0.0;
+                trunk_stroke.end_inset = 0.0;
+
+                let tip = (att.anchor.0 + norm.0 * inset, att.anchor.1 + norm.1 * inset);
+                let has_arrow = if is_start {
+                    edge_indices.iter().any(|&i| edges[i].stroke.start_arrow)
+                } else {
+                    edge_indices.iter().any(|&i| edges[i].stroke.end_arrow)
+                };
+                let (head_len, _) = head_dimensions(
+                    if is_start {
+                        trunk_stroke.start_kind
+                    } else {
+                        trunk_stroke.end_kind
+                    },
+                    None,
+                    &trunk_stroke,
+                );
+                let trunk_len = if has_arrow { head_len + 10.0 } else { 12.0 };
+                let junction = (tip.0 + norm.0 * trunk_len, tip.1 + norm.1 * trunk_len);
+
+                if is_start {
+                    trunk_stroke.start_arrow = has_arrow;
+                    trunk_stroke.end_arrow = false;
+                    trunks.push((vec![tip, junction], trunk_stroke));
+                    for &ei in edge_indices {
+                        start_overrides.insert(ei, (junction, 0.0, true));
+                    }
+                } else {
+                    trunk_stroke.start_arrow = false;
+                    trunk_stroke.end_arrow = has_arrow;
+                    trunks.push((vec![junction, tip], trunk_stroke));
+                    for &ei in edge_indices {
+                        end_overrides.insert(ei, (junction, 0.0, true));
+                    }
+                }
+            } else {
+                let mut ordered: Vec<(usize, f32)> = edge_indices
+                    .iter()
+                    .map(|&ei| {
+                        let e = &edges[ei];
+                        let other = if is_start {
+                            e.to.map(|a| a.anchor).or(e.to_point).unwrap_or((0.0, 0.0))
+                        } else {
+                            e.from
+                                .map(|a| a.anchor)
+                                .or(e.from_point)
+                                .unwrap_or((0.0, 0.0))
+                        };
+                        let vx = other.0 - att.anchor.0;
+                        let vy = other.1 - att.anchor.1;
+                        let dn = vx * norm.0 + vy * norm.1;
+                        let dt = vx * tang.0 + vy * tang.1;
+                        (ei, dt.atan2(dn.max(1.0)))
+                    })
+                    .collect();
+                ordered.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+
+                let side_len = if att.port.is_vertical() {
+                    att.bounds.w
+                } else {
+                    att.bounds.h
+                };
+                let k = ordered.len();
+                let max_span = (side_len * 0.48).max(12.0);
+                let step = (max_span / (k - 1) as f32).min(24.0);
+                for (rank, &(ei, _)) in ordered.iter().enumerate() {
+                    let off = (rank as f32 - (k as f32 - 1.0) * 0.5) * step;
+                    let pt = (att.anchor.0 + tang.0 * off, att.anchor.1 + tang.1 * off);
+                    if is_start {
+                        start_overrides.insert(ei, (pt, inset, false));
+                    } else {
+                        end_overrides.insert(ei, (pt, inset, false));
+                    }
+                }
+            }
+        }
+    }
+
+    MultiEdgeResolution {
+        start_overrides,
+        end_overrides,
+        trunks,
+    }
+}
+
+/// Place an edge label using the single shared rule for viewer, editor, screen, PNG, SVG, and PDF:
+/// - Imported draw.io files (`!stroke.sleek`): exact draw.io centered midpoint (`total * 0.5`).
+/// - Rosoom-authored (`stroke.sleek`): tight transparent gap (~4 px between text and line end)
+///   when >= 62% of the visible shaft remains AND the label is clear of boxes and other connectors;
+///   otherwise slides along the line or moves beside the line (trying both sides), picking the
+///   closest collision-free spot (or least overlap if every candidate collides).
+pub fn place_edge_label(
+    points: &[(f32, f32)],
+    stroke: &Stroke,
+    text: &str,
+    font_size: f32,
+    obstacles: &[Box2],
+    other_edges: &[Vec<(f32, f32)>],
+) -> PlacedLabel {
+    if !stroke.sleek || (obstacles.is_empty() && other_edges.is_empty()) {
+        return place_edge_label_indexed(points, stroke, text, font_size, None, None);
+    }
+    let edge_refs: Vec<&[(f32, f32)]> = other_edges.iter().map(Vec::as_slice).collect();
+    let idx = SpatialIndex::new(obstacles, &edge_refs);
+    place_edge_label_indexed(points, stroke, text, font_size, Some(&idx), None)
+}
+
+/// Fast borrowed variant of [`place_edge_label`] backed by a reusable [`SpatialIndex`].
+pub fn place_edge_label_indexed(
+    points: &[(f32, f32)],
+    stroke: &Stroke,
+    text: &str,
+    font_size: f32,
+    spatial: Option<&SpatialIndex<'_>>,
+    self_edge_idx: Option<usize>,
+) -> PlacedLabel {
+    let (tw, th) = estimate_label_size(text, font_size);
+    if points.len() < 2 {
+        let p = points.first().copied().unwrap_or((0.0, 0.0));
+        return PlacedLabel {
+            center: p,
+            gap: None,
+            text_size: (tw, th),
+        };
+    }
+    let arc = flatten_connector(points, stroke.curve);
+    let total = arc.total_len();
+    if total <= 1e-3 {
+        return PlacedLabel {
+            center: points[0],
+            gap: None,
+            text_size: (tw, th),
+        };
+    }
+
+    let s_inset = stroke.start_inset.clamp(0.0, total * 0.25);
+    let e_inset = stroke.end_inset.clamp(0.0, total * 0.25);
+    let usable = (total - s_inset - e_inset).max(0.5);
+    let vis_trim_s = if stroke.start_arrow {
+        head_dimensions(stroke.start_kind, stroke.start_size, stroke).0
+    } else {
+        0.0
+    };
+    let vis_trim_e = if stroke.end_arrow {
+        head_dimensions(stroke.end_kind, stroke.end_size, stroke).0
+    } else {
+        0.0
+    };
+    let vis_combined = vis_trim_s + vis_trim_e;
+    let vis_scale = if vis_combined > usable * 0.85 {
+        (usable * 0.85) / vis_combined.max(1e-4)
+    } else {
+        1.0
+    };
+    let shaft_s0 = s_inset + vis_trim_s * vis_scale;
+    let shaft_s1 = (total - e_inset - vis_trim_e * vis_scale).max(shaft_s0);
+    let shaft_len = (shaft_s1 - shaft_s0).max(0.0);
+
+    let mid_s = if stroke.sleek {
+        (shaft_s0 + shaft_s1) * 0.5
+    } else {
+        total * 0.5
+    };
+    let mid = arc.sample_at(mid_s);
+
+    // 4 px visual clearance for Rosoom-authored sleek edges; tight ~1 px pill clearance
+    // matching draw.io's `labelBackgroundColor` for imported draw.io files.
+    let cap_comp = if stroke.sleek {
+        stroke.width * 0.5
+    } else {
+        0.0
+    };
+    let pad = if stroke.sleek { 4.0 } else { 1.0 } + cap_comp;
+    let make_gap = |c: (f32, f32)| {
+        Box2::new(
+            c.0 - (tw * 0.5 + pad),
+            c.1 - (th * 0.5 + pad),
+            tw + pad * 2.0,
+            th + pad * 2.0,
+        )
+    };
+    let gap_box = make_gap(mid);
+
+    let intervals = subtract_label_gap(&arc, shaft_s0, shaft_s1, Some(gap_box));
+    let visible_len: f32 = intervals.iter().map(|&(a, b)| (b - a).max(0.0)).sum();
+
+    // Imported draw.io files keep draw.io's exact centered label placement at total * 0.5.
+    if !stroke.sleek {
+        return PlacedLabel {
+            center: mid,
+            gap: (stroke.width > 0.0 && shaft_len > 1.0 && visible_len >= shaft_len * 0.20)
+                .then_some(gap_box),
+            text_size: (tw, th),
+        };
+    }
+
+    // Gather nearby obstacles & other edges once around a generous search region around this connector.
+    let mut cand_obs = Vec::new();
+    let mut cand_edges = Vec::new();
+    if let Some(sp) = spatial {
+        let search_pad = tw.max(th) * 2.0 + 48.0;
+        let query = if let Some(ab) = polyline_aabb(&arc.pts) {
+            Box2::new(
+                ab.x - search_pad,
+                ab.y - search_pad,
+                ab.w + search_pad * 2.0,
+                ab.h + search_pad * 2.0,
+            )
+        } else {
+            Box2::new(
+                mid.0 - search_pad,
+                mid.1 - search_pad,
+                search_pad * 2.0,
+                search_pad * 2.0,
+            )
+        };
+        sp.query(query, self_edge_idx, &mut cand_obs, &mut cand_edges);
+    }
+
+    let collision_cost = |cand: (f32, f32)| -> f32 {
+        let Some(sp) = spatial else {
+            return 0.0;
+        };
+        let lbox = Box2::new(
+            cand.0 - tw * 0.5 - 2.0,
+            cand.1 - th * 0.5 - 2.0,
+            tw + 4.0,
+            th + 4.0,
+        );
+        let mut cost = 0.0f32;
+        for &oi in &cand_obs {
+            let area = rect_overlap_area(lbox, sp.obstacles[oi]);
+            if area > 0.0 {
+                cost += 100_000.0 + area * 20.0;
+            }
+        }
+        for &ei in &cand_edges {
+            if rect_hits_polyline(lbox, sp.edges[ei]) {
+                cost += 50_000.0;
+            }
+        }
+        cost
+    };
+
+    let allow_on_line = stroke.width > 0.0 && shaft_len > 1.0 && visible_len >= shaft_len * 0.62;
+
+    // Fast path: centered on line with >= 62% visible shaft and ZERO collision -> keep centered!
+    let mid_col = collision_cost(mid);
+    if allow_on_line && mid_col == 0.0 {
+        return PlacedLabel {
+            center: mid,
+            gap: Some(gap_box),
+            text_size: (tw, th),
+        };
+    }
+
+    let mut best_center = mid;
+    let mut best_gap = allow_on_line.then_some(gap_box);
+    let mut best_cost = if allow_on_line {
+        mid_col
+    } else {
+        f32::INFINITY
+    };
+
+    // 1. If on-line gap is allowed, try sliding along the shaft to clear crossing lines / boxes.
+    if allow_on_line {
+        let margin = (tw.max(th) * 0.5 + pad + 4.0).min(shaft_len * 0.42);
+        let lo = (shaft_s0 + margin).min(mid_s);
+        let hi = (shaft_s1 - margin).max(mid_s);
+        for frac in [-0.14f32, 0.14, -0.26, 0.26, -0.36, 0.36] {
+            let s = (mid_s + shaft_len * frac).clamp(lo, hi);
+            let cand = arc.sample_at(s);
+            let gb = make_gap(cand);
+            let ints = subtract_label_gap(&arc, shaft_s0, shaft_s1, Some(gb));
+            let vis: f32 = ints.iter().map(|&(a, b)| (b - a).max(0.0)).sum();
+            if vis < shaft_len * 0.60 {
+                continue;
+            }
+            let dist = (cand.0 - mid.0).hypot(cand.1 - mid.1);
+            let cost = collision_cost(cand) + dist * 0.35;
+            if cost < best_cost {
+                best_cost = cost;
+                best_center = cand;
+                best_gap = Some(gb);
+            }
+        }
+        // Also try exact pixel-offset slides along the shaft if a crossing is right at mid.
+        for px in [-(tw * 0.5 + 10.0), tw * 0.5 + 10.0, -(tw + 14.0), tw + 14.0] {
+            let s = (mid_s + px).clamp(lo, hi);
+            let cand = arc.sample_at(s);
+            let gb = make_gap(cand);
+            let ints = subtract_label_gap(&arc, shaft_s0, shaft_s1, Some(gb));
+            let vis: f32 = ints.iter().map(|&(a, b)| (b - a).max(0.0)).sum();
+            if vis < shaft_len * 0.60 {
+                continue;
+            }
+            let dist = (cand.0 - mid.0).hypot(cand.1 - mid.1);
+            let cost = collision_cost(cand) + dist * 0.35;
+            if cost < best_cost {
+                best_cost = cost;
+                best_center = cand;
+                best_gap = Some(gb);
+            }
+        }
+    }
+
+    // 2. Try beside-line placements on BOTH sides, multiple offsets, and sliding along tangent.
+    let delta = (shaft_len * 0.12).clamp(2.0, 12.0);
+    let p_before = arc.sample_at((mid_s - delta).max(0.0));
+    let p_after = arc.sample_at((mid_s + delta).min(total));
+    let tdx = p_after.0 - p_before.0;
+    let tdy = p_after.1 - p_before.1;
+    let tlen = tdx.hypot(tdy).max(1e-4);
+    let (tx, ty) = (tdx / tlen, tdy / tlen);
+    let (nx, ny) = (-ty, tx);
+
+    let proj_half = 0.5 * (tw * nx.abs() + th * ny.abs());
+    let base_off = proj_half + stroke.width * 0.5 + 5.0;
+
+    // Candidate tangent bases: points along the shaft PLUS pixel shifts past short links.
+    let mut bases: Vec<(f32, f32)> = Vec::with_capacity(11);
+    for s_shift in [0.0f32, -0.18, 0.18, -0.35, 0.35] {
+        bases.push(arc.sample_at((mid_s + shaft_len * s_shift).clamp(shaft_s0, shaft_s1)));
+    }
+    for px in [-(tw * 0.5 + 10.0), tw * 0.5 + 10.0, -(tw + 14.0), tw + 14.0] {
+        bases.push((mid.0 + tx * px, mid.1 + ty * px));
+    }
+
+    let beside_bias = if allow_on_line { 25.0 } else { 0.0 };
+    for &base_pt in &bases {
+        for side in [1.0f32, -1.0f32] {
+            for mult in [1.0f32, 1.45f32, 2.0f32] {
+                let off = base_off * mult * side;
+                let cand = (base_pt.0 + nx * off, base_pt.1 + ny * off);
+                let dist = (cand.0 - mid.0).hypot(cand.1 - mid.1);
+                let mut cost =
+                    beside_bias + collision_cost(cand) + dist * 0.4 + (mult - 1.0) * 30.0;
+                if cand.1 > base_pt.1 {
+                    cost += 1.0;
+                }
+                if rect_hits_polyline(
+                    Box2::new(cand.0 - tw * 0.5, cand.1 - th * 0.5, tw, th),
+                    &arc.pts,
+                ) {
+                    cost += 5_000.0;
+                }
+                if cost < best_cost {
+                    best_cost = cost;
+                    best_center = cand;
+                    best_gap = None;
+                }
+            }
+        }
+    }
+
+    PlacedLabel {
+        center: best_center,
+        gap: best_gap,
+        text_size: (tw, th),
+    }
+}
+
+/// How far back from the tip the shaft ends:
+/// - Filled heads: `0.62 * length` so the line ends cleanly *inside* the solid head (zero stub/notch).
+/// - Hollow heads: exact base distance so the line stops cleanly at the outer edge (never pokes inside).
+/// - Open V-heads: small tuck `0.55 * w` so the round cap nests invisibly in the apex.
+pub fn shaft_trim(kind: Arrow, filled: bool, length: f32, width: f32) -> f32 {
+    match kind {
+        Arrow::Triangle | Arrow::Block | Arrow::BlockThin => {
+            if filled {
+                length * 0.62
+            } else {
+                length
+            }
+        }
+        Arrow::Classic | Arrow::ClassicThin | Arrow::Stealth => {
+            if filled {
+                length * 0.58
+            } else {
+                length * 0.80
+            }
+        }
+        Arrow::DoubleBlock => {
+            if filled {
+                length * 1.55
+            } else {
+                length * 1.90
+            }
+        }
+        Arrow::Diamond | Arrow::DiamondThin => {
+            if filled {
+                length * 0.75
+            } else {
+                length * 1.30
+            }
+        }
+        Arrow::Oval | Arrow::Box | Arrow::CirclePlus => {
+            if filled {
+                length * 0.50
+            } else {
+                length
+            }
+        }
+        Arrow::Async => {
+            if filled {
+                length * 0.65
+            } else {
+                length
+            }
+        }
+        Arrow::Open | Arrow::OpenThin | Arrow::OpenAsync => (width * 0.60).min(length * 0.30),
+        Arrow::HalfCircle => length * 0.50,
+        Arrow::ErZeroToOne => length * 1.60,
+        Arrow::ErZeroToMany => length * 1.70,
+        Arrow::ErMany | Arrow::ErOneToMany => length * 0.95,
+        Arrow::ErOne | Arrow::ErMandOne | Arrow::Cross | Arrow::Dash | Arrow::BaseDash => 0.0,
+    }
+}
+
+/// Dense arc-length parameterized polyline representation of any connector curve.
+struct ArcCurve {
+    pts: Vec<(f32, f32)>,
+    cum: Vec<f32>,
+    ts: Vec<f32>,
+}
+
+impl ArcCurve {
+    fn from_points_with_t(raw: Vec<(f32, f32)>, raw_t: Vec<f32>) -> Self {
+        let mut pts: Vec<(f32, f32)> = Vec::with_capacity(raw.len());
+        let mut cum: Vec<f32> = Vec::with_capacity(raw.len());
+        let mut ts: Vec<f32> = Vec::with_capacity(raw.len());
+        let mut acc = 0.0f32;
+        for (i, p) in raw.into_iter().enumerate() {
+            let t = raw_t.get(i).copied().unwrap_or(0.0);
+            if let Some(&prev) = pts.last() {
+                let d = (p.0 - prev.0).hypot(p.1 - prev.1);
+                if d <= 1e-4 {
+                    continue;
+                }
+                acc += d;
+            }
+            pts.push(p);
+            cum.push(acc);
+            ts.push(t);
+        }
+        Self { pts, cum, ts }
+    }
+
+    fn from_points(raw: Vec<(f32, f32)>) -> Self {
+        let n = raw.len().saturating_sub(1).max(1) as f32;
+        let raw_t = (0..raw.len()).map(|i| i as f32 / n).collect();
+        Self::from_points_with_t(raw, raw_t)
+    }
+
+    fn total_len(&self) -> f32 {
+        self.cum.last().copied().unwrap_or(0.0)
+    }
+
+    fn t_at(&self, s: f32) -> f32 {
+        if self.ts.len() <= 1 || s <= 0.0 {
+            return 0.0;
+        }
+        let total = self.total_len();
+        if s >= total {
+            return 1.0;
+        }
+        let idx = self.cum.partition_point(|&v| v < s).saturating_sub(1);
+        let s0 = self.cum[idx];
+        let s1 = self.cum[idx + 1];
+        let frac = ((s - s0) / (s1 - s0).max(1e-6)).clamp(0.0, 1.0);
+        self.ts[idx] + (self.ts[idx + 1] - self.ts[idx]) * frac
+    }
+
+    fn sample_at(&self, s: f32) -> (f32, f32) {
+        if self.pts.is_empty() {
+            return (0.0, 0.0);
+        }
+        if self.pts.len() == 1 || s <= 0.0 {
+            return self.pts[0];
+        }
+        let total = self.total_len();
+        if s >= total {
+            return *self.pts.last().unwrap();
+        }
+        let idx = self.cum.partition_point(|&v| v < s).saturating_sub(1);
+        let s0 = self.cum[idx];
+        let s1 = self.cum[idx + 1];
+        let frac = ((s - s0) / (s1 - s0).max(1e-6)).clamp(0.0, 1.0);
+        let a = self.pts[idx];
+        let b = self.pts[idx + 1];
+        (a.0 + (b.0 - a.0) * frac, a.1 + (b.1 - a.1) * frac)
+    }
+
+    /// Append the sub-polyline spanning arc length `[s0, s1]` directly into `pb` with zero
+    /// intermediate heap allocations.
+    fn push_slice(&self, s0: f32, s1: f32, pb: &mut PathBuilder) {
+        let total = self.total_len();
+        let a = s0.clamp(0.0, total);
+        let b = s1.clamp(0.0, total);
+        if b <= a + 1e-4 || self.pts.len() < 2 {
+            return;
+        }
+        let start = self.sample_at(a);
+        pb.move_to(start.0, start.1);
+        let idx0 = self.cum.partition_point(|&v| v <= a + 1e-3).max(1);
+        for (&pt, &cs) in self.pts[idx0..].iter().zip(&self.cum[idx0..]) {
+            if cs >= b - 1e-3 {
+                break;
+            }
+            pb.line_to(pt.0, pt.1);
+        }
+        let end = self.sample_at(b);
+        pb.line_to(end.0, end.1);
+    }
+
+    /// Return merged arc-length intervals inside `[s0, s1]` where the curve intersects `clip`.
+    fn visible_intervals(&self, s0: f32, s1: f32, clip: Box2) -> Vec<(f32, f32)> {
+        if self.pts.len() < 2 || s1 <= s0 + 1e-4 {
+            return Vec::new();
+        }
+        let mut out: Vec<(f32, f32)> = Vec::new();
+        for i in 0..self.pts.len() - 1 {
+            let cs0 = self.cum[i];
+            let cs1 = self.cum[i + 1];
+            if cs1 < s0 || cs0 > s1 || cs1 <= cs0 + 1e-6 {
+                continue;
+            }
+            if let Some((t0, t1)) = segment_clip_aabb(self.pts[i], self.pts[i + 1], clip) {
+                let seg_len = cs1 - cs0;
+                let a = (cs0 + t0 * seg_len).max(s0);
+                let b = (cs0 + t1 * seg_len).min(s1);
+                if b >= a {
+                    if let Some(last) = out.last_mut()
+                        && a <= last.1 + 1e-2
+                    {
+                        last.1 = last.1.max(b);
+                    } else {
+                        out.push((a, b));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+fn flatten_connector(points: &[(f32, f32)], curve: ConnectorCurve) -> ArcCurve {
+    match curve {
+        ConnectorCurve::SmoothCubic if points.len() == 4 => {
+            let (p0, p1, p2, p3) = (points[0], points[1], points[2], points[3]);
+            let chord = (p3.0 - p0.0).hypot(p3.1 - p0.1)
+                + (p1.0 - p0.0).hypot(p1.1 - p0.1)
+                + (p2.0 - p1.0).hypot(p2.1 - p1.1)
+                + (p3.0 - p2.0).hypot(p3.1 - p2.1);
+            let steps = ((chord * 0.5).ceil() as usize).clamp(32, 256);
+            let mut pts = Vec::with_capacity(steps + 1);
+            let mut ts = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                pts.push(eval_cubic(p0, p1, p2, p3, t));
+                ts.push(t);
+            }
+            ArcCurve::from_points_with_t(pts, ts)
+        }
+        ConnectorCurve::Curved if points.len() >= 3 => {
+            let mut pts = vec![points[0]];
+            let eval_quad =
+                |a: (f32, f32), c: (f32, f32), b: (f32, f32), out: &mut Vec<(f32, f32)>| {
+                    let len = (c.0 - a.0).hypot(c.1 - a.1) + (b.0 - c.0).hypot(b.1 - c.1);
+                    let steps = ((len * 0.5).ceil() as usize).clamp(12, 96);
+                    for j in 1..=steps {
+                        let t = j as f32 / steps as f32;
+                        let u = 1.0 - t;
+                        out.push((
+                            u * u * a.0 + 2.0 * u * t * c.0 + t * t * b.0,
+                            u * u * a.1 + 2.0 * u * t * c.1 + t * t * b.1,
+                        ));
+                    }
+                };
+            if points.len() == 3 {
+                eval_quad(points[0], points[1], points[2], &mut pts);
+            } else {
+                let mut cur = points[0];
+                for i in 1..points.len() - 2 {
+                    let c = points[i];
+                    let next = points[i + 1];
+                    let mid = ((c.0 + next.0) * 0.5, (c.1 + next.1) * 0.5);
+                    eval_quad(cur, c, mid, &mut pts);
+                    cur = mid;
+                }
+                let n = points.len();
+                eval_quad(cur, points[n - 2], points[n - 1], &mut pts);
+            }
+            ArcCurve::from_points(pts)
+        }
+        ConnectorCurve::Rounded { radius } if points.len() >= 3 && radius > 0.25 => {
+            let mut pts = vec![points[0]];
+            let n = points.len();
+            for i in 1..n - 1 {
+                let prev = points[i - 1];
+                let curr = points[i];
+                let next = points[i + 1];
+                let l1 = (curr.0 - prev.0).hypot(curr.1 - prev.1);
+                let l2 = (next.0 - curr.0).hypot(next.1 - curr.1);
+                let d = radius.min(l1 * 0.45).min(l2 * 0.45);
+                if d > 0.25 && l1 > 1e-3 && l2 > 1e-3 {
+                    let before = (
+                        curr.0 - (curr.0 - prev.0) / l1 * d,
+                        curr.1 - (curr.1 - prev.1) / l1 * d,
+                    );
+                    let after = (
+                        curr.0 + (next.0 - curr.0) / l2 * d,
+                        curr.1 + (next.1 - curr.1) / l2 * d,
+                    );
+                    pts.push(before);
+                    let steps = ((d * 1.2).ceil() as usize).clamp(8, 24);
+                    for j in 1..=steps {
+                        let t = j as f32 / steps as f32;
+                        let u = 1.0 - t;
+                        pts.push((
+                            u * u * before.0 + 2.0 * u * t * curr.0 + t * t * after.0,
+                            u * u * before.1 + 2.0 * u * t * curr.1 + t * t * after.1,
+                        ));
+                    }
+                } else {
+                    pts.push(curr);
+                }
+            }
+            pts.push(points[n - 1]);
+            ArcCurve::from_points(pts)
+        }
+        _ => ArcCurve::from_points(points.to_vec()),
+    }
+}
+
+/// Build an exact native cubic Bezier sub-path for `[t0, t1]` via De Casteljau subdivision.
+fn cubic_subpath(
+    mut p0: (f32, f32),
+    mut p1: (f32, f32),
+    mut p2: (f32, f32),
+    mut p3: (f32, f32),
+    t0: f32,
+    t1: f32,
+) -> Option<Path> {
+    let lerp =
+        |a: (f32, f32), b: (f32, f32), t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+    let split_right = |a, b, c, d, t| {
+        let ab = lerp(a, b, t);
+        let bc = lerp(b, c, t);
+        let cd = lerp(c, d, t);
+        let abc = lerp(ab, bc, t);
+        let bcd = lerp(bc, cd, t);
+        let abcd = lerp(abc, bcd, t);
+        (abcd, bcd, cd, d)
+    };
+    let split_left = |a, b, c, d, t| {
+        let ab = lerp(a, b, t);
+        let bc = lerp(b, c, t);
+        let cd = lerp(c, d, t);
+        let abc = lerp(ab, bc, t);
+        let bcd = lerp(bc, cd, t);
+        let abcd = lerp(abc, bcd, t);
+        (a, ab, abc, abcd)
+    };
+    if t0 > 1e-4 {
+        (p0, p1, p2, p3) = split_right(p0, p1, p2, p3, t0);
+    }
+    let rem = ((t1 - t0) / (1.0 - t0).max(1e-4)).clamp(0.01, 1.0);
+    if rem < 1.0 - 1e-4 {
+        (p0, p1, p2, p3) = split_left(p0, p1, p2, p3, rem);
+    }
+    let mut pb = PathBuilder::new();
+    pb.move_to(p0.0, p0.1);
+    pb.cubic_to(p1.0, p1.1, p2.0, p2.1, p3.0, p3.1);
+    pb.finish()
+}
+
+/// Remove the arc-length interval where `arc` passes through `gap_box`, returning 0..=2 visible
+/// `[start_s, end_s]` sub-intervals inside `[s0, s1]`.
+/// Uses exact analytical Liang-Barsky segment-vs-AABB clipping along `arc.pts` (works identically
+/// on 10 px and 100,000 px lines with zero sampling error).
+fn subtract_label_gap(arc: &ArcCurve, s0: f32, s1: f32, gap_box: Option<Box2>) -> Vec<(f32, f32)> {
+    let Some(gb) = gap_box else {
+        return vec![(s0, s1)];
+    };
+    if s1 <= s0 + 1.0 || arc.pts.len() < 2 {
+        return Vec::new();
+    }
+    let mut first_in: Option<f32> = None;
+    let mut last_in: Option<f32> = None;
+    for i in 0..arc.pts.len() - 1 {
+        let cs0 = arc.cum[i];
+        let cs1 = arc.cum[i + 1];
+        if cs1 < s0 || cs0 > s1 || cs1 <= cs0 + 1e-6 {
+            continue;
+        }
+        if let Some((t0, t1)) = segment_clip_aabb(arc.pts[i], arc.pts[i + 1], gb) {
+            let seg_len = cs1 - cs0;
+            let enter = (cs0 + t0 * seg_len).clamp(s0, s1);
+            let exit = (cs0 + t1 * seg_len).clamp(s0, s1);
+            first_in = Some(first_in.map_or(enter, |cur| cur.min(enter)));
+            last_in = Some(last_in.map_or(exit, |cur| cur.max(exit)));
+        }
+    }
+    let (Some(a), Some(b)) = (first_in, last_in) else {
+        return vec![(s0, s1)];
+    };
+    let mut out = Vec::with_capacity(2);
+    if a > s0 + 2.0 {
+        out.push((s0, a));
+    }
+    if b < s1 - 2.0 {
+        out.push((b, s1));
+    }
+    out
+}
+
+struct DashEmitCfg<'a> {
+    ends_at_arrow: bool,
+    head_base_backoff: f32,
+    clip: Option<Box2>,
+    /// Optional sub-intervals of `[s0, s1]` to emit (keeping the global dash rhythm
+    /// continuous across a transparent label gap on imported draw.io files).
+    visible_sub: Option<&'a [(f32, f32)]>,
+}
+
+/// Append fitted arc-length dashes along `arc` on `[s0, s1]` into ONE `PathBuilder`.
+/// Guarantees:
+/// - Single combined `Path` per connector (batched stroking).
+/// - All entries of multi-entry dash patterns (`[d0, g0, d1, g1, ...]`) are honored.
+/// - Clips to `clip` (when provided) and caps total dash iterations BEFORE allocating
+///   (`MAX_DASH_SUBPATHS`), falling back cleanly to a solid line beyond the cap.
+fn emit_fitted_dashes(
+    arc: &ArcCurve,
+    s0: f32,
+    s1: f32,
+    stroke: &Stroke,
+    cfg: DashEmitCfg<'_>,
+    budget: &mut usize,
+    pb: &mut PathBuilder,
+) {
+    let DashEmitCfg {
+        ends_at_arrow,
+        head_base_backoff,
+        clip,
+        visible_sub,
+    } = cfg;
+    let span = s1 - s0;
+    if span <= 0.5 || !span.is_finite() || stroke.dash.is_empty() {
+        return;
+    }
+    let w = stroke.width.max(0.5);
+
+    // Compute visible arc-length sub-intervals on [s0, s1], combining optional label-gap
+    // sub-intervals and optional viewport clipping.
+    let full_range = [(s0, s1)];
+    let base_ranges: &[(f32, f32)] = visible_sub.unwrap_or(&full_range);
+    let vis_ranges: Vec<(f32, f32)> = if let Some(c) = clip {
+        let pad = w * 2.0 + 4.0;
+        let expanded = Box2::new(c.x - pad, c.y - pad, c.w + pad * 2.0, c.h + pad * 2.0);
+        let mut out = Vec::new();
+        for &(ra, rb) in base_ranges {
+            out.extend(arc.visible_intervals(ra, rb, expanded));
+        }
+        if out.is_empty() {
+            return;
+        }
+        out
+    } else {
+        base_ranges.to_vec()
+    };
+
+    let push_solid_clipped = |pb: &mut PathBuilder| {
+        for &(va, vb) in &vis_ranges {
+            arc.push_slice(va, vb, pb);
+        }
+    };
+
+    let push_dash_seg = |seg_a: f32, seg_b: f32, pb: &mut PathBuilder| {
+        if seg_b < seg_a {
+            return;
+        }
+        if seg_b - seg_a < 0.35 {
+            let p = arc.sample_at(seg_a);
+            let q = arc.sample_at((seg_a + 0.25).min(arc.total_len()));
+            pb.move_to(p.0, p.1);
+            pb.line_to(q.0, q.1);
+        } else {
+            arc.push_slice(seg_a, seg_b, pb);
+        }
+    };
+
+    // Multi-entry custom dash patterns (`len > 2`): honor EVERY entry in the pattern!
+    if !stroke.sleek || stroke.dash.len() > 2 {
+        let mut raw = Vec::with_capacity(stroke.dash.len() * 2);
+        raw.extend_from_slice(&stroke.dash);
+        if !raw.len().is_multiple_of(2) {
+            raw.extend_from_slice(&stroke.dash);
+        }
+        let mut pairs: Vec<(f32, f32)> = Vec::with_capacity(raw.len() / 2);
+        let mut cycle = 0.0f32;
+        for &[d_raw, g_raw] in raw.as_chunks::<2>().0 {
+            let (d, g) = if stroke.sleek {
+                (
+                    (d_raw.max(0.5) - w * 0.5).max(0.5),
+                    (g_raw.max(0.5) + w * 0.5).max(w * 1.2),
+                )
+            } else {
+                (d_raw.max(0.5), g_raw.max(0.5))
+            };
+            pairs.push((d, g));
+            cycle += d + g;
+        }
+        if !cycle.is_finite() || cycle <= 1e-3 {
+            push_solid_clipped(pb);
+            return;
+        }
+        let vis_span = span;
+        let est_cycles = (vis_span / cycle).ceil() + 2.0;
+        let est_dashes = est_cycles * (pairs.len() as f32);
+        if !est_dashes.is_finite() || est_dashes > (*budget as f32) {
+            push_solid_clipped(pb);
+            *budget = 0;
+            return;
+        }
+        for &(va, vb) in &vis_ranges {
+            let start_cycle = ((va - s0) / cycle).floor().max(0.0);
+            let mut pos = s0 + start_cycle * cycle;
+            'outer: while pos < vb {
+                for &(d, g) in &pairs {
+                    if pos >= vb {
+                        break 'outer;
+                    }
+                    let seg_end = (pos + d).min(s1);
+                    if seg_end >= va && pos <= vb {
+                        if *budget == 0 {
+                            arc.push_slice(pos.max(va), vb, pb);
+                            return;
+                        }
+                        *budget -= 1;
+                        push_dash_seg(pos.max(va), seg_end.min(vb), pb);
+                    }
+                    pos += d + g;
+                }
+            }
+        }
+        return;
+    }
+
+    // Standard 1- or 2-entry dash/dot pattern: exact fitted rhythm with clean arrowhead landing.
+    let raw_d = stroke.dash[0].max(0.5);
+    let raw_g = stroke.dash.get(1).copied().unwrap_or(raw_d).max(0.5);
+    let is_dotted = raw_d <= w * 1.15 && raw_g >= raw_d * 1.5;
+    if !is_dotted && raw_d + raw_g <= w {
+        // When dash period is narrower than the stroke's own thickness, caps fuse into a solid line.
+        push_solid_clipped(pb);
+        return;
+    }
+
+    let (base_d, base_g) = if is_dotted {
+        (0.15f32, (raw_g + w * 1.1).max(w * 2.1))
+    } else {
+        let vis_d = raw_d.clamp(w * 2.2, w * 4.5);
+        let vis_g = raw_g.clamp(w * 2.0, w * 4.5);
+        (
+            (vis_d - w * 0.7).max(w * 1.1),
+            (vis_g + w * 0.7).max(w * 2.4),
+        )
+    };
+
+    let period = base_d + base_g;
+    if !period.is_finite() || period <= 1e-3 || span < base_d * 1.25 {
+        push_solid_clipped(pb);
+        return;
+    }
+
+    // Budget the whole shaft so zooming never changes the fallback.
+    let vis_span = span;
+    let est_vis_dashes = (vis_span / period).ceil() + 2.0;
+    if !est_vis_dashes.is_finite() || est_vis_dashes > (*budget as f32) {
+        push_solid_clipped(pb);
+        *budget = 0;
+        return;
+    }
+
+    let n_dash_end_f = ((span + base_g) / period).round().max(1.0);
+    let scale_dash_end = span / (n_dash_end_f * base_d + (n_dash_end_f - 1.0) * base_g);
+
+    let use_gap_end = if ends_at_arrow && head_base_backoff > 0.0 && span > period * 1.4 {
+        let span_base = (span - head_base_backoff).max(base_d);
+        let n_gap = (span_base / period).round().max(1.0);
+        let scale_gap = span_base / (n_gap * period);
+        (scale_gap - 1.0).abs() <= (scale_dash_end - 1.0).abs() + 0.08
+    } else {
+        false
+    };
+
+    let (n_total, d, g) = if use_gap_end {
+        let span_base = (span - head_base_backoff).max(base_d);
+        let n = (span_base / period).round().max(1.0);
+        let sc = span_base / (n * period);
+        (
+            n as u64,
+            (base_d * sc).max(0.15),
+            (base_g * sc).max(w * 1.2),
+        )
+    } else {
+        let sc = scale_dash_end;
+        (
+            n_dash_end_f as u64,
+            (base_d * sc).max(0.15),
+            (base_g * sc).max(w * 1.2),
+        )
+    };
+    let step = d + g;
+    if !step.is_finite() || step <= 1e-3 {
+        push_solid_clipped(pb);
+        return;
+    }
+
+    for &(va, vb) in &vis_ranges {
+        let k_start = (((va - s0) / step).floor().max(0.0) as u64).min(n_total);
+        let k_end = ((((vb - s0) / step).ceil().max(0.0) as u64) + 1).min(n_total);
+        let count = k_end.saturating_sub(k_start) as usize;
+        if count > *budget {
+            arc.push_slice(va, vb, pb);
+            *budget = 0;
+            return;
+        }
+        *budget -= count;
+        for i in k_start..k_end {
+            let pos = s0 + (i as f32) * step;
+            if pos >= s1 || pos > vb {
+                break;
+            }
+            let seg_end = if !use_gap_end && i + 1 == n_total {
+                s1
+            } else {
+                (pos + d).min(s1)
+            };
+            if seg_end >= va {
+                push_dash_seg(pos.max(va), seg_end.min(vb), pb);
+            }
+        }
+    }
+}
+
+/// Build a polygon path with subtle quadratic corner rounding so arrowheads look
+/// crisp and refined without harsh needle spikes.
+fn rounded_polygon_path(verts: &[(f32, f32)], radii: &[f32]) -> Option<Path> {
+    let n = verts.len();
+    if n < 3 {
+        return None;
+    }
+    let mut pb = PathBuilder::new();
+    for i in 0..n {
+        let prev = verts[(i + n - 1) % n];
+        let curr = verts[i];
+        let next = verts[(i + 1) % n];
+        let r = radii.get(i).copied().unwrap_or(0.0);
+        let l1 = (curr.0 - prev.0).hypot(curr.1 - prev.1);
+        let l2 = (next.0 - curr.0).hypot(next.1 - curr.1);
+        let d = r.min(l1 * 0.28).min(l2 * 0.28);
+        if d > 0.05 && l1 > 1e-4 && l2 > 1e-4 {
+            let before = (
+                curr.0 - (curr.0 - prev.0) / l1 * d,
+                curr.1 - (curr.1 - prev.1) / l1 * d,
+            );
+            let after = (
+                curr.0 + (next.0 - curr.0) / l2 * d,
+                curr.1 + (next.1 - curr.1) / l2 * d,
+            );
+            if i == 0 {
+                pb.move_to(before.0, before.1);
+            } else {
+                pb.line_to(before.0, before.1);
+            }
+            pb.quad_to(curr.0, curr.1, after.0, after.1);
+        } else if i == 0 {
+            pb.move_to(curr.0, curr.1);
+        } else {
+            pb.line_to(curr.0, curr.1);
+        }
+    }
+    pb.close();
+    pb.finish()
+}
+
+fn build_head_paths(tip: ArrowTip) -> (Option<Path>, Option<Path>) {
+    let (cos, sin) = tip.dir;
+    let l = tip.length;
+    let hw = tip.width * 0.5;
+    let at = |u_len: f32, v_halfw: f32| {
+        let x = u_len * l;
+        let y = v_halfw * hw;
+        (
+            tip.tip.0 + (x * cos - y * sin),
+            tip.tip.1 + (x * sin + y * cos),
+        )
+    };
+    let at_l = |u: f32, v: f32| {
+        (
+            tip.tip.0 + l * (u * cos - v * sin),
+            tip.tip.1 + l * (u * sin + v * cos),
+        )
+    };
+
+    let poly = |pts: &[(f32, f32)], radii: &[f32]| -> (Option<Path>, Option<Path>) {
+        let p = if tip.sleek && radii.iter().any(|&r| r > 0.0) {
+            rounded_polygon_path(pts, radii)
+        } else {
+            let mut pb = PathBuilder::new();
+            pb.move_to(pts[0].0, pts[0].1);
+            for &(x, y) in &pts[1..] {
+                pb.line_to(x, y);
+            }
+            pb.close();
+            pb.finish()
+        };
+        if tip.filled { (p, None) } else { (None, p) }
+    };
+
+    let r_tip = l * 0.025;
+    let r_back = l * 0.11;
+
+    match tip.kind {
+        Arrow::Triangle | Arrow::Block | Arrow::BlockThin => {
+            let pts = [at(0.0, 0.0), at(-1.0, 1.0), at(-1.0, -1.0)];
+            poly(&pts, &[r_tip, r_back, r_back])
+        }
+        Arrow::Classic | Arrow::ClassicThin | Arrow::Stealth => {
+            let notch = if tip.sleek { -0.82 } else { -0.75 };
+            let pts = [at(0.0, 0.0), at(-1.0, 1.0), at(notch, 0.0), at(-1.0, -1.0)];
+            poly(&pts, &[r_tip, r_back, r_tip, r_back])
+        }
+        Arrow::DoubleBlock => {
+            let mut pb = PathBuilder::new();
+            for off in [0.0f32, -0.95f32] {
+                let p0 = at(off, 0.0);
+                let p1 = at(off - 0.95, 0.95);
+                let p2 = at(off - 0.95, -0.95);
+                pb.move_to(p0.0, p0.1);
+                pb.line_to(p1.0, p1.1);
+                pb.line_to(p2.0, p2.1);
+                pb.close();
+            }
+            let p = pb.finish();
+            if tip.filled { (p, None) } else { (None, p) }
+        }
+        Arrow::Open | Arrow::OpenThin => {
+            let mut pb = PathBuilder::new();
+            let p1 = at(-1.0, 1.0);
+            let p2 = at(-1.0, -1.0);
+            pb.move_to(p1.0, p1.1);
+            pb.line_to(tip.tip.0, tip.tip.1);
+            pb.line_to(p2.0, p2.1);
+            (None, pb.finish())
+        }
+        Arrow::Async => {
+            let pts = [at(0.0, 0.0), at(-1.0, -1.0), at(-1.0, 0.0)];
+            poly(&pts, &[r_tip, r_back, r_back])
+        }
+        Arrow::OpenAsync => {
+            let mut pb = PathBuilder::new();
+            let p1 = at(-1.0, -1.0);
+            pb.move_to(p1.0, p1.1);
+            pb.line_to(tip.tip.0, tip.tip.1);
+            (None, pb.finish())
+        }
+        Arrow::Diamond | Arrow::DiamondThin => {
+            let pts = [
+                at(0.0, 0.0),
+                at(-0.65, 1.0),
+                at(-1.30, 0.0),
+                at(-0.65, -1.0),
+            ];
+            poly(&pts, &[r_tip, r_back, r_tip, r_back])
+        }
+        Arrow::Oval => {
+            let (cx, cy) = at_l(-0.5, 0.0);
+            let p = PathBuilder::from_circle(cx, cy, (hw * 0.95).min(l * 0.5));
+            if tip.filled { (p, None) } else { (None, p) }
+        }
+        Arrow::Box => {
+            let pts = [at(0.0, -0.9), at(0.0, 0.9), at(-0.9, 0.9), at(-0.9, -0.9)];
+            poly(&pts, &[r_back; 4])
+        }
+        Arrow::CirclePlus => {
+            let (cx, cy) = at_l(-0.5, 0.0);
+            let mut pb = PathBuilder::new();
+            if let Some(c) = PathBuilder::from_circle(cx, cy, l * 0.5) {
+                pb.push_path(&c);
+            }
+            let (a0, a1) = (at_l(-0.95, 0.0), at_l(-0.05, 0.0));
+            let (b0, b1) = (at_l(-0.5, -0.45), at_l(-0.5, 0.45));
+            pb.move_to(a0.0, a0.1);
+            pb.line_to(a1.0, a1.1);
+            pb.move_to(b0.0, b0.1);
+            pb.line_to(b1.0, b1.1);
+            (None, pb.finish())
+        }
+        Arrow::HalfCircle => {
+            let mut pb = PathBuilder::new();
+            let (p0, p1) = (at_l(0.0, -0.5), at_l(0.0, 0.5));
+            let (c0, c1) = (at_l(-0.65, -0.5), at_l(-0.65, 0.5));
+            pb.move_to(p0.0, p0.1);
+            pb.cubic_to(c0.0, c0.1, c1.0, c1.1, p1.0, p1.1);
+            (None, pb.finish())
+        }
+        Arrow::Cross => {
+            let mut pb = PathBuilder::new();
+            let (a0, a1) = (at_l(-0.2, -0.42), at_l(-0.9, 0.42));
+            let (b0, b1) = (at_l(-0.2, 0.42), at_l(-0.9, -0.42));
+            pb.move_to(a0.0, a0.1);
+            pb.line_to(a1.0, a1.1);
+            pb.move_to(b0.0, b0.1);
+            pb.line_to(b1.0, b1.1);
+            (None, pb.finish())
+        }
+        Arrow::Dash => {
+            let mut pb = PathBuilder::new();
+            let (a0, a1) = (at_l(-0.72, -0.45), at_l(-0.18, 0.45));
+            pb.move_to(a0.0, a0.1);
+            pb.line_to(a1.0, a1.1);
+            (None, pb.finish())
+        }
+        Arrow::BaseDash => {
+            let mut pb = PathBuilder::new();
+            let (a0, a1) = (at_l(-0.25, -0.48), at_l(-0.25, 0.48));
+            pb.move_to(a0.0, a0.1);
+            pb.line_to(a1.0, a1.1);
+            (None, pb.finish())
+        }
+        Arrow::ErOne => {
+            let mut pb = PathBuilder::new();
+            let (a0, a1) = (at_l(-0.55, -0.5), at_l(-0.55, 0.5));
+            pb.move_to(a0.0, a0.1);
+            pb.line_to(a1.0, a1.1);
+            (None, pb.finish())
+        }
+        Arrow::ErMandOne => {
+            let mut pb = PathBuilder::new();
+            for u in [-0.42f32, -0.82f32] {
+                let (a0, a1) = (at_l(u, -0.5), at_l(u, 0.5));
+                pb.move_to(a0.0, a0.1);
+                pb.line_to(a1.0, a1.1);
+            }
+            (None, pb.finish())
+        }
+        Arrow::ErMany => {
+            let mut pb = PathBuilder::new();
+            let root = at_l(-0.95, 0.0);
+            for v in [-0.52f32, 0.0, 0.52] {
+                let end = at_l(0.0, v);
+                pb.move_to(root.0, root.1);
+                pb.line_to(end.0, end.1);
+            }
+            (None, pb.finish())
+        }
+        Arrow::ErOneToMany => {
+            let mut pb = PathBuilder::new();
+            let root = at_l(-0.95, 0.0);
+            for v in [-0.52f32, 0.0, 0.52] {
+                let end = at_l(0.0, v);
+                pb.move_to(root.0, root.1);
+                pb.line_to(end.0, end.1);
+            }
+            let (b0, b1) = (at_l(-0.95, -0.5), at_l(-0.95, 0.5));
+            pb.move_to(b0.0, b0.1);
+            pb.line_to(b1.0, b1.1);
+            (None, pb.finish())
+        }
+        Arrow::ErZeroToOne => {
+            let mut pb = PathBuilder::new();
+            let front = at_l(-0.90, 0.0);
+            pb.move_to(front.0, front.1);
+            pb.line_to(tip.tip.0, tip.tip.1);
+            let (b0, b1) = (at_l(-0.45, -0.5), at_l(-0.45, 0.5));
+            pb.move_to(b0.0, b0.1);
+            pb.line_to(b1.0, b1.1);
+            let (cx, cy) = at_l(-1.25, 0.0);
+            if let Some(c) = PathBuilder::from_circle(cx, cy, l * 0.35) {
+                pb.push_path(&c);
+            }
+            (None, pb.finish())
+        }
+        Arrow::ErZeroToMany => {
+            let mut pb = PathBuilder::new();
+            let root = at_l(-0.95, 0.0);
+            for v in [-0.52f32, 0.0, 0.52] {
+                let end = at_l(0.0, v);
+                pb.move_to(root.0, root.1);
+                pb.line_to(end.0, end.1);
+            }
+            let (cx, cy) = at_l(-1.32, 0.0);
+            if let Some(c) = PathBuilder::from_circle(cx, cy, l * 0.35) {
+                pb.push_path(&c);
+            }
+            (None, pb.finish())
+        }
+    }
+}
+
+/// Backward reach factor of an arrowhead along the shaft (relative to `length`),
+/// used to shrink arrowheads on very short connectors so they never reach behind their source.
+fn head_extent_factor(kind: Arrow) -> f32 {
+    match kind {
+        Arrow::DoubleBlock => 1.95,
+        Arrow::ErZeroToOne | Arrow::ErZeroToMany => 1.70,
+        Arrow::Diamond | Arrow::DiamondThin => 1.35,
+        _ => 1.02,
+    }
+}
+
+/// Build the complete vector geometry (shafts / batched fitted dashes + arrowheads) for any connector.
+pub fn build_connector(points: &[(f32, f32)], stroke: &Stroke) -> Result<BuiltConnector> {
+    build_connector_clipped(points, stroke, None)
+}
+
+/// Build connector vector geometry, optionally clipping long dashed shafts to `clip` before allocating.
+pub fn build_connector_clipped(
+    points: &[(f32, f32)],
+    stroke: &Stroke,
+    clip: Option<Box2>,
+) -> Result<BuiltConnector> {
+    build_geometry(points, stroke, clip, false)
+}
+
+pub(crate) fn build_geometry(
+    points: &[(f32, f32)],
+    stroke: &Stroke,
+    clip: Option<Box2>,
+    native_dash: bool,
+) -> Result<BuiltConnector> {
+    ensure!(points.len() >= 2, "connector endpoints");
+    let is_curved = matches!(
+        stroke.curve,
+        ConnectorCurve::SmoothCubic | ConnectorCurve::Curved | ConnectorCurve::Rounded { .. }
+    );
+    let is_dashed = !stroke.dash.is_empty();
+
+    // Fast path for the common case: 2-point straight solid connector without label gap.
+    // Avoids all ArcCurve Vec allocations on large diagrams (1,000+ connectors).
+    if points.len() == 2 && !is_curved && !is_dashed && stroke.label_gap.is_none() {
+        let (p0, p1) = (points[0], points[1]);
+        let dx = p1.0 - p0.0;
+        let dy = p1.1 - p0.1;
+        let total = dx.hypot(dy);
+        if total <= 1e-3 || !total.is_finite() {
+            return Ok(BuiltConnector {
+                shaft_paths: Vec::new(),
+                shaft_cap: stroke.cap,
+                shaft_join: stroke.join,
+                pre_dashed: false,
+                is_curved: false,
+                head_fills: Vec::new(),
+                head_strokes: Vec::new(),
+                head_stroke_width: stroke.width,
+            });
+        }
+        let ux = dx / total;
+        let uy = dy / total;
+        let s_inset = stroke.start_inset.clamp(0.0, total * 0.25);
+        let e_inset = stroke.end_inset.clamp(0.0, total * 0.25);
+        let s_tip_pos = s_inset;
+        let e_tip_pos = (total - e_inset).max(s_tip_pos + 0.5);
+        let usable = (e_tip_pos - s_tip_pos).max(0.5);
+
+        let raw_s = stroke
+            .start_arrow
+            .then(|| head_dimensions(stroke.start_kind, stroke.start_size, stroke));
+        let raw_e = stroke
+            .end_arrow
+            .then(|| head_dimensions(stroke.end_kind, stroke.end_size, stroke));
+        let need = raw_s.map_or(0.0, |(l, _)| l * head_extent_factor(stroke.start_kind))
+            + raw_e.map_or(0.0, |(l, _)| l * head_extent_factor(stroke.end_kind));
+        let head_scale = if need > usable * 0.98 && need > 1e-4 {
+            (usable * 0.98) / need
+        } else {
+            1.0
+        };
+
+        let mut head_fills = Vec::new();
+        let mut head_strokes = Vec::new();
+        let mut trim_s = 0.0f32;
+        if let Some((len, wid)) = raw_s {
+            let (len, wid) = (len * head_scale, wid * head_scale);
+            let tip_pt = (p0.0 + ux * s_tip_pos, p0.1 + uy * s_tip_pos);
+            let (f, s) = build_head_paths(ArrowTip {
+                tip: tip_pt,
+                dir: (-ux, -uy),
+                kind: stroke.start_kind,
+                filled: stroke.start_fill,
+                length: len,
+                width: wid,
+                sleek: stroke.sleek,
+            });
+            head_fills.extend(f);
+            head_strokes.extend(s);
+            trim_s = shaft_trim(stroke.start_kind, stroke.start_fill, len, stroke.width);
+        }
+        let mut trim_e = 0.0f32;
+        if let Some((len, wid)) = raw_e {
+            let (len, wid) = (len * head_scale, wid * head_scale);
+            let tip_pt = (p0.0 + ux * e_tip_pos, p0.1 + uy * e_tip_pos);
+            let (f, s) = build_head_paths(ArrowTip {
+                tip: tip_pt,
+                dir: (ux, uy),
+                kind: stroke.end_kind,
+                filled: stroke.end_fill,
+                length: len,
+                width: wid,
+                sleek: stroke.sleek,
+            });
+            head_fills.extend(f);
+            head_strokes.extend(s);
+            trim_e = shaft_trim(stroke.end_kind, stroke.end_fill, len, stroke.width);
+        }
+
+        let combined = trim_s + trim_e;
+        let trim_scale = if combined > usable * 0.85 {
+            (usable * 0.85) / combined.max(1e-4)
+        } else {
+            1.0
+        };
+        let shaft_s0 = s_tip_pos + trim_s * trim_scale;
+        let shaft_s1 = (e_tip_pos - trim_e * trim_scale).max(shaft_s0);
+        let mut shaft_paths = Vec::with_capacity(1);
+        if shaft_s1 > shaft_s0 + 1e-4 {
+            let mut pb = PathBuilder::new();
+            pb.move_to(p0.0 + ux * shaft_s0, p0.1 + uy * shaft_s0);
+            pb.line_to(p0.0 + ux * shaft_s1, p0.1 + uy * shaft_s1);
+            if let Some(p) = pb.finish() {
+                shaft_paths.push(p);
+            }
+        }
+        return Ok(BuiltConnector {
+            shaft_paths,
+            shaft_cap: if stroke.sleek {
+                LineCap::Round
+            } else {
+                stroke.cap
+            },
+            shaft_join: if stroke.sleek {
+                LineJoin::Round
+            } else {
+                stroke.join
+            },
+            pre_dashed: false,
+            is_curved: false,
+            head_fills,
+            head_strokes,
+            head_stroke_width: stroke.width.clamp(0.75, 64.0),
+        });
+    }
+
+    let arc = flatten_connector(points, stroke.curve);
+    let total = arc.total_len();
+    if total <= 1e-3 || !total.is_finite() {
+        return Ok(BuiltConnector {
+            shaft_paths: Vec::new(),
+            shaft_cap: stroke.cap,
+            shaft_join: stroke.join,
+            pre_dashed: false,
+            is_curved,
+            head_fills: Vec::new(),
+            head_strokes: Vec::new(),
+            head_stroke_width: stroke.width,
+        });
+    }
+
+    // Pull start/end tips back to the outside edge of attached shape borders.
+    let s_inset = stroke.start_inset.clamp(0.0, total * 0.25);
+    let e_inset = stroke.end_inset.clamp(0.0, total * 0.25);
+    let s_tip_pos = s_inset;
+    let e_tip_pos = (total - e_inset).max(s_tip_pos + 0.5);
+    let usable = (e_tip_pos - s_tip_pos).max(0.5);
+
+    // Shrink arrowheads proportionally on very short connectors so a head never
+    // reaches behind its own source (or collides with the opposite head).
+    let raw_s = stroke
+        .start_arrow
+        .then(|| head_dimensions(stroke.start_kind, stroke.start_size, stroke));
+    let raw_e = stroke
+        .end_arrow
+        .then(|| head_dimensions(stroke.end_kind, stroke.end_size, stroke));
+    let need = raw_s.map_or(0.0, |(l, _)| l * head_extent_factor(stroke.start_kind))
+        + raw_e.map_or(0.0, |(l, _)| l * head_extent_factor(stroke.end_kind));
+    let head_scale = if need > usable * 0.98 && need > 1e-4 {
+        (usable * 0.98) / need
+    } else {
+        1.0
+    };
+
+    let mut head_fills = Vec::new();
+    let mut head_strokes = Vec::new();
+
+    let mut trim_s = 0.0f32;
+    let mut start_head_backoff = 0.0f32;
+    if let Some((raw_len, raw_wid)) = raw_s {
+        let (len, wid) = (raw_len * head_scale, raw_wid * head_scale);
+        let tip_pt = arc.sample_at(s_tip_pos);
+        // Real curve chord direction where the shaft meets the head!
+        let ref_pt = arc.sample_at((s_tip_pos + (len * 0.85).min(usable * 0.45)).min(e_tip_pos));
+        let d = (tip_pt.0 - ref_pt.0).hypot(tip_pt.1 - ref_pt.1);
+        if d > 1e-4 {
+            let dir = ((tip_pt.0 - ref_pt.0) / d, (tip_pt.1 - ref_pt.1) / d);
+            let tip = ArrowTip {
+                tip: tip_pt,
+                dir,
+                kind: stroke.start_kind,
+                filled: stroke.start_fill,
+                length: len,
+                width: wid,
+                sleek: stroke.sleek,
+            };
+            let (f, s) = build_head_paths(tip);
+            head_fills.extend(f);
+            head_strokes.extend(s);
+            trim_s = shaft_trim(stroke.start_kind, stroke.start_fill, len, stroke.width);
+            start_head_backoff = (len - trim_s).max(0.0);
+        }
+    }
+
+    let mut trim_e = 0.0f32;
+    let mut end_head_backoff = 0.0f32;
+    if let Some((raw_len, raw_wid)) = raw_e {
+        let (len, wid) = (raw_len * head_scale, raw_wid * head_scale);
+        let tip_pt = arc.sample_at(e_tip_pos);
+        let ref_pt = arc.sample_at((e_tip_pos - (len * 0.85).min(usable * 0.45)).max(s_tip_pos));
+        let d = (tip_pt.0 - ref_pt.0).hypot(tip_pt.1 - ref_pt.1);
+        if d > 1e-4 {
+            let dir = ((tip_pt.0 - ref_pt.0) / d, (tip_pt.1 - ref_pt.1) / d);
+            let tip = ArrowTip {
+                tip: tip_pt,
+                dir,
+                kind: stroke.end_kind,
+                filled: stroke.end_fill,
+                length: len,
+                width: wid,
+                sleek: stroke.sleek,
+            };
+            let (f, s) = build_head_paths(tip);
+            head_fills.extend(f);
+            head_strokes.extend(s);
+            trim_e = shaft_trim(stroke.end_kind, stroke.end_fill, len, stroke.width);
+            end_head_backoff = (len - trim_e).max(0.0);
+        }
+    }
+
+    // Never trim away the entire shaft.
+    let dash_pad_s = if is_dashed && stroke.sleek && !stroke.start_arrow && s_inset > 0.0 {
+        stroke.width * 0.45
+    } else {
+        0.0
+    };
+    let dash_pad_e = if is_dashed && stroke.sleek && !stroke.end_arrow && e_inset > 0.0 {
+        stroke.width * 0.45
+    } else {
+        0.0
+    };
+    let combined = trim_s + trim_e + dash_pad_s + dash_pad_e;
+    let trim_scale = if combined > usable * 0.85 {
+        (usable * 0.85) / combined.max(1e-4)
+    } else {
+        1.0
+    };
+    let shaft_s0 = s_tip_pos + (trim_s + dash_pad_s) * trim_scale;
+    let shaft_s1 = (e_tip_pos - (trim_e + dash_pad_e) * trim_scale).max(shaft_s0);
+
+    let intervals = subtract_label_gap(&arc, shaft_s0, shaft_s1, stroke.label_gap);
+    let mut shaft_paths = Vec::with_capacity(intervals.len().max(1));
+
+    // SVG can express an unfitted, uninterrupted pattern directly. Use the
+    // same full-length budget as raster output, including the solid fallback.
+    let native = native_dash && is_dashed && !stroke.sleek && stroke.label_gap.is_none();
+    let mut pre_dashed = is_dashed;
+    if native {
+        let repeat = if stroke.dash.len().is_multiple_of(2) {
+            1
+        } else {
+            2
+        };
+        let cycle = stroke.dash.iter().sum::<f32>() * repeat as f32;
+        let count = ((shaft_s1 - shaft_s0) / cycle).ceil() + 2.;
+        pre_dashed = count * (stroke.dash.len() * repeat / 2) as f32 > MAX_DASH_SUBPATHS as f32;
+        let mut pb = PathBuilder::new();
+        arc.push_slice(shaft_s0, shaft_s1, &mut pb);
+        if let Some(path) = pb.finish() {
+            shaft_paths.push(path);
+        }
+    } else if is_dashed {
+        let mut pb = PathBuilder::new();
+        if !stroke.sleek && stroke.label_gap.is_some() {
+            let mut budget = MAX_DASH_SUBPATHS;
+            // Keep imported draw.io dash phase continuous across label gaps.
+            emit_fitted_dashes(
+                &arc,
+                shaft_s0,
+                shaft_s1,
+                stroke,
+                DashEmitCfg {
+                    ends_at_arrow: stroke.end_arrow,
+                    head_base_backoff: end_head_backoff,
+                    clip,
+                    visible_sub: Some(&intervals),
+                },
+                &mut budget,
+                &mut pb,
+            );
+        } else {
+            let n_int = intervals.len();
+            for (idx, &(a, b)) in intervals.iter().enumerate() {
+                // Reserve work per interval before clipping so offscreen dashes
+                // cannot change the fallback on the other side of a label.
+                let mut budget = MAX_DASH_SUBPATHS / n_int;
+                let ends_arrow = stroke.end_arrow && idx + 1 == n_int && (b - shaft_s1).abs() < 1.0;
+                let backoff = if ends_arrow {
+                    end_head_backoff
+                } else if stroke.start_arrow && idx == 0 && (a - shaft_s0).abs() < 1.0 {
+                    start_head_backoff
+                } else {
+                    0.0
+                };
+                emit_fitted_dashes(
+                    &arc,
+                    a,
+                    b,
+                    stroke,
+                    DashEmitCfg {
+                        ends_at_arrow: ends_arrow,
+                        head_base_backoff: backoff,
+                        clip,
+                        visible_sub: None,
+                    },
+                    &mut budget,
+                    &mut pb,
+                );
+            }
+        }
+        if let Some(p) = pb.finish() {
+            shaft_paths.push(p);
+        }
+    } else if stroke.curve == ConnectorCurve::SmoothCubic && points.len() == 4 {
+        // Emit true native vector cubic Bezier sub-path(s) with exact arc-length parameter mapping.
+        for (a, b) in intervals {
+            let t0 = arc.t_at(a).clamp(0.0, 0.99);
+            let t1 = arc.t_at(b).clamp((t0 + 1e-4).min(1.0), 1.0);
+            if let Some(p) = cubic_subpath(points[0], points[1], points[2], points[3], t0, t1) {
+                shaft_paths.push(p);
+            }
+        }
+    } else {
+        for (a, b) in intervals {
+            let mut pb = PathBuilder::new();
+            arc.push_slice(a, b, &mut pb);
+            if let Some(p) = pb.finish() {
+                shaft_paths.push(p);
+            }
+        }
+    }
+
+    let shaft_cap = if stroke.sleek {
+        LineCap::Round
+    } else {
+        stroke.cap
+    };
+    let shaft_join = if stroke.sleek {
+        LineJoin::Round
+    } else {
+        stroke.join
+    };
+
+    Ok(BuiltConnector {
+        shaft_paths,
+        shaft_cap,
+        shaft_join,
+        pre_dashed,
+        is_curved,
+        head_fills,
+        head_strokes,
+        head_stroke_width: stroke.width.clamp(0.75, 64.0),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smooth_cubic_s_curve_is_not_vertical_at_midpoint() {
+        let a = (538.0, 219.0);
+        let b = (664.0, 300.0);
+        let [c1, c2] = curve_controls(a, b, false, false);
+        let p_mid = eval_cubic(a, c1, c2, b, 0.5);
+        let p_after = eval_cubic(a, c1, c2, b, 0.52);
+        let dx = (p_after.0 - p_mid.0).abs();
+        let dy = (p_after.1 - p_mid.1).abs();
+        assert!(
+            dx > dy * 0.4,
+            "S-curve midpoint too vertical (pipe kink): dx={dx}, dy={dy}"
+        );
+    }
+
+    #[test]
+    fn relaxed_vertical_to_horizontal_curve_is_not_quarter_circle() {
+        let a = (124.0, 88.0);
+        let b = (332.0, 381.0);
+        let [c1, c2] = curve_controls(a, b, true, false);
+        let mid = eval_cubic(a, c1, c2, b, 0.5);
+        // A quarter circle sits at x = 124 + 0.293*208 = 185.0; relaxed curve stays closer to diagonal (~198).
+        assert!(
+            mid.0 > 192.0,
+            "V->H curve bulges like a quarter circle: mid={mid:?}"
+        );
+    }
+
+    #[test]
+    fn fitted_dashes_start_full_and_never_collide_with_head() {
+        use usvg::tiny_skia_path::PathSegment;
+        let stroke = Stroke {
+            width: 2.0,
+            dash: vec![6.0, 6.0],
+            end_arrow: true,
+            end_kind: Arrow::Block,
+            sleek: true,
+            ..Default::default()
+        };
+        let built = build_connector(&[(0.0, 50.0), (143.0, 50.0)], &stroke).unwrap();
+        assert!(built.pre_dashed);
+        assert_eq!(built.shaft_cap, LineCap::Round);
+        assert_eq!(
+            built.shaft_paths.len(),
+            1,
+            "all dashes must be batched into one combined Path"
+        );
+        let mut lens = Vec::new();
+        let mut cur = (0.0f32, 0.0f32);
+        let mut sub_len = 0.0f32;
+        for seg in built.shaft_paths[0].segments() {
+            match seg {
+                PathSegment::MoveTo(p) => {
+                    if sub_len > 0.0 {
+                        lens.push(sub_len);
+                    }
+                    cur = (p.x, p.y);
+                    sub_len = 0.0;
+                }
+                PathSegment::LineTo(p) => {
+                    sub_len += (p.x - cur.0).hypot(p.y - cur.1);
+                    cur = (p.x, p.y);
+                }
+                _ => {}
+            }
+        }
+        if sub_len > 0.0 {
+            lens.push(sub_len);
+        }
+        assert!(lens.len() >= 4, "expected >=4 dashes, got {lens:?}");
+        let min_l = lens.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_l = lens.iter().copied().fold(0.0f32, f32::max);
+        assert!(
+            max_l <= min_l * 1.35 + 0.5,
+            "uneven dash lengths (possible stub): {lens:?}"
+        );
+    }
+
+    #[test]
+    fn label_gap_cuts_clean_transparent_opening_in_shaft() {
+        let stroke = Stroke {
+            width: 2.0,
+            end_arrow: true,
+            sleek: true,
+            label_gap: Some(Box2::new(80.0, 38.0, 40.0, 24.0)),
+            ..Default::default()
+        };
+        let built = build_connector(&[(0.0, 50.0), (200.0, 50.0)], &stroke).unwrap();
+        assert_eq!(
+            built.shaft_paths.len(),
+            2,
+            "shaft must split into 2 segments around label gap"
+        );
+        assert!(built.shaft_paths[0].bounds().right() <= 81.0);
+        assert!(built.shaft_paths[1].bounds().left() >= 119.0);
+    }
+
+    #[test]
+    fn diamond_border_inset_accounts_for_sharp_vertex_miter() {
+        let inset = border_inset(
+            crate::edit::NodeKind::Diamond,
+            Box2::new(664.0, 232.0, 164.0, 136.0),
+            2.5,
+            crate::edit::Port::West,
+        );
+        // Half-width is 1.25, miter factor hypot(164,136)/136 = 1.566 -> ~1.96px.
+        assert!(
+            inset > 1.8 && inset < 2.2,
+            "unexpected diamond inset {inset}"
+        );
+    }
+
+    #[test]
+    fn sleek_head_dimensions_taper_from_6x45_at_2px_to_4x32_at_6px() {
+        let mut s = Stroke {
+            sleek: true,
+            width: 2.0,
+            ..Default::default()
+        };
+        let (l2, w2) = head_dimensions(Arrow::Block, None, &s);
+        assert!((l2 - 12.0).abs() < 0.05 && (w2 - 9.0).abs() < 0.05);
+        s.width = 6.0;
+        let (l6, w6) = head_dimensions(Arrow::Block, None, &s);
+        assert!((l6 - 24.0).abs() < 0.05 && (w6 - 19.2).abs() < 0.05);
+    }
+
+    #[test]
+    fn short_link_label_moves_beside_line_when_gap_would_leave_under_60_percent() {
+        let stroke = Stroke {
+            width: 2.0,
+            end_arrow: true,
+            sleek: true,
+            ..Default::default()
+        };
+        let obs = [
+            Box2::new(0.0, 20.0, 60.0, 60.0),
+            Box2::new(112.0, 20.0, 60.0, 60.0),
+        ];
+        // Short 52px link with label "Yes": gap (~34px) would eat >65% of ~44px shaft -> moves beside line!
+        let placed = place_edge_label(
+            &[(60.0, 50.0), (112.0, 50.0)],
+            &stroke,
+            "Yes",
+            14.0,
+            &obs,
+            &[],
+        );
+        assert!(
+            placed.gap.is_none(),
+            "short link label must sit beside line, not eat >40% of line: {placed:?}"
+        );
+        assert!(
+            (placed.center.1 - 50.0).abs() > 8.0,
+            "label must offset away from line centerline: {placed:?}"
+        );
+        // Long 220px link with label "Yes": >80% remains visible -> centered with tight ~4px gap!
+        let placed_long = place_edge_label(
+            &[(60.0, 50.0), (280.0, 50.0)],
+            &stroke,
+            "Yes",
+            14.0,
+            &[],
+            &[],
+        );
+        let gb = placed_long.gap.expect("long link must cut tight gap");
+        assert!(
+            (gb.w - placed_long.text_size.0 - 10.0).abs() < 1.0,
+            "gap width should be tight ~4px+cap per side: gb={gb:?}, ts={:?}",
+            placed_long.text_size
+        );
+    }
+}

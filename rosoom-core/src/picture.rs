@@ -282,6 +282,10 @@ impl PictureOptions {
                 }
             }
             e.stroke.color = edge_ink(e.stroke.color, papers, &surfaces);
+            if !e.label.trim().is_empty() {
+                let ink = e.label_color.unwrap_or(crate::INK);
+                e.label_color = Some(edge_ink(ink, papers, &surfaces));
+            }
         }
         p
     }
@@ -300,7 +304,7 @@ impl DiagramPage {
     pub fn picture_bounds(&self) -> crate::Box2 {
         use crate::{
             Box2,
-            edit::{compute_edge_points, label_position, rotate_point},
+            edit::{resolve_page_connectors, rotate_point},
         };
         let hidden = self.hidden();
         let (mut left, mut top, mut right, mut bottom) = (
@@ -370,36 +374,44 @@ impl DiagramPage {
                 }
             }
         }
-        for e in self
-            .edges
-            .iter()
-            .filter(|e| !e.hidden(&hidden) && !self.layers[e.layer].hidden)
-        {
-            let pts = compute_edge_points(self, e);
-            if pts.len() < 2 {
+        for conn in resolve_page_connectors(self) {
+            if conn.points.len() < 2 {
                 continue;
             }
-            let half = e.stroke.width * 0.5;
-            for (i, &pt) in pts.iter().enumerate() {
-                let arrow =
-                    (i == 0 && e.stroke.start_arrow) || (i + 1 == pts.len() && e.stroke.end_arrow);
+            let half = conn.stroke.width * 0.5;
+            for (i, &pt) in conn.points.iter().enumerate() {
+                let arrow = (i == 0 && conn.stroke.start_arrow)
+                    || (i + 1 == conn.points.len() && conn.stroke.end_arrow);
                 let d = if arrow {
                     let kind = if i == 0 {
-                        e.stroke.start_kind
+                        conn.stroke.start_kind
                     } else {
-                        e.stroke.end_kind
+                        conn.stroke.end_kind
                     };
-                    half + crate::edit::arrow_extent(&e.stroke, kind)
+                    let size = if i == 0 {
+                        conn.stroke.start_size
+                    } else {
+                        conn.stroke.end_size
+                    };
+                    let (hl, hw) = crate::arrow::head_dimensions(kind, size, &conn.stroke);
+                    half + hl.max(hw)
                 } else {
                     half
                 };
                 include(pt, d, d);
             }
-            if !e.label.is_empty() {
+            if let Some(lbl) = conn.label {
+                let (tw, th) = crate::arrow::estimate_label_size(&lbl.text, lbl.size);
+                let char_w = lbl
+                    .text
+                    .lines()
+                    .map(|l| l.chars().count() as f32)
+                    .fold(0.0f32, f32::max)
+                    * (lbl.size * 0.55);
                 include(
-                    label_position(e, &pts),
-                    60_f32.max(e.label.chars().count() as f32 * 6.),
-                    14.,
+                    lbl.bounds.center(),
+                    (tw * 0.5).max(char_w * 0.5).max(60.0),
+                    (th * 0.5).max(14.0),
                 );
             }
         }
