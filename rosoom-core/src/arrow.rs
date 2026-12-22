@@ -2053,8 +2053,8 @@ pub(crate) fn build_geometry(
         }
     } else if is_dashed {
         let mut pb = PathBuilder::new();
-        let mut budget = MAX_DASH_SUBPATHS;
         if !stroke.sleek && stroke.label_gap.is_some() {
+            let mut budget = MAX_DASH_SUBPATHS;
             // Keep imported draw.io dash phase continuous across label gaps.
             emit_fitted_dashes(
                 &arc,
@@ -2073,6 +2073,9 @@ pub(crate) fn build_geometry(
         } else {
             let n_int = intervals.len();
             for (idx, &(a, b)) in intervals.iter().enumerate() {
+                // Reserve work per interval before clipping so offscreen dashes
+                // cannot change the fallback on the other side of a label.
+                let mut budget = MAX_DASH_SUBPATHS / n_int;
                 let ends_arrow = stroke.end_arrow && idx + 1 == n_int && (b - shaft_s1).abs() < 1.0;
                 let backoff = if ends_arrow {
                     end_head_backoff

@@ -1232,6 +1232,18 @@ fn imported_elbow_and_border_preserve_drawio_geometry() {
             _ => None,
         })
         .unwrap();
+    let editor = DiagramSession::from_drawio(xml.as_bytes()).unwrap().pages()[0]
+        .lower()
+        .unwrap();
+    let editor_pts = editor
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Connector { points, .. } => Some(points),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(editor_pts, pts);
     assert_eq!(pts, &[(50., 40.), (50., 70.), (250., 70.), (250., 100.)]);
     assert_eq!(s.end_kind, Arrow::Classic);
     assert_eq!(s.dash, [8., 8.]);
@@ -1240,4 +1252,87 @@ fn imported_elbow_and_border_preserve_drawio_geometry() {
     let dash = geom.shaft_paths[0].points();
     assert_eq!(dash[0].y, 40.75);
     assert_eq!(dash[1].y - dash[0].y, 8.);
+}
+
+#[test]
+fn imported_side_attachments_follow_elbow_guides() {
+    let xml = review_xml(
+        r#"
+    <mxCell id="a" vertex="1" parent="1"><mxGeometry x="100" y="200" width="300" height="100" as="geometry"/></mxCell>
+    <mxCell id="b" vertex="1" parent="1"><mxGeometry x="50" y="10" width="150" height="60" as="geometry"/></mxCell>
+    <mxCell id="c" vertex="1" parent="1"><mxGeometry x="300" y="20" width="200" height="80" as="geometry"/></mxCell>
+    <mxCell id="e1" edge="1" parent="1" source="a" target="b" style="edgeStyle=elbowEdgeStyle;elbow=horizontal;dashed=1;"><mxGeometry relative="1" as="geometry"/></mxCell>
+    <mxCell id="e2" edge="1" parent="1" source="a" target="c" style="edgeStyle=elbowEdgeStyle;elbow=horizontal;dashed=1;"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="315" y="150"/></Array></mxGeometry></mxCell>
+    <mxCell id="e3" edge="1" parent="1" source="a" target="b" style="edgeStyle=elbowEdgeStyle;elbow=vertical;rounded=1;"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="360" y="40"/></Array></mxGeometry></mxCell>"#,
+    );
+    let doc = rosoom_core::parse(xml.as_bytes()).unwrap();
+    let routes: Vec<_> = doc.pages[0]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Connector { points, .. } => Some(points.as_slice()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(routes.len(), 3);
+    assert_eq!(routes[0], [(150., 200.), (150., 70.)]);
+    assert_eq!(routes[1], [(315., 200.), (315., 100.)]);
+    assert_eq!(routes[2], [(360., 200.), (360., 40.), (200., 40.)]);
+}
+
+#[test]
+fn svg_label_weight() {
+    let x = review_xml(&REVIEW_CELL.replace(
+        "fontSize=19;",
+        "fontSize=19;fontFamily=Courier New;fontStyle=7;",
+    ));
+    let s = DiagramSession::from_drawio(x.as_bytes()).unwrap();
+    let svg = rosoom_core::write::write_svg(&s, 0).unwrap();
+    let label = svg.rsplit("<text ").next().unwrap();
+    assert!(
+        label.contains("font-weight") && label.contains("italic") && label.contains("underline"),
+        "{label}"
+    );
+}
+#[test]
+fn svg_amp_font() {
+    let x = review_xml(&REVIEW_CELL.replace("fontSize=19;", "fontSize=19;fontFamily=A &amp; B;"));
+    let s = DiagramSession::from_drawio(x.as_bytes()).unwrap();
+    let svg = rosoom_core::write::write_svg(&s, 0).unwrap();
+    assert!(svg.contains("A &amp; B"));
+}
+#[test]
+fn native_dash_svg() {
+    for (len, expected) in [(20000, true), (30000, false)] {
+        let x = review_xml(
+            &REVIEW_CELL
+                .replace("old", "")
+                .replace("2 4 8 4", "3 3")
+                .replace("310", &len.to_string()),
+        );
+        let s = DiagramSession::from_drawio(x.as_bytes()).unwrap();
+        let svg = rosoom_core::write::write_svg(&s, 0).unwrap();
+        assert_eq!(svg.contains("stroke-dasharray"), expected);
+    }
+}
+#[test]
+fn clipped_parity_split() {
+    use rosoom_core::{arrow::build_connector_clipped, usvg};
+    let s = Stroke {
+        width: 1.,
+        sleek: true,
+        label_gap: Some(Box2::new(14980., 40., 40., 20.)),
+        dash: vec![3., 3.],
+        ..Default::default()
+    };
+    let pts = [(0., 50.), (30000., 50.)];
+    let count = |clip| {
+        build_connector_clipped(&pts, &s, clip).unwrap().shaft_paths[0]
+            .segments()
+            .filter(|seg| matches!(seg, usvg::tiny_skia_path::PathSegment::MoveTo(p) if p.x > 20000. && p.x < 20290.))
+            .count()
+    };
+    let full = count(None);
+    let zoom = count(Some(Box2::new(20000., 0., 300., 100.)));
+    assert_eq!(full, zoom, "full {full}, clipped {zoom}");
 }
