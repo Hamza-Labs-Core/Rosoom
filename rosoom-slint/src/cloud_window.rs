@@ -175,8 +175,8 @@ impl Catalog {
         &mut self,
         doc: &mut DiagramSession,
         page: usize,
+        layer: usize,
         index: i32,
-        ar: bool,
     ) -> Result<u64> {
         let row = *self.rows.get(index as usize).context("missing sign")?;
         let p = &doc.pages()[page];
@@ -189,6 +189,7 @@ impl Catalog {
             Sign::Resource(i) => {
                 let id = doc.drop_icon(
                     page,
+                    layer,
                     i,
                     (x - i.size.0 as f32 / 2.).max(0.),
                     (y - i.size.1 as f32 / 2.).max(0.),
@@ -198,7 +199,8 @@ impl Catalog {
                 Ok(id)
             }
             Sign::Product(p) => {
-                let id = doc.drop_product(page, p, (x - 40.).max(0.), (y - 32.).max(0.), ar)?;
+                let id =
+                    doc.drop_product(page, layer, p, (x - 40.).max(0.), (y - 32.).max(0.), false)?;
                 if let Some(lib) = self.libraries.get_mut(p.set) {
                     doc.apply_icons(lib, false);
                 }
@@ -393,11 +395,13 @@ mod tests {
         ui.invoke_search_cloud("kubernetes pod".into());
         assert!(ui.get_cloud_tiles().row_count() > 0);
         let mut doc = DiagramSession::new_blank(640., 480.).unwrap();
-        catalog
-            .lock()
-            .unwrap()
-            .place(&mut doc, 0, 0, false)
-            .unwrap();
+        let mut layer = rosoom_core::edit::Layer {
+            name: "Services".into(),
+            hidden: false,
+            locked: false,
+        };
+        doc.change_layer(0, 1, layer.clone()).unwrap();
+        catalog.lock().unwrap().place(&mut doc, 0, 1, 0).unwrap();
         assert_eq!(doc.pages()[0].nodes.len(), 1);
         ui.set_rtl(true);
         for q in ["storage", "database", "تخزين", "قاعدة بيانات"] {
@@ -406,7 +410,12 @@ mod tests {
         }
         ui.invoke_search_cloud("s3".into());
         assert!(ui.get_cloud_tiles().row_count() > 0);
-        catalog.lock().unwrap().place(&mut doc, 0, 0, true).unwrap();
+        catalog.lock().unwrap().place(&mut doc, 0, 1, 0).unwrap();
+        assert_eq!(doc.pages()[0].nodes.len(), 2);
+        assert!(doc.pages()[0].nodes.iter().all(|n| n.layer == 1));
+        layer.locked = true;
+        doc.change_layer(0, 1, layer).unwrap();
+        assert!(catalog.lock().unwrap().place(&mut doc, 0, 1, 0).is_err());
         assert_eq!(doc.pages()[0].nodes.len(), 2);
         for (index, s) in SOURCES.iter().enumerate() {
             let source = ui.get_providers().row_data(index).unwrap();

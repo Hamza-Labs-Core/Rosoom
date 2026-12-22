@@ -1537,10 +1537,11 @@ fn editor_internal(
                 .is_some_and(|layer| layer.editable()),
             "layer is locked"
         );
-        let id = catalog
-            .lock()
-            .unwrap()
-            .place(&mut s.session, s.page, index, w.get_rtl())?;
+        let id =
+            catalog
+                .lock()
+                .unwrap()
+                .place(&mut s.session, s.page, w.get_layer() as usize, index)?;
         s.cursor = Cursor {
             nodes: vec![id],
             ..Default::default()
