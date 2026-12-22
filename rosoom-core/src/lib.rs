@@ -5,6 +5,7 @@ pub mod edit;
 mod formats;
 pub mod label;
 pub mod panel;
+pub mod picture;
 mod preserve;
 pub mod shapes;
 pub mod write;

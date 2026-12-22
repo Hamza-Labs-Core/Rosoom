@@ -1,0 +1,286 @@
+use rosoom_core::{
+    Box2,
+    cloud::{Artwork, Icon},
+    edit::{AlignOp, DiagramSession, NodeKind},
+    write::write_drawio,
+};
+#[test]
+fn zorder_round_trip() {
+    let raw = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="First" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="80" height="50" as="geometry"/></mxCell><mxCell id="b" value="Second" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="60" y="50" width="80" height="50" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(raw.as_bytes()).unwrap();
+    let a_id = s.pages()[0].nodes[0].id;
+    s.bring_to_front(0, a_id).unwrap();
+    assert_eq!(
+        s.pages()[0].nodes[1].label,
+        "First",
+        "in-memory z-order updated"
+    );
+    let saved = write_drawio(&s).unwrap();
+    let reopened = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    assert_eq!(
+        reopened.pages()[0].nodes[0].label,
+        "Second",
+        "z-order edit was silently lost on save: {saved}"
+    );
+    assert_eq!(reopened.pages()[0].nodes[1].label, "First");
+}
+
+#[test]
+fn nonframe_offset_deletion_and_undo() {
+    let group_xml = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="g" value="" style="group" vertex="1" parent="1"><mxGeometry x="100" y="100" width="200" height="200" as="geometry"/></mxCell><mxCell id="k1" value="Pod" style="shape=mxgraph.kubernetes.icon2;prIcon=pod;fillColor=#326ce5;strokeColor=#ffffff;html=0;" vertex="1" parent="g"><mxGeometry x="20" y="30" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(group_xml.as_bytes()).unwrap();
+    let id = s.pages()[0].nodes[0].id;
+    assert_eq!(s.pages()[0].nodes[0].bounds.x, 120.0);
+    s.move_node(0, id, 10.0, 0.0).unwrap();
+    assert_eq!(s.pages()[0].nodes[0].bounds.x, 130.0);
+    let saved = write_drawio(&s).unwrap();
+    let reopened = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    assert_eq!(
+        reopened.pages()[0].nodes[0].bounds.x,
+        130.0,
+        "child moved twice: {saved}"
+    );
+
+    let container_xml = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="c1" value="VPC" style="rounded=1;container=1;html=0;" vertex="1" parent="1"><mxGeometry x="100" y="100" width="200" height="200" as="geometry"/></mxCell><mxCell id="k1" value="Pod" style="shape=mxgraph.kubernetes.icon2;prIcon=pod;fillColor=#326ce5;strokeColor=#ffffff;html=0;" vertex="1" parent="c1"><mxGeometry x="20" y="30" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let mut s2 = DiagramSession::from_drawio(container_xml.as_bytes()).unwrap();
+    let c1_id = s2.pages()[0].nodes[0].id;
+    s2.delete_node(0, c1_id).unwrap();
+    let saved2 = write_drawio(&s2).unwrap();
+    assert!(s2.pages()[0].nodes.is_empty());
+    assert!(
+        DiagramSession::from_drawio(saved2.as_bytes())
+            .unwrap()
+            .pages()[0]
+            .nodes
+            .is_empty()
+    );
+    s2.undo();
+    assert!(write_drawio(&s2).unwrap().contains(container_xml));
+}
+
+#[test]
+fn new_frame_precedes_existing_child() {
+    let raw = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="u" value="Pod" style="shape=mxgraph.kubernetes.icon2;prIcon=pod;fillColor=#326ce5;strokeColor=#ffffff;html=0;" vertex="1" parent="1"><mxGeometry x="100" y="100" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(raw.as_bytes()).unwrap();
+    s.add_frame(0, Box2::new(50., 50., 200., 200.), "Cluster")
+        .unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert!(
+        saved.find("value=\"Pod\"").unwrap() > saved.find("value=\"Cluster\"").unwrap(),
+        "child before parent: {saved}"
+    );
+}
+
+#[test]
+fn bare_shape_first() {
+    let custom = Icon {
+        set: "custom".into(),
+        id: "custom.oval".into(),
+        en: "Oval".into(),
+        ar: "بيضاوي".into(),
+        style: "ellipse;fillColor=#eeeeee;strokeColor=#333333;".into(),
+        keywords: "oval".into(),
+        size: (64, 64),
+        drawio: vec![],
+        light: Artwork::Bytes(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>"#
+                .as_slice()
+                .into(),
+        ),
+        dark: None,
+    };
+    let mut s = DiagramSession::new_blank(400., 200.).unwrap();
+    s.drop_icon(0, 0, &custom, 40., 40., false).unwrap();
+    let xml = write_drawio(&s).unwrap();
+    assert!(
+        xml.contains("style=\"ellipse;html=0;"),
+        "expected ellipse first: {xml}"
+    );
+    let reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(
+        reopened.pages()[0].nodes[0].kind,
+        NodeKind::Ellipse,
+        "bare ellipse token no longer recognized!"
+    );
+}
+
+#[test]
+fn align_ignores_hidden_children() {
+    let mut s = DiagramSession::new_blank(600., 400.).unwrap();
+    let f = s
+        .add_frame(0, Box2::new(20., 20., 300., 250.), "Cluster")
+        .unwrap();
+    let c = s.drop_symbol(0, "Database", 60., 80., false).unwrap();
+    let other = s.drop_symbol(0, "Storage", 410., 80., false).unwrap();
+    s.fold_frame(0, f, true).unwrap();
+    s.align_nodes(0, &[c, other], AlignOp::Left).unwrap();
+    assert_eq!(
+        s.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.id == other)
+            .unwrap()
+            .bounds
+            .x,
+        410.0
+    );
+}
+#[test]
+fn edits_preserve_geometry_hierarchy_and_untouched_cells() {
+    let untouched = r#"<mxCell vertex="1" id="fixed" parent="1" value="Keep" style="rounded=0;html=0;custom=untouched;"><mxGeometry x="600" y="30" width="40" height="40" as="geometry"/></mxCell>"#;
+    let mut xml = format!(
+        r#"<mxGraphModel pageWidth="720" pageHeight="500"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{untouched}"#
+    );
+    for i in 0..5 {
+        xml += &format!(
+            r#"<mxCell id="v{i}" vertex="1" parent="1" value="Box{i}" style="rounded=0;html=0;"><mxGeometry x="{}" y="80" width="48" height="40" as="geometry"/></mxCell>"#,
+            50 + i * 90
+        );
+    }
+    xml += r#"<mxCell id="note" vertex="1" parent="1" value="&lt;b&gt;Review&lt;/b&gt; 123" style="shape=note;size=12;html=1;"><mxGeometry x="60" y="135" width="120" height="70" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let initial = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    for seed in 1..=300u32 {
+        let mut rng = seed;
+        let mut next = || {
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            rng >> 8
+        };
+        let mut s = initial.clone();
+        for step in 0..14 {
+            let editable: Vec<_> = s.pages()[0]
+                .nodes
+                .iter()
+                .filter(|n| n.label != "Keep")
+                .collect();
+            if editable.is_empty() {
+                break;
+            }
+            let n = editable[next() as usize % editable.len()];
+            let id = n.id;
+            let b = n.bounds;
+            match next() % 11 {
+                0 => s
+                    .move_node(0, id, (next() % 15) as f32 - 7., (next() % 9) as f32 - 4.)
+                    .unwrap(),
+                1 => s
+                    .resize_node(0, id, Box2::new(b.x, b.y, b.w + 3., b.h + 1.))
+                    .unwrap(),
+                2 => s.bring_to_front(0, id).unwrap(),
+                3 => s.send_to_back(0, id).unwrap(),
+                4 => s.delete_node(0, id).unwrap(),
+                5 => {
+                    s.add_frame(
+                        0,
+                        Box2::new(20. + step as f32, 25., 500. - step as f32, 220.),
+                        &format!("Frame{step}"),
+                    )
+                    .unwrap();
+                }
+                6 => {
+                    s.add_node(
+                        0,
+                        NodeKind::Ellipse,
+                        Box2::new(42., 50., 80., 48.),
+                        format!("Oval{step}"),
+                    )
+                    .unwrap();
+                }
+                7 => s
+                    .set_node_label(0, id, format!("طلب {step} & <review>"), Some(true))
+                    .unwrap(),
+                9 if n.source_style.contains("shape=note") => s
+                    .set_shape_handle(0, id, "size", 4. + (next() % 24) as f32)
+                    .unwrap(),
+                _ => s
+                    .set_node_label(0, id, format!("Edited{step}"), Some(false))
+                    .unwrap(),
+            }
+        }
+        let saved = write_drawio(&s).unwrap();
+        assert!(saved.contains(untouched), "seed {seed}");
+        let reopened = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+        let snapshot = |doc: &DiagramSession| {
+            let nodes = &doc.pages()[0].nodes;
+            let mut rows: Vec<_> = nodes
+                .iter()
+                .map(|n| {
+                    (
+                        n.label.clone(),
+                        n.html_label.clone(),
+                        n.bounds,
+                        n.frame,
+                        n.group_id
+                            .map(|id| nodes.iter().find(|p| p.id == id).unwrap().label.clone()),
+                    )
+                })
+                .collect();
+            rows.sort_by(|a, b| a.0.cmp(&b.0));
+            rows
+        };
+        assert_eq!(snapshot(&s), snapshot(&reopened), "seed {seed}");
+        assert_eq!(write_drawio(&reopened).unwrap(), saved, "seed {seed}");
+    }
+}
+
+#[test]
+fn grouped_waypoints_and_detached_ends_keep_local_coordinates() {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+    <mxCell id="c" parent="1" vertex="1" style="container=1;"><mxGeometry x="50" y="60" width="360" height="240" as="geometry"/></mxCell>
+    <mxCell id="g" parent="c" vertex="1" style="group"><mxGeometry x="25" y="35" width="310" height="180" as="geometry"/></mxCell>
+    <mxCell id="e" edge="1" parent="g"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="20" as="sourcePoint"/><mxPoint x="100" y="110" as="targetPoint"/><Array as="points"><mxPoint x="40" y="90"/></Array></mxGeometry></mxCell>
+    </root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let parent = s.pages()[0].nodes[0].id;
+    s.move_node(0, parent, 10., 12.).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    let reopened = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    let edge = &reopened.pages()[0].edges[0];
+    assert_eq!(edge.from_point, Some((95., 127.)));
+    assert_eq!(edge.waypoints, [(125., 197.)]);
+    assert_eq!(edge.to_point, Some((185., 217.)));
+    s.delete_node(0, parent).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert!(!saved.contains("style=\"group\""));
+    assert!(
+        DiagramSession::from_drawio(saved.as_bytes())
+            .unwrap()
+            .pages()[0]
+            .edges
+            .is_empty()
+    );
+    assert!(s.undo());
+    assert_eq!(s.pages()[0].edges[0].waypoints, edge.waypoints);
+}
+
+#[test]
+fn grouped_detached_edge_without_geometry() {
+    let no_geom_xml = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+      <mxCell id="g" value="" style="group" vertex="1" parent="1"><mxGeometry x="100" y="100" width="300" height="200" as="geometry"/></mxCell>
+      <mxCell id="a" value="A" style="rounded=0;html=0;" vertex="1" parent="g"><mxGeometry x="10" y="10" width="60" height="40" as="geometry"/></mxCell>
+      <mxCell id="b" value="B" style="rounded=0;html=0;" vertex="1" parent="g"><mxGeometry x="150" y="100" width="60" height="40" as="geometry"/></mxCell>
+      <mxCell id="e" edge="1" parent="g" source="a" target="b" style="html=0;"/>
+    </root></mxGraphModel>"#;
+    let mut s2 = DiagramSession::from_drawio(no_geom_xml.as_bytes()).unwrap();
+    let a2 = s2.pages()[0].nodes[0].id;
+    s2.delete_node(0, a2).unwrap();
+    let expected_from2 = s2.pages()[0].edges[0].from_point.unwrap();
+    let saved2 = write_drawio(&s2).unwrap();
+    let reopened2 = DiagramSession::from_drawio(saved2.as_bytes()).unwrap();
+    assert_eq!(
+        reopened2.pages()[0].edges[0].from_point,
+        Some(expected_from2),
+        "edge without <mxGeometry> inside group double-shifted sourcePoint: {saved2}"
+    );
+}
+
+#[test]
+fn detached_endpoint_cannot_move_past_coordinate_limit() {
+    let raw = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+    <mxCell id="c" vertex="1" parent="1" style="container=1;"><mxGeometry x="20" y="10" width="100" height="100" as="geometry"/></mxCell>
+    <mxCell id="e" edge="1" parent="c"><mxGeometry relative="1" as="geometry"><mxPoint x="49979" y="20" as="sourcePoint"/><mxPoint x="100" y="110" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(raw.as_bytes()).unwrap();
+    let id = s.pages()[0].nodes[0].id;
+    assert!(s.move_node(0, id, 5., 0.).is_err());
+    assert!(!s.can_undo());
+    assert!(write_drawio(&s).unwrap().contains(raw));
+}
