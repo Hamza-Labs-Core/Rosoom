@@ -96,6 +96,13 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "--kubernetes-license") {
+        println!(
+            "Kubernetes resource icons (kubernetes/community)\n{}",
+            include_str!("../../../../assets/kubernetes/LICENSE")
+        );
+        return Ok(());
+    }
     if args.peek().is_some_and(|a| a == "edit" || a == "--edit") {
         args.next();
         let input = args.next().map(PathBuf::from);
