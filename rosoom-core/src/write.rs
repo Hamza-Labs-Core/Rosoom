@@ -164,23 +164,40 @@ fn svg_connector(
     Ok(())
 }
 
-fn svg_logo(out: &mut String, tree: &crate::SvgTree, b: crate::Box2, id: u64) -> Result<()> {
+fn svg_logo(
+    out: &mut String,
+    logos: &mut std::collections::HashMap<String, usize>,
+    tree: &crate::SvgTree,
+    b: crate::Box2,
+) -> Result<()> {
     let (cx, cy) = b.center();
     let size = tree.size();
     let scale = (b.w / size.width()).min(b.h / size.height());
     let x = cx - size.width() * scale / 2.;
     let y = cy - size.height() * scale / 2.;
-    let svg = tree.to_string(&usvg::WriteOptions {
-        id_prefix: Some(format!("logo{}_", id)),
-        ..Default::default()
-    });
-    let start = svg.find('>').context("invalid icon root")? + 1;
-    let end = svg.rfind("</svg>").context("missing icon root")?;
-    ensure!(
-        start <= end && out.len() + svg.len() <= crate::formats::XML_LIMIT,
-        "SVG export budget"
-    );
-    out.push_str(&format!(r#"<g xmlns:xlink="http://www.w3.org/1999/xlink" transform="translate({x} {y}) scale({scale})">{}</g>"#,&svg[start..end]));
+    let key = tree.to_string(&Default::default());
+    let id = if let Some(&id) = logos.get(&key) {
+        id
+    } else {
+        let id = logos.len();
+        let svg = tree.to_string(&usvg::WriteOptions {
+            id_prefix: Some(format!("logo{id}_")),
+            ..Default::default()
+        });
+        let start = svg.find('>').context("invalid icon root")? + 1;
+        let end = svg.rfind("</svg>").context("missing icon root")?;
+        ensure!(
+            start <= end && out.len() + svg.len() <= crate::formats::XML_LIMIT,
+            "SVG export budget"
+        );
+        out.push_str(&format!(
+            r#"<defs><g id="logo{id}" xmlns:xlink="http://www.w3.org/1999/xlink">{}</g></defs>"#,
+            &svg[start..end]
+        ));
+        logos.insert(key, id);
+        id
+    };
+    out.push_str(&format!(r##"<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#logo{id}" transform="translate({x} {y}) scale({scale})"/>"##));
     Ok(())
 }
 /// Serialize page `page_idx` of `session` into a sanitized standalone SVG 1.1 document
@@ -210,6 +227,7 @@ pub fn write_svg_with_options(
         let (hex, a) = hex_rgba(color);
         out.push_str(&format!(r#"<rect id="page-background" x="{}" y="{}" width="{}" height="{}" fill="{hex}" fill-opacity="{a}"/>"#,view.x,view.y,view.w,view.h));
     }
+    let mut logos = std::collections::HashMap::new();
     let hidden = page.hidden();
     for node in page.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
         let b = node.bounds;
@@ -242,11 +260,11 @@ pub fn write_svg_with_options(
             "stroke=\"none\"".to_string()
         };
         if let Some(tree) = node.logo()? {
-            svg_logo(&mut out, &tree, b, node.id)?;
+            svg_logo(&mut out, &mut logos, &tree, b)?;
         } else if let Some(raw) = node.cloud_style.as_deref() {
             let sign =
                 crate::cloud::colored_symbol(crate::cloud::category(raw), options.frame_ink(page))?;
-            svg_logo(&mut out, &sign, b, node.id)?;
+            svg_logo(&mut out, &mut logos, &sign, b)?;
         } else {
             match node.kind {
                 NodeKind::Rectangle => {
@@ -329,9 +347,9 @@ pub fn write_svg_with_options(
                 let x = if rtl { b.x + b.w - 32. } else { b.x + 12. };
                 svg_logo(
                     &mut out,
+                    &mut logos,
                     &crate::cloud::colored_symbol(node.frame_symbol(), options.frame_ink(page))?,
                     crate::Box2::new(x, b.y + 9., 20., 20.),
-                    node.id,
                 )?;
                 cx = if rtl { b.x + b.w - 38. } else { b.x + 38. };
                 anchor = "start";
@@ -434,6 +452,11 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
     let resource = crate::cloud::from_style(raw);
     let custom = sign.is_none() && resource.is_none();
     let mut out = String::new();
+    let fallback = raw.contains("rosoomProduct=") && !raw.contains("image=data:image/");
+    if fallback {
+        let svg = crate::cloud::symbol_svg(crate::cloud::category(raw), crate::cloud::SIGN_INK)?;
+        out.push_str(&format!("shape=image;aspect=fixed;image=data:image/svg+xml,{};rosoomFallback=1;fillColor=none;strokeColor=none;", STANDARD.encode(svg)));
+    }
     let mut seen = std::collections::HashSet::new();
     let mut kept = Vec::new();
     for field in raw.split(';').rev().filter(|s| !s.is_empty()) {
@@ -464,6 +487,7 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
                 | "prIcon"
                 | "rosoomSign"
                 | "rosoomKube"
+                | "aspect"
                 | "fillColor"
                 | "strokeColor"
                 | "strokeWidth"
@@ -482,11 +506,14 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
     }
     if let Some(name) = sign {
         let svg = crate::cloud::symbol_svg(name, node.stroke)?;
-        out.push_str(&format!("shape=image;image=data:image/svg+xml,{};rosoomSign={};fillColor=none;strokeColor=none;rosoomStroke={};",STANDARD.encode(svg),name.replace(' ', "_"),hex_rgba(node.stroke).0));
+        out.push_str(&format!("shape=image;aspect=fixed;image=data:image/svg+xml,{};rosoomSign={};fillColor=none;strokeColor=none;rosoomStroke={};",STANDARD.encode(svg),name.replace(' ', "_"),hex_rgba(node.stroke).0));
     } else if let Some(icon) = resource {
-        out.push_str(&crate::cloud::kubernetes_style(
-            icon.id.trim_start_matches("kubernetes."),
-        ));
+        out.push_str(
+            icon.style
+                .split("verticalLabelPosition=")
+                .next()
+                .unwrap_or_default(),
+        );
     }
     if custom && kept.last().is_some_and(|v| !v.contains('=')) {
         out.push_str(kept.pop().unwrap());
@@ -604,6 +631,10 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
                 style.push_str("fontFamily=Alexandria;");
             }
         }
+        ensure!(
+            out.len() + style.len() <= crate::formats::MAX,
+            "diagram exceeds expanded page limit"
+        );
         escape_xml_attr(&style, &mut escaped);
         let style = escaped;
         let collapsed = if node.frame == Some(true) {
@@ -755,25 +786,74 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
     out.push_str("      </root>\n    </mxGraphModel>\n  </diagram>\n");
     Ok(out)
 }
+/// draw.io stores encodeURIComponent(model) as raw DEFLATE and base64.
+/// Preserve the page wrapper, including imported IDs and extension attributes.
+fn compress_page(page: &mut String) -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use flate2::{Compression, write::DeflateEncoder};
+    use std::io::Write;
+    let doc = roxmltree::Document::parse(page)?;
+    let model = doc
+        .root_element()
+        .first_element_child()
+        .context("missing graph")?
+        .range();
+    let encoded =
+        percent_encoding::utf8_percent_encode(&page[model], percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+    ensure!(
+        encoded.len() <= crate::formats::MAX * 2,
+        "encoded page exceeds expansion limit"
+    );
+    let deflate = |prefix: usize| -> Result<Vec<u8>> {
+        // Non-final stored blocks precede the compressed remainder. This
+        // keeps very repetitive pages within the same 150:1 reader limit.
+        let mut bytes = Vec::new();
+        for block in encoded.as_bytes()[..prefix].chunks(u16::MAX as usize) {
+            let len = block.len() as u16;
+            bytes.push(0);
+            bytes.extend(len.to_le_bytes());
+            bytes.extend((!len).to_le_bytes());
+            bytes.extend(block);
+        }
+        let mut stream = DeflateEncoder::new(bytes, Compression::default());
+        stream.write_all(&encoded.as_bytes()[prefix..])?;
+        Ok(stream.finish()?)
+    };
+    let mut data = deflate(0)?;
+    if encoded.len() > data.len() * 150 {
+        data = deflate(encoded.len().div_ceil(150))?;
+    }
+    let start = page.find('>').context("missing diagram")? + 1;
+    let end = page.rfind("</diagram>").context("missing diagram end")?;
+    page.replace_range(start..end, &STANDARD.encode(data));
+    Ok(())
+}
 /// Serialize all pages of `session` into a standards-compliant `.drawio` (`<mxfile>`) XML document.
 /// Fails closed if the output would exceed Rosoom's reader limits (4,096-byte label cap,
-/// 2 MiB XML limit, 30,000 XML node limit, or 600,000 expanded scene budget).
+/// 8 MiB diagram limit, 30,000 XML node limit, or 600,000 expanded scene budget).
 pub fn write_drawio(session: &DiagramSession) -> Result<String> {
-    const MAX_DRAWIO_XML_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_DRAWIO_XML_BYTES: usize = crate::formats::MAX;
     ensure!(!session.pages().is_empty(), "diagram has no pages");
     let mut out = String::with_capacity(2048);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
     for (p_idx, page) in session.pages().iter().enumerate() {
-        page.origin.write(&canonical_page(page, p_idx)?, &mut out)?;
+        let mut diagram = String::new();
+        page.origin
+            .write(&canonical_page(page, p_idx)?, &mut diagram)?;
+        if page.origin.compressed() || diagram.len() > 512 * 1024 {
+            compress_page(&mut diagram)?;
+        }
+        out.push_str(&diagram);
         ensure!(
             out.len() <= MAX_DRAWIO_XML_BYTES,
-            "serialized .drawio exceeds reader 2 MiB XML limit"
+            "serialized .drawio exceeds reader 8 MiB diagram limit"
         );
     }
     out.push_str("</mxfile>\n");
     ensure!(
         out.len() <= MAX_DRAWIO_XML_BYTES,
-        "serialized .drawio exceeds reader 2 MiB XML limit"
+        "serialized .drawio exceeds reader 8 MiB diagram limit"
     );
     // Validate reader compatibility (XML nodes <= 30,000 and expanded scene <= 600,000) before returning.
     crate::formats::parse(out.as_bytes())

@@ -52,7 +52,13 @@ fn offline_lifecycle() -> Result<()> {
             .is_some()
     );
     candidate.replace(&root, other.fingerprint())?;
-    assert!(SetPage::open("aws", &root)?.saved_bytes.is_some());
+    let saved = SetPage::open("aws", &root)?;
+    assert!(saved.saved_bytes.is_some());
+    assert!(saved.size_label(true).contains("على القرص"));
+    // A reader must not need to create or own the staging directory.
+    let guard = Staging::begin(&root, "aws")?;
+    reopen("aws", &root)?;
+    drop(guard);
     assert!(
         reopen("aws", &root)?
             .lookup("shape=mxgraph.aws4.s3;")

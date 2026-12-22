@@ -1208,6 +1208,12 @@ impl DiagramSession {
             if let Some(raw) = n.cloud_style.as_deref()
                 && let Some(art) = set.lookup_variant(raw, dark)
             {
+                if raw.contains("rosoomProduct=") {
+                    if raw.contains("image=data:image/") && !raw.contains("rosoomFallback=1;") {
+                        continue;
+                    }
+                    n.cloud_style = Some(crate::cloud::portable_style(raw, set.artwork(raw, dark)));
+                }
                 n.art = Some(art);
             }
         }
@@ -1236,9 +1242,9 @@ impl DiagramSession {
         )?;
         let node = self.pages[page].nodes.last_mut().unwrap();
         node.headline = false;
-        node.cloud_style = Some(icon.style.clone());
+        node.cloud_style = Some(crate::cloud::portable_style(&icon.style, Some(&icon.light)));
         node.art = Some(art);
-        node.rtl = Some(ar);
+        node.rtl = Some(ar && icon.ar != icon.en);
         Ok(id)
     }
     pub fn drop_symbol(

@@ -27,7 +27,7 @@ pub fn png(mut b: &[u8]) -> Result<String> {
                 b"zTXt" => {
                     let z = body.strip_prefix(&[0]).context("PNG compression")?;
                     let mut stream = ZlibDecoder::new(z);
-                    let data = expand(&mut stream, z.len())?;
+                    let data = read_limit(&mut stream, (MAX * 2).min(z.len() * 150))?;
                     ensure!(
                         data.len() as u64 <= stream.total_in() * 150,
                         "PNG expansion ratio"
@@ -56,6 +56,8 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
 
         let name = field(n, "name").unwrap_or("Diagram");
         if let Some(m) = n.first_element_child() {
+            total += m.range().len();
+            ensure!(total <= MAX, "page expansion limit");
             visit(m, name)?
         } else {
             let text = n.text().context("empty diagram")?.trim();
@@ -65,7 +67,7 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
                 let z = STANDARD.decode(text.split_whitespace().collect::<String>())?;
                 {
                     let mut stream = DeflateDecoder::new(&z[..]);
-                    let data = expand(&mut stream, z.len())?;
+                    let data = read_limit(&mut stream, (MAX * 2).min(z.len() * 150))?;
                     ensure!(
                         data.len() as u64 <= stream.total_in() * 150,
                         "draw.io expansion ratio"
@@ -75,7 +77,7 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
             };
             total += source.len();
             ensure!(total <= MAX, "page expansion limit");
-            visit(xml(&source)?.root_element(), name)?
+            visit(xml_with_limit(&source, MAX)?.root_element(), name)?
         }
     }
     Ok(())
@@ -99,6 +101,22 @@ fn style(s: &str) -> Style<'_> {
     s.split(';')
         .filter_map(|pair| pair.split_once('='))
         .collect()
+}
+fn product_art(st: &Style) -> Result<Option<crate::SvgTree>> {
+    if !st.contains_key("rosoomProduct") || st.get("rosoomFallback") == Some(&"1") {
+        return Ok(None);
+    }
+    let Some(data) = st.get("image") else {
+        return Ok(None);
+    };
+    let encoded = data
+        .strip_prefix("data:image/svg+xml,")
+        .context("invalid product image")?;
+    ensure!(
+        encoded.len() <= crate::cloud::MAX_ART_BYTES.div_ceil(3) * 4,
+        "product image size"
+    );
+    Ok(Some(crate::cloud::read_svg(&STANDARD.decode(encoded)?)?))
 }
 fn content(raw: &str, html: bool) -> String {
     if !html {
@@ -407,8 +425,10 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         } else if let Some(icon) = icon {
             p.items.push(crate::cloud::place(icon.light.load()?, b));
         } else if product.is_some() {
-            p.items
-                .push(crate::cloud::placeholder(raw, b, crate::cloud::SIGN_INK)?);
+            p.items.push(match product_art(&st)? {
+                Some(tree) => crate::cloud::place(tree, b),
+                None => crate::cloud::placeholder(raw, b, crate::cloud::SIGN_INK)?,
+            });
         } else if let Some(url) = st.get("image") {
             reference(d, &mut p, b, url, false)?
         } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
@@ -695,7 +715,7 @@ fn direction(st: &Style) -> Option<bool> {
 pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
-    let doc = xml(std::str::from_utf8(bytes)?)?;
+    let doc = xml_with_limit(std::str::from_utf8(bytes)?, MAX)?;
     let mut diagrams = doc
         .root_element()
         .children()
@@ -944,7 +964,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 group_id: None,
                 cloud_style: (icon.is_some() || sign.is_some() || product.is_some())
                     .then(|| raw.into()),
-                art: None,
+                art: product_art(&st)?,
                 frame: st
                     .get("rosoomFrame")
                     .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),

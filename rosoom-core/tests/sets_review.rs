@@ -92,8 +92,8 @@ fn large_icon_and_forty_logos_reopen() {
     // Screen/PNG/PDF lowering succeeds
     assert!(session.to_document().is_ok());
     let svg = write_svg(&session, 0).unwrap();
-    assert!(svg.len() > 32768);
-    assert_eq!(svg.matches("<path ").count(), 40);
+    assert_eq!(svg.matches("<path ").count(), 1);
+    assert_eq!(svg.matches("<use ").count(), 40);
     rosoom_core::parse(svg.as_bytes()).unwrap();
 }
 
@@ -155,4 +155,117 @@ fn product_names_stay_ltr() {
     let svg_after = write_svg(&reopened, 0).unwrap();
     assert!(!svg_before.contains(r#"direction="rtl""#));
     assert!(!svg_after.contains(r#"direction="rtl""#));
+}
+
+#[test]
+fn portable_product_does_not_require_an_installed_set() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    const MARK:&[u8]=br##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><path fill="#ce3755" d="M0 0H40L20 40Z"/><circle fill="#1487be" cx="60" cy="20" r="20"/></svg>"##;
+    let archive = make_zip(&[("s3.svg", MARK)]);
+    let mut set = Library::from_zip("aws", &archive, |_, _| true).unwrap();
+    let mut session = DiagramSession::new_blank(240., 160.).unwrap();
+    session
+        .drop_product(0, 0, &PRODUCTS[0], 80., 32., false)
+        .unwrap();
+    let fallback = write_drawio(&session).unwrap();
+    assert!(fallback.contains("rosoomFallback=1;"));
+    let mut session = DiagramSession::from_drawio(fallback.as_bytes()).unwrap();
+    session.apply_icons(&mut set, false);
+    drop(set);
+    let xml = write_drawio(&session).unwrap();
+    let document = roxmltree::Document::parse(&xml).unwrap();
+    let cell = document
+        .descendants()
+        .find(|c| c.attribute("vertex") == Some("1"))
+        .unwrap();
+    let style: std::collections::HashMap<_, _> = cell
+        .attribute("style")
+        .unwrap()
+        .split(';')
+        .filter_map(|s| s.split_once('='))
+        .collect();
+    assert_eq!(style["shape"], "image");
+    assert_eq!(style["aspect"], "fixed");
+    assert_eq!(
+        STANDARD
+            .decode(style["image"].strip_prefix("data:image/svg+xml,").unwrap())
+            .unwrap(),
+        MARK
+    );
+    assert!(!xml.contains("mxgraph."));
+    let reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(xml, write_drawio(&reopened).unwrap());
+    let svg = write_svg(&reopened, 0).unwrap();
+    assert!(svg.contains("#ce3755") && svg.contains("#1487be"));
+    let doc = rosoom_core::parse(xml.as_bytes()).unwrap();
+    assert!(doc.pages[0].items.iter().any(|i|matches!(i,Item::Group { items,.. } if matches!(items.as_slice(),[Item::Svg(tree)] if tree.to_string(&Default::default()).contains("#ce3755")))));
+    if let Some(path) = std::env::var_os("ROSOOM_COMPARE_LOGO") {
+        std::fs::write(path, xml).unwrap();
+    }
+}
+
+#[test]
+fn repeated_art_uses_one_svg_definition_and_compressed_diagram() {
+    let mut session = DiagramSession::new_blank(1200., 1200.).unwrap();
+    for i in 0..100 {
+        session
+            .drop_product(
+                0,
+                0,
+                &PRODUCTS[0],
+                (i % 10) as f32 * 110.,
+                (i / 10) as f32 * 110.,
+                false,
+            )
+            .unwrap();
+    }
+    let mut mark = String::from_utf8(SIMPLE_SVG.to_vec()).unwrap();
+    mark = mark.replace("</svg>", &format!("<!--{}--></svg>", "x".repeat(35 * 1024)));
+    let zip = make_zip(&[("s3.svg", mark.as_bytes())]);
+    session.apply_icons(
+        &mut Library::from_zip("aws", &zip, |_, _| true).unwrap(),
+        false,
+    );
+    let xml = write_drawio(&session).unwrap();
+    assert!(!xml.contains("<mxGraphModel"));
+    assert!(xml.len() < 512 * 1024);
+    let again = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(again.pages()[0].nodes.len(), 100);
+    assert_eq!(xml, write_drawio(&again).unwrap());
+    let svg = write_svg(&again, 0).unwrap();
+    assert_eq!(svg.matches("<use ").count(), 100);
+    assert_eq!(svg.matches("<path ").count(), 1);
+    rosoom_core::parse(svg.as_bytes()).unwrap();
+}
+
+#[test]
+fn artwork_variants_and_active_content() {
+    let blue = String::from_utf8(SIMPLE_SVG.to_vec())
+        .unwrap()
+        .replace("#123456", "#0044ee");
+    for prefix in ["dark/s3.svg", "s3-dark-64.svg", "s3_Dark_64.svg"] {
+        let zip = make_zip(&[
+            (prefix, blue.as_bytes()),
+            ("s3_Light_16.svg", blue.as_bytes()),
+            ("s3_Light_64.svg", SIMPLE_SVG),
+        ]);
+        let mut set = Library::from_zip("aws", &zip, |_, _| true).unwrap();
+        for (dark, color) in [(false, "#123456"), (true, "#0044ee")] {
+            assert!(
+                set.lookup_variant(PRODUCTS[0].style, dark)
+                    .unwrap()
+                    .to_string(&Default::default())
+                    .contains(color)
+            );
+        }
+    }
+    let mut xml = br#"<?xml-stylesheet href="https://example.invalid/style.css"?>"#.to_vec();
+    xml.extend_from_slice(SIMPLE_SVG);
+    assert!(read_svg(&xml).is_err());
+    for p in PRODUCTS {
+        assert_eq!(
+            rosoom_core::cloud::display_name(p.style).as_deref(),
+            Some(p.name)
+        );
+    }
 }

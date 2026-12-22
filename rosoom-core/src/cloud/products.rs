@@ -18,6 +18,9 @@ macro_rules! product {
             ar: $ar,
             aliases: $alias,
             style: concat!(
+                "rosoomProduct=",
+                $set,
+                ".",
                 $style,
                 ";verticalLabelPosition=bottom;verticalAlign=top;html=0;"
             ),
@@ -30,267 +33,213 @@ pub static PRODUCTS: &[Product] = &[
         "Amazon S3",
         "تخزين أمازون",
         "s3 simple_storage_service amazon_simple_storage_service storage_s3",
-        "shape=mxgraph.aws4.s3"
+        "s3"
     ),
     product!(
         "aws",
         "Amazon EC2",
         "خادم أمازون",
         "ec2 elastic_compute_cloud instance",
-        "shape=mxgraph.aws4.ec2"
+        "ec2"
     ),
     product!(
         "aws",
         "Amazon EKS",
         "عنقود أمازون",
         "eks elastic_kubernetes_service elastic_container_service_for_kubernetes",
-        "shape=mxgraph.aws4.eks"
+        "eks"
     ),
     product!(
         "aws",
         "Amazon RDS",
         "قاعدة بيانات أمازون",
         "rds relational_database_service",
-        "shape=mxgraph.aws4.rds"
+        "rds"
     ),
     product!(
         "aws",
         "AWS Lambda",
         "دالة لامبدا",
         "lambda lambda_function",
-        "shape=mxgraph.aws4.lambda"
+        "lambda"
     ),
     product!(
         "aws",
         "Amazon SQS",
         "طابور رسائل",
         "sqs simple_queue_service",
-        "shape=mxgraph.aws4.sqs"
+        "sqs"
     ),
     product!(
         "aws",
         "Amazon VPC",
         "شبكة افتراضية",
         "vpc virtual_private_cloud",
-        "shape=mxgraph.aws4.vpc"
+        "vpc"
     ),
     product!(
         "aws",
         "Amazon CloudFront",
         "توزيع المحتوى",
         "cloudfront",
-        "shape=mxgraph.aws4.cloudfront"
+        "cloudfront"
     ),
     product!(
         "aws",
         "Amazon API Gateway",
         "بوابة واجهات",
         "api_gateway",
-        "shape=mxgraph.aws4.api_gateway"
+        "api_gateway"
     ),
     product!(
         "aws",
         "Amazon DynamoDB",
         "قاعدة بيانات دينامو",
         "dynamodb dynamo_db",
-        "shape=mxgraph.aws4.dynamodb"
+        "dynamodb"
     ),
     product!(
         "azure",
         "Azure Kubernetes Service",
         "عنقود أزور",
         "aks kubernetes_services kubernetes_service",
-        "shape=mxgraph.azure.aks"
+        "aks"
     ),
     product!(
         "azure",
         "Azure Virtual Machines",
         "أجهزة أزور الافتراضية",
         "virtual_machines virtual_machine vm",
-        "shape=mxgraph.azure.virtual_machines"
+        "virtual_machines"
     ),
     product!(
         "azure",
         "Azure SQL Database",
         "قاعدة بيانات أزور",
         "sql_database sql_databases",
-        "shape=mxgraph.azure.sql_database"
+        "sql_database"
     ),
     product!(
         "azure",
         "Azure Storage Accounts",
         "حساب تخزين أزور",
         "storage_accounts storage_account",
-        "shape=mxgraph.azure.storage_accounts"
+        "storage_accounts"
     ),
     product!(
         "azure",
         "Azure Virtual Network",
         "شبكة أزور",
         "virtual_networks virtual_network vnet",
-        "shape=mxgraph.azure.virtual_networks"
+        "virtual_networks"
     ),
     product!(
         "azure",
         "Azure Functions",
         "دوال أزور",
         "function_apps functions",
-        "shape=mxgraph.azure.function_apps"
+        "function_apps"
     ),
     product!(
         "gcp",
         "Google Kubernetes Engine",
         "عنقود جوجل",
         "gke kubernetes_engine container_engine",
-        "shape=mxgraph.gcp2.gke"
+        "gke"
     ),
     product!(
         "gcp",
         "Cloud Storage",
         "تخزين جوجل",
         "cloud_storage gcs",
-        "shape=mxgraph.gcp2.cloud_storage"
+        "cloud_storage"
     ),
     product!(
         "gcp",
         "Compute Engine",
         "حوسبة جوجل",
         "compute_engine compute_engine_2 compute_engine_icon gce",
-        "shape=mxgraph.gcp2.compute_engine"
+        "compute_engine"
     ),
     product!(
         "gcp",
         "Cloud SQL",
         "قاعدة بيانات جوجل",
         "cloud_sql",
-        "shape=mxgraph.gcp2.cloud_sql"
+        "cloud_sql"
     ),
     product!(
         "gcp",
         "BigQuery",
         "تحليل البيانات",
         "bigquery big_query",
-        "shape=mxgraph.gcp2.bigquery"
+        "bigquery"
     ),
     product!(
         "gcp",
         "Pub/Sub",
         "نشر واشتراك",
         "pubsub pub_sub cloud_pubsub",
-        "shape=mxgraph.gcp2.pubsub"
+        "pubsub"
     ),
     product!(
         "gcp",
         "Cloud Run",
         "تشغيل الحاويات",
         "cloud_run",
-        "shape=mxgraph.gcp2.cloud_run"
+        "cloud_run"
     ),
-    product!(
-        "cisco",
-        "Router",
-        "موجه",
-        "router",
-        "shape=mxgraph.cisco.router"
-    ),
+    product!("cisco", "Router", "موجه", "router", "router"),
     product!(
         "cisco",
         "Switch",
         "مبدل شبكة",
         "switch workgroup_switch",
-        "shape=mxgraph.cisco.switch"
+        "switch"
     ),
-    product!(
-        "oci",
-        "OCI Compute",
-        "حوسبة أوراكل",
-        "compute",
-        "shape=mxgraph.oci.compute"
-    ),
-    product!(
-        "digitalocean",
-        "Droplet",
-        "خادم رقمي",
-        "droplet",
-        "shape=mxgraph.digitalocean.droplet"
-    ),
-    product!(
-        "cloudflare",
-        "Workers",
-        "دوال الحافة",
-        "workers",
-        "shape=mxgraph.cloudflare.workers"
-    ),
-    product!(
-        "alibaba",
-        "ECS",
-        "خادم علي بابا",
-        "ecs",
-        "shape=mxgraph.alibaba.ecs"
-    ),
+    product!("oci", "OCI Compute", "حوسبة أوراكل", "compute", "compute"),
+    product!("digitalocean", "Droplet", "خادم رقمي", "droplet", "droplet"),
+    product!("cloudflare", "Workers", "دوال الحافة", "workers", "workers"),
+    product!("alibaba", "ECS", "خادم علي بابا", "ecs", "ecs"),
     product!(
         "postgresql",
         "PostgreSQL",
         "بوستجريس",
         "postgres",
-        "shape=mxgraph.postgresql.postgres"
+        "postgres"
     ),
-    product!(
-        "python",
-        "Python",
-        "بايثون",
-        "python",
-        "shape=mxgraph.python.python"
-    ),
-    product!(
-        "github",
-        "GitHub",
-        "جيت هب",
-        "github",
-        "shape=mxgraph.github.github"
-    ),
-    product!(
-        "microsoft",
-        "Microsoft 365",
-        "أوفيس",
-        "office",
-        "shape=mxgraph.microsoft.office"
-    ),
+    product!("python", "Python", "بايثون", "python", "python"),
+    product!("github", "GitHub", "جيت هب", "github", "github"),
+    product!("microsoft", "Microsoft 365", "أوفيس", "office", "office"),
     product!(
         "microsoft",
         "Microsoft Teams",
         "تيمز اجتماعات",
         "teams microsoft_teams",
-        "shape=mxgraph.microsoft.teams"
+        "teams"
     ),
     product!(
         "microsoft",
         "SharePoint",
         "شيربوينت مشاركة",
         "sharepoint sharepoint_online",
-        "shape=mxgraph.microsoft.sharepoint"
+        "sharepoint"
     ),
     product!(
         "microsoft",
         "OneDrive",
         "ون درايف تخزين",
         "onedrive one_drive",
-        "shape=mxgraph.microsoft.onedrive"
+        "onedrive"
     ),
     product!(
         "microsoft",
         "Exchange Online",
         "بريد إكستشينج",
         "exchange exchange_online",
-        "shape=mxgraph.microsoft.exchange"
+        "exchange"
     ),
-    product!(
-        "reddit",
-        "Reddit",
-        "ريديت",
-        "reddit",
-        "shape=mxgraph.reddit.reddit"
-    ),
+    product!("reddit", "Reddit", "ريديت", "reddit", "reddit"),
 ];
 pub fn search_products(query: &str) -> impl Iterator<Item = &'static Product> + '_ {
     PRODUCTS.iter().filter(move |p| {
@@ -325,6 +274,14 @@ pub fn identify(set: &str, key: &str) -> Option<&'static Product> {
     })
 }
 pub fn product_key(raw: &str) -> Option<(&str, &str)> {
+    if let Some(code) = raw
+        .split(';')
+        .rev()
+        .find_map(|f| f.strip_prefix("rosoomProduct="))
+    {
+        let (set, key) = code.split_once('.')?;
+        return (code.len() <= 128 && identify(set, key).is_some()).then_some((set, key));
+    }
     if raw.len() > 4096 || (!raw.contains("mxgraph.") && !raw.contains("img/lib/")) {
         return None;
     }
@@ -460,7 +417,11 @@ pub fn category(raw: &str) -> &'static str {
 }
 pub(crate) fn service_name(raw: &str, label: &str) -> Option<String> {
     let (set, _) = product_key(raw)?;
-    if matches!(set, "kubernetes" | "local") {
+    if (raw.contains("rosoomProduct=")
+        && raw.contains("image=data:image/")
+        && !raw.contains("rosoomFallback=1;"))
+        || matches!(set, "kubernetes" | "local")
+    {
         return None;
     }
     let name = display_name(raw)?;
@@ -468,4 +429,30 @@ pub(crate) fn service_name(raw: &str, label: &str) -> Option<String> {
 }
 pub(crate) fn placeholder(raw: &str, b: Box2, sign: crate::Color) -> Result<Item> {
     Ok(place(colored_symbol(category(raw), sign)?, b))
+}
+
+/// Keep the approved source bytes and product identity together. Imported
+/// foreign cells retain their source style even when previewing a local set.
+pub(crate) fn portable_style(raw: &str, art: Option<&Artwork>) -> Arc<str> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    if !raw.contains("rosoomProduct=") {
+        return raw.into();
+    }
+    let Some(Artwork::Bytes(bytes)) = art else {
+        return raw.into();
+    };
+    let mut out = format!(
+        "shape=image;aspect=fixed;image=data:image/svg+xml,{};fillColor=none;strokeColor=none;",
+        STANDARD.encode(bytes)
+    );
+    for pair in raw.split(';').filter(|p| !p.is_empty()) {
+        if !matches!(
+            pair.split_once('=').map(|p| p.0),
+            Some("shape" | "aspect" | "image" | "fillColor" | "strokeColor" | "rosoomFallback")
+        ) {
+            out.push_str(pair);
+            out.push(';');
+        }
+    }
+    out.into()
 }

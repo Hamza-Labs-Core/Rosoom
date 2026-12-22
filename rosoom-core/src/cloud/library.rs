@@ -37,6 +37,18 @@ impl Library {
         let id = self.images.get(identify(set, key)?.style)?;
         self.registry.preview(id, dark).ok()
     }
+    pub(crate) fn artwork(&self, style: &str, dark: bool) -> Option<&Artwork> {
+        let (set, key) = product_key(style)?;
+        let icon = self
+            .registry
+            .icons
+            .get(self.images.get(identify(set, key)?.style)?)?;
+        Some(if dark {
+            icon.dark.as_ref().unwrap_or(&icon.light)
+        } else {
+            &icon.light
+        })
+    }
     /// Decode known filenames in memory. Never write archive member paths.
     pub fn from_zip(
         set: &str,
@@ -69,10 +81,22 @@ impl Library {
                     && !entry.is_symlink(),
                 "invalid path"
             );
-            entries.push((name.to_ascii_lowercase(), name.to_string(), i));
+            let filename = name.to_ascii_lowercase();
+            let rank = filename
+                .strip_suffix(".svg")
+                .and_then(|path| path.rsplit('/').next())
+                .and_then(|stem| {
+                    stem.rsplit(['_', '-']).find_map(|part| match part {
+                        "16" | "24" | "32" | "48" | "64" | "96" | "128" | "256" | "512"
+                        | "1024" => part.parse::<u16>().ok(),
+                        _ => None,
+                    })
+                })
+                .unwrap_or(u16::MAX);
+            entries.push((std::cmp::Reverse(rank), filename, name.to_string(), i));
         }
         entries.sort_unstable();
-        for (position, (filename, _, i)) in entries.into_iter().enumerate() {
+        for (position, (_, filename, _, i)) in entries.into_iter().enumerate() {
             ensure!(progress(count + position, count * 2), "cancelled");
             let mut entry = zip.by_index(i)?;
             let Some(stem) = filename
@@ -85,16 +109,21 @@ impl Library {
             if stem.starts_with("._") {
                 continue;
             }
-            let lower = &filename;
-            let is_dark =
-                lower.contains("/dark/") || lower.contains("_dark.") || lower.contains("-dark.");
+            let is_dark = filename
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|s| s == "dark");
             let stem = stem.strip_prefix("arch_").unwrap_or(stem);
-            let stem = stem
-                .trim_end_matches("_64")
-                .trim_end_matches("_48")
-                .trim_end_matches("_32")
-                .trim_end_matches("_16");
-            let Some(p) = identify(set, stem) else {
+            let mut parts = stem
+                .split(['_', '-', ' ', '.'])
+                .filter(|s| !matches!(*s, "dark" | "light"))
+                .collect::<Vec<_>>();
+            if matches!(
+                parts.last(),
+                Some(&("16" | "24" | "32" | "48" | "64" | "96" | "128" | "256" | "512" | "1024"))
+            ) {
+                parts.pop();
+            }
+            let Some(p) = identify(set, &parts.join("_")) else {
                 continue;
             };
             if indexed.get(p.style).is_some_and(|i| {
@@ -142,14 +171,7 @@ impl Library {
                 light: Artwork::Bytes(Arc::from([])),
                 dark: None,
                 style: p.style.into(),
-                drawio: vec![
-                    p.style
-                        .split(';')
-                        .next()
-                        .unwrap_or_default()
-                        .trim_start_matches("shape=")
-                        .into(),
-                ],
+                drawio: vec![],
             });
             if is_dark {
                 icon.dark = Some(Artwork::Bytes(buf.into()));

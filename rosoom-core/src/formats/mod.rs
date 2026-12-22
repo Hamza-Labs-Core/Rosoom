@@ -9,10 +9,13 @@ use std::{
 pub(crate) mod drawio;
 pub(crate) mod office;
 pub(crate) mod svg;
-const MAX: usize = 8 * 1024 * 1024;
+pub(crate) const MAX: usize = 8 * 1024 * 1024;
 pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
 fn xml(s: &str) -> Result<Xml<'_>> {
-    ensure!(s.len() <= XML_LIMIT, "XML too large");
+    xml_with_limit(s, XML_LIMIT)
+}
+fn xml_with_limit(s: &str, limit: usize) -> Result<Xml<'_>> {
+    ensure!(s.len() <= limit, "XML too large");
     let d = Xml::parse_with_options(
         s,
         roxmltree::ParsingOptions {
@@ -158,7 +161,11 @@ fn parse_impl(bytes: &[u8], fonts: Option<&svg::SvgFonts>) -> Result<Document> {
         } else {
             std::str::from_utf8(bytes)?
         };
-        let doc = xml(s)?;
+        let doc = xml_with_limit(s, MAX)?;
+        ensure!(
+            s.len() <= XML_LIMIT || tag(doc.root_element()) == "mxfile",
+            "XML too large"
+        );
         let root = doc.root_element();
         match tag(root) {
             "svg" => {
