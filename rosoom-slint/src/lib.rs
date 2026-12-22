@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Import RosoomViewer from src/viewer.slint in the host or use ViewerWindow.
 mod editor;
-mod store;
+use maktab_kit::store;
 pub mod update;
 use anyhow::{Context, Result};
 pub use editor::{

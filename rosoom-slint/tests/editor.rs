@@ -596,13 +596,13 @@ fn title_bar_reaches_existing_commands() {
             ),
         );
         assert!(
-            present(&ui, t("اكتب أمراً…", "Type a command…")),
+            present(&ui, t("اكتب أمرًا…", "Type a command…")),
             "palette, rtl={rtl}"
         );
         keys(&ui, t("بيضاوي", "ellipse"));
         keys(&ui, &String::from(char::from(slint::platform::Key::Return)));
         assert_eq!(ui.get_nodes(), nodes + 1, "palette command, rtl={rtl}");
-        assert!(!present(&ui, t("اكتب أمراً…", "Type a command…")));
+        assert!(!present(&ui, t("اكتب أمرًا…", "Type a command…")));
 
         // Theme and language pills.
         let dark = ui.get_dark();
@@ -627,10 +627,7 @@ fn title_bar_reaches_existing_commands() {
         assert!(
             present(
                 &ui,
-                t(
-                    "حزمة مكتب · التبديل السريع (7 تطبيقات)",
-                    "Maktab Suite · Quick Switch (7 Apps)"
-                )
+                t("التبديل بين تطبيقات مكتب", "Switch between Maktab apps")
             ),
             "switcher open, rtl={rtl}"
         );
@@ -716,4 +713,74 @@ fn title_bar_reaches_existing_commands() {
             "{query}"
         );
     }
+}
+
+/// The optional directory adds external samples without redistributing them.
+#[test]
+fn save_corpus_round_trip_or_warning() {
+    i_slint_backend_testing::init_no_event_loop();
+    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs")];
+    if let Some(dir) = std::env::var_os("MAKTAB_SAVE_SAMPLES") {
+        dirs.push(dir.into());
+    }
+    for dir in dirs {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let src = entry.path();
+            let name = src.file_name().unwrap().to_str().unwrap();
+            if name.ends_with(".drawio.svg") || name.ends_with(".drawio.png") {
+                let bytes = fs::read(&src).unwrap();
+                assert!(rosoom_core::edit::DiagramSession::from_drawio(&bytes).is_err());
+                println!("refused {name}");
+                continue;
+            }
+            if name.starts_with("out-") || !name.ends_with(".drawio") {
+                continue;
+            }
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join(name);
+            let bytes = std::fs::read(&src).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let Ok(ui) = editor(Some(&path)) else {
+                println!("refused {name}");
+                continue;
+            };
+            ui.set_rtl(false);
+            ui.invoke_quick_save(false);
+            let warning = ui.get_save_warning();
+            let output = std::fs::read(&path).unwrap();
+            if warning.is_empty() {
+                assert!(ui.get_error().is_empty(), "{name}: {}", ui.get_error());
+                assert_eq!(output, bytes, "{name}");
+                println!("retained {name}");
+            } else {
+                assert_eq!(output, bytes, "{name}");
+                println!("warned {name}: {warning}");
+                ui.invoke_quick_save(true);
+                assert!(ui.get_error().is_empty(), "{name}: {}", ui.get_error());
+                assert!(ui.get_save_warning().is_empty(), "{name}");
+                if name == "compressed.drawio" {
+                    assert!(std::fs::read_to_string(&path).unwrap().contains("#123456"));
+                }
+                ui.invoke_quick_save(false);
+                assert!(ui.get_save_warning().is_empty(), "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn save_keeps_background_and_tooltip_and_warns_about_unknown_styles() {
+    i_slint_backend_testing::init_no_event_loop();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("test.drawio");
+    let bytes=br##"<mxfile><diagram name="Plan"><mxGraphModel background="#123456"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="Risk" tooltip="A &amp; B" style="opacity=30;"><mxGeometry x="1" y="1" width="90" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"##;
+    fs::write(&path, bytes).unwrap();
+    let ui = editor(Some(&path)).unwrap();
+    ui.invoke_quick_save(false);
+    assert!(!ui.get_save_warning().is_empty());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    ui.invoke_quick_save(true);
+    let s = rosoom_core::edit::DiagramSession::from_drawio(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(s.pages()[0].background.as_deref(), Some("#123456"));
+    assert_eq!(s.pages()[0].nodes[0].tooltip.as_deref(), Some("A & B"));
 }

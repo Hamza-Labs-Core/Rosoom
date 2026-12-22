@@ -28,6 +28,16 @@ fn escape_xml_text(s: &str, out: &mut String) {
 
 /// XML attribute escaping that also encodes `\n`, `\r`, `\t` as numeric character references
 /// so XML attribute-value normalization never collapses multiline labels.
+fn optional_attr(name: &str, value: Option<&str>, out: &mut String) {
+    if let Some(value) = value {
+        out.push(' ');
+        out.push_str(name);
+        out.push_str("=\"");
+        escape_xml_attr(value, out);
+        out.push('"');
+    }
+}
+
 fn escape_xml_attr(s: &str, out: &mut String) {
     for ch in s.chars() {
         match ch {
@@ -316,8 +326,10 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     for (p_idx, page) in session.pages().iter().enumerate() {
         out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
         escape_xml_attr(&page.name, &mut out);
+        out.push_str("\">\n    <mxGraphModel");
+        optional_attr("background", page.background.as_deref(), &mut out);
         out.push_str(&format!(
-            "\">\n    <mxGraphModel pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
+            " pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
              <mxCell id=\"0\"/>\n\
              <mxCell id=\"1\" parent=\"0\"/>\n",
             page.width, page.height
@@ -362,8 +374,10 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             }
             out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
             escape_xml_attr(&node.label, &mut out);
+            out.push('"');
+            optional_attr("tooltip", node.tooltip.as_deref(), &mut out);
             out.push_str(&format!(
-                "\" style=\"{style}\" vertex=\"1\" parent=\"1\">\n\
+                " style=\"{style}\" vertex=\"1\" parent=\"1\">\n\
                  <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
                  </mxCell>\n",
                 node.bounds.x, node.bounds.y, node.bounds.w, node.bounds.h
@@ -441,8 +455,10 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 .unwrap_or_default();
             out.push_str(&format!("        <mxCell id=\"e{}\" value=\"", edge.id));
             escape_xml_attr(&edge.label, &mut out);
+            out.push('"');
+            optional_attr("tooltip", edge.tooltip.as_deref(), &mut out);
             out.push_str(&format!(
-                "\" style=\"{edge_style}\" edge=\"1\" parent=\"1\"{src_attr}{tgt_attr}>\n\
+                " style=\"{edge_style}\" edge=\"1\" parent=\"1\"{src_attr}{tgt_attr}>\n\
                  <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
             ));
             if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point) {

@@ -589,6 +589,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
         ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
         let mut page = DiagramPage {
+            background: field(m, "background").map(str::to_owned),
             name: name.to_owned(),
             width: val(m, "pageWidth", 850.)?,
             height: val(m, "pageHeight", 1100.)?,
@@ -739,6 +740,9 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             };
             let number = |key: &str, default: f32| st.get(key).map_or(Ok(default), |v| num(v));
             page.nodes.push(DiagramNode {
+                tooltip: field(c, "tooltip")
+                    .or_else(|| field(wrapper(c), "tooltip"))
+                    .map(str::to_owned),
                 id: next_id,
                 kind,
                 bounds: b,
@@ -878,6 +882,9 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .map(point)
                 .collect::<Result<Vec<_>>>()?;
             page.edges.push(DiagramEdge {
+                tooltip: field(c, "tooltip")
+                    .or_else(|| field(wrapper(c), "tooltip"))
+                    .map(str::to_owned),
                 id: next_id,
                 from_node,
                 to_node,

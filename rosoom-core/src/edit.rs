@@ -701,6 +701,7 @@ pub enum AlignOp {
 /// Editable vector shape / text node on a diagram page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramNode {
+    pub tooltip: Option<String>,
     pub id: u64,
     pub kind: NodeKind,
     pub bounds: Box2,
@@ -719,6 +720,7 @@ pub struct DiagramNode {
 /// Editable connector edge between two ports or explicit terminal coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramEdge {
+    pub tooltip: Option<String>,
     pub id: u64,
     pub from_node: Option<(u64, Port)>,
     pub to_node: Option<(u64, Port)>,
@@ -737,6 +739,7 @@ pub struct DiagramEdge {
 /// Single editable page inside a [`DiagramSession`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramPage {
+    pub background: Option<String>,
     pub name: String,
     pub width: f32,
     pub height: f32,
@@ -773,6 +776,7 @@ impl DiagramSession {
         validate_size(width, height)?;
         Ok(Self {
             pages: vec![DiagramPage {
+                background: None,
                 name: "Page 1".to_string(),
                 width,
                 height,
@@ -980,6 +984,7 @@ impl DiagramSession {
         self.checkpoint();
         let idx = self.pages.len();
         self.pages.push(DiagramPage {
+            background: None,
             name: clean.to_string(),
             width,
             height,
@@ -1030,6 +1035,7 @@ impl DiagramSession {
         };
         let stroke_width = if kind == NodeKind::TextBox { 0.0 } else { 1.5 };
         self.pages[page_idx].nodes.push(DiagramNode {
+            tooltip: None,
             id,
             kind,
             bounds,
@@ -1322,6 +1328,7 @@ impl DiagramSession {
             ..Default::default()
         };
         self.pages[page_idx].edges.push(DiagramEdge {
+            tooltip: None,
             id,
             from_node: Some(from),
             to_node: Some(to),
@@ -1592,13 +1599,14 @@ fn session_text_bytes(pages: &[DiagramPage]) -> usize {
         .iter()
         .map(|p| {
             p.name.len()
+                + p.background.as_ref().map_or(0, String::len)
                 + p.nodes
                     .iter()
-                    .map(|n| n.label.len())
+                    .map(|n| n.label.len() + n.tooltip.as_ref().map_or(0, String::len))
                     .fold(0usize, usize::saturating_add)
                 + p.edges
                     .iter()
-                    .map(|e| e.label.len())
+                    .map(|e| e.label.len() + e.tooltip.as_ref().map_or(0, String::len))
                     .fold(0usize, usize::saturating_add)
         })
         .fold(0usize, usize::saturating_add)
@@ -1609,13 +1617,18 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
         .iter()
         .map(|p| {
             128 + p.name.len()
+                + p.background.as_ref().map_or(0, String::len)
                 + p.nodes
                     .iter()
-                    .map(|n| 192 + n.label.len())
+                    .map(|n| 192 + n.label.len() + n.tooltip.as_ref().map_or(0, String::len))
                     .fold(0usize, usize::saturating_add)
                 + p.edges
                     .iter()
-                    .map(|e| 160 + e.label.len() + e.waypoints.len() * 8)
+                    .map(|e| {
+                        160 + e.label.len()
+                            + e.tooltip.as_ref().map_or(0, String::len)
+                            + e.waypoints.len() * 8
+                    })
                     .fold(0usize, usize::saturating_add)
         })
         .fold(256usize, usize::saturating_add)
