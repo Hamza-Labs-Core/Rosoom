@@ -145,3 +145,22 @@ fn final_check_pr43() {
         assert!(ib.bottom() <= 80.);
     }
 }
+
+#[test]
+fn picture_caption_reserves_the_icon_only_once() {
+    let doc = parse(include_bytes!(
+        "../../tests/drawio-compare/fixtures/08-embedded-images.drawio"
+    ))
+    .unwrap();
+    let label = doc.pages[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Text(t) if t.text == "Icon + Label" => Some(t),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(label.bounds.x, 474.);
+    assert_eq!(label.bounds.w, 136.);
+    assert_eq!(label.insets[0], 0.);
+}
