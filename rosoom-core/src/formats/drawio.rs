@@ -42,7 +42,8 @@ pub fn png(mut b: &[u8]) -> Result<String> {
     bail!("no draw.io PNG metadata")
 }
 pub fn load(d: &mut Document, root: Node) -> Result<()> {
-    visit_models(root, |m, name| model(d, m, name))
+    let mut pixels = 32 * 1024 * 1024;
+    visit_models(root, |m, name| model(d, m, name, &mut pixels))
 }
 
 fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> Result<()> {
@@ -102,6 +103,23 @@ fn style(s: &str) -> Style<'_> {
         .filter_map(|pair| pair.split_once('='))
         .collect()
 }
+fn product_png(st: &Style, pixels: &mut usize) -> Result<Option<crate::cloud::Raster>> {
+    let Some(encoded) = st
+        .get("image")
+        .and_then(|v| v.strip_prefix("data:image/png,"))
+    else {
+        return Ok(None);
+    };
+    if !st.contains_key("rosoomProduct") {
+        return Ok(None);
+    }
+    ensure!(encoded.len() <= 2_796_204, "embedded PNG size");
+    let png = crate::cloud::Raster::decode(&STANDARD.decode(encoded)?)?;
+    *pixels = pixels
+        .checked_sub(png.memory())
+        .context("embedded PNG budget")?;
+    Ok(Some(png))
+}
 fn product_art(st: &Style) -> Result<Option<crate::SvgTree>> {
     if !st.contains_key("rosoomProduct") || st.get("rosoomFallback") == Some(&"1") {
         return Ok(None);
@@ -109,6 +127,9 @@ fn product_art(st: &Style) -> Result<Option<crate::SvgTree>> {
     let Some(data) = st.get("image") else {
         return Ok(None);
     };
+    if data.starts_with("data:image/png,") {
+        return Ok(None);
+    }
     let encoded = data
         .strip_prefix("data:image/svg+xml,")
         .context("invalid product image")?;
@@ -267,7 +288,7 @@ type Endpoint = (
     bool,
     Option<crate::edit::PortDir>,
 );
-fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
+fn model(d: &mut Document, m: Node, name: &str, pixels: &mut usize) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
     let mut p = Page::new(
         name,
@@ -424,6 +445,8 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             ));
         } else if let Some(icon) = icon {
             p.items.push(crate::cloud::place(icon.light.load()?, b));
+        } else if let Some(png) = product_png(&st, pixels)? {
+            p.items.push(png.item(b)?);
         } else if product.is_some() {
             p.items.push(match product_art(&st)? {
                 Some(tree) => crate::cloud::place(tree, b),
@@ -715,6 +738,7 @@ fn direction(st: &Style) -> Option<bool> {
 pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
+    let mut pixels = 32 * 1024 * 1024;
     let doc = xml_with_limit(std::str::from_utf8(bytes)?, MAX)?;
     let mut diagrams = doc
         .root_element()
@@ -964,7 +988,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 group_id: None,
                 cloud_style: (icon.is_some() || sign.is_some() || product.is_some())
                     .then(|| raw.into()),
-                raster: None,
+                raster: product_png(&st, &mut pixels)?,
                 art: product_art(&st)?,
                 frame: st
                     .get("rosoomFrame")

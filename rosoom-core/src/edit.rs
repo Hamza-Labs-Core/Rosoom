@@ -1201,7 +1201,7 @@ impl DiagramSession {
         x: f32,
         y: f32,
     ) -> Result<u64> {
-        let image = file.load()?;
+        let (image, style) = file.portable()?;
         let id = self.insert_node(
             page,
             layer,
@@ -1210,13 +1210,7 @@ impl DiagramSession {
             &file.name,
         )?;
         let n = self.pages[page].nodes.last_mut().unwrap();
-        n.cloud_style = Some(
-            format!(
-                "shape={};verticalLabelPosition=bottom;verticalAlign=top;html=0;",
-                file.key
-            )
-            .into(),
-        );
+        n.cloud_style = Some(style);
         n.set_local(image);
         Ok(id)
     }
@@ -1231,11 +1225,12 @@ impl DiagramSession {
                 && !loaded.contains_key(key)
             {
                 ensure!(loaded.len() < 16, "local artwork budget");
-                loaded.insert(file.key.clone(), file.load()?);
+                loaded.insert(file.key.clone(), file.portable()?);
             }
         }
         for n in self.pages.iter_mut().flat_map(|page| &mut page.nodes) {
-            if let Some(image) = n.file_key().and_then(|key| loaded.get(key)) {
+            if let Some((image, style)) = n.file_key().and_then(|key| loaded.get(key)) {
+                n.cloud_style = Some(style.clone());
                 n.set_local(image.clone());
             }
         }
@@ -1279,6 +1274,7 @@ impl DiagramSession {
                     n.raster = None;
                 } else if let Some(png) = set.lookup_png(raw, dark) {
                     n.art = None;
+                    n.cloud_style = Some(crate::cloud::inline_art(raw, "png", &png.data()));
                     n.raster = Some(png);
                 }
             }
@@ -2501,7 +2497,7 @@ impl DiagramNode {
         self.cloud_style
             .as_deref()?
             .split(';')
-            .find_map(|s| s.strip_prefix("shape="))
+            .find_map(|s| s.strip_prefix("rosoomProduct="))
     }
     #[cfg(not(target_arch = "wasm32"))]
     fn set_local(&mut self, image: crate::cloud::LocalArt) {

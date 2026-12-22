@@ -77,10 +77,7 @@ impl LocalFile {
         let id = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC);
         Ok(Self {
             name: name.to_string(),
-            key: format!(
-                "mxgraph.local.{set}.{}_{id}",
-                if png { "png" } else { "svg" }
-            ),
+            key: format!("local.{set}.{}_{id}", if png { "png" } else { "svg" }),
             path: path.into(),
             png,
         })
@@ -110,14 +107,32 @@ impl LocalFile {
         crate::write::create_atomic(&data, &root.join(dest))
     }
     pub fn load(&self) -> Result<LocalArt> {
-        if !self.png {
-            return Ok(LocalArt::Svg(Artwork::File(self.path.clone()).load()?));
-        }
+        Ok(self.portable()?.0)
+    }
+    pub(crate) fn portable(&self) -> Result<(LocalArt, Arc<str>)> {
+        use base64::Engine;
         let mut bytes = Vec::new();
+        let limit = if self.png { 2097152 } else { MAX_ART_BYTES };
         super::open_regular(&self.path)?
-            .take(2097153)
+            .take(limit as u64 + 1)
             .read_to_end(&mut bytes)?;
-        Ok(LocalArt::Png(Raster::decode(&bytes)?))
+        let raw = format!(
+            "rosoomProduct={};verticalLabelPosition=bottom;verticalAlign=top;html=0;",
+            self.key
+        );
+        if self.png {
+            let raster = Raster::decode(&bytes)?;
+            let style = inline_art(&raw, "png", &raster.data());
+            Ok((LocalArt::Png(raster), style))
+        } else {
+            let tree = read_svg(&bytes)?;
+            let style = inline_art(
+                &raw,
+                "svg+xml",
+                &base64::engine::general_purpose::STANDARD.encode(bytes),
+            );
+            Ok((LocalArt::Svg(tree), style))
+        }
     }
 }
 #[derive(Clone)]
@@ -189,7 +204,12 @@ fn personal_set() -> Result<()> {
         .write_image_data(&[43, 18, 255, 128])?;
     std::fs::write(&png_path, bytes)?;
     session.drop_file(0, &LocalFile::index(&png_path, "sample")?, 90., 16.)?;
-    let export = crate::write::write_svg(&session, 0)?;
+    let xml = crate::write::write_drawio(&session)?;
+    assert!(!xml.contains("mxgraph.local"));
+    let reopened = crate::edit::DiagramSession::from_drawio(xml.as_bytes())?;
+    assert!(reopened.pages()[0].nodes[0].art.is_some());
+    assert!(reopened.pages()[0].nodes[1].raster.is_some());
+    let export = crate::write::write_svg(&reopened, 0)?;
     assert!(export.contains("data:image/png;base64,"));
     let reopened = crate::parse(export.as_bytes())?;
     assert!(reopened.external.is_empty());

@@ -280,6 +280,14 @@ pub fn product_key(raw: &str) -> Option<(&str, &str)> {
         .find_map(|f| f.strip_prefix("rosoomProduct="))
     {
         let (set, key) = code.split_once('.')?;
+        if set == "local"
+            && key.len() <= 400
+            && key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"%-_.".contains(&c))
+        {
+            return Some((set, key));
+        }
         return (code.len() <= 128 && identify(set, key).is_some()).then_some((set, key));
     }
     if raw.len() > 4096 || (!raw.contains("mxgraph.") && !raw.contains("img/lib/")) {
@@ -441,9 +449,14 @@ pub(crate) fn portable_style(raw: &str, art: Option<&Artwork>) -> Arc<str> {
     let Some(Artwork::Bytes(bytes)) = art else {
         return raw.into();
     };
+    inline_art(raw, "svg+xml", &STANDARD.encode(bytes))
+}
+pub(crate) fn inline_art(raw: &str, mime: &str, encoded: &str) -> Arc<str> {
+    if !raw.contains("rosoomProduct=") {
+        return raw.into();
+    }
     let mut out = format!(
-        "shape=image;aspect=fixed;image=data:image/svg+xml,{};fillColor=none;strokeColor=none;",
-        STANDARD.encode(bytes)
+        "shape=image;aspect=fixed;image=data:image/{mime},{encoded};fillColor=none;strokeColor=none;"
     );
     for pair in raw.split(';').filter(|p| !p.is_empty()) {
         if !matches!(
