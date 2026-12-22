@@ -445,6 +445,12 @@ pub(crate) fn has_product_picture(raw: &str) -> bool {
     use base64::{Engine, engine::general_purpose::STANDARD};
     encoded != STANDARD.encode(expected)
 }
+pub(crate) fn embedded_logo(raw: &str) -> bool {
+    raw.contains("rosoomProduct=")
+        && !raw.contains("rosoomFallback=1")
+        && raw.contains("image=data:image/")
+        && product_key(raw).is_some_and(|(set, _)| set != "local")
+}
 pub(crate) fn service_name(raw: &str, label: &str) -> Option<String> {
     let (set, _) = product_key(raw)?;
     if has_product_picture(raw) || matches!(set, "kubernetes" | "local") {

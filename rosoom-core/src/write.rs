@@ -483,7 +483,10 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
     let mut kept = Vec::new();
     for field in raw.split(';').rev().filter(|s| !s.is_empty()) {
         let key = field.split('=').next().unwrap_or_default();
-        if matches!(key, "rosoomPadX" | "rosoomPadY" | "imageAspect") {
+        if matches!(
+            key,
+            "rosoomPadX" | "rosoomPadY" | "imageAspect" | "rosoomServiceLabel"
+        ) {
             continue;
         }
         if custom
@@ -660,8 +663,9 @@ pub(crate) fn canonical_page(
                 "textDirection=ltr;"
             });
         }
-        if node.rotation_deg.abs() > 0.01 {
-            style.push_str(&format!("rotation={};", node.rotation_deg));
+        let rotation = node.saved_rotation();
+        if rotation.abs() > 0.01 {
+            style.push_str(&format!("rotation={rotation};"));
         }
         if let Some(fold) = node.frame {
             let align = if crate::edit::label_rtl(node.rtl, &node.label) {
@@ -755,6 +759,15 @@ pub(crate) fn canonical_page(
         {
             out.push_str(" value=\"");
             escape_xml_attr(node.html_label.as_deref().unwrap_or(&node.label), &mut out);
+            if node.html_label.is_none()
+                && style.contains("rosoomFallback=1;")
+                && let Some(service) = node.service_name()
+                && node.label.len() + 1 + service.len() <= crate::edit::MAX_LABEL_BYTES
+            {
+                style.push_str("rosoomServiceLabel=1;");
+                out.push_str("&#10;");
+                escape_xml_attr(&service, &mut out);
+            }
             out.push('"');
         }
         out.push_str(&format!(

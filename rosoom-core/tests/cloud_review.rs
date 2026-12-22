@@ -23,7 +23,7 @@ fn portable_and_editable() {
     assert!(!xml.contains("shape=mxgraph.rosoom."));
     let mut r = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
     let nodes = &r.pages()[0].nodes;
-    assert_eq!(nodes[0].rotation_deg, 45.);
+    assert_eq!(nodes[0].rotation_deg, 0.);
     assert_eq!(nodes[0].rtl, Some(false));
     assert_eq!(nodes[0].text_color, [200, 10, 10, 255]);
     assert_eq!(nodes[0].font_size, 15.);
@@ -295,7 +295,7 @@ fn source_cells_keep_markup_colours_and_unedited_styles() {
     assert!(write_drawio(&s).unwrap().contains(raw));
     s.rotate_node(0, id, 45.).unwrap();
     let saved = write_drawio(&s).unwrap();
-    assert!(saved.contains(&raw.replace("prIcon=pod;", "prIcon=pod;rotation=45;")));
+    assert!(saved.contains(raw));
     assert_eq!(
         DiagramSession::from_drawio(saved.as_bytes())
             .unwrap()
