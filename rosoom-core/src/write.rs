@@ -38,16 +38,6 @@ fn optional_attr(name: &str, value: Option<&str>, out: &mut String) {
 
 /// XML attribute escaping that also encodes `\n`, `\r`, `\t` as numeric character references
 /// so XML attribute-value normalization never collapses multiline labels.
-fn optional_attr(name: &str, value: Option<&str>, out: &mut String) {
-    if let Some(value) = value {
-        out.push(' ');
-        out.push_str(name);
-        out.push_str("=\"");
-        escape_xml_attr(value, out);
-        out.push('"');
-    }
-}
-
 fn escape_xml_attr(s: &str, out: &mut String) {
     for ch in s.chars() {
         match ch {
