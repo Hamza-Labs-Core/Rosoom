@@ -907,7 +907,6 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     "labelBackgroundColor",
                     "labelBorderColor",
                     "fontStyle",
-                    "fontFamily",
                     "whiteSpace",
                     "overflow",
                 ]
@@ -1027,6 +1026,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 from_point,
                 to_point,
                 waypoints,
+                font: st.get("fontFamily").copied().unwrap_or_default().into(),
                 label: edge_label_text,
                 rtl: direction(&st),
                 stroke: edge_stroke(&st),

@@ -1011,20 +1011,6 @@ fn editor_internal(
     custom_updater: Option<CustomUpdater>,
 ) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
-    rosoom_render::FontRegistry::default().register(
-        "Alexandria",
-        700,
-        false,
-        include_bytes!("../fonts/Alexandria-Bold.ttf"),
-        0,
-    )?;
-    rosoom_render::FontRegistry::default().register(
-        "Alexandria",
-        400,
-        false,
-        include_bytes!(concat!(env!("KIT_FONTS"), "/Alexandria-UI.ttf")),
-        0,
-    )?;
     install_chrome(&ui);
     ui.global::<TextOps>()
         .on_splice_preedit(|base, preedit, anchor, cursor| {

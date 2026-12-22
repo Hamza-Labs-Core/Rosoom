@@ -73,18 +73,29 @@ impl LocalText {
         let leading = t.size * 1.3;
         let limit = (b.h / leading).ceil().clamp(1., 128.) as usize;
         let source = &t.text[..t.text.floor_char_boundary(4096)];
+        #[cfg(feature = "bundled-fonts")]
+        if t.font.eq_ignore_ascii_case("Alexandria")
+            || t.runs.iter().any(|r| {
+                r.font
+                    .as_deref()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("Alexandria"))
+            })
+        {
+            nosos_text::register_alexandria(include_bytes!("../../assets/fonts/Alexandria.ttf"))?;
+        }
+        #[cfg(feature = "bundled-fonts")]
+        let resolve = nosos_text::Font::resolve;
+        #[cfg(not(feature = "bundled-fonts"))]
         let resolve = |font: &str, bold: bool, italic: bool| {
-            if font == "Alexandria" {
-                nosos_text::FontRegistry::default().resolve(
+            if font.eq_ignore_ascii_case("Alexandria") {
+                return nosos_text::FontRegistry::default().resolve(
                     font,
                     if bold { 700 } else { 400 },
                     italic,
-                )
-            } else {
-                nosos_text::Font::resolve(font, bold, italic)
+                );
             }
+            nosos_text::Font::resolve(font, bold, italic)
         };
-
         let mut spans = Vec::new();
         for r in t.runs.iter().take(132) {
             ensure!(source.get(r.range.clone()).is_some(), "invalid run");

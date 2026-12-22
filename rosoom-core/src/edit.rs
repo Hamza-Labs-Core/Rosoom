@@ -737,6 +737,8 @@ pub struct DiagramEdge {
     pub to_point: Option<(f32, f32)>,
     /// Intermediate control waypoints between start and end terminals.
     pub waypoints: Vec<(f32, f32)>,
+    /// Empty when an imported connector inherits the document font.
+    pub font: String,
     pub label: String,
     pub rtl: Option<bool>,
     pub stroke: Stroke,
@@ -1658,6 +1660,7 @@ impl DiagramSession {
             from_point: None,
             to_point: None,
             waypoints: Vec::new(),
+            font: "Alexandria".into(),
             label,
             rtl: None,
             stroke,
@@ -1961,11 +1964,7 @@ impl DiagramPage {
                         bounds: Box2::new(mx - 60.0, my - 14.0, 120.0, 28.0),
                         text: edge.label.clone(),
                         size: if edge.curved { 14. } else { 12. },
-                        font: if edge.curved {
-                            "Alexandria".into()
-                        } else {
-                            String::new()
-                        },
+                        font: edge.font.clone(),
                         color: edge.stroke.color,
                         rtl: edge.rtl,
                         ..TextBox::default()
@@ -2130,7 +2129,7 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
                     .fold(0usize, usize::saturating_add)
                 + p.edges
                     .iter()
-                    .map(|e| 160 + e.label.len() + e.waypoints.len() * 8)
+                    .map(|e| 184 + e.font.len() + e.label.len() + e.waypoints.len() * 8)
                     .fold(0usize, usize::saturating_add)
         })
         .fold(256usize, usize::saturating_add)

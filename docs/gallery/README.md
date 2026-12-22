@@ -11,4 +11,4 @@ Each file contains four 1440 × 900 pages. The first two pages use a light backg
 
 The Arabic pages mirror the diagram. Identifiers and method names keep their original spelling. Labels, table rows and dividers are individually editable cells. To move a whole table, select its cells together.
 
-The gallery example accepts an output directory and writes one PNG per page. It loads the two local Alexandria fonts, checks that the editor can reopen the saved files and fails if the renderer reports a partial frame. The gallery regression test also checks connector clearance and the saved relationship markers.
+The gallery example accepts an output directory and writes one PNG per page. It loads the local variable Alexandria font, checks that the editor can reopen the saved files and fails if the renderer reports a partial frame. The gallery regression test also checks connector clearance and the saved relationship markers.

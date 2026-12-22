@@ -292,8 +292,15 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
             } else {
                 " direction=\"ltr\""
             };
+            let family = node
+                .source_style
+                .rsplit(';')
+                .find_map(|s| s.strip_prefix("fontFamily="))
+                .or(node.headline.then_some("Alexandria"));
+            let mut font_attr = String::new();
+            optional_attr("font-family", family, &mut font_attr);
             out.push_str(&format!(
-                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}>",
+                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}{font_attr}>",
                 node.font_size
             ));
             if node.headline {
@@ -306,14 +313,12 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
                 } else {
                     0.
                 };
-                out.push_str(&format!(
-                    r#"<tspan font-family="Alexandria" font-weight="700" dy="{shift}">"#
-                ));
+                out.push_str(&format!(r#"<tspan font-weight="700" dy="{shift}">"#));
                 escape_xml_text(title, &mut out);
                 out.push_str("</tspan>");
                 if let Some(rest) = sub {
                     out.push_str(&format!(
-                        r#"<tspan x="{cx}" dy="{}" font-family="Alexandria" font-size="{}">"#,
+                        r#"<tspan x="{cx}" dy="{}" font-size="{}">"#,
                         1.37 * node.font_size,
                         0.78 * node.font_size
                     ));
@@ -348,8 +353,14 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
             } else {
                 " direction=\"ltr\""
             };
+            let mut font_attr = String::new();
+            optional_attr(
+                "font-family",
+                (!edge.font.is_empty()).then_some(edge.font.as_str()),
+                &mut font_attr,
+            );
             out.push_str(&format!(
-                "<text x=\"{mx}\" y=\"{my}\" text-anchor=\"middle\" font-size=\"12\" fill=\"{sh}\"{dir}>"
+                "<text x=\"{mx}\" y=\"{my}\" text-anchor=\"middle\" font-size=\"12\" fill=\"{sh}\"{dir}{font_attr}>"
             ));
             escape_xml_text(&edge.label, &mut out);
             out.push_str("</text>\n");
@@ -492,6 +503,11 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                     edge.stroke.width
                 )
             };
+            if !edge.font.is_empty() {
+                edge_style.push_str("fontFamily=");
+                escape_xml_attr(&edge.font, &mut edge_style);
+                edge_style.push(';');
+            }
             let mut controls = edge.waypoints.clone();
             if edge.curved {
                 edge_style.push_str("curved=1;");

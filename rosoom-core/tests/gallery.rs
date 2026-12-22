@@ -79,3 +79,42 @@ fn gallery_round_trip_and_clearance() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn new_labels_use_alexandria_and_imported_fonts_survive() -> anyhow::Result<()> {
+    use rosoom_core::{
+        Box2,
+        edit::{NodeKind, Port},
+    };
+    let mut s = DiagramSession::new_blank(600., 400.)?;
+    let a = s.add_node(
+        0,
+        NodeKind::RoundedRect,
+        Box2::new(20., 50., 120., 70.),
+        "Start",
+    )?;
+    let b = s.add_node(
+        0,
+        NodeKind::Rectangle,
+        Box2::new(360., 50., 120., 70.),
+        "End",
+    )?;
+    s.add_edge(0, (a, Port::East), (b, Port::West), false, "Next")?;
+    let xml = write_drawio(&s)?;
+    assert_eq!(xml.matches("fontFamily=Alexandria;").count(), 3);
+    let imported = DiagramSession::from_drawio(xml.replace("Alexandria", "Arial").as_bytes())?;
+    assert_eq!(
+        write_drawio(&imported)?
+            .matches("fontFamily=Arial;")
+            .count(),
+        3
+    );
+    let svg = rosoom_core::write::write_svg(&imported, 0)?;
+    assert_eq!(svg.matches(r#"font-family="Arial""#).count(), 3);
+    for item in imported.pages()[0].lower()?.items {
+        if let Item::Text(label) = item {
+            assert_eq!(label.font, "Arial");
+        }
+    }
+    Ok(())
+}
