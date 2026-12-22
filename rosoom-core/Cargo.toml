@@ -14,6 +14,7 @@ percent-encoding="2"
 zip={version="9.0.5",default-features=false,features=["deflate-flate2-zlib-rs"]}
 anyhow="1"
 crc32fast="1"
+png="0.18"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 usvg = { version = "0.49", default-features = false, features = ["text"] }

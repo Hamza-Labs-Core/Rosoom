@@ -188,6 +188,8 @@ pub fn write_svg_with_options(
         .get(page_idx)
         .ok_or_else(|| anyhow::anyhow!("page index out of bounds"))?;
     let mut out = String::with_capacity(2048);
+    let mut payloads = Vec::new();
+    let mut payload_bytes = 0;
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">\n",
@@ -225,7 +227,14 @@ pub fn write_svg_with_options(
         } else {
             "stroke=\"none\"".to_string()
         };
-        if let Some(tree) = node.logo()? {
+        if let Some(raster) = &node.raster {
+            let payload = raster.data();
+            payload_bytes += payload.len();
+            ensure!(payload_bytes <= 16 * 1024 * 1024, "embedded image budget");
+            out.push_str(&format!(r#"<image xmlns:xlink="http://www.w3.org/1999/xlink" x="{}" y="{}" width="{}" height="{}" xlink:href="data:image/png;base64,"#,b.x,b.y,b.w,b.h));
+            payloads.push((out.len(), payload));
+            out.push_str(r#""/>"#);
+        } else if let Some(tree) = node.logo()? {
             svg_logo(&mut out, &tree, b, node.id)?;
         } else if let Some(raw) = node.cloud_style.as_deref() {
             let sign =
@@ -376,6 +385,19 @@ pub fn write_svg_with_options(
 
     out.push_str("</svg>\n");
     crate::parse(out.as_bytes()).context("SVG exceeds viewer limits")?;
+    // The attachment reader deliberately caps reference strings. Validate
+    // structure first, then splice only base64 produced by our PNG encoder.
+    if !payloads.is_empty() {
+        let mut final_svg = String::with_capacity(out.len() + payload_bytes);
+        let mut start = 0;
+        for (offset, payload) in payloads {
+            final_svg.push_str(&out[start..offset]);
+            final_svg.push_str(&payload);
+            start = offset;
+        }
+        final_svg.push_str(&out[start..]);
+        return Ok(final_svg);
+    }
     Ok(out)
 }
 

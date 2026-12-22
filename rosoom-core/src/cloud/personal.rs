@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Local files come from the user's explicit selection, never a drawing path.
+use super::*;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug)]
+pub struct LocalFile {
+    pub name: String,
+    pub key: String,
+    path: PathBuf,
+    png: bool,
+}
+impl LocalFile {
+    pub fn index(path: &Path, set: &str) -> Result<Self> {
+        ensure!(
+            !set.is_empty()
+                && set.len() <= 64
+                && set.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+            "invalid set id"
+        );
+        ensure!(
+            std::fs::symlink_metadata(path)?.is_file(),
+            "expected a regular file"
+        );
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let png = ext.eq_ignore_ascii_case("png");
+        ensure!(
+            png || ext.eq_ignore_ascii_case("svg"),
+            "expected SVG or PNG"
+        );
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| anyhow::anyhow!("invalid name"))?;
+        ensure!(name.len() <= 96, "long file name");
+        let id = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC);
+        Ok(Self {
+            name: name.to_string(),
+            key: format!(
+                "mxgraph.local.{set}.{}_{id}",
+                if png { "png" } else { "svg" }
+            ),
+            path: path.into(),
+            png,
+        })
+    }
+    /// Retain an explicitly selected logo under an application-owned set directory.
+    /// No drawing attribute is ever used as a filesystem path.
+    pub fn remember(&self, root: &Path) -> Result<()> {
+        ensure!(
+            self.name.len() <= 96
+                && !self.name.contains(['/', '\\', ':'])
+                && self.name != "."
+                && self.name != "..",
+            "invalid file name"
+        );
+        let meta = std::fs::symlink_metadata(&self.path)?;
+        ensure!(meta.is_file(), "expected a regular file");
+        let mut data = Vec::new();
+        std::fs::File::open(&self.path)?
+            .take(2097153)
+            .read_to_end(&mut data)?;
+        if self.png {
+            Raster::decode(&data)?;
+        } else {
+            read_svg(&data)?;
+        }
+        std::fs::create_dir_all(root)?;
+        let ext = if self.png { "png" } else { "svg" };
+        crate::write::create_atomic(&data, &root.join(format!("{}.{ext}", self.name)))
+    }
+    pub fn load(&self) -> Result<LocalArt> {
+        if !self.png {
+            return Ok(LocalArt::Svg(Artwork::File(self.path.clone()).load()?));
+        }
+        let meta = std::fs::symlink_metadata(&self.path)?;
+        ensure!(meta.is_file() && meta.len() <= 2097152, "invalid PNG file");
+        let mut bytes = Vec::new();
+        std::fs::File::open(&self.path)?
+            .take(2097153)
+            .read_to_end(&mut bytes)?;
+        Ok(LocalArt::Png(Raster::decode(&bytes)?))
+    }
+}
+#[derive(Clone)]
+pub enum LocalArt {
+    Svg(SvgTree),
+    Png(Raster),
+}
+pub fn local_set(dir: &Path, set: &str) -> Result<Vec<LocalFile>> {
+    ensure!(std::fs::symlink_metadata(dir)?.is_dir(), "expected folder");
+    let mut icons = Vec::new();
+    for (idx, entry) in std::fs::read_dir(dir)?.enumerate() {
+        ensure!(idx < 2048, "folder entry limit");
+        let entry = entry?;
+        let path = entry.path();
+        if !entry.file_type()?.is_file()
+            || !path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("svg") || s.eq_ignore_ascii_case("png"))
+        {
+            continue;
+        }
+        icons.push(LocalFile::index(&path, set)?);
+    }
+    icons.sort_by(|a, b| a.key.cmp(&b.key));
+    Ok(icons)
+}
+#[test]
+fn personal_set() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!(
+        "rosoom-logos-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    std::fs::create_dir(&dir)?;
+    let file = dir.join("wave.svg");
+    std::fs::write(&file,br#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><path d="M1 1L10 10L2 10Z"/></svg>"#)?;
+    let icons = local_set(&dir, "sample")?;
+    assert_eq!(icons.len(), 1);
+    assert!(!icons[0].key.contains('/'));
+    assert!(local_set(&dir, "../bad").is_err());
+    let mut session = crate::edit::DiagramSession::new_blank(400., 300.)?;
+    session.drop_file(0, &icons[0], 12., 16.)?;
+    let xml = crate::write::write_drawio(&session)?;
+    let mut reopened = crate::edit::DiagramSession::from_drawio(xml.as_bytes())?;
+    assert_eq!(reopened.restore_files(&icons)?, 1);
+    assert!(crate::write::write_svg(&reopened, 0)?.contains("<path"));
+    let saved = dir.join("saved");
+    icons[0].remember(&saved)?;
+    let png_path = dir.join("square.png");
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder
+        .write_header()?
+        .write_image_data(&[43, 18, 255, 128])?;
+    std::fs::write(&png_path, bytes)?;
+    session.drop_file(0, &LocalFile::index(&png_path, "sample")?, 90., 16.)?;
+    let export = crate::write::write_svg(&session, 0)?;
+    assert!(export.contains("data:image/png;base64,"));
+    roxmltree::Document::parse(&export)?;
+    std::fs::remove_file(png_path)?;
+    std::fs::remove_file(file)?;
+    assert!(local_set(&saved, "sample")?[0].load().is_ok());
+    std::fs::remove_file(saved.join("wave.svg"))?;
+    std::fs::remove_dir(saved)?;
+    std::fs::remove_dir(dir)?;
+    Ok(())
+}

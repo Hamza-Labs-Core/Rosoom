@@ -360,7 +360,7 @@ pub fn product_key(raw: &str) -> Option<(&str, &str)> {
         "aws3" | "aws4" | "aws" => "aws",
         "azure" | "azure2" => "azure",
         "gcp" | "gcp2" => "gcp",
-        "kubernetes" | "cisco" | "oci" | "digitalocean" | "cloudflare" | "alibaba"
+        "local" | "kubernetes" | "cisco" | "oci" | "digitalocean" | "cloudflare" | "alibaba"
         | "postgresql" | "python" | "github" | "microsoft" | "reddit" => family,
         _ => return None,
     };

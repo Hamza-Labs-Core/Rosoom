@@ -3921,6 +3921,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "percent-encoding",
+ "png",
  "roxmltree",
  "svgtypes",
  "usvg",

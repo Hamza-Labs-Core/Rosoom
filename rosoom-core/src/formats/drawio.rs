@@ -803,6 +803,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 group_id: None,
                 cloud_style: (icon.is_some() || sign.is_some() || product.is_some())
                     .then(|| raw.into()),
+                raster: None,
                 art: sign
                     .map(|name| crate::cloud::symbol(name, false))
                     .transpose()?,

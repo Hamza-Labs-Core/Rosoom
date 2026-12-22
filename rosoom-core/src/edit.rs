@@ -715,6 +715,7 @@ pub struct DiagramNode {
     pub locked: bool,
     pub group_id: Option<u64>,
     pub art: Option<crate::SvgTree>,
+    pub raster: Option<crate::cloud::Raster>,
     pub cloud_style: Option<std::sync::Arc<str>>,
     pub frame: Option<bool>,
 }
@@ -1052,11 +1053,59 @@ impl DiagramSession {
             group_id: parent,
             cloud_style: None,
             art: None,
+            raster: None,
             frame: None,
         });
         Ok(id)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn drop_file(
+        &mut self,
+        page: usize,
+        file: &crate::cloud::LocalFile,
+        x: f32,
+        y: f32,
+    ) -> Result<u64> {
+        let image = file.load()?;
+        let id = self.add_node(
+            page,
+            NodeKind::Rectangle,
+            Box2::new(x, y, 64., 64.),
+            &file.name,
+        )?;
+        let n = self.pages[page].nodes.last_mut().unwrap();
+        n.cloud_style = Some(
+            format!(
+                "shape={};verticalLabelPosition=bottom;verticalAlign=top;html=0;",
+                file.key
+            )
+            .into(),
+        );
+        n.set_local(image);
+        Ok(id)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn restore_files(&mut self, files: &[crate::cloud::LocalFile]) -> Result<usize> {
+        ensure!(files.len() <= 2048, "folder limit");
+        let selected: HashMap<_, _> = files.iter().map(|f| (&*f.key, f)).collect();
+        let mut loaded = HashMap::new();
+        for n in self.pages.iter().flat_map(|page| &page.nodes) {
+            if let Some(key) = n.file_key()
+                && let Some(file) = selected.get(key)
+                && !loaded.contains_key(key)
+            {
+                ensure!(loaded.len() < 16, "local artwork budget");
+                loaded.insert(file.key.clone(), file.load()?);
+            }
+        }
+        for n in self.pages.iter_mut().flat_map(|page| &mut page.nodes) {
+            if let Some(image) = n.file_key().and_then(|key| loaded.get(key)) {
+                n.set_local(image.clone());
+            }
+        }
+        Ok(loaded.len())
+    }
     pub fn drop_product(
         &mut self,
         page: usize,
@@ -1659,6 +1708,8 @@ impl DiagramPage {
                     crate::cloud::colored_symbol(name, node.stroke)?,
                     node.bounds,
                 ));
+            } else if let Some(raster) = &node.raster {
+                group_items.push(raster.item(node.bounds)?);
             } else if let Some(tree) = node.art.clone() {
                 group_items.push(crate::cloud::place(tree, node.bounds));
             } else if let Some(icon) = icon {
@@ -1949,6 +2000,22 @@ impl DiagramNode {
             "Switch"
         } else {
             "Network"
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn file_key(&self) -> Option<&str> {
+        self.cloud_style
+            .as_deref()?
+            .split(';')
+            .find_map(|s| s.strip_prefix("shape="))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_local(&mut self, image: crate::cloud::LocalArt) {
+        self.art = None;
+        self.raster = None;
+        match image {
+            crate::cloud::LocalArt::Svg(tree) => self.art = Some(tree),
+            crate::cloud::LocalArt::Png(png) => self.raster = Some(png),
         }
     }
     pub(crate) fn logo(&self) -> Result<Option<crate::SvgTree>> {
