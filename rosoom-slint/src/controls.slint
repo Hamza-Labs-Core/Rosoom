@@ -128,7 +128,7 @@ export component Entry inherits Rectangle {
     }
     height: 30px;
     background: Look.field; border-radius: 6px;
-    border-width: 1px; border-color: input.has-focus ? Tokens.focus : Tokens.border-card;
+    border-width: 1px; border-color: input.has-focus ? Tokens.focus : Tokens.dark ? Tokens.border-control : Tokens.border-card;
     changed value => { if input.text != root.value { input.text = root.value; } }
     HorizontalLayout {
         padding-left: 8px; padding-right: 8px; spacing: 4px;

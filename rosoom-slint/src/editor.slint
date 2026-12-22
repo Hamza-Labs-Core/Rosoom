@@ -9,7 +9,7 @@ import {
 } from "@maktab-kit/kit.slint";
 import { Tokens, Look, Tool, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
 import { DiagramIcons } from "icons.slint";
-export { PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
+export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
 export { ViewerWindow } from "viewer-window.slint";
 
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
@@ -143,7 +143,7 @@ component Inspector inherits Rectangle {
 }
 
 export component EditorWindow inherits Window {
-    title: "رسوم  •  Rosoom";
+    title: "رسوم · Rosoom";
     icon: @image-url("../../assets/logo.png");
     // The editor draws the Maktab title bar from Maktab-Kit.
     no-frame: true;
@@ -164,7 +164,7 @@ export component EditorWindow inherits Window {
     callback launch(int);
     pure callback filter-commands([PaletteItem], string) -> [PaletteItem];
     // Rosoom opens in the light appearance with its cyan accent.
-    init => { Tokens.dark = false; Tokens.accent = Accents.rosoom; }
+    init => { Tokens.dark = false; Tokens.document-chrome = true; Tokens.accent = Accents.rosoom; }
     in-out property <bool> rail-open: true;
     in-out property <bool> inspector-open: true;
     in-out property <bool> grid;
@@ -284,12 +284,12 @@ export component EditorWindow inherits Window {
         { id: 6, ar: "حذف التحديد", en: "Delete selection", keys: "Del" },
         { id: 7, ar: "إحضار للأمام", en: "Bring to front", keys: "" },
         { id: 8, ar: "إرسال للخلف", en: "Send to back", keys: "" },
-        { id: 9, ar: "محاذاة لليسار", en: "Align left", keys: "" },
-        { id: 10, ar: "محاذاة للوسط", en: "Align center", keys: "" },
-        { id: 11, ar: "محاذاة لليمين", en: "Align right", keys: "" },
-        { id: 12, ar: "محاذاة للأعلى", en: "Align top", keys: "" },
-        { id: 13, ar: "محاذاة للمنتصف", en: "Align middle", keys: "" },
-        { id: 14, ar: "محاذاة للأسفل", en: "Align bottom", keys: "" },
+        { id: 9, ar: "محاذاة إلى اليسار", en: "Align left", keys: "" },
+        { id: 10, ar: "توسيط أفقي", en: "Center horizontally", keys: "" },
+        { id: 11, ar: "محاذاة إلى اليمين", en: "Align right", keys: "" },
+        { id: 12, ar: "محاذاة إلى الأعلى", en: "Align top", keys: "" },
+        { id: 13, ar: "توسيط عمودي", en: "Center vertically", keys: "" },
+        { id: 14, ar: "محاذاة إلى الأسفل", en: "Align bottom", keys: "" },
         { id: 15, ar: "إدراج مستطيل", en: "Insert rectangle", keys: "R" },
         { id: 16, ar: "إدراج مستطيل مستدير", en: "Insert rounded rectangle", keys: "" },
         { id: 17, ar: "إدراج شكل بيضاوي", en: "Insert ellipse", keys: "O" },
@@ -703,7 +703,7 @@ export component EditorWindow inherits Window {
                         FlexboxLayout {
                             flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap; alignment: stretch; cross-axis-alignment: center;
                             padding-left: 14px; padding-right: 14px; spacing: 8px;
-                            Text { color: Tokens.ink-body; font-size: 11.5px; text: root.rtl ? "صفحة " + (root.page + 1) + " من " + root.pages.length + "     " + root.nodes + " شكل     " + root.edges + " موصل" : "Page " + (root.page + 1) + " of " + root.pages.length + "     " + root.nodes + " nodes     " + root.edges + " edges"; }
+                            Text { color: Tokens.ink-body; font-size: 11.5px; text: root.rtl ? "الصفحة " + (root.page + 1) + " من " + root.pages.length + " · الأشكال: " + root.nodes + " · الموصلات: " + root.edges : "Page " + (root.page + 1) + " of " + root.pages.length + " · Shapes: " + root.nodes + " · Connectors: " + root.edges; }
                             Rectangle { horizontal-stretch: 1; }
                             HorizontalLayout {
                                 height: 28px; width: 116px; alignment: center;
@@ -761,7 +761,7 @@ export component EditorWindow inherits Window {
                             font-size: 12px; color: Tokens.ink-body; wrap: word-wrap; horizontal-alignment: root.rtl ? right : left;
                             text: root.error != "" ? root.error : root.simplified
                                 ? (root.rtl ? "يُحفظ الرسم بنسخة مبسّطة دون مجموعات أو بيانات وصفية وبأنماط مبسّطة. اختر مسارًا جديدًا." : "This copy flattens groups, omits metadata and simplifies styles. Choose a new path.")
-                                : (root.rtl ? "أدخل مسار ملف جديد. لن يتم استبدال أي ملف موجود." : "Enter a new file path. Existing files are protected.");
+                                : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
                         }
                         HorizontalLayout {
                             alignment: end; spacing: 8px;

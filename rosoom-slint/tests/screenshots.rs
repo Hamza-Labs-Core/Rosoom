@@ -84,6 +84,32 @@ fn screenshots() {
             ui.invoke_toggle_theme();
         }
         save(&ui, &dir.join(format!("editor-{name}.png")));
+        if !dark {
+            let tokens = ui.global::<rosoom_slint::Tokens>();
+            let actual = ui.window().take_snapshot().unwrap();
+            assert_eq!((actual.width(), actual.height()), (1440, 900));
+            tokens.set_document_chrome(false);
+            let baseline = ui.window().take_snapshot().unwrap();
+            assert!(actual.as_bytes() == baseline.as_bytes());
+            tokens.set_document_chrome(true);
+        }
+    }
+    // Use the actual editor export callbacks on the same open document.
+    for extension in ["drawio", "svg", "png"] {
+        let mut outputs = Vec::new();
+        for dark in [true, false] {
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let path = dir.join(format!("proof-{}-{dark}.{extension}", std::process::id()));
+            ui.invoke_write_file(path.to_string_lossy().as_ref().into(), true);
+            outputs.push(std::fs::read(&path).unwrap());
+            std::fs::remove_file(path).unwrap();
+        }
+        assert!(
+            outputs[0] == outputs[1],
+            "{extension} changed with the theme"
+        );
     }
     if hover(&ui, &["Undo (Ctrl+Z)", "Undo"]) {
         save(&ui, &dir.join("editor-en-light-tooltip.png"));
