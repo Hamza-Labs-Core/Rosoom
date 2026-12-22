@@ -3,6 +3,7 @@
 pub mod cloud;
 pub mod edit;
 mod formats;
+mod preserve;
 pub mod shapes;
 pub mod write;
 use anyhow::{Result, bail, ensure};

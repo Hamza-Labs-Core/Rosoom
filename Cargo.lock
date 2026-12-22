@@ -3937,6 +3937,7 @@ dependencies = [
  "nosos-text",
  "resvg",
  "rosoom-core",
+ "roxmltree",
 ]
 
 [[package]]

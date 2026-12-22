@@ -602,13 +602,20 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
     let doc = xml(std::str::from_utf8(bytes)?)?;
+    let mut diagrams = doc
+        .root_element()
+        .children()
+        .filter(|n| tag(*n) == "diagram");
     let mut pages = Vec::new();
     let mut next_id = 2;
     visit_models(doc.root_element(), |m, name| {
         ensure!(tag(m) == "mxGraphModel", "expected graph");
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
         ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
+        let mut keys = HashMap::new();
+        let key_offset = |cell: Node| cell.range().start - m.range().start;
         let mut page = DiagramPage {
+            origin: Default::default(),
             background: field(m, "background").map(str::to_owned),
             name: name.to_owned(),
             width: val(m, "pageWidth", 850.)?,
@@ -628,6 +635,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             if layer {
                 let name = cell_label(c);
                 ensure!(name.len() <= 128, "layer name limit");
+                keys.insert(key_offset(c), (page.layers.len() + 1).to_string());
                 layers.insert(cell_id(c).context("layer id")?, page.layers.len());
                 page.layers.push(crate::edit::Layer {
                     name: name.to_owned(),
@@ -641,10 +649,6 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             }
             let st = style(field(c, "style").unwrap_or_default());
             for object in [c, wrapper(c)] {
-                ensure!(
-                    field(object, "link").is_none() && !st.contains_key("link"),
-                    "links require the viewer"
-                );
                 ensure!(
                     layer
                         || !matches!(field(object, "locked"), Some("1" | "true"))
@@ -709,6 +713,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             bail!("cyclic or deeply nested parents")
         };
         let mut ids = HashMap::new();
+        let mut parents = Vec::new();
         for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
             let raw = field(c, "style").unwrap_or_default();
             let st = style(raw);
@@ -716,7 +721,17 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .get("shape")
                 .copied()
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
-            ensure!(!st.contains_key("image"), "unsupported image");
+            if field(c, "parent")
+                .and_then(|id| indexed.get(id))
+                .is_some_and(|p| field(*p, "edge") == Some("1"))
+            {
+                // The edge label remains a child in the original XML.
+                simplified = true;
+                continue;
+            }
+            if st.contains_key("image") {
+                simplified = true;
+            }
             if key == "group" {
                 let geom = c
                     .children()
@@ -762,9 +777,8 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 b.x.is_finite() && b.y.is_finite() && b.x.abs() <= 100000. && b.y.abs() <= 100000.,
                 "coordinate range"
             );
-            simplified |= field(c, "parent")
-                .and_then(|id| indexed.get(id))
-                .is_some_and(|p| field(*p, "vertex") == Some("1"));
+            keys.insert(key_offset(c), format!("n{next_id}"));
+            parents.push(field(c, "parent"));
             ids.insert(cell_id(c).context("missing id")?, (next_id, b));
             let paint = |key: &str, opacity: &str, default: Color| {
                 let mut rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
@@ -808,6 +822,10 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 },
             });
             next_id += 1;
+        }
+        // Resolve forward references after all editable vertices have IDs.
+        for (node, parent) in page.nodes.iter_mut().zip(parents) {
+            node.group_id = parent.and_then(|id| ids.get(id)).map(|&(id, _)| id);
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             let st = style(field(c, "style").unwrap_or_default());
@@ -892,6 +910,9 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                                 (0., 0.5) => Port::West,
                                 (1., 0.5) => Port::East,
                                 (0.5, 0.5) => Port::Center,
+                                (x, y) if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) => {
+                                    Port::Fraction(x.to_bits(), y.to_bits())
+                                }
                                 _ => bail!("unsupported anchor"),
                             }
                         } else if let Some((_, target)) = field(c, other).and_then(|v| ids.get(v)) {
@@ -949,6 +970,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     waypoints.clear();
                 }
             }
+            keys.insert(key_offset(c), format!("e{next_id}"));
             page.edges.push(DiagramEdge {
                 id: next_id,
                 from_node,
@@ -970,6 +992,12 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         remaining = remaining
             .checked_sub(scene_cost(&page.lower()?.items))
             .context("expanded scene limit")?;
+        page.origin = crate::preserve::Origin::capture(
+            m,
+            diagrams.next(),
+            crate::write::canonical_page(&page, pages.len())?,
+            keys,
+        );
         pages.push(page);
         Ok(())
     })?;

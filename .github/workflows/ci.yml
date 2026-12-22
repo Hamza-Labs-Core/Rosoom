@@ -130,6 +130,8 @@ jobs:
             --in-dir "$WORK/external" \
             --extra-file docs/example.drawio \
             --out-dir "$WORK/variants"
+      - name: Round-trip benchmark cells through the editor
+        run: ROSOOM_COMPARE_FIXTURES="${{ runner.temp }}/drawio-compare/variants/full" cargo test --release --locked -j 4 -p rosoom-render --test pr_review_audit comparison_files_survive_editing
       - name: Render diagrams with Rosoom
         run: |
           WORK="${{ runner.temp }}/drawio-compare"
