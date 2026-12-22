@@ -4,7 +4,9 @@ use anyhow::{Context, Result, ensure};
 pub use resvg::tiny_skia as sk;
 use rosoom_core::*;
 use sk::{FillRule, Mask, Paint, Pixmap, Point, SpreadMode};
+mod ink;
 mod pdf;
+pub use ink::{drawio_bounds, ink_bounds};
 mod picture;
 mod sharp;
 mod text;
@@ -349,6 +351,13 @@ fn paint_viewport(
         let mut pix = Pixmap::new(w, h).context("empty canvas")?;
         if let Some(color) = background {
             pix.fill(rgba(color));
+        }
+        if let Some(bg) = p.background
+            && let Some(rect) = sk::Rect::from_xywh(0., 0., p.width, p.height)
+        {
+            let mut paint = Paint::default();
+            paint.set_color(rgba(bg));
+            pix.fill_rect(rect, &paint, tr, None);
         }
         let mut painter = Painter {
             pix: &mut pix,

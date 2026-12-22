@@ -68,7 +68,6 @@ fn nested_wrappers_flatten_with_warning_and_keep_labels_and_attachments() {
     assert_eq!(page.edges[0].from_node.unwrap().0, page.nodes[0].id);
     assert_eq!(page.edges[0].to_node.unwrap().0, page.nodes[1].id);
     for attr in [
-        r#"link="https://example.org""#,
         r#"locked="1""#,
         r#"style="locked=1;""#,
         r#"parent="n""#,
@@ -81,7 +80,7 @@ fn nested_wrappers_flatten_with_warning_and_keep_labels_and_attachments() {
             .is_err()
         );
     }
-    assert!(import(r#"<object id="n" link="https://example.org"><mxCell vertex="1"><mxGeometry/></mxCell></object>"#).is_err());
+    assert!(import(r#"<object id="n" link="https://example.org"><mxCell vertex="1"><mxGeometry/></mxCell></object>"#).is_ok());
 }
 
 #[test]

@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MPL-2.0
+use rosoom_core::{
+    Box2,
+    edit::{DiagramSession, NodeKind, Port},
+    parse,
+    write::write_drawio,
+};
+use std::time::Instant;
+fn median(mut v: Vec<f64>) -> f64 {
+    v.sort_by(|a, b| a.total_cmp(b));
+    v[v.len() / 2]
+}
+fn make_flat_xml(n: usize) -> String {
+    let mut xml = String::from(
+        r##"<?xml version="1.0" encoding="UTF-8"?><mxfile><diagram id="p1" name="Large"><mxGraphModel pageWidth="4000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"##,
+    );
+    for i in 0..n {
+        let x = (i % 50) * 75;
+        let y = (i / 50) * 50;
+        xml.push_str(&format!(
+            r##"<mxCell id="v{i}" value="Node {i}" style="rounded=1;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="64" height="36" as="geometry"/></mxCell>"##
+        ));
+    }
+    xml.push_str("</root></mxGraphModel></diagram></mxfile>");
+    xml
+}
+
+#[test]
+#[ignore = "run in release mode with --test-threads=1"]
+fn large_drawing() {
+    let xml2k = make_flat_xml(2000);
+    let mut open_v = vec![];
+    let mut type_v = vec![];
+    let mut drag_flat_v = vec![];
+    let mut drag_conn_v = vec![];
+    let mut drag_grp_v = vec![];
+    let mut drag_frm_v = vec![];
+    let mut lower_v = vec![];
+
+    for _ in 0..5 {
+        let t = Instant::now();
+        let mut s = DiagramSession::from_drawio(xml2k.as_bytes()).unwrap();
+        open_v.push(t.elapsed().as_secs_f64() * 1000.0);
+        let id0 = s.pages()[0].nodes[0].id;
+
+        let t = Instant::now();
+        for k in 0..100 {
+            s.set_node_label(0, id0, format!("Typing Arabic طلب {k}"), None)
+                .unwrap();
+        }
+        type_v.push(t.elapsed().as_secs_f64() * 1000.0);
+
+        let t = Instant::now();
+        for _ in 0..100 {
+            s.move_node(0, id0, 1.0, 0.5).unwrap();
+        }
+        drag_flat_v.push(t.elapsed().as_secs_f64() * 1000.0);
+
+        let t = Instant::now();
+        for _ in 0..10 {
+            let _ = s.pages()[0].lower().unwrap();
+        }
+        lower_v.push(t.elapsed().as_secs_f64() * 1000.0 / 10.0);
+
+        // Connected shape on 2,000-shape diagram
+        let mut sc = DiagramSession::from_drawio(xml2k.as_bytes()).unwrap();
+        let a = sc.pages()[0].nodes[0].id;
+        let b = sc.pages()[0].nodes[1].id;
+        sc.add_edge(0, (a, Port::East), (b, Port::West), true, "link")
+            .unwrap();
+        let t = Instant::now();
+        for _ in 0..100 {
+            sc.move_node(0, a, 1.0, 0.5).unwrap();
+        }
+        drag_conn_v.push(t.elapsed().as_secs_f64() * 1000.0);
+
+        // Shape in a group/container on 2,000-shape diagram
+        let grp_xml = xml2k.replace(
+            "</root>",
+            r##"<mxCell id="grp" style="container=1;" vertex="1" parent="1"><mxGeometry x="3600" y="3600" width="300" height="200" as="geometry"/></mxCell><mxCell id="in_grp" value="G" style="rounded=1;" vertex="1" parent="grp"><mxGeometry x="20" y="30" width="80" height="40" as="geometry"/></mxCell></root>"##,
+        );
+        let mut sg = DiagramSession::from_drawio(grp_xml.as_bytes()).unwrap();
+        let gchild = sg.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.label == "G")
+            .unwrap()
+            .id;
+        let t = Instant::now();
+        for _ in 0..100 {
+            sg.move_node(0, gchild, 0.5, 0.5).unwrap();
+        }
+        drag_grp_v.push(t.elapsed().as_secs_f64() * 1000.0);
+
+        // Shape in a cloud frame on 2,000-shape diagram
+        let mut sf = DiagramSession::from_drawio(xml2k.as_bytes()).unwrap();
+        let _fr = sf
+            .add_frame(0, Box2::new(3500., 3500., 400., 300.), "North region")
+            .unwrap();
+        let fchild = sf
+            .add_node(
+                0,
+                NodeKind::RoundedRect,
+                Box2::new(3550., 3560., 80., 40.),
+                "InFrame",
+            )
+            .unwrap();
+        let t = Instant::now();
+        for _ in 0..100 {
+            sf.move_node(0, fchild, 0.5, 0.5).unwrap();
+        }
+        drag_frm_v.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    println!(
+        "SPEED_PR42: open={:.2} type100={:.2} drag_flat100={:.2} drag_conn100={:.2} drag_grp100={:.2} drag_frm100={:.2} lower1={:.2}",
+        median(open_v),
+        median(type_v),
+        median(drag_flat_v),
+        median(drag_conn_v),
+        median(drag_grp_v),
+        median(drag_frm_v),
+        median(lower_v)
+    );
+
+    for n in [500usize, 2000, 4000] {
+        let xml = make_flat_xml(n);
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let id = s.pages()[0].nodes[0].id;
+        s.move_node(0, id, 5.0, 5.0).unwrap();
+        let mut sv = vec![];
+        let mut pv = vec![];
+        for _ in 0..5 {
+            let t = Instant::now();
+            let out = write_drawio(&s).unwrap();
+            sv.push(t.elapsed().as_secs_f64() * 1000.0);
+            let t2 = Instant::now();
+            let _ = parse(out.as_bytes()).unwrap();
+            pv.push(t2.elapsed().as_secs_f64() * 1000.0);
+        }
+        println!(
+            "SAVE_PR42[{n}]: save_ms={:.2} parse_only_ms={:.2}",
+            median(sv),
+            median(pv)
+        );
+    }
+}

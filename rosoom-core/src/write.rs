@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Deterministic, injection-safe `.svg` and multi-page `.drawio` (`<mxfile>`) serializers.
 
-use crate::Color;
 use crate::edit::{DiagramSession, NodeKind, compute_edge_points};
+use crate::{Box2, Color};
 use anyhow::{Context, Result, ensure};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -191,7 +191,28 @@ pub fn write_svg_with_options(
         .pages()
         .get(page_idx)
         .ok_or_else(|| anyhow::anyhow!("page index out of bounds"))?;
-    let view = page.picture_bounds();
+    svg_view(page, page.picture_bounds(), options)
+}
+pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
+    let page = session
+        .pages()
+        .get(page_idx)
+        .context("page index out of bounds")?;
+    svg_view(page, region, Default::default())
+}
+fn svg_view(
+    page: &crate::edit::DiagramPage,
+    view: Box2,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
+    ensure!(
+        view.w > 0.
+            && view.h > 0.
+            && [view.x, view.y, view.w, view.h]
+                .iter()
+                .all(|v| v.is_finite()),
+        "invalid SVG viewport"
+    );
     let mut out = String::with_capacity(2048);
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -220,22 +241,7 @@ pub fn write_svg_with_options(
             ""
         };
         out.push_str(&format!("<g{tf}{family}>"));
-        let fill_attr = match node.fill {
-            Some(c) => {
-                let (h, a) = hex_rgba(c);
-                format!("fill=\"{h}\" fill-opacity=\"{a:.3}\"")
-            }
-            None => "fill=\"none\"".to_string(),
-        };
-        let (sh, sa) = hex_rgba(node.stroke);
-        let stroke_attr = if node.stroke_width > 0.0 {
-            format!(
-                "stroke=\"{sh}\" stroke-opacity=\"{sa:.3}\" stroke-width=\"{}\"",
-                node.stroke_width
-            )
-        } else {
-            "stroke=\"none\"".to_string()
-        };
+        let mut caption = node.caption_bounds();
         if let Some(tree) = node.logo()? {
             svg_logo(&mut out, &mut logos, &tree, b)?;
         } else if node.picture.is_none()
@@ -244,78 +250,56 @@ pub fn write_svg_with_options(
             let sign =
                 crate::cloud::colored_symbol(crate::cloud::category(raw), options.frame_ink(page))?;
             svg_logo(&mut out, &mut logos, &sign, b)?;
-        } else if node.picture.as_ref().is_none_or(|p| p.label) {
-            match node.kind {
-                NodeKind::Rectangle => {
-                    out.push_str(&format!(
-                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {fill_attr} {stroke_attr}/>",
-                    b.x, b.y, b.w, b.h
-                ));
+        } else if node.kind != NodeKind::TextBox && node.picture.as_ref().is_none_or(|p| p.label) {
+            use std::fmt::Write;
+            use usvg::tiny_skia_path::PathSegment::*;
+            let g = node.outline()?;
+            if node.frame.is_none() && node.picture.is_none() {
+                caption = g.text_rect;
+            }
+            for layer in g.layers {
+                let mut attrs = String::new();
+                if let Some(crate::Fill::Solid(c)) = layer.fill {
+                    let (h, a) = hex_rgba(c);
+                    write!(attrs, r#"fill="{h}" fill-opacity="{a:.3}""#)?;
+                } else {
+                    attrs.push_str(r#"fill="none""#);
                 }
-                NodeKind::RoundedRect => {
-                    let rx = if node.frame.is_some() {
-                        8.
-                    } else {
-                        node.radius.unwrap_or((b.w.min(b.h) * 0.12).min(12.))
-                    };
-                    out.push_str(&format!(
-                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{rx}\" ry=\"{rx}\" {fill_attr} {stroke_attr}/>",
-                    b.x, b.y, b.w, b.h
-                ));
+                if layer.rule == crate::FillRule::EvenOdd {
+                    attrs.push_str(r#" fill-rule="evenodd""#);
                 }
-                NodeKind::Ellipse => {
-                    out.push_str(&format!(
-                    "<ellipse cx=\"{cx}\" cy=\"{cy}\" rx=\"{}\" ry=\"{}\" {fill_attr} {stroke_attr}/>",
-                    b.w * 0.5,
-                    b.h * 0.5
-                ));
+                if let Some(st) = layer.stroke {
+                    let (h, a) = hex_rgba(st.color);
+                    write!(
+                        attrs,
+                        r#" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}""#,
+                        st.width
+                    )?;
                 }
-                NodeKind::Diamond => {
-                    out.push_str(&format!(
-                        "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
-                        cx,
-                        b.y,
-                        b.x + b.w,
-                        cy,
-                        cx,
-                        b.y + b.h,
-                        b.x,
-                        cy
-                    ));
+                if crate::shapes::key(&node.source_style) == "triangle" {
+                    let points = layer
+                        .path
+                        .points()
+                        .iter()
+                        .map(|p| format!("{},{}", p.x, p.y))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    write!(out, r#"<polygon points="{points}" {attrs}/>"#)?;
+                    continue;
                 }
-                NodeKind::Parallelogram => {
-                    let skew = b.w * 0.18;
-                    out.push_str(&format!(
-                        "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
-                        b.x + skew,
-                        b.y,
-                        b.x + b.w,
-                        b.y,
-                        b.x + b.w - skew,
-                        b.y + b.h,
-                        b.x,
-                        b.y + b.h
-                    ));
+                out.push_str(r#"<path d=""#);
+                for segment in layer.path.segments() {
+                    match segment {
+                        MoveTo(p) => write!(out, "M{} {}", p.x, p.y)?,
+                        LineTo(p) => write!(out, "L{} {}", p.x, p.y)?,
+                        QuadTo(p, q) => write!(out, "Q{} {} {} {}", p.x, p.y, q.x, q.y)?,
+                        CubicTo(p, q, r) => {
+                            write!(out, "C{} {} {} {} {} {}", p.x, p.y, q.x, q.y, r.x, r.y)?
+                        }
+                        Close => out.push('Z'),
+                    }
                 }
-                NodeKind::Cylinder => {
-                    let ry = (b.h * 0.14).min(18.0);
-                    out.push_str(&format!(
-                    "<path d=\"M {} {} A {} {} 0 0 1 {} {} L {} {} A {} {} 0 0 1 {} {} Z\" {fill_attr} {stroke_attr}/>",
-                    b.x,
-                    b.y + ry,
-                    b.w * 0.5,
-                    ry,
-                    b.x + b.w,
-                    b.y + ry,
-                    b.x + b.w,
-                    b.y + b.h - ry,
-                    b.w * 0.5,
-                    ry,
-                    b.x,
-                    b.y + b.h - ry
-                ));
-                }
-                NodeKind::TextBox => {}
+                write!(out, r#"" {attrs}/>"#)?;
             }
         }
         {
@@ -368,7 +352,7 @@ pub fn write_svg_with_options(
                     }
                 }
             }
-            let (mut cx, cy) = node.caption_bounds().center();
+            let (mut cx, cy) = caption.center();
             let mut anchor = "middle";
             if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
                 let rtl = crate::edit::label_rtl(node.rtl, &node.label);
@@ -614,20 +598,36 @@ pub(crate) fn canonical_page(
             node.label.len() <= crate::edit::MAX_LABEL_BYTES,
             "node label exceeds reader 4,096-byte cap"
         );
-        let mut style = node.kind.drawio_style().to_string();
-        if node.headline {
+        let mut style = String::new();
+        if node.source_style.is_empty() {
+            style.push_str(node.kind.drawio_style())
+        } else {
+            style.push_str(&node.source_style)
+        }
+        if node.headline && !node.source_style.contains("fontStyle=") {
             style.push_str("fontFamily=Alexandria;fontStyle=1;");
         }
         if !node.headline && node.font_family == "Alexandria" {
             style.push_str("fontFamily=Alexandria;");
         }
         if let Some(radius) = node.radius {
+            style = style
+                .split(';')
+                .filter(|s| {
+                    !s.is_empty()
+                        && !s.starts_with("arcSize=")
+                        && !s.starts_with("absoluteArcSize=")
+                })
+                .collect::<Vec<_>>()
+                .join(";");
+            style.push(';');
             style.push_str(&format!("absoluteArcSize=1;arcSize={};", radius * 2.));
         }
+        let inherited = node.source_style.has_opacity();
         if let Some(fill) = node.fill {
             let (h, a) = hex_rgba(fill);
             style.push_str(&format!("fillColor={h};"));
-            if fill[3] < 255 {
+            if inherited || fill[3] < 255 {
                 style.push_str(&format!("fillOpacity={};", (a * 100.0).round() as u32));
             }
         } else {
@@ -635,17 +635,22 @@ pub(crate) fn canonical_page(
         }
         let (sh, sa) = hex_rgba(node.stroke);
         style.push_str(&format!(
-            "strokeColor={sh};strokeWidth={};fontSize={};spacing={};",
-            node.stroke_width,
-            node.font_size,
-            if node.frame.is_some() { 12 } else { 6 }
+            "strokeColor={sh};strokeWidth={};fontSize={};",
+            node.stroke_width, node.font_size
         ));
-        if node.stroke[3] < 255 {
+        if !node.source_style.has_spacing() {
+            style.push_str(if node.frame.is_some() {
+                "spacing=12;"
+            } else {
+                "spacing=6;"
+            });
+        }
+        if inherited || node.stroke[3] < 255 {
             style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
         }
         let (th, ta) = hex_rgba(node.text_color);
         style.push_str(&format!("fontColor={th};"));
-        if node.text_color[3] < 255 {
+        if inherited || node.text_color[3] < 255 {
             style.push_str(&format!("textOpacity={};", (ta * 100.0).round() as u32));
         }
         if let Some(rtl) = node.rtl {
@@ -735,8 +740,11 @@ pub(crate) fn canonical_page(
             .and_then(|id| page.nodes.iter().find(|n| n.id == id))
         {
             parent = format!("n{}", container.id);
-            b.x -= container.bounds.x;
-            b.y -= container.bounds.y;
+            // The stored position belongs to the logical node. The fitted
+            // image inside it still needs the inset in parent coordinates.
+            let (x, y) = node.relative_to(container.bounds);
+            b.x = x + (b.x - node.bounds.x);
+            b.y = y + (b.y - node.bounds.y);
         }
         out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
         escape_xml_attr(&node.label, &mut out);
@@ -899,19 +907,31 @@ pub(crate) fn canonical_page(
             "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
                  <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
         ));
-        if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point.map(local)) {
+        if let (None, Some((sx, sy))) = (
+            edge.from_node,
+            edge.local_from.or_else(|| edge.from_point.map(local)),
+        ) {
             out.push_str(&format!(
                 "          <mxPoint x=\"{sx}\" y=\"{sy}\" as=\"sourcePoint\"/>\n"
             ));
         }
-        if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point.map(local)) {
+        if let (None, Some((tx, ty))) = (
+            edge.to_node,
+            edge.local_to.or_else(|| edge.to_point.map(local)),
+        ) {
             out.push_str(&format!(
                 "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
             ));
         }
         if !controls.is_empty() {
             out.push_str("          <Array as=\"points\">\n");
-            for (wx, wy) in controls.into_iter().map(local) {
+            for (index, point) in controls.into_iter().enumerate() {
+                let (wx, wy) = edge
+                    .local_waypoints
+                    .as_deref()
+                    .and_then(|points| points.get(index))
+                    .copied()
+                    .unwrap_or_else(|| local(point));
                 out.push_str(&format!("            <mxPoint x=\"{wx}\" y=\"{wy}\"/>\n"));
             }
             out.push_str("          </Array>\n");

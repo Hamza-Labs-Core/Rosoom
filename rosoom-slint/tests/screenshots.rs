@@ -12,6 +12,10 @@ use slint::{ComponentHandle, LogicalPosition, PhysicalSize};
 use std::{path::Path, time::Duration};
 
 fn save(ui: &impl ComponentHandle, path: &Path) {
+    save_checked(ui, path, || {});
+}
+
+fn save_checked(ui: &impl ComponentHandle, path: &Path, check: impl FnOnce()) {
     capture(ui, path);
     let name = path.file_stem().unwrap().to_str().unwrap();
     if name.starts_with("editor-") {
@@ -26,6 +30,7 @@ fn save(ui: &impl ComponentHandle, path: &Path) {
             size: double.to_logical(2.),
         });
         capture(ui, &path.with_file_name(format!("{name}@2x.png")));
+        check();
         window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1. });
         window.set_size(size);
     }
@@ -135,9 +140,14 @@ fn screenshots() {
                 } else {
                     277.
                 });
-                save(
+                save_checked(
                     &ui,
                     &dir.join(format!("editor-{locale}{detail}-{theme}.png")),
+                    || {
+                        if detail_view && !dark && !rtl {
+                            check_detail_pixels(&ui);
+                        }
+                    },
                 );
             }
             ui.invoke_fit();
@@ -195,4 +205,49 @@ fn screenshots() {
         save(&ui, &dir.join("viewer-ar-light-tooltip.png"));
     }
     ui.hide().unwrap();
+}
+
+// Compare the actual composited title and subtitle with a native-resolution
+// direct render. Exclude the selection overlay and rounded corners.
+fn check_detail_pixels(ui: &rosoom_slint::EditorWindow) {
+    use rosoom_core::{Transform, edit::DiagramSession};
+    let session =
+        DiagramSession::from_drawio(include_bytes!("../../docs/light/Contract_approval.drawio"))
+            .unwrap();
+    let page = session.pages()[0].lower().unwrap();
+    let scale = 1.924 * 2.;
+    let (left, top) = (
+        (412_f32 * scale).round() as i32,
+        (234_f32 * scale).round() as i32,
+    );
+    let (w, h) = (710, 250);
+    let direct = rosoom_render::render_surface(
+        &page,
+        w,
+        h,
+        Transform::from_row(scale, 0., 0., scale, -(left as f32), -(top as f32)),
+        &rosoom_render::LocalText,
+        &|| false,
+        true,
+    )
+    .unwrap();
+    let shot = ui.window().take_snapshot().unwrap();
+    let x = ((ui.get_sheet_x() * 2.).round() as i32 + left) as usize;
+    let y = ((ui.get_sheet_y() * 2.).round() as i32 + top) as usize;
+    let mut mismatches = 0;
+    let mut ink = 0;
+    for (i, pixel) in direct.pixmap.pixels().iter().enumerate() {
+        let index = (y + i / w as usize) * shot.width() as usize + x + i % w as usize;
+        let actual = shot.as_slice()[index];
+        ink += usize::from(pixel.red() < 180);
+        mismatches += usize::from(
+            actual.r.abs_diff(pixel.red()) > 3
+                || actual.g.abs_diff(pixel.green()) > 3
+                || actual.b.abs_diff(pixel.blue()) > 3,
+        );
+    }
+    assert!(
+        ink > 1000 && mismatches < ink / 100,
+        "{mismatches} pixels differ for {ink} ink pixels"
+    );
 }

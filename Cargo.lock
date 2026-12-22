@@ -3913,7 +3913,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.8"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3934,7 +3934,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.8"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3942,6 +3942,7 @@ dependencies = [
  "nosos-text",
  "resvg",
  "rosoom-core",
+ "roxmltree",
 ]
 
 [[package]]
@@ -3958,7 +3959,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.8"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
