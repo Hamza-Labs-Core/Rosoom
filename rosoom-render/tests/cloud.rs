@@ -193,7 +193,7 @@ fn regional_service() -> anyhow::Result<()> {
                 true,
             );
             for (x, y, text) in [
-                (165., 372., "HTTPS"),
+                (232., 372., "HTTPS"),
                 (776., 578., l("manages", "يدير")),
                 (1188., 577., l("metrics", "مقاييس")),
                 (1197., 281., l("sync", "مزامنة")),
