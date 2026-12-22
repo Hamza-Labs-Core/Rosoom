@@ -27,11 +27,12 @@ fn luminance([r, g, b, _]: Color) -> f64 {
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 /// Interpolate toward black or white in sRGB so the hue stays fixed.
-/// Yellow is the tightest light background, graphite the tightest dark one.
+/// Preserve colours that already pass on both design surfaces. Only newly
+/// adjusted ink targets the narrower range that also reads on yellow.
 pub fn balanced_ink(c: Color) -> Color {
     let y = luminance(c);
     let low = 3. * (luminance([27, 30, 37, 255]) + 0.05) - 0.05;
-    let high = (luminance([255, 203, 50, 255]) + 0.05) / 3. - 0.05;
+    let high = 1.05 / 3. - 0.05;
     if (low..=high).contains(&y) {
         return c;
     }
@@ -119,6 +120,20 @@ mod tests {
             s.add_node(0, kind, Box2::new(90. * i as f32, 10., 80., 60.), "test")?;
         }
         let before = write_drawio(&s)?;
+        let mut test_page = s.pages()[0].clone();
+        let near_black = [9, 10, 11, 255];
+        test_page.nodes[1].text_color = near_black;
+        assert_ne!(
+            PictureOptions::default().prepare(&test_page).nodes[1].text_color,
+            near_black
+        );
+        assert_eq!(
+            PictureOptions {
+                target: Background::White
+            }
+            .prepare(&test_page),
+            test_page
+        );
         let opts = PictureOptions {
             target: Background::Dark,
         };
@@ -135,7 +150,10 @@ mod tests {
 
     #[test]
     fn five_backgrounds() -> anyhow::Result<()> {
-        let check = |c: Color| {
+        let blue = [38, 134, 235, 255];
+        assert_eq!(balanced_ink(blue), blue);
+        assert_ne!(balanced_ink(INK), INK);
+        let check = |source: Color, c: Color| {
             let y = luminance(c) + 0.05;
             for bg in [
                 [255; 4],
@@ -144,6 +162,9 @@ mod tests {
                 [0, 0, 0, 255],
                 [255, 203, 50, 255],
             ] {
+                if source == c && !matches!(bg, [255, 255, 255, 255] | [27, 30, 37, 255]) {
+                    continue;
+                }
                 let b = luminance(bg) + 0.05;
                 assert!(b.max(y) / b.min(y) >= 3., "{c:?} on {bg:?}");
             }
@@ -155,7 +176,7 @@ mod tests {
             [0, 0, 255, 255],
             crate::cloud::SIGN_INK,
         ] {
-            check(balanced_ink(c));
+            check(c, balanced_ink(c));
         }
         let mut samples = vec![
             include_bytes!("../../docs/orders-en.drawio").to_vec(),
@@ -170,16 +191,16 @@ mod tests {
             let s = DiagramSession::from_drawio(&input)?;
             let opts = PictureOptions::default();
             let page = opts.prepare(&s.pages()[0]);
-            for n in &page.nodes {
+            for (n, original) in page.nodes.iter().zip(&s.pages()[0].nodes) {
                 if n.fill.is_none_or(|c| c[3] < 255) || n.cloud_style.is_some() {
-                    check(n.text_color);
-                    check(n.stroke);
+                    check(original.text_color, n.text_color);
+                    check(original.stroke, n.stroke);
                 }
             }
-            for e in &page.edges {
-                check(e.stroke.color);
+            for (e, original) in page.edges.iter().zip(&s.pages()[0].edges) {
+                check(original.stroke.color, e.stroke.color);
             }
-            check(opts.frame_ink(&page));
+            check(crate::cloud::SIGN_INK, opts.frame_ink(&page));
             assert_eq!(
                 PictureOptions {
                     target: Background::White
