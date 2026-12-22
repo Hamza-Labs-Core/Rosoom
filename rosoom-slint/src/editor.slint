@@ -16,7 +16,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all }
 export enum Gesture { down, drag, up, cancel }
 export enum Field { outline, subtitle, title, radius, curve, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink }
 export struct RasterTile { left:int, top:int, art:image }
@@ -122,7 +122,7 @@ component Inspector inherits Rectangle {
                 padding: 12px; spacing: 8px;
                 Caption { text:Tokens.rtl ? "الخصائص" : "Properties"; }
                 PropertyRow { caption:Tokens.rtl ? "النوع" : "Type";
-                    value:root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text"][root.item.kind]; }
+                    value:root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص","مجموعة"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text","Group"][root.item.kind]; }
                 outline-entry := Entry {
                     label:Tokens.rtl ? "لون الحد" : "Outline"; value:root.item.outline;
                     enabled:!root.frozen && !root.item.text-box && (root.item.node || root.item.edge);
@@ -437,6 +437,27 @@ export component EditorWindow inherits Window {
     in property <int> edges;
     in property <Selection> selection;
     in property <[BoxView]> boxes;
+    in property <BoxView> marquee;
+    in-out property <bool> duplicate-drag;
+    in-out property <float> paste-x: root.doc-width / 2;
+    in-out property <float> paste-y: root.doc-height / 2;
+    private property <length> menu-x;
+    private property <length> menu-y;
+    private property <int> menu-row;
+    private property <[Command]> actions: [Command.copy,Command.cut,Command.paste,Command.duplicate,Command.group,Command.ungroup,Command.select-all,Command.remove];
+    private property <[string]> captions: root.rtl ? ["نسخ","قص","لصق","تكرار","تجميع","فك التجميع","تحديد الكل","حذف"] : ["Copy","Cut","Paste","Duplicate","Group","Ungroup","Select all","Delete"];
+    private property <[string]> shortcuts: ["Ctrl+C","Ctrl+X","Ctrl+V","Ctrl+D","Ctrl+G","Ctrl+Shift+G","Ctrl+A","Delete"];
+    function show-actions(x:length,y:length) {
+        root.menu-row = 0;
+        root.menu-x = clamp(x,0px,max(0px,stage.width - 218px));
+        root.menu-y = clamp(y,0px,max(0px,stage.height - 272px));
+        actions-menu.show();
+    }
+    function choose-action(i:int) {
+        actions-menu.close();
+        keys.focus();
+        root.command(root.actions[i]);
+    }
     in property <[PointView]> ports;
     in property <[PointView]> route;
     // Zero tracks the available space. Positive values are logical pixels per unit.
@@ -639,7 +660,14 @@ export component EditorWindow inherits Window {
         { id: 37, ar: "ترتيب الأشكال", en: "Arrange", keys: "" },
         { id: 38, ar: "ألوان المخطط", en: "Diagram theme", keys: "" },
         { id: 35, ar: "تبديل المحاذاة الذكية", en: "Toggle smart guides", keys: "" },
-        { id: 34, ar: "التحقق من وجود تحديثات", en: "Check for updates", keys: "" },
+        { id: 39, ar: "نسخ", en: "Copy", keys: "Ctrl+C" },
+        { id: 40, ar: "قص", en: "Cut", keys: "Ctrl+X" },
+        { id: 41, ar: "لصق", en: "Paste", keys: "Ctrl+V" },
+        { id: 42, ar: "تكرار", en: "Duplicate", keys: "Ctrl+D" },
+        { id: 43, ar: "تجميع", en: "Group", keys: "Ctrl+G" },
+        { id: 44, ar: "فك التجميع", en: "Ungroup", keys: "Ctrl+Shift+G" },
+        { id: 45, ar: "تحديد الكل", en: "Select all", keys: "Ctrl+A" },
+        { id: 36, ar: "التحقق من وجود تحديثات", en: "Check for updates", keys: "" },
     ];
     public function open-palette() {
         if !root.design-open && !root.confirm-close && !root.dialog-open && !root.update-installing { titlebar.open-palette(); }
@@ -675,6 +703,7 @@ export component EditorWindow inherits Window {
         else if id == 31 { if root.selection.edge { root.command(Command.end-arrow); } }
         else if id == 32 { root.toggle-theme(); }
         else if id == 33 { root.toggle-language(); }
+        else if id >= 39 && id <= 45 { root.command(root.actions[id - 39]); }
         else if id == 34 { root.check-updates(); }
         else if id == 35 { root.guides = !root.guides; }
         else if id == 36 { root.actual-size(); }
@@ -832,6 +861,17 @@ export component EditorWindow inherits Window {
                     if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
                     if !root.confirm-close && !root.dialog-open && !root.has-inline-focus && !root.has-composition {
+                        if root.renaming < 0 {
+                            if e.modifiers.shift && e.text == Key.F10 { root.show-actions(stage.width/2,stage.height/2); return accept; }
+                            if e.modifiers.control || e.modifiers.meta {
+                                if e.text == "c" || e.text == "C" || e.text == "ؤ" { root.command(Command.copy);return accept; }
+                                if e.text == "x" || e.text == "X" || e.text == "ء" { root.command(Command.cut);return accept; }
+                                if e.text == "v" || e.text == "V" || e.text == "ر" { root.command(Command.paste);return accept; }
+                                if e.text == "d" || e.text == "D" || e.text == "ي" { root.command(Command.duplicate);return accept; }
+                                if e.text == "a" || e.text == "A" || e.text == "ش" { root.command(Command.select-all);return accept; }
+                                if e.text == "g" || e.text == "G" || e.text == "ل" { root.command(e.modifiers.shift ? Command.ungroup : Command.group);return accept; }
+                            }
+                        }
                         if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt && root.focus-update-banner() { return accept; }
                         if e.modifiers.alt && !e.modifiers.control && (e.text == "u" || e.text == "U" || e.text == "ع") && root.focus-update-banner() { return accept; }
                     }
@@ -1098,7 +1138,7 @@ export component EditorWindow inherits Window {
                             clip: true;
                             x: root.rtl ? 0px : parent.width - self.width;
                             item: root.selection;
-                            frozen: root.update-installing || !root.inspector-open;
+                            frozen: root.update-installing || !root.inspector-open || root.selection.kind == 7;
                             edit(f,v) => { root.edit(f,v); }
                             stage-edit(f,v) => { root.stage-edit(f,v); }
                             commit => { return root.flush(); }
@@ -1137,7 +1177,7 @@ export component EditorWindow inherits Window {
                                 width: b.w * root.scale * 1px + 8px; height: b.h * root.scale * 1px + 8px;
                                 transform-rotation: b.angle * 1deg;
                                 border-width: 1px; border-radius: 5px; border-color: Tokens.accent;
-                                if !root.connecting: Rectangle {
+                                if !root.connecting && root.boxes.length == 1 && root.selection.kind != 7: Rectangle {
                                     for k in 9: Rectangle {
                                         visible: k != 4;
                                         x: mod(k,3) * parent.width/2 - 3px; y: floor(k/3) * parent.height/2 - 3px;
@@ -1155,7 +1195,40 @@ export component EditorWindow inherits Window {
                                 transform-origin: {x: 0px, y: 1px}; transform-rotation: pt.angle * 1deg;
                                 if !root.selection.curved || i == 0 || i == root.route.length - 1: Rectangle { x: -3px; y: -2px; width: 6px; height: 6px; border-radius: 3px; background: Tokens.accent; }
                             }
+                            if root.marquee.w > 0 && root.marquee.h > 0: Rectangle {
+                                x:sheet.x + root.marquee.left * root.scale * 1px;
+                                y:sheet.y + root.marquee.top * root.scale * 1px;
+                                width:root.marquee.w * root.scale * 1px;
+                                height:root.marquee.h * root.scale * 1px;
+                                border-color:Tokens.accent-ink; border-width:1px; background:Tokens.accent.with-alpha(0.14);
+                            }
+                            actions-menu := PopupWindow {
+                                x:root.menu-x; y:root.menu-y; width:218px; height:272px;
+                                close-policy:close-on-click-outside;
+                                Rectangle { background:Tokens.popover; border-radius:8px; border-color:Tokens.border-strong; border-width:1px; }
+                                action-keys := FocusScope {
+                                    init => {self.focus();}
+                                    key-pressed(e) => {
+                                        if e.text == Key.Escape { actions-menu.close(); keys.focus(); return accept; }
+                                        if e.text == Key.DownArrow { root.menu-row = mod(root.menu-row + 1,8); return accept; }
+                                        if e.text == Key.UpArrow { root.menu-row = mod(root.menu-row + 7,8); return accept; }
+                                        if e.text == Key.Return || e.text == " " { root.choose-action(root.menu-row);return accept; }
+                                        return reject;
+                                    }
+                                    for caption[i] in root.captions: Rectangle {
+                                        x:6px; y:8px + i * 32px; width:206px; height:32px; border-radius:5px;
+                                        background:root.menu-row == i ? Tokens.accent-soft : transparent;
+                                        accessible-role:button; accessible-label:caption + " " + root.shortcuts[i];
+                                        accessible-action-default => {root.choose-action(i);}
+                                        Caption {x:10px;width:parent.width - 20px;text:caption;}
+                                        Text {x:10px;width:parent.width - 20px;horizontal-alignment:root.rtl ? left : right;vertical-alignment:center;font-size:11px;color:Tokens.ink-body;text:root.shortcuts[i];}
+                                        TouchArea { moved => {root.menu-row=i;} clicked => {root.choose-action(i);} }
+                                    }
+                                }
+                            }
                             canvas := TouchArea {
+                                property <bool> moved-far;
+                                function remember() { root.paste-x=self.px; root.paste-y=self.py; }
                                 property <float> px: (self.mouse-x - sheet.x)/1px/root.scale;
                                 property <float> py: (self.mouse-y - sheet.y)/1px/root.scale;
                                 property <PointerEventButton> button: PointerEventButton.other;
@@ -1168,15 +1241,27 @@ export component EditorWindow inherits Window {
                                         keys.focus();
                                         if e.button == PointerEventButton.middle || e.button == PointerEventButton.right {
                                             self.button = e.button;
+                                            self.moved-far=false;
                                             self.origin-x = self.mouse-x - root.pan-x;
                                             self.origin-y = self.mouse-y - root.pan-y;
                                         } else if e.button == PointerEventButton.left {
                                             self.button = e.button;
+                                            root.duplicate-drag=e.modifiers.alt; self.remember();
                                             root.pointer(Gesture.down,self.px,self.py,e.modifiers.shift);
                                         }
                                     }
                                     if e.kind == PointerEventKind.up && e.button == self.button {
                                         if self.button == PointerEventButton.left { root.pointer(Gesture.up,self.px,self.py,e.modifiers.shift); }
+                                        if self.button == PointerEventButton.right && !self.moved-far {
+                                            self.remember();
+                                            root.duplicate-drag=false;
+                                            if !root.connecting {
+                                                root.pointer(Gesture.down,self.px,self.py,false);
+                                                root.pointer(Gesture.up,self.px,self.py,false);
+                                            }
+                                            root.show-actions(self.mouse-x,self.mouse-y);
+                                        }
+                                        root.duplicate-drag=false;
                                         self.button = PointerEventButton.other;
                                     }
                                     if e.kind == PointerEventKind.cancel {
@@ -1186,8 +1271,10 @@ export component EditorWindow inherits Window {
                                 }
                                 moved => {
                                     if root.update-installing { return; }
+                                    self.remember();
                                     if self.button == PointerEventButton.left { root.pointer(Gesture.drag,self.px,self.py,false); }
                                     else if self.button == PointerEventButton.middle || self.button == PointerEventButton.right {
+                                        self.moved-far=true;
                                         root.pan-view(self.mouse-x - self.origin-x, self.mouse-y - self.origin-y);
                                     }
                                 }

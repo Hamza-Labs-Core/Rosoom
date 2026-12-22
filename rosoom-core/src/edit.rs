@@ -707,6 +707,7 @@ pub struct DiagramNode {
     pub font_family: &'static str,
     pub text_color: Color,
     pub locked: bool,
+    pub group: bool,
     /// Immediate parent vertex. Bounds remain in page coordinates while editing.
     pub group_id: Option<u64>,
     pub art: Option<crate::SvgTree>,
@@ -1511,6 +1512,7 @@ impl DiagramSession {
             font_family: "",
             text_color: INK,
             locked: false,
+            group: false,
             group_id: parent,
             cloud_style: None,
             art: None,
@@ -1595,21 +1597,44 @@ impl DiagramSession {
         dx: f32,
         dy: f32,
     ) -> Result<Vec<u64>> {
+        self.paste_cells(page, layer, nodes, &[], (dx, dy), &[])
+    }
+
+    fn paste_cells(
+        &mut self,
+        page: usize,
+        layer: usize,
+        nodes: &[DiagramNode],
+        edges: &[DiagramEdge],
+        (dx, dy): (f32, f32),
+        layers: &[Layer],
+    ) -> Result<Vec<u64>> {
         ensure!(
-            !nodes.is_empty() && nodes.len() <= MAX_CELLS_PER_PAGE,
+            (!nodes.is_empty() || !edges.is_empty())
+                && nodes.len() + edges.len() <= MAX_CELLS_PER_PAGE,
             "invalid selection size"
         );
         let labels = nodes
             .iter()
             .map(|n| n.label.len())
             .fold(0usize, usize::saturating_add);
-        self.check_insert(page, layer, nodes.len(), labels)?;
+        let labels = edges
+            .iter()
+            .fold(labels, |sum, e| sum.saturating_add(e.label.len()));
+        self.check_insert(page, layer, nodes.len() + edges.len(), labels)?;
         let markup = self
             .pages
             .iter()
             .flat_map(|p| &p.nodes)
             .chain(nodes)
             .filter_map(|n| n.html_label.as_deref())
+            .chain(
+                self.pages
+                    .iter()
+                    .flat_map(|p| &p.edges)
+                    .chain(edges)
+                    .filter_map(|e| e.html_label.as_deref()),
+            )
             .map(str::len)
             .fold(0usize, usize::saturating_add);
         ensure!(
@@ -1640,6 +1665,39 @@ impl DiagramSession {
             );
         }
         let mut dest = self.pages[page].clone();
+        let mut layer_map = HashMap::new();
+        let used: std::collections::BTreeSet<_> = nodes
+            .iter()
+            .map(|n| n.layer)
+            .chain(edges.iter().map(|e| e.layer))
+            .collect();
+        if used.len() > 1 && !layers.is_empty() {
+            for i in used {
+                let source = layers.get(i).context("missing source layer")?;
+                let target = if let Some(index) = dest
+                    .layers
+                    .iter()
+                    .position(|l| l.name == source.name && l.editable())
+                {
+                    index
+                } else {
+                    dest.layers.push(Layer {
+                        name: source.name.clone(),
+                        hidden: false,
+                        locked: false,
+                    });
+                    dest.layers.len() - 1
+                };
+                layer_map.insert(i, target);
+            }
+        }
+        let added = &dest.layers[self.pages[page].layers.len()..];
+        self.check_insert(
+            page,
+            layer,
+            nodes.len() + edges.len() + added.len(),
+            labels + added.iter().map(|l| l.name.len()).sum::<usize>(),
+        )?;
         let mut pasted = Vec::with_capacity(nodes.len());
         for source in nodes {
             let mut n = source.clone();
@@ -1648,13 +1706,37 @@ impl DiagramSession {
             n.bounds.x += dx;
             n.bounds.y += dy;
             validate_box(n.bounds)?;
-            n.layer = layer;
+            n.layer = *layer_map.get(&source.layer).unwrap_or(&layer);
             n.group_id = source
                 .group_id
                 .and_then(|id| ids.get(&id).copied())
-                .or_else(|| self.pages[page].container(n.bounds, layer));
+                .or_else(|| self.pages[page].container(n.bounds, n.layer));
             pasted.push(n.id);
             dest.nodes.push(n);
+        }
+        for source in edges {
+            let mut e = source.clone();
+            e.id = next;
+            next = next.checked_add(1).context("id overflow")?;
+            e.layer = *layer_map.get(&source.layer).unwrap_or(&layer);
+            e.group_id = e.group_id.and_then(|i| ids.get(&i).copied());
+            for (id, _) in [&mut e.from_node, &mut e.to_node].into_iter().flatten() {
+                *id = *ids.get(id).context("missing copied terminal")?;
+            }
+            for (x, y) in e
+                .waypoints
+                .iter_mut()
+                .chain(e.from_point.iter_mut())
+                .chain(e.to_point.iter_mut())
+            {
+                *x += dx;
+                *y += dy;
+                ensure!(
+                    x.abs() <= MAX_COORD && y.abs() <= MAX_COORD,
+                    "invalid paste position"
+                );
+            }
+            dest.edges.push(e);
         }
         dest.parent_first()?;
         self.checkpoint();
@@ -3658,3 +3740,5 @@ mod tests {
         assert!(s.redo());
     }
 }
+
+mod selection;

@@ -1429,10 +1429,13 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     cell_label(c).is_empty() && !st.contains_key("rotation"),
                     "unsupported group content"
                 );
-                simplified = true;
-                continue;
+                if field(geom, "width").is_none() || field(geom, "height").is_none() {
+                    simplified = true;
+                    continue;
+                }
             }
             let kind = match key {
+                "group" => NodeKind::Rectangle,
                 "text" => NodeKind::TextBox,
                 "ellipse" => NodeKind::Ellipse,
                 "rhombus" => NodeKind::Diamond,
@@ -1555,6 +1558,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 },
                 text_color: paint("fontColor", "textOpacity", INK),
                 locked: false,
+                group: key == "group",
                 group_id: None,
                 cloud_style: (icon.is_some() || sign.is_some() || product.is_some())
                     .then(|| raw.into()),
@@ -1571,6 +1575,12 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     None
                 },
             });
+            if key == "group" {
+                let n = page.nodes.last_mut().unwrap();
+                n.fill = None;
+                n.stroke_width = 0.;
+                n.stroke = [0; 4];
+            }
             next_id += 1;
         }
         // Bare draw.io groups have no editable shape. Keep the closest

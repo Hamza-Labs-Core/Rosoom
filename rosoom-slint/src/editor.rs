@@ -19,6 +19,7 @@ use std::{
 
 // src/editor.slint, compiled by build.rs with the Maktab-Kit library.
 slint::include_modules!();
+mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
 #[path = "shape_window.rs"]
@@ -158,6 +159,8 @@ struct Cursor {
     connecting: bool,
     source: Option<(u64, Port)>,
     drag: Option<Drag>,
+    marquee: Option<Point>,
+    duplicate: bool,
 }
 
 struct PendingEdit {
@@ -377,7 +380,7 @@ impl Editor {
                 first_line: first.into(),
                 subtitle: sub.into(),
                 node: true,
-                kind: n.kind as i32,
+                kind: if n.group { 7 } else { n.kind as i32 },
                 radius: n.radius.unwrap_or(n.bounds.h.min(n.bounds.w) / 6.),
                 outline: outline(n.stroke),
                 text_box: n.kind == NodeKind::TextBox,
@@ -702,7 +705,9 @@ impl Editor {
         let prev_session = self.session.clone();
         let prev_page = self.page;
         let prev_cursor = self.cursor.clone();
-        let outcome = self.command(cmd).and_then(|()| self.sync_with(ui, lower));
+        let outcome = self
+            .transfer(ui, cmd)
+            .and_then(|()| self.sync_with(ui, lower));
         if outcome.is_err() {
             self.session = prev_session;
             self.page = prev_page;
@@ -754,7 +759,7 @@ impl Editor {
                 if let Some(id) = self.cursor.edge {
                     self.session.delete_edge(page, id)?;
                 } else {
-                    self.session.delete_nodes(page, &self.cursor.nodes)?;
+                    self.session.remove_selection(page, &self.cursor.nodes)?;
                 }
                 self.cursor = Cursor::default();
             }
@@ -1017,26 +1022,42 @@ impl Editor {
                     }
                     return Ok(());
                 }
-                if !shift && let Some(n) = self.node() {
+                self.cursor.marquee = None;
+                self.cursor.duplicate = ui.get_duplicate_drag();
+                let hit = hit.map(|id| self.active().group_root(id));
+                if !shift
+                    && !self.cursor.duplicate
+                    && self.cursor.nodes.len() == 1
+                    && let Some(n) = self.node()
+                    && !n.group
+                {
                     let drag = Drag::begin(n, p, tolerance);
                     if drag.handle != (0., 0.) {
                         self.cursor.drag = Some(drag);
                         return Ok(());
                     }
                 }
-                if !shift {
-                    self.cursor = Cursor::default();
+                if !shift && !hit.is_some_and(|id| self.cursor.nodes.contains(&id)) {
+                    self.cursor.nodes.clear();
                 }
                 self.cursor.edge = None;
                 if let Some(id) = hit {
                     if shift && self.cursor.nodes.contains(&id) {
                         self.cursor.nodes.retain(|v| *v != id);
                     } else {
-                        self.cursor.nodes.push(id);
-                        if !shift && let Some(n) = self.node() {
+                        if !self.cursor.nodes.contains(&id) {
+                            self.cursor.nodes.push(id);
+                        }
+                        if !shift {
+                            let bounds = self
+                                .active()
+                                .selection_bounds(&self.cursor.nodes)
+                                .context("selection")?;
                             self.cursor.drag = Some(Drag {
+                                origin: p,
+                                bounds,
                                 handle: (0., 0.),
-                                ..Drag::begin(n, p, tolerance)
+                                angle: 0.,
                             });
                         }
                     }
@@ -1063,22 +1084,64 @@ impl Editor {
                         })
                         .map(|e| e.id);
                 }
+                if hit.is_none() && self.cursor.edge.is_none() {
+                    self.cursor.marquee = Some(p);
+                }
             }
             Gesture::Drag => {}
-            Gesture::Cancel => self.cursor.drag = None,
+            Gesture::Cancel => {
+                self.cursor.drag = None;
+                self.cursor.marquee = None;
+            }
             Gesture::Up => {
+                if let Some((x, y)) = self.cursor.marquee.take() {
+                    let rect = Box2::new(x.min(p.0), y.min(p.1), (p.0 - x).abs(), (p.1 - y).abs());
+                    let page = self.active();
+                    let available: std::collections::HashSet<_> =
+                        page.selectable().into_iter().collect();
+                    let add: Vec<_> = page
+                        .nodes
+                        .iter()
+                        .filter(|n| {
+                            available.contains(&n.id)
+                                && rect.contains(n.bounds.x, n.bounds.y)
+                                && rect.contains(n.bounds.x + n.bounds.w, n.bounds.y + n.bounds.h)
+                                && !self.cursor.nodes.contains(&n.id)
+                        })
+                        .map(|n| n.id)
+                        .collect();
+                    self.cursor.nodes.extend(add);
+                }
                 if let Some(drag) = self.cursor.drag.take()
                     && let Some(&id) = self.cursor.nodes.last()
                 {
+                    if p == drag.origin
+                        && self.cursor.nodes.len() > 1
+                        && let Some(hit) = self.session.hit_test_node(page, p.0, p.1)
+                    {
+                        self.cursor.nodes = vec![self.active().group_root(hit)];
+                        return Ok(());
+                    }
                     let b = self.guided(ui, drag, p);
                     if b != drag.bounds {
                         if drag.handle == (0., 0.) {
-                            self.session.move_node(
-                                page,
-                                id,
-                                b.x - drag.bounds.x,
-                                b.y - drag.bounds.y,
-                            )?;
+                            let delta = (b.x - drag.bounds.x, b.y - drag.bounds.y);
+                            if self.cursor.duplicate {
+                                self.cursor.nodes = self.session.duplicate_selection(
+                                    page,
+                                    ui.get_layer() as usize,
+                                    &self.cursor.nodes,
+                                    None,
+                                    delta,
+                                )?;
+                            } else {
+                                self.session.move_selection(
+                                    page,
+                                    &self.cursor.nodes,
+                                    delta.0,
+                                    delta.1,
+                                )?;
+                            }
                         } else {
                             self.session.resize_node(page, id, b)?;
                         }
@@ -1857,15 +1920,34 @@ fn editor_internal(
             let mut s = state.borrow_mut();
             if phase == Gesture::Drag {
                 if let Some(d) = s.cursor.drag {
-                    w.set_boxes(model(std::iter::once(box_view(
-                        s.guided(&w, d, (x, y)),
-                        d.angle,
-                    ))));
+                    let b = s.guided(&w, d, (x, y));
+                    if d.handle == (0., 0.) {
+                        w.set_boxes(model(
+                            s.active()
+                                .nodes
+                                .iter()
+                                .filter(|n| s.cursor.nodes.contains(&n.id))
+                                .map(|n| {
+                                    let mut moved = n.bounds;
+                                    moved.x += b.x - d.bounds.x;
+                                    moved.y += b.y - d.bounds.y;
+                                    box_view(moved, n.rotation_deg)
+                                }),
+                        ));
+                    } else {
+                        w.set_boxes(model(std::iter::once(box_view(b, d.angle))));
+                    }
+                } else if let Some((ax, ay)) = s.cursor.marquee {
+                    w.set_marquee(box_view(
+                        Box2::new(ax.min(x), ay.min(y), (x - ax).abs(), (y - ay).abs()),
+                        0.,
+                    ));
                 }
                 return;
             }
             w.set_error(Default::default());
             let result = s.flush().and_then(|()| s.pointer(&w, phase, (x, y), shift));
+            w.set_marquee(Default::default());
             w.set_guide_x(-1.);
             w.set_guide_y(-1.);
             if s.sync(&w).is_err() || result.is_err() {

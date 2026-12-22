@@ -1107,3 +1107,51 @@ fn shape_library_search_insert_drop_and_recent() {
     assert!(!ui.get_error().is_empty());
     assert_eq!(ui.get_nodes(), 2);
 }
+
+#[test]
+fn selection_rectangle_multimove_alt_drag_and_groups() {
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.set_guides(false);
+    for (x, y) in [("100", "100"), ("350", "100"), ("620", "350")] {
+        ui.invoke_insert(0);
+        ui.invoke_edit(Field::X, x.into());
+        ui.invoke_edit(Field::Y, y.into());
+    }
+    let select = |x, y, w, h, shift| {
+        ui.invoke_pointer(Gesture::Down, x, y, shift);
+        ui.invoke_pointer(Gesture::Drag, x + w, y + h, shift);
+        assert!(ui.get_marquee().w > 0.);
+        ui.invoke_pointer(Gesture::Up, x + w, y + h, shift);
+        assert_eq!(ui.get_marquee().w, 0.);
+    };
+    select(50., 50., 260., 180., false);
+    assert_eq!(ui.get_boxes().row_count(), 1);
+    select(320., 50., 240., 180., true);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.invoke_pointer(Gesture::Down, 150., 140., false);
+    ui.invoke_pointer(Gesture::Drag, 170., 160., false);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.invoke_pointer(Gesture::Up, 170., 160., false);
+    assert_eq!(ui.get_boxes().row_data(0).unwrap().left, 120.);
+    assert_eq!(ui.get_boxes().row_data(1).unwrap().left, 370.);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_boxes().row_data(0).unwrap().left, 100.);
+    ui.invoke_command(Command::Group);
+    assert_eq!(ui.get_boxes().row_count(), 1);
+    ui.invoke_command(Command::Ungroup);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.set_duplicate_drag(true);
+    ui.invoke_pointer(Gesture::Down, 150., 140., false);
+    ui.invoke_pointer(Gesture::Up, 150., 360., false);
+    ui.set_duplicate_drag(false);
+    assert_eq!(ui.get_nodes(), 5);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 3);
+    ui.invoke_command(Command::SelectAll);
+    assert_eq!(ui.get_boxes().row_count(), 3);
+    ui.invoke_command(Command::Duplicate);
+    assert_eq!(ui.get_nodes(), 6);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 3);
+}
