@@ -705,7 +705,7 @@ pub enum AlignOp {
 pub struct DiagramNode {
     pub id: u64,
     pub kind: NodeKind,
-    pub source_style: String,
+    pub source_style: crate::shapes::ShapeStyle,
     pub bounds: Box2,
     pub rotation_deg: f32,
     pub label: String,
@@ -774,8 +774,16 @@ pub struct DiagramPage {
 }
 
 #[derive(Clone, Debug)]
+enum Change {
+    Pages(Vec<DiagramPage>),
+    // Structural edits have their own full snapshots. By the time this
+    // change is replayed both indices refer to the original node again.
+    Node(usize, usize, Box<DiagramNode>),
+}
+
+#[derive(Clone, Debug)]
 struct Snapshot {
-    pages: Vec<DiagramPage>,
+    change: Change,
     next_id: u64,
     revision: u64,
     approx_bytes: usize,
@@ -898,53 +906,48 @@ impl DiagramSession {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo_stack.pop_back() else {
-            return false;
-        };
-        self.history_bytes = self.history_bytes.saturating_sub(prev.approx_bytes);
-        let cur_bytes = approx_pages_bytes(&self.pages);
-        if cur_bytes <= MAX_HISTORY_BYTES {
-            self.history_bytes = self.history_bytes.saturating_add(cur_bytes);
-            self.redo_stack.push_back(Snapshot {
-                pages: self.pages.clone(),
-                next_id: self.next_id,
-                revision: self.revision,
-                approx_bytes: cur_bytes,
-            });
-        } else {
-            for ev in self.redo_stack.drain(..) {
-                self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
-            }
-        }
-        self.pages = prev.pages;
-        self.next_id = prev.next_id;
-        self.revision = prev.revision;
-        self.trim_history();
-        true
+        self.replay(false)
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo_stack.pop_back() else {
+        self.replay(true)
+    }
+
+    fn replay(&mut self, redo: bool) -> bool {
+        let from = if redo {
+            &mut self.redo_stack
+        } else {
+            &mut self.undo_stack
+        };
+        let Some(mut snapshot) = from.pop_back() else {
             return false;
         };
-        self.history_bytes = self.history_bytes.saturating_sub(next.approx_bytes);
-        let cur_bytes = approx_pages_bytes(&self.pages);
-        if cur_bytes <= MAX_HISTORY_BYTES {
-            self.history_bytes = self.history_bytes.saturating_add(cur_bytes);
-            self.undo_stack.push_back(Snapshot {
-                pages: self.pages.clone(),
-                next_id: self.next_id,
-                revision: self.revision,
-                approx_bytes: cur_bytes,
-            });
+        self.history_bytes = self.history_bytes.saturating_sub(snapshot.approx_bytes);
+        std::mem::swap(&mut self.revision, &mut snapshot.revision);
+        std::mem::swap(&mut self.next_id, &mut snapshot.next_id);
+        snapshot.approx_bytes = match &mut snapshot.change {
+            Change::Pages(pages) => {
+                std::mem::swap(pages, &mut self.pages);
+                approx_pages_bytes(pages)
+            }
+            Change::Node(page, index, node) => {
+                std::mem::swap(node.as_mut(), &mut self.pages[*page].nodes[*index]);
+                node.history_size()
+            }
+        };
+        let to = if redo {
+            &mut self.undo_stack
         } else {
-            for ev in self.undo_stack.drain(..) {
-                self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
+            &mut self.redo_stack
+        };
+        if snapshot.approx_bytes <= MAX_HISTORY_BYTES {
+            self.history_bytes += snapshot.approx_bytes;
+            to.push_back(snapshot);
+        } else {
+            for old in to.drain(..) {
+                self.history_bytes = self.history_bytes.saturating_sub(old.approx_bytes);
             }
         }
-        self.pages = next.pages;
-        self.next_id = next.next_id;
-        self.revision = next.revision;
         self.trim_history();
         true
     }
@@ -977,15 +980,26 @@ impl DiagramSession {
         }
     }
 
+    fn checkpoint_node(&mut self, page: usize, index: usize) {
+        let n = &self.pages[page].nodes[index];
+        self.record(n.history_size(), Some((page, index)));
+    }
+
     fn checkpoint(&mut self) {
+        self.record(approx_pages_bytes(&self.pages), None);
+    }
+
+    fn record(&mut self, cur_bytes: usize, one: Option<(usize, usize)>) {
         for ev in self.redo_stack.drain(..) {
             self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
         }
-        let cur_bytes = approx_pages_bytes(&self.pages);
         if cur_bytes <= MAX_HISTORY_BYTES {
             self.history_bytes = self.history_bytes.saturating_add(cur_bytes);
             self.undo_stack.push_back(Snapshot {
-                pages: self.pages.clone(),
+                change: match one {
+                    Some((p, i)) => Change::Node(p, i, Box::new(self.pages[p].nodes[i].clone())),
+                    None => Change::Pages(self.pages.clone()),
+                },
                 next_id: self.next_id,
                 revision: self.revision,
                 approx_bytes: cur_bytes,
@@ -1161,7 +1175,7 @@ impl DiagramSession {
         self.pages[page_idx].nodes.push(DiagramNode {
             id,
             kind,
-            source_style: String::new(),
+            source_style: Default::default(),
             bounds,
             rotation_deg: 0.0,
             label,
@@ -1288,6 +1302,19 @@ impl DiagramSession {
         next.x += dx;
         next.y += dy;
         validate_box(next)?;
+        // A flat drawing has no dependent coordinates or frame membership to
+        // recalculate. Keep the undo snapshot, skip the second full page copy.
+        let current = &self.pages[page_idx];
+        if current.edges.is_empty()
+            && current
+                .nodes
+                .iter()
+                .all(|n| n.group_id.is_none() && n.frame.is_none())
+        {
+            self.checkpoint_node(page_idx, pos);
+            self.pages[page_idx].nodes[pos].bounds = next;
+            return Ok(());
+        }
         let page = self.pages[page_idx].translated(&[(pos, next)])?;
         self.checkpoint();
         self.pages[page_idx] = page;
@@ -1308,7 +1335,12 @@ impl DiagramSession {
         let updated = page.translated(&[(pos, new_bounds)])?;
         self.checkpoint();
         self.pages[page_idx] = updated;
-        self.pages[page_idx].nodes[pos].bounds = new_bounds;
+        let node = &mut self.pages[page_idx].nodes[pos];
+        if (new_bounds.w, new_bounds.h) != (node.bounds.w, node.bounds.h) {
+            // Detach the resized node from other instances of its old size.
+            node.source_style = node.source_style.to_string().into();
+        }
+        node.bounds = new_bounds;
         Ok(())
     }
 
@@ -1354,7 +1386,7 @@ impl DiagramSession {
             next_total <= MAX_SESSION_TEXT_BYTES,
             "session text budget exceeded"
         );
-        self.checkpoint();
+        self.checkpoint_node(page_idx, pos);
         self.pages[page_idx].nodes[pos].label = label;
         self.pages[page_idx].nodes[pos].rtl = rtl;
         Ok(())
@@ -1387,6 +1419,7 @@ impl DiagramSession {
                 }
             }
             .clamp(0., b.w),
+            "startSize" if flag("flipV=1") => (b.y + b.h - y).clamp(0., b.h),
             "startSize" => (y - b.y).clamp(0., b.h),
             "arcSize" => {
                 let radius = (x - b.x).clamp(0., short / 2.);
@@ -1429,11 +1462,20 @@ impl DiagramSession {
             crate::shapes::handles(style).contains(&name) && (0.0..=MAX_COORD).contains(&value),
             "invalid handle"
         );
-        let value = if name == "arcSize" && n.radius.is_none() {
-            value.min(50.)
-        } else {
-            value
+        let b = n.bounds;
+        let flag = |part| style.split(';').any(|p| p == part);
+        let limit = match (name, crate::shapes::key(style)) {
+            ("arcSize", _) if n.radius.is_none() && !flag("absoluteArcSize=1") => 50.,
+            ("arcSize", _) | ("size", "note") => b.w.min(b.h),
+            ("startSize", _) if flag("horizontal=0") => b.w,
+            ("width" | "base", _) => b.w,
+            ("startSize" | "height", _) | ("size", "callout") => b.h,
+            ("size", "cylinder3") => b.h / 2.,
+            ("size", "document") | ("position" | "position2", _) => 1.,
+            ("size", _) if flag("fixedSize=1") => b.w / 2.,
+            _ => 0.5,
         };
+        let value = value.min(limit);
         let mut next = style
             .split(';')
             .filter(|s| !s.is_empty() && s.split_once('=').is_none_or(|(k, _)| k != name))
@@ -1444,10 +1486,11 @@ impl DiagramSession {
         self.checkpoint();
         let node = &mut self.pages[page].nodes[pos];
         if name == "arcSize" && node.radius.is_some() {
+            node.source_style = node.source_style.to_string().into();
             node.radius = Some(value * 0.5);
             return Ok(());
         }
-        node.source_style = next;
+        node.source_style = next.into();
         Ok(())
     }
 
@@ -2079,36 +2122,11 @@ impl DiagramPage {
             } else if let Some(icon) = icon {
                 group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
             } else if node.kind != NodeKind::TextBox {
-                let adjusted;
-                let style = if let Some(r) = node.radius {
-                    adjusted = format!("{style};absoluteArcSize=1;arcSize={};", r * 2.);
-                    &adjusted
-                } else {
-                    style
-                };
-                let g = crate::shapes::geometry(style, node.bounds)?;
+                let g = node.outline()?;
                 if node.frame.is_none() {
                     label_bounds = g.text_rect;
                 }
-                let mut shapes = g.layers;
-                for sh in &mut shapes {
-                    match node.fill {
-                        Some(c) => sh.recolor(c),
-                        None => sh.fill = None,
-                    }
-                    if sh.stroke.is_some() {
-                        sh.stroke = if node.stroke_width > 0.0 {
-                            Some(Stroke {
-                                color: node.stroke,
-                                width: node.stroke_width,
-                                ..Stroke::default()
-                            })
-                        } else {
-                            None
-                        };
-                    }
-                    group_items.push(Item::Shape(sh.clone()));
-                }
+                group_items.extend(g.layers.into_iter().map(Item::Shape));
             }
             let rtl = label_rtl(node.rtl, &node.label);
             if node.frame.is_some() && node.bounds.w >= 54. && node.bounds.h >= 36. {
@@ -2414,12 +2432,7 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
                 + p.layers.iter().map(|l| l.name.len()).sum::<usize>()
                 + p.nodes
                     .iter()
-                    .map(|n| {
-                        std::mem::size_of::<DiagramNode>()
-                            + n.label.len()
-                            + n.source_style.len()
-                            + n.cloud_style.as_deref().map_or(0, str::len)
-                    })
+                    .map(DiagramNode::history_size)
                     .fold(0usize, usize::saturating_add)
                 + p.edges
                     .iter()
@@ -2460,6 +2473,13 @@ impl DiagramEdge {
     }
 }
 impl DiagramNode {
+    fn history_size(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.label.len()
+            + self.source_style.len()
+            + self.cloud_style.as_deref().map_or(0, str::len)
+    }
+
     pub(crate) fn frame_symbol(&self) -> &'static str {
         let title = self.label.to_lowercase();
         if title.contains("region") || title.contains("منطقة") {

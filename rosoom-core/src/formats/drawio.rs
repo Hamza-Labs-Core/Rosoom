@@ -793,10 +793,19 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             bail!("cyclic or deeply nested parents")
         };
         let mut ids = HashMap::new();
+        let mut last_style = None;
+        let mut outlines: HashMap<_, crate::shapes::ShapeStyle> = HashMap::new();
 
         for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
             let raw = field(c, "style").unwrap_or_default();
-            let st = style(raw);
+            // Adjacent vertices often use identical draw.io style declarations.
+            if last_style
+                .as_ref()
+                .is_none_or(|(previous, _)| *previous != raw)
+            {
+                last_style = Some((raw, style(raw)));
+            }
+            let st = &last_style.as_ref().unwrap().1;
             let key = st
                 .get("shape")
                 .copied()
@@ -877,14 +886,20 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 id: next_id,
                 kind,
                 source_style: if icon.is_some() || sign.is_some() {
-                    String::new()
+                    Default::default()
                 } else {
-                    crate::shapes::retain(raw)?
+                    let key = (raw, b.w.to_bits(), b.h.to_bits());
+                    match outlines.entry(key) {
+                        std::collections::hash_map::Entry::Occupied(e) => e.get().clone(),
+                        std::collections::hash_map::Entry::Vacant(e) => e
+                            .insert(crate::shapes::ShapeStyle::from(crate::shapes::retain(raw)?))
+                            .clone(),
+                    }
                 },
                 bounds: b,
                 rotation_deg: number("rotation", 0.)?,
                 label: content(cell_label(c), st.get("html") == Some(&"1")),
-                rtl: direction(&st),
+                rtl: direction(st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
                     .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
                 stroke: paint(

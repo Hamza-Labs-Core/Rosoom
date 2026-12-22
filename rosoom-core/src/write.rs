@@ -241,117 +241,63 @@ fn svg_view(
             String::new()
         };
         out.push_str(&format!("<g{tf}>"));
-        let fill_attr = match node.fill {
-            Some(c) => {
-                let (h, a) = hex_rgba(c);
-                format!("fill=\"{h}\" fill-opacity=\"{a:.3}\"")
-            }
-            None => "fill=\"none\"".to_string(),
-        };
-        let (sh, sa) = hex_rgba(node.stroke);
-        let stroke_attr = if node.stroke_width > 0.0 {
-            format!(
-                "stroke=\"{sh}\" stroke-opacity=\"{sa:.3}\" stroke-width=\"{}\"",
-                node.stroke_width
-            )
-        } else {
-            "stroke=\"none\"".to_string()
-        };
+        let mut caption = node.caption_bounds();
         if let Some(tree) = node.logo()? {
             svg_logo(&mut out, &tree, b, node.id)?;
-        } else {
-            match node.kind {
-                _ if node
-                    .source_style
-                    .split(';')
-                    .any(|s| matches!(s, "triangle" | "shape=triangle")) =>
-                {
-                    let g = crate::shapes::geometry(&node.source_style, b)?;
-                    let points = g.layers[0]
+        } else if node.kind != NodeKind::TextBox {
+            use std::fmt::Write;
+            use usvg::tiny_skia_path::PathSegment::*;
+            let g = node.outline()?;
+            if node.frame.is_none() {
+                caption = g.text_rect;
+            }
+            for layer in g.layers {
+                let mut attrs = String::new();
+                if let Some(crate::Fill::Solid(c)) = layer.fill {
+                    let (h, a) = hex_rgba(c);
+                    write!(attrs, r#"fill="{h}" fill-opacity="{a:.3}""#)?;
+                } else {
+                    attrs.push_str(r#"fill="none""#);
+                }
+                if layer.rule == crate::FillRule::EvenOdd {
+                    attrs.push_str(r#" fill-rule="evenodd""#);
+                }
+                if let Some(st) = layer.stroke {
+                    let (h, a) = hex_rgba(st.color);
+                    write!(
+                        attrs,
+                        r#" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}""#,
+                        st.width
+                    )?;
+                }
+                if crate::shapes::key(&node.source_style) == "triangle" {
+                    let points = layer
                         .path
                         .points()
                         .iter()
                         .map(|p| format!("{},{}", p.x, p.y))
                         .collect::<Vec<_>>()
                         .join(" ");
-                    out.push_str(&format!(
-                        "<polygon points=\"{points}\" {fill_attr} {stroke_attr}/>"
-                    ));
+                    write!(out, r#"<polygon points="{points}" {attrs}/>"#)?;
+                    continue;
                 }
-                NodeKind::Rectangle => {
-                    out.push_str(&format!(
-                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {fill_attr} {stroke_attr}/>",
-                    b.x, b.y, b.w, b.h
-                ));
+                out.push_str(r#"<path d=""#);
+                for segment in layer.path.segments() {
+                    match segment {
+                        MoveTo(p) => write!(out, "M{} {}", p.x, p.y)?,
+                        LineTo(p) => write!(out, "L{} {}", p.x, p.y)?,
+                        QuadTo(p, q) => write!(out, "Q{} {} {} {}", p.x, p.y, q.x, q.y)?,
+                        CubicTo(p, q, r) => {
+                            write!(out, "C{} {} {} {} {} {}", p.x, p.y, q.x, q.y, r.x, r.y)?
+                        }
+                        Close => out.push('Z'),
+                    }
                 }
-                NodeKind::RoundedRect => {
-                    let rx = if node.frame.is_some() {
-                        8.
-                    } else {
-                        node.radius.unwrap_or((b.w.min(b.h) * 0.12).min(12.))
-                    };
-                    out.push_str(&format!(
-                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{rx}\" ry=\"{rx}\" {fill_attr} {stroke_attr}/>",
-                    b.x, b.y, b.w, b.h
-                ));
-                }
-                NodeKind::Ellipse => {
-                    out.push_str(&format!(
-                    "<ellipse cx=\"{cx}\" cy=\"{cy}\" rx=\"{}\" ry=\"{}\" {fill_attr} {stroke_attr}/>",
-                    b.w * 0.5,
-                    b.h * 0.5
-                ));
-                }
-                NodeKind::Diamond => {
-                    out.push_str(&format!(
-                        "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
-                        cx,
-                        b.y,
-                        b.x + b.w,
-                        cy,
-                        cx,
-                        b.y + b.h,
-                        b.x,
-                        cy
-                    ));
-                }
-                NodeKind::Parallelogram => {
-                    let skew = b.w * 0.18;
-                    out.push_str(&format!(
-                        "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
-                        b.x + skew,
-                        b.y,
-                        b.x + b.w,
-                        b.y,
-                        b.x + b.w - skew,
-                        b.y + b.h,
-                        b.x,
-                        b.y + b.h
-                    ));
-                }
-                NodeKind::Cylinder => {
-                    let ry = (b.h * 0.14).min(18.0);
-                    out.push_str(&format!(
-                    "<path d=\"M {} {} A {} {} 0 0 1 {} {} L {} {} A {} {} 0 0 1 {} {} Z\" {fill_attr} {stroke_attr}/>",
-                    b.x,
-                    b.y + ry,
-                    b.w * 0.5,
-                    ry,
-                    b.x + b.w,
-                    b.y + ry,
-                    b.x + b.w,
-                    b.y + b.h - ry,
-                    b.w * 0.5,
-                    ry,
-                    b.x,
-                    b.y + b.h - ry
-                ));
-                }
-                NodeKind::TextBox => {}
+                write!(out, r#"" {attrs}/>"#)?;
             }
         }
         {
-            let (mut cx, cy) = node.caption_bounds().center();
+            let (mut cx, cy) = caption.center();
             let mut anchor = "middle";
             if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
                 let rtl = crate::edit::label_rtl(node.rtl, &node.label);
@@ -586,10 +532,14 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             style.push(';');
             style.push_str(&format!("absoluteArcSize=1;arcSize={};", radius * 2.));
         }
+        let inherited = node
+            .source_style
+            .split(';')
+            .any(|p| p.starts_with("opacity="));
         if let Some(fill) = node.fill {
             let (h, a) = hex_rgba(fill);
             style.push_str(&format!("fillColor={h};"));
-            if fill[3] < 255 {
+            if inherited || fill[3] < 255 {
                 style.push_str(&format!("fillOpacity={};", (a * 100.0).round() as u32));
             }
         } else {
@@ -611,12 +561,12 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
                 "spacing=6;"
             });
         }
-        if node.stroke[3] < 255 {
+        if inherited || node.stroke[3] < 255 {
             style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
         }
         let (th, ta) = hex_rgba(node.text_color);
         style.push_str(&format!("fontColor={th};"));
-        if node.text_color[3] < 255 {
+        if inherited || node.text_color[3] < 255 {
             style.push_str(&format!("textOpacity={};", (ta * 100.0).round() as u32));
         }
         if let Some(rtl) = node.rtl {

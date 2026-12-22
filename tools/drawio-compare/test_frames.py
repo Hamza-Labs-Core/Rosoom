@@ -9,6 +9,8 @@ from PIL import Image
 def check_frames(directory: Path) -> None:
     # Use the actual batch output, including the external fixtures fetched in CI.
     for name, expected in {
+        "02-connectors-styles": (776, 480),
+        "03-connectors-obstacles": (735, 451),
         "05-edge-labels": (726, 292),
         "09-arabic-rtl-flow": (691, 268),
         "ext-mindmap": (2137, 1492),
