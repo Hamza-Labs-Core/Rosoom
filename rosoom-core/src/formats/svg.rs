@@ -288,14 +288,25 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
         }
     }
     // Validate every reference before handing the document to usvg.
-    // Only flat drawings can use the full XML budget. Preserve the stricter
-    // expansion budget whenever a reference can instantiate additional nodes.
-    let references = root.descendants().any(|n| {
-        n.is_element()
-            && matches!(tag(n), "use" | "linearGradient" | "radialGradient")
-            && field(n, "href").is_some()
-    });
-    let (mut nodes, mut bytes) = if references {
+    // References inside a reusable group can multiply work recursively.
+    // Only allow the larger, still metered budget for one-level instances.
+    let mut references = false;
+    let mut flat_uses = true;
+    for n in root
+        .descendants()
+        .filter(|n| n.is_element() && field(*n, "href").is_some())
+    {
+        if matches!(tag(n), "use" | "linearGradient" | "radialGradient") {
+            references = true;
+            if tag(n) != "use" || n.ancestors().any(|a| field(a, "id").is_some()) {
+                flat_uses = false;
+                break;
+            }
+        }
+    }
+    let (mut nodes, mut bytes) = if references && flat_uses {
+        (30000, MAX)
+    } else if references {
         (4000, crate::cloud::MAX_ART_BYTES)
     } else {
         (30000, XML_LIMIT)

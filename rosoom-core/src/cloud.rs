@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const MAX_STYLE_BYTES: usize = 12 * 1024;
+pub(crate) const MAX_STYLE_BYTES: usize = 24 * 1024;
 pub const MAX_ART_BYTES: usize = 256 * 1024;
 const PREVIEWS: usize = 24;
 #[derive(Clone)]
@@ -69,6 +69,10 @@ pub fn read_svg(bytes: &[u8]) -> Result<SvgTree> {
             ..Default::default()
         },
     )?;
+    ensure!(
+        !xml.descendants().any(|n| n.is_pi()),
+        "SVG processing instruction"
+    );
     let root = xml.root_element();
     ensure!(
         root.tag_name().name() == "svg" && !root.attributes().any(|a| a.name() == "content"),
@@ -190,7 +194,6 @@ impl Registry {
 mod kubernetes;
 pub use kubernetes::RESOURCES;
 mod library;
-pub(crate) use kubernetes::kubernetes_style;
 mod panel;
 mod products;
 mod starters;
@@ -303,8 +306,8 @@ pub(crate) fn from_style(raw: &str) -> Option<&'static Icon> {
         let code = path.rsplit('/').next()?.strip_suffix(".svg")?;
         return resolve(&format!("mxgraph.kubernetes.{}", code.replace('_', "-")));
     }
-    if field("rosoomKube=") == Some("vpa") {
-        return resolve("mxgraph.kubernetes.vpa");
+    if let Some(code) = field("rosoomKube=") {
+        return resolve(&format!("mxgraph.kubernetes.{code}"));
     }
     match field("shape=")? {
         "mxgraph.kubernetes.icon" | "mxgraph.kubernetes.icon2" => {

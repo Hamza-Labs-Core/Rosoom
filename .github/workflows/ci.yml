@@ -144,7 +144,9 @@ jobs:
           python3 tools/drawio-compare/compare.py fetch \
             --external tests/drawio-compare/external.json \
             --out "$WORK/external"
+          ROSOOM_COMPARE_LOGO="$WORK/portable-logo.drawio" cargo test --locked -p rosoom-core --test sets_review portable_product_does_not_require_an_installed_set
           python3 tools/drawio-compare/compare.py prepare-variants \
+            --extra-file "$WORK/portable-logo.drawio" \
             --in-dir tests/drawio-compare/fixtures \
             --in-dir "$WORK/external" \
             --extra-file docs/example.drawio \

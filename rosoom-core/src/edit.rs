@@ -1267,7 +1267,14 @@ impl DiagramSession {
     pub fn apply_icons(&mut self, set: &mut crate::cloud::Library, dark: bool) {
         for n in self.pages.iter_mut().flat_map(|p| p.nodes.iter_mut()) {
             if let Some(raw) = n.cloud_style.as_deref() {
+                if raw.contains("rosoomProduct=")
+                    && raw.contains("image=data:image/")
+                    && !raw.contains("rosoomFallback=1;")
+                {
+                    continue;
+                }
                 if let Some(art) = set.lookup_variant(raw, dark) {
+                    n.cloud_style = Some(crate::cloud::portable_style(raw, set.artwork(raw, dark)));
                     n.art = Some(art);
                     n.raster = None;
                 } else if let Some(png) = set.lookup_png(raw, dark) {
@@ -1301,9 +1308,9 @@ impl DiagramSession {
         )?;
         let node = self.pages[page].nodes.last_mut().unwrap();
         node.headline = false;
-        node.cloud_style = Some(icon.style.clone());
+        node.cloud_style = Some(crate::cloud::portable_style(&icon.style, Some(&icon.light)));
         node.art = Some(art);
-        node.rtl = Some(ar);
+        node.rtl = Some(ar && icon.ar != icon.en);
         Ok(id)
     }
     pub fn drop_symbol(

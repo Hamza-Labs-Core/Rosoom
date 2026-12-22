@@ -250,7 +250,7 @@ impl Candidate {
     }
 }
 
-// Serialize readers and writers. Only discard staged files, never backups
+// Serialize writers. Readers verify the archive against its pin. Only discard staged files, never backups
 // that could still be needed if the filesystem itself failed during rollback.
 struct Staging(std::path::PathBuf);
 impl Staging {
@@ -285,7 +285,6 @@ pub fn reopen(id: &str, dir: &Path) -> Result<Library> {
         .iter()
         .find(|s| s.id == id)
         .context("unknown source")?;
-    let _guard = Staging::begin(dir, id)?;
     let archive = dir.join(format!("{}.zip", source.id));
     let candidate = prepare(id, Action::UseDownloadedFile(&archive), |_| true)?;
     ensure!(
@@ -327,6 +326,7 @@ impl SetPage {
     }
     pub fn size_label(&self, ar: bool) -> String {
         match self.saved_bytes {
+            Some(bytes) if ar => format!("{:.1} ميغابايت على القرص", bytes as f64 / 1_048_576.),
             Some(bytes) => format!("{bytes} bytes on disk"),
             None if ar => "بحد أقصى 128 ميغابايت".into(),
             None => "Up to 128 MB".into(),

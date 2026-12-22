@@ -24,6 +24,7 @@ impl PartialEq for Origin {
 struct Source {
     model: String,
     diagram_attrs: String,
+    compressed: bool,
     before: String,
     keys: HashMap<usize, String>,
 }
@@ -225,11 +226,18 @@ impl Origin {
         Self(Some(Arc::new(Source {
             model: raw(model).into(),
             diagram_attrs: attrs,
+            compressed: diagram.is_some_and(|d| {
+                d.first_element_child().is_none()
+                    && d.text().is_some_and(|s| !s.trim_start().starts_with('<'))
+            }),
             before,
             keys,
         })))
     }
 
+    pub(crate) fn compressed(&self) -> bool {
+        self.0.as_ref().is_some_and(|s| s.compressed)
+    }
     pub(crate) fn write(&self, generated: &str, out: &mut String) -> Result<()> {
         let Some(source) = self.0.as_ref() else {
             out.push_str(generated);
