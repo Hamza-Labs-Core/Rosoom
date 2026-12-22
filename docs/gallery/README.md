@@ -9,7 +9,7 @@ Each file contains four 1440 × 900 pages. The first two pages use a light backg
 | [Order management](database.drawio) | Primary and foreign keys and five one-to-many relationships |
 | [Issue resolution](swimlanes.drawio) | Eight steps across three teams with mirrored lane headers |
 | [Request review](flowchart.drawio) | Approval decision and revision loop |
-| [Appointment booking](sequence.drawio) | Four participants and eight ordered messages |
+| [Appointment booking](sequence.drawio) | Four participants and ten ordered messages |
 | [Workshop planning](mind-map.drawio) | Four topics and eight supporting ideas |
 | [Shared workspace](floor-plan.drawio) | Office layout with movable furniture and open doorways |
 | [Product launch](timeline.drawio) | Six milestones in reading order |

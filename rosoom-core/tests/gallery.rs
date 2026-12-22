@@ -50,6 +50,30 @@ fn gallery_round_trip_and_clearance() -> anyhow::Result<()> {
                             && e.stroke.end_kind == Arrow::ErMany)
                 );
             }
+            if matches!(name, "kubernetes" | "network") {
+                let signs: Vec<_> = again
+                    .nodes
+                    .iter()
+                    .filter_map(|n| n.cloud_style.as_deref())
+                    .collect();
+                assert_eq!(signs.len(), 3, "{name} should have three bundled signs");
+                for key in if name == "kubernetes" {
+                    ["rosoomSign=Cloud", "prIcon=ing", "prIcon=svc"]
+                } else {
+                    [
+                        "rosoomSign=Cloud",
+                        "rosoomSign=Load_balancer",
+                        "rosoomSign=Server",
+                    ]
+                } {
+                    assert!(signs.iter().any(|s| s.contains(key)), "{name} lost {key}");
+                }
+            }
+            if name == "sequence" {
+                assert_eq!(page.edges.len(), 10);
+            }
+            let mut horizontal = Vec::new();
+            let mut vertical = Vec::new();
             for item in &view.items {
                 let Item::Connector { points, .. } = item else {
                     continue;
@@ -64,11 +88,14 @@ fn gallery_round_trip_and_clearance() -> anyhow::Result<()> {
                 for segment in points.windows(2) {
                     let [a, b] = segment else { unreachable!() };
                     assert!(a.0 == b.0 || a.1 == b.1);
+                    if a.0 == b.0 {
+                        vertical.push((a.0, a.1.min(b.1), a.1.max(b.1)));
+                    } else {
+                        horizontal.push((a.1, a.0.min(b.0), a.0.max(b.0)));
+                    }
                     for node in &page.nodes {
                         // The swimlane body intentionally encloses its process.
-                        if (name == "sequence" && node.bounds.w == 2.)
-                            || node.source_style.contains("swimlane") && node.label.is_empty()
-                        {
+                        if node.source_style.contains("swimlane") && node.label.is_empty() {
                             continue;
                         }
                         let r = node.bounds;
@@ -82,6 +109,15 @@ fn gallery_round_trip_and_clearance() -> anyhow::Result<()> {
                             page.name, segment, node.label
                         );
                     }
+                }
+            }
+            for (x, top, bottom) in vertical {
+                for &(y, left, right) in &horizontal {
+                    assert!(
+                        !(top < y && y < bottom && left < x && x < right),
+                        "{name} {} crosses at {x},{y}",
+                        page.name
+                    );
                 }
             }
         }
