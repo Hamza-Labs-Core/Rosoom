@@ -9,8 +9,6 @@ use rosoom_core::{
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 use std::{
     cell::RefCell,
-    fs,
-    io::Read,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -204,14 +202,17 @@ fn outline([r, g, b, _]: Color) -> slint::SharedString {
 fn dark_page(source: &DiagramPage) -> DiagramPage {
     let mut page = source.clone();
     let ink = [236, 241, 249, 255];
+    let quiet_border = [75, 85, 99, 255]; // #4B5563 so colored paths stand out
     let neutral = |c| c == rosoom_core::INK || c == [0, 0, 0, 255];
+    let neutral_border =
+        |c| neutral(c) || c == [0x78, 0x87, 0x9A, 255] || c == [0x94, 0xA3, 0xB8, 255];
     for n in &mut page.nodes {
         if n.fill == Some([255; 4]) {
             n.fill = Some([28, 31, 36, 255]);
         }
         if n.fill.is_none() || n.fill == Some([28, 31, 36, 255]) {
-            if neutral(n.stroke) {
-                n.stroke = ink;
+            if neutral_border(n.stroke) {
+                n.stroke = quiet_border;
             }
             if neutral(n.text_color) {
                 n.text_color = ink;
@@ -221,6 +222,11 @@ fn dark_page(source: &DiagramPage) -> DiagramPage {
     for e in &mut page.edges {
         if neutral(e.stroke.color) {
             e.stroke.color = ink;
+        }
+        match e.label_color {
+            None => e.label_color = Some(ink),
+            Some(c) if neutral(c) => e.label_color = Some(ink),
+            _ => {}
         }
     }
     page
@@ -933,12 +939,28 @@ impl Editor {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn document_read_limit() {
+    let path = std::env::temp_dir().join(format!(
+        "rosoom-size-{}-{}.drawio",
+        std::process::id(),
+        line!()
+    ));
+    let f = std::fs::File::create_new(&path).unwrap();
+    let size = rosoom_core::MAX_DOCUMENT_BYTES as u64;
+    f.set_len(size - 1).unwrap();
+    assert_eq!(read_file(&path).unwrap().len() as u64, size - 1);
+    f.set_len(size + 1).unwrap();
+    let err = read_file(&path).unwrap_err();
+    assert_eq!(err.to_string(), rosoom_core::FILE_TOO_LARGE);
+    assert_eq!(f.metadata().unwrap().len(), size + 1);
+    drop(f);
+    std::fs::remove_file(path).unwrap();
+}
+
 fn read_file(path: &Path) -> Result<Vec<u8>> {
-    let mut bytes = vec![];
-    fs::File::open(path)?
-        .take(2 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
+    rosoom_core::read_document(path)
 }
 fn file_name(path: &Path) -> &str {
     path.file_name()
