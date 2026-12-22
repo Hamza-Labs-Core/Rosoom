@@ -40,6 +40,11 @@ export component ViewerWindow inherits Window {
     in property <bool> update-installing: false;
     out property <bool> viewer-has-focus: viewer-keys.has-focus;
     out property <bool> update-banner-has-focus: banner-scope.has-focus;
+    in property <string> restart-notice;
+    in property <string> restart-path;
+    in-out property <string> pending-view;
+    out property <float> pan-y: view.pan-y;
+    public function restore-view(z:float,x:float,y:float){view.restore-view(z,x,y);}
     out property <float> zoom: view.zoom;
     out property <float> pan-x: view.pan-x;
     out property <float> sheet-height: view.sheet-height;
@@ -178,7 +183,7 @@ export component ViewerWindow inherits Window {
                 detail-height: root.detail-height;
                 request-detail(x,y,w,h,cw,ch) => { root.request-detail(x,y,w,h,cw,ch); }
                 frame: root.frame; pages: root.pages; page: root.page;
-                dark <=> root.dark; status: root.status;
+                dark <=> root.dark; status: root.restart-notice != "" ? root.restart-notice : root.status;
                 request-page(i) => { root.request-page(i); }
                 hit-link(x,y) => { root.hit-link(x,y); }
             }

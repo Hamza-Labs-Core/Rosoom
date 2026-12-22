@@ -878,6 +878,7 @@ impl UpdateModel {
 
 trait UpdateHost: ComponentHandle + 'static {
     fn is_rtl(&self) -> bool;
+    fn restart_window(&self) -> Option<(PathBuf, String)>;
     fn is_dirty(&self) -> bool;
     fn is_composing(&self) -> bool;
     fn has_open_dialog(&self) -> bool;
@@ -892,6 +893,22 @@ trait UpdateHost: ComponentHandle + 'static {
 }
 
 impl UpdateHost for ViewerWindow {
+    fn restart_window(&self) -> Option<(PathBuf, String)> {
+        let path = self.get_restart_path();
+        if path.is_empty() {
+            return None;
+        }
+        let view = serde_json::to_string(&(
+            self.get_page(),
+            self.get_zoom(),
+            self.get_pan_x(),
+            self.get_pan_y(),
+            self.get_dark(),
+            None::<String>,
+        ))
+        .ok()?;
+        Some((PathBuf::from(path.as_str()), view))
+    }
     fn is_rtl(&self) -> bool {
         self.get_rtl()
     }
@@ -934,6 +951,22 @@ impl UpdateHost for ViewerWindow {
 }
 
 impl UpdateHost for EditorWindow {
+    fn restart_window(&self) -> Option<(PathBuf, String)> {
+        let path = self.get_restart_path();
+        if path.is_empty() {
+            return None;
+        }
+        let view = serde_json::to_string(&(
+            self.get_page(),
+            self.get_zoom(),
+            self.get_pan_x(),
+            self.get_pan_y(),
+            self.get_dark(),
+            Some(self.get_restart_selection().to_string()),
+        ))
+        .ok()?;
+        Some((PathBuf::from(path.as_str()), view))
+    }
     fn is_rtl(&self) -> bool {
         self.get_rtl()
     }
@@ -1470,6 +1503,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         // Safe to capture a thread-local check handle via the UI thread: we pass
         // a Send token and look up `HostGuards` on the UI event loop only.
         let ui_rt_key = rt_weak.as_ptr() as usize;
+        let window = ui.restart_window();
         let staged_version = staged.version.clone();
         let spawn_result = std::thread::Builder::new()
             .name("rosoom-update-handoff".into())
@@ -1484,9 +1518,9 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                     return;
                 }
                 let replaces_in_place = backend.handoff_replaces_in_place();
-                let outcome = backend.handoff(&config, &staged, lang);
+                let outcome = maktab_kit::update::reopen::handoff(&config,&staged.version,window,||backend.handoff(&config, &staged, lang));
                 let _ = weak_win.upgrade_in_event_loop(move |ui| match outcome {
-                    Ok(()) => {
+                    Ok(pending) => {
                         let guards_snapshot = with_ui_guards(ui_rt_key, |guards| {
                             (
                                 (guards.open_file_in_install_dir)(),
@@ -1539,7 +1573,8 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                                 );
                                 state.shutdown.store(true, Ordering::SeqCst);
                                 drop(state);
-                                let _ = ui.hide();
+                                pending.accepted();
+                        let _ = ui.hide();
                                 let _ = slint::quit_event_loop();
                             } else {
                                 ui.set_installing(false);
@@ -1597,6 +1632,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                         );
                         state.shutdown.store(true, Ordering::SeqCst);
                         drop(state);
+                        pending.accepted();
                         let _ = ui.hide();
                         let _ = slint::quit_event_loop();
                     }
@@ -2598,4 +2634,71 @@ mod tests {
             let _ = child.wait();
         }
     }
+}
+
+type Place = (i32, f32, f32, f32, bool, Option<String>);
+pub fn editor_request(data: &str) -> bool {
+    serde_json::from_str::<Place>(data).is_ok_and(|v| v.5.is_some())
+}
+pub fn resume_editor(ui: &EditorWindow, data: &str) {
+    if let Ok((page, z, x, y, dark, Some(selection))) = serde_json::from_str::<Place>(data) {
+        if ui.get_dark() != dark {
+            ui.invoke_toggle_theme()
+        }
+        ui.invoke_switch_page(page);
+        ui.invoke_resume_selection(selection.into());
+        ui.invoke_restore_view(z, x, y);
+    }
+}
+pub fn resume_viewer(ui: &ViewerWindow, data: &str) {
+    use slint::Model;
+    if let Ok((page, _, _, _, dark, _)) = serde_json::from_str::<Place>(data)
+        && (page as usize) < ui.get_pages().row_count()
+    {
+        ui.set_dark(dark);
+        ui.set_pending_view(data.into());
+        ui.invoke_request_page(page);
+    }
+}
+// A completed page render resets the camera to fit. Restore it only once.
+pub(crate) fn restore_rendered_page(ui: &ViewerWindow) {
+    if let Ok((page, z, x, y, _, _)) = serde_json::from_str::<Place>(ui.get_pending_view().as_str())
+        && page == ui.get_page()
+    {
+        ui.set_pending_view(Default::default());
+        ui.invoke_restore_view(z, x, y);
+    }
+}
+#[test]
+fn reopen_after_update() {
+    use maktab_kit::update::reopen;
+    i_slint_backend_testing::init_no_event_loop();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs/example.drawio")
+        .canonicalize()
+        .unwrap();
+    let first = crate::editor(Some(&path)).unwrap();
+    first.invoke_restore_view(1.5, 32., 12.);
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("diagram-restart-{}", std::process::id()));
+    let cfg = UpdateConfig::with_dirs(
+        "app",
+        "app",
+        "2",
+        "https://example.org",
+        [0; 32],
+        dir.join("bin"),
+        dir,
+    );
+    reopen::handoff(&cfg, "2", first.restart_window(), || Ok(()))
+        .unwrap()
+        .accepted();
+    let (file, data) = reopen::startup(&cfg, false).unwrap();
+    assert_eq!(file, path);
+    let next = crate::editor(Some(&file)).unwrap();
+    resume_editor(&next, &data);
+    assert_eq!(next.get_zoom(), 1.5);
+    assert_eq!(next.get_pan_x(), 32.);
 }

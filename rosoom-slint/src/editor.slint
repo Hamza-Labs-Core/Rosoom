@@ -210,6 +210,12 @@ export component EditorWindow inherits Window {
     in property <[BoxView]> boxes;
     in property <[PointView]> ports;
     in property <[PointView]> route;
+    in property <string> restart-path;
+    in property <string> restart-selection;
+    callback resume-selection(string);
+    public function restore-view(z:float,x:float,y:float){
+        zoom=clamp(z,0.25,4); pan-x=x*1px; pan-y=y*1px;
+    }
     out property <float> zoom: 1;
     out property <float> scale: max(0.001,min((stage.width - 72px)/1px / max(1,doc-width),(stage.height - 72px)/1px / max(1,doc-height))) * zoom;
     private property <length> start-size: rail-open ? 224px : 0px;

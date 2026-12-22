@@ -95,13 +95,34 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<()> {
-    let mut args = std::env::args_os().skip(1).peekable();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let explicit =
+        !args.is_empty() && !(args.len() == 1 && (args[0] == "edit" || args[0] == "--edit"));
+    let resume = rosoom_slint::update::default_update_config()
+        .ok()
+        .and_then(|cfg| maktab_kit::update::reopen::startup(&cfg, explicit));
+    if let Some((path, data)) = resume {
+        let mut files = Vec::new();
+        if rosoom_slint::update::editor_request(&data) {
+            files.push("edit".into())
+        }
+        files.push(path.into_os_string());
+        return open_window(files, Some(&data), false)
+            .or_else(|_| open_window(Vec::new(), None, true));
+    }
+    open_window(args, None, false)
+}
+fn open_window(args: Vec<std::ffi::OsString>, resume: Option<&str>, failed: bool) -> Result<()> {
+    let mut args = args.into_iter().peekable();
     if args.peek().is_some_and(|a| a == "edit" || a == "--edit") {
         args.next();
         let input = args.next().map(PathBuf::from);
         let ui = rosoom_slint::editor(input.as_deref()).map_err(|_| {
             anyhow::anyhow!("Unable to open editable diagram / تعذّر فتح الرسم للتحرير")
         })?;
+        if let Some(data) = resume {
+            rosoom_slint::update::resume_editor(&ui, data)
+        }
         // The window outlives the terminal the app was started from.
         console::detach();
         ui.run()?;
@@ -129,6 +150,12 @@ fn run() -> Result<()> {
         validate_snapshot_output(output, install_dir.as_deref())?;
     }
     let ui = rosoom_slint::viewer_with_path(doc, opened_file)?;
+    if let Some(data) = resume {
+        rosoom_slint::update::resume_viewer(&ui, data)
+    }
+    if failed {
+        ui.set_restart_notice("Could not reopen the diagram after the update.".into())
+    }
     let weak = ui.as_weak();
     ui.on_link(move |url| {
         if let Some(ui) = weak.upgrade() {

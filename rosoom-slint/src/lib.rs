@@ -156,6 +156,9 @@ fn viewer_internal(
     let ui = ViewerWindow::new()?;
     let installing = Arc::new(AtomicBool::new(false));
     let resolved_open = open_path.map(update::resolve_against_cwd);
+    if let Some(path) = &resolved_open {
+        ui.set_restart_path(path.to_string_lossy().as_ref().into())
+    }
     let update_handle = match custom_updater {
         Some((config, installed, backend)) => Some(update::attach_viewer_with_backend(
             &ui,
@@ -266,7 +269,8 @@ fn viewer_internal(
                                     ui.set_page_partial(partial);
                                     ui.set_frame(image);
                                     ui.set_page(index as i32);
-                                    ui.invoke_fit()
+                                    ui.invoke_fit();
+                                    update::restore_rendered_page(&ui);
                                 }
                             }
                             Err(e) => ui.set_status(e.to_string().into()),

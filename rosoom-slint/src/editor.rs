@@ -348,6 +348,14 @@ impl Editor {
         ui.set_dirty(self.session.is_dirty());
         ui.set_connecting(self.cursor.connecting);
         ui.set_awaiting_target(self.cursor.source.is_some());
+        if let Some(path) = &self.current_file {
+            ui.set_restart_path(path.to_string_lossy().as_ref().into())
+        }
+        ui.set_restart_selection(
+            serde_json::to_string(&(&self.cursor.nodes, self.cursor.edge))
+                .unwrap_or_default()
+                .into(),
+        );
         ui.set_selection(self.selection());
         ui.set_boxes(model(
             page.nodes
@@ -1180,6 +1188,13 @@ fn editor_internal(
             }
         });
     }
+    bind!(on_resume_selection, |s, _w, data| {
+        if let Ok((nodes, edge)) = serde_json::from_str::<(Vec<u64>, Option<u64>)>(data.as_str()) {
+            s.cursor.nodes = nodes;
+            s.cursor.edge = edge;
+        }
+        Ok(())
+    });
     bind!(on_insert, |s, w, index| s.insert(index, w.get_rtl()));
     bind!(on_edit, |s, w, field, value| s.edit(field, &value));
     bind!(on_paint, |s, w, field, c| s.paint(field, rgba(c)));
