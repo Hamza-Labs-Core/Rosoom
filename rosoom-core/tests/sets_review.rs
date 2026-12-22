@@ -313,3 +313,33 @@ fn hundred_distinct_large_images_reopen_without_library() {
         );
     }
 }
+
+#[test]
+fn damaged_picture_does_not_hide_an_installed_product() {
+    let mut session = DiagramSession::new_blank(640., 320.).unwrap();
+    let zip = make_zip(&[("s3.svg", SIMPLE_SVG)]);
+    let mut library = Library::from_zip("aws", &zip, |_, _| true).unwrap();
+    session
+        .drop_product(0, 0, &PRODUCTS[0], 24., 40., false)
+        .unwrap();
+    session.apply_icons(&mut library, false);
+    let damaged = r#"<mxCell id="broken" vertex="1" parent="1" style="shape=image;image=data:image/png,BROKEN!;"><mxGeometry x="250" y="40" width="180" height="90" as="geometry"/></mxCell>"#;
+    let xml = write_drawio(&session)
+        .unwrap()
+        .replace("</root>", &format!("{damaged}</root>"));
+    let mut reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(reopened.pages()[0].nodes.len(), 2);
+    let id = reopened.pages()[0].nodes[0].id;
+    reopened.move_node(0, id, 8., 0.).unwrap();
+    let output = write_drawio(&reopened).unwrap();
+    assert!(output.contains(damaged));
+    let svg = write_svg(&reopened, 0).unwrap();
+    assert!(svg.contains("#123456") && svg.contains("Damaged image"));
+    let doc = rosoom_core::parse(output.as_bytes()).unwrap();
+    assert!(
+        doc.pages[0]
+            .items
+            .iter()
+            .any(|i| matches!(i,Item::Text(t) if t.text.contains("Damaged image")))
+    );
+}

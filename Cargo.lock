@@ -3923,8 +3923,10 @@ dependencies = [
  "percent-encoding",
  "roxmltree",
  "svgtypes",
+ "tiny-skia 0.12.0",
  "usvg",
  "zip",
+ "zune-jpeg",
 ]
 
 [[package]]
