@@ -15,6 +15,8 @@ export { ViewerWindow } from "viewer-window.slint";
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
 export enum Gesture { down, drag, up, cancel }
 export enum Field { outline, subtitle, title, radius, curve, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink }
+export struct RasterTile { left:int, top:int, art:image }
+export struct Crop { left:int, top:int, w:int, h:int }
 export struct BoxView { left: float, top: float, w: float, h: float, angle: float }
 export struct PointView { x: float, y: float, length: float, angle: float }
 export struct LayerView { name:string, hidden:bool, locked:bool }
@@ -280,7 +282,8 @@ export component EditorWindow inherits Window {
     in property <bool> can-redo;
     in property <bool> connecting;
     in property <bool> awaiting-target;
-    in property <image> frame;
+    in property <[RasterTile]> tiles;
+    out property <image> frame: tiles[0].art;
     in property <float> doc-width: 960;
     in property <float> doc-height: 640;
     in property <[string]> pages;
@@ -304,11 +307,42 @@ export component EditorWindow inherits Window {
     out property <int> zoom-percent: round(scale * 100);
     private property <length> pixel: 1phx;
     out property <float> raster-scale: scale * (1px / pixel);
+    // Page and viewport coordinates below are physical pixels. Use exactly the
+    // same snapped origin for raster clipping, picking and selection overlays.
+    pure function origin(extent:length, pixels:float, pan:length) -> float {
+        return round(((extent - pixels * root.pixel) / 2 + pan) / root.pixel);
+    }
+    public pure function page-crop(w:float,h:float,s:float) -> Crop {
+        let pw = max(1,round(w * s));
+        let ph = max(1,round(h * s));
+        let x = root.origin(stage.width,pw,root.pan-x);
+        let y = root.origin(stage.height,ph,root.pan-y);
+        let left = clamp(-x,0,pw - 1);
+        let top = clamp(-y,0,ph - 1);
+        return { left:left, top:top,
+            w:max(1,min(pw,round(stage.width / root.pixel) - x) - left),
+            h:max(1,min(ph,round(stage.height / root.pixel) - y) - top) };
+    }
+    out property <length> sheet-x: sheet.absolute-position.x;
+    out property <length> sheet-y: sheet.absolute-position.y;
+    out property <Crop> crop: page-crop(doc-width,doc-height,raster-scale);
     callback refresh-view();
+    callback zoom-ready();
+    in-out property <bool> zoom-preview;
+    in property <float> painted-scale: 1;
+    private property <float> image-scale: raster-scale / max(0.000001,painted-scale);
+    changed crop => { root.refresh-view(); }
     changed raster-scale => { root.refresh-view(); }
-    public function actual-size() { root.zoom = 1; root.pan-x = 0px; root.pan-y = 0px; }
+    public function actual-size() { root.zoom-preview = root.scale != 1; root.zoom = 1; root.pan-x = 0px; root.pan-y = 0px; }
+    public function pan-view(x:length, y:length) {
+        root.zoom-preview = true;
+        root.pan-x = x;
+        root.pan-y = y;
+        root.refresh-view();
+    }
     public function step-zoom(delta: float) {
-        root.zoom = clamp(root.scale + delta, min(0.01,root.fit-scale),max(4,root.fit-scale));
+        let next = clamp(root.scale + delta, min(0.01,root.fit-scale),max(8,root.fit-scale));
+        if next != root.scale { root.zoom-preview = true; root.zoom = next; }
     }
     private property <length> start-size: rail-open ? 186px : 0px;
     private property <length> end-size: inspector-open ? 220px : 0px;
@@ -368,7 +402,7 @@ export component EditorWindow inherits Window {
         }
     }
     public function save-as() { root.file-dialog(false); }
-    public function fit() { root.zoom = 0; root.pan-x = 0px; root.pan-y = 0px; }
+    public function fit() { root.zoom-preview = root.scale != root.fit-scale; root.zoom = 0; root.pan-x = 0px; root.pan-y = 0px; }
     // Every entry runs a command the editor already offers elsewhere.
     private property <[PaletteItem]> palette: [
         { id: 0, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+S" },
@@ -756,12 +790,16 @@ export component EditorWindow inherits Window {
                                 for col in min(512,ceil(stage.width/18px)): Rectangle { x:9px + col * 18px; width:2px;height:2px;border-radius:1px;background:Tokens.dark ? #343a44 : #d7dee9; }
                             }
                             sheet := Rectangle {
-                                x: round(((parent.width - self.width)/2 + root.pan-x) / root.pixel) * root.pixel;
-                                y: round(((parent.height - self.height)/2 + root.pan-y) / root.pixel) * root.pixel;
+                                x: root.origin(parent.width,self.width / root.pixel,root.pan-x) * root.pixel;
+                                y: root.origin(parent.height,self.height / root.pixel,root.pan-y) * root.pixel;
                                 width: max(1,round(root.doc-width * root.raster-scale)) * root.pixel; height: max(1,round(root.doc-height * root.raster-scale)) * root.pixel;
                                 background: transparent;
                                 clip: true;
-                                Image { x: 0px; y: 0px; width: 100%; height: 100%; source: root.frame; image-fit: fill; }
+                                for tile in root.tiles: Image {
+                                    x:tile.left * root.pixel * root.image-scale; y:tile.top * root.pixel * root.image-scale;
+                                    width:tile.art.width * root.pixel * root.image-scale; height:tile.art.height * root.pixel * root.image-scale;
+                                    source:tile.art; image-fit:fill;
+                                }
                                 if root.grid: Rectangle {
                                     property <length> step: root.grid-spacing * root.scale * 1px;
                                     for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: Tokens.dark ? #ffffff14 : #0000000d; }
@@ -827,8 +865,7 @@ export component EditorWindow inherits Window {
                                     if root.update-installing { return; }
                                     if self.button == PointerEventButton.left { root.pointer(Gesture.drag,self.px,self.py,false); }
                                     else if self.button == PointerEventButton.middle || self.button == PointerEventButton.right {
-                                        root.pan-x = self.mouse-x - self.origin-x;
-                                        root.pan-y = self.mouse-y - self.origin-y;
+                                        root.pan-view(self.mouse-x - self.origin-x, self.mouse-y - self.origin-y);
                                     }
                                 }
                                 scroll-event(e) => { root.step-zoom(e.delta-y > 0px ? 0.1 : -0.1); return accept; }

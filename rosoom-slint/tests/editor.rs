@@ -753,6 +753,10 @@ fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
     for (width, height, percent, raster_width) in [(1440, 900, 95, 962), (1024, 700, 54, 546)] {
         ui.window().set_size(PhysicalSize::new(width, height));
         ui.invoke_fit();
+        // This backend has no event loop to deliver the asynchronous fit.
+        // Render the final geometry now. zoom_worker tests interactive delivery.
+        ui.set_zoom_preview(false);
+        ui.invoke_refresh_view();
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
         assert_eq!(ui.get_zoom_percent(), percent);
         assert_eq!(ui.get_frame().size().width, raster_width);
@@ -776,4 +780,121 @@ fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
         assert_eq!(ui.get_zoom_percent(), 100);
         assert_eq!(ui.get_scale(), 1.);
     }
+}
+
+#[test]
+fn zoom_clips_at_native_resolution_across_monitors() {
+    use slint::{PhysicalSize, platform::WindowEvent};
+    i_slint_backend_testing::init_no_event_loop();
+    let path = std::env::temp_dir().join(format!("zoom-test-{}.drawio", std::process::id()));
+    fs::write(
+        &path,
+        r##"<mxGraphModel pageWidth="1010" pageHeight="700"><root>
+        <mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="2" parent="1" vertex="1" style="fillColor=#ff0000;strokeColor=none;">
+        <mxGeometry x="481" y="330" width="48" height="40" as="geometry"/>
+        </mxCell></root></mxGraphModel>"##,
+    )
+    .unwrap();
+    let ui = editor(Some(&path)).unwrap();
+    fs::remove_file(path).unwrap();
+    ui.show().unwrap();
+    click(&ui, 505., 350., false);
+    for dpi in [1., 1.25, 1.5, 2.] {
+        ui.window()
+            .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: dpi });
+        for (zoom, pan, width) in [
+            (0.1, 0., 1024.),
+            (1., 0., 1100.),
+            (1.924, 73.25, 1440.),
+            (8., -48.5, 1024.),
+            (8., 65., 1152.),
+        ] {
+            let size = PhysicalSize::new((width * dpi) as u32, (720. * dpi) as u32);
+            ui.window().set_size(size);
+            ui.window().dispatch_event(WindowEvent::Resized {
+                size: size.to_logical(dpi),
+            });
+            ui.set_zoom(zoom);
+            ui.set_pan_x(pan);
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+            let scale = dpi * zoom;
+            let page = (1010. * scale).round();
+            let stage = (width - 406.) * dpi;
+            let offset = ((stage - page) / 2. + pan * dpi).round();
+            let left = (-offset).max(0.);
+            let visible = page.min(stage.round() - offset) - left;
+            let tile = ui.get_tiles().row_data(0).unwrap();
+            let crop = ui.get_crop();
+            assert_eq!(crop.left, left as i32);
+            assert_eq!(crop.w, visible as i32);
+            assert!(tile.left <= crop.left && tile.top <= crop.top);
+            assert!(tile.left + tile.art.size().width as i32 >= crop.left + crop.w);
+            assert!(tile.top + tile.art.size().height as i32 >= crop.top + crop.h);
+            let selection = ui.get_boxes().row_data(0).unwrap();
+            // Measure the rendered shape independently of the overlay. Half
+            // coverage locates the edge to the nearest physical pixel.
+            let pixels = tile.art.to_rgba8_premultiplied().unwrap();
+            let row = pixels
+                .as_slice()
+                .chunks_exact(pixels.width() as usize)
+                .nth(pixels.height() as usize / 2)
+                .unwrap();
+            let start = row.iter().position(|p| p.a >= 128).unwrap();
+            let end = row.iter().rposition(|p| p.a >= 128).unwrap() + 1;
+            for (edge, actual) in [(selection.left, start), (selection.left + selection.w, end)] {
+                let frame = edge * ui.get_scale() * dpi;
+                assert!(
+                    (frame - (actual as f32 + tile.left as f32)).abs() <= 0.501,
+                    "zoom {zoom} at {dpi}: expected {frame}, got {actual} + {}",
+                    tile.left
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn pan_reuses_tiles_until_the_view_leaves_the_margin() {
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.set_zoom(8.);
+    let pan = |x| {
+        ui.set_pan_x(x);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(17));
+        ui.get_tiles()
+    };
+    let initial = pan(0.);
+    assert!(initial == pan(64.));
+    assert!(initial != pan(400.));
+}
+
+#[test]
+fn cached_pixels_follow_document_history_page_theme_language_and_scale() {
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1024, 700));
+    ui.invoke_refresh_view();
+    let mut last = ui.get_tiles();
+    let mut replaced = |label| {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+        let current = ui.get_tiles();
+        assert!(last != current, "stale pixels after {label}");
+        last = current;
+    };
+    ui.invoke_insert(0);
+    replaced("edit");
+    ui.invoke_command(Command::Undo);
+    replaced("undo");
+    ui.invoke_command(Command::Redo);
+    replaced("redo");
+    ui.invoke_toggle_theme();
+    replaced("theme");
+    ui.invoke_toggle_language();
+    replaced("language");
+    ui.invoke_command(Command::AddPage);
+    replaced("add page");
+    ui.invoke_switch_page(0);
+    replaced("switch page");
+    ui.set_zoom(2.);
+    replaced("scale");
 }

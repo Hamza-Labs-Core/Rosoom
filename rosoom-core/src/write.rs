@@ -820,19 +820,31 @@ pub(crate) fn canonical_page(
             "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
                  <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
         ));
-        if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point.map(local)) {
+        if let (None, Some((sx, sy))) = (
+            edge.from_node,
+            edge.local_from.or_else(|| edge.from_point.map(local)),
+        ) {
             out.push_str(&format!(
                 "          <mxPoint x=\"{sx}\" y=\"{sy}\" as=\"sourcePoint\"/>\n"
             ));
         }
-        if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point.map(local)) {
+        if let (None, Some((tx, ty))) = (
+            edge.to_node,
+            edge.local_to.or_else(|| edge.to_point.map(local)),
+        ) {
             out.push_str(&format!(
                 "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
             ));
         }
         if !controls.is_empty() {
             out.push_str("          <Array as=\"points\">\n");
-            for (wx, wy) in controls.into_iter().map(local) {
+            for (index, point) in controls.into_iter().enumerate() {
+                let (wx, wy) = edge
+                    .local_waypoints
+                    .as_deref()
+                    .and_then(|points| points.get(index))
+                    .copied()
+                    .unwrap_or_else(|| local(point));
                 out.push_str(&format!("            <mxPoint x=\"{wx}\" y=\"{wy}\"/>\n"));
             }
             out.push_str("          </Array>\n");
