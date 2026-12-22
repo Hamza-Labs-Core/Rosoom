@@ -68,7 +68,7 @@ fn has_connectors(items: &[Item]) -> bool {
 }
 
 fn compute_frame(page: &Page, border: f32, scale: f32) -> (u32, u32, Transform) {
-    let bounds = rosoom_render::ink_bounds(page, &LocalText).unwrap_or_else(|| {
+    let bounds = rosoom_render::drawio_bounds(page, &LocalText).unwrap_or_else(|| {
         sk::Rect::from_xywh(0.0, 0.0, page.width.min(400.0), page.height.min(300.0))
             .expect("valid fallback rect")
     });
