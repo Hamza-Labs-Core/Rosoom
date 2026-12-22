@@ -71,6 +71,7 @@ jobs:
             ${{ runner.temp }}/website/editor-??-dark.png
             ${{ runner.temp }}/website/editor-??-light.png
             ${{ runner.temp }}/website/editor-??-detail-*.png
+            ${{ runner.temp }}/website/editor-??-compact-*.png
           if-no-files-found: error
 
       - name: Capture editor in Arabic and English
