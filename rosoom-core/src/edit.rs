@@ -1088,7 +1088,7 @@ impl DiagramSession {
         let tree = crate::cloud::symbol(name, dark)?;
         let id = self.add_node(page, NodeKind::Rectangle, Box2::new(x, y, 56., 56.), name)?;
         let n = self.pages[page].nodes.last_mut().unwrap();
-        n.art = Some(tree);
+        n.art = dark.then_some(tree);
         n.stroke = crate::cloud::SIGN_INK;
         n.cloud_style = Some(
             format!(
@@ -1105,6 +1105,18 @@ impl DiagramSession {
         node.frame = Some(false);
         node.fill = Some([113, 158, 200, 20]);
         node.stroke = [115, 149, 186, 255];
+        let parent = node.group_id;
+        for child in &mut self.pages[page].nodes {
+            let c = child.bounds;
+            if child.id != id
+                && child.group_id == parent
+                && (b.w > c.w || b.h > c.h)
+                && b.contains(c.x, c.y)
+                && b.contains(c.x + c.w, c.y + c.h)
+            {
+                child.group_id = Some(id);
+            }
+        }
         Ok(id)
     }
     pub fn fold_frame(&mut self, page: usize, id: u64, fold: bool) -> Result<()> {
@@ -1138,31 +1150,9 @@ impl DiagramSession {
         next.x += dx;
         next.y += dy;
         validate_box(next)?;
-        let page = &self.pages[page_idx];
-        let children = page.descendants(node_id);
-        for n in &page.nodes {
-            if children.contains(&n.id) {
-                ensure!(!n.locked, "locked child");
-                validate_box(Box2::new(
-                    n.bounds.x + dx,
-                    n.bounds.y + dy,
-                    n.bounds.w,
-                    n.bounds.h,
-                ))?;
-            }
-        }
+        let page = self.pages[page_idx].translated(&[(pos, next)])?;
         self.checkpoint();
-        let page = &mut self.pages[page_idx];
-        if page.nodes[pos].frame.is_none() {
-            page.nodes[pos].group_id = page.container(next);
-        }
-        page.nodes[pos].bounds = next;
-        for n in &mut page.nodes {
-            if children.contains(&n.id) {
-                n.bounds.x += dx;
-                n.bounds.y += dy;
-            }
-        }
+        self.pages[page_idx] = page;
         Ok(())
     }
 
@@ -1299,10 +1289,19 @@ impl DiagramSession {
                 }
             }
         }
+        let removed: HashMap<_, _> = page
+            .nodes
+            .iter()
+            .filter(|n| ids.contains(&n.id))
+            .map(|n| (n.id, n.group_id))
+            .collect();
         page.nodes.retain(|n| !ids.contains(&n.id));
         for n in &mut page.nodes {
-            if n.group_id.is_some_and(|g| ids.contains(&g)) {
-                n.group_id = None;
+            for _ in 0..=removed.len() {
+                let Some(parent) = n.group_id.and_then(|id| removed.get(&id)) else {
+                    break;
+                };
+                n.group_id = *parent;
             }
         }
         Ok(())
@@ -1382,11 +1381,9 @@ impl DiagramSession {
             proposed.push((i, b));
         }
 
+        let page = self.pages[page_idx].translated(&proposed)?;
         self.checkpoint();
-        let nodes = &mut self.pages[page_idx].nodes;
-        for (i, b) in proposed {
-            nodes[i].bounds = b;
-        }
+        self.pages[page_idx] = page;
         Ok(())
     }
 
@@ -1561,16 +1558,98 @@ impl DiagramSession {
 
 impl DiagramPage {
     fn container(&self, b: Box2) -> Option<u64> {
-        let (x, y) = b.center();
         let hidden = self.hidden();
         self.nodes
             .iter()
-            .rev()
-            .find(|n| !hidden.contains(&n.id) && n.frame == Some(false) && n.bounds.contains(x, y))
+            .filter(|n| {
+                let f = n.bounds;
+                !hidden.contains(&n.id)
+                    && n.frame == Some(false)
+                    && (f.w > b.w || f.h > b.h)
+                    && f.contains(b.x, b.y)
+                    && f.contains(b.x + b.w, b.y + b.h)
+            })
+            .min_by(|a, b| (a.bounds.w * a.bounds.h).total_cmp(&(b.bounds.w * b.bounds.h)))
             .map(|n| n.id)
     }
-    fn descendants(&self, id: u64) -> HashSet<u64> {
-        self.below(vec![id])
+    /// Apply one coherent edit so selected frames and their descendants travel once.
+    fn translated(&self, proposed: &[(usize, Box2)]) -> Result<Self> {
+        let mut page = self.clone();
+        let mut shifts = HashMap::new();
+        let parents: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.group_id)).collect();
+        for &(i, b) in proposed {
+            let n = &self.nodes[i];
+            shifts.insert(n.id, (b.x - n.bounds.x, b.y - n.bounds.y));
+        }
+        let mut moves = HashMap::new();
+        for n in &mut page.nodes {
+            let mut cursor = Some(n.id);
+            let mut delta = None;
+            for _ in 0..=64 {
+                let Some(id) = cursor else { break };
+                if let Some(&d) = shifts.get(&id) {
+                    delta = Some(d);
+                }
+                cursor = parents.get(&id).copied().flatten();
+            }
+            if let Some((dx, dy)) = delta {
+                ensure!(!n.locked, "locked child");
+                n.bounds.x += dx;
+                n.bounds.y += dy;
+                validate_box(n.bounds)?;
+                moves.insert(n.id, (dx, dy));
+            }
+        }
+        for &(i, _) in proposed {
+            let b = page.nodes[i].bounds;
+            page.nodes[i].group_id = page.container(b);
+        }
+        for e in &mut page.edges {
+            let delta = |end: Option<(u64, Port)>| {
+                end.and_then(|(id, _)| moves.get(&id))
+                    .copied()
+                    .unwrap_or_default()
+            };
+            let a = delta(e.from_node);
+            let b = delta(e.to_node);
+            if a != b && !e.waypoints.is_empty() {
+                e.waypoints.clear();
+                e.orthogonal = true;
+            } else if a != (0., 0.) {
+                for (x, y) in &mut e.waypoints {
+                    *x += a.0;
+                    *y += a.1;
+                    ensure!(
+                        x.abs() <= MAX_COORD && y.abs() <= MAX_COORD,
+                        "waypoint outside canvas limits"
+                    );
+                }
+            }
+        }
+        Ok(page)
+    }
+    pub(crate) fn parent_first(&self) -> Result<Vec<&DiagramNode>> {
+        // Keep the existing z-order unless a child precedes its parent.
+        let indexed: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n)).collect();
+        let mut seen = HashSet::new();
+        let mut result = Vec::with_capacity(self.nodes.len());
+        let mut pending = Vec::new();
+        for node in &self.nodes {
+            let mut current = node;
+            while !seen.contains(&current.id) {
+                ensure!(pending.len() < 62, "invalid frame depth or cycle");
+                pending.push(current);
+                let Some(id) = current.group_id else { break };
+                current = *indexed
+                    .get(&id)
+                    .ok_or_else(|| anyhow::anyhow!("missing parent"))?;
+            }
+            for n in pending.drain(..).rev() {
+                seen.insert(n.id);
+                result.push(n);
+            }
+        }
+        Ok(result)
     }
     pub(crate) fn hidden(&self) -> HashSet<u64> {
         self.below(
@@ -1622,7 +1701,11 @@ impl DiagramPage {
                 .and_then(crate::cloud::style_sign)
             {
                 group_items.push(crate::cloud::place(
-                    crate::cloud::colored_symbol(name, node.stroke)?,
+                    if node.stroke == crate::cloud::SIGN_INK && node.art.is_some() {
+                        crate::cloud::symbol(name, true)?
+                    } else {
+                        crate::cloud::colored_symbol(name, node.stroke)?
+                    },
                     node.bounds,
                 ));
             } else if let Some(tree) = node.art.clone() {
@@ -1664,16 +1747,7 @@ impl DiagramPage {
             let rtl = label_rtl(node.rtl, &node.label);
             if node.frame.is_some() && node.bounds.w >= 54. && node.bounds.h >= 36. {
                 let b = node.bounds;
-                let title = node.label.to_lowercase();
-                let key = if title.contains("region") || title.contains("منطقة") {
-                    "Region"
-                } else if title.contains("cluster") || title.contains("عنقود") {
-                    "Cluster"
-                } else if title.contains("subnet") || title.contains("فرعية") {
-                    "Switch"
-                } else {
-                    "Network"
-                };
+                let key = node.frame_symbol();
                 let dark = node.text_color[0] > 150;
                 let icon = crate::cloud::symbol(key, dark)?;
                 group_items.push(crate::cloud::place(
@@ -1887,6 +1961,35 @@ impl DiagramEdge {
     }
 }
 impl DiagramNode {
+    pub(crate) fn frame_symbol(&self) -> &'static str {
+        let title = self.label.to_lowercase();
+        if title.contains("region") || title.contains("منطقة") {
+            "Region"
+        } else if title.contains("cluster") || title.contains("عنقود") {
+            "Cluster"
+        } else if title.contains("subnet") || title.contains("فرعية") {
+            "Switch"
+        } else {
+            "Network"
+        }
+    }
+    pub(crate) fn logo(&self) -> Result<Option<crate::SvgTree>> {
+        if let Some(name) = self
+            .cloud_style
+            .as_deref()
+            .and_then(crate::cloud::style_sign)
+        {
+            return Ok(Some(crate::cloud::colored_symbol(name, self.stroke)?));
+        }
+        if let Some(tree) = &self.art {
+            return Ok(Some(tree.clone()));
+        }
+        self.cloud_style
+            .as_deref()
+            .and_then(crate::cloud::from_style)
+            .map(|icon| icon.light.load())
+            .transpose()
+    }
     pub(crate) fn caption_bounds(&self) -> Box2 {
         if self.cloud_style.is_some() {
             crate::cloud::caption(self.bounds)

@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-pub const MAX_ART_BYTES: usize = 256 * 1024;
+pub const MAX_ART_BYTES: usize = 32 * 1024;
 const PREVIEWS: usize = 24;
 #[derive(Clone)]
 pub enum Artwork {
@@ -229,14 +229,21 @@ fn cloud_panel() {
     let xml = crate::write::write_drawio(&s).unwrap();
     let reopened = crate::edit::DiagramSession::from_drawio(xml.as_bytes()).unwrap();
     assert_eq!(
-        reopened.pages()[0].nodes[1].cloud_style.as_deref(),
-        Some(pod.style.as_ref())
+        reopened.pages()[0].nodes[1]
+            .cloud_style
+            .as_deref()
+            .and_then(from_style)
+            .map(|i| &i.id),
+        Some(&pod.id)
     );
     assert!(reopened.to_document().is_ok());
 }
 
 pub(crate) fn from_style(raw: &str) -> Option<&'static Icon> {
     let field = |prefix: &str| raw.split(';').rev().find_map(|kv| kv.strip_prefix(prefix));
+    if field("rosoomKube=") == Some("vpa") {
+        return resolve("mxgraph.kubernetes.vpa");
+    }
     match field("shape=")? {
         "mxgraph.kubernetes.icon" | "mxgraph.kubernetes.icon2" => {
             let name = field("prIcon=")?;

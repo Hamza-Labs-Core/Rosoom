@@ -136,6 +136,9 @@ jobs:
             --in-dir tests/drawio-compare/fixtures \
             --in-dir "$WORK/external" \
             --extra-file docs/example.drawio \
+            --extra-file docs/orders-en.drawio \
+            --extra-file docs/orders-ar.drawio \
+            --extra-file docs/kubernetes-resources.drawio \
             --out-dir "$WORK/variants"
       - name: Render diagrams with Rosoom
         run: |

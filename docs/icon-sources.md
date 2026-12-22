@@ -28,7 +28,7 @@ No standalone file licence authorizing redistribution was verified for the produ
 
 ## Index contract
 
-Each Icon carries a set id, stable id, English and Arabic names, keywords, default CSS pixel size, draw.io aliases and insertion style, and light and optional dark Artwork. Index lookup does no I/O. The registry admits runtime sets with shared bytes or file paths. First preview checks the current file and reads at most 256 KiB plus one byte. The registry retains the 24 most recently used variants and drops removed sets immediately. If no dark variant exists, keep the original artwork unchanged on every background. Viewers never download artwork.
+Each Icon carries a set id, stable id, English and Arabic names, keywords, default CSS pixel size, draw.io aliases and insertion style, and light and optional dark Artwork. Index lookup does no I/O. The registry admits runtime sets with shared bytes or file paths. First preview checks the current file and reads at most 32 KiB plus one byte. The registry retains the 24 most recently used variants and drops removed sets immediately. If no dark variant exists, keep the original artwork unchanged on every background. Viewers never download artwork.
 
 C1 adds zero artwork bytes and no dependencies. No installer delta has been measured.
 
