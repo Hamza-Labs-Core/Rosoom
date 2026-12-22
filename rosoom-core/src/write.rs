@@ -126,7 +126,7 @@ fn svg_connector(
         }
         let Some(&(x, y)) = neighbor else { continue };
         let (sin, cos) = (tip.1 - y).atan2(tip.0 - x).sin_cos();
-        let size = stroke.arrow_size.clamp(0.5, 32.) * stroke.width;
+        let size = crate::edit::arrow_size(stroke);
         let at = |u: f32, v: f32| {
             (
                 tip.0 + size * (u * cos - v * sin),

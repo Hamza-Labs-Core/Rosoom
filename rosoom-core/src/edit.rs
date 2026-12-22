@@ -1957,7 +1957,8 @@ impl DiagramPage {
                 .and_then(crate::cloud::style_sign)
             {
                 group_items.push(crate::cloud::place(
-                    if node.stroke == crate::cloud::SIGN_INK && node.art.is_some() {
+                    if ink.is_none() && node.stroke == crate::cloud::SIGN_INK && node.art.is_some()
+                    {
                         crate::cloud::symbol(name, true)?
                     } else {
                         crate::cloud::colored_symbol(name, node.stroke)?
@@ -2132,6 +2133,18 @@ impl DiagramPage {
         }
         Ok(page)
     }
+}
+
+pub(crate) fn arrow_size(stroke: &crate::Stroke) -> f32 {
+    stroke.arrow_size.clamp(0.5, 32.) * stroke.width
+}
+pub(crate) fn arrow_extent(stroke: &crate::Stroke, kind: crate::Arrow) -> f32 {
+    arrow_size(stroke)
+        * if kind == crate::Arrow::Diamond {
+            1.8
+        } else {
+            1.
+        }
 }
 
 pub(crate) fn label_position(edge: &DiagramEdge, pts: &[(f32, f32)]) -> (f32, f32) {

@@ -56,15 +56,27 @@ fn legible(mut c: Color, papers: [Color; 2]) -> Color {
     if papers.iter().all(|&p| contrast(c, p) >= 3.) {
         return c;
     }
-    if low >= high {
-        return if a.min(b) + 0.05 > 1.05 * 0.05 / (a.max(b) + 0.05) {
-            [0, 0, 0, 255]
+    // In single-paper mode there is no interval between two backgrounds.
+    // Pick the nearest accessible luminance on either side of that paper.
+    let target = if low >= high {
+        let dark = (a.min(b) + 0.05) / 3. - 0.055;
+        let light = 3. * (a.max(b) + 0.05) - 0.045;
+        if dark >= 0. && (light > 1. || luminance(c) - dark < light - luminance(c)) {
+            dark
+        } else if light <= 1. {
+            light
         } else {
-            [233, 230, 223, 255]
-        };
-    }
-    let gap = ((high - low) * 0.25).min(0.005);
-    let target = 0.176_f64.clamp(low + gap, high - gap);
+            // Neither side can reach 3:1 on both papers.
+            if a.min(b) + 0.05 > 1.05 * 0.05 / (a.max(b) + 0.05) {
+                0.
+            } else {
+                1.
+            }
+        }
+    } else {
+        let gap = ((high - low) * 0.25).min(0.005);
+        0.176_f64.clamp(low + gap, high - gap)
+    };
     let up = luminance(c) < target;
     let mut result = c;
     let mut lo = 0.;
@@ -103,11 +115,14 @@ fn behind(
         if !n.bounds.contains(lx, ly) {
             continue;
         }
-        if n.cloud_style.is_some() {
+        if let Some(style) = n.cloud_style.as_deref() {
+            if crate::cloud::style_sign(style).is_some() {
+                continue;
+            }
             return None;
         }
         if let Some(fill) = n.fill {
-            if fill[3] == 255 {
+            if fill[3] == 255 && end < page.nodes.len() {
                 return None;
             }
             papers = papers.map(|p| over(fill, p));
@@ -116,6 +131,90 @@ fn behind(
     Some(papers)
 }
 
+// Split a segment where it enters or leaves rotated fill bounds. A fixed
+// sample grid misses narrow strips, especially on long connectors.
+fn crossings(
+    page: &DiagramPage,
+    hidden: &std::collections::HashSet<u64>,
+    a: (f32, f32),
+    b: (f32, f32),
+) -> Vec<f32> {
+    let mut cuts = vec![0., 1.];
+    for n in &page.nodes {
+        if hidden.contains(&n.id)
+            || n.cloud_style.is_some()
+            || n.fill.is_none_or(|fill| fill[3] == 0)
+        {
+            continue;
+        }
+        let bounds = n.bounds;
+        let local = |p| crate::edit::rotate_point(p, bounds.center(), -n.rotation_deg);
+        let (x, y) = local(a);
+        let (u, v) = local(b);
+        let mut start = 0_f32;
+        let mut end = 1_f32;
+        for (from, delta, min, max) in [
+            (x, u - x, bounds.x, bounds.x + bounds.w),
+            (y, v - y, bounds.y, bounds.y + bounds.h),
+        ] {
+            if delta == 0. {
+                if from < min || from > max {
+                    end = 0.;
+                }
+            } else {
+                let lo = (min - from) / delta;
+                let hi = (max - from) / delta;
+                start = start.max(lo.min(hi));
+                end = end.min(lo.max(hi));
+            }
+        }
+        if start < end {
+            cuts.extend([start, end]);
+        }
+    }
+    cuts.sort_unstable_by(f32::total_cmp);
+    cuts.dedup();
+    cuts
+}
+fn edge_ink(source: Color, papers: [Color; 2], surfaces: &[Color]) -> Color {
+    let mut best = legible(source, papers);
+    if source[3] == 0 || surfaces.len() <= 2 {
+        return best;
+    }
+    let score = |c| {
+        surfaces
+            .iter()
+            .map(|&p| contrast(c, p))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let mut quality = score(best);
+    if quality >= 3. {
+        return best;
+    }
+    // Some combinations have no common 3:1 tone. Maximize the worst case
+    // among tones which still pass on the bare canvas.
+    for step in 1..=64 {
+        for end in [0., 255.] {
+            let mut candidate = WHITE;
+            for i in 0..3 {
+                let channel = f64::from(source[i]);
+                candidate[i] = (channel + (end - channel) * f64::from(step) / 64.).round() as u8;
+            }
+            if papers.iter().any(|&p| contrast(candidate, p) < 3.) {
+                continue;
+            }
+            let value = score(candidate);
+            if value > quality {
+                quality = value;
+                best = candidate;
+            }
+            if quality >= 3. {
+                return best;
+            }
+        }
+    }
+    best
+}
 impl PictureOptions {
     pub fn background(self, page: &DiagramPage) -> Option<Color> {
         page.background_color()
@@ -134,11 +233,11 @@ impl PictureOptions {
     pub fn prepare(self, page: &DiagramPage) -> DiagramPage {
         let mut p = page.clone();
         let papers = self.papers(page);
-        if papers == [WHITE; 2] {
+        if self.target == Background::White {
             return p;
         }
         let hidden = page.hidden();
-        if papers[0] == papers[1] && luminance(papers[0]) < 0.13 {
+        if self.target == Background::Dark && luminance(papers[0]) < 0.13 {
             crate::cloud::brighten_signs(&mut p);
         }
         for (i, n) in p.nodes.iter_mut().enumerate() {
@@ -146,14 +245,20 @@ impl PictureOptions {
                 continue;
             }
             let at = |point| behind(page, &hidden, i, point, papers);
-            if let Some(mut bg) = at(n.caption_bounds().center()) {
+            if let Some(mut bg) = at(n.caption_bounds().center())
+                && (n.cloud_style.is_some() || n.fill.is_none_or(|fill| fill[3] != 255))
+            {
                 if let Some(fill) = n.fill.filter(|_| n.cloud_style.is_none()) {
-                    if fill[3] == 255 {
-                        continue;
-                    }
                     bg = bg.map(|p| over(fill, p));
                 }
                 n.text_color = legible(n.text_color, bg);
+            }
+            if n.cloud_style
+                .as_deref()
+                .and_then(crate::cloud::style_sign)
+                .is_some()
+            {
+                continue;
             }
             if let Some(bg) = at(n.bounds.center()) {
                 n.stroke = legible(n.stroke, bg);
@@ -167,30 +272,32 @@ impl PictureOptions {
             if pts.len() < 2 {
                 continue;
             }
-            let mut bg = papers;
-            for point in pts
-                .windows(2)
-                .map(|w| ((w[0].0 + w[1].0) * 0.5, (w[0].1 + w[1].1) * 0.5))
-            {
-                if let Some(found) = behind(page, &hidden, page.nodes.len(), point, papers) {
-                    if luminance(found[0]) < luminance(bg[0]) {
-                        bg[0] = found[0];
-                    }
-                    if luminance(found[1]) > luminance(bg[1]) {
-                        bg[1] = found[1];
+            // Keep bare paper in the constraints even when a line crosses a fill.
+            let mut surfaces = papers.to_vec();
+            for segment in pts.windows(2) {
+                let [a, b] = [segment[0], segment[1]];
+                for span in crossings(page, &hidden, a, b).windows(2).take(128) {
+                    let t = (span[0] + span[1]) * 0.5;
+                    let point = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                    if let Some(found) = behind(page, &hidden, page.nodes.len(), point, papers) {
+                        for color in found {
+                            if surfaces.len() < 64 && !surfaces.contains(&color) {
+                                surfaces.push(color);
+                            }
+                        }
                     }
                 }
             }
-            e.stroke.color = legible(e.stroke.color, bg);
+            e.stroke.color = edge_ink(e.stroke.color, papers, &surfaces);
         }
         p
     }
     pub fn frame_ink(self, page: &DiagramPage) -> Color {
         let bg = self.papers(page);
-        if bg[0] == bg[1] && luminance(bg[0]) < 0.13 {
+        if self.target == Background::Dark && luminance(bg[0]) < 0.13 {
             crate::cloud::DARK_SIGN_INK
         } else {
-            legible(crate::cloud::SIGN_INK, bg)
+            crate::cloud::SIGN_INK
         }
     }
 }
@@ -200,7 +307,7 @@ impl DiagramPage {
     pub fn picture_bounds(&self) -> crate::Box2 {
         use crate::{
             Box2,
-            edit::{compute_edge_points, polyline_midpoint, rotate_point},
+            edit::{compute_edge_points, label_position, rotate_point},
         };
         let hidden = self.hidden();
         let (mut left, mut top, mut right, mut bottom) = (
@@ -216,6 +323,29 @@ impl DiagramPage {
             bottom = bottom.max(y + dy);
         };
         for n in self.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
+            if !n.label.is_empty() && n.frame.is_none() {
+                let b = n.caption_bounds();
+                let width = n
+                    .label
+                    .lines()
+                    .map(|s| {
+                        s.chars()
+                            .map(|ch| if ch.is_ascii_lowercase() { 0.65 } else { 1. })
+                            .sum::<f32>()
+                    })
+                    .fold(0., f32::max)
+                    * n.font_size;
+                if width > b.w {
+                    for dx in [-width / 2., width / 2.] {
+                        let (cx, cy) = b.center();
+                        include(
+                            rotate_point((cx + dx, cy), n.bounds.center(), n.rotation_deg),
+                            b.h / 2.,
+                            b.h / 2.,
+                        );
+                    }
+                }
+            }
             for b in
                 std::iter::once(n.bounds).chain((!n.label.is_empty()).then(|| n.caption_bounds()))
             {
@@ -245,14 +375,23 @@ impl DiagramPage {
                 let arrow =
                     (i == 0 && e.stroke.start_arrow) || (i + 1 == pts.len() && e.stroke.end_arrow);
                 let d = if arrow {
-                    half.max(e.stroke.arrow_size * e.stroke.width)
+                    let kind = if i == 0 {
+                        e.stroke.start_kind
+                    } else {
+                        e.stroke.end_kind
+                    };
+                    half + crate::edit::arrow_extent(&e.stroke, kind)
                 } else {
                     half
                 };
                 include(pt, d, d);
             }
             if !e.label.is_empty() {
-                include(polyline_midpoint(&pts), 60., 14.);
+                include(
+                    label_position(e, &pts),
+                    60_f32.max(e.label.chars().count() as f32 * 6.),
+                    14.,
+                );
             }
         }
         if !left.is_finite() {
