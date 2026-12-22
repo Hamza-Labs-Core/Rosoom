@@ -36,6 +36,9 @@ jobs:
       app-name-ar: رسوم
       package: rosoom-slint
       binary: rosoom
+      extra-files: |
+        LICENSE
+        packaging/KUBERNETES-LICENSE.txt
       icon: assets/rosoom.ico
       logo: assets/logo.png
       accent: '#06b6d4'

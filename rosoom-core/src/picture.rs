@@ -1,0 +1,619 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Export styling operates on a detached page, never the saved document.
+#[cfg(test)]
+use crate::INK;
+use crate::{Color, edit::DiagramPage};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Background {
+    #[default]
+    Any,
+    Light,
+    Dark,
+    White,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PictureOptions {
+    pub target: Background,
+}
+
+fn luminance([r, g, b, _]: Color) -> f64 {
+    let linear = |v: u8| {
+        let n = f64::from(v) / 255.;
+        if n <= 0.04045 {
+            n / 12.92
+        } else {
+            ((n + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+const WHITE: Color = [255; 4];
+const GRAPHITE: Color = [27, 30, 37, 255];
+fn over(c: Color, bg: Color) -> Color {
+    let alpha = u32::from(c[3]);
+    let mut out = WHITE;
+    for i in 0..3 {
+        out[i] = ((u32::from(c[i]) * alpha + u32::from(bg[i]) * (255 - alpha) + 127) / 255) as u8;
+    }
+    out
+}
+
+fn contrast(ink: Color, paper: Color) -> f64 {
+    let a = luminance(over(ink, paper)) + 0.05;
+    let b = luminance(paper) + 0.05;
+    a.max(b) / a.min(b)
+}
+
+fn legible(mut c: Color, papers: [Color; 2]) -> Color {
+    if c[3] == 0 || papers.iter().all(|&p| contrast(c, p) >= 3.) {
+        return c;
+    }
+    let [a, b] = papers.map(luminance);
+    let low = 3. * (a.min(b) + 0.05) - 0.05;
+    let high = (a.max(b) + 0.05) / 3. - 0.05;
+    c[3] = 255;
+    if papers.iter().all(|&p| contrast(c, p) >= 3.) {
+        return c;
+    }
+    // In single-paper mode there is no interval between two backgrounds.
+    // Pick the nearest accessible luminance on either side of that paper.
+    let target = if low >= high {
+        let dark = (a.min(b) + 0.05) / 3. - 0.055;
+        let light = 3. * (a.max(b) + 0.05) - 0.045;
+        if dark >= 0. && (light > 1. || luminance(c) - dark < light - luminance(c)) {
+            dark
+        } else if light <= 1. {
+            light
+        } else {
+            // Neither side can reach 3:1 on both papers.
+            if a.min(b) + 0.05 > 1.05 * 0.05 / (a.max(b) + 0.05) {
+                0.
+            } else {
+                1.
+            }
+        }
+    } else {
+        let gap = ((high - low) * 0.25).min(0.005);
+        0.176_f64.clamp(low + gap, high - gap)
+    };
+    let up = luminance(c) < target;
+    let mut result = c;
+    let mut lo = 0.;
+    let mut hi = 1.;
+    for _ in 0..12 {
+        let t = (lo + hi) * 0.5;
+        for i in 0..3 {
+            let v = f64::from(c[i]);
+            result[i] = (v + t * (if up { 255. } else { 0. } - v)).round() as u8;
+        }
+        if (luminance(result) < target) == up {
+            lo = t;
+        } else {
+            hi = t;
+        }
+    }
+    result
+}
+
+pub fn balanced_ink(c: Color) -> Color {
+    legible(c, [WHITE, GRAPHITE])
+}
+
+fn behind(
+    page: &DiagramPage,
+    hidden: &std::collections::HashSet<u64>,
+    end: usize,
+    (x, y): (f32, f32),
+    mut papers: [Color; 2],
+) -> Option<[Color; 2]> {
+    for n in &page.nodes[..end] {
+        if hidden.contains(&n.id) {
+            continue;
+        }
+        let (lx, ly) = crate::edit::rotate_point((x, y), n.bounds.center(), -n.rotation_deg);
+        if !n.bounds.contains(lx, ly) {
+            continue;
+        }
+        if let Some(style) = n.cloud_style.as_deref() {
+            if crate::cloud::style_sign(style).is_some() {
+                continue;
+            }
+            return None;
+        }
+        if let Some(fill) = n.fill {
+            if fill[3] == 255 && end < page.nodes.len() {
+                return None;
+            }
+            papers = papers.map(|p| over(fill, p));
+        }
+    }
+    Some(papers)
+}
+
+// Split a segment where it enters or leaves rotated fill bounds. A fixed
+// sample grid misses narrow strips, especially on long connectors.
+fn crossings(
+    page: &DiagramPage,
+    hidden: &std::collections::HashSet<u64>,
+    a: (f32, f32),
+    b: (f32, f32),
+) -> Vec<f32> {
+    let mut cuts = vec![0., 1.];
+    for n in &page.nodes {
+        if hidden.contains(&n.id)
+            || n.cloud_style.is_some()
+            || n.fill.is_none_or(|fill| fill[3] == 0)
+        {
+            continue;
+        }
+        let bounds = n.bounds;
+        let local = |p| crate::edit::rotate_point(p, bounds.center(), -n.rotation_deg);
+        let (x, y) = local(a);
+        let (u, v) = local(b);
+        let mut start = 0_f32;
+        let mut end = 1_f32;
+        for (from, delta, min, max) in [
+            (x, u - x, bounds.x, bounds.x + bounds.w),
+            (y, v - y, bounds.y, bounds.y + bounds.h),
+        ] {
+            if delta == 0. {
+                if from < min || from > max {
+                    end = 0.;
+                }
+            } else {
+                let lo = (min - from) / delta;
+                let hi = (max - from) / delta;
+                start = start.max(lo.min(hi));
+                end = end.min(lo.max(hi));
+            }
+        }
+        if start < end {
+            cuts.extend([start, end]);
+        }
+    }
+    cuts.sort_unstable_by(f32::total_cmp);
+    cuts.dedup();
+    cuts
+}
+fn edge_ink(source: Color, papers: [Color; 2], surfaces: &[Color]) -> Color {
+    let mut best = legible(source, papers);
+    if source[3] == 0 || surfaces.len() <= 2 {
+        return best;
+    }
+    let score = |c| {
+        surfaces
+            .iter()
+            .map(|&p| contrast(c, p))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let mut quality = score(best);
+    if quality >= 3. {
+        return best;
+    }
+    // Some combinations have no common 3:1 tone. Maximize the worst case
+    // among tones which still pass on the bare canvas.
+    for step in 1..=64 {
+        for end in [0., 255.] {
+            let mut candidate = WHITE;
+            for i in 0..3 {
+                let channel = f64::from(source[i]);
+                candidate[i] = (channel + (end - channel) * f64::from(step) / 64.).round() as u8;
+            }
+            if papers.iter().any(|&p| contrast(candidate, p) < 3.) {
+                continue;
+            }
+            let value = score(candidate);
+            if value > quality {
+                quality = value;
+                best = candidate;
+            }
+            if quality >= 3. {
+                return best;
+            }
+        }
+    }
+    best
+}
+impl PictureOptions {
+    pub fn background(self, page: &DiagramPage) -> Option<Color> {
+        page.background_color()
+            .or_else(|| (self.target == Background::White).then_some(WHITE))
+    }
+    fn papers(self, page: &DiagramPage) -> [Color; 2] {
+        if let Some(bg) = self.background(page) {
+            return [bg; 2];
+        }
+        match self.target {
+            Background::Any => [WHITE, GRAPHITE],
+            Background::Dark => [GRAPHITE; 2],
+            _ => [WHITE; 2],
+        }
+    }
+    pub fn prepare(self, page: &DiagramPage) -> DiagramPage {
+        let mut p = page.clone();
+        let papers = self.papers(page);
+        if self.target == Background::White {
+            return p;
+        }
+        let hidden = page.hidden();
+        if self.target == Background::Dark && luminance(papers[0]) < 0.13 {
+            crate::cloud::brighten_signs(&mut p);
+        }
+        for (i, n) in p.nodes.iter_mut().enumerate() {
+            if hidden.contains(&n.id) {
+                continue;
+            }
+            let at = |point| behind(page, &hidden, i, point, papers);
+            if let Some(mut bg) = at(n.caption_bounds().center())
+                && (n.cloud_style.is_some() || n.fill.is_none_or(|fill| fill[3] != 255))
+            {
+                if let Some(fill) = n.fill.filter(|_| n.cloud_style.is_none()) {
+                    bg = bg.map(|p| over(fill, p));
+                }
+                n.text_color = legible(n.text_color, bg);
+            }
+            if let Some(bg) = at(n.bounds.center()) {
+                n.stroke = legible(n.stroke, bg);
+            }
+        }
+        for e in &mut p.edges {
+            if e.hidden(&hidden) || page.layers[e.layer].hidden {
+                continue;
+            }
+            let pts = crate::edit::compute_edge_points(page, e);
+            if pts.len() < 2 {
+                continue;
+            }
+            // Keep bare paper in the constraints even when a line crosses a fill.
+            let mut surfaces = papers.to_vec();
+            for segment in pts.windows(2) {
+                let [a, b] = [segment[0], segment[1]];
+                for span in crossings(page, &hidden, a, b).windows(2).take(128) {
+                    let t = (span[0] + span[1]) * 0.5;
+                    let point = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                    if let Some(found) = behind(page, &hidden, page.nodes.len(), point, papers) {
+                        for color in found {
+                            if surfaces.len() < 64 && !surfaces.contains(&color) {
+                                surfaces.push(color);
+                            }
+                        }
+                    }
+                }
+            }
+            e.stroke.color = edge_ink(e.stroke.color, papers, &surfaces);
+        }
+        p
+    }
+    pub fn frame_ink(self, page: &DiagramPage) -> Color {
+        let bg = self.papers(page);
+        if self.target == Background::Dark && luminance(bg[0]) < 0.13 {
+            crate::cloud::DARK_SIGN_INK
+        } else {
+            crate::cloud::SIGN_INK
+        }
+    }
+}
+
+impl DiagramPage {
+    /// World-space viewport shared by image, vector and print exports.
+    pub fn picture_bounds(&self) -> crate::Box2 {
+        use crate::{
+            Box2,
+            edit::{compute_edge_points, label_position, rotate_point},
+        };
+        let hidden = self.hidden();
+        let (mut left, mut top, mut right, mut bottom) = (
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        );
+        let mut include = |(x, y): (f32, f32), dx: f32, dy: f32| {
+            left = left.min(x - dx);
+            top = top.min(y - dy);
+            right = right.max(x + dx);
+            bottom = bottom.max(y + dy);
+        };
+        for n in self.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
+            if !n.label.is_empty() {
+                let b = n.caption_bounds();
+                let width = n
+                    .label
+                    .lines()
+                    .map(|s| {
+                        s.chars()
+                            .map(|ch| if ch.is_ascii_lowercase() { 0.65 } else { 1. })
+                            .sum::<f32>()
+                    })
+                    .fold(0., f32::max)
+                    * n.font_size;
+                // SVG frame titles start beside the 20px sign. Include the
+                // far end in the correct reading direction, even on narrow frames.
+                if n.frame.is_some() && b.w >= 54. && n.bounds.h >= 36. {
+                    let x = if crate::edit::label_rtl(n.rtl, &n.label) {
+                        b.x + b.w - 38. - width
+                    } else {
+                        b.x + 38. + width
+                    };
+                    for y in [b.y, b.y + b.h] {
+                        include(
+                            rotate_point((x, y), n.bounds.center(), n.rotation_deg),
+                            0.,
+                            0.,
+                        );
+                    }
+                } else if width > b.w {
+                    for dx in [-width / 2., width / 2.] {
+                        let (cx, cy) = b.center();
+                        include(
+                            rotate_point((cx + dx, cy), n.bounds.center(), n.rotation_deg),
+                            b.h / 2.,
+                            b.h / 2.,
+                        );
+                    }
+                }
+            }
+            for b in
+                std::iter::once(n.bounds).chain((!n.label.is_empty()).then(|| n.caption_bounds()))
+            {
+                let half = n.stroke_width * 0.5;
+                for x in [b.x, b.x + b.w] {
+                    for y in [b.y, b.y + b.h] {
+                        include(
+                            rotate_point((x, y), n.bounds.center(), n.rotation_deg),
+                            half,
+                            half,
+                        );
+                    }
+                }
+            }
+        }
+        for e in self
+            .edges
+            .iter()
+            .filter(|e| !e.hidden(&hidden) && !self.layers[e.layer].hidden)
+        {
+            let pts = compute_edge_points(self, e);
+            if pts.len() < 2 {
+                continue;
+            }
+            let half = e.stroke.width * 0.5;
+            for (i, &pt) in pts.iter().enumerate() {
+                let arrow =
+                    (i == 0 && e.stroke.start_arrow) || (i + 1 == pts.len() && e.stroke.end_arrow);
+                let d = if arrow {
+                    let kind = if i == 0 {
+                        e.stroke.start_kind
+                    } else {
+                        e.stroke.end_kind
+                    };
+                    half + crate::edit::arrow_extent(&e.stroke, kind)
+                } else {
+                    half
+                };
+                include(pt, d, d);
+            }
+            if !e.label.is_empty() {
+                include(
+                    label_position(e, &pts),
+                    60_f32.max(e.label.chars().count() as f32 * 6.),
+                    14.,
+                );
+            }
+        }
+        if !left.is_finite() {
+            return Box2::new(0., 0., self.width, self.height);
+        }
+        Box2::new(
+            left - 16.,
+            top - 16.,
+            right - left + 32.,
+            bottom - top + 32.,
+        )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Box2,
+        edit::{DiagramSession, NodeKind},
+        write::*,
+    };
+    #[test]
+    fn preserve_paper_and_filled_text() -> anyhow::Result<()> {
+        let mut s = DiagramSession::new_blank(200., 100.)?;
+        for (i, kind) in [NodeKind::Rectangle, NodeKind::TextBox]
+            .into_iter()
+            .enumerate()
+        {
+            s.add_node(0, kind, Box2::new(90. * i as f32, 10., 80., 60.), "test")?;
+        }
+        let before = write_drawio(&s)?;
+        let mut test_page = s.pages()[0].clone();
+        let near_black = [9, 10, 11, 255];
+        test_page.nodes[1].text_color = near_black;
+        assert_ne!(
+            PictureOptions::default().prepare(&test_page).nodes[1].text_color,
+            near_black
+        );
+        assert_eq!(
+            PictureOptions {
+                target: Background::White
+            }
+            .prepare(&test_page),
+            test_page
+        );
+        let opts = PictureOptions {
+            target: Background::Dark,
+        };
+        let page = opts.prepare(&s.pages()[0]);
+        assert_eq!(page.nodes[0].text_color, INK);
+        assert_ne!(page.nodes[1].text_color, INK);
+        assert_eq!(write_drawio(&s)?, before);
+        let xml = before.replace("<mxGraphModel ", r##"<mxGraphModel background="#112233" "##);
+        let saved = DiagramSession::from_drawio(xml.as_bytes())?;
+        assert_eq!(opts.background(&saved.pages()[0]), Some([17, 34, 51, 255]));
+        assert!(write_svg(&saved, 0)?.contains("#112233"));
+        Ok(())
+    }
+
+    #[test]
+    fn crop_and_composite() -> anyhow::Result<()> {
+        let mut s = DiagramSession::new_blank(800., 600.)?;
+        s.add_node(
+            0,
+            NodeKind::TextBox,
+            Box2::new(-120., -80., 100., 60.),
+            "outside",
+        )?;
+        let mut p = s.pages()[0].clone();
+        let b = p.picture_bounds();
+        assert_eq!((b.x, b.y, b.w, b.h), (-136., -96., 132., 92.));
+        assert!(write_svg(&s, 0)?.contains("viewBox=\"-136 -96 132 92\""));
+        p.nodes[0].text_color = [0, 0, 0, 90];
+        p.background = Some("#1b1e25".into());
+        let ink = PictureOptions::default().prepare(&p).nodes[0].text_color;
+        assert!(contrast(ink, GRAPHITE) >= 3.);
+        p.background = None;
+        let opts = PictureOptions {
+            target: Background::Dark,
+        };
+        assert!(contrast(opts.prepare(&p).nodes[0].text_color, GRAPHITE) >= 3.);
+        for input in [
+            include_bytes!("../../docs/orders-en.drawio").as_slice(),
+            include_bytes!("../../docs/orders-ar.drawio").as_slice(),
+        ] {
+            let sample = DiagramSession::from_drawio(input)?;
+            let p = &sample.pages()[0];
+            let prepared = PictureOptions::default().prepare(p);
+            for (i, n) in prepared.nodes.iter().enumerate() {
+                if let Some(papers) = behind(
+                    p,
+                    &p.hidden(),
+                    i,
+                    n.caption_bounds().center(),
+                    [WHITE, GRAPHITE],
+                ) {
+                    for paper in papers {
+                        let bg = if n.cloud_style.is_none() {
+                            n.fill.map_or(paper, |c| over(c, paper))
+                        } else {
+                            paper
+                        };
+                        assert!(
+                            contrast(n.text_color, bg) >= 3.,
+                            "{} {:?} {:?}",
+                            n.label,
+                            n.text_color,
+                            bg
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn text_over_art_and_translucent_fill() -> anyhow::Result<()> {
+        let mut s = DiagramSession::new_blank(500., 500.)?;
+        s.drop_icon(0, 0, &crate::cloud::RESOURCES[0], 20., 20., false)?;
+        let label = s.add_node(0, NodeKind::TextBox, Box2::new(20., 20., 64., 64.), "tag")?;
+        s.set_node_ink(0, label, WHITE)?;
+        let card = s.add_node(
+            0,
+            NodeKind::Rectangle,
+            Box2::new(100., 100., 80., 60.),
+            "card",
+        )?;
+        s.set_node_style(0, card, Some(Some([16, 32, 48, 204])), None, None)?;
+        s.set_node_ink(0, card, WHITE)?;
+        let p = PictureOptions::default().prepare(&s.pages()[0]);
+        assert_eq!(p.nodes[1].text_color, WHITE);
+        assert_eq!(p.nodes[2].text_color, WHITE);
+        Ok(())
+    }
+    #[test]
+    fn five_backgrounds() -> anyhow::Result<()> {
+        let blue = [38, 134, 235, 255];
+        assert_eq!(balanced_ink(blue), blue);
+        assert_ne!(balanced_ink(INK), INK);
+        let check = |source: Color, c: Color| {
+            let y = luminance(c) + 0.05;
+            for bg in [
+                [255; 4],
+                [232, 236, 244, 255],
+                [27, 30, 37, 255],
+                [0, 0, 0, 255],
+                [255, 203, 50, 255],
+            ] {
+                if source == c && !matches!(bg, [255, 255, 255, 255] | [27, 30, 37, 255]) {
+                    continue;
+                }
+                let b = luminance(bg) + 0.05;
+                assert!(b.max(y) / b.min(y) >= 3., "{c:?} on {bg:?}");
+            }
+        };
+        for c in [
+            [255; 4],
+            [0, 0, 0, 255],
+            [255, 0, 0, 255],
+            [0, 0, 255, 255],
+            crate::cloud::SIGN_INK,
+        ] {
+            check(c, balanced_ink(c));
+        }
+        let mut samples = vec![
+            include_bytes!("../../docs/orders-en.drawio").to_vec(),
+            include_bytes!("../../docs/orders-ar.drawio").to_vec(),
+        ];
+        for path in ["../docs/Contract_approval.drawio", "../contract.drawio"] {
+            if std::path::Path::new(path).exists() {
+                samples.push(std::fs::read(path)?);
+            }
+        }
+        for input in samples {
+            let s = DiagramSession::from_drawio(&input)?;
+            let opts = PictureOptions::default();
+            let page = opts.prepare(&s.pages()[0]);
+            for (n, original) in page.nodes.iter().zip(&s.pages()[0].nodes) {
+                if n.fill.is_none_or(|c| c[3] < 255) || n.cloud_style.is_some() {
+                    if n.text_color == balanced_ink(original.text_color) {
+                        check(original.text_color, n.text_color);
+                    } else {
+                        for paper in [WHITE, GRAPHITE] {
+                            assert!(contrast(n.text_color, paper) >= 3.);
+                        }
+                    }
+                    if n.stroke == balanced_ink(original.stroke) {
+                        check(original.stroke, n.stroke);
+                    } else {
+                        for paper in [WHITE, GRAPHITE] {
+                            assert!(contrast(n.stroke, paper) >= 3.);
+                        }
+                    }
+                }
+            }
+            for (e, original) in page.edges.iter().zip(&s.pages()[0].edges) {
+                if e.stroke.color == balanced_ink(original.stroke.color) {
+                    check(original.stroke.color, e.stroke.color);
+                } else {
+                    for paper in [WHITE, GRAPHITE] {
+                        assert!(contrast(e.stroke.color, paper) >= 3.);
+                    }
+                }
+            }
+            check(crate::cloud::SIGN_INK, opts.frame_ink(&page));
+            assert_eq!(
+                PictureOptions {
+                    target: Background::White
+                }
+                .prepare(&s.pages()[0]),
+                s.pages()[0]
+            );
+        }
+        Ok(())
+    }
+}

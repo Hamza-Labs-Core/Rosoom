@@ -719,6 +719,9 @@ pub struct DiagramNode {
     pub locked: bool,
     /// Immediate parent vertex. Bounds remain in page coordinates while editing.
     pub group_id: Option<u64>,
+    pub art: Option<crate::SvgTree>,
+    pub cloud_style: Option<std::sync::Arc<str>>,
+    pub frame: Option<bool>,
     pub layer: usize,
     pub radius: Option<f32>,
     pub headline: bool,
@@ -727,6 +730,7 @@ pub struct DiagramNode {
 /// Editable connector edge between two ports or explicit terminal coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramEdge {
+    pub group_id: Option<u64>,
     pub id: u64,
     pub from_node: Option<(u64, Port)>,
     pub to_node: Option<(u64, Port)>,
@@ -1103,6 +1107,7 @@ impl DiagramSession {
         e.orthogonal = !curved;
         Ok(())
     }
+    /// Add a new shape or text node onto `page_idx`, returning its stable node ID.
     pub fn add_node(
         &mut self,
         page: usize,
@@ -1154,6 +1159,7 @@ impl DiagramSession {
             Some([255; 4])
         };
         let stroke_width = if kind == NodeKind::TextBox { 0.0 } else { 1.5 };
+        let parent = self.pages[page_idx].container(bounds, layer);
         self.pages[page_idx].nodes.push(DiagramNode {
             id,
             kind,
@@ -1169,7 +1175,10 @@ impl DiagramSession {
             font_size: 15.0,
             text_color: INK,
             locked: false,
-            group_id: None,
+            group_id: parent,
+            cloud_style: None,
+            art: None,
+            frame: None,
             layer,
             radius: (kind == NodeKind::RoundedRect).then_some(10.),
             headline: true,
@@ -1177,6 +1186,94 @@ impl DiagramSession {
         Ok(id)
     }
 
+    pub fn drop_icon(
+        &mut self,
+        page: usize,
+        layer: usize,
+        icon: &crate::cloud::Icon,
+        x: f32,
+        y: f32,
+        ar: bool,
+    ) -> Result<u64> {
+        ensure!(
+            icon.style.len() <= crate::cloud::MAX_STYLE_BYTES,
+            "unregistered icon"
+        );
+        let art = icon.light.load()?;
+        let b = Box2::new(x, y, icon.size.0 as f32, icon.size.1 as f32);
+        let id = self.insert_node(
+            page,
+            layer,
+            NodeKind::Rectangle,
+            b,
+            if ar { &*icon.ar } else { &*icon.en },
+        )?;
+        let node = self.pages[page].nodes.last_mut().unwrap();
+        node.headline = false;
+        node.cloud_style = Some(icon.style.clone());
+        node.art = Some(art);
+        node.rtl = Some(ar);
+        Ok(id)
+    }
+    pub fn drop_symbol(
+        &mut self,
+        page: usize,
+        name: &str,
+        x: f32,
+        y: f32,
+        dark: bool,
+    ) -> Result<u64> {
+        let tree = crate::cloud::symbol(name, dark)?;
+        let id = self.add_node(page, NodeKind::Rectangle, Box2::new(x, y, 56., 56.), name)?;
+        let n = self.pages[page].nodes.last_mut().unwrap();
+        n.headline = false;
+        n.art = dark.then_some(tree);
+        n.stroke = crate::cloud::SIGN_INK;
+        n.cloud_style = Some(
+            format!(
+                "shape=mxgraph.rosoom.{};verticalLabelPosition=bottom;verticalAlign=top;html=0;",
+                name.replace(' ', "_")
+            )
+            .into(),
+        );
+        Ok(id)
+    }
+    pub fn add_frame(&mut self, page: usize, b: Box2, label: &str) -> Result<u64> {
+        let id = self.add_node(page, NodeKind::RoundedRect, b, label)?;
+        let node = self.pages[page].nodes.last_mut().unwrap();
+        node.frame = Some(false);
+        node.radius = Some(8.);
+        node.fill = Some([113, 158, 200, 20]);
+        node.stroke = [115, 149, 186, 255];
+        let parent = node.group_id;
+        for child in &mut self.pages[page].nodes {
+            let c = child.bounds;
+            if child.id != id
+                && child.layer == 0
+                && child.group_id == parent
+                && (b.w > c.w || b.h > c.h)
+                && b.contains(c.x, c.y)
+                && b.contains(c.x + c.w, c.y + c.h)
+            {
+                child.group_id = Some(id);
+            }
+        }
+        Ok(id)
+    }
+    pub fn fold_frame(&mut self, page: usize, id: u64, fold: bool) -> Result<()> {
+        let pos = self
+            .pages
+            .get(page)
+            .and_then(|p| {
+                p.nodes
+                    .iter()
+                    .position(|n| n.id == id && n.frame.is_some() && !n.locked)
+            })
+            .ok_or_else(|| anyhow::anyhow!("unknown or locked frame"))?;
+        self.checkpoint();
+        self.pages[page].nodes[pos].frame = Some(fold);
+        Ok(())
+    }
     /// Translate node `node_id` by `(dx, dy)` (port-attached edges automatically follow).
     pub fn move_node(&mut self, page_idx: usize, node_id: u64, dx: f32, dy: f32) -> Result<()> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
@@ -1193,7 +1290,11 @@ impl DiagramSession {
         let mut next = self.pages[page_idx].nodes[pos].bounds;
         next.x += dx;
         next.y += dy;
-        self.resize_node(page_idx, node_id, next)
+        validate_box(next)?;
+        let page = self.pages[page_idx].translated(&[(pos, next)])?;
+        self.checkpoint();
+        self.pages[page_idx] = page;
+        Ok(())
     }
 
     /// Resize node `node_id` to `new_bounds`.
@@ -1207,29 +1308,9 @@ impl DiagramSession {
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         ensure!(!self.pages[page_idx].nodes[pos].locked, "node is locked");
         let page = &self.pages[page_idx];
-        let old = page.nodes[pos].bounds;
-        let ids = page.with_descendants(&[node_id]);
-        let mut changes = Vec::new();
-        for (i, n) in page
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| ids.contains(&n.id))
-        {
-            ensure!(
-                !n.locked && page.layers[n.layer].editable(),
-                "locked descendant"
-            );
-            let mut b = n.bounds;
-            b.x += new_bounds.x - old.x;
-            b.y += new_bounds.y - old.y;
-            validate_box(b)?;
-            changes.push((i, b));
-        }
+        let updated = page.translated(&[(pos, new_bounds)])?;
         self.checkpoint();
-        for (i, b) in changes {
-            self.pages[page_idx].nodes[i].bounds = b;
-        }
+        self.pages[page_idx] = updated;
         self.pages[page_idx].nodes[pos].bounds = new_bounds;
         Ok(())
     }
@@ -1421,7 +1502,15 @@ impl DiagramSession {
         if node_ids.is_empty() {
             return Ok(());
         }
-        let ids = self.pages[page_idx].with_descendants(node_ids);
+        let mut ids: HashSet<_> = node_ids.iter().copied().collect();
+        let page = &self.pages[page_idx];
+        let containers = page
+            .nodes
+            .iter()
+            .filter(|n| ids.contains(&n.id) && n.frame.is_none())
+            .map(|n| n.id)
+            .collect();
+        ids.extend(page.below(containers));
         let positions: HashMap<_, _> = self.pages[page_idx]
             .nodes
             .iter()
@@ -1447,7 +1536,36 @@ impl DiagramSession {
                 }
             }
         }
+        let removed: HashMap<_, _> = page
+            .nodes
+            .iter()
+            .filter(|n| ids.contains(&n.id))
+            .map(|n| (n.id, n.group_id))
+            .collect();
+        let frames: HashSet<_> = page
+            .nodes
+            .iter()
+            .filter(|n| n.frame.is_some())
+            .map(|n| n.id)
+            .collect();
+        page.edges.retain_mut(|e| {
+            while let Some(id) = e.group_id.filter(|id| ids.contains(id)) {
+                if !frames.contains(&id) {
+                    return false;
+                }
+                e.group_id = removed[&id];
+            }
+            true
+        });
         page.nodes.retain(|n| !ids.contains(&n.id));
+        for n in &mut page.nodes {
+            for _ in 0..=removed.len() {
+                let Some(parent) = n.group_id.and_then(|id| removed.get(&id)) else {
+                    break;
+                };
+                n.group_id = *parent;
+            }
+        }
         Ok(())
     }
 
@@ -1473,7 +1591,8 @@ impl DiagramSession {
             .find(|n| n.id == node_id && page.layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         let parent = node.group_id;
-        let ids = page.with_descendants(&[node_id]);
+        let mut ids = page.below(vec![node_id]);
+        ids.insert(node_id);
         self.checkpoint();
         let nodes = &mut self.pages[page_idx].nodes;
         // Stable ordering keeps the background below its fields.
@@ -1487,12 +1606,14 @@ impl DiagramSession {
     /// Align multiple unlocked nodes on `page_idx` along `op`.
     pub fn align_nodes(&mut self, page_idx: usize, node_ids: &[u64], op: AlignOp) -> Result<()> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
+        let hidden = self.pages[page_idx].hidden();
         let targets: Vec<usize> = self.pages[page_idx]
             .nodes
             .iter()
             .enumerate()
             .filter(|(_, n)| {
                 node_ids.contains(&n.id)
+                    && !hidden.contains(&n.id)
                     && !n.locked
                     && self.pages[page_idx].layers[n.layer].editable()
             })
@@ -1534,40 +1655,9 @@ impl DiagramSession {
             proposed.push((i, b));
         }
 
-        let by_id: HashMap<_, _> = nodes.iter().map(|n| (n.id, n)).collect();
-        let offsets: HashMap<_, _> = proposed
-            .iter()
-            .map(|&(i, b)| {
-                let n = &nodes[i];
-                (n.id, (b.x - n.bounds.x, b.y - n.bounds.y))
-            })
-            .collect();
-        for (i, node) in nodes.iter().enumerate() {
-            if offsets.contains_key(&node.id) {
-                continue;
-            }
-            let mut parent = node.group_id;
-            while let Some(id) = parent {
-                if let Some(&(dx, dy)) = offsets.get(&id) {
-                    ensure!(
-                        !node.locked && self.pages[page_idx].layers[node.layer].editable(),
-                        "locked descendant"
-                    );
-                    let mut b = node.bounds;
-                    b.x += dx;
-                    b.y += dy;
-                    validate_box(b)?;
-                    proposed.push((i, b));
-                    break;
-                }
-                parent = by_id[&id].group_id;
-            }
-        }
+        let page = self.pages[page_idx].translated(&proposed)?;
         self.checkpoint();
-        let nodes = &mut self.pages[page_idx].nodes;
-        for (i, b) in proposed {
-            nodes[i].bounds = b;
-        }
+        self.pages[page_idx] = page;
         Ok(())
     }
 
@@ -1632,6 +1722,7 @@ impl DiagramSession {
             ..Default::default()
         };
         self.pages[page_idx].edges.push(DiagramEdge {
+            group_id: None,
             id,
             from_node: Some(from),
             to_node: Some(to),
@@ -1751,8 +1842,10 @@ impl DiagramSession {
     /// Topmost node hit-test at canvas coordinates `(x, y)` (rotation-aware).
     pub fn hit_test_node(&self, page_idx: usize, x: f32, y: f32) -> Option<u64> {
         let page = self.pages.get(page_idx)?;
+        let hidden = page.hidden();
         page.nodes
             .iter()
+            .filter(|n| !hidden.contains(&n.id))
             .rev()
             .find(|n| {
                 if !page.layers[n.layer].editable() {
@@ -1779,23 +1872,172 @@ impl DiagramSession {
 }
 
 impl DiagramPage {
-    fn with_descendants(&self, roots: &[u64]) -> HashSet<u64> {
-        let mut ids: HashSet<_> = roots.iter().copied().collect();
+    fn container(&self, b: Box2, layer: usize) -> Option<u64> {
+        self.container_except(b, layer, &HashSet::new())
+    }
+    fn container_except(&self, b: Box2, layer: usize, excluded: &HashSet<u64>) -> Option<u64> {
+        let hidden = self.hidden();
+        self.nodes
+            .iter()
+            .filter(|n| {
+                let f = n.bounds;
+                !hidden.contains(&n.id)
+                    && !excluded.contains(&n.id)
+                    && n.layer == layer
+                    && n.frame == Some(false)
+                    && (f.w > b.w || f.h > b.h)
+                    && f.contains(b.x, b.y)
+                    && f.contains(b.x + b.w, b.y + b.h)
+            })
+            .min_by(|a, b| (a.bounds.w * a.bounds.h).total_cmp(&(b.bounds.w * b.bounds.h)))
+            .map(|n| n.id)
+    }
+    /// Apply one coherent edit so selected frames and their descendants travel once.
+    fn translated(&self, proposed: &[(usize, Box2)]) -> Result<Self> {
+        let mut page = self.clone();
+        let hidden = self.hidden();
+        let mut shifts = HashMap::new();
+        let parents: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.group_id)).collect();
+        for &(i, b) in proposed {
+            let n = &self.nodes[i];
+            if hidden.contains(&n.id) {
+                continue;
+            }
+            shifts.insert(n.id, (b.x - n.bounds.x, b.y - n.bounds.y));
+        }
+        let mut moves = HashMap::new();
+        for n in &mut page.nodes {
+            let mut cursor = Some(n.id);
+            let mut delta = None;
+            for _ in 0..=64 {
+                let Some(id) = cursor else { break };
+                if let Some(&d) = shifts.get(&id) {
+                    delta = Some(d);
+                }
+                cursor = parents.get(&id).copied().flatten();
+            }
+            if let Some((dx, dy)) = delta {
+                ensure!(!n.locked, "locked child");
+                n.bounds.x += dx;
+                n.bounds.y += dy;
+                validate_box(n.bounds)?;
+                moves.insert(n.id, (dx, dy));
+            }
+        }
+        for &(i, _) in proposed {
+            let n = &page.nodes[i];
+            if hidden.contains(&n.id) {
+                continue;
+            }
+            // Resizing can place an ancestor entirely inside one of its descendants.
+            if n.group_id
+                .is_some_and(|id| page.nodes.iter().any(|p| p.id == id && p.frame.is_none()))
+            {
+                continue;
+            }
+            let descendants = page.below(vec![n.id]);
+            page.nodes[i].group_id = page.container_except(n.bounds, n.layer, &descendants);
+        }
+        for e in &mut page.edges {
+            let parent_delta = e
+                .group_id
+                .and_then(|id| moves.get(&id))
+                .copied()
+                .unwrap_or_default();
+            for point in [&mut e.from_point, &mut e.to_point].into_iter().flatten() {
+                point.0 += parent_delta.0;
+                point.1 += parent_delta.1;
+                ensure!(
+                    point.0.abs() <= MAX_COORD && point.1.abs() <= MAX_COORD,
+                    "detached endpoint outside canvas limits"
+                );
+            }
+            let delta = |end: Option<(u64, Port)>| {
+                if end.is_none() {
+                    return parent_delta;
+                }
+                end.and_then(|(id, _)| moves.get(&id))
+                    .copied()
+                    .unwrap_or_default()
+            };
+            let a = delta(e.from_node);
+            let b = delta(e.to_node);
+            if a != b && !e.waypoints.is_empty() {
+                e.waypoints.clear();
+                e.orthogonal = true;
+            } else if a != (0., 0.) {
+                for (x, y) in &mut e.waypoints {
+                    *x += a.0;
+                    *y += a.1;
+                    ensure!(
+                        x.abs() <= MAX_COORD && y.abs() <= MAX_COORD,
+                        "waypoint outside canvas limits"
+                    );
+                }
+            }
+        }
+        Ok(page)
+    }
+    pub(crate) fn parent_first(&self) -> Result<Vec<&DiagramNode>> {
+        // Keep the existing z-order unless a child precedes its parent.
+        let indexed: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n)).collect();
+        let mut seen = HashSet::new();
+        let mut result = Vec::with_capacity(self.nodes.len());
+        let mut pending = Vec::new();
+        for node in &self.nodes {
+            let mut current = node;
+            while !seen.contains(&current.id) {
+                ensure!(pending.len() < 62, "invalid frame depth or cycle");
+                pending.push(current);
+                let Some(id) = current.group_id else { break };
+                current = *indexed
+                    .get(&id)
+                    .ok_or_else(|| anyhow::anyhow!("missing parent"))?;
+            }
+            for n in pending.drain(..).rev() {
+                seen.insert(n.id);
+                result.push(n);
+            }
+        }
+        Ok(result)
+    }
+    pub(crate) fn hidden(&self) -> HashSet<u64> {
+        let mut hidden = self.below(
+            self.nodes
+                .iter()
+                .filter(|n| n.frame == Some(true))
+                .map(|n| n.id)
+                .collect(),
+        );
+        hidden.extend(
+            self.nodes
+                .iter()
+                .filter(|n| self.layers[n.layer].hidden)
+                .map(|n| n.id),
+        );
+        hidden
+    }
+    fn below(&self, mut roots: Vec<u64>) -> HashSet<u64> {
+        if roots.is_empty() {
+            return HashSet::new();
+        }
         let mut children = HashMap::<u64, Vec<u64>>::new();
         for n in &self.nodes {
             if let Some(id) = n.group_id {
                 children.entry(id).or_default().push(n.id);
             }
         }
-        let mut stack = roots.to_vec();
-        while let Some(id) = stack.pop() {
-            for child in children.remove(&id).unwrap_or_default() {
-                if ids.insert(child) {
-                    stack.push(child);
+        let mut result = HashSet::new();
+        while let Some(id) = roots.pop() {
+            if let Some(list) = children.remove(&id) {
+                for child in list {
+                    if result.insert(child) {
+                        roots.push(child);
+                    }
                 }
             }
         }
-        ids
+        result
     }
 
     pub fn background_color(&self) -> Option<Color> {
@@ -1803,22 +2045,45 @@ impl DiagramPage {
     }
     /// Lower just this page, independent of the rest of the session.
     pub fn lower(&self) -> Result<Page> {
+        self.lower_with_frame_ink(None)
+    }
+    pub fn lower_with_frame_ink(&self, ink: Option<Color>) -> Result<Page> {
         let dp = self;
         let mut page = Page::new(&dp.name, dp.width, dp.height);
         // 1. Render shapes & labels in z-order.
         page.background = dp.background_color();
-        for node in &dp.nodes {
-            if dp.layers[node.layer].hidden {
-                continue;
-            }
+        let hidden = dp.hidden();
+        for node in dp.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
             let mut group_items = Vec::new();
             let style = if node.source_style.is_empty() {
                 node.kind.drawio_style()
             } else {
                 &node.source_style
             };
-            let mut label_bounds = node.bounds;
-            if node.kind != NodeKind::TextBox {
+            let mut label_bounds = node.caption_bounds();
+            let icon = node
+                .cloud_style
+                .as_deref()
+                .and_then(crate::cloud::from_style);
+            if let Some(name) = node
+                .cloud_style
+                .as_deref()
+                .and_then(crate::cloud::style_sign)
+            {
+                group_items.push(crate::cloud::place(
+                    if ink.is_none() && node.stroke == crate::cloud::SIGN_INK && node.art.is_some()
+                    {
+                        crate::cloud::symbol(name, true)?
+                    } else {
+                        crate::cloud::colored_symbol(name, node.stroke)?
+                    },
+                    node.bounds,
+                ));
+            } else if let Some(tree) = node.art.clone() {
+                group_items.push(crate::cloud::place(tree, node.bounds));
+            } else if let Some(icon) = icon {
+                group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
+            } else if node.kind != NodeKind::TextBox {
                 let adjusted;
                 let style = if let Some(r) = node.radius {
                     adjusted = format!("{style};absoluteArcSize=1;arcSize={};", r * 2.);
@@ -1827,7 +2092,9 @@ impl DiagramPage {
                     style
                 };
                 let g = crate::shapes::geometry(style, node.bounds)?;
-                label_bounds = g.text_rect;
+                if node.frame.is_none() {
+                    label_bounds = g.text_rect;
+                }
                 let mut shapes = g.layers;
                 for sh in &mut shapes {
                     match node.fill {
@@ -1848,7 +2115,25 @@ impl DiagramPage {
                     group_items.push(Item::Shape(sh.clone()));
                 }
             }
-            let label = if node.label.is_empty() {
+            let rtl = label_rtl(node.rtl, &node.label);
+            if node.frame.is_some() && node.bounds.w >= 54. && node.bounds.h >= 36. {
+                let b = node.bounds;
+                let key = node.frame_symbol();
+                let icon = match ink {
+                    Some(c) => crate::cloud::colored_symbol(key, c)?,
+                    None => crate::cloud::symbol(key, node.text_color[0] > 150)?,
+                };
+                group_items.push(crate::cloud::place(
+                    icon,
+                    Box2::new(
+                        if rtl { b.x + b.w - 32. } else { b.x + 12. },
+                        b.y + 9.,
+                        20.,
+                        20.,
+                    ),
+                ));
+            }
+            let label = if node.label.is_empty() && node.cloud_style.is_none() {
                 crate::shapes::unknown(style).unwrap_or("")
             } else {
                 &node.label
@@ -1882,9 +2167,17 @@ impl DiagramPage {
                     }));
                 }
                 let mut text = TextBox {
-                    align: Align::Center,
+                    align: if node.frame.is_some() {
+                        if rtl { Align::Right } else { Align::Left }
+                    } else {
+                        Align::Center
+                    },
                     anchor: Anchor::Middle,
-                    insets: [6.0; 4],
+                    insets: if node.frame.is_some() {
+                        [38., 4., 38., 4.]
+                    } else {
+                        [4.; 4]
+                    },
                     bounds,
                     bold: node.headline,
                     font: if node.headline {
@@ -1935,7 +2228,7 @@ impl DiagramPage {
         }
         // 2. Render connectors & edge labels.
         for edge in &dp.edges {
-            if dp.layers[edge.layer].hidden {
+            if edge.hidden(&hidden) || dp.layers[edge.layer].hidden {
                 continue;
             }
             let pts = compute_edge_points(dp, edge);
@@ -1968,6 +2261,18 @@ impl DiagramPage {
         }
         Ok(page)
     }
+}
+
+pub(crate) fn arrow_size(stroke: &crate::Stroke) -> f32 {
+    stroke.arrow_size.clamp(0.5, 32.) * stroke.width
+}
+pub(crate) fn arrow_extent(stroke: &crate::Stroke, kind: crate::Arrow) -> f32 {
+    arrow_size(stroke)
+        * if kind == crate::Arrow::Diamond {
+            1.8
+        } else {
+            1.
+        }
 }
 
 pub(crate) fn label_position(edge: &DiagramEdge, pts: &[(f32, f32)]) -> (f32, f32) {
@@ -2036,6 +2341,24 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     }
     if let Some(e) = end {
         pts.push(e);
+    }
+    if pts.len() >= 2 {
+        let last = pts.len() - 1;
+        for (idx, near, terminal) in [(0, 1, edge.from_node), (last, last - 1, edge.to_node)] {
+            if let Some((id, _)) = terminal
+                && page
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == id && n.cloud_style.is_some())
+            {
+                let (dx, dy) = (pts[near].0 - pts[idx].0, pts[near].1 - pts[idx].1);
+                let len = dx.hypot(dy);
+                if len > 16. {
+                    pts[idx].0 += 6. * dx / len;
+                    pts[idx].1 += 6. * dy / len;
+                }
+            }
+        }
     }
     pts
 }
@@ -2116,8 +2439,10 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
                 + p.nodes
                     .iter()
                     .map(|n| {
-                        240 + n.label.len()
+                        std::mem::size_of::<DiagramNode>()
+                            + n.label.len()
                             + n.source_style.len()
+                            + n.cloud_style.as_deref().map_or(0, str::len)
                             + n.html_label.as_ref().map_or(0, String::len)
                     })
                     .fold(0usize, usize::saturating_add)
@@ -2149,6 +2474,58 @@ fn validate_box(b: Box2) -> Result<()> {
         bail!("invalid node geometry bounds");
     }
     Ok(())
+}
+
+impl DiagramEdge {
+    pub(crate) fn hidden(&self, hidden: &HashSet<u64>) -> bool {
+        [self.from_node, self.to_node]
+            .into_iter()
+            .flatten()
+            .any(|(id, _)| hidden.contains(&id))
+    }
+}
+impl DiagramNode {
+    pub(crate) fn frame_symbol(&self) -> &'static str {
+        let title = self.label.to_lowercase();
+        if title.contains("region") || title.contains("منطقة") {
+            "Region"
+        } else if title.contains("cluster") || title.contains("عنقود") {
+            "Cluster"
+        } else if title.contains("subnet") || title.contains("فرعية") {
+            "Switch"
+        } else {
+            "Network"
+        }
+    }
+    pub(crate) fn logo(&self) -> Result<Option<crate::SvgTree>> {
+        if let Some(name) = self
+            .cloud_style
+            .as_deref()
+            .and_then(crate::cloud::style_sign)
+        {
+            return Ok(Some(crate::cloud::colored_symbol(name, self.stroke)?));
+        }
+        if let Some(tree) = &self.art {
+            return Ok(Some(tree.clone()));
+        }
+        self.cloud_style
+            .as_deref()
+            .and_then(crate::cloud::from_style)
+            .map(|icon| icon.light.load())
+            .transpose()
+    }
+    pub(crate) fn caption_bounds(&self) -> Box2 {
+        if let Some(raw) = self.cloud_style.as_deref() {
+            crate::cloud::caption(self.bounds, raw)
+        } else if self.frame.is_some() {
+            Box2 {
+                h: 36.,
+                ..self.bounds
+            }
+        } else {
+            self.bounds
+        }
+    }
 }
 
 #[cfg(test)]
