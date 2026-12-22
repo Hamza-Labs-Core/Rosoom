@@ -88,7 +88,10 @@ fn svg_connector(
             .windows(2)
             .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
             .sum();
-        ensure!(length <= 100_000. && out.len() <= 32_768, "SVG dash budget");
+        ensure!(
+            length <= 100_000. && out.len() <= 16 * 1024 * 1024,
+            "SVG dash budget"
+        );
         let dash =
             StrokeDash::new(stroke.dash.clone(), stroke.dash_offset).context("invalid dash")?;
         path = path.dash(&dash, 1.).context("invalid dashed path")?;
@@ -123,7 +126,7 @@ fn svg_connector(
         }
         let Some(&(x, y)) = neighbor else { continue };
         let (sin, cos) = (tip.1 - y).atan2(tip.0 - x).sin_cos();
-        let size = stroke.arrow_size.clamp(0.5, 32.) * stroke.width;
+        let size = crate::edit::arrow_size(stroke);
         let at = |u: f32, v: f32| {
             (
                 tip.0 + size * (u * cos - v * sin),
@@ -169,30 +172,57 @@ fn svg_connector(
     Ok(())
 }
 
+fn svg_logo(out: &mut String, tree: &crate::SvgTree, b: crate::Box2, id: u64) -> Result<()> {
+    let (cx, cy) = b.center();
+    let size = tree.size();
+    let scale = (b.w / size.width()).min(b.h / size.height());
+    let x = cx - size.width() * scale / 2.;
+    let y = cy - size.height() * scale / 2.;
+    let svg = tree.to_string(&usvg::WriteOptions {
+        id_prefix: Some(format!("logo{}_", id)),
+        ..Default::default()
+    });
+    let start = svg.find('>').context("invalid icon root")? + 1;
+    let end = svg.rfind("</svg>").context("missing icon root")?;
+    ensure!(
+        start <= end && out.len() + svg.len() <= 16 * 1024 * 1024,
+        "SVG export budget"
+    );
+    out.push_str(&format!(r#"<g xmlns:xlink="http://www.w3.org/1999/xlink" transform="translate({x} {y}) scale({scale})">{}</g>"#,&svg[start..end]));
+    Ok(())
+}
 /// Serialize page `page_idx` of `session` into a sanitized standalone SVG 1.1 document
 /// (zero scripts, zero external URLs, strictly escaped XML, explicit RTL direction on Arabic labels).
 pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
+    write_svg_with_options(session, page_idx, Default::default())
+}
+pub fn write_svg_with_options(
+    session: &DiagramSession,
+    page_idx: usize,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
     let page = session
         .pages()
         .get(page_idx)
         .ok_or_else(|| anyhow::anyhow!("page index out of bounds"))?;
-    write_svg_region(
-        session,
-        page_idx,
-        Box2::new(0., 0., page.width, page.height),
-    )
+    svg_view(page, page.picture_bounds(), options)
 }
-
-/// Export the visible drawing in page coordinates, including negative origins.
 pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
     let page = session
         .pages()
         .get(page_idx)
         .context("page index out of bounds")?;
+    svg_view(page, region, Default::default())
+}
+fn svg_view(
+    page: &crate::edit::DiagramPage,
+    view: Box2,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
     ensure!(
-        region.w > 0.
-            && region.h > 0.
-            && [region.x, region.y, region.w, region.h]
+        view.w > 0.
+            && view.h > 0.
+            && [view.x, view.y, view.w, view.h]
                 .iter()
                 .all(|v| v.is_finite()),
         "invalid SVG viewport"
@@ -201,20 +231,16 @@ pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2)
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">\n",
-        region.w,region.h,region.x,region.y,region.w,region.h
+        view.w, view.h, view.x, view.y, view.w, view.h
     ));
-    if let Some(bg) = page.background_color() {
-        out.push_str(&format!(
-            r#"<rect x="{}" y="{}" width="100%" height="100%" fill="{}"/>"#,
-            region.x,
-            region.y,
-            hex_rgba(bg).0
-        ));
+
+    let page = &options.prepare(page);
+    if let Some(color) = options.background(page) {
+        let (hex, a) = hex_rgba(color);
+        out.push_str(&format!(r#"<rect id="page-background" x="{}" y="{}" width="{}" height="{}" fill="{hex}" fill-opacity="{a}"/>"#,view.x,view.y,view.w,view.h));
     }
-    for node in &page.nodes {
-        if page.layers[node.layer].hidden {
-            continue;
-        }
+    let hidden = page.hidden();
+    for node in page.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
         let b = node.bounds;
         let (cx, cy) = b.center();
         let tf = if node.rotation_deg.abs() > 0.01 {
@@ -239,74 +265,81 @@ pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2)
         } else {
             "stroke=\"none\"".to_string()
         };
-        match node.kind {
-            _ if node
-                .source_style
-                .split(';')
-                .any(|s| matches!(s, "triangle" | "shape=triangle")) =>
-            {
-                let g = crate::shapes::geometry(&node.source_style, b)?;
-                let points = g.layers[0]
-                    .path
-                    .points()
-                    .iter()
-                    .map(|p| format!("{},{}", p.x, p.y))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                out.push_str(&format!(
-                    "<polygon points=\"{points}\" {fill_attr} {stroke_attr}/>"
-                ));
-            }
-            NodeKind::Rectangle => {
-                out.push_str(&format!(
+        if let Some(tree) = node.logo()? {
+            svg_logo(&mut out, &tree, b, node.id)?;
+        } else {
+            match node.kind {
+                _ if node
+                    .source_style
+                    .split(';')
+                    .any(|s| matches!(s, "triangle" | "shape=triangle")) =>
+                {
+                    let g = crate::shapes::geometry(&node.source_style, b)?;
+                    let points = g.layers[0]
+                        .path
+                        .points()
+                        .iter()
+                        .map(|p| format!("{},{}", p.x, p.y))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    out.push_str(&format!(
+                        "<polygon points=\"{points}\" {fill_attr} {stroke_attr}/>"
+                    ));
+                }
+                NodeKind::Rectangle => {
+                    out.push_str(&format!(
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {fill_attr} {stroke_attr}/>",
                     b.x, b.y, b.w, b.h
                 ));
-            }
-            NodeKind::RoundedRect => {
-                let rx = node.radius.unwrap_or((b.w.min(b.h) * 0.12).min(12.0));
-                out.push_str(&format!(
+                }
+                NodeKind::RoundedRect => {
+                    let rx = if node.frame.is_some() {
+                        8.
+                    } else {
+                        node.radius.unwrap_or((b.w.min(b.h) * 0.12).min(12.))
+                    };
+                    out.push_str(&format!(
                     "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{rx}\" ry=\"{rx}\" {fill_attr} {stroke_attr}/>",
                     b.x, b.y, b.w, b.h
                 ));
-            }
-            NodeKind::Ellipse => {
-                out.push_str(&format!(
+                }
+                NodeKind::Ellipse => {
+                    out.push_str(&format!(
                     "<ellipse cx=\"{cx}\" cy=\"{cy}\" rx=\"{}\" ry=\"{}\" {fill_attr} {stroke_attr}/>",
                     b.w * 0.5,
                     b.h * 0.5
                 ));
-            }
-            NodeKind::Diamond => {
-                out.push_str(&format!(
-                    "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
-                    cx,
-                    b.y,
-                    b.x + b.w,
-                    cy,
-                    cx,
-                    b.y + b.h,
-                    b.x,
-                    cy
-                ));
-            }
-            NodeKind::Parallelogram => {
-                let skew = b.w * 0.18;
-                out.push_str(&format!(
-                    "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
-                    b.x + skew,
-                    b.y,
-                    b.x + b.w,
-                    b.y,
-                    b.x + b.w - skew,
-                    b.y + b.h,
-                    b.x,
-                    b.y + b.h
-                ));
-            }
-            NodeKind::Cylinder => {
-                let ry = (b.h * 0.14).min(18.0);
-                out.push_str(&format!(
+                }
+                NodeKind::Diamond => {
+                    out.push_str(&format!(
+                        "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
+                        cx,
+                        b.y,
+                        b.x + b.w,
+                        cy,
+                        cx,
+                        b.y + b.h,
+                        b.x,
+                        cy
+                    ));
+                }
+                NodeKind::Parallelogram => {
+                    let skew = b.w * 0.18;
+                    out.push_str(&format!(
+                        "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
+                        b.x + skew,
+                        b.y,
+                        b.x + b.w,
+                        b.y,
+                        b.x + b.w - skew,
+                        b.y + b.h,
+                        b.x,
+                        b.y + b.h
+                    ));
+                }
+                NodeKind::Cylinder => {
+                    let ry = (b.h * 0.14).min(18.0);
+                    out.push_str(&format!(
                     "<path d=\"M {} {} A {} {} 0 0 1 {} {} L {} {} A {} {} 0 0 1 {} {} Z\" {fill_attr} {stroke_attr}/>",
                     b.x,
                     b.y + ry,
@@ -321,59 +354,76 @@ pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2)
                     b.x,
                     b.y + b.h - ry
                 ));
+                }
+                NodeKind::TextBox => {}
             }
-            NodeKind::TextBox => {}
         }
-        if !node.label.is_empty() {
-            let (th, ta) = hex_rgba(node.text_color);
-            let dir = if crate::edit::label_rtl(node.rtl, &node.label) {
-                " direction=\"rtl\""
-            } else {
-                " direction=\"ltr\""
-            };
-            let family = node
-                .source_style
-                .rsplit(';')
-                .find_map(|s| s.strip_prefix("fontFamily="))
-                .or(node.headline.then_some("Alexandria"));
-            let mut font_attr = String::new();
-            optional_attr("font-family", family, &mut font_attr);
-            out.push_str(&format!(
-                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}{font_attr}>",
+        {
+            let (mut cx, cy) = node.caption_bounds().center();
+            let mut anchor = "middle";
+            if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
+                let rtl = crate::edit::label_rtl(node.rtl, &node.label);
+                let x = if rtl { b.x + b.w - 32. } else { b.x + 12. };
+                svg_logo(
+                    &mut out,
+                    &crate::cloud::colored_symbol(node.frame_symbol(), options.frame_ink(page))?,
+                    crate::Box2::new(x, b.y + 9., 20., 20.),
+                    node.id,
+                )?;
+                cx = if rtl { b.x + b.w - 38. } else { b.x + 38. };
+                anchor = "start";
+            }
+            if !node.label.is_empty() {
+                let family = node
+                    .source_style
+                    .rsplit(';')
+                    .find_map(|s| s.strip_prefix("fontFamily="))
+                    .or(node.headline.then_some("Alexandria"));
+                let mut font_attr = String::new();
+                optional_attr("font-family", family, &mut font_attr);
+                let (th, ta) = hex_rgba(node.text_color);
+                let dir = if crate::edit::label_rtl(node.rtl, &node.label) {
+                    " direction=\"rtl\""
+                } else {
+                    " direction=\"ltr\""
+                };
+                out.push_str(&format!(
+                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"{anchor}\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}{font_attr}>",
                 node.font_size
             ));
-            if node.headline {
-                let (title, sub) = node
-                    .label
-                    .split_once('\n')
-                    .map_or((node.label.as_str(), None), |(a, b)| (a, Some(b)));
-                let shift = if sub.is_some() {
-                    -0.62 * node.font_size
-                } else {
-                    0.
-                };
-                out.push_str(&format!(r#"<tspan font-weight="700" dy="{shift}">"#));
-                escape_xml_text(title, &mut out);
-                out.push_str("</tspan>");
-                if let Some(rest) = sub {
-                    out.push_str(&format!(
-                        r#"<tspan x="{cx}" dy="{}" font-size="{}">"#,
-                        1.37 * node.font_size,
-                        0.72 * node.font_size
-                    ));
-                    escape_xml_text(rest, &mut out);
+                if node.headline {
+                    let (title, sub) = node
+                        .label
+                        .split_once('\n')
+                        .map_or((node.label.as_str(), None), |(a, b)| (a, Some(b)));
+                    let shift = if sub.is_some() {
+                        -0.62 * node.font_size
+                    } else {
+                        0.
+                    };
+                    out.push_str(&format!(r#"<tspan font-weight="700" dy="{shift}">"#));
+                    escape_xml_text(title, &mut out);
                     out.push_str("</tspan>");
+                    if let Some(rest) = sub {
+                        out.push_str(&format!(
+                            r#"<tspan x="{cx}" dy="{}" font-size="{}">"#,
+                            1.37 * node.font_size,
+                            0.72 * node.font_size
+                        ));
+                        escape_xml_text(rest, &mut out);
+                        out.push_str("</tspan>");
+                    }
+                } else {
+                    escape_xml_text(&node.label, &mut out);
                 }
-            } else {
-                escape_xml_text(&node.label, &mut out);
+                out.push_str("</text>");
             }
-            out.push_str("</text>");
         }
         out.push_str("</g>\n");
     }
 
     for edge in &page.edges {
-        if page.layers[edge.layer].hidden {
+        if edge.hidden(&hidden) || page.layers[edge.layer].hidden {
             continue;
         }
         let pts = compute_edge_points(page, edge);
@@ -399,7 +449,7 @@ pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2)
                 &mut font_attr,
             );
             out.push_str(&format!(
-                "<text x=\"{mx}\" y=\"{my}\" text-anchor=\"middle\" font-size=\"12\" fill=\"{sh}\"{dir}{font_attr}>"
+                "<text x=\"{mx}\" y=\"{my}\" text-anchor=\"middle\" font-size=\"12\" fill=\"{sh}\" fill-opacity=\"{sa:.3}\"{dir}{font_attr}>"
             ));
             escape_xml_text(&edge.label, &mut out);
             out.push_str("</text>\n");
@@ -407,10 +457,106 @@ pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2)
     }
 
     out.push_str("</svg>\n");
-    crate::parse(out.as_bytes()).context("SVG exceeds viewer limits")?;
+    ensure!(out.len() <= 16 * 1024 * 1024, "SVG export budget");
+    roxmltree::Document::parse_with_options(
+        &out,
+        roxmltree::ParsingOptions {
+            nodes_limit: 250000,
+            allow_dtd: false,
+            ..Default::default()
+        },
+    )?;
     Ok(out)
 }
 
+fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> Result<String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let sign = crate::cloud::style_sign(raw);
+    let resource = crate::cloud::from_style(raw);
+    let custom = sign.is_none() && resource.is_none();
+    let mut out = String::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut kept = Vec::new();
+    for field in raw.split(';').rev().filter(|s| !s.is_empty()) {
+        let key = field.split('=').next().unwrap_or_default();
+        if custom
+            && !matches!(
+                key,
+                "rotation"
+                    | "textDirection"
+                    | "fontSize"
+                    | "fontColor"
+                    | "textOpacity"
+                    | "strokeWidth"
+                    | "strokeOpacity"
+                    | "html"
+            )
+        {
+            if seen.insert(key) {
+                kept.push(field);
+            }
+            continue;
+        }
+        if matches!(
+            key,
+            "html"
+                | "shape"
+                | "image"
+                | "prIcon"
+                | "rosoomSign"
+                | "rosoomKube"
+                | "fillColor"
+                | "strokeColor"
+                | "strokeWidth"
+                | "strokeOpacity"
+                | "rotation"
+                | "textDirection"
+                | "fontSize"
+                | "fontColor"
+                | "textOpacity"
+                | "rosoomStroke"
+        ) || !seen.insert(key)
+        {
+            continue;
+        }
+        kept.push(field);
+    }
+    if let Some(name) = sign {
+        let svg = crate::cloud::symbol_svg(name, node.stroke)?;
+        out.push_str(&format!("shape=image;image=data:image/svg+xml,{};rosoomSign={};fillColor=none;strokeColor=none;rosoomStroke={};",STANDARD.encode(svg),name.replace(' ', "_"),hex_rgba(node.stroke).0));
+    } else if let Some(icon) = resource {
+        out.push_str(&crate::cloud::kubernetes_style(
+            icon.id.trim_start_matches("kubernetes."),
+        ));
+    }
+    if custom && kept.last().is_some_and(|v| !v.contains('=')) {
+        out.push_str(kept.pop().unwrap());
+        out.push(';');
+    }
+    out.push_str("html=0;");
+    for field in kept
+        .into_iter()
+        .rev()
+        .chain(generated.split(';').filter(|s| {
+            matches!(
+                s.split('=').next(),
+                Some(
+                    "rotation"
+                        | "textDirection"
+                        | "fontSize"
+                        | "fontColor"
+                        | "textOpacity"
+                        | "strokeWidth"
+                        | "strokeOpacity"
+                )
+            )
+        }))
+    {
+        out.push_str(field);
+        out.push(';');
+    }
+    Ok(out)
+}
 pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> Result<String> {
     let mut out = String::new();
     out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
@@ -432,15 +578,7 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
         escape_xml_attr(&l.name, &mut out);
         out.push_str("\"/>\n");
     }
-    let bounds_by_id: std::collections::HashMap<_, _> =
-        page.nodes.iter().map(|n| (n.id, n.bounds)).collect();
-    for node in &page.nodes {
-        let (parent, x, y) = if let Some(id) = node.group_id {
-            let b = bounds_by_id.get(&id).context("missing node parent")?;
-            (format!("n{id}"), node.bounds.x - b.x, node.bounds.y - b.y)
-        } else {
-            ((node.layer + 1).to_string(), node.bounds.x, node.bounds.y)
-        };
+    for node in page.parent_first()? {
         ensure!(
             node.label.len() <= crate::edit::MAX_LABEL_BYTES,
             "node label exceeds reader 4,096-byte cap"
@@ -467,9 +605,6 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             style.push(';');
             style.push_str(&format!("absoluteArcSize=1;arcSize={};", radius * 2.));
         }
-        let mut escaped = String::new();
-        escape_xml_attr(&style, &mut escaped);
-        style = escaped;
         if let Some(fill) = node.fill {
             let (h, a) = hex_rgba(fill);
             style.push_str(&format!("fillColor={h};"));
@@ -489,7 +624,11 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             .split(';')
             .any(|s| s.starts_with("spacing="))
         {
-            style.push_str("spacing=6;");
+            style.push_str(if node.frame.is_some() {
+                "spacing=12;"
+            } else {
+                "spacing=6;"
+            });
         }
         if node.stroke[3] < 255 {
             style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
@@ -509,16 +648,48 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
         if node.rotation_deg.abs() > 0.01 {
             style.push_str(&format!("rotation={};", node.rotation_deg));
         }
+        if let Some(fold) = node.frame {
+            let align = if crate::edit::label_rtl(node.rtl, &node.label) {
+                "right"
+            } else {
+                "left"
+            };
+            style.push_str(&format!(
+                "container=1;rosoomFrame={};verticalAlign=top;align={align};",
+                u8::from(fold)
+            ));
+        }
+        let mut escaped = String::new();
+        if let Some(raw) = node.cloud_style.as_deref() {
+            style = cloud_style(node, raw, &style)?;
+        }
+        escape_xml_attr(&style, &mut escaped);
+        let mut style = escaped;
+        let collapsed = if node.frame == Some(true) {
+            r#" collapsed="1""#
+        } else {
+            ""
+        };
+        let mut parent = (node.layer + 1).to_string();
+        let mut b = node.bounds;
+        if let Some(container) = node
+            .group_id
+            .and_then(|id| page.nodes.iter().find(|n| n.id == id))
+        {
+            parent = format!("n{}", container.id);
+            b.x -= container.bounds.x;
+            b.y -= container.bounds.y;
+        }
         out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
         if node.html_label.is_some() {
             style.push_str("html=1;");
         }
         escape_xml_attr(node.html_label.as_deref().unwrap_or(&node.label), &mut out);
         out.push_str(&format!(
-            "\" style=\"{style}\" vertex=\"1\" parent=\"{}\">\n\
+            "\" style=\"{style}\" vertex=\"1\" parent=\"{parent}\"{collapsed}>\n\
                  <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
                  </mxCell>\n",
-            parent, x, y, node.bounds.w, node.bounds.h
+            b.x, b.y, b.w, b.h
         ));
     }
     for edge in &page.edges {
@@ -607,7 +778,16 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
                 "textDirection=ltr;"
             });
         }
-        let parent = edge.layer + 1;
+        let mut parent = (edge.layer + 1).to_string();
+        let mut origin = (0., 0.);
+        if let Some(n) = edge
+            .group_id
+            .and_then(|id| page.nodes.iter().find(|n| n.id == id))
+        {
+            parent = format!("n{}", n.id);
+            origin = (n.bounds.x, n.bounds.y);
+        }
+        let local = |(x, y): (f32, f32)| (x - origin.0, y - origin.1);
         let src_attr = edge
             .from_node
             .map(|(nid, _)| format!(" source=\"n{nid}\""))
@@ -622,19 +802,19 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
                  <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
         ));
-        if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point) {
+        if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point.map(local)) {
             out.push_str(&format!(
                 "          <mxPoint x=\"{sx}\" y=\"{sy}\" as=\"sourcePoint\"/>\n"
             ));
         }
-        if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point) {
+        if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point.map(local)) {
             out.push_str(&format!(
                 "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
             ));
         }
         if !controls.is_empty() {
             out.push_str("          <Array as=\"points\">\n");
-            for &(wx, wy) in &controls {
+            for (wx, wy) in controls.into_iter().map(local) {
                 out.push_str(&format!("            <mxPoint x=\"{wx}\" y=\"{wy}\"/>\n"));
             }
             out.push_str("          </Array>\n");
@@ -644,7 +824,6 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
     out.push_str("      </root>\n    </mxGraphModel>\n  </diagram>\n");
     Ok(out)
 }
-
 /// Serialize all pages of `session` into a standards-compliant `.drawio` (`<mxfile>`) XML document.
 /// Fails closed if the output would exceed Rosoom's reader limits (4,096-byte label cap,
 /// 2 MiB XML limit, 30,000 XML node limit, or 600,000 expanded scene budget).
@@ -654,8 +833,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     let mut out = String::with_capacity(2048);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
     for (p_idx, page) in session.pages().iter().enumerate() {
-        let generated = canonical_page(page, p_idx)?;
-        page.origin.write(&generated, &mut out)?;
+        page.origin.write(&canonical_page(page, p_idx)?, &mut out)?;
         ensure!(
             out.len() <= MAX_DRAWIO_XML_BYTES,
             "serialized .drawio exceeds reader 2 MiB XML limit"

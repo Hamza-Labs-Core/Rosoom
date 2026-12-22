@@ -7,33 +7,46 @@ use rosoom_core::{
 
 #[test]
 fn bilingual_contracts_round_trip() -> anyhow::Result<()> {
-    for bytes in [
-        include_bytes!("../../docs/اعتماد_العقود.drawio").as_slice(),
-        include_bytes!("../../docs/Contract_approval.drawio").as_slice(),
+    for (dark, light) in [
+        (
+            include_str!("../../docs/اعتماد_العقود.drawio"),
+            include_str!("../../docs/light/اعتماد_العقود.drawio"),
+        ),
+        (
+            include_str!("../../docs/Contract_approval.drawio"),
+            include_str!("../../docs/light/Contract_approval.drawio"),
+        ),
     ] {
-        let session = DiagramSession::from_drawio(bytes)?;
-        let page = &session.pages()[0];
+        assert_eq!(dark.matches("strokeColor=#4B5563;").count(), 6);
         assert_eq!(
-            (page.nodes.len(), page.edges.len(), page.layers.len()),
-            (9, 10, 2)
+            dark.replace("strokeColor=#4B5563;", "strokeColor=#B8C2D0;"),
+            light
         );
-        assert!(
-            page.edges
-                .iter()
-                .all(|e| e.curved && e.layer == 1 && e.stroke.end_arrow)
-        );
-        assert!(page.edges.iter().any(|e| !e.stroke.dash.is_empty()));
-        assert!(page.nodes[0].label.contains('\n'));
-        assert_eq!(page.nodes[0].radius, Some(10.));
-        assert!(
-            page.lower()?
-                .items
-                .iter()
-                .any(|i| matches!(i,Item::Text(t) if t.bold && t.font=="Alexandria"))
-        );
-        let reopened = DiagramSession::from_drawio(write_drawio(&session)?.as_bytes())?;
-        assert_eq!(reopened.pages(), session.pages());
-        assert!(write_svg(&session, 0)?.contains("font-weight=\"700\""));
+        for bytes in [dark.as_bytes(), light.as_bytes()] {
+            let session = DiagramSession::from_drawio(bytes)?;
+            let page = &session.pages()[0];
+            assert_eq!(
+                (page.nodes.len(), page.edges.len(), page.layers.len()),
+                (9, 10, 2)
+            );
+            assert!(
+                page.edges
+                    .iter()
+                    .all(|e| e.curved && e.layer == 1 && e.stroke.end_arrow)
+            );
+            assert!(page.edges.iter().any(|e| !e.stroke.dash.is_empty()));
+            assert!(page.nodes[0].label.contains('\n'));
+            assert_eq!(page.nodes[0].radius, Some(10.));
+            assert!(
+                page.lower()?
+                    .items
+                    .iter()
+                    .any(|i| matches!(i,Item::Text(t) if t.bold && t.font=="Alexandria"))
+            );
+            let reopened = DiagramSession::from_drawio(write_drawio(&session)?.as_bytes())?;
+            assert_eq!(reopened.pages(), session.pages());
+            assert!(write_svg(&session, 0)?.contains("font-weight=\"700\""));
+        }
     }
     Ok(())
 }
