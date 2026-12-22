@@ -63,8 +63,7 @@ fn editor_buttons_are_named_in_both_languages() {
     let ui = editor_window();
     ui.set_rtl(false);
     wait(1);
-    shown(&ui, "Editing tools")[0].invoke_accessible_default_action();
-    wait(1);
+    assert!(shown(&ui, "Editing tools").is_empty());
     assert_named(
         &ui,
         &[
@@ -95,6 +94,13 @@ fn editor_buttons_are_named_in_both_languages() {
         ],
     );
     assert_eq!(shown(&ui, "Grid").len(), 1, "the editing tools");
+    ui.window().set_size(PhysicalSize::new(1024, 700));
+    wait(1);
+    let overflow = shown(&ui, "Editing tools").remove(0);
+    assert!(overflow.size().width >= 28.);
+    overflow.invoke_accessible_default_action();
+    wait(1);
+    assert_named(&ui, &["Align left", "Align bottom"]);
     ui.set_rtl(true);
     wait(1);
     assert_named(

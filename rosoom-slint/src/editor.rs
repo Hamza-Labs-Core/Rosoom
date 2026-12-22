@@ -164,7 +164,7 @@ struct Editor {
     session: DiagramSession,
     page: usize,
     cursor: Cursor,
-    rendered: Option<(u64, usize, bool)>,
+    rendered: Option<(u64, usize, bool, u32)>,
     /// Uncommitted inspector drafts, at most one per field, oldest first.
     pending: Vec<PendingEdit>,
     install_dir: Option<PathBuf>,
@@ -297,7 +297,18 @@ impl Editor {
     ) -> Result<()> {
         let target_page = self.page.min(self.session.pages().len() - 1);
         let page = &self.session.pages()[target_page];
-        let key = (self.session.revision(), target_page, ui.get_dark());
+        // Compute fit with the candidate dimensions before committing a page switch.
+        let raster_scale = ui.invoke_page_raster_scale(
+            page.width,
+            page.height,
+            ui.get_page() != target_page as i32,
+        );
+        let key = (
+            self.session.revision(),
+            target_page,
+            ui.get_dark(),
+            raster_scale.to_bits(),
+        );
         let new_frame = if self.rendered != Some(key) {
             // Render the candidate page before mutating any UI page/selection state so
             // failed switches or edits never pair old pixels with new page controls.
@@ -306,7 +317,11 @@ impl Editor {
             } else {
                 lower(page)?
             };
-            let scale = (2048. / page.width.max(page.height)).min(2.);
+            // Render directly to the displayed physical pixels. Keep the existing
+            // viewport limits for large pages and extreme magnification.
+            let scale = raster_scale
+                .min(8192. / page.width.max(page.height))
+                .min((8_000_000. / (page.width * page.height)).sqrt());
             let w = (page.width * scale).round().max(1.) as u32;
             let h = (page.height * scale).round().max(1.) as u32;
             let frame = rosoom_render::render_surface(
@@ -1246,6 +1261,21 @@ fn editor_internal(
                 });
             }
         };
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_refresh_view(move || {
+            if let Some(w) = weak.upgrade()
+                && let Ok(mut s) = state.try_borrow_mut()
+            {
+                let _ = s.sync(&w);
+                if !s.pending.is_empty() {
+                    w.set_dirty(true);
+                    w.set_can_undo(true);
+                }
+            }
+        });
     }
     {
         let weak = ui.as_weak();

@@ -296,7 +296,6 @@ fn window_pointer_mapping_tracks_the_mirrored_rails() {
     drag(cx, cy, 50. * scale, 30. * scale);
     assert!((ui.get_selection().left - node.left - 50.).abs() < 0.01);
     assert!((ui.get_selection().top - node.top - 30.).abs() < 0.01);
-    press(&ui, "أدوات التحرير");
     press(&ui, "الأشكال");
     assert!(!ui.get_rail_open());
     ui.invoke_toggle_language();
@@ -732,4 +731,44 @@ fn layer_controls_and_two_line_labels() {
     ui.invoke_command(Command::Undo);
     click(&ui, original.left + 30., original.top + 30., false);
     assert_eq!(ui.get_selection().label, original.label);
+}
+
+#[test]
+fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
+    use slint::{
+        PhysicalSize,
+        platform::{Key, WindowEvent},
+    };
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(Some(std::path::Path::new(
+        "../docs/Contract_approval.drawio",
+    )))
+    .unwrap();
+    ui.show().unwrap();
+    for (width, height, percent, raster_width) in [(1440, 900, 111, 962), (1024, 700, 63, 546)] {
+        ui.window().set_size(PhysicalSize::new(width, height));
+        ui.invoke_fit();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+        assert_eq!(ui.get_zoom_percent(), percent);
+        assert_eq!(ui.get_frame().size().width, raster_width);
+        ui.invoke_step_zoom(0.1);
+        assert_eq!(ui.get_zoom_percent(), percent + 10);
+        ui.invoke_step_zoom(-0.1);
+        assert_eq!(ui.get_zoom_percent(), percent);
+        send(
+            &ui,
+            WindowEvent::KeyPressed {
+                text: Key::Control.into(),
+            },
+        );
+        keys(&ui, "0");
+        send(
+            &ui,
+            WindowEvent::KeyReleased {
+                text: Key::Control.into(),
+            },
+        );
+        assert_eq!(ui.get_zoom_percent(), 100);
+        assert_eq!(ui.get_scale(), 1.);
+    }
 }
