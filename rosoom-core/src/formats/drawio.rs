@@ -27,7 +27,7 @@ pub fn png(mut b: &[u8]) -> Result<String> {
                 b"zTXt" => {
                     let z = body.strip_prefix(&[0]).context("PNG compression")?;
                     let mut stream = ZlibDecoder::new(z);
-                    let data = read_limit(&mut stream, (MAX * 2).min(z.len() * 150))?;
+                    let data = expand(&mut stream, z.len())?;
                     ensure!(
                         data.len() as u64 <= stream.total_in() * 150,
                         "PNG expansion ratio"
