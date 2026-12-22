@@ -1,26 +1,106 @@
 <mxfile host="Rosoom">
-  <diagram name="تطبيق ويب بثلاث طبقات">
-    <mxGraphModel pageWidth="840" pageHeight="312">
+  <diagram name="تطبيق ويب من ثلاث طبقات">
+    <mxGraphModel pageWidth="1500" pageHeight="620">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="frame" parent="1" vertex="1" value="تطبيق ويب بثلاث طبقات" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;fontSize=17;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="24" y="24" width="792" height="264" />
+        <mxCell id="edge" parent="1" vertex="1" value="خدمات الحافة" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="1144" y="24" width="332" height="572" as="geometry" />
         </mxCell>
-        <mxCell id="p0" parent="frame" vertex="1" value="توزيع المحتوى" style="shape=mxgraph.aws4.cloudfront;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="608" y="82" width="80" height="64" />
+        <mxCell id="vpc" parent="1" vertex="1" value="شبكة التطبيق   ·   10.20.0.0/16" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="24" y="24" width="1096" height="572" as="geometry" />
         </mxCell>
-        <mxCell id="p1" parent="frame" vertex="1" value="خادم التطبيق" style="shape=mxgraph.aws4.ec2;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="356" y="82" width="80" height="64" />
+        <mxCell id="pub" parent="vpc" vertex="1" value="الشبكات العامة" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#599F82;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="888" y="56" width="188" height="496" as="geometry" />
         </mxCell>
-        <mxCell id="link1" parent="1" edge="1" source="p0" target="p1" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
-          <mxGeometry as="geometry" relative="1" />
+        <mxCell id="priv" parent="vpc" vertex="1" value="الشبكات الخاصة" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#8689C3;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="20" y="56" width="846" height="496" as="geometry" />
         </mxCell>
-        <mxCell id="p2" parent="frame" vertex="1" value="قاعدة بيانات الطلبات" style="shape=mxgraph.aws4.rds;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="104" y="82" width="80" height="64" />
+        <mxCell id="a" parent="priv" vertex="1" value="النطاق أ" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="458" y="54" width="366" height="186" as="geometry" />
         </mxCell>
-        <mxCell id="link2" parent="1" edge="1" source="p1" target="p2" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
-          <mxGeometry as="geometry" relative="1" />
+        <mxCell id="b" parent="priv" vertex="1" value="النطاق ب" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="458" y="276" width="366" height="198" as="geometry" />
+        </mxCell>
+        <mxCell id="user" parent="edge" vertex="1" value="الزوار" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNOCA3QTQgNCAwIDEgMCAxNiA3QTQgNCAwIDEgMCA4IDdNNCAyMFE0IDE0IDEyIDE0VDIwIDIwWiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=User;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="224" y="254" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="cdn" parent="edge" vertex="1" value="توزيع المحتوى" style="shape=mxgraph.aws4.cloudfront;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="54" y="254" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="dns" parent="edge" vertex="1" value="Amazon Route 53" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNOSAzSDE1VjhIOVpNMyAxNkg5VjIxSDNaTTE1IDE2SDIxVjIxSDE1Wk0xMiA4VjEyTTYgMTZWMTJIMThWMTYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Network;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="54" y="92" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="lb" parent="pub" vertex="1" value="موازن الحمل" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNSAyMFY0SDE5VjIwTTMgMjBIOE0xNiAyMEgyMU0zIDEySDE1TTEyIDlMMTUgMTJMMTIgMTUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Gateway;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="62" y="198" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="app1" parent="a" vertex="1" value="خادم الويب أ" style="shape=mxgraph.aws4.ec2;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="236" y="79" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="app2" parent="b" vertex="1" value="خادم الويب ب" style="shape=mxgraph.aws4.ec2;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="236" y="57" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="cache" parent="a" vertex="1" value="ElastiCache" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMTQgM0w1IDE0SDExTDEwIDIxTDE5IDEwSDEzWiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=Cache;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="62" y="79" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="obj" parent="b" vertex="1" value="ملفات الوسائط" style="shape=mxgraph.aws4.s3;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="62" y="57" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="db" parent="priv" vertex="1" value="الرئيسية" style="shape=mxgraph.aws4.rds;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="314" y="226" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="rep" parent="priv" vertex="1" value="الاحتياطية" style="shape=mxgraph.aws4.rds;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="74" y="226" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="user-cdn" parent="1" edge="1" source="user" target="cdn" value="HTTPS" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;curved=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dns-cdn" parent="1" edge="1" source="dns" target="cdn" value="DNS" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;html=0;curved=1;dashed=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cdn-lb" parent="1" edge="1" source="cdn" target="lb" value="" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="lb-app1" parent="1" edge="1" source="lb" target="app1" value="" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="900" y="310" />
+              <mxPoint x="900" y="245" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="app1-db" parent="1" edge="1" source="app1" target="db" value="" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="680" y="245" />
+              <mxPoint x="680" y="338" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="lb-app2" parent="1" edge="1" source="lb" target="app2" value="" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="900" y="310" />
+              <mxPoint x="900" y="445" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="app2-db" parent="1" edge="1" source="app2" target="db" value="" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="680" y="445" />
+              <mxPoint x="680" y="338" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="app1-cache" parent="1" edge="1" source="app1" target="cache" value="" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="app2-obj" parent="1" edge="1" source="app2" target="obj" value="" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="db-rep" parent="1" edge="1" source="db" target="rep" value="نسخ متزامن" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;html=0;curved=1;dashed=1;">
+          <mxGeometry relative="1" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>

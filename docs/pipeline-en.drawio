@@ -1,26 +1,110 @@
 <mxfile host="Rosoom">
   <diagram name="Data pipeline">
-    <mxGraphModel pageWidth="840" pageHeight="312">
+    <mxGraphModel pageWidth="1500" pageHeight="564">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="frame" parent="1" vertex="1" value="Data pipeline" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#68A38A;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;fontSize=17;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="24" y="24" width="792" height="264" />
+        <mxCell id="sources" parent="1" vertex="1" value="Event sources" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="24" y="24" width="226" height="516" as="geometry" />
         </mxCell>
-        <mxCell id="p0" parent="frame" vertex="1" value="Source files" style="shape=mxgraph.gcp2.cloud_storage;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="104" y="82" width="80" height="64" />
+        <mxCell id="stream" parent="1" vertex="1" value="Google Cloud   ·   Stream processing" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="274" y="24" width="714" height="516" as="geometry" />
         </mxCell>
-        <mxCell id="p1" parent="frame" vertex="1" value="File notifications" style="shape=mxgraph.gcp2.pubsub;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="356" y="82" width="80" height="64" />
+        <mxCell id="bi" parent="1" vertex="1" value="Business intelligence" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#8689C3;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="1012" y="24" width="464" height="516" as="geometry" />
         </mxCell>
-        <mxCell id="link1" parent="1" edge="1" source="p0" target="p1" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
-          <mxGeometry as="geometry" relative="1" />
+        <mxCell id="ops" parent="stream" vertex="1" value="Operations" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#599F82;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="20" y="296" width="674" height="200" as="geometry" />
         </mxCell>
-        <mxCell id="p2" parent="frame" vertex="1" value="Analytics" style="shape=mxgraph.gcp2.bigquery;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="608" y="82" width="80" height="64" />
+        <mxCell id="app" parent="sources" vertex="1" value="Web events" style="shape=mxgraph.gcp2.cloud_run;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="81" y="86" width="64" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="link2" parent="1" edge="1" source="p1" target="p2" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
-          <mxGeometry as="geometry" relative="1" />
+        <mxCell id="sensor" parent="sources" vertex="1" value="Sensor readings" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA3UTcgMyAxMiA3VDIxIDdNMyAxMlE3IDggMTIgMTJUMjEgMTJNMyAxN1E3IDEzIDEyIDE3VDIxIDE3IiBmaWxsPSJub25lIiBzdHJva2U9IiM0NjhlYWQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgc3Ryb2tlLXdpZHRoPSIxLjY1Ii8+PC9zdmc+;rosoomSign=Stream;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="81" y="320" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="pub" parent="stream" vertex="1" value="Ingestion" style="shape=mxgraph.gcp2.pubsub;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="88" y="150" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="proc" parent="stream" vertex="1" value="Dataflow" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA1SDlWMTFIM1pNMTUgMTNIMjFWMTlIMTVaTTkgOEgxNVY1TDIwIDlMMTUgMTJWOU0xNSAxNkg2VjEzIiBmaWxsPSJub25lIiBzdHJva2U9IiM0NjhlYWQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgc3Ryb2tlLXdpZHRoPSIxLjY1Ii8+PC9zdmc+;rosoomSign=Pipeline;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="326" y="150" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="storage" parent="stream" vertex="1" value="Processed files" style="shape=mxgraph.gcp2.cloud_storage;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="566" y="150" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="scheduler" parent="ops" vertex="1" value="Cloud Scheduler" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNiAxNlYxMEE2IDYgMCAwIDEgMTggMTBWMTZMMjAgMThINFpNMTAgMjFIMTRNMTIgMlY0IiBmaWxsPSJub25lIiBzdHJva2U9IiM0NjhlYWQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgc3Ryb2tlLXdpZHRoPSIxLjY1Ii8+PC9zdmc+;rosoomSign=Event;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="104" y="68" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="monitor" parent="ops" vertex="1" value="Cloud Monitoring" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA0SDIxVjE3SDNaTTggMjFIMTZNMTIgMTdWMjFNNiAxM0wxMCA5TDEzIDEyTDE4IDciIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Monitor;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="498" y="68" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="warehouse" parent="bi" vertex="1" value="Warehouse" style="shape=mxgraph.gcp2.bigquery;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="76" y="150" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="dashboard" parent="bi" vertex="1" value="Looker Studio" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNCAzVjIwSDIxTTggMTZWMTFNMTMgMTZWNU0xOCAxNlY4IiBmaWxsPSJub25lIiBzdHJva2U9IiM0NjhlYWQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgc3Ryb2tlLXdpZHRoPSIxLjY1Ii8+PC9zdmc+;rosoomSign=Analytics;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="318" y="150" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="users" parent="bi" vertex="1" value="Analysts" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNOCA3QTQgNCAwIDEgMCAxNiA3QTQgNCAwIDEgMCA4IDdNNCAyMFE0IDE0IDEyIDE0VDIwIDIwWiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=User;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="76" y="364" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="report" parent="bi" vertex="1" value="Weekly report" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNSAzSDE0TDE5IDhWMjFINVpNMTQgM1Y4SDE5TTkgMTJIMTVNOSAxNkgxMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=Document;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="318" y="364" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="app-pub" parent="1" edge="1" source="app" target="pub" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="306" y="142" />
+              <mxPoint x="306" y="206" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="sensor-pub" parent="1" edge="1" source="sensor" target="pub" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="262" y="376" />
+              <mxPoint x="262" y="206" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="pub-proc" parent="1" edge="1" source="pub" target="proc" value="Events" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;curved=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="proc-storage" parent="1" edge="1" source="proc" target="storage" value="Parquet" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;curved=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="storage-warehouse" parent="1" edge="1" source="storage" target="warehouse" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="warehouse-dashboard" parent="1" edge="1" source="warehouse" target="dashboard" value="SQL" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;curved=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="scheduler-proc" parent="1" edge="1" source="scheduler" target="proc" value="" style="exitX=1;exitY=0.5;entryX=0.5;entryY=1;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;html=0;dashed=1;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="548" y="420" />
+              <mxPoint x="548" y="276" />
+              <mxPoint x="632" y="276" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="proc-monitor" parent="1" edge="1" source="proc" target="monitor" value="" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;html=0;dashed=1;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="632" y="276" />
+              <mxPoint x="704" y="276" />
+              <mxPoint x="704" y="420" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="dashboard-report" parent="1" edge="1" source="dashboard" target="report" value="" style="exitX=1;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1446" y="206" />
+              <mxPoint x="1446" y="420" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="report-users" parent="1" edge="1" source="report" target="users" value="PDF" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;curved=1;">
+          <mxGeometry relative="1" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>

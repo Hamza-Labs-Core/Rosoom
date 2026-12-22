@@ -180,17 +180,37 @@ fn offline_templates_at_double_size() -> anyhow::Result<()> {
     ] {
         for (ar, lang) in [(true, "ar"), (false, "en")] {
             let s = kind.create(ar)?;
-            let page = s.pages()[0].lower()?;
-            let pix = render(
-                &page,
-                (2. * page.width) as u32,
-                (2. * page.height) as u32,
-                &LocalText,
-            )?;
-            std::fs::write(
-                std::path::Path::new(&path).with_file_name(format!("template-{name}-{lang}.png")),
-                pix.encode_png()?,
-            )?;
+            for (theme, color) in [("dark", [27, 30, 36, 255]), ("light", [255; 4])] {
+                let mut model = s.pages()[0].clone();
+                let dark = theme == "dark";
+                if dark {
+                    cloud::brighten_signs(&mut model);
+                    for node in &mut model.nodes {
+                        node.text_color = [235, 242, 255, 255];
+                    }
+                    for edge in &mut model.edges {
+                        edge.stroke.color = if edge.stroke.dash.is_empty() {
+                            [40, 207, 222, 255]
+                        } else {
+                            [180, 180, 255, 255]
+                        };
+                    }
+                }
+                let mut page = model.lower_with_frame_ink(dark.then_some(cloud::DARK_SIGN_INK))?;
+                let width = page.width;
+                backdrop(&mut page, 0., width, color)?;
+                let pix = render(
+                    &page,
+                    (2. * width) as u32,
+                    (2. * page.height) as u32,
+                    &LocalText,
+                )?;
+                let file = format!("template-{name}-{lang}-{theme}.png");
+                std::fs::write(
+                    std::path::Path::new(&path).with_file_name(file),
+                    pix.encode_png()?,
+                )?;
+            }
         }
     }
     Ok(())

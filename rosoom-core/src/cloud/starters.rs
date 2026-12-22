@@ -39,7 +39,16 @@ fn bilingual_templates_have_editable_attached_edges() {
         let en = kind.create(false).unwrap();
         let ar = kind.create(true).unwrap();
         for doc in [&en, &ar] {
-            assert!(doc.pages()[0].edges.len() >= 2);
+            let page = &doc.pages()[0];
+            assert!(page.edges.len() >= 8);
+            assert!(page.nodes.iter().filter(|n| n.frame.is_some()).count() >= 3);
+            assert!(page.edges.iter().any(|e| !e.stroke.dash.is_empty()));
+            if !matches!(kind, Starter::Cluster) {
+                assert!(page.edges.iter().any(|e| !e.label.is_empty()));
+            }
+            let xml = crate::write::write_drawio(doc).unwrap();
+            let reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+            assert_eq!(xml, crate::write::write_drawio(&reopened).unwrap());
             assert!(
                 doc.pages()[0]
                     .edges
@@ -48,20 +57,15 @@ fn bilingual_templates_have_editable_attached_edges() {
             );
             assert!(!doc.import_simplified());
         }
-        let first = |s: &DiagramSession| {
-            s.pages()[0]
-                .nodes
-                .iter()
-                .find(|n| n.cloud_style.is_some())
-                .unwrap()
-                .bounds
-                .x
-        };
-        assert!(first(&en) < first(&ar));
-        assert_eq!(
-            en.pages()[0].nodes[1].cloud_style,
-            ar.pages()[0].nodes[1].cloud_style
-        );
+        let left = &en.pages()[0];
+        let right = &ar.pages()[0];
+        assert_eq!(left.nodes.len(), right.nodes.len());
+        assert_eq!(left.edges.len(), right.edges.len());
+        for (a, b) in left.nodes.iter().zip(&right.nodes) {
+            assert_eq!(a.cloud_style, b.cloud_style);
+            assert_eq!(a.bounds.y, b.bounds.y);
+            assert_eq!(a.bounds.x + a.bounds.w + b.bounds.x, left.width);
+        }
         let svg = crate::write::write_svg(&ar, 0).unwrap();
         assert!(svg.contains("<path"));
         assert!(!svg.contains("href=\"http"));

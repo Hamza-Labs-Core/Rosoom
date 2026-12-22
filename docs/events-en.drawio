@@ -1,26 +1,79 @@
 <mxfile host="Rosoom">
   <diagram name="Event processing">
-    <mxGraphModel pageWidth="840" pageHeight="312">
+    <mxGraphModel pageWidth="1420" pageHeight="558">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="frame" parent="1" vertex="1" value="Event processing" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;fontSize=17;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="24" y="24" width="792" height="264" />
+        <mxCell id="entry" parent="1" vertex="1" value="Order intake" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="24" y="24" width="240" height="510" as="geometry" />
         </mxCell>
-        <mxCell id="p0" parent="frame" vertex="1" value="Receive orders" style="shape=mxgraph.aws4.api_gateway;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="104" y="82" width="80" height="64" />
+        <mxCell id="async" parent="1" vertex="1" value="AWS   ·   Asynchronous processing" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="288" y="24" width="760" height="510" as="geometry" />
         </mxCell>
-        <mxCell id="p1" parent="frame" vertex="1" value="Queue messages" style="shape=mxgraph.aws4.sqs;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="356" y="82" width="80" height="64" />
+        <mxCell id="failed" parent="async" vertex="1" value="Failure recovery" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#8689C3;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="20" y="286" width="720" height="204" as="geometry" />
         </mxCell>
-        <mxCell id="link1" parent="1" edge="1" source="p0" target="p1" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
-          <mxGeometry as="geometry" relative="1" />
+        <mxCell id="results" parent="1" vertex="1" value="Order fulfillment" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#599F82;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=left;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="1072" y="24" width="324" height="510" as="geometry" />
         </mxCell>
-        <mxCell id="p2" parent="frame" vertex="1" value="Process each order" style="shape=mxgraph.aws4.lambda;verticalLabelPosition=bottom;verticalAlign=top;fontSize=16;fontFamily=Alexandria;html=0;">
-          <mxGeometry as="geometry" x="608" y="82" width="80" height="64" />
+        <mxCell id="client" parent="entry" vertex="1" value="Storefront" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA0SDIxVjIwSDNaTTMgOUgyMU02IDYuNUg3TTEwIDYuNUgxMSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=Browser;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="88" y="334" width="64" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="link2" parent="1" edge="1" source="p1" target="p2" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
-          <mxGeometry as="geometry" relative="1" />
+        <mxCell id="api" parent="entry" vertex="1" value="Order API" style="shape=mxgraph.aws4.api_gateway;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="88" y="106" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="queue" parent="async" vertex="1" value="Order queue" style="shape=mxgraph.aws4.sqs;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="104" y="106" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="worker" parent="async" vertex="1" value="Order workers" style="shape=mxgraph.aws4.lambda;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="574" y="106" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="dead" parent="failed" vertex="1" value="Dead-letter queue" style="shape=mxgraph.aws4.sqs;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="84" y="65" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="redrive" parent="failed" vertex="1" value="Redrive worker" style="shape=mxgraph.aws4.lambda;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="554" y="65" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="db" parent="results" vertex="1" value="Orders" style="shape=mxgraph.aws4.dynamodb;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="130" y="106" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="notify" parent="results" vertex="1" value="Amazon SNS" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNiAxNlYxMEE2IDYgMCAwIDEgMTggMTBWMTZMMjAgMThINFpNMTAgMjFIMTRNMTIgMlY0IiBmaWxsPSJub25lIiBzdHJva2U9IiM0NjhlYWQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgc3Ryb2tlLXdpZHRoPSIxLjY1Ii8+PC9zdmc+;rosoomSign=Event;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="130" y="351" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="client-api" parent="1" edge="1" source="client" target="api" value="HTTPS" style="exitX=0.5;exitY=0;entryX=0.5;entryY=1;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;curved=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="api-queue" parent="1" edge="1" source="api" target="queue" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="queue-worker" parent="1" edge="1" source="queue" target="worker" value="Batch" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;curved=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="queue-dead" parent="1" edge="1" source="queue" target="dead" value="" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;html=0;dashed=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dead-redrive" parent="1" edge="1" source="dead" target="redrive" value="Inspect" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;html=0;curved=1;dashed=1;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="redrive-queue" parent="1" edge="1" source="redrive" target="queue" value="Retry" style="exitX=0.5;exitY=0;entryX=1;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;html=0;curved=1;dashed=1;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="894" y="252" />
+              <mxPoint x="524" y="252" />
+              <mxPoint x="524" y="162" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="worker-db" parent="1" edge="1" source="worker" target="db" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="worker-notify" parent="1" edge="1" source="worker" target="notify" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1060" y="162" />
+              <mxPoint x="1060" y="407" />
+            </Array>
+          </mxGeometry>
         </mxCell>
       </root>
     </mxGraphModel>
