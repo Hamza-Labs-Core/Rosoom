@@ -1280,6 +1280,55 @@ impl DiagramSession {
         Ok(())
     }
 
+    pub fn move_shape_handle(
+        &mut self,
+        page: usize,
+        id: u64,
+        name: &str,
+        point: (f32, f32),
+    ) -> Result<()> {
+        let node = self
+            .pages
+            .get(page)
+            .and_then(|p| p.nodes.iter().find(|n| n.id == id))
+            .ok_or_else(|| anyhow::anyhow!("missing node"))?;
+        let b = node.bounds;
+        let (x, y) = rotate_point(point, b.center(), -node.rotation_deg);
+        ensure!(x.is_finite() && y.is_finite(), "invalid pointer");
+        let style = &node.source_style;
+        let flag = |s: &str| style.split(';').any(|v| v == s);
+        let short = b.w.min(b.h);
+        let value = match name {
+            "startSize" if flag("horizontal=0") => {
+                if flag("flipH=1") {
+                    b.x + b.w - x
+                } else {
+                    x - b.x
+                }
+            }
+            .clamp(0., b.w),
+            "startSize" => (y - b.y).clamp(0., b.h),
+            "arcSize" => {
+                let radius = (x - b.x).clamp(0., short / 2.);
+                if node.radius.is_some() || flag("absoluteArcSize=1") {
+                    radius * 2.
+                } else {
+                    100. * radius / short
+                }
+            }
+            "width" | "base" => (x - b.x).clamp(0., b.w),
+            "height" => (y - b.y).clamp(0., b.h),
+            "position" | "position2" => ((x - b.x) / b.w).clamp(0., 1.),
+            "size" if style.contains("cylinder") => (y - b.y).clamp(0., b.h / 2.),
+            "size" if style.contains("callout") => (b.y + b.h - y).clamp(0., b.h),
+            "size" if style.contains("document") => ((b.y + b.h - y) / b.h).clamp(0., 1.),
+            "size" if style.contains("note") => (b.x + b.w - x).clamp(0., short),
+            "size" if flag("fixedSize=1") => (x - b.x).clamp(0., b.w / 2.),
+            "size" => ((x - b.x) / b.w).clamp(0., 0.5),
+            _ => bail!("unknown adjustment"),
+        };
+        self.set_shape_handle(page, id, name, value)
+    }
     pub fn set_shape_handle(&mut self, page: usize, id: u64, name: &str, value: f32) -> Result<()> {
         let nodes = &self
             .pages
