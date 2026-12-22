@@ -57,12 +57,67 @@ fn box_rect(b: Box2) -> Option<sk::Rect> {
     sk::Rect::from_xywh(b.x, b.y, b.w.max(0.01), b.h.max(0.01))
 }
 
-fn items_bounds(items: &[Item], tr: Transform, depth: u8) -> Option<sk::Rect> {
+fn is_exact_page_rect(path: &rosoom_core::Path, page_w: f32, page_h: f32) -> bool {
+    use rosoom_core::usvg::tiny_skia_path::PathSegment;
+    let r = path.bounds();
+    if r.left().abs() >= 0.5
+        || r.top().abs() >= 0.5
+        || (r.width() - page_w).abs() >= 0.5
+        || (r.height() - page_h).abs() >= 0.5
+    {
+        return false;
+    }
+    let mut lines = 0usize;
+    let mut closed = false;
+    for seg in path.segments() {
+        match seg {
+            PathSegment::MoveTo(p) => {
+                let on_x = p.x.abs() < 0.5 || (p.x - page_w).abs() < 0.5;
+                let on_y = p.y.abs() < 0.5 || (p.y - page_h).abs() < 0.5;
+                if !(on_x && on_y) {
+                    return false;
+                }
+            }
+            PathSegment::LineTo(p) => {
+                let on_x = p.x.abs() < 0.5 || (p.x - page_w).abs() < 0.5;
+                let on_y = p.y.abs() < 0.5 || (p.y - page_h).abs() < 0.5;
+                if !(on_x && on_y) {
+                    return false;
+                }
+                lines += 1;
+            }
+            PathSegment::Close => closed = true,
+            PathSegment::QuadTo(_, _) | PathSegment::CubicTo(_, _, _) => return false,
+        }
+    }
+    closed && (3..=4).contains(&lines)
+}
+
+fn is_page_background(item: &Item, idx: usize, total: usize, page: &Page) -> bool {
+    if idx != 0 || total <= 1 {
+        return false;
+    }
+    if let Item::Shape(s) = item
+        && s.stroke.is_none()
+        && matches!(s.fill, Some(rosoom_core::Fill::Solid(_)))
+    {
+        return is_exact_page_rect(&s.path, page.width, page.height);
+    }
+    false
+}
+
+fn items_bounds(items: &[Item], tr: Transform, depth: u8, page: Option<&Page>) -> Option<sk::Rect> {
     if depth > 64 {
         return None;
     }
     let mut out: Option<sk::Rect> = None;
-    for item in items {
+    let total = items.len();
+    for (idx, item) in items.iter().enumerate() {
+        if let Some(p) = page
+            && is_page_background(item, idx, total, p)
+        {
+            continue;
+        }
         let local = match item {
             Item::Shape(s) => {
                 let r = s.path.bounds();
@@ -96,7 +151,7 @@ fn items_bounds(items: &[Item], tr: Transform, depth: u8) -> Option<sk::Rect> {
             Item::Group {
                 items, transform, ..
             } => {
-                if let Some(gb) = items_bounds(items, tr.pre_concat(*transform), depth + 1) {
+                if let Some(gb) = items_bounds(items, tr.pre_concat(*transform), depth + 1, None) {
                     out = expand_rect(out, gb);
                 }
                 continue;
@@ -156,10 +211,11 @@ fn has_connectors(items: &[Item]) -> bool {
 }
 
 fn compute_frame(page: &Page, border: f32, scale: f32) -> (u32, u32, Transform) {
-    let bounds = items_bounds(&page.items, Transform::identity(), 0).unwrap_or_else(|| {
-        sk::Rect::from_xywh(0.0, 0.0, page.width.min(400.0), page.height.min(300.0))
-            .expect("valid fallback rect")
-    });
+    let bounds =
+        items_bounds(&page.items, Transform::identity(), 0, Some(page)).unwrap_or_else(|| {
+            sk::Rect::from_xywh(0.0, 0.0, page.width.min(400.0), page.height.min(300.0))
+                .expect("valid fallback rect")
+        });
     let content_w = bounds.width().max(1.0) + 2.0 * border;
     let content_h = bounds.height().max(1.0) + 2.0 * border;
     let mut eff_scale = scale;
@@ -205,15 +261,18 @@ fn render_variants(input: &Path, out_root: &Path, cfg: Config) -> Result<()> {
     let full_pix = viewport(page, w, h, tr, &LocalText)?;
     full_pix.save_png(out_root.join("full").join(format!("{stem}.png")))?;
 
-    let mut notext_page = Page::new(&page.name, page.width, page.height);
-    notext_page.items = filter_items(&page.items, false, false);
-    let notext_pix = viewport(&notext_page, w, h, tr, &LocalText)?;
+    // Keep the frame and connector geometry of the original page. Sibling
+    // documents can contain unrelated vertices, including embedded icons.
+    let render_filtered = |lines| {
+        let mut filtered = Page::new(&page.name, page.width, page.height);
+        filtered.items = filter_items(&page.items, false, lines);
+        viewport(&filtered, w, h, tr, &LocalText)
+    };
+    let notext_pix = render_filtered(false)?;
     notext_pix.save_png(out_root.join("notext").join(format!("{stem}.png")))?;
 
     if has_connectors(&page.items) {
-        let mut lines_page = Page::new(&page.name, page.width, page.height);
-        lines_page.items = filter_items(&page.items, false, true);
-        let lines_pix = viewport(&lines_page, w, h, tr, &LocalText)?;
+        let lines_pix = render_filtered(true)?;
         lines_pix.save_png(out_root.join("lines").join(format!("{stem}.png")))?;
     }
 
@@ -328,4 +387,80 @@ fn main() -> Result<()> {
         render_single(&positional[0], &positional[1], cfg)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_filters_keep_geometry() {
+        let mut page = Page::new("t", 400.0, 200.0);
+        let gap = Box2::new(150.0, 88.0, 60.0, 24.0);
+        page.items.push(Item::Connector {
+            points: vec![(20.0, 100.0), (380.0, 100.0)],
+            stroke: Stroke {
+                width: 2.0,
+                label_gap: Some(gap),
+                ..Default::default()
+            },
+        });
+        page.items.push(Item::Text(Default::default()));
+        for connectors_only in [false, true] {
+            let filtered = filter_items(&page.items, false, connectors_only);
+            assert_eq!(filtered.len(), 1);
+            let Item::Connector { stroke, .. } = &filtered[0] else {
+                panic!("expected connector");
+            };
+            assert_eq!(
+                stroke.label_gap,
+                Some(gap),
+                "text-free filter must preserve real connector label_gap"
+            );
+        }
+    }
+
+    #[test]
+    fn sibling_variants_cannot_replace_filtered_page() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("rosoom-variants-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        for kind in ["full", "lines", "notext"] {
+            std::fs::create_dir(root.join(kind))?;
+        }
+        let input = root.join("full/test.drawio");
+        std::fs::write(
+            &input,
+            r#"<mxfile><diagram name="Test"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="50" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#,
+        )?;
+        for kind in ["lines", "notext"] {
+            std::fs::write(root.join(kind).join("test.drawio"), "invalid sibling")?;
+        }
+        render_variants(
+            &input,
+            &root,
+            Config {
+                border: 16.,
+                scale: 1.,
+                page: 0,
+                strict: true,
+            },
+        )?;
+        assert_eq!(
+            std::fs::read(root.join("full/test.png"))?,
+            std::fs::read(root.join("lines/test.png"))?
+        );
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn review_full_size_vertex() {
+        let xml = r#"<mxfile><diagram name="Full"><mxGraphModel pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" vertex="1" parent="1" style="ellipse;strokeColor=none;fillColor=#dae8fc;"><mxGeometry x="0" y="0" width="800" height="600" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let doc = rosoom_core::parse(xml.as_bytes()).unwrap();
+        let (w, h, _) = compute_frame(&doc.pages[0], 16.0, 1.0);
+        assert!(
+            w >= 830 && h >= 630,
+            "full-page stroke-free ellipse must not be mistaken for background: {w}x{h}"
+        );
+    }
 }

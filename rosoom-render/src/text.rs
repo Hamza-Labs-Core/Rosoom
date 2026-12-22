@@ -137,6 +137,15 @@ impl TextEngine for LocalText {
                 }
             }
             flush(&mut path);
+            if t.underline && line.width > 0. {
+                let y = baseline + t.size * 0.1;
+                path.move_to(left, y);
+                path.line_to(left + line.width, y);
+                path.line_to(left + line.width, y + t.size * 0.06);
+                path.line_to(left, y + t.size * 0.06);
+                path.close();
+                flush(&mut path);
+            }
             baseline += leading;
         }
         Ok(items)
