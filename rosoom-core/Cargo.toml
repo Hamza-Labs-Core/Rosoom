@@ -1,10 +1,11 @@
 [package]
 name="rosoom-core"
-version="0.1.11"
+version="0.1.12"
 edition="2024"
 license = "MPL-2.0"
 publish=false
 [dependencies]
+html-escape="0.2.15"
 tiny-skia="0.12"
 zune-jpeg={version="0.5",default-features=false}
 betteroffice_drawingml={package="betteroffice-drawingml",version="0.6"}

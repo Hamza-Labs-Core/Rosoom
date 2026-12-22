@@ -377,9 +377,7 @@ pub(crate) fn retain(raw: &str) -> Result<String> {
     let absolute = raw.split(';').any(|v| v == "absoluteArcSize=1");
     let mut out = String::new();
     for part in raw.split(';').filter(|s| !s.is_empty()) {
-        if part == "spacing=6"
-            || (absolute && (part.starts_with("arcSize=") || part.starts_with("absoluteArcSize=")))
-        {
+        if absolute && (part.starts_with("arcSize=") || part.starts_with("absoluteArcSize=")) {
             continue;
         }
         if part.split_once('=').is_some_and(|(k, _)| {

@@ -256,6 +256,7 @@ export component EditorWindow inherits Window {
     in-out property <string> error;
     in property <string> doc-name;
     in property <bool> simplified;
+    in property <bool> label-formatting-lost;
     in-out property <string> default-save-path;
     in-out property <string> default-export-path;
     private property <string> dialog-path;
@@ -391,7 +392,13 @@ export component EditorWindow inherits Window {
             keys.focus();
         }
     }
-    function file-dialog(exporting: bool) {
+    pure callback writes-drawio(string) -> bool;
+    out property <string> file-hint: root.error != "" ? root.error : root.label-formatting-lost && root.writes-drawio(root.dialog-path)
+        ? (root.rtl ? "ستُحفظ التسميات التي تعذّر الاحتفاظ بتنسيقها كنص عادي، دون تنسيق الكلمات أو الروابط المضمّنة. اختر مسارًا جديدًا." : "Edited labels that could not keep their formatting will be saved as plain text, without inline styles or embedded links. Choose a new path.")
+        : root.simplified
+        ? (root.rtl ? "يُحفظ الرسم بنسخة مبسّطة دون مجموعات أو بيانات وصفية وبأنماط مبسّطة. اختر مسارًا جديدًا." : "This copy flattens groups, omits metadata and simplifies styles. Choose a new path.")
+        : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
+    public function file-dialog(exporting: bool) {
         if root.update-installing { return; }
         if root.flush() {
             keys.focus();
@@ -950,9 +957,7 @@ export component EditorWindow inherits Window {
                         }
                         Text {
                             font-size: 12px; color: Tokens.ink-body; wrap: word-wrap; horizontal-alignment: root.rtl ? right : left;
-                            text: root.error != "" ? root.error : root.simplified
-                                ? (root.rtl ? "يُحفظ الرسم بنسخة مبسّطة دون مجموعات أو بيانات وصفية وبأنماط مبسّطة. اختر مسارًا جديدًا." : "This copy flattens groups, omits metadata and simplifies styles. Choose a new path.")
-                                : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
+                            text: root.file-hint;
                         }
                         HorizontalLayout {
                             alignment: end; spacing: 8px;

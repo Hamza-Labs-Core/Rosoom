@@ -1851,6 +1851,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "html-escape"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9356095b4b41197bba32173600e1582792cda618f65d12f68e2e77d273413c5"
+
+[[package]]
 name = "htmlparser"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3913,13 +3919,14 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "betteroffice-drawingml",
  "crc32fast",
  "flate2",
+ "html-escape",
  "percent-encoding",
  "roxmltree",
  "svgtypes",
@@ -3931,7 +3938,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3956,7 +3963,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",

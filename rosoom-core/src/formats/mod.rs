@@ -187,6 +187,13 @@ pub fn parse(bytes: &[u8]) -> Result<Document> {
 }
 
 fn parse_impl(bytes: &[u8], fonts: Option<&svg::SvgFonts>) -> Result<Document> {
+    parse_cached(bytes, fonts, &HashMap::new())
+}
+pub(crate) fn parse_cached(
+    bytes: &[u8],
+    fonts: Option<&svg::SvgFonts>,
+    cache: &HashMap<&str, &str>,
+) -> Result<Document> {
     ensure!(
         bytes.len() <= crate::MAX_DOCUMENT_BYTES,
         crate::FILE_TOO_LARGE
@@ -215,7 +222,7 @@ fn parse_impl(bytes: &[u8], fonts: Option<&svg::SvgFonts>) -> Result<Document> {
                     svg::load(&mut d, s, root, fonts)?
                 }
             }
-            "mxfile" | "mxGraphModel" => drawio::load(&mut d, root)?,
+            "mxfile" | "mxGraphModel" => drawio::load_cached(&mut d, root, cache)?,
             "sp" | "cxnSp" | "spPr" | "prstGeom" | "grpSp" | "wsDr" | "spTree" | "pic" => {
                 office::drawing(&mut d, root)?
             }
