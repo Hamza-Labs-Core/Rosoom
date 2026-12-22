@@ -1441,9 +1441,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
             let log_file = state.model.config().log_file.clone();
             match &decision {
                 HandoffDecision::BlockedInstallDir => {
-                    let detail = scan_err.as_deref().unwrap_or(
-                        "currently open diagram lives inside managed installation directory",
-                    );
+                    let detail = "document or unsafe content inside managed installation directory";
                     log_update_event(
                         log_file.as_deref(),
                         "WARN",
@@ -1582,7 +1580,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                             }
                             return;
                         }
-                        let (pre_exit, detail) = evaluate_pre_exit_guards(
+                        let (pre_exit, _) = evaluate_pre_exit_guards(
                             guards_snapshot,
                             &config.install_dir,
                             ui.is_dirty(),
@@ -1600,9 +1598,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                                     log_file.as_deref(),
                                     "WARN",
                                     event,
-                                    detail.as_deref().unwrap_or(
-                                        "pre-exit revalidation failed; aborting close and unfreezing",
-                                    ),
+                                    "pre-exit revalidation failed; aborting close and unfreezing",
                                 );
                                 state.sync_ui(&ui);
                             } else {
@@ -2049,6 +2045,73 @@ pub(crate) fn attach_viewer_with_backend(
         session_is_dirty: Rc::new(|| false),
     };
     attach_host_with_backend(ui, config, installed, installing_flag, guards, backend)
+}
+
+type Place = (i32, f32, f32, f32, bool, Option<String>);
+pub fn editor_request(data: &str) -> bool {
+    serde_json::from_str::<Place>(data).is_ok_and(|v| v.5.is_some())
+}
+pub fn resume_editor(ui: &EditorWindow, data: &str) {
+    if let Ok((page, z, x, y, dark, Some(selection))) = serde_json::from_str::<Place>(data) {
+        if ui.get_dark() != dark {
+            ui.invoke_toggle_theme()
+        }
+        ui.invoke_switch_page(page);
+        ui.invoke_resume_selection(selection.into());
+        ui.invoke_restore_view(z, x, y);
+    }
+}
+pub fn resume_viewer(ui: &ViewerWindow, data: &str) {
+    use slint::Model;
+    if let Ok((page, _, _, _, dark, _)) = serde_json::from_str::<Place>(data)
+        && (page as usize) < ui.get_pages().row_count()
+    {
+        ui.set_dark(dark);
+        ui.set_pending_view(data.into());
+        ui.invoke_request_page(page);
+    }
+}
+// A completed page render resets the camera to fit. Restore it only once.
+pub(crate) fn restore_rendered_page(ui: &ViewerWindow) {
+    if let Ok((page, z, x, y, _, _)) = serde_json::from_str::<Place>(ui.get_pending_view().as_str())
+        && page == ui.get_page()
+    {
+        ui.set_pending_view(Default::default());
+        ui.invoke_restore_view(z, x, y);
+    }
+}
+#[test]
+fn reopen_after_update() {
+    use maktab_kit::update::reopen;
+    i_slint_backend_testing::init_no_event_loop();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs/example.drawio")
+        .canonicalize()
+        .unwrap();
+    let first = crate::editor(Some(&path)).unwrap();
+    first.invoke_restore_view(1.5, 32., 12.);
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("diagram-restart-{}", std::process::id()));
+    let cfg = UpdateConfig::with_dirs(
+        "app",
+        "app",
+        "2",
+        "https://example.org",
+        [0; 32],
+        dir.join("bin"),
+        dir,
+    );
+    reopen::handoff(&cfg, "2", first.restart_window(), || Ok(()))
+        .unwrap()
+        .accepted();
+    let (file, data) = reopen::startup(&cfg, false).unwrap();
+    assert_eq!(file, path);
+    let next = crate::editor(Some(&file)).unwrap();
+    resume_editor(&next, &data);
+    assert_eq!(next.get_zoom(), 1.5);
+    assert_eq!(next.get_pan_x(), 32.);
 }
 
 #[cfg(test)]
@@ -2634,71 +2697,4 @@ mod tests {
             let _ = child.wait();
         }
     }
-}
-
-type Place = (i32, f32, f32, f32, bool, Option<String>);
-pub fn editor_request(data: &str) -> bool {
-    serde_json::from_str::<Place>(data).is_ok_and(|v| v.5.is_some())
-}
-pub fn resume_editor(ui: &EditorWindow, data: &str) {
-    if let Ok((page, z, x, y, dark, Some(selection))) = serde_json::from_str::<Place>(data) {
-        if ui.get_dark() != dark {
-            ui.invoke_toggle_theme()
-        }
-        ui.invoke_switch_page(page);
-        ui.invoke_resume_selection(selection.into());
-        ui.invoke_restore_view(z, x, y);
-    }
-}
-pub fn resume_viewer(ui: &ViewerWindow, data: &str) {
-    use slint::Model;
-    if let Ok((page, _, _, _, dark, _)) = serde_json::from_str::<Place>(data)
-        && (page as usize) < ui.get_pages().row_count()
-    {
-        ui.set_dark(dark);
-        ui.set_pending_view(data.into());
-        ui.invoke_request_page(page);
-    }
-}
-// A completed page render resets the camera to fit. Restore it only once.
-pub(crate) fn restore_rendered_page(ui: &ViewerWindow) {
-    if let Ok((page, z, x, y, _, _)) = serde_json::from_str::<Place>(ui.get_pending_view().as_str())
-        && page == ui.get_page()
-    {
-        ui.set_pending_view(Default::default());
-        ui.invoke_restore_view(z, x, y);
-    }
-}
-#[test]
-fn reopen_after_update() {
-    use maktab_kit::update::reopen;
-    i_slint_backend_testing::init_no_event_loop();
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../docs/example.drawio")
-        .canonicalize()
-        .unwrap();
-    let first = crate::editor(Some(&path)).unwrap();
-    first.invoke_restore_view(1.5, 32., 12.);
-    let dir = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("diagram-restart-{}", std::process::id()));
-    let cfg = UpdateConfig::with_dirs(
-        "app",
-        "app",
-        "2",
-        "https://example.org",
-        [0; 32],
-        dir.join("bin"),
-        dir,
-    );
-    reopen::handoff(&cfg, "2", first.restart_window(), || Ok(()))
-        .unwrap()
-        .accepted();
-    let (file, data) = reopen::startup(&cfg, false).unwrap();
-    assert_eq!(file, path);
-    let next = crate::editor(Some(&file)).unwrap();
-    resume_editor(&next, &data);
-    assert_eq!(next.get_zoom(), 1.5);
-    assert_eq!(next.get_pan_x(), 32.);
 }
