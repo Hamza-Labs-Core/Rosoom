@@ -84,7 +84,7 @@ fn screenshots() {
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
-            for (detail, zoom) in [("", 1.), ("-detail", 1.74)] {
+            for (detail, zoom) in [("", 0.), ("-detail", 1.924)] {
                 let detail_view = zoom > 1.;
                 let (x, y) = if detail_view {
                     (435., 219.)
@@ -106,10 +106,20 @@ fn screenshots() {
                     &dir.join(format!("editor-{locale}{detail}-{theme}.png")),
                 );
             }
+            ui.invoke_fit();
+            ui.set_pan_x(0.);
+            ui.window().set_size(PhysicalSize::new(1024, 700));
+            ui.invoke_pointer(Gesture::Down, start, 50., false);
+            ui.invoke_pointer(Gesture::Up, start, 50., false);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-compact-{theme}.png")),
+            );
+            ui.window().set_size(PhysicalSize::new(1440, 900));
             let shot = ui.window().take_snapshot().unwrap();
             assert_eq!((shot.width(), shot.height()), (1440, 900));
         }
-        ui.set_zoom(1.);
+        ui.invoke_fit();
         ui.set_pan_x(0.);
         // Use the actual editor export callbacks on the same open document.
         for extension in ["drawio", "svg", "png"] {
