@@ -33,7 +33,14 @@ fn apply(run: &mut Run, k: &str, v: &str) {
     match k.trim() {
         "font-weight" => run.bold = matches!(v, "bold" | "600" | "700" | "800" | "900"),
         "font-style" => run.italic = v == "italic",
-        "color" => run.color = crate::formats::color(v).or(run.color),
+        "color" => {
+            run.color = v
+                .parse::<svgtypes::Color>()
+                .ok()
+                .map(|c| [c.red, c.green, c.blue, c.alpha])
+                .or_else(|| crate::formats::color(v))
+                .or(run.color)
+        }
         "font-family" if v.len() <= 96 => run.font = Some(v.trim_matches(['\'', '"']).into()),
         "font-size" => {
             if let Ok(n) = v.trim_end_matches("px").parse::<f32>()
@@ -50,6 +57,12 @@ fn push(t: &mut TextBox, run: &Run, value: &str) {
     t.text
         .push_str(&value[..value.floor_char_boundary(4096 - start)]);
     if t.text.len() == start {
+        return;
+    }
+    if t.runs.len() >= 128 {
+        if let Some(last) = t.runs.last_mut() {
+            last.range.end = t.text.len();
+        }
         return;
     }
     if let Some(last) = t.runs.last_mut()
@@ -69,6 +82,21 @@ fn push(t: &mut TextBox, run: &Run, value: &str) {
         });
     }
 }
+fn end_of_tag(input: &str) -> Option<usize> {
+    let mut quoted = None;
+    for (i, c) in input.char_indices() {
+        if let Some(q) = quoted {
+            if c == q {
+                quoted = None;
+            }
+        } else if matches!(c, '\'' | '"') {
+            quoted = Some(c);
+        } else if c == '>' {
+            return Some(i);
+        }
+    }
+    None
+}
 pub fn rich(t: &mut TextBox, raw: &str) {
     t.text.clear();
     t.runs.clear();
@@ -76,32 +104,42 @@ pub fn rich(t: &mut TextBox, raw: &str) {
     let mut stack = Vec::new();
     let mut input = &raw[..raw.floor_char_boundary(16384)];
     let mut ordered = None;
-    for _ in 0..512 {
-        if input.is_empty() || t.text.len() == 4096 || t.runs.len() >= 128 {
-            break;
-        }
-        let (head, tail) = input.split_once('<').unwrap_or((input, ""));
-        let text = head
-            .replace("&nbsp;", "\u{a0}")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&apos;", "'")
-            .replace("&amp;", "&");
-        push(t, &run, &text);
-        let Some((tag, rest)) = tail.split_once('>') else {
-            if !tail.is_empty() {
-                push(t, &run, "<");
-                push(t, &run, tail)
-            }
+    let mut ignored = 0usize;
+    while !input.is_empty() && t.text.len() < 4096 {
+        let Some((head, tail)) = input.split_once('<') else {
+            push(t, &run, &html_escape::decode_html_entities(input));
             break;
         };
-        input = rest;
+        push(t, &run, &html_escape::decode_html_entities(head));
+        input = tail;
+        if let Some(comment) = tail.strip_prefix("!--") {
+            input = comment.split_once("-->").map_or("", |(_, rest)| rest);
+            continue;
+        }
+        if !tail.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') {
+            push(t, &run, "<");
+            continue;
+        }
+        let Some(i) = end_of_tag(tail) else {
+            push(t, &run, "<");
+            push(t, &run, &html_escape::decode_html_entities(tail));
+            break;
+        };
+        let tag = &tail[..i];
+        input = &tail[i + 1..];
         let (name, attrs) = tag
             .trim_end_matches('/')
             .split_once(char::is_whitespace)
             .unwrap_or((tag.trim_end_matches('/'), ""));
         let name = name.to_ascii_lowercase();
+        if matches!(name.as_str(), "script" | "style") {
+            let close = format!("</{name}");
+            let Some(i) = input.to_ascii_lowercase().find(&close) else {
+                break;
+            };
+            input = input[i..].split_once('>').map_or("", |(_, tail)| tail);
+            continue;
+        }
         if name == "br"
             || (matches!(name.as_str(), "div" | "/div" | "p" | "/p" | "li" | "/li")
                 && !t.text.is_empty()
@@ -124,11 +162,14 @@ pub fn rich(t: &mut TextBox, raw: &str) {
             }
         }
         if let Some(close) = name.strip_prefix('/') {
-            if stack
-                .last()
-                .is_some_and(|(tag, _): &(String, Run)| tag == close)
+            if ignored > 0 {
+                ignored -= 1;
+            } else if let Some(pos) = stack
+                .iter()
+                .rposition(|(tag, _): &(String, Run)| tag == close)
             {
-                run = stack.pop().unwrap().1;
+                run = stack[pos].1.clone();
+                stack.truncate(pos);
             }
             continue;
         }
@@ -139,7 +180,8 @@ pub fn rich(t: &mut TextBox, raw: &str) {
             continue;
         }
         if stack.len() >= 24 {
-            break;
+            ignored += 1;
+            continue;
         }
         stack.push((name.clone(), run.clone()));
         match name.as_str() {
@@ -160,7 +202,21 @@ pub fn rich(t: &mut TextBox, raw: &str) {
                     ("size", "font-size"),
                 ] {
                     if let Some(v) = attr(attrs, name) {
-                        apply(&mut run, prop, v)
+                        if name == "size" {
+                            if let Ok(level) = v.parse::<i16>() {
+                                let level = if v.starts_with(['+', '-']) {
+                                    level.saturating_add(3)
+                                } else {
+                                    level
+                                };
+                                run.size = Some(
+                                    [10., 13., 16., 18., 24., 32., 48.]
+                                        [level.clamp(1, 7) as usize - 1],
+                                );
+                            }
+                        } else {
+                            apply(&mut run, prop, v)
+                        }
                     }
                 }
             }

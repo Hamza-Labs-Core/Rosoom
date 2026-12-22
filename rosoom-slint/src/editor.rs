@@ -876,19 +876,34 @@ impl Editor {
             .to_ascii_lowercase();
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
-            "svg" if export => write::write_svg(&self.session, self.page)?.into_bytes(),
-            "png" if export => {
+            "svg" | "png" if export => {
                 let p = self.active().lower()?;
-                let preview = rosoom_render::viewport_report(
-                    &p,
-                    p.width.ceil() as u32,
-                    p.height.ceil() as u32,
-                    rosoom_core::Transform::identity(),
-                    &rosoom_render::LocalText,
-                    &|| false,
-                )?;
-                ensure!(!preview.partial, "partial render");
-                preview.pixmap.encode_png()?
+                let region = rosoom_render::ink_bounds(&p, &rosoom_render::LocalText)
+                    .map(|r| {
+                        rosoom_core::Box2::new(
+                            r.left().floor(),
+                            r.top().floor(),
+                            (r.right().ceil() - r.left().floor()).max(1.),
+                            (r.bottom().ceil() - r.top().floor()).max(1.),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        rosoom_core::Box2::new(0., 0., p.width.ceil(), p.height.ceil())
+                    });
+                if extension == "svg" {
+                    write::write_svg_region(&self.session, self.page, region)?.into_bytes()
+                } else {
+                    let preview = rosoom_render::viewport_report(
+                        &p,
+                        region.w as u32,
+                        region.h as u32,
+                        rosoom_core::Transform::from_translate(-region.x, -region.y),
+                        &rosoom_render::LocalText,
+                        &|| false,
+                    )?;
+                    ensure!(!preview.partial, "partial render");
+                    preview.pixmap.encode_png()?
+                }
             }
             _ => bail!("unsupported extension"),
         };

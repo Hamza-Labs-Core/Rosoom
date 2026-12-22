@@ -104,38 +104,9 @@ fn content(raw: &str, html: bool) -> String {
     if !html {
         return raw.to_owned();
     }
-    let mut out = String::new();
-    let mut rest = raw;
-    while let Some((head, tail)) = rest.split_once('<') {
-        out.push_str(head);
-        let Some((tag, tail)) = tail.split_once('>') else {
-            out.push('<');
-            out.push_str(tail);
-            rest = "";
-            break;
-        };
-        let tag = tag
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .trim_end_matches('/');
-        if tag.eq_ignore_ascii_case("br")
-            || ((tag.eq_ignore_ascii_case("div") || tag.eq_ignore_ascii_case("/div"))
-                && !out.is_empty()
-                && !out.ends_with('\n'))
-        {
-            out.push('\n')
-        }
-        rest = tail;
-    }
-    out.push_str(rest);
-    out.trim_end_matches('\n')
-        .replace("&nbsp;", "\u{a0}")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
+    let mut text = TextBox::default();
+    crate::label::rich(&mut text, raw);
+    text.text
 }
 fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
     let text = content(raw, st.get("html") == Some(&"1"));
@@ -168,7 +139,7 @@ pub(crate) fn edit_style(t: &mut TextBox, raw: &str, source: &str, html: bool) -
     if html {
         st.insert("html", "1");
     }
-    st.entry("spacing").or_insert("6");
+
     apply_style(t, raw, &st)
 }
 fn apply_style(t: &mut TextBox, raw: &str, st: &Style) -> f32 {
@@ -231,6 +202,14 @@ fn apply_style(t: &mut TextBox, raw: &str, st: &Style) -> f32 {
         Some("bottom") => b.h,
         _ => 0.,
     };
+    if st.get("horizontal") == Some(&"0") {
+        // Lay out in the title's local axes before rotating its glyphs.
+        let (cx, cy) = t.bounds.center();
+        t.bounds = Box2::new(cx - b.h / 2., cy - b.w / 2., b.h, b.w);
+        let space = ((b.w - t.size).max(0.) / 2.).floor();
+        t.insets[1] = t.insets[1].min(space);
+        t.insets[3] = t.insets[3].min(space);
+    }
     n("textRotation")
         + if st.get("horizontal") == Some(&"0") {
             -90.
@@ -331,13 +310,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         field(*c, "visible") != Some("0")
             && !field(*c, "parent").is_some_and(|id| hidden.contains(id))
     });
-    if let Some(bg) = field(m, "background").and_then(color) {
-        for mut shape in preset("rect", Box2::new(0., 0., p.width, p.height), &[])? {
-            shape.stroke = None;
-            shape.recolor(bg);
-            p.items.push(Item::Shape(shape));
-        }
-    }
+    p.background = field(m, "background").and_then(color);
     let edge_ids: std::collections::HashSet<_> = cells
         .clone()
         .filter(|n| field(*n, "edge") == Some("1"))
@@ -429,9 +402,18 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                         _ => [255; 4],
                     };
                     let end = apply_opacity(end, "fillOpacity");
+                    let origin = (b.x, b.y);
+                    let right = (b.x + b.w, b.y);
+                    let bottom = (b.x, b.y + b.h);
+                    let (from, to) = match st.get("gradientDirection").copied() {
+                        Some("north") => (bottom, origin),
+                        Some("west") => (right, origin),
+                        Some("east") => (origin, right),
+                        _ => (origin, bottom),
+                    };
                     s.fill = Some(Fill::Linear {
-                        start: (b.x, b.y),
-                        end: (b.x, b.y + b.h),
+                        start: from,
+                        end: to,
                         stops: vec![(0., start), (1., end)],
                     })
                 }
@@ -665,13 +647,20 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
     let doc = xml(std::str::from_utf8(bytes)?)?;
+    let mut diagrams = doc
+        .root_element()
+        .children()
+        .filter(|n| tag(*n) == "diagram");
     let mut pages = Vec::new();
     let mut next_id = 2;
     visit_models(doc.root_element(), |m, name| {
         ensure!(tag(m) == "mxGraphModel", "expected graph");
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
         ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
+        let mut keys = HashMap::new();
+        let key_offset = |cell: Node| cell.range().start - m.range().start;
         let mut page = DiagramPage {
+            origin: Default::default(),
             background: field(m, "background").map(str::to_owned),
             name: name.to_owned(),
             width: val(m, "pageWidth", 850.)?,
@@ -691,6 +680,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             if layer {
                 let name = cell_label(c);
                 ensure!(name.len() <= 128, "layer name limit");
+                keys.insert(key_offset(c), (page.layers.len() + 1).to_string());
                 layers.insert(cell_id(c).context("layer id")?, page.layers.len());
                 page.layers.push(crate::edit::Layer {
                     name: name.to_owned(),
@@ -704,10 +694,6 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             }
             let st = style(field(c, "style").unwrap_or_default());
             for object in [c, wrapper(c)] {
-                ensure!(
-                    field(object, "link").is_none() && !st.contains_key("link"),
-                    "links require the viewer"
-                );
                 ensure!(
                     layer
                         || !matches!(field(object, "locked"), Some("1" | "true"))
@@ -772,6 +758,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             bail!("cyclic or deeply nested parents")
         };
         let mut ids = HashMap::new();
+        let mut parents = Vec::new();
         for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
             let raw = field(c, "style").unwrap_or_default();
             let st = style(raw);
@@ -779,7 +766,17 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .get("shape")
                 .copied()
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
-            ensure!(!st.contains_key("image"), "unsupported image");
+            if field(c, "parent")
+                .and_then(|id| indexed.get(id))
+                .is_some_and(|p| field(*p, "edge") == Some("1"))
+            {
+                // The edge label remains a child in the original XML.
+                simplified = true;
+                continue;
+            }
+            if st.contains_key("image") {
+                simplified = true;
+            }
             if key == "group" {
                 let geom = c
                     .children()
@@ -825,9 +822,8 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 b.x.is_finite() && b.y.is_finite() && b.x.abs() <= 100000. && b.y.abs() <= 100000.,
                 "coordinate range"
             );
-            simplified |= field(c, "parent")
-                .and_then(|id| indexed.get(id))
-                .is_some_and(|p| field(*p, "vertex") == Some("1"));
+            keys.insert(key_offset(c), format!("n{next_id}"));
+            parents.push(field(c, "parent"));
             ids.insert(cell_id(c).context("missing id")?, (next_id, b));
             let paint = |key: &str, opacity: &str, default: Color| {
                 let mut rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
@@ -877,6 +873,10 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 },
             });
             next_id += 1;
+        }
+        // Resolve forward references after all editable vertices have IDs.
+        for (node, parent) in page.nodes.iter_mut().zip(parents) {
+            node.group_id = parent.and_then(|id| ids.get(id)).map(|&(id, _)| id);
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             let st = style(field(c, "style").unwrap_or_default());
@@ -959,9 +959,14 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                                 (0.5, 1.) => Port::South,
                                 (0., 0.5) => Port::West,
                                 (1., 0.5) => Port::East,
-                                (0., y) if (y - 1. / 3.).abs() < 1e-6 => Port::UpperWest,
-                                (1., y) if (y - 1. / 3.).abs() < 1e-6 => Port::UpperEast,
                                 (0.5, 0.5) => Port::Center,
+                                // draw.io permits ports outside a shape, for example on a lifeline.
+                                (x, y)
+                                    if (x * b.w + b.x).abs() <= 100000.
+                                        && (y * b.h + b.y).abs() <= 100000. =>
+                                {
+                                    Port::Fraction(x.to_bits(), y.to_bits())
+                                }
                                 _ => bail!("unsupported anchor"),
                             }
                         } else if let Some((_, target)) = field(c, other).and_then(|v| ids.get(v)) {
@@ -1019,6 +1024,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     waypoints.clear();
                 }
             }
+            keys.insert(key_offset(c), format!("e{next_id}"));
             page.edges.push(DiagramEdge {
                 id: next_id,
                 from_node,
@@ -1041,6 +1047,12 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         remaining = remaining
             .checked_sub(scene_cost(&page.lower()?.items))
             .context("expanded scene limit")?;
+        page.origin = crate::preserve::Origin::capture(
+            m,
+            diagrams.next(),
+            crate::write::canonical_page(&page, pages.len())?,
+            keys,
+        );
         pages.push(page);
         Ok(())
     })?;

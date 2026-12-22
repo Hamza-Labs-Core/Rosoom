@@ -6,7 +6,7 @@
 //!   render_drawio --batch <input_dir> <output_dir> [--border 16] [--scale 1.0] [--page 0]
 
 use anyhow::{Context, Result, bail, ensure};
-use rosoom_core::{Box2, Item, Page, Stroke, Transform, parse};
+use rosoom_core::{Item, Page, Transform, parse};
 use rosoom_render::{LocalText, sk, viewport};
 use std::path::{Path, PathBuf};
 
@@ -19,94 +19,6 @@ struct Config {
     scale: f32,
     page: usize,
     strict: bool,
-}
-
-fn expand_rect(acc: Option<sk::Rect>, r: sk::Rect) -> Option<sk::Rect> {
-    if !(r.left().is_finite()
-        && r.top().is_finite()
-        && r.right().is_finite()
-        && r.bottom().is_finite())
-    {
-        return acc;
-    }
-    Some(match acc {
-        Some(a) => a.join(&r).unwrap_or(a),
-        None => r,
-    })
-}
-
-fn pad_rect(r: sk::Rect, pad: f32) -> Option<sk::Rect> {
-    sk::Rect::from_ltrb(
-        r.left() - pad,
-        r.top() - pad,
-        r.right() + pad,
-        r.bottom() + pad,
-    )
-}
-
-fn stroke_pad(s: &Stroke) -> f32 {
-    let arrow = if s.start_arrow || s.end_arrow {
-        s.arrow_size.clamp(1.0, 16.0)
-    } else {
-        1.0
-    };
-    (s.width * arrow).max(s.width * 0.5 + 1.0)
-}
-
-fn box_rect(b: Box2) -> Option<sk::Rect> {
-    sk::Rect::from_xywh(b.x, b.y, b.w.max(0.01), b.h.max(0.01))
-}
-
-fn items_bounds(items: &[Item], tr: Transform, depth: u8) -> Option<sk::Rect> {
-    if depth > 64 {
-        return None;
-    }
-    let mut out: Option<sk::Rect> = None;
-    for item in items {
-        let local = match item {
-            Item::Shape(s) => {
-                let r = s.path.bounds();
-                if let Some(st) = &s.stroke {
-                    pad_rect(r, st.width * 0.5 + 1.0)
-                } else {
-                    Some(r)
-                }
-            }
-            Item::Connector { points, stroke } => {
-                let mut l = f32::INFINITY;
-                let mut t = f32::INFINITY;
-                let mut r = f32::NEG_INFINITY;
-                let mut b = f32::NEG_INFINITY;
-                for &(x, y) in points {
-                    l = l.min(x);
-                    t = t.min(y);
-                    r = r.max(x);
-                    b = b.max(y);
-                }
-                if l <= r && t <= b {
-                    let pad = stroke_pad(stroke);
-                    sk::Rect::from_ltrb(l - pad, t - pad, r + pad, b + pad)
-                } else {
-                    None
-                }
-            }
-            Item::Text(t) => box_rect(t.bounds),
-            Item::Placeholder { bounds, .. } => box_rect(*bounds),
-            Item::Svg(tree) => Some(tree.root().stroke_bounding_box()),
-            Item::Group {
-                items, transform, ..
-            } => {
-                if let Some(gb) = items_bounds(items, tr.pre_concat(*transform), depth + 1) {
-                    out = expand_rect(out, gb);
-                }
-                continue;
-            }
-        };
-        if let Some(r) = local.and_then(|r| r.transform(tr)) {
-            out = expand_rect(out, r);
-        }
-    }
-    out
 }
 
 fn filter_items(items: &[Item], keep_text: bool, connectors_only: bool) -> Vec<Item> {
@@ -156,7 +68,7 @@ fn has_connectors(items: &[Item]) -> bool {
 }
 
 fn compute_frame(page: &Page, border: f32, scale: f32) -> (u32, u32, Transform) {
-    let bounds = items_bounds(&page.items, Transform::identity(), 0).unwrap_or_else(|| {
+    let bounds = rosoom_render::ink_bounds(page, &LocalText).unwrap_or_else(|| {
         sk::Rect::from_xywh(0.0, 0.0, page.width.min(400.0), page.height.min(300.0))
             .expect("valid fallback rect")
     });
@@ -206,12 +118,14 @@ fn render_variants(input: &Path, out_root: &Path, cfg: Config) -> Result<()> {
     full_pix.save_png(out_root.join("full").join(format!("{stem}.png")))?;
 
     let mut notext_page = Page::new(&page.name, page.width, page.height);
+    notext_page.background = page.background;
     notext_page.items = filter_items(&page.items, false, false);
     let notext_pix = viewport(&notext_page, w, h, tr, &LocalText)?;
     notext_pix.save_png(out_root.join("notext").join(format!("{stem}.png")))?;
 
     if has_connectors(&page.items) {
         let mut lines_page = Page::new(&page.name, page.width, page.height);
+        lines_page.background = page.background;
         lines_page.items = filter_items(&page.items, false, true);
         let lines_pix = viewport(&lines_page, w, h, tr, &LocalText)?;
         lines_pix.save_png(out_root.join("lines").join(format!("{stem}.png")))?;

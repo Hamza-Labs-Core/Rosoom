@@ -6,6 +6,7 @@ export { Tokens }
 /// ink on the cyan accent.
 export global Look {
     out property <color> field: Tokens.dark ? #1f232b : #eef1f6;
+    out property <color> field-border: Tokens.dark ? #3a4150 : Tokens.border-stage;
     out property <color> on-accent: #04252c;
 }
 
@@ -137,13 +138,14 @@ export component Entry inherits Rectangle {
     }
     height: 32px;
     background: Look.field; border-radius: 6px;
-    border-width: 1px; border-color: input.has-focus ? Tokens.focus : Tokens.dark ? Tokens.border-control : Tokens.border-card;
+    border-width: 1px; border-color: input.has-focus ? Tokens.focus : field-hover.has-hover ? Tokens.border-control : Look.field-border;
     changed value => { if input.text != root.value { input.text = root.value; } }
+    field-hover := TouchArea { }
     Rectangle {
         x: 8px; width: parent.width - 16px;
         caption := Text {
             x: Tokens.rtl ? parent.width - self.width : 0px;
-            width: self.preferred-width;
+            width: root.label == "" ? 0px : self.preferred-width;
             text: root.label; font-size: 11.5px; color: Tokens.ink-body;
             vertical-alignment: center; accessible-role: none;
         }
@@ -214,7 +216,7 @@ export component Preset inherits Rectangle {
     accessible-role: button; accessible-label: label;
     accessible-action-default => { if root.enabled { root.clicked(); } }
     height: 52px; border-radius: 7px;
-    border-width: 1px; border-color: selected || key.has-focus ? Tokens.accent-ink : Tokens.border-control;
+    border-width: 1px; border-color: selected || key.has-focus ? Tokens.accent-ink : hit.has-hover ? Tokens.border-control : Look.field-border;
     key := FocusScope {
         enabled:root.enabled;
         key-pressed(e) => {
