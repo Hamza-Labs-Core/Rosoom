@@ -323,16 +323,20 @@ fn damaged_picture_does_not_hide_an_installed_product() {
         .drop_product(0, 0, &PRODUCTS[0], 24., 40., false)
         .unwrap();
     session.apply_icons(&mut library, false);
+    let official = &rosoom_core::cloud::RESOURCES[0];
+    session.drop_icon(0, 0, official, 480., 40., false).unwrap();
     let damaged = r#"<mxCell id="broken" vertex="1" parent="1" style="shape=image;image=data:image/png,BROKEN!;"><mxGeometry x="250" y="40" width="180" height="90" as="geometry"/></mxCell>"#;
     let xml = write_drawio(&session)
         .unwrap()
         .replace("</root>", &format!("{damaged}</root>"));
     let mut reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
-    assert_eq!(reopened.pages()[0].nodes.len(), 2);
+    assert_eq!(reopened.pages()[0].nodes.len(), 3);
     let id = reopened.pages()[0].nodes[0].id;
     reopened.move_node(0, id, 8., 0.).unwrap();
     let output = write_drawio(&reopened).unwrap();
     assert!(output.contains(damaged));
+    assert!(output.contains("rosoomKube="));
+    assert!(output.contains(&*official.en));
     let svg = write_svg(&reopened, 0).unwrap();
     assert!(svg.contains("#123456") && svg.contains("Damaged image"));
     let doc = rosoom_core::parse(output.as_bytes()).unwrap();
