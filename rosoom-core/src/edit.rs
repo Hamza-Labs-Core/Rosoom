@@ -725,6 +725,7 @@ pub struct DiagramNode {
 /// Editable connector edge between two ports or explicit terminal coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramEdge {
+    pub group_id: Option<u64>,
     pub id: u64,
     pub from_node: Option<(u64, Port)>,
     pub to_node: Option<(u64, Port)>,
@@ -1397,7 +1398,15 @@ impl DiagramSession {
         if node_ids.is_empty() {
             return Ok(());
         }
-        let ids: HashSet<_> = node_ids.iter().copied().collect();
+        let mut ids: HashSet<_> = node_ids.iter().copied().collect();
+        let page = &self.pages[page_idx];
+        let containers = page
+            .nodes
+            .iter()
+            .filter(|n| ids.contains(&n.id) && n.frame.is_none())
+            .map(|n| n.id)
+            .collect();
+        ids.extend(page.below(containers));
         let positions: HashMap<_, _> = self.pages[page_idx]
             .nodes
             .iter()
@@ -1429,6 +1438,21 @@ impl DiagramSession {
             .filter(|n| ids.contains(&n.id))
             .map(|n| (n.id, n.group_id))
             .collect();
+        let frames: HashSet<_> = page
+            .nodes
+            .iter()
+            .filter(|n| n.frame.is_some())
+            .map(|n| n.id)
+            .collect();
+        page.edges.retain_mut(|e| {
+            while let Some(id) = e.group_id.filter(|id| ids.contains(id)) {
+                if !frames.contains(&id) {
+                    return false;
+                }
+                e.group_id = removed[&id];
+            }
+            true
+        });
         page.nodes.retain(|n| !ids.contains(&n.id));
         for n in &mut page.nodes {
             for _ in 0..=removed.len() {
@@ -1472,12 +1496,14 @@ impl DiagramSession {
     /// Align multiple unlocked nodes on `page_idx` along `op`.
     pub fn align_nodes(&mut self, page_idx: usize, node_ids: &[u64], op: AlignOp) -> Result<()> {
         ensure!(page_idx < self.pages.len(), "page index out of bounds");
+        let hidden = self.pages[page_idx].hidden();
         let targets: Vec<usize> = self.pages[page_idx]
             .nodes
             .iter()
             .enumerate()
             .filter(|(_, n)| {
                 node_ids.contains(&n.id)
+                    && !hidden.contains(&n.id)
                     && !n.locked
                     && self.pages[page_idx].layers[n.layer].editable()
             })
@@ -1586,6 +1612,7 @@ impl DiagramSession {
             ..Default::default()
         };
         self.pages[page_idx].edges.push(DiagramEdge {
+            group_id: None,
             id,
             from_node: Some(from),
             to_node: Some(to),
@@ -1793,15 +1820,28 @@ impl DiagramPage {
                 continue;
             }
             // Resizing can place an ancestor entirely inside one of its descendants.
-            let descendants = if n.frame.is_some() {
-                page.below(vec![n.id])
-            } else {
-                HashSet::new()
-            };
+            if n.group_id
+                .is_some_and(|id| page.nodes.iter().any(|p| p.id == id && p.frame.is_none()))
+            {
+                continue;
+            }
+            let descendants = page.below(vec![n.id]);
             page.nodes[i].group_id = page.container_except(n.bounds, n.layer, &descendants);
         }
         for e in &mut page.edges {
+            let parent_delta = e
+                .group_id
+                .and_then(|id| moves.get(&id))
+                .copied()
+                .unwrap_or_default();
+            for point in [&mut e.from_point, &mut e.to_point].into_iter().flatten() {
+                point.0 += parent_delta.0;
+                point.1 += parent_delta.1;
+            }
             let delta = |end: Option<(u64, Port)>| {
+                if end.is_none() {
+                    return parent_delta;
+                }
                 end.and_then(|(id, _)| moves.get(&id))
                     .copied()
                     .unwrap_or_default()
