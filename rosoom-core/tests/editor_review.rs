@@ -156,8 +156,51 @@ fn dashed_arrows_use_viewer_geometry() {
     let s = connector("dashed=1;startArrow=diamond;endArrow=block;");
     let svg = write_svg(&s, 0).unwrap();
     assert!(!svg.contains("stroke-dasharray") && !svg.contains("marker"));
-    assert_eq!(svg.matches("<polygon ").count(), 2);
     assert!(svg.matches('M').count() > 10);
+    // Both heads (start diamond at (10,20), end block at (75,140)) are emitted as real filled
+    // vector paths in the prepared connector colour (`balanced_ink(INK)`), with zero SVG markers
+    // or stroke-dasharray.
+    let expected = rosoom_core::picture::balanced_ink(rosoom_core::INK);
+    let tree = rosoom_core::usvg::Tree::from_str(&svg, &rosoom_core::usvg::Options::default())
+        .expect("parse SVG");
+    let mut head_boxes = Vec::new();
+    fn collect_filled_heads(
+        group: &rosoom_core::usvg::Group,
+        expected: [u8; 4],
+        out: &mut Vec<rosoom_core::usvg::Rect>,
+    ) {
+        for node in group.children() {
+            match node {
+                rosoom_core::usvg::Node::Path(p) => {
+                    if let Some(fill) = p.fill()
+                        && p.stroke().is_none()
+                        && let rosoom_core::usvg::Paint::Color(c) = fill.paint()
+                        && (c.red, c.green, c.blue) == (expected[0], expected[1], expected[2])
+                    {
+                        out.push(p.data().bounds());
+                    }
+                }
+                rosoom_core::usvg::Node::Group(g) => collect_filled_heads(g, expected, out),
+                _ => {}
+            }
+        }
+    }
+    collect_filled_heads(tree.root(), expected, &mut head_boxes);
+    assert_eq!(
+        head_boxes.len(),
+        2,
+        "expected 2 filled vector arrowhead shapes (start diamond + end block), got {head_boxes:?}"
+    );
+    let has_start = head_boxes.iter().any(|b| {
+        (b.left() - 10.0).abs() <= 2.5 && ((b.top() + b.bottom()) * 0.5 - 20.0).abs() <= 2.5
+    });
+    let has_end = head_boxes.iter().any(|b| {
+        ((b.left() + b.right()) * 0.5 - 75.0).abs() <= 2.5 && (b.bottom() - 140.0).abs() <= 2.5
+    });
+    assert!(
+        has_start && has_end,
+        "heads must sit at start (10,20) and end (75,140): {head_boxes:?}"
+    );
     let doc = parse(svg.as_bytes()).unwrap();
     assert!(!doc.pages[0].items.is_empty());
 }

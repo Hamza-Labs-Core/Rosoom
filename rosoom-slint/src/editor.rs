@@ -202,14 +202,17 @@ fn outline([r, g, b, _]: Color) -> slint::SharedString {
 fn dark_page(source: &DiagramPage) -> DiagramPage {
     let mut page = source.clone();
     let ink = [236, 241, 249, 255];
+    let quiet_border = [75, 85, 99, 255]; // #4B5563 so colored paths stand out
     let neutral = |c| c == rosoom_core::INK || c == [0, 0, 0, 255];
+    let neutral_border =
+        |c| neutral(c) || c == [0x78, 0x87, 0x9A, 255] || c == [0x94, 0xA3, 0xB8, 255];
     for n in &mut page.nodes {
         if n.fill == Some([255; 4]) {
             n.fill = Some([28, 31, 36, 255]);
         }
         if n.fill.is_none() || n.fill == Some([28, 31, 36, 255]) {
-            if neutral(n.stroke) {
-                n.stroke = ink;
+            if neutral_border(n.stroke) {
+                n.stroke = quiet_border;
             }
             if neutral(n.text_color) {
                 n.text_color = ink;
@@ -219,6 +222,11 @@ fn dark_page(source: &DiagramPage) -> DiagramPage {
     for e in &mut page.edges {
         if neutral(e.stroke.color) {
             e.stroke.color = ink;
+        }
+        match e.label_color {
+            None => e.label_color = Some(ink),
+            Some(c) if neutral(c) => e.label_color = Some(ink),
+            _ => {}
         }
     }
     page
