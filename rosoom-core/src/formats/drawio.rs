@@ -84,12 +84,26 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
     Ok(())
 }
 fn bounds(n: Node) -> Result<Box2> {
-    Ok(Box2::new(
+    let mut b = Box2::new(
         val(n, "x", 0.)?,
         val(n, "y", 0.)?,
         val(n, "width", 80.)?,
         val(n, "height", 40.)?,
-    ))
+    );
+    if let Some(raw) = n.parent().and_then(|p| field(p, "style"))
+        && raw.contains("rosoomPad")
+        && raw.contains("image=data:image/")
+    {
+        let st = style(raw);
+        let pad = |key| st.get(key).map_or(Ok(0.), |v| num(v));
+        let (dx, dy) = (pad("rosoomPadX")?, pad("rosoomPadY")?);
+        ensure!(
+            dx >= 0. && dy >= 0. && b.w + dx * 2. <= 100000. && b.h + dy * 2. <= 100000.,
+            "invalid image padding"
+        );
+        b = Box2::new(b.x - dx, b.y - dy, b.w + 2. * dx, b.h + 2. * dy);
+    }
+    Ok(b)
 }
 fn border(b: Box2, to: (f32, f32)) -> (f32, f32) {
     let (x, y) = b.center();

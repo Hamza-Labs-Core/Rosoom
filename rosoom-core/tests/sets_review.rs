@@ -229,6 +229,10 @@ fn portable_product_does_not_require_an_installed_set() {
         .collect();
     assert_eq!(style["shape"], "image");
     assert_eq!(style["aspect"], "fixed");
+    assert_eq!(style["imageAspect"], "1");
+    let geom = cell.first_element_child().unwrap();
+    assert_eq!(geom.attribute("width"), Some("80"));
+    assert_eq!(geom.attribute("height"), Some("40"));
     assert_eq!(
         STANDARD
             .decode(style["image"].strip_prefix("data:image/svg+xml,").unwrap())
@@ -238,6 +242,7 @@ fn portable_product_does_not_require_an_installed_set() {
     assert!(!xml.contains("mxgraph."));
     let reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
     assert_eq!(xml, write_drawio(&reopened).unwrap());
+    assert_eq!(reopened.pages()[0].nodes[0].bounds.h, 64.);
     let svg = write_svg(&reopened, 0).unwrap();
     assert!(svg.contains("#ce3755") && svg.contains("#1487be"));
     let doc = rosoom_core::parse(xml.as_bytes()).unwrap();
