@@ -1614,6 +1614,9 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .filter(|v| v.is_finite() && *v > 0.0 && *v <= 256.0);
             keys.insert(key_offset(c), format!("e{next_id}"));
             page.edges.push(DiagramEdge {
+                local_from: None,
+                local_to: None,
+                local_waypoints: None,
                 group_id: editable_parent(c),
                 id: next_id,
                 from_node,

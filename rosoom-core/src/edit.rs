@@ -715,6 +715,11 @@ pub struct DiagramNode {
 /// Editable connector edge between two ports or explicit terminal coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramEdge {
+    /// Preserve local values when a frame carries the entire route. Repeated
+    /// subtraction of translated world coordinates loses fractional bits.
+    pub(crate) local_from: Option<(f32, f32)>,
+    pub(crate) local_to: Option<(f32, f32)>,
+    pub(crate) local_waypoints: Option<std::sync::Arc<[(f32, f32)]>>,
     pub group_id: Option<u64>,
     pub id: u64,
     pub from_node: Option<(u64, Port)>,
@@ -1698,6 +1703,9 @@ impl DiagramSession {
                     return false;
                 }
                 e.group_id = removed[&id];
+                e.local_from = None;
+                e.local_to = None;
+                e.local_waypoints = None;
             }
             true
         });
@@ -1876,6 +1884,9 @@ impl DiagramSession {
             ..Default::default()
         };
         self.pages[page_idx].edges.push(DiagramEdge {
+            local_from: None,
+            local_to: None,
+            local_waypoints: None,
             group_id: None,
             id,
             from_node: Some(from),
@@ -2057,12 +2068,25 @@ impl DiagramPage {
             .min_by(|a, b| (a.bounds.w * a.bounds.h).total_cmp(&(b.bounds.w * b.bounds.h)))
             .map(|n| n.id)
     }
-    fn translate_edge(e: &mut DiagramEdge, moves: &HashMap<u64, (f32, f32)>) -> Result<()> {
+    fn translate_edge(
+        e: &mut DiagramEdge,
+        moves: &HashMap<u64, (f32, f32)>,
+        positions: &HashMap<u64, Box2>,
+    ) -> Result<()> {
         let parent_delta = e
             .group_id
             .and_then(|id| moves.get(&id))
             .copied()
             .unwrap_or_default();
+        let parent = e
+            .group_id
+            .and_then(|id| positions.get(&id))
+            .filter(|_| parent_delta != (0., 0.));
+        if let Some(b) = parent {
+            let relative = |(x, y): (f32, f32)| (x - b.x, y - b.y);
+            e.local_from = e.local_from.or_else(|| e.from_point.map(relative));
+            e.local_to = e.local_to.or_else(|| e.to_point.map(relative));
+        }
         for point in [&mut e.from_point, &mut e.to_point].into_iter().flatten() {
             point.0 += parent_delta.0;
             point.1 += parent_delta.1;
@@ -2081,6 +2105,18 @@ impl DiagramPage {
         };
         let a = delta(e.from_node);
         let b = delta(e.to_node);
+        if a != parent_delta || b != parent_delta {
+            e.local_waypoints = None;
+        } else if let Some(bounds) = parent
+            && !e.waypoints.is_empty()
+        {
+            e.local_waypoints.get_or_insert_with(|| {
+                e.waypoints
+                    .iter()
+                    .map(|&(x, y)| (x - bounds.x, y - bounds.y))
+                    .collect()
+            });
+        }
         if a != b && !e.waypoints.is_empty() {
             e.waypoints.clear();
             e.orthogonal = true;
@@ -2116,8 +2152,14 @@ impl DiagramPage {
         delta.nodes.push((index, next, parent, local));
         let shift = (next.x - root.bounds.x, next.y - root.bounds.y);
         let mut moves = HashMap::from([(root.id, shift)]);
+        let mut positions = HashMap::from([(root.id, root.bounds)]);
         if !children.is_empty() {
-            let positions: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.bounds)).collect();
+            positions.extend(
+                self.nodes
+                    .iter()
+                    .filter(|n| children.contains(&n.id))
+                    .map(|n| (n.id, n.bounds)),
+            );
             for (i, n) in self
                 .nodes
                 .iter()
@@ -2143,7 +2185,7 @@ impl DiagramPage {
                 continue;
             }
             let mut updated = e.clone();
-            Self::translate_edge(&mut updated, &moves)?;
+            Self::translate_edge(&mut updated, &moves, &positions)?;
             if updated != *e {
                 delta.edges.push((i, updated));
             }
@@ -2207,7 +2249,7 @@ impl DiagramPage {
             };
         }
         for e in &mut page.edges {
-            Self::translate_edge(e, &moves)?;
+            Self::translate_edge(e, &moves, &positions)?;
         }
         Ok(page)
     }

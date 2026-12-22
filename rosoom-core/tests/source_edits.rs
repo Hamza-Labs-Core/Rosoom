@@ -367,3 +367,22 @@ fn moving_nested_frames_preserves_source_coordinates() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn frame_connector_preserves_original_endpoints_and_waypoint_xml() {
+    let edge = r#"<mxCell id="e" edge="1" parent="f"><mxGeometry relative="1" as="geometry"><mxPoint x="20.1" y="40.25" as="sourcePoint"/><mxPoint x="120.3" y="80.1" as="targetPoint"/><Array as="points"><mxPoint x="95.7" y="50.80"/></Array></mxGeometry></mxCell>"#;
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="f" value="F" style="rosoomFrame=0;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="400" height="300" as="geometry"/></mxCell>{edge}</root></mxGraphModel>"#
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let id = s.pages()[0].nodes[0].id;
+    s.move_node(0, id, 300., 0.).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert!(saved.contains(edge), "{saved}");
+    s.move_node(0, id, 13700., 15000.).unwrap();
+    assert!(write_drawio(&s).unwrap().contains(edge));
+    assert!(s.undo());
+    assert_eq!(write_drawio(&s).unwrap(), saved);
+    assert!(s.redo());
+    assert!(write_drawio(&s).unwrap().contains(edge));
+}
