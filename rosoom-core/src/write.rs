@@ -551,10 +551,7 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             style.push(';');
             style.push_str(&format!("absoluteArcSize=1;arcSize={};", radius * 2.));
         }
-        let inherited = node
-            .source_style
-            .split(';')
-            .any(|p| p.starts_with("opacity="));
+        let inherited = node.source_style.has_opacity();
         if let Some(fill) = node.fill {
             let (h, a) = hex_rgba(fill);
             style.push_str(&format!("fillColor={h};"));
@@ -569,11 +566,7 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             "strokeColor={sh};strokeWidth={};fontSize={};",
             node.stroke_width, node.font_size
         ));
-        if !node
-            .source_style
-            .split(';')
-            .any(|s| s.starts_with("spacing="))
-        {
+        if !node.source_style.has_spacing() {
             style.push_str(if node.frame.is_some() {
                 "spacing=12;"
             } else {
