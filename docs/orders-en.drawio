@@ -122,8 +122,8 @@
         <mxCell id="rep-mon" edge="1" parent="1" source="rep" target="mon" style="exitX=1;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="1333" y="292" />
-              <mxPoint x="1333" y="562" />
+              <mxPoint x="1348" y="292" />
+              <mxPoint x="1348" y="562" />
             </Array>
           </mxGeometry>
         </mxCell>
