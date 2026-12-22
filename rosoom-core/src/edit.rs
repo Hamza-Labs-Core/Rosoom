@@ -715,6 +715,7 @@ pub struct DiagramNode {
     pub locked: bool,
     pub group_id: Option<u64>,
     pub art: Option<crate::SvgTree>,
+    pub(crate) picture: Option<std::sync::Arc<crate::embedded::Picture>>,
     pub cloud_style: Option<std::sync::Arc<str>>,
     pub frame: Option<bool>,
     pub layer: usize,
@@ -1170,6 +1171,7 @@ impl DiagramSession {
             group_id: parent,
             cloud_style: None,
             art: None,
+            picture: None,
             frame: None,
             layer,
             radius: (kind == NodeKind::RoundedRect).then_some(10.),
@@ -1973,7 +1975,9 @@ impl DiagramPage {
                 group_items.push(crate::cloud::place(tree, node.bounds));
             } else if let Some(icon) = icon {
                 group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
-            } else if node.kind != NodeKind::TextBox {
+            } else if node.kind != NodeKind::TextBox
+                && node.picture.as_ref().is_none_or(|p| p.label)
+            {
                 let mut shapes = if node.frame.is_some() {
                     preset(
                         "roundRect",
@@ -2014,6 +2018,9 @@ impl DiagramPage {
                     }
                     group_items.push(Item::Shape(sh.clone()));
                 }
+            }
+            if let Some(pic) = &node.picture {
+                pic.place(&mut group_items, node.bounds);
             }
             let rtl = label_rtl(node.rtl, &node.label);
             if node.frame.is_some() && node.bounds.w >= 54. && node.bounds.h >= 36. {
@@ -2388,6 +2395,9 @@ impl DiagramNode {
             .transpose()
     }
     pub(crate) fn caption_bounds(&self) -> Box2 {
+        if let Some(pic) = &self.picture {
+            return pic.caption(self.bounds);
+        }
         if let Some(raw) = self.cloud_style.as_deref() {
             crate::cloud::caption(self.bounds, raw)
         } else if self.frame.is_some() {

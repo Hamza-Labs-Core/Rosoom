@@ -238,7 +238,7 @@ pub fn write_svg_with_options(
         };
         if let Some(tree) = node.logo()? {
             svg_logo(&mut out, &tree, b, node.id)?;
-        } else {
+        } else if node.picture.as_ref().is_none_or(|pic| pic.label) {
             match node.kind {
                 NodeKind::Rectangle => {
                     out.push_str(&format!(
@@ -313,6 +313,33 @@ pub fn write_svg_with_options(
             }
         }
         {
+            if let Some(pic) = &node.picture {
+                use crate::embedded::Content;
+                let r = pic.rect(b);
+                match &pic.content {
+                    Content::Svg(tree) => svg_logo(&mut out, tree, r, node.id)?,
+                    Content::Png {
+                        width,
+                        height,
+                        rgba,
+                    } => {
+                        use base64::{Engine, engine::general_purpose::STANDARD};
+                        let bytes = tiny_skia::PixmapRef::from_bytes(rgba, *width, *height)
+                            .context("invalid PNG pixels")?
+                            .encode_png()?;
+                        ensure!(
+                            out.len() + bytes.len().div_ceil(3) * 4 + 256 <= 16 * 1024 * 1024,
+                            "SVG image budget"
+                        );
+                        out.push_str(&format!(r#"<image x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="data:image/png;base64,{}"/>"#,r.x,r.y,r.w,r.h,STANDARD.encode(bytes)));
+                    }
+                    Content::Link(url) => {
+                        out.push_str(&format!(r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#f0f3f7" stroke="#64748b"/><text x="{}" y="{}" text-anchor="middle" font-size="11">"##,r.x,r.y,r.w,r.h,r.center().0,r.y+r.h/4.));
+                        escape_xml_text(&url.chars().take(96).collect::<String>(), &mut out);
+                        out.push_str("</text>");
+                    }
+                }
+            }
             let (mut cx, cy) = node.caption_bounds().center();
             let mut anchor = "middle";
             if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
@@ -579,6 +606,10 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             ));
         }
         let mut escaped = String::new();
+        if let Some(pic) = &node.picture {
+            // Keep the data URI intact, including its optional base64 delimiter.
+            style = format!("{};{}", pic.raw, style);
+        }
         if let Some(raw) = node.cloud_style.as_deref() {
             style = cloud_style(node, raw, &style)?;
         }

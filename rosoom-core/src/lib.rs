@@ -2,6 +2,7 @@
 //! GUI-independent drawing primitives. Coordinates use CSS pixels, origin at top left.
 pub mod cloud;
 pub mod edit;
+mod embedded;
 mod formats;
 pub mod picture;
 mod preserve;
