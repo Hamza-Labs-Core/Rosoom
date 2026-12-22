@@ -339,27 +339,18 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             .get("shape")
             .copied()
             .unwrap_or(raw.split(';').next().unwrap_or(""));
-        let kind = match key {
-            "ellipse" => "ellipse",
-            "rhombus" => "diamond",
-            "triangle" => "triangle",
-            "hexagon" => "hexagon",
-            "cloud" => "cloud",
-            "cylinder" | "cylinder3" => "can",
-            "parallelogram" => "parallelogram",
-            "arrow" => "rightArrow",
-            _ if st.get("rounded") == Some(&"1") => "roundRect",
-            _ => "rect",
-        };
+        let mut label_bounds = b;
+        let mut fallback = None;
         let item_start = p.items.len();
         if let Some(url) = st.get("image") {
             reference(d, &mut p, b, url, false)?
-        } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
-            reference(d, &mut p, b, key, false)?
-        } else if key != "text" {
-            let Ok(shapes) = preset(kind, b, &[]) else {
+        } else if key != "text" && key != "group" {
+            let Ok(g) = crate::shapes::geometry(raw, b) else {
                 continue;
             };
+            label_bounds = g.text_rect;
+            fallback = crate::shapes::unknown(raw);
+            let shapes = g.layers;
             let stroke_w = st
                 .get("strokeWidth")
                 .and_then(|v| num(v).ok())
@@ -409,7 +400,17 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
         }
-        caption(&mut p, b, cell_label(c), &st)?;
+        let value = cell_label(c);
+        caption(
+            &mut p,
+            label_bounds,
+            if value.is_empty() {
+                fallback.unwrap_or("")
+            } else {
+                value
+            },
+            &st,
+        )?;
         if let Some(rot) = rot {
             let items = p.items.split_off(item_start);
             if !items.is_empty() {
@@ -747,7 +748,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 "cylinder" | "cylinder3" => NodeKind::Cylinder,
                 "" | "rectangle" | "rect" => NodeKind::Rectangle,
                 s if s.contains('=') => NodeKind::Rectangle,
-                _ => bail!("unsupported shape"),
+                _ => NodeKind::Rectangle,
             };
             let kind = if kind == NodeKind::Rectangle && st.get("rounded") == Some(&"1") {
                 NodeKind::RoundedRect
@@ -786,6 +787,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             page.nodes.push(DiagramNode {
                 id: next_id,
                 kind,
+                source_style: crate::shapes::retain(raw)?,
                 bounds: b,
                 rotation_deg: number("rotation", 0.)?,
                 label: content(cell_label(c), st.get("html") == Some(&"1")),

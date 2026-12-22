@@ -386,13 +386,31 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 node.label.len() <= crate::edit::MAX_LABEL_BYTES,
                 "node label exceeds reader 4,096-byte cap"
             );
-            let mut style = node.kind.drawio_style().to_string();
-            if node.headline {
+            let mut style = String::new();
+            if node.source_style.is_empty() {
+                style.push_str(node.kind.drawio_style())
+            } else {
+                style.push_str(&node.source_style)
+            }
+            if node.headline && !node.source_style.contains("fontStyle=") {
                 style.push_str("fontFamily=Alexandria;fontStyle=1;");
             }
             if let Some(radius) = node.radius {
+                style = style
+                    .split(';')
+                    .filter(|s| {
+                        !s.is_empty()
+                            && !s.starts_with("arcSize=")
+                            && !s.starts_with("absoluteArcSize=")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(";");
+                style.push(';');
                 style.push_str(&format!("absoluteArcSize=1;arcSize={};", radius * 2.));
             }
+            let mut escaped = String::new();
+            escape_xml_attr(&style, &mut escaped);
+            style = escaped;
             if let Some(fill) = node.fill {
                 let (h, a) = hex_rgba(fill);
                 style.push_str(&format!("fillColor={h};"));
@@ -404,9 +422,16 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             }
             let (sh, sa) = hex_rgba(node.stroke);
             style.push_str(&format!(
-                "strokeColor={sh};strokeWidth={};fontSize={};spacing=6;",
+                "strokeColor={sh};strokeWidth={};fontSize={};",
                 node.stroke_width, node.font_size
             ));
+            if !node
+                .source_style
+                .split(';')
+                .any(|s| s.starts_with("spacing="))
+            {
+                style.push_str("spacing=6;");
+            }
             if node.stroke[3] < 255 {
                 style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
             }

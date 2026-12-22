@@ -2,6 +2,7 @@
 //! GUI-independent drawing primitives. Coordinates use CSS pixels, origin at top left.
 pub mod edit;
 mod formats;
+pub mod shapes;
 pub mod write;
 use anyhow::{Result, bail, ensure};
 use betteroffice_drawingml::{self as dml, GeometryPathCommand as C};

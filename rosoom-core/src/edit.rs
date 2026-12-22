@@ -2,9 +2,7 @@
 //! Reversible diagram editing session (`DiagramSession`), port-attached connectors,
 //! z-order/alignment/grouping operations, and lowering to paintable [`crate::Document`].
 
-use crate::{
-    Align, Anchor, Box2, Color, Document, INK, Item, Page, Stroke, TextBox, Transform, preset,
-};
+use crate::{Align, Anchor, Box2, Color, Document, INK, Item, Page, Stroke, TextBox, Transform};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -703,6 +701,7 @@ pub enum AlignOp {
 pub struct DiagramNode {
     pub id: u64,
     pub kind: NodeKind,
+    pub source_style: String,
     pub bounds: Box2,
     pub rotation_deg: f32,
     pub label: String,
@@ -1149,6 +1148,7 @@ impl DiagramSession {
         self.pages[page_idx].nodes.push(DiagramNode {
             id,
             kind,
+            source_style: String::new(),
             bounds,
             rotation_deg: 0.0,
             label,
@@ -1249,6 +1249,43 @@ impl DiagramSession {
         self.checkpoint();
         self.pages[page_idx].nodes[pos].label = label;
         self.pages[page_idx].nodes[pos].rtl = rtl;
+        Ok(())
+    }
+
+    pub fn set_shape_handle(&mut self, page: usize, id: u64, name: &str, value: f32) -> Result<()> {
+        let nodes = &self
+            .pages
+            .get(page)
+            .ok_or_else(|| anyhow::anyhow!("missing page"))?
+            .nodes;
+        let pos = nodes
+            .iter()
+            .position(|n| n.id == id && !n.locked && self.pages[page].layers[n.layer].editable())
+            .ok_or_else(|| anyhow::anyhow!("missing or locked node"))?;
+        let n = &nodes[pos];
+        let style = if n.source_style.is_empty() {
+            n.kind.drawio_style()
+        } else {
+            &n.source_style
+        };
+        ensure!(
+            crate::shapes::handles(style).contains(&name) && (0.0..=MAX_COORD).contains(&value),
+            "invalid handle"
+        );
+        let mut next = style
+            .split(';')
+            .filter(|s| !s.is_empty() && s.split_once('=').is_none_or(|(k, _)| k != name))
+            .collect::<Vec<_>>()
+            .join(";");
+        next.push_str(&format!(";{name}={value};"));
+        ensure!(next.len() <= 4096, "style limit");
+        self.checkpoint();
+        let node = &mut self.pages[page].nodes[pos];
+        if name == "arcSize" && node.radius.is_some() {
+            node.radius = Some(value * 0.5);
+            return Ok(());
+        }
+        node.source_style = next;
         Ok(())
     }
 
@@ -1631,7 +1668,7 @@ impl DiagramPage {
         let mut page = Page::new(&dp.name, dp.width, dp.height);
         // 1. Render shapes & labels in z-order.
         if let Some(bg) = dp.background_color() {
-            for mut shape in preset("rect", Box2::new(0., 0., dp.width, dp.height), &[])? {
+            for mut shape in crate::preset("rect", Box2::new(0., 0., dp.width, dp.height), &[])? {
                 shape.stroke = None;
                 shape.recolor(bg);
                 page.items.push(Item::Shape(shape));
@@ -1642,18 +1679,23 @@ impl DiagramPage {
                 continue;
             }
             let mut group_items = Vec::new();
+            let style = if node.source_style.is_empty() {
+                node.kind.drawio_style()
+            } else {
+                &node.source_style
+            };
+            let mut label_bounds = node.bounds;
             if node.kind != NodeKind::TextBox {
-                let adj = node.radius.map(|v| {
-                    [(
-                        "adj",
-                        (100000. * v / node.bounds.w.min(node.bounds.h)).min(50000.) as f64,
-                    )]
-                });
-                let mut shapes = preset(
-                    node.kind.preset_name(),
-                    node.bounds,
-                    adj.as_slice().as_flattened(),
-                )?;
+                let adjusted;
+                let style = if let Some(r) = node.radius {
+                    adjusted = format!("{style};absoluteArcSize=1;arcSize={};", r * 2.);
+                    &adjusted
+                } else {
+                    style
+                };
+                let g = crate::shapes::geometry(style, node.bounds)?;
+                label_bounds = g.text_rect;
+                let mut shapes = g.layers;
                 for sh in &mut shapes {
                     match node.fill {
                         Some(c) => sh.recolor(c),
@@ -1673,15 +1715,20 @@ impl DiagramPage {
                     group_items.push(Item::Shape(sh.clone()));
                 }
             }
-            if !node.label.trim().is_empty() {
-                let mut bounds = node.bounds;
-                let mut title = node.label.as_str();
+            let label = if node.label.is_empty() {
+                crate::shapes::unknown(style).unwrap_or("")
+            } else {
+                &node.label
+            };
+            if !label.trim().is_empty() {
+                let mut bounds = label_bounds;
+                let mut title = label;
                 if node.headline
                     && let Some((first, rest)) = title.split_once('\n')
                 {
                     title = first;
                     bounds.y -= node.font_size * 0.62;
-                    let mut sub = node.bounds;
+                    let mut sub = label_bounds;
                     sub.y += node.font_size * 0.75;
                     group_items.push(Item::Text(TextBox {
                         align: Align::Center,
@@ -1916,7 +1963,7 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
                 + p.layers.iter().map(|l| l.name.len()).sum::<usize>()
                 + p.nodes
                     .iter()
-                    .map(|n| 192 + n.label.len())
+                    .map(|n| 216 + n.label.len() + n.source_style.len())
                     .fold(0usize, usize::saturating_add)
                 + p.edges
                     .iter()
