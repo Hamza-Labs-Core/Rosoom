@@ -175,6 +175,11 @@ fn personal_set() -> Result<()> {
     assert!(crate::write::write_svg(&reopened, 0)?.contains("<path"));
     let saved = dir.join("saved");
     icons[0].remember(&saved)?;
+    let mut duplicate = LocalFile::index(&file, "sample")?;
+    duplicate.name = "WAVE".into();
+    assert!(duplicate.remember(&saved).is_err());
+    duplicate.name = "con.test".into();
+    assert!(duplicate.remember(&saved).is_err());
     let png_path = dir.join("square.png");
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
@@ -196,7 +201,14 @@ fn personal_set() -> Result<()> {
             .contains("data:image/png")
     );
     std::fs::remove_file(png_path)?;
-    std::fs::remove_file(file)?;
+    std::fs::remove_file(&file)?;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(saved.join("wave.svg"), &file)?;
+        assert!(icons[0].load().is_err());
+        assert!(icons[0].remember(&dir).is_err());
+        std::fs::remove_file(&file)?;
+    }
     assert!(local_set(&saved, "sample")?[0].load().is_ok());
     std::fs::remove_file(saved.join("wave.svg"))?;
     std::fs::remove_dir(saved)?;

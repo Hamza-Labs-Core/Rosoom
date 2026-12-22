@@ -96,7 +96,7 @@ fn screenshots() {
         ("ar", true, "docs/اعتماد_العقود.drawio"),
         ("en", false, "docs/Contract_approval.drawio"),
     ] {
-        let ui = editor(Some(Path::new(path))).unwrap();
+        let mut ui = editor(Some(Path::new(path))).unwrap();
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
         ui.set_rtl(rtl);
@@ -105,6 +105,14 @@ fn screenshots() {
         ui.invoke_pointer(Gesture::Up, start, 100., false);
         assert!(ui.get_selection().node);
         for (theme, dark) in [("dark", true), ("light", false)] {
+            if !dark {
+                ui.hide().unwrap();
+                let light = Path::new("docs/light").join(Path::new(path).file_name().unwrap());
+                ui = editor(Some(&light)).unwrap();
+                ui.window().set_size(PhysicalSize::new(1440, 900));
+                ui.show().unwrap();
+                ui.set_rtl(rtl);
+            }
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -117,6 +125,8 @@ fn screenshots() {
                 };
                 ui.invoke_pointer(Gesture::Down, x, y, false);
                 ui.invoke_pointer(Gesture::Up, x, y, false);
+                assert!(ui.get_selection().node);
+                assert_eq!(ui.get_selection().rtl, rtl);
                 ui.set_zoom(zoom);
                 ui.set_pan_x(if !detail_view {
                     0.

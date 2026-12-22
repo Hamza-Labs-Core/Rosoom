@@ -26,6 +26,7 @@ jobs:
             ${{ runner.temp }}/sheet.png
             ${{ runner.temp }}/sets-*.png
             ${{ runner.temp }}/aws-*.png
+            ${{ runner.temp }}/template-*.png
             ${{ runner.temp }}/azure-*.png
             ${{ runner.temp }}/paste-*.png
             ${{ runner.temp }}/region-*.png

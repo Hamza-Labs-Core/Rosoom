@@ -164,3 +164,34 @@ fn regional_service() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn offline_templates_at_double_size() -> anyhow::Result<()> {
+    use cloud::Starter;
+    let Some(path) = std::env::var_os("ROSOOM_SHEET") else {
+        return Ok(());
+    };
+    for (name, kind) in [
+        ("web", Starter::Web),
+        ("hybrid", Starter::Hybrid),
+        ("events", Starter::Events),
+        ("pipeline", Starter::Pipeline),
+    ] {
+        for (ar, lang) in [(true, "ar"), (false, "en")] {
+            let s = kind.create(ar)?;
+            let page = s.pages()[0].lower()?;
+            let pix = render(
+                &page,
+                (2. * page.width) as u32,
+                (2. * page.height) as u32,
+                &LocalText,
+            )?;
+            std::fs::write(
+                std::path::Path::new(&path).with_file_name(format!("template-{name}-{lang}.png")),
+                pix.encode_png()?,
+            )?;
+        }
+    }
+    Ok(())
+}

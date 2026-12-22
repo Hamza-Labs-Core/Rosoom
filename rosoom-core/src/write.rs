@@ -126,7 +126,7 @@ fn svg_connector(
         }
         let Some(&(x, y)) = neighbor else { continue };
         let (sin, cos) = (tip.1 - y).atan2(tip.0 - x).sin_cos();
-        let size = stroke.arrow_size.clamp(0.5, 32.) * stroke.width;
+        let size = crate::edit::arrow_size(stroke);
         let at = |u: f32, v: f32| {
             (
                 tip.0 + size * (u * cos - v * sin),
@@ -497,6 +497,10 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
             icon.id.trim_start_matches("kubernetes."),
         ));
     }
+    if custom && kept.last().is_some_and(|v| !v.contains('=')) {
+        out.push_str(kept.pop().unwrap());
+        out.push(';');
+    }
     out.push_str("html=0;");
     for field in kept
         .into_iter()
@@ -714,7 +718,16 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
                 "textDirection=ltr;"
             });
         }
-        let parent = edge.layer + 1;
+        let mut parent = (edge.layer + 1).to_string();
+        let mut origin = (0., 0.);
+        if let Some(n) = edge
+            .group_id
+            .and_then(|id| page.nodes.iter().find(|n| n.id == id))
+        {
+            parent = format!("n{}", n.id);
+            origin = (n.bounds.x, n.bounds.y);
+        }
+        let local = |(x, y): (f32, f32)| (x - origin.0, y - origin.1);
         let src_attr = edge
             .from_node
             .map(|(nid, _)| format!(" source=\"n{nid}\""))
@@ -729,19 +742,19 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
                  <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
         ));
-        if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point) {
+        if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point.map(local)) {
             out.push_str(&format!(
                 "          <mxPoint x=\"{sx}\" y=\"{sy}\" as=\"sourcePoint\"/>\n"
             ));
         }
-        if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point) {
+        if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point.map(local)) {
             out.push_str(&format!(
                 "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
             ));
         }
         if !controls.is_empty() {
             out.push_str("          <Array as=\"points\">\n");
-            for &(wx, wy) in &controls {
+            for (wx, wy) in controls.into_iter().map(local) {
                 out.push_str(&format!("            <mxPoint x=\"{wx}\" y=\"{wy}\"/>\n"));
             }
             out.push_str("          </Array>\n");

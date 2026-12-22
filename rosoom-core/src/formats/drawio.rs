@@ -313,11 +313,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             .flatten()
             .any(|id| hidden.contains(id))
     });
-    let background = field(m, "background").and_then(color);
-    let sign_ink = background.map_or(crate::cloud::SIGN_INK, |bg| {
-        crate::picture::PictureOptions::sign_ink([bg; 2])
-    });
-    if let Some(bg) = background {
+    if let Some(bg) = field(m, "background").and_then(color) {
         for mut shape in preset("rect", Box2::new(0., 0., p.width, p.height), &[])? {
             shape.stroke = None;
             shape.recolor(bg);
@@ -411,7 +407,8 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         } else if let Some(icon) = icon {
             p.items.push(crate::cloud::place(icon.light.load()?, b));
         } else if product.is_some() {
-            p.items.push(crate::cloud::placeholder(raw, b, sign_ink)?);
+            p.items
+                .push(crate::cloud::placeholder(raw, b, crate::cloud::SIGN_INK)?);
         } else if let Some(url) = st.get("image") {
             reference(d, &mut p, b, url, false)?
         } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
@@ -766,8 +763,16 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 );
             }
             simplified |= wrapper(c) != c
-                || (field(c, "edge") == Some("1") && st.get("rounded") == Some(&"1"))
-                || (field(c, "vertex") == Some("1") && st.get("dashed") == Some(&"1"))
+                || (field(c, "edge") == Some("1")
+                    && st.get("rounded") == Some(&"1")
+                    && st.get("curved") != Some(&"1")
+                    && (st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
+                        || c.descendants()
+                            .any(|n| tag(n) == "mxPoint" && field(n, "as").is_none())))
+                || (field(c, "vertex") == Some("1")
+                    && st.get("dashed") == Some(&"1")
+                    && st.get("strokeColor") != Some(&"none")
+                    && st.get("strokeWidth") != Some(&"0"))
                 || st.get("html") == Some(&"1")
                 || st.keys().any(|k| matches!(*k, "gradientColor" | "shadow"))
                 || (!st.contains_key("rosoomFrame")
@@ -954,24 +959,24 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             });
             next_id += 1;
         }
-        let frames: std::collections::HashSet<_> = page
-            .nodes
-            .iter()
-            .filter(|n| n.frame.is_some())
-            .map(|n| n.id)
-            .collect();
-        if !frames.is_empty() {
-            let mut parents = HashMap::new();
-            for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
-                if let Some(&(id, _)) = cell_id(c).and_then(|key| ids.get(key))
-                    && let Some(&(parent, _)) = field(c, "parent").and_then(|p| ids.get(p))
-                    && frames.contains(&parent)
-                {
-                    parents.insert(id, parent);
+        // Bare draw.io groups have no editable shape. Keep the closest
+        // editable ancestor and let the source overlay retain any intervening groups.
+        let editable_parent = |c: Node| {
+            let mut parent = field(c, "parent");
+            for _ in 0..64 {
+                let key = parent?;
+                if let Some(&(id, _)) = ids.get(key) {
+                    return Some(id);
                 }
+                parent = field(*indexed.get(key)?, "parent");
             }
-            for n in &mut page.nodes {
-                n.group_id = parents.get(&n.id).copied();
+            None
+        };
+        for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
+            if let Some(&(id, _)) = cell_id(c).and_then(|k| ids.get(k))
+                && let Some(node) = page.nodes.iter_mut().find(|n| n.id == id)
+            {
+                node.group_id = editable_parent(c);
             }
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
@@ -1116,6 +1121,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             }
             keys.insert(key_offset(c), format!("e{next_id}"));
             page.edges.push(DiagramEdge {
+                group_id: editable_parent(c),
                 id: next_id,
                 from_node,
                 to_node,
