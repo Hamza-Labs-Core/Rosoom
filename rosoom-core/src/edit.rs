@@ -2482,11 +2482,21 @@ impl DiagramEdge {
 impl DiagramNode {
     pub(crate) fn frame_symbol(&self) -> &'static str {
         let title = self.label.to_lowercase();
-        if title.contains("region") || title.contains("منطقة") {
+        if title.starts_with("zone ")
+            || title.starts_with("availability zone ")
+            || title.starts_with("منطقة التوافر")
+        {
+            "Location"
+        } else if title.contains("region") || title.contains("منطقة") {
             "Region"
         } else if title.contains("cluster") || title.contains("عنقود") {
             "Cluster"
-        } else if title.contains("subnet") || title.contains("فرعية") {
+        } else if title.contains("subnet")
+            || title.contains("فرعية")
+            || title.contains("الشبكات العامة")
+            || title.contains("الشبكات الخاصة")
+            || title.contains("شبكة التطبيقات")
+        {
             "Switch"
         } else {
             "Network"

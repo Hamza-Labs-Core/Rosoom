@@ -445,7 +445,12 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
                     .value()
                     .strip_prefix("data:image/png;base64,")
                     .context("only embedded PNG images")?;
-                ensure!(!references && !inside, "image references");
+                // A vector definition elsewhere on the page may be reused,
+                // but the PNG itself must never be a use target or inside one.
+                ensure!(
+                    !inside && (!references || !n.ancestors().any(|a| field(a, "id").is_some())),
+                    "image references"
+                );
                 let png = crate::cloud::Raster::decode(&STANDARD.decode(payload)?)?;
                 raster_budget = raster_budget
                     .checked_sub(png.memory())
