@@ -137,7 +137,7 @@ fn edits_preserve_geometry_hierarchy_and_untouched_cells() {
             50 + i * 90
         );
     }
-    xml += "</root></mxGraphModel>";
+    xml += r#"<mxCell id="note" vertex="1" parent="1" value="&lt;b&gt;Review&lt;/b&gt; 123" style="shape=note;size=12;html=1;"><mxGeometry x="60" y="135" width="120" height="70" as="geometry"/></mxCell></root></mxGraphModel>"#;
     let initial = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
     for seed in 1..=300u32 {
         let mut rng = seed;
@@ -158,7 +158,7 @@ fn edits_preserve_geometry_hierarchy_and_untouched_cells() {
             let n = editable[next() as usize % editable.len()];
             let id = n.id;
             let b = n.bounds;
-            match next() % 9 {
+            match next() % 11 {
                 0 => s
                     .move_node(0, id, (next() % 15) as f32 - 7., (next() % 9) as f32 - 4.)
                     .unwrap(),
@@ -187,6 +187,9 @@ fn edits_preserve_geometry_hierarchy_and_untouched_cells() {
                 }
                 7 => s
                     .set_node_label(0, id, format!("طلب {step} & <review>"), Some(true))
+                    .unwrap(),
+                9 if n.source_style.contains("shape=note") => s
+                    .set_shape_handle(0, id, "size", 4. + (next() % 24) as f32)
                     .unwrap(),
                 _ => s
                     .set_node_label(0, id, format!("Edited{step}"), Some(false))
@@ -246,4 +249,37 @@ fn grouped_waypoints_and_detached_ends_keep_local_coordinates() {
     );
     assert!(s.undo());
     assert_eq!(s.pages()[0].edges[0].waypoints, edge.waypoints);
+}
+
+#[test]
+fn grouped_detached_edge_without_geometry() {
+    let no_geom_xml = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+      <mxCell id="g" value="" style="group" vertex="1" parent="1"><mxGeometry x="100" y="100" width="300" height="200" as="geometry"/></mxCell>
+      <mxCell id="a" value="A" style="rounded=0;html=0;" vertex="1" parent="g"><mxGeometry x="10" y="10" width="60" height="40" as="geometry"/></mxCell>
+      <mxCell id="b" value="B" style="rounded=0;html=0;" vertex="1" parent="g"><mxGeometry x="150" y="100" width="60" height="40" as="geometry"/></mxCell>
+      <mxCell id="e" edge="1" parent="g" source="a" target="b" style="html=0;"/>
+    </root></mxGraphModel>"#;
+    let mut s2 = DiagramSession::from_drawio(no_geom_xml.as_bytes()).unwrap();
+    let a2 = s2.pages()[0].nodes[0].id;
+    s2.delete_node(0, a2).unwrap();
+    let expected_from2 = s2.pages()[0].edges[0].from_point.unwrap();
+    let saved2 = write_drawio(&s2).unwrap();
+    let reopened2 = DiagramSession::from_drawio(saved2.as_bytes()).unwrap();
+    assert_eq!(
+        reopened2.pages()[0].edges[0].from_point,
+        Some(expected_from2),
+        "edge without <mxGeometry> inside group double-shifted sourcePoint: {saved2}"
+    );
+}
+
+#[test]
+fn detached_endpoint_cannot_move_past_coordinate_limit() {
+    let raw = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+    <mxCell id="c" vertex="1" parent="1" style="container=1;"><mxGeometry x="20" y="10" width="100" height="100" as="geometry"/></mxCell>
+    <mxCell id="e" edge="1" parent="c"><mxGeometry relative="1" as="geometry"><mxPoint x="49979" y="20" as="sourcePoint"/><mxPoint x="100" y="110" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(raw.as_bytes()).unwrap();
+    let id = s.pages()[0].nodes[0].id;
+    assert!(s.move_node(0, id, 5., 0.).is_err());
+    assert!(!s.can_undo());
+    assert!(write_drawio(&s).unwrap().contains(raw));
 }

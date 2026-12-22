@@ -1942,6 +1942,10 @@ impl DiagramPage {
             for point in [&mut e.from_point, &mut e.to_point].into_iter().flatten() {
                 point.0 += parent_delta.0;
                 point.1 += parent_delta.1;
+                ensure!(
+                    point.0.abs() <= MAX_COORD && point.1.abs() <= MAX_COORD,
+                    "detached endpoint outside canvas limits"
+                );
             }
             let delta = |end: Option<(u64, Port)>| {
                 if end.is_none() {
