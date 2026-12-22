@@ -8,9 +8,25 @@ use std::{
 #[derive(Default)]
 pub struct Library {
     pub registry: Registry,
+    provider: String,
     images: HashMap<&'static str, Arc<str>>,
 }
 impl Library {
+    /// Display beside the service in the panel, never in the saved drawing.
+    pub fn missing_label(&self, style: &str, ar: bool) -> Option<String> {
+        let (set, key) = product_key(style)?;
+        if set != self.provider
+            || identify(set, key).is_some_and(|p| self.images.contains_key(p.style))
+        {
+            return None;
+        }
+        let name = display_name(style)?;
+        Some(if ar {
+            format!("{name} · غير متوفر في هذه المجموعة")
+        } else {
+            format!("{name} · not in this set")
+        })
+    }
     pub fn lookup(&mut self, style: &str) -> Option<SvgTree> {
         self.lookup_variant(style, false)
     }
@@ -34,7 +50,10 @@ impl Library {
         let count = zip.len();
         ensure!(count <= 20000, "entry limit");
         let mut remaining = 16 * 1024 * 1024usize;
-        let mut library = Self::default();
+        let mut library = Self {
+            provider: set.into(),
+            ..Default::default()
+        };
         let mut indexed = HashMap::<&str, Icon>::new();
         for i in 0..count {
             ensure!(progress(i, count), "cancelled");
@@ -153,6 +172,19 @@ mod tests {
         let zip = archive("icons/Arch_Amazon-S3_64.svg", data);
         let mut library = Library::from_zip("aws", &zip, |_, _| true).unwrap();
         assert!(library.lookup("shape=mxgraph.aws3.s3;").is_some());
+        assert_eq!(library.missing_label("shape=mxgraph.aws3.s3;", false), None);
+        assert_eq!(
+            library
+                .missing_label("shape=mxgraph.aws4.rds;", false)
+                .as_deref(),
+            Some("Amazon RDS · not in this set")
+        );
+        assert!(
+            library
+                .missing_label("shape=mxgraph.aws4.future;", true)
+                .unwrap()
+                .contains("غير متوفر")
+        );
         assert!(Library::from_zip("aws", &zip, |_, _| false).is_err());
         for bad in [
             archive("../s3.svg", data),

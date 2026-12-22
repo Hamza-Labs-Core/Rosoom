@@ -87,6 +87,7 @@ fn consent_page() -> Result<()> {
                 p.items.push(Item::Text(TextBox {
                     bounds,
                     text: s.into(),
+                    font: "Alexandria".into(),
                     size,
                     color,
                     bold,

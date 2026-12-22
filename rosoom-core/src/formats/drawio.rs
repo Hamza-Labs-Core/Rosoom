@@ -798,6 +798,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     number("strokeWidth", 1.5)?
                 },
                 font_size: number("fontSize", 16.)?,
+                font_family: if st.get("fontFamily") == Some(&"Alexandria") {
+                    "Alexandria"
+                } else {
+                    ""
+                },
                 text_color: paint("fontColor", "textOpacity", INK),
                 locked: false,
                 group_id: None,

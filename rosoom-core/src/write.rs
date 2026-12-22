@@ -208,7 +208,12 @@ pub fn write_svg_with_options(
         } else {
             String::new()
         };
-        out.push_str(&format!("<g{tf}>"));
+        let family = if node.font_family == "Alexandria" {
+            r#" font-family="Alexandria""#
+        } else {
+            ""
+        };
+        out.push_str(&format!("<g{tf}{family}>"));
         let fill_attr = match node.fill {
             Some(c) => {
                 let (h, a) = hex_rgba(c);
@@ -442,6 +447,9 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
                 style.push_str(&format!("container=1;rosoomFrame={};", u8::from(fold)));
             }
             let mut escaped = String::new();
+            if node.font_family == "Alexandria" {
+                style.push_str("fontFamily=Alexandria;");
+            }
             let raw = node.cloud_style.as_deref().unwrap_or(&style);
             escape_xml_attr(raw, &mut escaped);
             if crate::cloud::style_sign(raw).is_some() && node.stroke != crate::cloud::SIGN_INK {
