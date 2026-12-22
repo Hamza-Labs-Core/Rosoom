@@ -1098,7 +1098,11 @@ impl DiagramSession {
         self.checkpoint();
         let e = &mut self.pages[page].edges[idx];
         e.curved = curved;
-        e.orthogonal = !curved;
+        // An imported elbow retains its orientation while the curve is active.
+        e.orthogonal = !curved && e.elbow_vertical.is_none();
+        if !curved && e.elbow_vertical.is_some() {
+            e.sleek = false;
+        }
         if curved {
             e.sleek = true;
             if e.label_color.is_none() {
@@ -2314,6 +2318,7 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
 
         let points = if let (Some(vertical), Some((a, _)), Some((b, _))) =
             (edge.elbow_vertical, start_node, end_node)
+            && !edge.curved
             && edge.waypoints.len() <= 1
             && a.rotation_deg == 0.
             && b.rotation_deg == 0.
@@ -2529,6 +2534,7 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     });
     if let (Some(vertical), Some((_, _, a)), Some((_, _, b))) =
         (edge.elbow_vertical, start_info, end_info)
+        && !edge.curved
         && edge.waypoints.len() <= 1
     {
         return drawio_elbow(a, b, vertical, &edge.waypoints);

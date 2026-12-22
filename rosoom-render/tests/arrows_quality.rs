@@ -1336,3 +1336,48 @@ fn clipped_parity_split() {
     let zoom = count(Some(Box2::new(20000., 0., 300., 100.)));
     assert_eq!(full, zoom, "full {full}, clipped {zoom}");
 }
+
+#[test]
+fn font_recheck_elbow_curve_edit() {
+    let x = review_xml(
+        r#"<mxCell id="a" vertex="1" parent="1" style="rounded=1;strokeWidth=1.5;"><mxGeometry x="0" y="0" width="100" height="40" as="geometry"/></mxCell><mxCell id="b" vertex="1" parent="1"><mxGeometry x="200" y="100" width="100" height="40" as="geometry"/></mxCell><mxCell id="e" edge="1" parent="1" source="a" target="b" style="edgeStyle=elbowEdgeStyle;elbow=vertical;rounded=1;strokeWidth=2;dashed=1;dashPattern=4 4;"><mxGeometry relative="1" as="geometry"/></mxCell>"#,
+    );
+
+    let mut session = DiagramSession::from_drawio(x.as_bytes()).unwrap();
+    let id = session.pages()[0].edges[0].id;
+    let get = |page: &Page| {
+        page.items
+            .iter()
+            .find_map(|i| {
+                if let Item::Connector { points, stroke } = i {
+                    Some((stroke.curve, points.clone()))
+                } else {
+                    None
+                }
+            })
+            .unwrap()
+    };
+    let check = |session: &DiagramSession| {
+        let p = session.pages()[0].lower().unwrap();
+        let out = write_drawio(session).unwrap();
+        let view = rosoom_core::parse(out.as_bytes()).unwrap();
+        let geometry = get(&p);
+        assert_eq!(geometry, get(&view.pages[0]), "{out}");
+        geometry
+    };
+    let elbow = check(&session);
+    assert!(matches!(elbow.0, ConnectorCurve::Rounded { .. }));
+    session.set_curve(0, id, true).unwrap();
+    let curve = check(&session);
+    assert_eq!(curve.0, ConnectorCurve::SmoothCubic);
+    assert!(session.undo());
+    assert_eq!(check(&session), elbow);
+    assert!(session.redo());
+    assert_eq!(check(&session), curve);
+    session.set_curve(0, id, false).unwrap();
+    assert_eq!(check(&session), elbow);
+    assert!(session.undo());
+    assert_eq!(check(&session), curve);
+    assert!(session.redo());
+    assert_eq!(check(&session), elbow);
+}
