@@ -158,11 +158,58 @@ struct PendingEdit {
     value: slint::SharedString,
 }
 
+// Split only unusually large visible areas. Each render stays within the
+// renderer’s 8 Mi-pixel budget, regardless of the document size or zoom.
+fn raster_tiles(page: &rosoom_core::Page, scale: f32, crop: &Crop) -> Result<ModelRc<RasterTile>> {
+    ensure!(
+        crop.w > 0 && crop.h > 0 && i64::from(crop.w) * i64::from(crop.h) <= 32 * 1024 * 1024,
+        "viewport too large"
+    );
+    let mut tiles = Vec::new();
+    let width = crop.w.min(8192);
+    let height = (8 * 1024 * 1024 / width).min(8192);
+    for y in (0..crop.h).step_by(height as usize) {
+        for x in (0..crop.w).step_by(width as usize) {
+            let left = crop.left + x;
+            let top = crop.top + y;
+            let w = width.min(crop.w - x) as u32;
+            let h = height.min(crop.h - y) as u32;
+            let frame = rosoom_render::render_surface(
+                page,
+                w,
+                h,
+                rosoom_core::Transform::from_row(
+                    scale,
+                    0.,
+                    0.,
+                    scale,
+                    -(left as f32),
+                    -(top as f32),
+                ),
+                &rosoom_render::LocalText,
+                &|| false,
+                true,
+            )?;
+            ensure!(!frame.partial, "incomplete preview");
+            tiles.push(RasterTile {
+                left,
+                top,
+                art: Image::from_rgba8_premultiplied(SharedPixelBuffer::clone_from_slice(
+                    frame.pixmap.data(),
+                    w,
+                    h,
+                )),
+            });
+        }
+    }
+    Ok(ModelRc::new(VecModel::from(tiles)))
+}
+
 struct Editor {
     session: DiagramSession,
     page: usize,
     cursor: Cursor,
-    rendered: Option<(u64, usize, bool, u32)>,
+    rendered: Option<(u64, usize, bool, u32, Crop)>,
     /// Uncommitted inspector drafts, at most one per field, oldest first.
     pending: Vec<PendingEdit>,
     install_dir: Option<PathBuf>,
@@ -301,13 +348,15 @@ impl Editor {
             page.height,
             ui.get_page() != target_page as i32,
         );
+        let crop = ui.invoke_page_crop(page.width, page.height, raster_scale);
         let key = (
             self.session.revision(),
             target_page,
             ui.get_dark(),
             raster_scale.to_bits(),
+            crop.clone(),
         );
-        let new_frame = if self.rendered != Some(key) {
+        let new_frame = if self.rendered.as_ref() != Some(&key) {
             // Render the candidate page before mutating any UI page/selection state so
             // failed switches or edits never pair old pixels with new page controls.
             let p = if ui.get_dark() && page.background_color().is_none() {
@@ -315,26 +364,7 @@ impl Editor {
             } else {
                 lower(page)?
             };
-            // Render directly to the displayed physical pixels. Keep the existing
-            // viewport limits for large pages and extreme magnification.
-            let scale = raster_scale
-                .min(8192. / page.width.max(page.height))
-                .min((8_000_000. / (page.width * page.height)).sqrt());
-            let w = (page.width * scale).round().max(1.) as u32;
-            let h = (page.height * scale).round().max(1.) as u32;
-            let frame = rosoom_render::render_surface(
-                &p,
-                w,
-                h,
-                rosoom_core::Transform::from_scale(scale, scale),
-                &rosoom_render::LocalText,
-                &|| false,
-                true,
-            )?;
-            ensure!(!frame.partial, "incomplete preview");
-            Some(Image::from_rgba8_premultiplied(
-                SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
-            ))
+            Some(raster_tiles(&p, raster_scale, &crop)?)
         } else {
             None
         };
@@ -412,7 +442,7 @@ impl Editor {
             ui.set_pages(model(
                 self.session.pages().iter().map(|p| p.name.as_str().into()),
             ));
-            ui.set_frame(frame);
+            ui.set_tiles(frame);
             self.rendered = Some(key);
         }
         Ok(())
