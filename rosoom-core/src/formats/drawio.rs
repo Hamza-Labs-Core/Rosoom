@@ -336,7 +336,10 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             _ => "rect",
         };
         let item_start = p.items.len();
-        if let Some(url) = st.get("image") {
+        let icon = crate::cloud::resolve(key);
+        if let Some(icon) = icon {
+            p.items.push(crate::cloud::place(icon.light.load()?, b));
+        } else if let Some(url) = st.get("image") {
             reference(d, &mut p, b, url, false)?
         } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
             reference(d, &mut p, b, key, false)?
@@ -393,7 +396,16 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
         }
-        caption(&mut p, b, cell_label(c), &st)?;
+        caption(
+            &mut p,
+            if icon.is_some() {
+                crate::cloud::caption(b)
+            } else {
+                b
+            },
+            cell_label(c),
+            &st,
+        )?;
         if let Some(rot) = rot {
             let items = p.items.split_off(item_start);
             if !items.is_empty() {
@@ -676,6 +688,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .get("shape")
                 .copied()
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
+            let icon = crate::cloud::resolve(key);
             ensure!(!st.contains_key("image"), "unsupported image");
             if key == "group" {
                 let geom = c
@@ -702,6 +715,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 "cylinder" | "cylinder3" => NodeKind::Cylinder,
                 "" | "rectangle" | "rect" => NodeKind::Rectangle,
                 s if s.contains('=') => NodeKind::Rectangle,
+                _ if icon.is_some() => NodeKind::Rectangle,
                 _ => bail!("unsupported shape"),
             };
             let kind = if kind == NodeKind::Rectangle && st.get("rounded") == Some(&"1") {
@@ -758,8 +772,31 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 text_color: paint("fontColor", "textOpacity", INK),
                 locked: false,
                 group_id: None,
+                cloud_style: icon.map(|_| raw.into()),
+                art: None,
+                frame: st.get("rosoomFrame").map(|v| *v == "1"),
             });
             next_id += 1;
+        }
+        let frames: std::collections::HashSet<_> = page
+            .nodes
+            .iter()
+            .filter(|n| n.frame.is_some())
+            .map(|n| n.id)
+            .collect();
+        if !frames.is_empty() {
+            let mut parents = HashMap::new();
+            for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
+                if let Some(&(id, _)) = cell_id(c).and_then(|key| ids.get(key))
+                    && let Some(&(parent, _)) = field(c, "parent").and_then(|p| ids.get(p))
+                    && frames.contains(&parent)
+                {
+                    parents.insert(id, parent);
+                }
+            }
+            for n in &mut page.nodes {
+                n.group_id = parents.get(&n.id).copied();
+            }
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             let st = style(field(c, "style").unwrap_or_default());

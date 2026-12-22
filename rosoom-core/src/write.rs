@@ -165,7 +165,8 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
         page.width, page.height, page.width, page.height
     ));
 
-    for node in &page.nodes {
+    let hidden = page.hidden();
+    for node in page.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
         let b = node.bounds;
         let (cx, cy) = b.center();
         let tf = if node.rotation_deg.abs() > 0.01 {
@@ -259,6 +260,7 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
             NodeKind::TextBox => {}
         }
         if !node.label.is_empty() {
+            let (cx, cy) = node.caption_bounds().center();
             let (th, ta) = hex_rgba(node.text_color);
             let dir = if crate::edit::label_rtl(node.rtl, &node.label) {
                 " direction=\"rtl\""
@@ -276,6 +278,9 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
     }
 
     for edge in &page.edges {
+        if edge.hidden(&hidden) {
+            continue;
+        }
         let pts = compute_edge_points(page, edge);
         if pts.len() < 2 {
             continue;
@@ -360,13 +365,29 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             if node.rotation_deg.abs() > 0.01 {
                 style.push_str(&format!("rotation={};", node.rotation_deg));
             }
+            if let Some(fold) = node.frame {
+                style.push_str(&format!("container=1;rosoomFrame={};", u8::from(fold)));
+            }
+            let mut escaped = String::new();
+            escape_xml_attr(node.cloud_style.as_deref().unwrap_or(&style), &mut escaped);
+            let style = escaped;
+            let mut parent = "1".to_owned();
+            let mut b = node.bounds;
+            if let Some(container) = node
+                .group_id
+                .and_then(|id| page.nodes.iter().find(|n| n.id == id))
+            {
+                parent = format!("n{}", container.id);
+                b.x -= container.bounds.x;
+                b.y -= container.bounds.y;
+            }
             out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
             escape_xml_attr(&node.label, &mut out);
             out.push_str(&format!(
-                "\" style=\"{style}\" vertex=\"1\" parent=\"1\">\n\
+                "\" style=\"{style}\" vertex=\"1\" parent=\"{parent}\">\n\
                  <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
                  </mxCell>\n",
-                node.bounds.x, node.bounds.y, node.bounds.w, node.bounds.h
+                b.x, b.y, b.w, b.h
             ));
         }
         for edge in &page.edges {

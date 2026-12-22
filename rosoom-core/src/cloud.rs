@@ -150,6 +150,96 @@ impl Registry {
         Ok((tree, dark && !variant))
     }
 }
+mod kubernetes;
+pub use kubernetes::RESOURCES;
+mod panel;
+mod signs;
+use crate::{Box2, Transform};
+pub use panel::Panel;
+pub use signs::*;
+
+pub fn resolve(key: &str) -> Option<&'static Icon> {
+    if !key.starts_with("mxgraph.kubernetes.") {
+        return None;
+    }
+    RESOURCES
+        .iter()
+        .find(|i| i.drawio.iter().any(|alias| &**alias == key))
+}
+pub(crate) fn caption(b: Box2) -> Box2 {
+    Box2::new(b.center().0 - 90., b.y + b.h, 180., 36.)
+}
+pub(crate) fn place(tree: SvgTree, b: Box2) -> Item {
+    let size = tree.size();
+    let scale = (b.w / size.width()).min(b.h / size.height());
+    let (x, y) = b.center();
+    Item::Group {
+        opacity: 1.,
+        clip: None,
+        transform: Transform::from_row(
+            scale,
+            0.,
+            0.,
+            scale,
+            x - size.width() * scale / 2.,
+            y - size.height() * scale / 2.,
+        ),
+        items: vec![Item::Svg(tree)],
+    }
+}
+pub const FRAMES: &[(&str, &str)] = &[
+    ("Cloud", "سحابة"),
+    ("Account", "حساب"),
+    ("Region", "منطقة"),
+    ("Zone", "نطاق"),
+    ("Network", "شبكة"),
+    ("Public subnet", "شبكة فرعية عامة"),
+    ("Private subnet", "شبكة فرعية خاصة"),
+    ("Security group", "مجموعة أمان"),
+    ("Cluster", "عنقود"),
+    ("Namespace", "نطاق أسماء"),
+];
+
+#[test]
+fn cloud_panel() {
+    let mut panel = Panel::default();
+    for icon in RESOURCES.iter() {
+        assert!(
+            icon.preview(true)
+                .unwrap_or_else(|e| panic!("{}: {e}", icon.id))
+                .1
+        );
+    }
+    let pod = panel.search("بود")[0];
+    panel.used(pod);
+    panel.favourite(panel.search("Service")[0]);
+    assert_eq!(panel.search("")[1].id, pod.id);
+    let mut s = crate::edit::DiagramSession::new_blank(640., 400.).unwrap();
+    let frame = s
+        .add_frame(0, Box2::new(0., 0., 400., 300.), "Cluster")
+        .unwrap();
+    let id = s.drop_icon(0, pod, 50., 60., true).unwrap();
+    s.move_node(0, frame, 15., 5.).unwrap();
+    assert_eq!(s.pages()[0].nodes[1].bounds.x, 65.);
+    s.fold_frame(0, frame, true).unwrap();
+    assert_ne!(s.hit_test_node(0, 70., 80.), Some(id));
+    s.fold_frame(0, frame, false).unwrap();
+    let xml = crate::write::write_drawio(&s).unwrap();
+    let reopened = crate::edit::DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(
+        reopened.pages()[0].nodes[1].cloud_style.as_deref(),
+        Some(pod.style.as_ref())
+    );
+    assert!(reopened.to_document().is_ok());
+}
+
+pub(crate) fn from_style(raw: &str) -> Option<&'static Icon> {
+    raw.split(';')
+        .rev()
+        .find_map(|kv| kv.strip_prefix("shape="))
+        .and_then(resolve)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
