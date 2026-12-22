@@ -1148,3 +1148,96 @@ fn long_edge_label_at_canvas_edge_fits_inside_exported_picture() {
         "exported picture clipped ink against outer edge ({border_ink} border pixels)"
     );
 }
+
+#[test]
+fn font_recheck() {
+    for bits in [1, 7] {
+        let xml = review_xml(&REVIEW_CELL.replace(
+            "fontSize=19;",
+            &format!("fontSize=19;fontFamily=Courier New;fontStyle={bits};fontColor=#123456;"),
+        ));
+        let mut session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let id = session.pages()[0].edges[0].id;
+        session
+            .set_edge_style(0, id, [230, 40, 0, 255], 1.5, (false, true))
+            .unwrap();
+        let out = write_drawio(&session).unwrap();
+        let viewer = rosoom_core::parse(out.as_bytes()).unwrap();
+        let editor = DiagramSession::from_drawio(out.as_bytes()).unwrap();
+        for page in [&viewer.pages[0], &editor.pages()[0].lower().unwrap()] {
+            let t = page
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Text(t) => Some(t),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(t.font, "Courier New");
+            assert_eq!(
+                (t.bold, t.italic, t.underline),
+                (true, bits == 7, bits == 7)
+            );
+            assert_eq!((t.size, t.color), (19., [18, 52, 86, 255]));
+        }
+    }
+}
+
+#[test]
+fn clipped_parity() {
+    use rosoom_core::{arrow::build_connector_clipped, usvg::tiny_skia_path::PathSegment};
+    let stroke = Stroke {
+        width: 1.,
+        dash: vec![3., 3.],
+        ..Default::default()
+    };
+    for (len, dashed) in [(20000., true), (200000., false)] {
+        for clip in [None, Some(Box2::new(600., 0., 300., 100.))] {
+            let built = build_connector_clipped(&[(0., 50.), (len, 50.)], &stroke, clip).unwrap();
+            let count = built.shaft_paths[0]
+                .segments()
+                .filter(|s| matches!(s, PathSegment::MoveTo(_)))
+                .count();
+            assert_eq!(count > 1, dashed);
+            assert!(count <= rosoom_core::arrow::MAX_DASH_SUBPATHS);
+        }
+    }
+    let xml = review_xml(
+        &REVIEW_CELL
+            .replace("2 4 8 4", "3 3")
+            .replace("310", "20010")
+            .replace("old", ""),
+    );
+    let svg = write_svg(&DiagramSession::from_drawio(xml.as_bytes()).unwrap(), 0).unwrap();
+    assert!(svg.contains(r#"stroke-dasharray="3 3""#));
+    assert!(svg.len() < 4096);
+}
+
+#[test]
+fn imported_elbow_and_border_preserve_drawio_geometry() {
+    let xml = review_xml(
+        r#"<mxCell id="a" vertex="1" parent="1" style="rounded=1;strokeWidth=1.5;"><mxGeometry x="0" y="0" width="100" height="40" as="geometry"/></mxCell>
+ <mxCell id="b" vertex="1" parent="1"><mxGeometry x="200" y="100" width="100" height="40" as="geometry"/></mxCell>
+ <mxCell id="e" edge="1" parent="1" source="a" target="b" style="edgeStyle=elbowEdgeStyle;elbow=vertical;rounded=1;strokeWidth=2;dashed=1;dashPattern=4 4;"><mxGeometry relative="1" as="geometry"/></mxCell>"#,
+    );
+    let doc = rosoom_core::parse(xml.as_bytes()).unwrap();
+    let items = &doc.pages[0].items;
+    assert!(items.iter().any(
+        |i| matches!(i,Item::Shape(s) if s.stroke.as_ref().is_some_and(|s|s.preserve_border))
+    ));
+    let (pts, s) = items
+        .iter()
+        .find_map(|i| match i {
+            Item::Connector { points, stroke } => Some((points, stroke)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(pts, &[(50., 40.), (50., 70.), (250., 70.), (250., 100.)]);
+    assert_eq!(s.end_kind, Arrow::Classic);
+    assert_eq!(s.dash, [8., 8.]);
+    let geom = rosoom_core::arrow::build_connector(pts, s).unwrap();
+    assert_eq!(geom.shaft_cap, rosoom_core::LineCap::Butt);
+    let dash = geom.shaft_paths[0].points();
+    assert_eq!(dash[0].y, 40.75);
+    assert_eq!(dash[1].y - dash[0].y, 8.);
+}

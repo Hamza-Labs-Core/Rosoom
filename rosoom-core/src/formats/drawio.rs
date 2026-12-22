@@ -182,6 +182,7 @@ fn caption_with_default_size(
             .unwrap_or(0);
         t.bold = bits & 1 != 0;
         t.italic = bits & 2 != 0;
+        t.underline = bits & 4 != 0;
         t.color = st.get("fontColor").and_then(|s| color(s)).unwrap_or(INK);
         if let Some(pct) = st
             .get("textOpacity")
@@ -542,6 +543,9 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                         sk.color = apply_opacity(sk.color, "strokeOpacity");
                     }
                 }
+                if let Some(border) = &mut s.stroke {
+                    border.preserve_border = st.get("rounded") == Some(&"1");
+                }
                 p.items.push(Item::Shape(s))
             }
         }
@@ -787,7 +791,35 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             }
         }
         let mut points = Vec::new();
-        if waypoints.is_empty() && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle") {
+        if st.get("edgeStyle") == Some(&"elbowEdgeStyle")
+            && waypoints.len() <= 1
+            && !src.2
+            && !dst.2
+            && let (Some((a, 0.)), Some((b, 0.))) = (src.1, dst.1)
+        {
+            // An elbow waypoint locates the shared segment, not a diagonal
+            // vertex. Clip the two perpendicular legs to the shape borders.
+            let vertical = st.get("elbow") == Some(&"vertical");
+            let (x, y) = waypoints.first().copied().unwrap_or((
+                (a.x.max(b.x) + (a.x + a.w).min(b.x + b.w)) * 0.5,
+                (a.y.max(b.y) + (a.y + a.h).min(b.y + b.h)) * 0.5,
+            ));
+            let bend = |(cx, cy)| if vertical { (cx, y) } else { (x, cy) };
+            let start = bend(src.0);
+            let end = bend(dst.0);
+            let inside = |r: Box2, (x, y)| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+            if inside(a, start) {
+                points.push(border(a, end));
+            } else {
+                points.extend([border(a, start), start]);
+            }
+            if inside(b, end) {
+                points.push(border(b, start));
+            } else {
+                points.extend([end, border(b, end)]);
+            }
+            points.dedup();
+        } else if waypoints.is_empty() && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle") {
             let start_pt = start_ov
                 .map(|o| o.0)
                 .unwrap_or_else(|| clip_vertex(src.1, src.2, src.0, dst.0));
@@ -990,7 +1022,11 @@ fn edge_stroke(st: &Style) -> Stroke {
             })
             .unwrap_or_default();
         if parsed.is_empty() {
-            vec![6., 4.]
+            if st.get("rosoomAutoCurve") == Some(&"1") {
+                vec![6., 4.]
+            } else {
+                vec![3. * scale; 2]
+            }
         } else {
             parsed
         }
@@ -1021,6 +1057,7 @@ fn edge_stroke(st: &Style) -> Stroke {
         Some("diamond") => Arrow::Diamond,
         Some("diamondThin") => Arrow::DiamondThin,
         Some("oval") => Arrow::Oval,
+        None if k == "endArrow" && st.get("edgeStyle") == Some(&"elbowEdgeStyle") => Arrow::Classic,
         Some("classic") => Arrow::Classic,
         Some("classicThin") => Arrow::ClassicThin,
         Some("blockThin") => Arrow::BlockThin,
@@ -1539,6 +1576,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 label_color,
                 label_color_explicit: label_color.is_some(),
                 font_size,
+                font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
+                font_style: st
+                    .get("fontStyle")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0),
                 sleek: is_sleek,
                 stroke: st_stroke,
                 orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),

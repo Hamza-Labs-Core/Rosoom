@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 /// Maximum fitted dash sub-paths emitted for a single connector before falling back
 /// to a solid line (prevents unbounded allocations on adversarial/huge dashed edges).
-pub const MAX_DASH_SUBPATHS: usize = 2048;
+pub const MAX_DASH_SUBPATHS: usize = 4096;
 
 /// Compute smooth cubic Bezier control points `[c1, c2]` between `a` and `b`.
 /// - Parallel ports (H->H or V->V): smooth cubic S-curve leaving and arriving square (`0.48` tension),
@@ -727,7 +727,7 @@ pub fn place_edge_label_indexed(
 
     // 4 px visual clearance for Rosoom-authored sleek edges; tight ~1 px pill clearance
     // matching draw.io's `labelBackgroundColor` for imported draw.io files.
-    let cap_comp = if stroke.sleek || !stroke.dash.is_empty() {
+    let cap_comp = if stroke.sleek {
         stroke.width * 0.5
     } else {
         0.0
@@ -1353,7 +1353,7 @@ fn emit_fitted_dashes(
     };
 
     // Multi-entry custom dash patterns (`len > 2`): honor EVERY entry in the pattern!
-    if stroke.dash.len() > 2 {
+    if !stroke.sleek || stroke.dash.len() > 2 {
         let mut raw = Vec::with_capacity(stroke.dash.len() * 2);
         raw.extend_from_slice(&stroke.dash);
         if !raw.len().is_multiple_of(2) {
@@ -1362,8 +1362,14 @@ fn emit_fitted_dashes(
         let mut pairs: Vec<(f32, f32)> = Vec::with_capacity(raw.len() / 2);
         let mut cycle = 0.0f32;
         for &[d_raw, g_raw] in raw.as_chunks::<2>().0 {
-            let d = (d_raw.max(0.5) - w * 0.5).max(0.5);
-            let g = (g_raw.max(0.5) + w * 0.5).max(w * 1.2);
+            let (d, g) = if stroke.sleek {
+                (
+                    (d_raw.max(0.5) - w * 0.5).max(0.5),
+                    (g_raw.max(0.5) + w * 0.5).max(w * 1.2),
+                )
+            } else {
+                (d_raw.max(0.5), g_raw.max(0.5))
+            };
             pairs.push((d, g));
             cycle += d + g;
         }
@@ -1371,7 +1377,7 @@ fn emit_fitted_dashes(
             push_solid_clipped(pb);
             return;
         }
-        let vis_span: f32 = vis_ranges.iter().map(|&(a, b)| (b - a).max(0.0)).sum();
+        let vis_span = span;
         let est_cycles = (vis_span / cycle).ceil() + 2.0;
         let est_dashes = est_cycles * (pairs.len() as f32);
         if !est_dashes.is_finite() || est_dashes > (*budget as f32) {
@@ -1415,17 +1421,13 @@ fn emit_fitted_dashes(
 
     let (base_d, base_g) = if is_dotted {
         (0.15f32, (raw_g + w * 1.1).max(w * 2.1))
-    } else if stroke.sleek {
+    } else {
         let vis_d = raw_d.clamp(w * 2.2, w * 4.5);
         let vis_g = raw_g.clamp(w * 2.0, w * 4.5);
         (
             (vis_d - w * 0.7).max(w * 1.1),
             (vis_g + w * 0.7).max(w * 2.4),
         )
-    } else {
-        let d = (raw_d - w).max(0.5);
-        let g = (raw_g + w).max(w * 1.5);
-        (d, g)
     };
 
     let period = base_d + base_g;
@@ -1434,8 +1436,8 @@ fn emit_fitted_dashes(
         return;
     }
 
-    // Check budget BEFORE allocating or looping (using clipped visible span!).
-    let vis_span: f32 = vis_ranges.iter().map(|&(a, b)| (b - a).max(0.0)).sum();
+    // Budget the whole shaft so zooming never changes the fallback.
+    let vis_span = span;
     let est_vis_dashes = (vis_span / period).ceil() + 2.0;
     if !est_vis_dashes.is_finite() || est_vis_dashes > (*budget as f32) {
         push_solid_clipped(pb);
@@ -1783,6 +1785,15 @@ pub fn build_connector_clipped(
     stroke: &Stroke,
     clip: Option<Box2>,
 ) -> Result<BuiltConnector> {
+    build_geometry(points, stroke, clip, false)
+}
+
+pub(crate) fn build_geometry(
+    points: &[(f32, f32)],
+    stroke: &Stroke,
+    clip: Option<Box2>,
+    native_dash: bool,
+) -> Result<BuiltConnector> {
     ensure!(points.len() >= 2, "connector endpoints");
     let is_curved = matches!(
         stroke.curve,
@@ -2000,12 +2011,12 @@ pub fn build_connector_clipped(
     }
 
     // Never trim away the entire shaft.
-    let dash_pad_s = if is_dashed && !stroke.start_arrow && s_inset > 0.0 {
+    let dash_pad_s = if is_dashed && stroke.sleek && !stroke.start_arrow && s_inset > 0.0 {
         stroke.width * 0.45
     } else {
         0.0
     };
-    let dash_pad_e = if is_dashed && !stroke.end_arrow && e_inset > 0.0 {
+    let dash_pad_e = if is_dashed && stroke.sleek && !stroke.end_arrow && e_inset > 0.0 {
         stroke.width * 0.45
     } else {
         0.0
@@ -2022,7 +2033,25 @@ pub fn build_connector_clipped(
     let intervals = subtract_label_gap(&arc, shaft_s0, shaft_s1, stroke.label_gap);
     let mut shaft_paths = Vec::with_capacity(intervals.len().max(1));
 
-    if is_dashed {
+    // SVG can express an unfitted, uninterrupted pattern directly. Use the
+    // same full-length budget as raster output, including the solid fallback.
+    let native = native_dash && is_dashed && !stroke.sleek && stroke.label_gap.is_none();
+    let mut pre_dashed = is_dashed;
+    if native {
+        let repeat = if stroke.dash.len().is_multiple_of(2) {
+            1
+        } else {
+            2
+        };
+        let cycle = stroke.dash.iter().sum::<f32>() * repeat as f32;
+        let count = ((shaft_s1 - shaft_s0) / cycle).ceil() + 2.;
+        pre_dashed = count * (stroke.dash.len() * repeat / 2) as f32 > MAX_DASH_SUBPATHS as f32;
+        let mut pb = PathBuilder::new();
+        arc.push_slice(shaft_s0, shaft_s1, &mut pb);
+        if let Some(path) = pb.finish() {
+            shaft_paths.push(path);
+        }
+    } else if is_dashed {
         let mut pb = PathBuilder::new();
         let mut budget = MAX_DASH_SUBPATHS;
         if !stroke.sleek && stroke.label_gap.is_some() {
@@ -2090,12 +2119,12 @@ pub fn build_connector_clipped(
         }
     }
 
-    let shaft_cap = if is_dashed || stroke.sleek {
+    let shaft_cap = if stroke.sleek {
         LineCap::Round
     } else {
         stroke.cap
     };
-    let shaft_join = if is_dashed || stroke.sleek {
+    let shaft_join = if stroke.sleek {
         LineJoin::Round
     } else {
         stroke.join
@@ -2105,7 +2134,7 @@ pub fn build_connector_clipped(
         shaft_paths,
         shaft_cap,
         shaft_join,
-        pre_dashed: is_dashed,
+        pre_dashed,
         is_curved,
         head_fills,
         head_strokes,

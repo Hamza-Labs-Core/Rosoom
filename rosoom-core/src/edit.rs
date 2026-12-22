@@ -731,6 +731,9 @@ pub struct DiagramEdge {
     pub label_color_explicit: bool,
     /// Explicit label font size from `fontSize=` (`None` = 14 px for sleek edges, 12 px otherwise).
     pub font_size: Option<f32>,
+    pub font_family: String,
+    /// draw.io fontStyle bitmask (bold, italic, underline).
+    pub font_style: u8,
     /// True for Rosoom-authored sleek connectors (`rosoomAutoCurve=1` / new curved edges);
     /// false for imported draw.io files so they keep draw.io's native head sizing and typography.
     pub sleek: bool,
@@ -1623,6 +1626,8 @@ impl DiagramSession {
             label_color: curved.then_some(stroke.color),
             label_color_explicit: false,
             font_size: None,
+            font_family: String::new(),
+            font_style: 0,
             sleek: curved,
             stroke,
             orthogonal,
@@ -2328,11 +2333,14 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
                 bounds: Box2::new(mx - bw * 0.5, my - bh * 0.5, bw, bh),
                 text: edge.label.clone(),
                 size: font_size,
-                font: if edge.sleek {
+                font: if edge.sleek && edge.font_family.is_empty() {
                     "Alexandria".into()
                 } else {
-                    String::new()
+                    edge.font_family.clone()
                 },
+                bold: edge.font_style & 1 != 0,
+                italic: edge.font_style & 2 != 0,
+                underline: edge.font_style & 4 != 0,
                 color: text_color,
                 rtl: edge.rtl,
                 ..TextBox::default()

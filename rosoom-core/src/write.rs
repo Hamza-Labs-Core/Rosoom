@@ -90,7 +90,7 @@ fn svg_connector(
     color: &str,
     alpha: f32,
 ) -> Result<()> {
-    let built = crate::arrow::build_connector(pts, stroke)?;
+    let built = crate::arrow::build_geometry(pts, stroke, None, true)?;
     let cap = match built.shaft_cap {
         crate::LineCap::Round => "round",
         crate::LineCap::Square => "square",
@@ -113,7 +113,17 @@ fn svg_connector(
         for path in &built.shaft_paths {
             write_svg_path_d(path, out);
         }
-        out.push_str(&format!("\" {line}/>\n"));
+        out.push_str(&format!("\" {line}"));
+        if !built.pre_dashed && !stroke.dash.is_empty() {
+            let pattern = stroke
+                .dash
+                .iter()
+                .map(f32::to_string)
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push_str(&format!(r#" stroke-dasharray="{pattern}""#));
+        }
+        out.push_str("/>\n");
     }
     for path in &built.head_fills {
         out.push_str("<path d=\"");

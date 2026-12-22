@@ -171,6 +171,8 @@ pub struct Stroke {
     pub label_gap: Option<Box2>,
     /// Use Rosoom's refined slim slightly-rounded arrowheads and fitted round-cap dashes.
     pub sleek: bool,
+    /// Preserve fractional border coverage on imported shapes.
+    pub preserve_border: bool,
 }
 impl Default for Stroke {
     fn default() -> Self {
@@ -196,6 +198,7 @@ impl Default for Stroke {
             curve: ConnectorCurve::Straight,
             label_gap: None,
             sleek: false,
+            preserve_border: false,
         }
     }
 }
@@ -216,6 +219,7 @@ pub struct TextBox {
     pub font: String,
     pub bold: bool,
     pub italic: bool,
+    pub underline: bool,
     pub eastern_digits: bool,
     pub bounds: Box2,
     pub text: String,
@@ -232,6 +236,7 @@ impl Default for TextBox {
             font: String::new(),
             bold: false,
             italic: false,
+            underline: false,
             eastern_digits: false,
             bounds: Box2::default(),
             text: String::new(),

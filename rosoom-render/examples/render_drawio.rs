@@ -261,44 +261,18 @@ fn render_variants(input: &Path, out_root: &Path, cfg: Config) -> Result<()> {
     let full_pix = viewport(page, w, h, tr, &LocalText)?;
     full_pix.save_png(out_root.join("full").join(format!("{stem}.png")))?;
 
-    let sibling_variant = |kind: &str| -> Option<PathBuf> {
-        let parent = input.parent()?;
-        if parent.file_name().and_then(|s| s.to_str()) != Some("full") {
-            return None;
-        }
-        let cand = parent.parent()?.join(kind).join(input.file_name()?);
-        cand.exists().then_some(cand)
+    // Keep the frame and connector geometry of the original page. Sibling
+    // documents can contain unrelated vertices, including embedded icons.
+    let render_filtered = |lines| {
+        let mut filtered = Page::new(&page.name, page.width, page.height);
+        filtered.items = filter_items(&page.items, false, lines);
+        viewport(&filtered, w, h, tr, &LocalText)
     };
-
-    let notext_pix = if let Some(path) = sibling_variant("notext") {
-        let b = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-        let d = parse(&b).with_context(|| format!("parse {}", path.display()))?;
-        let p = d
-            .pages
-            .get(cfg.page)
-            .with_context(|| format!("page {} missing in {}", cfg.page, path.display()))?;
-        viewport(p, w, h, tr, &LocalText)?
-    } else {
-        let mut notext_page = Page::new(&page.name, page.width, page.height);
-        notext_page.items = filter_items(&page.items, false, false);
-        viewport(&notext_page, w, h, tr, &LocalText)?
-    };
+    let notext_pix = render_filtered(false)?;
     notext_pix.save_png(out_root.join("notext").join(format!("{stem}.png")))?;
 
     if has_connectors(&page.items) {
-        let lines_pix = if let Some(path) = sibling_variant("lines") {
-            let b = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-            let d = parse(&b).with_context(|| format!("parse {}", path.display()))?;
-            let p = d
-                .pages
-                .get(cfg.page)
-                .with_context(|| format!("page {} missing in {}", cfg.page, path.display()))?;
-            viewport(p, w, h, tr, &LocalText)?
-        } else {
-            let mut lines_page = Page::new(&page.name, page.width, page.height);
-            lines_page.items = filter_items(&page.items, false, true);
-            viewport(&lines_page, w, h, tr, &LocalText)?
-        };
+        let lines_pix = render_filtered(true)?;
         lines_pix.save_png(out_root.join("lines").join(format!("{stem}.png")))?;
     }
 
@@ -431,8 +405,10 @@ mod tests {
                 ..Default::default()
             },
         });
+        page.items.push(Item::Text(Default::default()));
         for connectors_only in [false, true] {
             let filtered = filter_items(&page.items, false, connectors_only);
+            assert_eq!(filtered.len(), 1);
             let Item::Connector { stroke, .. } = &filtered[0] else {
                 panic!("expected connector");
             };
@@ -442,6 +418,39 @@ mod tests {
                 "text-free filter must preserve real connector label_gap"
             );
         }
+    }
+
+    #[test]
+    fn sibling_variants_cannot_replace_filtered_page() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("rosoom-variants-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        for kind in ["full", "lines", "notext"] {
+            std::fs::create_dir(root.join(kind))?;
+        }
+        let input = root.join("full/test.drawio");
+        std::fs::write(
+            &input,
+            r#"<mxfile><diagram name="Test"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="50" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#,
+        )?;
+        for kind in ["lines", "notext"] {
+            std::fs::write(root.join(kind).join("test.drawio"), "invalid sibling")?;
+        }
+        render_variants(
+            &input,
+            &root,
+            Config {
+                border: 16.,
+                scale: 1.,
+                page: 0,
+                strict: true,
+            },
+        )?;
+        assert_eq!(
+            std::fs::read(root.join("full/test.png"))?,
+            std::fs::read(root.join("lines/test.png"))?
+        );
+        std::fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     #[test]

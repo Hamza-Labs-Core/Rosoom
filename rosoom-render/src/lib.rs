@@ -1179,7 +1179,7 @@ impl Painter<'_> {
         // snap both fill and stroke together so straight edges have zero grey fuzz while
         // rounded corners remain smoothly anti-aliased.
         let snapped = stroke
-            .filter(|s| s.dash.is_empty() && !s.start_arrow && !s.end_arrow)
+            .filter(|s| !s.preserve_border && s.dash.is_empty() && !s.start_arrow && !s.end_arrow)
             .and_then(|s| sharp::snap_rect_transform(path, s.width, tr));
         let draw_tr = snapped.map_or(tr, |(t, _)| t);
         if let Some(f) = fill {
