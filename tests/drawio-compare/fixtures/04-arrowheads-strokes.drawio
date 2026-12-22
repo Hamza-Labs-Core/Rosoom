@@ -1,0 +1,61 @@
+<mxfile>
+  <diagram name="Arrowheads and Strokes">
+    <mxGraphModel dx="820" dy="620" grid="1" gridSize="10" page="1" pageScale="1" pageWidth="820" pageHeight="620" background="#ffffff">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <!-- Column 1: Filled arrows -->
+        <mxCell id="a1" value="classic" style="endArrow=classic;endFill=1;endSize=8;html=1;strokeColor=#1e293b;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="40" as="sourcePoint"/><mxPoint x="240" y="40" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="a2" value="classicThin" style="endArrow=classicThin;endFill=1;endSize=8;html=1;strokeColor=#1e293b;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="85" as="sourcePoint"/><mxPoint x="240" y="85" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="a3" value="block filled" style="endArrow=block;endFill=1;endSize=8;html=1;strokeColor=#1e293b;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="130" as="sourcePoint"/><mxPoint x="240" y="130" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="a4" value="block open" style="endArrow=block;endFill=0;endSize=8;html=1;strokeColor=#1e293b;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="175" as="sourcePoint"/><mxPoint x="240" y="175" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="a5" value="open" style="endArrow=open;endFill=0;endSize=8;html=1;strokeColor=#1e293b;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="220" as="sourcePoint"/><mxPoint x="240" y="220" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="a6" value="diamond filled/open" style="startArrow=diamond;startFill=1;startSize=9;endArrow=diamond;endFill=0;endSize=9;html=1;strokeColor=#1e293b;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="265" as="sourcePoint"/><mxPoint x="240" y="265" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="a7" value="oval filled/open" style="startArrow=oval;startFill=1;startSize=8;endArrow=oval;endFill=0;endSize=8;html=1;strokeColor=#1e293b;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="310" as="sourcePoint"/><mxPoint x="240" y="310" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="a8" value="async / openAsync" style="startArrow=async;startFill=1;startSize=8;endArrow=openAsync;endFill=0;endSize=8;html=1;strokeColor=#1e293b;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="40" y="355" as="sourcePoint"/><mxPoint x="240" y="355" as="targetPoint"/></mxGeometry>
+        </mxCell>
+
+        <!-- Column 2: ER, technical arrows, dashed & double -->
+        <mxCell id="b1" value="ERone / ERmany" style="startArrow=ERone;startSize=9;endArrow=ERmany;endSize=9;html=1;strokeColor=#0f766e;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="40" as="sourcePoint"/><mxPoint x="540" y="40" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="b2" value="ERmandOne / ERzeroToMany" style="startArrow=ERmandOne;startSize=9;endArrow=ERzeroToMany;endSize=9;html=1;strokeColor=#0f766e;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="85" as="sourcePoint"/><mxPoint x="540" y="85" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="b3" value="ERzeroToOne / ERoneToMany" style="startArrow=ERzeroToOne;startSize=9;endArrow=ERoneToMany;endSize=9;html=1;strokeColor=#0f766e;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="130" as="sourcePoint"/><mxPoint x="540" y="130" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="b4" value="cross / dash" style="startArrow=cross;startSize=9;endArrow=dash;endSize=9;html=1;strokeColor=#4338ca;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="175" as="sourcePoint"/><mxPoint x="540" y="175" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="b5" value="circlePlus / halfCircle" style="startArrow=circlePlus;startSize=9;endArrow=halfCircle;endSize=9;html=1;strokeColor=#4338ca;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="220" as="sourcePoint"/><mxPoint x="540" y="220" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="b6" value="dashed default" style="dashed=1;endArrow=classic;html=1;strokeColor=#b45309;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="265" as="sourcePoint"/><mxPoint x="540" y="265" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="b7" value="dotted (dashPattern 1 3)" style="dashed=1;dashPattern=1 3;endArrow=open;html=1;strokeColor=#b45309;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="310" as="sourcePoint"/><mxPoint x="540" y="310" as="targetPoint"/></mxGeometry>
+        </mxCell>
+        <mxCell id="b8" value="double line (link)" style="shape=link;html=1;strokeColor=#be123c;strokeWidth=2;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry"><mxPoint x="320" y="355" as="sourcePoint"/><mxPoint x="540" y="355" as="targetPoint"/></mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

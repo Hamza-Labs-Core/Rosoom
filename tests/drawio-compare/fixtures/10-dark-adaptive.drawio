@@ -1,0 +1,25 @@
+<mxfile>
+  <diagram name="Dark Adaptive Colors">
+    <mxGraphModel dx="760" dy="360" grid="1" gridSize="10" page="1" pageScale="1" pageWidth="760" pageHeight="360" adaptiveColors="auto">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="ld1" value="Light-Dark Box" style="rounded=1;whiteSpace=wrap;html=1;fillColor=light-dark(#e0f2fe,#1e293b);strokeColor=light-dark(#0284c7,#38bdf8);fontColor=light-dark(#0f172a,#f8fafc);strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="40" y="50" width="170" height="72" as="geometry"/>
+        </mxCell>
+        <mxCell id="ld2" value="Fixed Brand Color" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#06b6d4;strokeColor=#0e7490;fontColor=#ffffff;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="290" y="50" width="170" height="72" as="geometry"/>
+        </mxCell>
+        <mxCell id="ld3" value="Default Adaptive" style="rounded=1;whiteSpace=wrap;html=1;fillColor=default;strokeColor=default;fontColor=default;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="540" y="50" width="170" height="72" as="geometry"/>
+        </mxCell>
+        <mxCell id="e1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;strokeColor=light-dark(#334155,#cbd5e1);strokeWidth=1.5;" edge="1" parent="1" source="ld1" target="ld2">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=classic;strokeColor=default;strokeWidth=1.5;" edge="1" parent="1" source="ld2" target="ld3">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
