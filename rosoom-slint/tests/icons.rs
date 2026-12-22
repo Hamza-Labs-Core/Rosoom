@@ -60,9 +60,22 @@ fn point_at(ui: &impl ComponentHandle, element: &ElementHandle) {
 
 #[test]
 fn editor_buttons_are_named_in_both_languages() {
-    let ui = editor_window();
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(Some(std::path::Path::new(
+        "../docs/Contract_approval.drawio",
+    )))
+    .unwrap();
+    ui.window().set_size(PhysicalSize::new(1440, 900));
+    ui.show().unwrap();
     ui.set_rtl(false);
     wait(1);
+    for x in [194., 505.] {
+        let extend = x > 194.;
+        ui.invoke_pointer(rosoom_slint::Gesture::Down, x, 100., extend);
+        ui.invoke_pointer(rosoom_slint::Gesture::Up, x, 100., extend);
+        wait(1);
+        assert_eq!(shown(&ui, "Align left").len(), usize::from(extend));
+    }
     assert!(shown(&ui, "Editing tools").is_empty());
     assert_named(
         &ui,

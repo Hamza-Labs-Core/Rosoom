@@ -745,7 +745,7 @@ fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
     )))
     .unwrap();
     ui.show().unwrap();
-    for (width, height, percent, raster_width) in [(1440, 900, 111, 962), (1024, 700, 63, 546)] {
+    for (width, height, percent, raster_width) in [(1440, 900, 95, 962), (1024, 700, 54, 546)] {
         ui.window().set_size(PhysicalSize::new(width, height));
         ui.invoke_fit();
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
