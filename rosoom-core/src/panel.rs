@@ -7,16 +7,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 
-pub trait Icon {
-    fn id(&self) -> &str;
-    fn set(&self) -> &str;
-    fn en(&self) -> &str;
-    fn ar(&self) -> &str;
-    fn keywords(&self) -> &[&str];
-    fn size(&self) -> (f32, f32);
-    fn style(&self) -> &str;
-    fn preview(&self, dark: bool) -> Result<Page>;
-}
+use crate::{Fill, Transform, cloud::Icon, preset};
 pub struct AvailableSet<'a> {
     pub id: &'a str,
     pub en: &'a str,
@@ -24,7 +15,7 @@ pub struct AvailableSet<'a> {
 }
 pub enum Row<'a> {
     Shape(&'static crate::shapes::Entry),
-    Cloud(&'a dyn Icon),
+    Cloud(&'a Icon),
     GetOfficialSet(&'a AvailableSet<'a>),
 }
 fn normalize(s: &str) -> String {
@@ -41,7 +32,7 @@ fn normalize(s: &str) -> String {
 pub fn search<'a>(
     query: &str,
     group: Option<&str>,
-    icons: &'a [&'a dyn Icon],
+    icons: &'a [&'a Icon],
     available: &'a [AvailableSet<'a>],
 ) -> Vec<Row<'a>> {
     let q = normalize(query);
@@ -55,9 +46,7 @@ pub fn search<'a>(
         .map(Row::Shape)
         .collect();
     for &icon in icons {
-        if matches(icon.set(), &[icon.id(), icon.en(), icon.ar()])
-            || matches(icon.set(), icon.keywords())
-        {
+        if matches(&icon.set, &[&icon.id, &icon.en, &icon.ar, &icon.keywords]) {
             rows.push(Row::Cloud(icon))
         }
     }
@@ -71,7 +60,33 @@ pub fn search<'a>(
 impl Row<'_> {
     pub fn preview(&self, dark: bool) -> Result<Option<Page>> {
         let e = match self {
-            Self::Cloud(icon) => return icon.preview(dark).map(Some),
+            Self::Cloud(icon) => {
+                let (tree, plate) = icon.preview(dark)?;
+                let size = tree.size();
+                let scale = (48. / size.width()).min(36. / size.height());
+                let mut page = Page::new(&icon.en, 64., 48.);
+                if plate {
+                    for mut s in preset("roundRect", Box2::new(3., 2., 58., 44.), &[])? {
+                        s.fill = Some(Fill::Solid([255; 4]));
+                        s.stroke = None;
+                        page.items.push(Item::Shape(s));
+                    }
+                }
+                page.items.push(Item::Group {
+                    transform: Transform::from_row(
+                        scale,
+                        0.,
+                        0.,
+                        scale,
+                        (64. - size.width() * scale) / 2.,
+                        (48. - size.height() * scale) / 2.,
+                    ),
+                    items: vec![Item::Svg(tree)],
+                    opacity: 1.,
+                    clip: None,
+                });
+                return Ok(Some(page));
+            }
             Self::GetOfficialSet(_) => return Ok(None),
             Self::Shape(e) => e,
         };
@@ -99,7 +114,7 @@ impl Row<'_> {
     pub fn style(&self) -> Option<String> {
         match self {
             Self::Shape(e) => Some(format!("shape={};whiteSpace=wrap;", e.key)),
-            Self::Cloud(icon) => Some(icon.style().to_owned()),
+            Self::Cloud(icon) => Some(icon.style.to_string()),
             Self::GetOfficialSet(_) => None,
         }
     }
@@ -107,6 +122,39 @@ impl Row<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn search_never_loads_artwork() {
+        let icon = Icon {
+            set: "storage".into(),
+            id: "bucket".into(),
+            en: "Bucket".into(),
+            ar: "حاوية".into(),
+            keywords: "S3".into(),
+            size: (64, 64),
+            style: "shape=example;".into(),
+            drawio: vec![],
+            light: crate::cloud::Artwork::Bundled(|| panic!("eager art")),
+            dark: None,
+        };
+        let icons = [&icon];
+        assert!(matches!(
+            search("s3", None, &icons, &[]).as_slice(),
+            [Row::Cloud(_)]
+        ));
+        assert!(matches!(
+            search("حاوية", None, &icons, &[]).as_slice(),
+            [Row::Cloud(_)]
+        ));
+        let sets = [AvailableSet {
+            id: "storage",
+            en: "Storage",
+            ar: "تخزين",
+        }];
+        assert!(matches!(
+            search("تخزين", None, &[], &sets).as_slice(),
+            [Row::GetOfficialSet(_)]
+        ));
+    }
     #[test]
     fn grouped() {
         assert_eq!(search("إِطَار", Some("UML"), &[], &[]).len(), 1);
