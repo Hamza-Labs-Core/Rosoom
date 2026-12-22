@@ -222,7 +222,9 @@ pub struct ShapeStyle(std::sync::Arc<StyleData>);
 #[derive(Debug, Default)]
 struct StyleData {
     raw: String,
-    cached: std::sync::Mutex<Option<Cached>>,
+    cached: std::sync::OnceLock<Cached>,
+    spacing: bool,
+    opacity: bool,
 }
 #[derive(Debug)]
 struct Cached {
@@ -234,6 +236,8 @@ struct Cached {
 impl From<String> for ShapeStyle {
     fn from(raw: String) -> Self {
         Self(std::sync::Arc::new(StyleData {
+            spacing: raw.split(';').any(|v| v.starts_with("spacing=")),
+            opacity: raw.split(';').any(|v| v.starts_with("opacity=")),
             raw,
             ..Default::default()
         }))
@@ -255,51 +259,73 @@ impl PartialEq for ShapeStyle {
         self.0.raw == other.0.raw
     }
 }
-impl edit::DiagramNode {
-    pub(crate) fn outline(&self) -> Result<PresetGeometry> {
-        let b = self.bounds;
+impl ShapeStyle {
+    pub(crate) fn has_spacing(&self) -> bool {
+        self.0.spacing
+    }
+    pub(crate) fn has_opacity(&self) -> bool {
+        self.0.opacity
+    }
+
+    pub(crate) fn at(
+        &self,
+        kind: edit::NodeKind,
+        radius: Option<f32>,
+        b: Box2,
+    ) -> Result<PresetGeometry> {
         let size = (b.w, b.h);
-        let mut cache = self
-            .source_style
-            .0
-            .cached
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let cache = &self.0.cached;
         let mut g = if let Some(c) = cache
-            .as_ref()
-            .filter(|c| c.size == size && c.kind == self.kind && c.radius == self.radius)
+            .get()
+            .filter(|c| c.size == size && c.kind == kind && c.radius == radius)
         {
             c.outline.clone()
         } else {
-            let raw = if self.source_style.is_empty() {
-                self.kind.drawio_style()
+            let raw = if self.is_empty() {
+                kind.drawio_style()
             } else {
-                &self.source_style
+                self
             };
             let adjusted;
-            let style = if let Some(r) = self.radius {
+            let style = if let Some(r) = radius {
                 adjusted = format!("{raw};absoluteArcSize=1;arcSize={};", r * 2.);
                 &adjusted
             } else {
                 raw
             };
             let outline = geometry(style, Box2::new(0., 0., b.w, b.h))?;
-            *cache = Some(Cached {
-                size,
-                kind: self.kind,
-                radius: self.radius,
-                outline: outline.clone(),
-            });
+            if cache.get().is_none() {
+                let _ = cache.set(Cached {
+                    size,
+                    kind,
+                    radius,
+                    outline: outline.clone(),
+                });
+            }
             outline
         };
-        drop(cache);
         let tr = Transform::from_translate(b.x, b.y);
+        g.layers = g
+            .layers
+            .into_iter()
+            .map(|mut sh| {
+                sh.path = sh.path.transform(tr).context("invalid translation")?;
+                Ok(sh)
+            })
+            .collect::<Result<_>>()?;
+        g.text_rect.x += b.x;
+        g.text_rect.y += b.y;
+        for site in &mut g.sites {
+            site.x += b.x;
+            site.y += b.y;
+        }
+        Ok(g)
+    }
+}
+impl edit::DiagramNode {
+    pub(crate) fn outline(&self) -> Result<PresetGeometry> {
+        let mut g = self.source_style.at(self.kind, self.radius, self.bounds)?;
         for sh in &mut g.layers {
-            sh.path = sh
-                .path
-                .clone()
-                .transform(tr)
-                .context("invalid translation")?;
             match self.fill {
                 Some(c) => sh.recolor(c),
                 None => sh.fill = None,
@@ -312,14 +338,18 @@ impl edit::DiagramNode {
                 });
             }
         }
-        g.text_rect.x += b.x;
-        g.text_rect.y += b.y;
-        for site in &mut g.sites {
-            site.x += b.x;
-            site.y += b.y;
-        }
         Ok(g)
     }
+}
+
+pub(crate) fn plain(raw: &str) -> bool {
+    matches!(
+        raw,
+        "" | "rounded=0;"
+            | "rounded=1;"
+            | "rounded=0;whiteSpace=wrap;html=1;"
+            | "rounded=1;whiteSpace=wrap;html=1;"
+    )
 }
 pub(crate) fn key(raw: &str) -> &str {
     let first = raw.split(';').next().unwrap_or("");

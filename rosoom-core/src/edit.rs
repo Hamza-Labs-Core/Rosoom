@@ -776,9 +776,37 @@ pub struct DiagramPage {
 #[derive(Clone, Debug)]
 enum Change {
     Pages(Vec<DiagramPage>),
+    Move(usize, Movement),
     // Structural edits have their own full snapshots. By the time this
     // change is replayed both indices refer to the original node again.
     Node(usize, usize, Box<DiagramNode>),
+}
+
+/// Positions are sufficient for moved nodes. Retain only edges whose
+/// detached points or waypoints actually changed.
+#[derive(Clone, Debug, Default)]
+struct Movement {
+    nodes: Vec<(usize, Box2, Option<u64>)>,
+    edges: Vec<(usize, DiagramEdge)>,
+}
+
+impl Movement {
+    fn swap(&mut self, page: &mut DiagramPage) -> usize {
+        for (i, b, parent) in &mut self.nodes {
+            let n = &mut page.nodes[*i];
+            std::mem::swap(b, &mut n.bounds);
+            std::mem::swap(parent, &mut n.group_id);
+        }
+        let mut size = std::mem::size_of::<Self>() + std::mem::size_of_val(self.nodes.as_slice());
+        for (i, e) in &mut self.edges {
+            std::mem::swap(e, &mut page.edges[*i]);
+            size += std::mem::size_of::<DiagramEdge>()
+                + e.label.len()
+                + e.waypoints.len() * 8
+                + e.stroke.dash.len() * 4;
+        }
+        size
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -926,6 +954,7 @@ impl DiagramSession {
         std::mem::swap(&mut self.revision, &mut snapshot.revision);
         std::mem::swap(&mut self.next_id, &mut snapshot.next_id);
         snapshot.approx_bytes = match &mut snapshot.change {
+            Change::Move(page, delta) => delta.swap(&mut self.pages[*page]),
             Change::Pages(pages) => {
                 std::mem::swap(pages, &mut self.pages);
                 approx_pages_bytes(pages)
@@ -982,24 +1011,22 @@ impl DiagramSession {
 
     fn checkpoint_node(&mut self, page: usize, index: usize) {
         let n = &self.pages[page].nodes[index];
-        self.record(n.history_size(), Some((page, index)));
+        self.record(
+            n.history_size(),
+            Some(Change::Node(page, index, Box::new(n.clone()))),
+        );
     }
-
     fn checkpoint(&mut self) {
         self.record(approx_pages_bytes(&self.pages), None);
     }
-
-    fn record(&mut self, cur_bytes: usize, one: Option<(usize, usize)>) {
+    fn record(&mut self, cur_bytes: usize, change: Option<Change>) {
         for ev in self.redo_stack.drain(..) {
             self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
         }
         if cur_bytes <= MAX_HISTORY_BYTES {
             self.history_bytes = self.history_bytes.saturating_add(cur_bytes);
             self.undo_stack.push_back(Snapshot {
-                change: match one {
-                    Some((p, i)) => Change::Node(p, i, Box::new(self.pages[p].nodes[i].clone())),
-                    None => Change::Pages(self.pages.clone()),
-                },
+                change: change.unwrap_or_else(|| Change::Pages(self.pages.clone())),
                 next_id: self.next_id,
                 revision: self.revision,
                 approx_bytes: cur_bytes,
@@ -1098,7 +1125,9 @@ impl DiagramSession {
             .context("node")?;
         ensure!((0. ..=MAX_COORD).contains(&radius), "radius");
         self.checkpoint();
-        self.pages[page].nodes[idx].radius = Some(radius);
+        let node = &mut self.pages[page].nodes[idx];
+        node.source_style = node.source_style.to_string().into();
+        node.radius = Some(radius);
         Ok(())
     }
     pub fn toggle_dash(&mut self, page: usize, id: u64) -> Result<()> {
@@ -1302,22 +1331,9 @@ impl DiagramSession {
         next.x += dx;
         next.y += dy;
         validate_box(next)?;
-        // A flat drawing has no dependent coordinates or frame membership to
-        // recalculate. Keep the undo snapshot, skip the second full page copy.
-        let current = &self.pages[page_idx];
-        if current.edges.is_empty()
-            && current
-                .nodes
-                .iter()
-                .all(|n| n.group_id.is_none() && n.frame.is_none())
-        {
-            self.checkpoint_node(page_idx, pos);
-            self.pages[page_idx].nodes[pos].bounds = next;
-            return Ok(());
-        }
-        let page = self.pages[page_idx].translated(&[(pos, next)])?;
-        self.checkpoint();
-        self.pages[page_idx] = page;
+        let mut movement = self.pages[page_idx].movement(pos, next)?;
+        let bytes = movement.swap(&mut self.pages[page_idx]);
+        self.record(bytes, Some(Change::Move(page_idx, movement)));
         Ok(())
     }
 
@@ -1930,6 +1946,97 @@ impl DiagramPage {
             .min_by(|a, b| (a.bounds.w * a.bounds.h).total_cmp(&(b.bounds.w * b.bounds.h)))
             .map(|n| n.id)
     }
+    fn translate_edge(e: &mut DiagramEdge, moves: &HashMap<u64, (f32, f32)>) -> Result<()> {
+        let parent_delta = e
+            .group_id
+            .and_then(|id| moves.get(&id))
+            .copied()
+            .unwrap_or_default();
+        for point in [&mut e.from_point, &mut e.to_point].into_iter().flatten() {
+            point.0 += parent_delta.0;
+            point.1 += parent_delta.1;
+            ensure!(
+                point.0.abs() <= MAX_COORD && point.1.abs() <= MAX_COORD,
+                "detached endpoint outside canvas limits"
+            );
+        }
+        let delta = |end: Option<(u64, Port)>| {
+            if end.is_none() {
+                return parent_delta;
+            }
+            end.and_then(|(id, _)| moves.get(&id))
+                .copied()
+                .unwrap_or_default()
+        };
+        let a = delta(e.from_node);
+        let b = delta(e.to_node);
+        if a != b && !e.waypoints.is_empty() {
+            e.waypoints.clear();
+            e.orthogonal = true;
+        } else if a != (0., 0.) {
+            for (x, y) in &mut e.waypoints {
+                *x += a.0;
+                *y += a.1;
+                ensure!(
+                    x.abs() <= MAX_COORD && y.abs() <= MAX_COORD,
+                    "waypoint outside canvas limits"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn movement(&self, index: usize, next: Box2) -> Result<Movement> {
+        let root = &self.nodes[index];
+        let mut delta = Movement::default();
+        if self.hidden().contains(&root.id) {
+            return Ok(delta);
+        }
+        let children = self.below(vec![root.id]);
+        let parent = if root
+            .group_id
+            .is_some_and(|id| self.nodes.iter().any(|p| p.id == id && p.frame.is_none()))
+        {
+            root.group_id
+        } else {
+            self.container_except(next, root.layer, &children)
+        };
+        delta.nodes.push((index, next, parent));
+        let shift = (next.x - root.bounds.x, next.y - root.bounds.y);
+        let mut moves = HashMap::from([(root.id, shift)]);
+        if !children.is_empty() {
+            for (i, n) in self
+                .nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| children.contains(&n.id))
+            {
+                ensure!(!n.locked, "locked child");
+                let mut b = n.bounds;
+                b.x += shift.0;
+                b.y += shift.1;
+                validate_box(b)?;
+                moves.insert(n.id, shift);
+                delta.nodes.push((i, b, n.group_id));
+            }
+        }
+        for (i, e) in self.edges.iter().enumerate() {
+            if ![e.group_id, e.from_node.map(|t| t.0), e.to_node.map(|t| t.0)]
+                .into_iter()
+                .flatten()
+                .any(|id| moves.contains_key(&id))
+            {
+                continue;
+            }
+            let mut updated = e.clone();
+            Self::translate_edge(&mut updated, &moves)?;
+            if updated != *e {
+                delta.edges.push((i, updated));
+            }
+        }
+        Ok(delta)
+    }
+
     /// Apply one coherent edit so selected frames and their descendants travel once.
     fn translated(&self, proposed: &[(usize, Box2)]) -> Result<Self> {
         let mut page = self.clone();
@@ -1977,42 +2084,7 @@ impl DiagramPage {
             page.nodes[i].group_id = page.container_except(n.bounds, n.layer, &descendants);
         }
         for e in &mut page.edges {
-            let parent_delta = e
-                .group_id
-                .and_then(|id| moves.get(&id))
-                .copied()
-                .unwrap_or_default();
-            for point in [&mut e.from_point, &mut e.to_point].into_iter().flatten() {
-                point.0 += parent_delta.0;
-                point.1 += parent_delta.1;
-                ensure!(
-                    point.0.abs() <= MAX_COORD && point.1.abs() <= MAX_COORD,
-                    "detached endpoint outside canvas limits"
-                );
-            }
-            let delta = |end: Option<(u64, Port)>| {
-                if end.is_none() {
-                    return parent_delta;
-                }
-                end.and_then(|(id, _)| moves.get(&id))
-                    .copied()
-                    .unwrap_or_default()
-            };
-            let a = delta(e.from_node);
-            let b = delta(e.to_node);
-            if a != b && !e.waypoints.is_empty() {
-                e.waypoints.clear();
-                e.orthogonal = true;
-            } else if a != (0., 0.) {
-                for (x, y) in &mut e.waypoints {
-                    *x += a.0;
-                    *y += a.1;
-                    ensure!(
-                        x.abs() <= MAX_COORD && y.abs() <= MAX_COORD,
-                        "waypoint outside canvas limits"
-                    );
-                }
-            }
+            Self::translate_edge(e, &moves)?;
         }
         Ok(page)
     }

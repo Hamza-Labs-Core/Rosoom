@@ -249,6 +249,15 @@ type Endpoint = (
     bool,
     Option<crate::edit::PortDir>,
 );
+fn artwork(raw: &str, key: &str) -> (Option<&'static crate::cloud::Icon>, Option<&'static str>) {
+    if crate::shapes::plain(raw) {
+        return (None, None);
+    }
+    (
+        crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key)),
+        crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key)),
+    )
+}
 fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
     let mut p = Page::new(
@@ -265,6 +274,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         "cell limit"
     );
     let mut boxes = HashMap::new();
+    let mut viewer_outlines = HashMap::new();
     let mut rotations: HashMap<&str, f32> = HashMap::new();
     let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
     // Resolve ancestors before painting. A parent may be later in z-order.
@@ -372,8 +382,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         let mut label_bounds = b;
         let mut fallback = None;
         let item_start = p.items.len();
-        let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
-        let sign = crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key));
+        let (icon, sign) = artwork(raw, key);
         if let Some(name) = sign {
             p.items.push(crate::cloud::place(
                 crate::cloud::colored_symbol(
@@ -392,7 +401,10 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         } else if let Some(url) = st.get("image") {
             reference(d, &mut p, b, url, false)?
         } else if key != "text" && key != "group" {
-            let Ok(g) = crate::shapes::geometry(raw, b) else {
+            let outline = viewer_outlines
+                .entry((raw, b.w.to_bits(), b.h.to_bits()))
+                .or_insert_with(|| crate::shapes::ShapeStyle::from(raw.to_owned()));
+            let Ok(g) = outline.at(crate::edit::NodeKind::Rectangle, None, b) else {
                 continue;
             };
             label_bounds = g.text_rect;
@@ -810,8 +822,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .get("shape")
                 .copied()
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
-            let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
-            let sign = crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key));
+            let (icon, sign) = artwork(raw, key);
             if field(c, "parent")
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "edge") == Some("1"))
@@ -892,7 +903,13 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     match outlines.entry(key) {
                         std::collections::hash_map::Entry::Occupied(e) => e.get().clone(),
                         std::collections::hash_map::Entry::Vacant(e) => e
-                            .insert(crate::shapes::ShapeStyle::from(crate::shapes::retain(raw)?))
+                            .insert(crate::shapes::ShapeStyle::from(
+                                if matches!(raw, "rounded=1;" | "rounded=0;" | "") {
+                                    raw.to_owned()
+                                } else {
+                                    crate::shapes::retain(raw)?
+                                },
+                            ))
                             .clone(),
                     }
                 },
