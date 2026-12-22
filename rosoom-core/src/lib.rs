@@ -2,6 +2,7 @@
 //! GUI-independent drawing primitives. Coordinates use CSS pixels, origin at top left.
 pub mod cloud;
 pub mod edit;
+mod embedded;
 mod formats;
 pub mod picture;
 mod preserve;
@@ -370,3 +371,20 @@ pub use formats::svg::{
     MAX_SVG_FONT_BYTES, MAX_SVG_FONT_FACES, MAX_SVG_FONT_FILES, SvgFonts,
     options as local_svg_options,
 };
+
+/// Maximum source bytes, including pictures retained for lossless save.
+pub const MAX_DOCUMENT_BYTES: usize = 80 * 1024 * 1024;
+pub const FILE_TOO_LARGE: &str = "This file is larger than 80 MB, the most Rosoom can open. / حجم هذا الملف أكبر من 80 MB، وهو أقصى حجم يمكن لرسوم فتحه.";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_document(path: &std::path::Path) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    ensure!(len <= MAX_DOCUMENT_BYTES as u64, FILE_TOO_LARGE);
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(MAX_DOCUMENT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= MAX_DOCUMENT_BYTES, FILE_TOO_LARGE);
+    Ok(bytes)
+}
