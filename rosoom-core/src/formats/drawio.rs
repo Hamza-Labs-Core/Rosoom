@@ -42,7 +42,8 @@ pub fn png(mut b: &[u8]) -> Result<String> {
     bail!("no draw.io PNG metadata")
 }
 pub fn load(d: &mut Document, root: Node) -> Result<()> {
-    visit_models(root, |m, name| model(d, m, name))
+    let mut images = crate::embedded::Budget::default();
+    visit_models(root, |m, name| model(d, m, name, &mut images))
 }
 
 fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> Result<()> {
@@ -65,7 +66,10 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
                 let z = STANDARD.decode(text.split_whitespace().collect::<String>())?;
                 {
                     let mut stream = DeflateDecoder::new(&z[..]);
-                    let data = expand(&mut stream, z.len())?;
+                    let data = read_limit(
+                        &mut stream,
+                        (crate::MAX_DOCUMENT_BYTES - total).min(z.len() * 150),
+                    )?;
                     ensure!(
                         data.len() as u64 <= stream.total_in() * 150,
                         "draw.io expansion ratio"
@@ -74,8 +78,9 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
                 }
             };
             total += source.len();
-            ensure!(total <= MAX, "page expansion limit");
-            visit(xml(&source)?.root_element(), name)?
+            ensure!(total <= crate::MAX_DOCUMENT_BYTES, "page expansion limit");
+            let expanded = document_xml(&source)?;
+            visit(expanded.root_element(), name)?
         }
     }
     Ok(())
@@ -258,7 +263,12 @@ fn artwork(raw: &str, key: &str) -> (Option<&'static crate::cloud::Icon>, Option
         crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key)),
     )
 }
-fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
+fn model(
+    d: &mut Document,
+    m: Node,
+    name: &str,
+    images: &mut crate::embedded::Budget,
+) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
     let mut p = Page::new(
         name,
@@ -383,6 +393,11 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         let mut fallback = None;
         let item_start = p.items.len();
         let (icon, sign) = artwork(raw, key);
+        let picture = if sign.is_none() && icon.is_none() {
+            images.read(raw)
+        } else {
+            None
+        };
         if let Some(name) = sign {
             p.items.push(crate::cloud::place(
                 crate::cloud::colored_symbol(
@@ -398,9 +413,19 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             ));
         } else if let Some(icon) = icon {
             p.items.push(crate::cloud::place(icon.light.load()?, b));
-        } else if let Some(url) = st.get("image") {
-            reference(d, &mut p, b, url, false)?
+        } else if picture.as_ref().is_some_and(|p| !p.label) {
+            // Placed below, after the optional label background.
         } else if key != "text" && key != "group" {
+            // Image data belongs to Picture. Only the label's background needs an outline.
+            let raw = if picture.is_some() {
+                if st.get("rounded") == Some(&"1") {
+                    "rounded=1;"
+                } else {
+                    "rounded=0;"
+                }
+            } else {
+                raw
+            };
             let outline = viewer_outlines
                 .entry((raw, b.w.to_bits(), b.h.to_bits()))
                 .or_insert_with(|| crate::shapes::ShapeStyle::from(raw.to_owned()));
@@ -465,6 +490,14 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 p.items.push(Item::Shape(s))
             }
         }
+        if let Some(image) = &picture {
+            if let crate::embedded::Content::Link(url) = &image.content
+                && d.external.len() < 1024
+            {
+                d.external.push(url.clone());
+            }
+            image.place(&mut p.items, b);
+        }
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
         }
@@ -473,6 +506,8 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             &mut p,
             if icon.is_some() || sign.is_some() {
                 crate::cloud::caption(b, raw)
+            } else if let Some(image) = &picture {
+                image.caption(b)
             } else {
                 label_bounds
             },
@@ -677,9 +712,10 @@ fn direction(st: &Style) -> Option<bool> {
 /// Reuse the bounded XML/decompression path, but retain cell IDs and attachments
 /// that would otherwise be lost when lowering to display items.
 pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
+    let mut images = crate::embedded::Budget::default();
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
-    let doc = xml(std::str::from_utf8(bytes)?)?;
+    let doc = document_xml(std::str::from_utf8(bytes)?)?;
     let mut diagrams = doc
         .root_element()
         .children()
@@ -831,9 +867,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 simplified = true;
                 continue;
             }
-            if st.contains_key("image") && icon.is_none() && sign.is_none() {
-                simplified = true;
-            }
+            let picture = if icon.is_none() && sign.is_none() {
+                images.read(raw)
+            } else {
+                None
+            };
             if key == "group" {
                 let geom = c
                     .children()
@@ -896,7 +934,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             page.nodes.push(DiagramNode {
                 id: next_id,
                 kind,
-                source_style: if icon.is_some() || sign.is_some() {
+                source_style: if icon.is_some() || sign.is_some() || picture.is_some() {
                     Default::default()
                 } else {
                     let key = (raw, b.w.to_bits(), b.h.to_bits());
@@ -944,6 +982,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 group_id: None,
                 cloud_style: (icon.is_some() || sign.is_some()).then(|| raw.into()),
                 art: None,
+                picture,
                 frame: st
                     .get("rosoomFrame")
                     .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),
@@ -1150,7 +1189,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         page.origin = crate::preserve::Origin::capture(
             m,
             diagrams.next(),
-            crate::write::canonical_page(&page, pages.len())?,
+            crate::write::canonical_page(&page, pages.len(), false)?,
             keys,
         );
         pages.push(page);
