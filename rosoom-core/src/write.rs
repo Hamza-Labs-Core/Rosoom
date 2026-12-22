@@ -644,7 +644,9 @@ pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> R
             // aspect=fixed. Fit the cell itself, retaining the editor's padding
             // for captions, port positions and subsequent resizes.
             if style.contains("shape=image;") && style.contains("image=data:image/") {
-                let (w, h) = if let Some(tree) = node.logo()? {
+                let (w, h) = if let Some(raster) = &node.raster {
+                    raster.size()
+                } else if let Some(tree) = node.logo()? {
                     (tree.size().width(), tree.size().height())
                 } else {
                     (1., 1.)

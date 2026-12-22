@@ -2487,7 +2487,8 @@ impl DiagramNode {
             || title.starts_with("منطقة التوافر")
         {
             "Location"
-        } else if title.contains("region") || title.contains("منطقة") {
+        } else if title.contains("region") || title.contains("منطقة") || title.contains("الإقليمي")
+        {
             "Region"
         } else if title.contains("cluster") || title.contains("عنقود") {
             "Cluster"

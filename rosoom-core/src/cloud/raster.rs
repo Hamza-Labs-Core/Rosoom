@@ -10,6 +10,9 @@ pub struct Raster {
     encoded: Arc<[u8]>,
 }
 impl Raster {
+    pub(crate) fn size(&self) -> (f32, f32) {
+        (self.width as f32, self.height as f32)
+    }
     pub(crate) fn memory(&self) -> usize {
         self.encoded.len() + self.premultiplied.len()
     }

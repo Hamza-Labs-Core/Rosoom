@@ -63,6 +63,20 @@ fn bilingual_templates_have_editable_attached_edges() {
         assert_eq!(left.edges.len(), right.edges.len());
         for (a, b) in left.nodes.iter().zip(&right.nodes) {
             assert_eq!(a.cloud_style, b.cloud_style);
+            if a.frame.is_some() {
+                assert_eq!(
+                    a.frame_symbol(),
+                    b.frame_symbol(),
+                    "{} / {}",
+                    a.label,
+                    b.label
+                );
+            }
+            if !matches!(kind, Starter::Cluster)
+                && let Some(style) = &a.cloud_style
+            {
+                assert!(style.contains("shape=image;aspect=fixed;image=data:image/svg+xml,"));
+            }
             assert_eq!(a.bounds.y, b.bounds.y);
             assert_eq!(a.bounds.x + a.bounds.w + b.bounds.x, left.width);
         }
