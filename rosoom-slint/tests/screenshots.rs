@@ -12,8 +12,32 @@ use slint::{ComponentHandle, LogicalPosition, PhysicalSize};
 use std::{path::Path, time::Duration};
 
 fn save(ui: &impl ComponentHandle, path: &Path) {
+    capture(ui, path);
+    let name = path.file_stem().unwrap().to_str().unwrap();
+    if name.starts_with("editor-") {
+        let window = ui.window();
+        let size = window.size();
+        let double = PhysicalSize::new(size.width * 2, size.height * 2);
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+        window.set_size(double);
+        // The testing backend reports physical dimensions as logical on resize.
+        // Restore the same layout while keeping the doubled backing buffer.
+        window.dispatch_event(WindowEvent::Resized {
+            size: double.to_logical(2.),
+        });
+        capture(ui, &path.with_file_name(format!("{name}@2x.png")));
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1. });
+        window.set_size(size);
+    }
+}
+
+fn capture(ui: &impl ComponentHandle, path: &Path) {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
     let shot = ui.window().take_snapshot().expect("snapshot");
+    assert_eq!(
+        PhysicalSize::new(shot.width(), shot.height()),
+        ui.window().size()
+    );
     let rgba: Vec<u8> = shot
         .as_slice()
         .iter()
@@ -76,20 +100,20 @@ fn screenshots() {
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
         ui.set_rtl(rtl);
-        let start = if rtl { 746. } else { 124. };
-        ui.invoke_pointer(Gesture::Down, start, 65., false);
-        ui.invoke_pointer(Gesture::Up, start, 65., false);
+        let start = if rtl { 816. } else { 194. };
+        ui.invoke_pointer(Gesture::Down, start, 100., false);
+        ui.invoke_pointer(Gesture::Up, start, 100., false);
         assert!(ui.get_selection().node);
         for (theme, dark) in [("dark", true), ("light", false)] {
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
-            for (detail, zoom) in [("", 1.), ("-detail", 1.74)] {
+            for (detail, zoom) in [("", 0.), ("-detail", 1.924)] {
                 let detail_view = zoom > 1.;
                 let (x, y) = if detail_view {
-                    (435., 219.)
+                    (505., 267.)
                 } else {
-                    (start, 65.)
+                    (start, 100.)
                 };
                 ui.invoke_pointer(Gesture::Down, x, y, false);
                 ui.invoke_pointer(Gesture::Up, x, y, false);
@@ -106,10 +130,20 @@ fn screenshots() {
                     &dir.join(format!("editor-{locale}{detail}-{theme}.png")),
                 );
             }
+            ui.invoke_fit();
+            ui.set_pan_x(0.);
+            ui.window().set_size(PhysicalSize::new(1024, 700));
+            ui.invoke_pointer(Gesture::Down, start, 100., false);
+            ui.invoke_pointer(Gesture::Up, start, 100., false);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-compact-{theme}.png")),
+            );
+            ui.window().set_size(PhysicalSize::new(1440, 900));
             let shot = ui.window().take_snapshot().unwrap();
             assert_eq!((shot.width(), shot.height()), (1440, 900));
         }
-        ui.set_zoom(1.);
+        ui.invoke_fit();
         ui.set_pan_x(0.);
         // Use the actual editor export callbacks on the same open document.
         for extension in ["drawio", "svg", "png"] {

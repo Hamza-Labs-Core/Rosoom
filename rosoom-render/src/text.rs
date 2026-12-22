@@ -60,8 +60,7 @@ impl TextEngine for LocalText {
         if b.w <= 0. || b.h <= 0. {
             return Ok(vec![]);
         }
-        let leading = t.size * 1.3;
-        let limit = (b.h / leading).ceil().clamp(1., 128.) as usize;
+
         let source = &t.text[..t.text.floor_char_boundary(4096)];
         let resolve = |font: &str, bold: bool, italic: bool| {
             if font == "Alexandria" {
@@ -101,6 +100,35 @@ impl TextEngine for LocalText {
                 },
             })
         }
+        // Measure a single word before wrapping it. Keep genuine long text
+        // readable, but let a short caption fit without a one-letter line.
+        if !t.no_wrap && !source.is_empty() && !source.contains(char::is_whitespace) {
+            let natural = nosos_text::layout(
+                source,
+                &spans,
+                Options {
+                    max_lines: 1,
+                    width: 100000.,
+                    eastern_digits: t.eastern_digits,
+                    rtl: t.rtl,
+                    ..Default::default()
+                },
+            )?;
+            if let Some(line) = natural.first()
+                && line.width > b.w
+                && line.width <= b.w * 1.35
+            {
+                for span in &mut spans {
+                    span.style.size = (span.style.size * (b.w - 0.5).max(1.) / line.width).max(1.);
+                }
+            }
+        }
+        let smallest = spans
+            .iter()
+            .map(|s| s.style.size)
+            .reduce(f32::min)
+            .unwrap_or(t.size);
+        let limit = (b.h / (smallest * 1.3)).ceil().clamp(1., 128.) as usize;
         let lines = nosos_text::layout(
             source,
             &spans,

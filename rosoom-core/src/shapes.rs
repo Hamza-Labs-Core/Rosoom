@@ -29,7 +29,7 @@ pub static LIBRARY: &[Entry] = &[
         key: "rhombus",
         group: "General",
         en: "Diamond",
-        ar: "معين قرار",
+        ar: "معين",
         preset: "diamond",
     },
     Entry {
@@ -110,13 +110,6 @@ pub static LIBRARY: &[Entry] = &[
         preset: "flowChartTerminator",
     },
     Entry {
-        key: "mxgraph.flowchart.decision",
-        group: "Flowchart",
-        en: "Decision",
-        ar: "قرار",
-        preset: "diamond",
-    },
-    Entry {
         key: "mxgraph.flowchart.data",
         group: "Flowchart",
         en: "Data",
@@ -159,6 +152,13 @@ pub static LIBRARY: &[Entry] = &[
         preset: "ellipse",
     },
     Entry {
+        key: "partialRectangle",
+        group: "UML",
+        en: "Class compartment",
+        ar: "حقل فئة",
+        preset: "rect",
+    },
+    Entry {
         key: "umlFrame",
         group: "UML",
         en: "Frame",
@@ -187,38 +187,10 @@ pub static LIBRARY: &[Entry] = &[
         preset: "roundRect",
     },
     Entry {
-        key: "mxgraph.er.entity",
-        group: "Entity relationship",
-        en: "Entity",
-        ar: "كيان",
-        preset: "rect",
-    },
-    Entry {
-        key: "mxgraph.er.attribute",
-        group: "Entity relationship",
-        en: "Attribute",
-        ar: "سمة",
-        preset: "ellipse",
-    },
-    Entry {
-        key: "mxgraph.er.relationship",
-        group: "Entity relationship",
-        en: "Relationship",
-        ar: "علاقة",
-        preset: "diamond",
-    },
-    Entry {
         key: "swimlane",
         group: "Containers",
         en: "Swimlane",
         ar: "مسار",
-        preset: "rect",
-    },
-    Entry {
-        key: "mxgraph.orgchart.person",
-        group: "Organization",
-        en: "Person",
-        ar: "شخص",
         preset: "rect",
     },
     Entry {
@@ -227,20 +199,6 @@ pub static LIBRARY: &[Entry] = &[
         en: "Server",
         ar: "خادم",
         preset: "rect",
-    },
-    Entry {
-        key: "arrow",
-        group: "Arrows",
-        en: "Right arrow",
-        ar: "سهم يمين",
-        preset: "rightArrow",
-    },
-    Entry {
-        key: "flexArrow",
-        group: "Arrows",
-        en: "Arrow",
-        ar: "سهم",
-        preset: "rightArrow",
     },
     Entry {
         key: "callout",
@@ -256,13 +214,6 @@ pub static LIBRARY: &[Entry] = &[
         ar: "جدول",
         preset: "rect",
     },
-    Entry {
-        key: "tableRow",
-        group: "Tables",
-        en: "Row",
-        ar: "صف",
-        preset: "rect",
-    },
 ];
 fn key(raw: &str) -> &str {
     let first = raw.split(';').next().unwrap_or("");
@@ -273,6 +224,10 @@ fn key(raw: &str) -> &str {
     {
         "" | "rect" => "rectangle",
         "cylinder" => "cylinder3",
+        "mxgraph.basic.star" => "star",
+        "mxgraph.er.entity" | "tableRow" => "rectangle",
+        "mxgraph.er.attribute" => "ellipse",
+        "mxgraph.er.relationship" | "mxgraph.flowchart.decision" => "rhombus",
         s if s.contains('=') => "rectangle",
         s => s,
     }
@@ -341,7 +296,7 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         } else {
             short * number("arcSize", 15.) / 100.
         };
-        if get("arcSize").is_some() {
+        {
             adj.push(("adj", f64::from((radius / short).clamp(0., 0.5)) * 100000.));
         }
     }
@@ -380,7 +335,7 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
                     })
                 }
             } else {
-                let f = number("size", 20.).clamp(0., short);
+                let f = number("size", 30.).clamp(0., short);
                 outline.line_to(r - f, y);
                 outline.line_to(r, y + f);
                 outline.line_to(r, d);
@@ -393,10 +348,139 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
             g.layers.first_mut().context("empty outline")?.path =
                 outline.finish().context("invalid outline")?;
         }
-        "swimlane" | "table" | "umlFrame" => {
+        "partialRectangle" => {
+            for layer in &mut g.layers {
+                layer.stroke = None;
+            }
+            for (side, a, z) in [
+                ("top", (0., 0.), (1., 0.)),
+                ("right", (1., 0.), (1., 1.)),
+                ("bottom", (1., 1.), (0., 1.)),
+                ("left", (0., 1.), (0., 0.)),
+            ] {
+                if get(side) != Some("0") {
+                    line(&[a, z]);
+                }
+            }
+        }
+        "rhombus" => {
+            // A single line can use the wider region around the equator.
+            g.text_rect = Box2::new(b.x + b.w * 0.13, b.y + b.h * 0.28, b.w * 0.74, b.h * 0.44);
+        }
+        "umlFrame" => {
+            let w = number("width", 60.).clamp(0., b.w);
+            let h = number("height", 30.).clamp(0., b.h);
+            let cut = w.min(h) * 0.5;
+            line(&[
+                (0., h / b.h),
+                ((w - cut) / b.w, h / b.h),
+                (w / b.w, (h - cut) / b.h),
+                (w / b.w, 0.),
+            ]);
+            g.text_rect = Box2::new(b.x, b.y, w - cut * 0.5, h);
+        }
+        "callout" => {
+            let y = b.h - number("size", 30.).clamp(0., b.h);
+            let base = number("base", 20.).clamp(0., b.w);
+            let x = number("position", 0.5).clamp(0., 1.) * (b.w - base);
+            let tip = number("position2", 0.5).clamp(0., 1.) * b.w;
+            g.layers = crate::preset("rect", b, &[])?;
+            g.layers[0].path = outline(
+                b,
+                &[
+                    (0., 0.),
+                    (b.w, 0.),
+                    (b.w, y),
+                    (x + base, y),
+                    (tip, b.h),
+                    (x, y),
+                    (0., y),
+                ],
+                0.,
+            )?;
+            g.text_rect = Box2::new(b.x, b.y, b.w, y.max(0.1));
+        }
+        "parallelogram" | "trapezoid" | "hexagon" | "process" => {
+            let (w, h) = (b.w, b.h);
+            let default = match k {
+                "process" => 0.1,
+                "hexagon" => 0.25,
+                _ => 0.2,
+            };
+            let dx = if get("fixedSize") == Some("1") {
+                number("size", 20.)
+            } else {
+                w * number("size", default)
+            };
+            let dx = dx.clamp(0., if k == "parallelogram" { w } else { w * 0.5 });
+            let pts = match k {
+                "process" => {
+                    line(&[(dx / w, 0.), (dx / w, 1.)]);
+                    line(&[(1. - dx / w, 0.), (1. - dx / w, 1.)]);
+                    vec![(0., 0.), (w, 0.), (w, h), (0., h)]
+                }
+                "hexagon" => vec![
+                    (dx, 0.),
+                    (w - dx, 0.),
+                    (w, h / 2.),
+                    (w - dx, h),
+                    (dx, h),
+                    (0., h / 2.),
+                ],
+                "trapezoid" => vec![(dx, 0.), (w - dx, 0.), (w, h), (0., h)],
+                _ => vec![(dx, 0.), (w, 0.), (w - dx, h), (0., h)],
+            };
+            let radius = if get("rounded") == Some("1") {
+                number("arcSize", 20.) * 0.5
+            } else {
+                0.
+            };
+            g.layers = crate::preset("rect", b, &[])?;
+            g.layers[0].path = outline(b, &pts, radius)?;
+            let inset = if k == "process" { dx } else { dx / 2. };
+            g.text_rect = Box2::new(b.x + inset, b.y, (b.w - 2. * inset).max(0.1), b.h);
+        }
+        "cylinder3" => {
+            let (x, y, r, d) = (b.x, b.y, b.x + b.w, b.y + b.h);
+            let h = number("size", 15.).clamp(0., b.h / 2.);
+            let mut body = PathBuilder::new();
+            body.move_to(x, y + h);
+            body.cubic_to(x, y - h / 3., r, y - h / 3., r, y + h);
+            body.line_to(r, d - h);
+            body.cubic_to(r, d + h / 3., x, d + h / 3., x, d - h);
+            body.close();
+            g.layers = crate::preset("rect", b, &[])?;
+            g.layers[0].path = body.finish().context("cylinder")?;
+            if get("lid") != Some("0") {
+                path.move_to(x, y + h);
+                path.cubic_to(x, y + 7. * h / 3., r, y + 7. * h / 3., r, y + h);
+            }
+            g.text_rect = Box2::new(x, y + h, b.w, (b.h - 1.5 * h).max(0.1));
+        }
+        "document" => {
+            let (x, y, r, d) = (b.x, b.y, b.x + b.w, b.y + b.h);
+            let h = b.h * number("size", 0.3).clamp(0., 1.);
+            let mut body = PathBuilder::new();
+            body.move_to(x, y);
+            body.line_to(r, y);
+            body.line_to(r, d - h / 2.);
+            body.cubic_to(
+                x + b.w * 0.75,
+                d - h * 1.5,
+                x + b.w * 0.25,
+                d + h * 0.5,
+                x,
+                d - h / 2.,
+            );
+            body.close();
+            g.layers = crate::preset("rect", b, &[])?;
+            g.layers[0].path = body.finish().context("document")?;
+            g.text_rect = Box2::new(x, y, b.w, b.h - h * 0.7);
+        }
+        "swimlane" | "table" => {
             let horizontal = get("horizontal") != Some("0");
             let len = if horizontal { b.h } else { b.w };
-            let size = number("startSize", if k == "table" { 0. } else { 23. }).clamp(0., len);
+            let size = number("startSize", if k == "table" { 30. } else { 23. }).clamp(0., len);
             let t = size / len;
             if t > 0. {
                 if horizontal {
@@ -409,6 +493,8 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
             }
         }
         "mxgraph.networks.server" => {
+            g.text_rect = Box2::new(b.x, b.y + b.h, b.w, 28.);
+
             for y in [0.25, 0.5, 0.75] {
                 line(&[(0., y), (1., y)]);
                 line(&[(0.1, y - 0.125), (0.2, y - 0.125)])
@@ -422,15 +508,44 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         "umlActor" => {
             g.layers = crate::preset(
                 "ellipse",
-                Box2::new(b.x + b.w * 0.3, b.y, b.w * 0.4, b.h * 0.25),
+                Box2::new(b.x + b.w * 0.25, b.y, b.w * 0.5, b.h * 0.25),
                 &[],
             )?;
-            line(&[(0.5, 0.25), (0.5, 0.62), (0., 1.)]);
-            line(&[(0.5, 0.62), (1., 1.)]);
-            line(&[(0., 0.38), (1., 0.38)]);
-            g.text_rect = Box2::new(b.x, b.y + b.h, b.w, 24.);
+            line(&[(0.5, 0.25), (0.5, 2. / 3.), (0., 1.)]);
+            line(&[(0.5, 2. / 3.), (1., 1.)]);
+            line(&[(0., 1. / 3.), (1., 1. / 3.)]);
+            if get("verticalLabelPosition").is_none() {
+                g.text_rect = Box2::new(b.x - b.w / 2., b.y + b.h, b.w * 2., 30.);
+            } else {
+                g.text_rect = b;
+            }
+            g.sites.clear();
+            for (x, y, degrees) in [
+                (0., 1. / 3., 180.),
+                (1., 1. / 3., 0.),
+                (0.5, 0., 270.),
+                (0., 1., 90.),
+                (1., 1., 90.),
+            ] {
+                g.sites.push(ConnectionSite {
+                    x: b.x + b.w * x,
+                    y: b.y + b.h * y,
+                    degrees,
+                });
+            }
         }
-        "mxgraph.bpmn.gateway2" if get("symbol") == Some("plus") => {
+        "mxgraph.bpmn.event" if get("outline").unwrap_or("standard") == "standard" => {
+            let inset = short * 0.09;
+            for mut circle in crate::preset(
+                "ellipse",
+                Box2::new(b.x + inset, b.y + inset, b.w - 2. * inset, b.h - 2. * inset),
+                &[],
+            )? {
+                circle.fill = None;
+                g.layers.push(circle);
+            }
+        }
+        "mxgraph.bpmn.gateway2" if get("symbol").unwrap_or("plus") == "plus" => {
             line(&[(0.25, 0.5), (0.75, 0.5)]);
             line(&[(0.5, 0.25), (0.5, 0.75)])
         }
@@ -459,15 +574,102 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
             })
         }
     }
+    let flip_x = get("flipH") == Some("1");
+    let flip_y = get("flipV") == Some("1");
+    let turns = match get("direction") {
+        Some("south") => 1,
+        Some("west") => 2,
+        Some("north") => 3,
+        _ => 0,
+    };
+    if flip_x || flip_y || turns != 0 {
+        let map = |x: f32, y: f32| {
+            let mut u = (x - b.x) / b.w;
+            let mut v = (y - b.y) / b.h;
+            if flip_x {
+                u = 1. - u;
+            }
+            if flip_y {
+                v = 1. - v;
+            }
+            for _ in 0..turns {
+                (u, v) = (1. - v, u);
+            }
+            (b.x + u * b.w, b.y + v * b.h)
+        };
+        let (ox, oy) = map(b.x, b.y);
+        let (xx, xy) = map(b.x + b.w, b.y);
+        let (yx, yy) = map(b.x, b.y + b.h);
+        let tr = Transform::from_row(
+            (xx - ox) / b.w,
+            (xy - oy) / b.w,
+            (yx - ox) / b.h,
+            (yy - oy) / b.h,
+            ox,
+            oy,
+        )
+        .pre_translate(-b.x, -b.y);
+        for layer in &mut g.layers {
+            layer.path = layer
+                .path
+                .clone()
+                .transform(tr)
+                .context("invalid orientation")?;
+        }
+        let r = g.text_rect;
+        let (x, y) = map(r.x, r.y);
+        let (u, v) = map(r.x + r.w, r.y + r.h);
+        g.text_rect = Box2::new(x.min(u), y.min(v), (x - u).abs(), (y - v).abs());
+        for site in &mut g.sites {
+            (site.x, site.y) = map(site.x, site.y);
+            if flip_x {
+                site.degrees = 180. - site.degrees;
+            }
+            if flip_y {
+                site.degrees = -site.degrees;
+            }
+            site.degrees = (site.degrees + 90. * turns as f32).rem_euclid(360.);
+        }
+    }
     Ok(g)
+}
+
+fn outline(b: Box2, points: &[(f32, f32)], radius: f32) -> Result<Path> {
+    let mut path = PathBuilder::new();
+    for (i, &(x, y)) in points.iter().enumerate() {
+        let toward = |(u, v): (f32, f32)| {
+            let len = (u - x).hypot(v - y);
+            let t = if len > 0. {
+                (radius / len).clamp(0., 0.5)
+            } else {
+                0.
+            };
+            (b.x + x + (u - x) * t, b.y + y + (v - y) * t)
+        };
+        let (a, c) = toward(points[(i + points.len() - 1) % points.len()]);
+        let (u, v) = toward(points[(i + 1) % points.len()]);
+        if i == 0 {
+            path.move_to(a, c);
+        } else {
+            path.line_to(a, c);
+        }
+        if radius > 0. {
+            path.quad_to(b.x + x, b.y + y, u, v);
+        }
+    }
+    path.close();
+    path.finish().context("invalid outline")
 }
 
 /// Style parameters exposed to the editor. Size values are in page units,
 /// except relative arcSize which is a percentage of the shorter side.
 pub fn handles(style: &str) -> &'static [&'static str] {
     match key(style) {
-        "note" => &["size"],
-        "swimlane" | "table" | "umlFrame" => &["startSize"],
+        "note" | "cylinder3" | "process" | "hexagon" | "parallelogram" | "trapezoid"
+        | "document" => &["size"],
+        "callout" => &["size", "position", "position2", "base"],
+        "umlFrame" => &["width", "height"],
+        "swimlane" | "table" => &["startSize"],
         "rectangle" if style.split(';').any(|s| s == "rounded=1") => &["arcSize"],
         _ => &[],
     }
@@ -475,6 +677,17 @@ pub fn handles(style: &str) -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn actor_stretches_and_lane_header_can_move_right() {
+        let b = Box2::new(10., 20., 120., 80.);
+        let actor = geometry("shape=umlActor", b).unwrap();
+        let head = actor.layers[0].path.bounds();
+        assert_eq!((head.width(), head.height()), (60., 20.));
+        let lane = geometry("swimlane;horizontal=0;startSize=32;flipH=1", b).unwrap();
+        assert_eq!(lane.text_rect, Box2::new(98., 20., 32., 80.));
+        let row = geometry("shape=partialRectangle;left=0;bottom=0;right=0", b).unwrap();
+        assert_eq!(row.layers.last().unwrap().path.points().len(), 2);
+    }
     #[test]
     fn catalog_is_drawable() {
         for entry in LIBRARY {
@@ -489,6 +702,15 @@ mod tests {
                 entry.key
             );
         }
+    }
+    #[test]
+    fn mirrored_header_drag_round_trips_and_undoes() {
+        let xml=br#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" style="swimlane;horizontal=0;flipH=1;startSize=20;"><mxGeometry x="10" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel>"#;
+        let mut s = edit::DiagramSession::from_drawio(xml).unwrap();
+        s.move_shape_handle(0, 2, "startSize", (100., 30.)).unwrap();
+        assert!(write::write_drawio(&s).unwrap().contains("startSize=30;"));
+        assert!(s.undo());
+        assert!(write::write_drawio(&s).unwrap().contains("startSize=20;"));
     }
     #[test]
     fn handles_are_bounded() {
