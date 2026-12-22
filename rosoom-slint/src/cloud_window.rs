@@ -136,7 +136,7 @@ impl Catalog {
                 provider,
                 loaded: self.libraries.contains_key(key),
             });
-            top += 34;
+            top += if provider >= 0 { 30 + 12 } else { 34 };
             let mut count = 0;
             for row in rows {
                 let (label, tree) = match row {
@@ -155,7 +155,7 @@ impl Catalog {
                 };
                 if let Ok(art) = tree.and_then(thumbnail) {
                     tiles.push(CloudTile {
-                        top: top + count / 3 * 88,
+                        top: top + count / 3 * 96,
                         col: count % 3,
                         label: label.into(),
                         art,
@@ -164,7 +164,7 @@ impl Catalog {
                     self.rows.push(row);
                 }
             }
-            top += (count + 2) / 3 * 88;
+            top += (count + 2) / 3 * 96;
         }
         ui.set_cloud_height(top);
         ui.set_cloud_groups(VecModel::from_slice(&groups));
