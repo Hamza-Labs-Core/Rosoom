@@ -7,6 +7,7 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) const MAX_STYLE_BYTES: usize = 12 * 1024;
 pub const MAX_ART_BYTES: usize = 32 * 1024;
 const PREVIEWS: usize = 24;
 #[derive(Clone)]
@@ -107,7 +108,7 @@ impl Registry {
                     && !i.set.is_empty()
                     && i.id.len() <= 256
                     && i.set.len() <= 128
-                    && i.style.len() <= 4096
+                    && i.style.len() <= MAX_STYLE_BYTES
                     && seen.insert(&i.id)
                     && !self.icons.contains_key(&i.id),
                 "invalid or duplicate icon"
@@ -151,6 +152,7 @@ impl Registry {
 }
 mod kubernetes;
 pub use kubernetes::RESOURCES;
+pub(crate) use kubernetes::kubernetes_style;
 mod panel;
 mod signs;
 use crate::{Box2, Transform};

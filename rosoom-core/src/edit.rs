@@ -758,6 +758,7 @@ impl Layer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramPage {
+    pub(crate) origin: crate::preserve::Origin,
     pub background: Option<String>,
     pub name: String,
     pub width: f32,
@@ -796,6 +797,7 @@ impl DiagramSession {
         validate_size(width, height)?;
         Ok(Self {
             pages: vec![DiagramPage {
+                origin: Default::default(),
                 background: None,
                 name: "Page 1".to_string(),
                 width,
@@ -1011,6 +1013,7 @@ impl DiagramSession {
         self.checkpoint();
         let idx = self.pages.len();
         self.pages.push(DiagramPage {
+            origin: Default::default(),
             background: None,
             name: clean.to_string(),
             width,
@@ -1183,7 +1186,10 @@ impl DiagramSession {
         y: f32,
         ar: bool,
     ) -> Result<u64> {
-        ensure!(icon.style.len() <= 4096, "unregistered icon");
+        ensure!(
+            icon.style.len() <= crate::cloud::MAX_STYLE_BYTES,
+            "unregistered icon"
+        );
         let art = icon.light.load()?;
         let b = Box2::new(x, y, icon.size.0 as f32, icon.size.1 as f32);
         let id = self.insert_node(
@@ -1730,12 +1736,16 @@ impl DiagramSession {
 
 impl DiagramPage {
     fn container(&self, b: Box2, layer: usize) -> Option<u64> {
+        self.container_except(b, layer, &HashSet::new())
+    }
+    fn container_except(&self, b: Box2, layer: usize, excluded: &HashSet<u64>) -> Option<u64> {
         let hidden = self.hidden();
         self.nodes
             .iter()
             .filter(|n| {
                 let f = n.bounds;
                 !hidden.contains(&n.id)
+                    && !excluded.contains(&n.id)
                     && n.layer == layer
                     && n.frame == Some(false)
                     && (f.w > b.w || f.h > b.h)
@@ -1748,10 +1758,14 @@ impl DiagramPage {
     /// Apply one coherent edit so selected frames and their descendants travel once.
     fn translated(&self, proposed: &[(usize, Box2)]) -> Result<Self> {
         let mut page = self.clone();
+        let hidden = self.hidden();
         let mut shifts = HashMap::new();
         let parents: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.group_id)).collect();
         for &(i, b) in proposed {
             let n = &self.nodes[i];
+            if hidden.contains(&n.id) {
+                continue;
+            }
             shifts.insert(n.id, (b.x - n.bounds.x, b.y - n.bounds.y));
         }
         let mut moves = HashMap::new();
@@ -1774,8 +1788,17 @@ impl DiagramPage {
             }
         }
         for &(i, _) in proposed {
-            let b = page.nodes[i].bounds;
-            page.nodes[i].group_id = page.container(b, page.nodes[i].layer);
+            let n = &page.nodes[i];
+            if hidden.contains(&n.id) {
+                continue;
+            }
+            // Resizing can place an ancestor entirely inside one of its descendants.
+            let descendants = if n.frame.is_some() {
+                page.below(vec![n.id])
+            } else {
+                HashSet::new()
+            };
+            page.nodes[i].group_id = page.container_except(n.bounds, n.layer, &descendants);
         }
         for e in &mut page.edges {
             let delta = |end: Option<(u64, Port)>| {

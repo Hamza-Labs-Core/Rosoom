@@ -38,7 +38,7 @@ fn optional_attr(name: &str, value: Option<&str>, out: &mut String) {
 
 /// XML attribute escaping that also encodes `\n`, `\r`, `\t` as numeric character references
 /// so XML attribute-value normalization never collapses multiline labels.
-fn escape_xml_attr(s: &str, out: &mut String) {
+pub(crate) fn escape_xml_attr(s: &str, out: &mut String) {
     for ch in s.chars() {
         match ch {
             '&' => out.push_str("&amp;"),
@@ -416,17 +416,34 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
     use base64::{Engine, engine::general_purpose::STANDARD};
     let sign = crate::cloud::style_sign(raw);
     let resource = crate::cloud::from_style(raw);
-    if sign.is_none() && resource.is_none() {
-        return Ok(raw.to_owned());
-    }
+    let custom = sign.is_none() && resource.is_none();
     let mut out = String::new();
     let mut seen = std::collections::HashSet::new();
     let mut kept = Vec::new();
     for field in raw.split(';').rev().filter(|s| !s.is_empty()) {
         let key = field.split('=').next().unwrap_or_default();
+        if custom
+            && !matches!(
+                key,
+                "rotation"
+                    | "textDirection"
+                    | "fontSize"
+                    | "fontColor"
+                    | "textOpacity"
+                    | "strokeWidth"
+                    | "strokeOpacity"
+                    | "html"
+            )
+        {
+            if seen.insert(key) {
+                kept.push(field);
+            }
+            continue;
+        }
         if matches!(
             key,
-            "shape"
+            "html"
+                | "shape"
                 | "image"
                 | "prIcon"
                 | "rosoomSign"
@@ -451,16 +468,11 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
         let svg = crate::cloud::symbol_svg(name, node.stroke)?;
         out.push_str(&format!("shape=image;image=data:image/svg+xml,{};rosoomSign={};fillColor=none;strokeColor=none;rosoomStroke={};",STANDARD.encode(svg),name.replace(' ', "_"),hex_rgba(node.stroke).0));
     } else if let Some(icon) = resource {
-        let code = icon.id.trim_start_matches("kubernetes.");
-        if code == "vpa" {
-            out.push_str(&format!("shape=image;image=data:image/svg+xml,{};rosoomKube=vpa;fillColor=none;strokeColor=none;",STANDARD.encode(include_bytes!("../../assets/kubernetes/vpa.svg"))));
-        } else {
-            let key = if code == "c-role" { "c_role" } else { code };
-            out.push_str(&format!(
-                "shape=mxgraph.kubernetes.icon2;prIcon={key};fillColor=#326ce5;strokeColor=#ffffff;"
-            ));
-        }
+        out.push_str(&crate::cloud::kubernetes_style(
+            icon.id.trim_start_matches("kubernetes."),
+        ));
     }
+    out.push_str("html=0;");
     for field in kept
         .into_iter()
         .rev()
@@ -484,6 +496,230 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
     }
     Ok(out)
 }
+pub(crate) fn canonical_page(page: &crate::edit::DiagramPage, p_idx: usize) -> Result<String> {
+    let mut out = String::new();
+    out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
+    escape_xml_attr(&page.name, &mut out);
+    out.push_str("\">\n    <mxGraphModel");
+    optional_attr("background", page.background.as_deref(), &mut out);
+    out.push_str(&format!(
+        " pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
+             <mxCell id=\"0\"/>\n",
+        page.width, page.height
+    ));
+    for (i, l) in page.layers.iter().enumerate() {
+        out.push_str(&format!(
+            "<mxCell id=\"{}\" parent=\"0\" visible=\"{}\" style=\"locked={};\" value=\"",
+            i + 1,
+            u8::from(!l.hidden),
+            u8::from(l.locked)
+        ));
+        escape_xml_attr(&l.name, &mut out);
+        out.push_str("\"/>\n");
+    }
+    for node in page.parent_first()? {
+        ensure!(
+            node.label.len() <= crate::edit::MAX_LABEL_BYTES,
+            "node label exceeds reader 4,096-byte cap"
+        );
+        let mut style = node.kind.drawio_style().to_string();
+        if node.headline {
+            style.push_str("fontFamily=Alexandria;fontStyle=1;");
+        }
+        if let Some(radius) = node.radius {
+            style.push_str(&format!("absoluteArcSize=1;arcSize={};", radius * 2.));
+        }
+        if let Some(fill) = node.fill {
+            let (h, a) = hex_rgba(fill);
+            style.push_str(&format!("fillColor={h};"));
+            if fill[3] < 255 {
+                style.push_str(&format!("fillOpacity={};", (a * 100.0).round() as u32));
+            }
+        } else {
+            style.push_str("fillColor=none;");
+        }
+        let (sh, sa) = hex_rgba(node.stroke);
+        style.push_str(&format!(
+            "strokeColor={sh};strokeWidth={};fontSize={};spacing={};",
+            node.stroke_width,
+            node.font_size,
+            if node.frame.is_some() { 12 } else { 6 }
+        ));
+        if node.stroke[3] < 255 {
+            style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
+        }
+        let (th, ta) = hex_rgba(node.text_color);
+        style.push_str(&format!("fontColor={th};"));
+        if node.text_color[3] < 255 {
+            style.push_str(&format!("textOpacity={};", (ta * 100.0).round() as u32));
+        }
+        if let Some(rtl) = node.rtl {
+            style.push_str(if rtl {
+                "textDirection=rtl;"
+            } else {
+                "textDirection=ltr;"
+            });
+        }
+        if node.rotation_deg.abs() > 0.01 {
+            style.push_str(&format!("rotation={};", node.rotation_deg));
+        }
+        if let Some(fold) = node.frame {
+            let align = if crate::edit::label_rtl(node.rtl, &node.label) {
+                "right"
+            } else {
+                "left"
+            };
+            style.push_str(&format!(
+                "container=1;rosoomFrame={};verticalAlign=top;align={align};",
+                u8::from(fold)
+            ));
+        }
+        let mut escaped = String::new();
+        if let Some(raw) = node.cloud_style.as_deref() {
+            style = cloud_style(node, raw, &style)?;
+        }
+        escape_xml_attr(&style, &mut escaped);
+        let style = escaped;
+        let collapsed = if node.frame == Some(true) {
+            r#" collapsed="1""#
+        } else {
+            ""
+        };
+        let mut parent = (node.layer + 1).to_string();
+        let mut b = node.bounds;
+        if let Some(container) = node
+            .group_id
+            .and_then(|id| page.nodes.iter().find(|n| n.id == id))
+        {
+            parent = format!("n{}", container.id);
+            b.x -= container.bounds.x;
+            b.y -= container.bounds.y;
+        }
+        out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
+        escape_xml_attr(&node.label, &mut out);
+        out.push_str(&format!(
+            "\" style=\"{style}\" vertex=\"1\" parent=\"{parent}\"{collapsed}>\n\
+                 <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
+                 </mxCell>\n",
+            b.x, b.y, b.w, b.h
+        ));
+    }
+    for edge in &page.edges {
+        ensure!(
+            edge.label.len() <= crate::edit::MAX_LABEL_BYTES,
+            "edge label exceeds reader 4,096-byte cap"
+        );
+        let (sh, sa) = hex_rgba(edge.stroke.color);
+        let stroke_color = if edge.stroke.width == 0. { "none" } else { &sh };
+        let mut edge_style = if edge.orthogonal {
+            format!(
+                "edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;strokeColor={stroke_color};strokeWidth={};fontSize=12;fontColor={sh};",
+                edge.stroke.width
+            )
+        } else {
+            format!(
+                "html=0;strokeColor={stroke_color};strokeWidth={};fontSize=12;fontColor={sh};",
+                edge.stroke.width
+            )
+        };
+        let mut controls = edge.waypoints.clone();
+        if edge.curved {
+            edge_style.push_str("curved=1;");
+            if controls.is_empty() {
+                // diagrams.net needs explicit control points even for automatic curves.
+                let points = compute_edge_points(page, edge);
+                if let (Some(&a), Some(&b)) = (points.first(), points.last()) {
+                    controls.extend(crate::edit::curve_controls(
+                        a,
+                        b,
+                        edge.from_node.is_some_and(|(_, p)| p.is_vertical()),
+                        edge.to_node.is_some_and(|(_, p)| p.is_vertical()),
+                    ));
+                    edge_style.push_str("rosoomAutoCurve=1;");
+                }
+            }
+        }
+        let marker = |enabled: bool, kind: crate::Arrow| {
+            if !enabled {
+                "none"
+            } else {
+                match kind {
+                    crate::Arrow::Open => "open",
+                    crate::Arrow::Diamond => "diamond",
+                    crate::Arrow::Oval => "oval",
+                    crate::Arrow::Stealth => "classic",
+                    crate::Arrow::Triangle => "block",
+                }
+            }
+        };
+        edge_style.push_str(&format!(
+            "startArrow={};endArrow={};",
+            marker(edge.stroke.start_arrow, edge.stroke.start_kind),
+            marker(edge.stroke.end_arrow, edge.stroke.end_kind)
+        ));
+        if !edge.stroke.dash.is_empty() {
+            edge_style.push_str("dashed=1;");
+        }
+        if edge.stroke.color[3] < 255 {
+            let opacity = (sa * 100.0).round() as u32;
+            if edge.stroke.width == 0. {
+                edge_style.push_str(&format!("textOpacity={opacity};"));
+            } else {
+                edge_style.push_str(&format!("strokeOpacity={opacity};textOpacity={opacity};"));
+            }
+        }
+        if let Some((_, port)) = edge.from_node {
+            let (ex, ey) = port.drawio_ratio();
+            edge_style.push_str(&format!("exitX={ex};exitY={ey};exitDx=0;exitDy=0;"));
+        }
+        if let Some((_, port)) = edge.to_node {
+            let (nx, ny) = port.drawio_ratio();
+            edge_style.push_str(&format!("entryX={nx};entryY={ny};entryDx=0;entryDy=0;"));
+        }
+        if let Some(rtl) = edge.rtl {
+            edge_style.push_str(if rtl {
+                "textDirection=rtl;"
+            } else {
+                "textDirection=ltr;"
+            });
+        }
+        let parent = edge.layer + 1;
+        let src_attr = edge
+            .from_node
+            .map(|(nid, _)| format!(" source=\"n{nid}\""))
+            .unwrap_or_default();
+        let tgt_attr = edge
+            .to_node
+            .map(|(nid, _)| format!(" target=\"n{nid}\""))
+            .unwrap_or_default();
+        out.push_str(&format!("        <mxCell id=\"e{}\" value=\"", edge.id));
+        escape_xml_attr(&edge.label, &mut out);
+        out.push_str(&format!(
+            "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
+                 <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
+        ));
+        if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point) {
+            out.push_str(&format!(
+                "          <mxPoint x=\"{sx}\" y=\"{sy}\" as=\"sourcePoint\"/>\n"
+            ));
+        }
+        if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point) {
+            out.push_str(&format!(
+                "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
+            ));
+        }
+        if !controls.is_empty() {
+            out.push_str("          <Array as=\"points\">\n");
+            for &(wx, wy) in &controls {
+                out.push_str(&format!("            <mxPoint x=\"{wx}\" y=\"{wy}\"/>\n"));
+            }
+            out.push_str("          </Array>\n");
+        }
+        out.push_str("        </mxGeometry>\n        </mxCell>\n");
+    }
+    out.push_str("      </root>\n    </mxGraphModel>\n  </diagram>\n");
+    Ok(out)
+}
 /// Serialize all pages of `session` into a standards-compliant `.drawio` (`<mxfile>`) XML document.
 /// Fails closed if the output would exceed Rosoom's reader limits (4,096-byte label cap,
 /// 2 MiB XML limit, 30,000 XML node limit, or 600,000 expanded scene budget).
@@ -493,226 +729,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     let mut out = String::with_capacity(2048);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
     for (p_idx, page) in session.pages().iter().enumerate() {
-        out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
-        escape_xml_attr(&page.name, &mut out);
-        out.push_str("\">\n    <mxGraphModel");
-        optional_attr("background", page.background.as_deref(), &mut out);
-        out.push_str(&format!(
-            " pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
-             <mxCell id=\"0\"/>\n",
-            page.width, page.height
-        ));
-        for (i, l) in page.layers.iter().enumerate() {
-            out.push_str(&format!(
-                "<mxCell id=\"{}\" parent=\"0\" visible=\"{}\" style=\"locked={};\" value=\"",
-                i + 1,
-                u8::from(!l.hidden),
-                u8::from(l.locked)
-            ));
-            escape_xml_attr(&l.name, &mut out);
-            out.push_str("\"/>\n");
-        }
-        for node in page.parent_first()? {
-            ensure!(
-                node.label.len() <= crate::edit::MAX_LABEL_BYTES,
-                "node label exceeds reader 4,096-byte cap"
-            );
-            let mut style = node.kind.drawio_style().to_string();
-            if node.headline {
-                style.push_str("fontFamily=Alexandria;fontStyle=1;");
-            }
-            if let Some(radius) = node.radius {
-                style.push_str(&format!("absoluteArcSize=1;arcSize={};", radius * 2.));
-            }
-            if let Some(fill) = node.fill {
-                let (h, a) = hex_rgba(fill);
-                style.push_str(&format!("fillColor={h};"));
-                if fill[3] < 255 {
-                    style.push_str(&format!("fillOpacity={};", (a * 100.0).round() as u32));
-                }
-            } else {
-                style.push_str("fillColor=none;");
-            }
-            let (sh, sa) = hex_rgba(node.stroke);
-            style.push_str(&format!(
-                "strokeColor={sh};strokeWidth={};fontSize={};spacing={};",
-                node.stroke_width,
-                node.font_size,
-                if node.frame.is_some() { 12 } else { 6 }
-            ));
-            if node.stroke[3] < 255 {
-                style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
-            }
-            let (th, ta) = hex_rgba(node.text_color);
-            style.push_str(&format!("fontColor={th};"));
-            if node.text_color[3] < 255 {
-                style.push_str(&format!("textOpacity={};", (ta * 100.0).round() as u32));
-            }
-            if let Some(rtl) = node.rtl {
-                style.push_str(if rtl {
-                    "textDirection=rtl;"
-                } else {
-                    "textDirection=ltr;"
-                });
-            }
-            if node.rotation_deg.abs() > 0.01 {
-                style.push_str(&format!("rotation={};", node.rotation_deg));
-            }
-            if let Some(fold) = node.frame {
-                let align = if crate::edit::label_rtl(node.rtl, &node.label) {
-                    "right"
-                } else {
-                    "left"
-                };
-                style.push_str(&format!(
-                    "container=1;rosoomFrame={};verticalAlign=top;align={align};",
-                    u8::from(fold)
-                ));
-            }
-            let mut escaped = String::new();
-            if let Some(raw) = node.cloud_style.as_deref() {
-                style = cloud_style(node, raw, &style)?;
-            }
-            escape_xml_attr(&style, &mut escaped);
-            let style = escaped;
-            let collapsed = if node.frame == Some(true) {
-                r#" collapsed="1""#
-            } else {
-                ""
-            };
-            let mut parent = (node.layer + 1).to_string();
-            let mut b = node.bounds;
-            if let Some(container) = node
-                .group_id
-                .and_then(|id| page.nodes.iter().find(|n| n.id == id))
-            {
-                parent = format!("n{}", container.id);
-                b.x -= container.bounds.x;
-                b.y -= container.bounds.y;
-            }
-            out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
-            escape_xml_attr(&node.label, &mut out);
-            out.push_str(&format!(
-                "\" style=\"{style}\" vertex=\"1\" parent=\"{parent}\"{collapsed}>\n\
-                 <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
-                 </mxCell>\n",
-                b.x, b.y, b.w, b.h
-            ));
-        }
-        for edge in &page.edges {
-            ensure!(
-                edge.label.len() <= crate::edit::MAX_LABEL_BYTES,
-                "edge label exceeds reader 4,096-byte cap"
-            );
-            let (sh, sa) = hex_rgba(edge.stroke.color);
-            let stroke_color = if edge.stroke.width == 0. { "none" } else { &sh };
-            let mut edge_style = if edge.orthogonal {
-                format!(
-                    "edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;strokeColor={stroke_color};strokeWidth={};fontSize=12;fontColor={sh};",
-                    edge.stroke.width
-                )
-            } else {
-                format!(
-                    "html=0;strokeColor={stroke_color};strokeWidth={};fontSize=12;fontColor={sh};",
-                    edge.stroke.width
-                )
-            };
-            let mut controls = edge.waypoints.clone();
-            if edge.curved {
-                edge_style.push_str("curved=1;");
-                if controls.is_empty() {
-                    // diagrams.net needs explicit control points even for automatic curves.
-                    let points = compute_edge_points(page, edge);
-                    if let (Some(&a), Some(&b)) = (points.first(), points.last()) {
-                        controls.extend(crate::edit::curve_controls(
-                            a,
-                            b,
-                            edge.from_node.is_some_and(|(_, p)| p.is_vertical()),
-                            edge.to_node.is_some_and(|(_, p)| p.is_vertical()),
-                        ));
-                        edge_style.push_str("rosoomAutoCurve=1;");
-                    }
-                }
-            }
-            let marker = |enabled: bool, kind: crate::Arrow| {
-                if !enabled {
-                    "none"
-                } else {
-                    match kind {
-                        crate::Arrow::Open => "open",
-                        crate::Arrow::Diamond => "diamond",
-                        crate::Arrow::Oval => "oval",
-                        crate::Arrow::Stealth => "classic",
-                        crate::Arrow::Triangle => "block",
-                    }
-                }
-            };
-            edge_style.push_str(&format!(
-                "startArrow={};endArrow={};",
-                marker(edge.stroke.start_arrow, edge.stroke.start_kind),
-                marker(edge.stroke.end_arrow, edge.stroke.end_kind)
-            ));
-            if !edge.stroke.dash.is_empty() {
-                edge_style.push_str("dashed=1;");
-            }
-            if edge.stroke.color[3] < 255 {
-                let opacity = (sa * 100.0).round() as u32;
-                if edge.stroke.width == 0. {
-                    edge_style.push_str(&format!("textOpacity={opacity};"));
-                } else {
-                    edge_style.push_str(&format!("strokeOpacity={opacity};textOpacity={opacity};"));
-                }
-            }
-            if let Some((_, port)) = edge.from_node {
-                let (ex, ey) = port.drawio_ratio();
-                edge_style.push_str(&format!("exitX={ex};exitY={ey};exitDx=0;exitDy=0;"));
-            }
-            if let Some((_, port)) = edge.to_node {
-                let (nx, ny) = port.drawio_ratio();
-                edge_style.push_str(&format!("entryX={nx};entryY={ny};entryDx=0;entryDy=0;"));
-            }
-            if let Some(rtl) = edge.rtl {
-                edge_style.push_str(if rtl {
-                    "textDirection=rtl;"
-                } else {
-                    "textDirection=ltr;"
-                });
-            }
-            let parent = edge.layer + 1;
-            let src_attr = edge
-                .from_node
-                .map(|(nid, _)| format!(" source=\"n{nid}\""))
-                .unwrap_or_default();
-            let tgt_attr = edge
-                .to_node
-                .map(|(nid, _)| format!(" target=\"n{nid}\""))
-                .unwrap_or_default();
-            out.push_str(&format!("        <mxCell id=\"e{}\" value=\"", edge.id));
-            escape_xml_attr(&edge.label, &mut out);
-            out.push_str(&format!(
-                "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
-                 <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
-            ));
-            if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point) {
-                out.push_str(&format!(
-                    "          <mxPoint x=\"{sx}\" y=\"{sy}\" as=\"sourcePoint\"/>\n"
-                ));
-            }
-            if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point) {
-                out.push_str(&format!(
-                    "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
-                ));
-            }
-            if !controls.is_empty() {
-                out.push_str("          <Array as=\"points\">\n");
-                for &(wx, wy) in &controls {
-                    out.push_str(&format!("            <mxPoint x=\"{wx}\" y=\"{wy}\"/>\n"));
-                }
-                out.push_str("          </Array>\n");
-            }
-            out.push_str("        </mxGeometry>\n        </mxCell>\n");
-        }
-        out.push_str("      </root>\n    </mxGraphModel>\n  </diagram>\n");
+        page.origin.write(&canonical_page(page, p_idx)?, &mut out)?;
         ensure!(
             out.len() <= MAX_DRAWIO_XML_BYTES,
             "serialized .drawio exceeds reader 2 MiB XML limit"

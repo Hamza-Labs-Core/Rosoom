@@ -172,7 +172,7 @@ fn dark_preview_and_old_signs() {
     assert!(
         write_drawio(&DiagramSession::from_drawio(old).unwrap())
             .unwrap()
-            .contains("rosoomSign=Database;")
+            .contains("shape=mxgraph.rosoom.Database;")
     );
 }
 
@@ -236,4 +236,125 @@ fn resource_uses_active_layer() {
     let n = &session.pages()[0].nodes[1];
     assert_eq!(n.layer, 1);
     assert_eq!(n.group_id, None);
+}
+
+#[test]
+fn release_license_matches_the_bundled_art() {
+    let notice = include_str!("../../packaging/KUBERNETES-LICENSE.txt");
+    assert!(
+        notice
+            .replace("\r\n", "\n")
+            .ends_with(&include_str!("../../assets/kubernetes/LICENSE").replace("\r\n", "\n"))
+    );
+    assert!(
+        include_str!("../../.github/workflows/release.yml")
+            .contains("packaging/KUBERNETES-LICENSE.txt")
+    );
+    assert!(
+        include_str!("../../rosoom-slint/src/viewer-window.slint")
+            .contains("text: root.kubernetes-license;")
+    );
+}
+
+#[test]
+fn resizing_cannot_turn_a_child_into_its_own_ancestor() {
+    let mut s = DiagramSession::new_blank(800., 600.).unwrap();
+    let outer = s
+        .add_frame(0, Box2::new(0., 0., 400., 400.), "Region")
+        .unwrap();
+    s.add_frame(0, Box2::new(50., 50., 300., 300.), "Cluster")
+        .unwrap();
+    s.resize_node(0, outer, Box2::new(60., 60., 100., 100.))
+        .unwrap();
+    s.move_node(0, outer, 1., 0.).unwrap();
+    assert_eq!(s.pages()[0].nodes[0].group_id, None);
+    let saved = write_drawio(&s).unwrap();
+    DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+}
+
+#[test]
+fn folded_children_stay_attached() {
+    let mut s = DiagramSession::new_blank(600., 400.).unwrap();
+    let frame = s
+        .add_frame(0, Box2::new(20., 20., 300., 250.), "Cluster")
+        .unwrap();
+    let c = s.drop_symbol(0, "Database", 60., 80., false).unwrap();
+    let other = s.drop_symbol(0, "Storage", 410., 80., false).unwrap();
+    s.fold_frame(0, frame, true).unwrap();
+    s.move_node(0, c, 0., 0.).unwrap();
+    s.align_nodes(0, &[c, other], AlignOp::Right).unwrap();
+    assert_eq!(s.pages()[0].nodes[1].group_id, Some(frame));
+    assert_eq!(s.pages()[0].nodes[1].bounds.x, 60.);
+}
+#[test]
+fn source_cells_keep_markup_colours_and_unedited_styles() {
+    let raw = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="k1" value="&lt;b&gt;API &amp;lt;v2&amp;gt;&lt;/b&gt;" style="aspect=fixed;sketch=0;html=1;dashed=0;fillColor=#d93025;strokeColor=#111111;shape=mxgraph.kubernetes.icon;prIcon=pod;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(raw.as_bytes()).unwrap();
+    let id = s.pages()[0].nodes[0].id;
+    assert_eq!(s.pages()[0].nodes[0].label, "API <v2>");
+    assert!(write_drawio(&s).unwrap().contains(raw));
+    s.rotate_node(0, id, 45.).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert!(saved.contains(&raw.replace("prIcon=pod;", "prIcon=pod;rotation=45;")));
+    assert_eq!(
+        DiagramSession::from_drawio(saved.as_bytes())
+            .unwrap()
+            .pages()[0]
+            .nodes[0]
+            .label,
+        "API <v2>"
+    );
+    s.set_node_label(0, id, "API <v3>", None).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert_eq!(
+        DiagramSession::from_drawio(saved.as_bytes())
+            .unwrap()
+            .pages()[0]
+            .nodes[0]
+            .label,
+        "API <v3>"
+    );
+}
+#[test]
+fn transparent_signs_retain_alpha_and_viewbox() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut s = DiagramSession::new_blank(400., 200.).unwrap();
+    let id = s.drop_symbol(0, "Database", 40., 40., false).unwrap();
+    s.set_node_style(0, id, None, Some([17, 34, 51, 128]), None)
+        .unwrap();
+    let xml = write_drawio(&s).unwrap();
+    let data = xml
+        .split_once("image=data:image/svg+xml,")
+        .unwrap()
+        .1
+        .split(';')
+        .next()
+        .unwrap();
+    let decoded = String::from_utf8(STANDARD.decode(data).unwrap()).unwrap();
+    assert!(decoded.contains(r#"viewBox="0 0 24 24""#));
+    assert!(decoded.contains(r#"stroke-opacity="0.5020""#));
+}
+#[test]
+fn portable_styles_and_runtime_art() {
+    use rosoom_core::cloud::Artwork;
+    let get = |code: &str| RESOURCES.iter().find(|i| i.id.as_ref() == code).unwrap();
+    let role = get("kubernetes.c-role");
+    assert!(
+        role.style
+            .contains("prIcon=c_role;fillColor=#326ce5;strokeColor=#ffffff;")
+    );
+    let vpa = get("kubernetes.vpa");
+    assert!(vpa.style.contains("rosoomKube=vpa;"));
+    let mut s = DiagramSession::new_blank(400., 200.).unwrap();
+    s.drop_icon(0, 0, vpa, 10., 10., false).unwrap();
+    let mut custom = role.clone();
+    custom.style = "shape=ellipse;fillColor=#eeeeee;strokeColor=#333333;".into();
+    custom.light=Artwork::Bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="8"/></svg>"#.as_slice().into());
+    let id = s.drop_icon(0, 0, &custom, 100., 40., true).unwrap();
+    s.rotate_node(0, id, 45.).unwrap();
+    s.set_node_ink(0, id, [200, 10, 10, 255]).unwrap();
+    let xml = write_drawio(&s).unwrap();
+    for key in ["rotation=45;", "textDirection=rtl;", "fontColor=#c80a0a;"] {
+        assert!(xml.contains(key));
+    }
 }
