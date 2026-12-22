@@ -1851,6 +1851,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "html-escape"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9356095b4b41197bba32173600e1582792cda618f65d12f68e2e77d273413c5"
+
+[[package]]
 name = "htmlparser"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2956,8 +2962,8 @@ dependencies = [
 
 [[package]]
 name = "nosos-text"
-version = "0.1.5"
-source = "git+https://github.com/Hamza-Labs-Core/Nosos?tag=v0.1.5#7c711e1824c8392f459d7e8879f23f80a1a4a063"
+version = "0.1.9"
+source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=dd99505fecb474f29cdb7685ac7dfb56e2e451c0#dd99505fecb474f29cdb7685ac7dfb56e2e451c0"
 dependencies = [
  "fontdb",
  "hyphenation",
@@ -3920,6 +3926,7 @@ dependencies = [
  "betteroffice-drawingml",
  "crc32fast",
  "flate2",
+ "html-escape",
  "percent-encoding",
  "roxmltree",
  "svgtypes",
@@ -3937,6 +3944,7 @@ dependencies = [
  "nosos-text",
  "resvg",
  "rosoom-core",
+ "roxmltree",
 ]
 
 [[package]]

@@ -129,7 +129,12 @@ fn edge_relative_label_and_offset() {
 #[test]
 fn cylinder_layers() {
     let p=parse(b"<mxGraphModel><mxCell vertex='1' style='cylinder;fillColor=#fff;strokeColor=#f00'><mxGeometry width='100' height='100'/></mxCell></mxGraphModel>").unwrap().pages.remove(0);
-    let canonical = preset("can", Box2::new(0., 0., 100., 100.), &[]).unwrap();
+    // draw.io draws the front of the lid over a single closed body.
+    let canonical = shapes::geometry("cylinder3", Box2::new(0., 0., 100., 100.))
+        .unwrap()
+        .layers;
+    assert_eq!(canonical.len(), 2);
+    assert!(canonical[0].fill.is_some() && canonical[1].fill.is_none());
     assert_eq!(canonical.len(), p.items.len());
     for (layer, item) in canonical.iter().zip(&p.items) {
         let Item::Shape(s) = item else { panic!() };
