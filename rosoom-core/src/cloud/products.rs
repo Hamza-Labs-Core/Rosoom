@@ -452,51 +452,18 @@ pub fn category(raw: &str) -> &'static str {
     }
     "Service"
 }
-pub(crate) fn badge(raw: &str) -> Option<String> {
+pub(crate) fn service_name(raw: &str, label: &str) -> Option<String> {
+    let (set, _) = product_key(raw)?;
+    if matches!(set, "kubernetes" | "local") {
+        return None;
+    }
     let name = display_name(raw)?;
-    let compact = match name.as_str() {
-        "Azure Storage Accounts" => "Storage",
-        "Azure SQL Database" => "SQL DB",
-        "Azure Virtual Machines" => "VM",
-        "Azure Virtual Network" => "VNet",
-        "Azure Kubernetes Service" => "AKS",
-        "Google Kubernetes Engine" => "GKE",
-        _ => name
-            .strip_prefix("Amazon ")
-            .or_else(|| name.strip_prefix("AWS "))
-            .unwrap_or(&name),
-    };
-    Some(compact.to_owned())
+    (!name.is_empty()
+        && !label
+            .lines()
+            .any(|line| line.trim().eq_ignore_ascii_case(&name)))
+    .then_some(name)
 }
-pub(crate) fn placeholder(
-    raw: &str,
-    b: Box2,
-    ink: crate::Color,
-    sign: crate::Color,
-) -> Result<Vec<Item>> {
-    use crate::{TextBox, preset};
-    let mut items = Vec::new();
-    for mut sh in preset("roundRect", b, &[("adj", 10000.)])? {
-        sh.fill = None;
-        if let Some(stroke) = &mut sh.stroke {
-            stroke.color = [133, 161, 196, 255];
-            stroke.width = 1.;
-        }
-        items.push(Item::Shape(sh));
-    }
-    let side = (b.h * 0.52).min(b.w * 0.8);
-    items.push(place(
-        colored_symbol(category(raw), sign)?,
-        Box2::new(b.center().0 - side / 2., b.y + b.h * 0.05, side, side),
-    ));
-    if let Some(name) = badge(raw) {
-        items.push(Item::Text(TextBox {
-            bounds: Box2::new(b.x, b.y + b.h * 0.58, b.w, b.h * 0.4),
-            text: name,
-            size: (b.w / 9.).clamp(8., 13.),
-            color: ink,
-            ..Default::default()
-        }));
-    }
-    Ok(items)
+pub(crate) fn placeholder(raw: &str, b: Box2, sign: crate::Color) -> Result<Item> {
+    Ok(place(colored_symbol(category(raw), sign)?, b))
 }

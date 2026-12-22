@@ -345,12 +345,8 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         } else if let Some(icon) = icon {
             p.items.push(crate::cloud::place(icon.light.load()?, b));
         } else if product.is_some() {
-            p.items.extend(crate::cloud::placeholder(
-                raw,
-                b,
-                crate::INK,
-                crate::cloud::SIGN_INK,
-            )?);
+            p.items
+                .push(crate::cloud::placeholder(raw, b, crate::cloud::SIGN_INK)?);
         } else if let Some(url) = st.get("image") {
             reference(d, &mut p, b, url, false)?
         } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
@@ -411,13 +407,20 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         caption(
             &mut p,
             if icon.is_some() || sign.is_some() || product.is_some() {
-                crate::cloud::caption(b)
+                crate::cloud::caption(b, raw)
             } else {
                 b
             },
             cell_label(c),
             &st,
         )?;
+        if let Some(service) = crate::cloud::service_name(raw, cell_label(c)) {
+            let mut bounds = crate::cloud::caption(b, raw);
+            if !cell_label(c).trim().is_empty() {
+                bounds.y += st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.) * 1.28;
+            }
+            caption(&mut p, bounds, &service, &st)?;
+        }
         if let Some(rot) = rot {
             let items = p.items.split_off(item_start);
             if !items.is_empty() {

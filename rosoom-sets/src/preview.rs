@@ -41,142 +41,219 @@ fn offline_lifecycle() -> Result<()> {
     Ok(())
 }
 
-const INK: Color = [235, 239, 246, 255];
-const QUIET: Color = [173, 185, 200, 255];
-const ACCENT: Color = [61, 211, 216, 255];
 fn rect(p: &mut Page, b: Box2, c: Color) -> Result<()> {
-    let mut shape = preset("roundRect", b, &[("adj", 6500.)])?.remove(0);
+    let mut shape = preset("roundRect", b, &[("adj", 3200.)])?.remove(0);
     shape.recolor(c);
     shape.stroke = None;
     p.items.push(Item::Shape(shape));
     Ok(())
-}
-fn label(p: &mut Page, b: Box2, s: &str, size: f32, color: Color, bold: bool) {
-    p.items.push(Item::Text(TextBox {
-        bounds: b,
-        text: s.into(),
-        size,
-        color,
-        bold,
-        align: Align::Left,
-        ..Default::default()
-    }));
 }
 #[test]
 fn consent_page() -> Result<()> {
     let Some(path) = std::env::var_os("ROSOOM_SHEET") else {
         return Ok(());
     };
-    let mut p = Page::new("Official sets", 1024., 576.);
-    rect(
-        &mut p,
-        Box2::new(-100., -100., 1224., 776.),
-        [25, 29, 36, 255],
-    )?;
-    label(
-        &mut p,
-        Box2::new(40., 28., 800., 40.),
-        "Get the official set",
-        27.,
-        INK,
-        true,
-    );
-    label(
-        &mut p,
-        Box2::new(40., 75., 900., 26.),
-        "Only diagrams you open on this device can use your installed sets.",
-        15.,
-        QUIET,
-        false,
-    );
     let state = SetPage {
         source: &SOURCES[0],
         saved_bytes: None,
     };
-    for (i, src) in SOURCES.iter().enumerate() {
-        let y = 133. + i as f32 * 54.;
-        if src.id == state.source.id {
-            rect(&mut p, Box2::new(36., y, 270., 44.), [32, 61, 70, 255])?;
-        }
-        label(
-            &mut p,
-            Box2::new(52., y, 256., 44.),
-            src.maker,
-            16.,
-            if i == 0 { ACCENT } else { INK },
-            i == 0,
-        );
-    }
-    rect(&mut p, Box2::new(334., 126., 650., 410.), [36, 42, 52, 255])?;
     let src = state.source;
-    label(
-        &mut p,
-        Box2::new(366., 152., 580., 34.),
-        src.maker,
-        22.,
-        INK,
-        true,
-    );
-    let host = src
-        .archive
-        .unwrap_or(src.terms)
-        .split('/')
-        .nth(2)
-        .unwrap_or_default();
-    label(
-        &mut p,
-        Box2::new(366., 201., 575., 26.),
-        &format!("{host}    ·    {}", state.size_label()),
-        15.,
-        QUIET,
-        false,
-    );
-    label(
-        &mut p,
-        Box2::new(366., 253., 570., 72.),
-        src.sentence,
-        17.,
-        INK,
-        false,
-    );
-    label(
-        &mut p,
-        Box2::new(366., 332., 585., 28.),
-        src.terms,
-        15.,
-        ACCENT,
-        false,
-    );
-    label(
-        &mut p,
-        Box2::new(366., 388., 580., 28.),
-        "Nothing downloads until you agree.",
-        14.,
-        QUIET,
-        false,
-    );
-    rect(&mut p, Box2::new(366., 452., 209., 48.), ACCENT)?;
-    label(
-        &mut p,
-        Box2::new(386., 452., 185., 48.),
-        "I agree, download",
-        17.,
-        [18, 36, 44, 255],
-        true,
-    );
-    rect(&mut p, Box2::new(592., 452., 233., 48.), [54, 63, 76, 255])?;
-    label(
-        &mut p,
-        Box2::new(612., 452., 215., 48.),
-        "Use a downloaded file",
-        17.,
-        INK,
-        true,
-    );
-    let pix = rosoom_render::render(&p, 1024, 576, &rosoom_render::LocalText)?;
-    std::fs::write(
-        std::path::Path::new(&path).with_file_name("sets.png"),
-        pix.encode_png()?,
-    )?;
+    for ar in [false, true] {
+        for dark in [false, true] {
+            let mut p = Page::new("Official sets", 1024., 576.);
+            let tr = |en: &'static str, arabic: &'static str| if ar { arabic } else { en };
+            let b = |x: f32, y: f32, w: f32, h: f32| {
+                Box2::new(if ar { 1024. - x - w } else { x }, y, w, h)
+            };
+            let choose = |a: Color, z: Color| if dark { a } else { z };
+            let ink = choose([235, 239, 246, 255], [29, 47, 70, 255]);
+            let quiet = choose([183, 196, 209, 255], [74, 92, 113, 255]);
+            let accent = choose([61, 211, 216, 255], [0, 105, 120, 255]);
+            let label = |p: &mut Page,
+                         bounds: Box2,
+                         s: &str,
+                         size: f32,
+                         color: Color,
+                         bold: bool,
+                         center: bool| {
+                let rtl = s.chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c));
+                let align = if center {
+                    Align::Center
+                } else if ar {
+                    Align::Right
+                } else {
+                    Align::Left
+                };
+                p.items.push(Item::Text(TextBox {
+                    bounds,
+                    text: s.into(),
+                    size,
+                    color,
+                    bold,
+                    align,
+                    rtl: Some(rtl),
+                    ..Default::default()
+                }));
+            };
+            rect(
+                &mut p,
+                Box2::new(-100., -100., 1224., 776.),
+                choose([25, 29, 36, 255], [242, 246, 250, 255]),
+            )?;
+            label(
+                &mut p,
+                b(40., 28., 900., 40.),
+                tr("Get the official set", "تنزيل الأيقونات الرسمية"),
+                27.,
+                ink,
+                true,
+                false,
+            );
+            label(
+                &mut p,
+                b(40., 75., 940., 32.),
+                tr(
+                    "Add official logos to Rosoom on this computer. The files come directly from the maker.",
+                    "أضف الشعارات الرسمية إلى رسوم على هذا الجهاز. تُنزّل الملفات مباشرة من موقع الشركة.",
+                ),
+                16.,
+                quiet,
+                false,
+                false,
+            );
+            for (i, item) in SOURCES.iter().enumerate() {
+                let y = 133. + i as f32 * 54.;
+                if item.id == src.id {
+                    rect(
+                        &mut p,
+                        b(36., y, 270., 44.),
+                        choose([32, 61, 70, 255], [212, 238, 241, 255]),
+                    )?;
+                }
+                label(
+                    &mut p,
+                    b(52., y, 244., 44.),
+                    item.maker,
+                    16.,
+                    if i == 0 { accent } else { ink },
+                    i == 0,
+                    false,
+                );
+            }
+            rect(
+                &mut p,
+                b(334., 126., 650., 410.),
+                choose([36, 42, 52, 255], [255; 4]),
+            )?;
+            label(
+                &mut p,
+                b(366., 149., 580., 34.),
+                src.maker,
+                22.,
+                ink,
+                true,
+                false,
+            );
+            let host = src
+                .archive
+                .unwrap_or(src.terms)
+                .split('/')
+                .nth(2)
+                .unwrap_or_default();
+            label(
+                &mut p,
+                b(366., 193., 575., 26.),
+                host,
+                15.,
+                quiet,
+                false,
+                false,
+            );
+            label(
+                &mut p,
+                b(366., 222., 575., 26.),
+                &state.size_label(ar),
+                15.,
+                quiet,
+                false,
+                false,
+            );
+            label(
+                &mut p,
+                b(366., 267., 580., 24.),
+                &src.attribution(ar),
+                15.,
+                quiet,
+                true,
+                false,
+            );
+            label(
+                &mut p,
+                b(366., 295., 582., 61.),
+                &format!("“{}”", src.sentence),
+                17.,
+                ink,
+                false,
+                false,
+            );
+            label(
+                &mut p,
+                b(366., 365., 585., 28.),
+                src.terms,
+                15.,
+                accent,
+                false,
+                false,
+            );
+            label(
+                &mut p,
+                b(366., 404., 580., 28.),
+                tr(
+                    "Nothing downloads until you agree.",
+                    "لن يبدأ التنزيل إلا بعد موافقتك.",
+                ),
+                14.,
+                quiet,
+                false,
+                false,
+            );
+            let primary = b(366., 452., 209., 48.);
+            rect(&mut p, primary, accent)?;
+            label(
+                &mut p,
+                primary,
+                tr("I agree, download", "أوافق، ابدأ التنزيل"),
+                17.,
+                choose([18, 36, 44, 255], [255; 4]),
+                true,
+                true,
+            );
+            let secondary = b(592., 452., 233., 48.);
+            rect(
+                &mut p,
+                secondary,
+                choose([54, 63, 76, 255], [229, 236, 243, 255]),
+            )?;
+            label(
+                &mut p,
+                secondary,
+                tr("Use a downloaded file", "استخدم ملفًا سبق تنزيله"),
+                17.,
+                ink,
+                true,
+                true,
+            );
+            let pix = rosoom_render::render(&p, 1024, 576, &rosoom_render::LocalText)?;
+            let name = format!(
+                "sets-{}-{}.png",
+                tr("en", "ar"),
+                if dark { "dark" } else { "light" }
+            );
+            std::fs::write(
+                std::path::Path::new(&path).with_file_name(name),
+                pix.encode_png()?,
+            )?;
+        }
+    }
     Ok(())
 }

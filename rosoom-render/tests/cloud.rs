@@ -94,6 +94,23 @@ fn regional_service() -> anyhow::Result<()> {
             assert_eq!(page.edges.len(), 12);
             for edge in &page.edges {
                 assert!(edge.from_node.is_some() && edge.to_node.is_some());
+                if !edge.stroke.dash.is_empty() {
+                    let points = saved.resolve_edge_points(0, edge.id).unwrap();
+                    assert!(
+                        points
+                            .windows(2)
+                            .all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1)
+                    );
+                }
+            }
+            if provider != "region" {
+                let service = if provider == "aws" {
+                    "Amazon RDS"
+                } else {
+                    "Azure SQL Database"
+                };
+                assert!(write::write_svg(&saved, 0)?.contains(service));
+                assert!(!xml.contains(service));
             }
             let e = &page.edges[0];
             let before = s.resolve_edge_points(0, e.id).unwrap();

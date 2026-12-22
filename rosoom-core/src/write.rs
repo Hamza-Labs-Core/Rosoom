@@ -228,19 +228,9 @@ pub fn write_svg_with_options(
         if let Some(tree) = node.logo()? {
             svg_logo(&mut out, &tree, b, node.id)?;
         } else if let Some(raw) = node.cloud_style.as_deref() {
-            let side = (b.h * 0.52).min(b.w * 0.8);
             let sign =
                 crate::cloud::colored_symbol(crate::cloud::category(raw), options.frame_ink(page))?;
-            svg_logo(
-                &mut out,
-                &sign,
-                crate::Box2::new(cx - side / 2., b.y + b.h * 0.05, side, side),
-                node.id,
-            )?;
-            let color = hex_rgba(node.text_color).0;
-            out.push_str(&format!(r##"<rect x="{}" y="{}" width="{}" height="{}" rx="6" stroke="#85a1c4" fill="none"/><text x="{cx}" y="{}" text-anchor="middle" font-size="{}" fill="{color}">"##,b.x,b.y,b.w,b.h,b.y+b.h*0.84,(b.w/9.).clamp(8.,13.)));
-            escape_xml_text(&crate::cloud::badge(raw).unwrap_or_default(), &mut out);
-            out.push_str("</text>");
+            svg_logo(&mut out, &sign, b, node.id)?;
         } else {
             match node.kind {
                 NodeKind::Rectangle => {
@@ -341,6 +331,16 @@ pub fn write_svg_with_options(
                 node.font_size
             ));
             escape_xml_text(&node.label, &mut out);
+            out.push_str("</text>");
+        }
+        if let Some(service) = node.service_name() {
+            let (x, mut y) = node.caption_bounds().center();
+            if !node.label.trim().is_empty() {
+                y += node.font_size * 1.28;
+            }
+            let (color, alpha) = hex_rgba(node.text_color);
+            out.push_str(&format!(r#"<text x="{x}" y="{y}" text-anchor="middle" dominant-baseline="central" font-size="{}" fill="{color}" fill-opacity="{alpha:.3}" direction="ltr">"#,node.font_size));
+            escape_xml_text(&service, &mut out);
             out.push_str("</text>");
         }
         out.push_str("</g>\n");

@@ -14,6 +14,23 @@ pub struct Source {
     // None means the maker requires a visit to its own page.
     pub archive: Option<&'static str>,
 }
+impl Source {
+    pub fn attribution(&self, ar: bool) -> String {
+        let (en, arabic) = match self.id {
+            "aws" => ("Amazon", "أمازون"),
+            "azure" | "microsoft" => ("Microsoft", "مايكروسوفت"),
+            "gcp" => ("Google", "جوجل"),
+            "oci" => ("Oracle", "أوراكل"),
+            "cisco" => ("Cisco", "سيسكو"),
+            _ => (self.maker, self.maker),
+        };
+        if ar {
+            format!("من شروط {arabic}")
+        } else {
+            format!("From {en}’s terms")
+        }
+    }
+}
 pub static SOURCES: &[Source] = &[
     Source {
         id: "aws",
@@ -68,7 +85,7 @@ pub static SOURCES: &[Source] = &[
         archive: None,
     },
 ];
-pub const LIMIT: usize = 128 * 1024 * 1024;
+pub const LIMIT: usize = 128_000_000;
 pub enum Action<'a> {
     AgreeAndDownload,
     UseDownloadedFile(&'a Path),
@@ -221,10 +238,11 @@ impl SetPage {
             saved_bytes,
         })
     }
-    pub fn size_label(&self) -> String {
+    pub fn size_label(&self, ar: bool) -> String {
         match self.saved_bytes {
             Some(bytes) => format!("{bytes} bytes on disk"),
-            None => format!("Size unknown · {} MiB limit", LIMIT / 1048576),
+            None if ar => "بحد أقصى 128 ميغابايت".into(),
+            None => "Up to 128 MB".into(),
         }
     }
     pub fn remove(&self, dir: &Path) -> Result<()> {

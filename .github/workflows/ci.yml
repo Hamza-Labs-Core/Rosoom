@@ -24,7 +24,7 @@ jobs:
           name: cloud-diagrams
           path: |
             ${{ runner.temp }}/sheet.png
-            ${{ runner.temp }}/sets.png
+            ${{ runner.temp }}/sets-*.png
             ${{ runner.temp }}/paste-*.png
             ${{ runner.temp }}/region-*.png
             ${{ runner.temp }}/aws-*.png

@@ -1664,10 +1664,9 @@ impl DiagramPage {
             } else if let Some(icon) = icon {
                 group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
             } else if let Some(raw) = node.cloud_style.as_deref() {
-                group_items.extend(crate::cloud::placeholder(
+                group_items.push(crate::cloud::placeholder(
                     raw,
                     node.bounds,
-                    node.text_color,
                     ink.unwrap_or(if node.text_color[0] > 150 {
                         crate::cloud::DARK_SIGN_INK
                     } else {
@@ -1745,6 +1744,20 @@ impl DiagramPage {
                     color: node.text_color,
                     rtl: node.rtl,
                     ..TextBox::default()
+                }));
+            }
+            if let Some(name) = node.service_name() {
+                let mut bounds = node.caption_bounds();
+                if !node.label.trim().is_empty() {
+                    bounds.y += node.font_size * 1.28;
+                }
+                group_items.push(Item::Text(TextBox {
+                    bounds,
+                    text: name,
+                    color: node.text_color,
+                    size: node.font_size,
+                    rtl: Some(false),
+                    ..Default::default()
                 }));
             }
             if !group_items.is_empty() {
@@ -1955,9 +1968,12 @@ impl DiagramNode {
             .map(|icon| icon.light.load())
             .transpose()
     }
+    pub(crate) fn service_name(&self) -> Option<String> {
+        crate::cloud::service_name(self.cloud_style.as_deref()?, &self.label)
+    }
     pub(crate) fn caption_bounds(&self) -> Box2 {
-        if self.cloud_style.is_some() {
-            crate::cloud::caption(self.bounds)
+        if let Some(raw) = self.cloud_style.as_deref() {
+            crate::cloud::caption(self.bounds, raw)
         } else if self.frame.is_some() {
             Box2 {
                 h: 36.,

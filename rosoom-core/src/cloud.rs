@@ -169,8 +169,14 @@ pub fn resolve(key: &str) -> Option<&'static Icon> {
         .iter()
         .find(|i| i.drawio.iter().any(|alias| &**alias == key))
 }
-pub(crate) fn caption(b: Box2) -> Box2 {
-    Box2::new(b.center().0 - 90., b.y + b.h, 180., 36.)
+pub(crate) fn caption(b: Box2, raw: &str) -> Box2 {
+    let top = raw.split(';').any(|kv| kv == "verticalLabelPosition=top");
+    Box2::new(
+        b.center().0 - 90.,
+        if top { b.y - 36. } else { b.y + b.h },
+        180.,
+        36.,
+    )
 }
 pub(crate) fn place(tree: SvgTree, b: Box2) -> Item {
     let size = tree.size();
