@@ -307,7 +307,7 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
                     out.push_str(&format!(
                         r#"<tspan x="{cx}" dy="{}" font-family="Alexandria" font-size="{}">"#,
                         1.37 * node.font_size,
-                        0.78 * node.font_size
+                        0.72 * node.font_size
                     ));
                     escape_xml_text(rest, &mut out);
                     out.push_str("</tspan>");

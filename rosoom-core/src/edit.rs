@@ -1689,10 +1689,10 @@ impl DiagramPage {
                         bounds: sub,
                         text: rest.into(),
                         font: "Alexandria".into(),
-                        size: (node.font_size * 0.78).max(1.),
+                        size: (node.font_size * 0.72).max(1.),
                         color: match (node.fill, node.text_color) {
                             (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
-                            (Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [174, 193, 212, 255],
+                            (Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
                             _ => node.text_color,
                         },
                         rtl: node.rtl,
