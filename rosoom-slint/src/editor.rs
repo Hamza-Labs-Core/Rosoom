@@ -160,9 +160,29 @@ struct PendingEdit {
 
 // Split only unusually large visible areas. Each render stays within the
 // renderer’s 8 Mi-pixel budget, regardless of the document size or zoom.
-fn raster_tiles(page: &rosoom_core::Page, scale: f32, crop: &Crop) -> Result<ModelRc<RasterTile>> {
+const MAX_VIEW_PIXELS: i64 = 32 * 1024 * 1024;
+struct Pixels {
+    left: i32,
+    top: i32,
+    buffer: SharedPixelBuffer<slint::Rgba8Pixel>,
+}
+
+fn images(tiles: Vec<Pixels>) -> ModelRc<RasterTile> {
+    model(tiles.into_iter().map(|tile| RasterTile {
+        left: tile.left,
+        top: tile.top,
+        art: Image::from_rgba8_premultiplied(tile.buffer),
+    }))
+}
+
+fn raster_tiles(
+    page: &rosoom_core::Page,
+    scale: f32,
+    crop: &Crop,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<Pixels>> {
     ensure!(
-        crop.w > 0 && crop.h > 0 && i64::from(crop.w) * i64::from(crop.h) <= 32 * 1024 * 1024,
+        crop.w > 0 && crop.h > 0 && i64::from(crop.w) * i64::from(crop.h) <= MAX_VIEW_PIXELS,
         "viewport too large"
     );
     let mut tiles = Vec::new();
@@ -187,29 +207,59 @@ fn raster_tiles(page: &rosoom_core::Page, scale: f32, crop: &Crop) -> Result<Mod
                     -(top as f32),
                 ),
                 &rosoom_render::LocalText,
-                &|| false,
+                cancel,
                 true,
             )?;
             ensure!(!frame.partial, "incomplete preview");
-            tiles.push(RasterTile {
+            tiles.push(Pixels {
                 left,
                 top,
-                art: Image::from_rgba8_premultiplied(SharedPixelBuffer::clone_from_slice(
-                    frame.pixmap.data(),
-                    w,
-                    h,
-                )),
+                buffer: SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
             });
         }
     }
-    Ok(ModelRc::new(VecModel::from(tiles)))
+    Ok(tiles)
+}
+
+struct Rendered {
+    key: (u64, usize, bool, bool),
+    page: Arc<rosoom_core::Page>,
+    scale: f32,
+    area: Crop,
+}
+
+impl Rendered {
+    fn covers(&self, scale: f32, view: &Crop) -> bool {
+        let area = &self.area;
+        self.scale == scale
+            && area.left <= view.left
+            && area.top <= view.top
+            && area.left + area.w >= view.left + view.w
+            && area.top + area.h >= view.top + view.h
+    }
+}
+
+fn with_margin(view: Crop, page: &DiagramPage, scale: f32) -> Crop {
+    let dx = view.w / 4;
+    let dy = view.h / 4;
+    let left = (view.left - dx).max(0);
+    let top = (view.top - dy).max(0);
+    let right = (view.left + view.w + dx).min((page.width * scale).round().max(1.) as i32);
+    let bottom = (view.top + view.h + dy).min((page.height * scale).round().max(1.) as i32);
+    let w = right - left;
+    let h = bottom - top;
+    if i64::from(w) * i64::from(h) > MAX_VIEW_PIXELS {
+        view
+    } else {
+        Crop { left, top, w, h }
+    }
 }
 
 struct Editor {
     session: DiagramSession,
     page: usize,
     cursor: Cursor,
-    rendered: Option<(u64, usize, bool, u32, Crop)>,
+    rendered: Option<Rendered>,
     /// Uncommitted inspector drafts, at most one per field, oldest first.
     pending: Vec<PendingEdit>,
     install_dir: Option<PathBuf>,
@@ -361,20 +411,31 @@ impl Editor {
             self.session.revision(),
             target_page,
             ui.get_dark(),
-            raster_scale.to_bits(),
-            crop.clone(),
+            ui.get_rtl(),
         );
-        let new_frame = if self.rendered.as_ref() != Some(&key) {
-            // Render the candidate page before mutating any UI page/selection state so
-            // failed switches or edits never pair old pixels with new page controls.
-            let p = if ui.get_dark() && page.background_color().is_none() {
-                lower(&dark_page(page))?
-            } else {
-                lower(page)?
-            };
-            Some(raster_tiles(&p, raster_scale, &crop)?)
-        } else {
+        let cached = self.rendered.as_ref().filter(|r| r.key == key);
+        let new_frame = if cached.is_some_and(|r| r.covers(raster_scale, &crop)) {
             None
+        } else {
+            // Keep the last successful frame until both lowering and painting succeed.
+            let lowered = if let Some(r) = cached {
+                Arc::clone(&r.page)
+            } else if ui.get_dark() && page.background_color().is_none() {
+                Arc::new(lower(&dark_page(page))?)
+            } else {
+                Arc::new(lower(page)?)
+            };
+            let area = with_margin(crop, page, raster_scale);
+            let tiles = images(raster_tiles(&lowered, raster_scale, &area, &|| false)?);
+            Some((
+                tiles,
+                Rendered {
+                    key,
+                    page: lowered,
+                    scale: raster_scale,
+                    area,
+                },
+            ))
         };
         self.page = target_page;
         let page = &self.session.pages()[self.page];
@@ -446,12 +507,14 @@ impl Editor {
                 angle: (v - y).atan2(u - x).to_degrees(),
             }
         })));
-        if let Some(frame) = new_frame {
+        if let Some((frame, rendered)) = new_frame {
             ui.set_pages(model(
                 self.session.pages().iter().map(|p| p.name.as_str().into()),
             ));
+            ui.set_zoom_preview(false);
+            ui.set_painted_scale(raster_scale);
             ui.set_tiles(frame);
-            self.rendered = Some(key);
+            self.rendered = Some(rendered);
         }
         Ok(())
     }
@@ -1168,10 +1231,11 @@ fn editor_internal(
         let weak = ui.as_weak();
         let handle = update_handle.clone();
         ui.on_refresh_language(move || {
-            if let Some(w) = weak.upgrade()
-                && let Some(h) = handle.as_ref()
-            {
-                h.refresh_language(w.get_rtl());
+            if let Some(w) = weak.upgrade() {
+                if let Some(h) = handle.as_ref() {
+                    h.refresh_language(w.get_rtl());
+                }
+                w.invoke_refresh_view();
             }
         });
     }
@@ -1315,12 +1379,98 @@ fn editor_internal(
         };
     }
     {
+        // One worker and one completion per window. Coalesce wheel events and
+        // discard obsolete pixels before touching the current page.
+        let (send, recv) = std::sync::mpsc::sync_channel::<(Rendered, Result<Vec<Pixels>>)>(1);
+        let busy = Rc::new(RefCell::new(None::<(Arc<AtomicBool>, f32)>));
+        let pending = busy.clone();
+        let weak = ui.as_weak();
+        let finish_state = state.clone();
+        ui.on_zoom_ready(move || {
+            let Ok((paint, result)) = recv.try_recv() else {
+                return;
+            };
+            let cancelled = pending
+                .borrow_mut()
+                .take()
+                .is_some_and(|(c, _)| c.load(Ordering::Acquire));
+            let Some(w) = weak.upgrade() else { return };
+            let mut s = finish_state.borrow_mut();
+            if !w.get_zoom_preview() {
+                return;
+            }
+            let current = s
+                .rendered
+                .as_ref()
+                .is_some_and(|old| Arc::ptr_eq(&old.page, &paint.page))
+                && paint.covers(w.get_raster_scale(), &w.get_crop());
+            if current && let Ok(tiles) = result {
+                w.set_tiles(images(tiles));
+                w.set_painted_scale(paint.scale);
+                s.rendered = Some(paint);
+                w.set_zoom_preview(false);
+                return;
+            }
+            if !cancelled && current {
+                // Do not retry a failed paint in an unbounded loop.
+                w.set_zoom_preview(false);
+                return;
+            }
+            drop(s);
+            w.invoke_refresh_view();
+        });
+
         let weak = ui.as_weak();
         let state = state.clone();
         ui.on_refresh_view(move || {
             if let Some(w) = weak.upgrade()
                 && let Ok(mut s) = state.try_borrow_mut()
             {
+                let scale = w.get_raster_scale();
+                let view = w.get_crop();
+                if let Some(r) = s
+                    .rendered
+                    .as_ref()
+                    .filter(|r| r.key == (s.session.revision(), s.page, w.get_dark(), w.get_rtl()))
+                {
+                    if r.covers(scale, &view) {
+                        w.set_zoom_preview(false);
+                        return;
+                    }
+                    if w.get_zoom_preview() {
+                        if let Some((cancel, active_scale)) = busy.borrow().as_ref() {
+                            if *active_scale != scale {
+                                cancel.store(true, Ordering::Release);
+                            }
+                            return;
+                        }
+                        let paint = Rendered {
+                            key: r.key,
+                            page: r.page.clone(),
+                            scale,
+                            area: with_margin(view, s.active(), scale),
+                        };
+                        let cancel = Arc::new(AtomicBool::new(false));
+                        *busy.borrow_mut() = Some((cancel.clone(), scale));
+                        let tx = send.clone();
+                        let weak = weak.clone();
+                        if std::thread::Builder::new()
+                            .spawn(move || {
+                                let pixels =
+                                    raster_tiles(&paint.page, paint.scale, &paint.area, &|| {
+                                        cancel.load(Ordering::Acquire)
+                                    });
+                                if tx.send((paint, pixels)).is_ok() {
+                                    let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_zoom_ready());
+                                }
+                            })
+                            .is_ok()
+                        {
+                            return;
+                        }
+                        busy.borrow_mut().take();
+                    }
+                }
                 let _ = s.sync(&w);
                 if !s.pending.is_empty() {
                     w.set_dirty(true);

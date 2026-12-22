@@ -753,6 +753,10 @@ fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
     for (width, height, percent, raster_width) in [(1440, 900, 95, 962), (1024, 700, 54, 546)] {
         ui.window().set_size(PhysicalSize::new(width, height));
         ui.invoke_fit();
+        // This backend has no event loop to deliver the asynchronous fit.
+        // Render the final geometry now. zoom_worker tests interactive delivery.
+        ui.set_zoom_preview(false);
+        ui.invoke_refresh_view();
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
         assert_eq!(ui.get_zoom_percent(), percent);
         assert_eq!(ui.get_frame().size().width, raster_width);
@@ -821,9 +825,12 @@ fn zoom_clips_at_native_resolution_across_monitors() {
             let left = (-offset).max(0.);
             let visible = page.min(stage.round() - offset) - left;
             let tile = ui.get_tiles().row_data(0).unwrap();
-            assert_eq!(tile.left, left as i32);
-            assert_eq!(tile.art.size().width, visible as u32);
-            assert_eq!(tile.art.size().height, ui.get_crop().h as u32);
+            let crop = ui.get_crop();
+            assert_eq!(crop.left, left as i32);
+            assert_eq!(crop.w, visible as i32);
+            assert!(tile.left <= crop.left && tile.top <= crop.top);
+            assert!(tile.left + tile.art.size().width as i32 >= crop.left + crop.w);
+            assert!(tile.top + tile.art.size().height as i32 >= crop.top + crop.h);
             let selection = ui.get_boxes().row_data(0).unwrap();
             // Measure the rendered shape independently of the overlay. Half
             // coverage locates the edge to the nearest physical pixel.
@@ -838,10 +845,56 @@ fn zoom_clips_at_native_resolution_across_monitors() {
             for (edge, actual) in [(selection.left, start), (selection.left + selection.w, end)] {
                 let frame = edge * ui.get_scale() * dpi;
                 assert!(
-                    (frame - (actual as f32 + left)).abs() <= 0.501,
-                    "zoom {zoom} at {dpi}: expected {frame}, got {actual} + {left}"
+                    (frame - (actual as f32 + tile.left as f32)).abs() <= 0.501,
+                    "zoom {zoom} at {dpi}: expected {frame}, got {actual} + {}",
+                    tile.left
                 );
             }
         }
     }
+}
+
+#[test]
+fn pan_reuses_tiles_until_the_view_leaves_the_margin() {
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.set_zoom(8.);
+    let pan = |x| {
+        ui.set_pan_x(x);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(17));
+        ui.get_tiles()
+    };
+    let initial = pan(0.);
+    assert!(initial == pan(64.));
+    assert!(initial != pan(400.));
+}
+
+#[test]
+fn cached_pixels_follow_document_history_page_theme_language_and_scale() {
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1024, 700));
+    ui.invoke_refresh_view();
+    let mut last = ui.get_tiles();
+    let mut replaced = |label| {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+        let current = ui.get_tiles();
+        assert!(last != current, "stale pixels after {label}");
+        last = current;
+    };
+    ui.invoke_insert(0);
+    replaced("edit");
+    ui.invoke_command(Command::Undo);
+    replaced("undo");
+    ui.invoke_command(Command::Redo);
+    replaced("redo");
+    ui.invoke_toggle_theme();
+    replaced("theme");
+    ui.invoke_toggle_language();
+    replaced("language");
+    ui.invoke_command(Command::AddPage);
+    replaced("add page");
+    ui.invoke_switch_page(0);
+    replaced("switch page");
+    ui.set_zoom(2.);
+    replaced("scale");
 }
