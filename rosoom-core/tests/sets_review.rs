@@ -466,3 +466,94 @@ fn installed_art_does_not_inherit_placeholder_transforms() {
     assert_eq!(reopened.pages()[0].nodes[0].rotation_deg, 0.);
     assert!(write_svg(&reopened, 0).unwrap().contains("#123456"));
 }
+
+#[test]
+fn imported_rotation_is_only_suppressed_for_display() {
+    let raw = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" vertex="1" parent="1" style="shape=mxgraph.aws4.s3;rotation=90;flipH=1;"><mxGeometry x="80" y="60" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(raw.as_bytes()).unwrap();
+    let (_, mut set) = edited_fallback();
+    s.apply_icons(&mut set, false);
+    let n = &s.pages()[0].nodes[0];
+    assert!(n.is_official_logo());
+    assert_eq!(n.rotation_deg, 0.);
+    assert!(write_drawio(&s).unwrap().contains(raw));
+    assert!(!write_svg(&s, 0).unwrap().contains("rotate("));
+}
+#[test]
+fn azure_logo_keeps_orientation_while_other_nodes_rotate() {
+    let mut s = DiagramSession::new_blank(500., 300.).unwrap();
+    let product = PRODUCTS
+        .iter()
+        .find(|p| p.style.contains("azure.virtual_machines;"))
+        .unwrap();
+    let logo = s.drop_product(0, 0, product, 40., 40., true).unwrap();
+    let sign = s.drop_symbol(0, "Database", 220., 40., false).unwrap();
+    let zip = make_zip(&[("virtual_machines.svg", SIMPLE_SVG)]);
+    s.apply_icons(
+        &mut Library::from_zip("azure", &zip, |_, _| true).unwrap(),
+        false,
+    );
+    for id in [logo, sign] {
+        s.rotate_node(0, id, 90.).unwrap();
+    }
+    assert!(s.pages()[0].nodes[0].is_official_logo());
+    assert_eq!(s.pages()[0].nodes[0].rotation_deg, 0.);
+    assert_eq!(s.pages()[0].nodes[1].rotation_deg, 90.);
+    assert_eq!(write_svg(&s, 0).unwrap().matches("rotate(").count(), 1);
+    let saved = write_drawio(&s).unwrap();
+    assert_eq!(saved.matches("rotation=90;").count(), 1);
+}
+#[test]
+fn invalid_optional_hints_do_not_block_a_picture() {
+    let (xml, _) = edited_fallback();
+    for value in ["bad", "NaN", "inf", "-1", "1e30"] {
+        let xml = xml.replace(
+            "rosoomPadX=8;",
+            &format!("rosoomPadX={value};rosoomStroke=bad;rosoomAutoCurve=bad;"),
+        );
+        assert!(xml.contains("rosoomStroke=bad"));
+        rosoom_core::parse(xml.as_bytes()).unwrap();
+        let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        assert_eq!(s.pages()[0].nodes[0].bounds.w, 64.);
+        assert!(
+            write_drawio(&s)
+                .unwrap()
+                .contains(&format!("rosoomPadX={value};"))
+        );
+    }
+}
+#[test]
+fn a_replaced_kubernetes_picture_wins_over_its_old_marker() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut s = DiagramSession::new_blank(500., 300.).unwrap();
+    s.drop_icon(0, 0, &rosoom_core::cloud::RESOURCES[0], 80., 60., false)
+        .unwrap();
+    let xml = write_drawio(&s).unwrap();
+    let old = xml
+        .split_once("image=data:image/svg+xml,")
+        .unwrap()
+        .1
+        .split(';')
+        .next()
+        .unwrap();
+    let xml = xml.replace(old, &STANDARD.encode(SIMPLE_SVG));
+    assert!(xml.contains("rosoomKube=pod;"));
+    let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert!(!s.pages()[0].nodes[0].is_official_logo());
+    assert!(write_svg(&s, 0).unwrap().contains("#123456"));
+}
+#[test]
+fn renamed_placeholder_includes_service_in_drawio() {
+    let (xml, _) = edited_fallback();
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let id = s.pages()[0].nodes[0].id;
+    s.set_node_label(0, id, "Archive", None).unwrap();
+    let xml = write_drawio(&s).unwrap();
+    assert!(xml.contains("Archive&#10;Amazon S3"));
+    let again = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(again.pages()[0].nodes[0].label, "Archive");
+    assert_eq!(
+        write_svg(&again, 0).unwrap().matches("Amazon S3").count(),
+        1
+    );
+}

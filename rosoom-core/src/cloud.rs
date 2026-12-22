@@ -315,7 +315,14 @@ pub(crate) fn from_style(raw: &str) -> Option<&'static Icon> {
         return resolve(&format!("mxgraph.kubernetes.{}", code.replace('_', "-")));
     }
     if let Some(code) = field("rosoomKube=") {
-        return resolve(&format!("mxgraph.kubernetes.{code}"));
+        let icon = resolve(&format!("mxgraph.kubernetes.{code}"))?;
+        // A picture replaced in draw.io can retain the previous cell metadata.
+        if let Some(source) = crate::embedded::source(raw)
+            && Some(source.0) != crate::embedded::source(&icon.style).map(|s| s.0)
+        {
+            return None;
+        }
+        return Some(icon);
     }
     match field("shape=")? {
         "mxgraph.kubernetes.icon" | "mxgraph.kubernetes.icon2" => {

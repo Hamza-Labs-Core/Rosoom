@@ -102,12 +102,21 @@ fn bounds(n: Node) -> Result<Box2> {
         && raw.contains("image=data:image/")
     {
         let st = style(raw);
-        let pad = |key| st.get(key).map_or(Ok(0.), |v| num(v));
-        let (dx, dy) = (pad("rosoomPadX")?, pad("rosoomPadY")?);
-        ensure!(
-            dx >= 0. && dy >= 0. && b.w + dx * 2. <= 100000. && b.h + dy * 2. <= 100000.,
-            "invalid image padding"
-        );
+        // Padding is optional metadata. Invalid hints must not hide the
+        // underlying picture or move otherwise valid geometry out of bounds.
+        let pad = |key, pos: f32, size: f32| {
+            st.get(key)
+                .and_then(|v| num(v).ok())
+                .filter(|v| {
+                    v.is_finite()
+                        && *v >= 0.
+                        && size + 2. * *v <= 100000.
+                        && (pos - *v).abs() <= 100000.
+                })
+                .unwrap_or(0.)
+        };
+        let dx = pad("rosoomPadX", b.x, b.w);
+        let dy = pad("rosoomPadY", b.y, b.h);
         b = Box2::new(b.x - dx, b.y - dy, b.w + 2. * dx, b.h + 2. * dy);
     }
     Ok(b)
@@ -391,9 +400,17 @@ fn cell_id<'a>(cell: Node<'a, '_>) -> Option<&'a str> {
 }
 
 fn cell_label<'a>(cell: Node<'a, '_>) -> &'a str {
-    field(cell, "value")
+    let label = field(cell, "value")
         .or_else(|| field(wrapper(cell), "label"))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if let Some(raw) = field(cell, "style")
+        && raw.contains("rosoomServiceLabel=1;")
+        && let Some((title, caption)) = label.rsplit_once('\n')
+        && crate::cloud::display_name(raw).as_deref() == Some(caption)
+    {
+        return title;
+    }
+    label
 }
 
 type Endpoint = (
@@ -517,8 +534,15 @@ fn model(
         }
         let raw = field(c, "style").unwrap_or("");
         let mut st: HashMap<_, _> = raw.split(';').filter_map(|s| s.split_once('=')).collect();
+        let key = st
+            .get("shape")
+            .copied()
+            .unwrap_or(raw.split(';').next().unwrap_or(""));
+        let (icon, sign) = artwork(raw, key);
+        let product = crate::cloud::display_name(raw);
         let rot = st
             .get("rotation")
+            .filter(|_| icon.is_none() && !crate::cloud::embedded_logo(raw))
             .and_then(|v| num(v).ok())
             .filter(|r| r.is_finite() && r.abs() > 0.01);
         if let (Some(id), Some(r)) = (field(c, "id").or_else(|| field(wrapper, "id")), rot) {
@@ -535,15 +559,9 @@ fn model(
             }
             col
         };
-        let key = st
-            .get("shape")
-            .copied()
-            .unwrap_or(raw.split(';').next().unwrap_or(""));
         let mut label_bounds = b;
         let mut fallback = None;
         let item_start = p.items.len();
-        let (icon, sign) = artwork(raw, key);
-        let product = crate::cloud::display_name(raw);
         let picture = if sign.is_none()
             && icon.is_none()
             && (product.is_none() || crate::cloud::has_product_picture(raw))
@@ -1501,7 +1519,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     None
                 },
                 bounds: b,
-                rotation_deg: number("rotation", 0.)?,
+                rotation_deg: if icon.is_some() || crate::cloud::embedded_logo(raw) {
+                    0.
+                } else {
+                    number("rotation", 0.)?
+                },
                 label,
                 rtl: direction(st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))

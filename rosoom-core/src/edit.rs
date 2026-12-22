@@ -1593,6 +1593,9 @@ impl DiagramSession {
             .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         ensure!(!self.pages[page_idx].nodes[pos].locked, "node is locked");
+        if self.pages[page_idx].nodes[pos].is_official_logo() {
+            return Ok(());
+        }
         self.checkpoint();
         self.pages[page_idx].nodes[pos].rotation_deg = degrees.rem_euclid(360.0);
         Ok(())
@@ -3266,6 +3269,35 @@ impl DiagramNode {
             crate::cloud::LocalArt::Svg(tree) => self.art = Some(tree),
             crate::cloud::LocalArt::Png(png) => self.picture = Some(png.0),
         }
+    }
+    /// Provider artwork stays upright even when a mixed selection rotates.
+    pub fn is_official_logo(&self) -> bool {
+        let Some(raw) = self.cloud_style.as_deref() else {
+            return false;
+        };
+        crate::cloud::from_style(raw).is_some()
+            || crate::cloud::embedded_logo(raw)
+            || (!raw.contains("rosoomProduct=")
+                && (self.art.is_some() || self.picture.is_some())
+                && crate::cloud::product_key(raw).is_some_and(|(set, _)| set != "local"))
+    }
+
+    /// Applying a library changes the preview of an imported stencil only.
+    /// Keep its source rotation in the canonical snapshot used for editing.
+    pub(crate) fn saved_rotation(&self) -> f32 {
+        if let Some(raw) = self.cloud_style.as_deref()
+            && !raw.contains("rosoomProduct=")
+            && self.is_official_logo()
+        {
+            return raw
+                .split(';')
+                .rev()
+                .find_map(|s| s.strip_prefix("rotation="))
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.);
+        }
+        self.rotation_deg
     }
     pub(crate) fn logo(&self) -> Result<Option<crate::SvgTree>> {
         if let Some(name) = self
