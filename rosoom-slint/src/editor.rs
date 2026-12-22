@@ -329,6 +329,13 @@ fn dark_page(source: &DiagramPage) -> DiagramPage {
     page
 }
 
+fn output_extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
 impl Editor {
     fn active(&self) -> &DiagramPage {
         &self.session.pages()[self.page]
@@ -969,11 +976,7 @@ impl Editor {
         {
             bail!("refusing to write inside managed installation directory");
         }
-        let extension = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        let extension = output_extension(path);
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
             "svg" | "png" if export => {
@@ -1613,6 +1616,7 @@ fn editor_internal(
         let weak = ui.as_weak();
         let state = state.clone();
         let installing_write = installing.clone();
+        ui.on_writes_drawio(|path| output_extension(Path::new(path.as_str())) == "drawio");
         ui.on_write_file(move |path, export| {
             if let Some(w) = weak.upgrade() {
                 if is_update_installing(&installing_write, &w) {

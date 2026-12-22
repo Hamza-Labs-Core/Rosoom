@@ -82,6 +82,11 @@ fn push(t: &mut TextBox, run: &Run, value: &str) {
         });
     }
 }
+fn tag_parts(tag: &str) -> (&str, &str) {
+    let tag = tag.trim_end_matches('/');
+    tag.split_once(char::is_whitespace).unwrap_or((tag, ""))
+}
+
 fn end_of_tag(input: &str) -> Option<usize> {
     let mut quoted = None;
     for (i, c) in input.char_indices() {
@@ -127,10 +132,7 @@ pub fn rich(t: &mut TextBox, raw: &str) {
         };
         let tag = tail[..i].trim_end();
         input = &tail[i + 1..];
-        let (name, attrs) = tag
-            .trim_end_matches('/')
-            .split_once(char::is_whitespace)
-            .unwrap_or((tag.trim_end_matches('/'), ""));
+        let (name, attrs) = tag_parts(tag);
         let name = name.to_ascii_lowercase();
         if tag.ends_with('/') && name != "br" {
             continue;
@@ -318,7 +320,15 @@ pub(crate) fn replace_text(
     let mut offset = 0;
     while !input.is_empty() {
         if let Some(rest) = input.strip_prefix('<') {
-            input = &rest[end_of_tag(rest)? + 1..];
+            let end = end_of_tag(rest)?;
+            // rich() emits a newline for every break, including adjacent ones.
+            if tag_parts(rest[..end].trim_end())
+                .0
+                .eq_ignore_ascii_case("br")
+            {
+                offset += 1;
+            }
+            input = &rest[end + 1..];
             continue;
         }
         let end = input.find('<').unwrap_or(input.len());

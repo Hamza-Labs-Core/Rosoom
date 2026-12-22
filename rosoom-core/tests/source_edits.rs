@@ -413,6 +413,36 @@ fn formatted_text_budget_counts_visible_text_once() -> anyhow::Result<()> {
 }
 
 #[test]
+fn editing_after_breaks_preserves_markup_and_links() -> anyhow::Result<()> {
+    for (breaks, lines) in [("<br>", "\n"), ("<br/><BR /><br class='gap'>", "\n\n\n")] {
+        let raw = format!("<i>First</i>{breaks}<a href='https://example.org/Old'><b>Old</b></a>");
+        let value = raw.replace('<', "&lt;").replace('>', "&gt;");
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" vertex="1" parent="1" value="{value}" style="html=1;textDirection=ltr;"><mxGeometry width="140" height="60" as="geometry"/></mxCell></root></mxGraphModel>"#
+        );
+        let mut s = DiagramSession::from_drawio(xml.as_bytes())?;
+        let id = s.pages()[0].nodes[0].id;
+        let label = format!("First{lines}New");
+        s.set_node_label(0, id, &label, None)?;
+        assert!(!s.lost_label_formatting());
+        let saved = write_drawio(&s)?;
+        let reopened = DiagramSession::from_drawio(saved.as_bytes())?;
+        let node = &reopened.pages()[0].nodes[0];
+        assert_eq!(node.label, label);
+        assert_eq!(
+            node.html_label.as_deref(),
+            Some(raw.replace(">Old<", ">New<").as_str())
+        );
+        assert!(s.undo());
+        assert_eq!(
+            s.pages()[0].nodes[0].html_label.as_deref(),
+            Some(raw.as_str())
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn direction_keeps_markup_and_safe_edits_preserve_links() -> anyhow::Result<()> {
     let value = "&lt;a href='https://example.org/Old'&gt;&lt;b&gt;Old&lt;/b&gt;&lt;/a&gt; tail";
     let xml = format!(
