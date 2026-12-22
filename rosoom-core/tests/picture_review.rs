@@ -417,3 +417,77 @@ fn thin_fill_between_sampling_points() {
     let ink = p.edges[0].stroke.color;
     assert!(contrast(ink, WHITE) >= 3. && contrast(ink, [45, 45, 45, 255]) >= 3.);
 }
+
+#[test]
+fn user_recolored_neutral_sign_must_adjust_on_any_and_dark() {
+    let mut s = DiagramSession::new_blank(400., 300.).unwrap();
+    let dark_sign = s.drop_symbol(0, "Database", 40., 40., false).unwrap();
+    let light_sign = s.drop_symbol(0, "Storage", 180., 40., false).unwrap();
+    // User explicitly sets our own neutral signs to black (fails on #1B1E25) and white (fails on white)
+    s.set_node_style(0, dark_sign, None, Some([0, 0, 0, 255]), None)
+        .unwrap();
+    s.set_node_style(0, light_sign, None, Some([255, 255, 255, 255]), None)
+        .unwrap();
+
+    let dark = PictureOptions {
+        target: Background::Dark,
+    }
+    .prepare(&s.pages()[0]);
+    assert!(contrast(dark.nodes[0].stroke, GRAPHITE) >= 3.);
+    assert_eq!(dark.nodes[1].stroke, WHITE);
+    let any_p = PictureOptions {
+        target: Background::Any,
+    }
+    .prepare(&s.pages()[0]);
+    let ds = any_p.nodes[0].stroke;
+    let ls = any_p.nodes[1].stroke;
+    assert!(
+        contrast(ds, WHITE) >= 3.0 && contrast(ds, GRAPHITE) >= 3.0,
+        "black neutral sign stayed {ds:?} on Any (contrast on #1B1E25 = {:.2}:1)",
+        contrast(ds, GRAPHITE)
+    );
+    assert!(
+        contrast(ls, WHITE) >= 3.0 && contrast(ls, GRAPHITE) >= 3.0,
+        "white neutral sign stayed {ls:?} on Any (contrast on white = {:.2}:1)",
+        contrast(ls, WHITE)
+    );
+}
+
+#[test]
+fn narrow_frame_long_title_svg_bounds() {
+    let mut s = DiagramSession::new_blank(400., 300.).unwrap();
+    s.add_frame(
+        0,
+        Box2::new(40., 40., 100., 80.),
+        "Production Kubernetes Orders Cluster",
+    )
+    .unwrap();
+    let b = s.pages()[0].picture_bounds();
+    // Frame title starts at x = 40 + 38 = 78 and is 36 chars (~350px wide in SVG)
+    assert!(
+        b.x + b.w >= 300.0,
+        "narrow frame long title overflows picture_bounds: {b:?}"
+    );
+}
+
+#[test]
+fn default_sign_inks_are_exact_in_each_export_mode() {
+    let mut s = DiagramSession::new_blank(400., 300.).unwrap();
+    s.drop_symbol(0, "Database", 40., 40., false).unwrap();
+    for target in [
+        Background::Any,
+        Background::Light,
+        Background::White,
+        Background::Dark,
+    ] {
+        let ink = if target == Background::Dark {
+            DARK_SIGN_INK
+        } else {
+            SIGN_INK
+        };
+        assert_eq!(
+            PictureOptions { target }.prepare(&s.pages()[0]).nodes[0].stroke,
+            ink
+        );
+    }
+}
