@@ -347,3 +347,34 @@ fn damaged_picture_does_not_hide_an_installed_product() {
             .any(|i| matches!(i,Item::Text(t) if t.text.contains("Damaged image")))
     );
 }
+
+#[test]
+fn fitted_art_keeps_its_position_inside_a_moved_frame() {
+    let mut s = DiagramSession::new_blank(640., 320.).unwrap();
+    let zip = make_zip(&[("s3.svg", SIMPLE_SVG)]);
+    s.drop_product(0, 0, &PRODUCTS[0], 110., 95., false)
+        .unwrap();
+    s.apply_icons(
+        &mut Library::from_zip("aws", &zip, |_, _| true).unwrap(),
+        false,
+    );
+    let frame = s
+        .add_frame(0, rosoom_core::Box2::new(40., 25., 360., 230.), "Network")
+        .unwrap();
+    s.move_node(0, frame, 15., 12.).unwrap();
+    let bounds = s.pages()[0]
+        .nodes
+        .iter()
+        .find(|n| n.art.is_some())
+        .unwrap()
+        .bounds;
+    let xml = write_drawio(&s).unwrap();
+    let again = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let logo = again.pages()[0]
+        .nodes
+        .iter()
+        .find(|n| n.art.is_some())
+        .unwrap();
+    assert!(logo.group_id.is_some());
+    assert_eq!(logo.bounds, bounds);
+}

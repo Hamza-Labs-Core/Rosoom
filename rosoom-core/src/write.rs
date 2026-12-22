@@ -734,7 +734,11 @@ pub(crate) fn canonical_page(
             .and_then(|id| page.nodes.iter().find(|n| n.id == id))
         {
             parent = format!("n{}", container.id);
-            (b.x, b.y) = node.relative_to(container.bounds);
+            // The stored position belongs to the logical node. The fitted
+            // image inside it still needs the inset in parent coordinates.
+            let (x, y) = node.relative_to(container.bounds);
+            b.x = x + (b.x - node.bounds.x);
+            b.y = y + (b.y - node.bounds.y);
         }
         out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
         escape_xml_attr(&node.label, &mut out);
