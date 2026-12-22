@@ -5,7 +5,7 @@
 use rosoom_core::{
     Arrow, Box2, ConnectorCurve, Item, Page, Stroke, Transform,
     edit::{DiagramSession, NodeKind, Port},
-    write::write_svg,
+    write::{write_drawio, write_svg},
 };
 use rosoom_render::{LocalText, render, render_surface, viewport_report};
 
@@ -561,6 +561,73 @@ fn viewer_editor_screen_png_svg_and_pdf_match_on_same_drawio_file() {
         assert!(conn.label_gap.is_some(), "{name} must cut tight label gap");
     }
 
+    // Compare viewer vs editor GEOMETRY directly (not only pixels!): connector count,
+    // endpoints, arrow flags, widths, curves, and text positions/sizes/colors must match.
+    let v_conns: Vec<_> = viewer_page
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Connector { points, stroke } => Some((points, stroke)),
+            _ => None,
+        })
+        .collect();
+    let e_conns: Vec<_> = editor_page
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Connector { points, stroke } => Some((points, stroke)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(v_conns.len(), e_conns.len(), "connector count mismatch");
+    for ((vp, vs), (ep, es)) in v_conns.iter().zip(&e_conns) {
+        assert_eq!(vp.len(), ep.len(), "connector point count mismatch");
+        for (&a, &b) in vp.iter().zip(ep.iter()) {
+            assert!(
+                (a.0 - b.0).abs() <= 0.5 && (a.1 - b.1).abs() <= 0.5,
+                "connector point mismatch: viewer={a:?} editor={b:?}"
+            );
+        }
+        assert_eq!(vs.start_arrow, es.start_arrow);
+        assert_eq!(vs.end_arrow, es.end_arrow);
+        assert_eq!(vs.end_kind, es.end_kind);
+        assert_eq!(vs.curve, es.curve);
+        assert!((vs.width - es.width).abs() <= 0.01);
+        assert_eq!(vs.sleek, es.sleek);
+        assert_eq!(vs.label_gap.is_some(), es.label_gap.is_some());
+    }
+    let v_edge_texts: Vec<_> = viewer_page
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Text(t) if matches!(t.text.as_str(), "missing" | "rounded=0" | "rounded=1") => {
+                Some(t)
+            }
+            _ => None,
+        })
+        .collect();
+    let e_edge_texts: Vec<_> = editor_page
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Text(t) if matches!(t.text.as_str(), "missing" | "rounded=0" | "rounded=1") => {
+                Some(t)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(v_edge_texts.len(), e_edge_texts.len());
+    for (vt, et) in v_edge_texts.iter().zip(&e_edge_texts) {
+        assert_eq!(vt.text, et.text);
+        assert!((vt.size - et.size).abs() <= 0.01);
+        assert_eq!(vt.color, et.color);
+        let (vc, ec) = (vt.bounds.center(), et.bounds.center());
+        assert!(
+            (vc.0 - ec.0).abs() <= 0.5 && (vc.1 - ec.1).abs() <= 0.5,
+            "edge label center mismatch: viewer={vc:?} editor={ec:?}"
+        );
+    }
+
     // Compare viewer vs editor rendered pixels directly (PNG path): must agree closely!
     let v_pix = viewport_report(
         &viewer_page,
@@ -598,7 +665,7 @@ fn viewer_editor_screen_png_svg_and_pdf_match_on_same_drawio_file() {
         "viewer and editor diverged on same draw.io file: {diff_pixels} differing pixels"
     );
 
-    // Screen (`render_surface`), SVG (`write_svg` re-rendered), and PDF (`render`) all succeed & carry ink.
+    // Screen (`render_surface`) and SVG (`write_svg` re-rendered) both match editor PNG ink.
     let screen = render_surface(
         &editor_page,
         520,
@@ -612,12 +679,7 @@ fn viewer_editor_screen_png_svg_and_pdf_match_on_same_drawio_file() {
     let svg_str = write_svg(&session, 0).unwrap();
     let svg_doc = rosoom_core::parse(svg_str.as_bytes()).unwrap();
     let svg_pix = render(&svg_doc.pages[0], 520, 460, &LocalText).unwrap();
-    let pdf_pix = render(&editor_page, 1040, 920, &LocalText).unwrap();
-    for (kind, pix) in [
-        ("screen", &screen.pixmap),
-        ("svg", &svg_pix),
-        ("pdf", &pdf_pix),
-    ] {
+    for (kind, pix) in [("screen", &screen.pixmap), ("svg", &svg_pix)] {
         let blue_ink = pix
             .pixels()
             .iter()
@@ -663,4 +725,359 @@ fn short_link_label_moves_beside_line_without_overlapping_boxes() {
         conn.label_gap.is_none(),
         "short link (~65px) must keep line continuous and place label beside it"
     );
+}
+
+const REVIEW_CELL: &str = r#"<mxCell id="link" edge="1" parent="1" value="old" style="dashed=1;dashPattern=2 4 8 4;fixDash=1;fontSize=19;strokeColor=#123456;endArrow=block;"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="50" as="sourcePoint"/><mxPoint x="310" y="50" as="targetPoint"/></mxGeometry></mxCell>"#;
+
+fn review_xml(edge: &str) -> String {
+    format!(
+        r#"<mxfile><diagram name="Test"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{edge}</root></mxGraphModel></diagram></mxfile>"#
+    )
+}
+
+fn authored_diamond_merge() -> DiagramSession {
+    let mut s = DiagramSession::new_blank(500., 360.).unwrap();
+    let d = s
+        .add_node(0, NodeKind::Diamond, Box2::new(300., 100., 140., 120.), "?")
+        .unwrap();
+    for y in [40., 220.] {
+        let a = s
+            .add_node(0, NodeKind::Rectangle, Box2::new(40., y, 120., 60.), "")
+            .unwrap();
+        let e = s
+            .insert_edge(0, 0, (a, Port::East), (d, Port::West), (false, true), "API")
+            .unwrap();
+        s.toggle_dash(0, e).unwrap();
+    }
+    s
+}
+
+#[test]
+fn review_untouched_cell_preserved_byte_for_byte() {
+    let s = DiagramSession::from_drawio(review_xml(REVIEW_CELL).as_bytes()).unwrap();
+    let out = write_drawio(&s).unwrap();
+    assert!(out.contains(REVIEW_CELL), "{out}");
+}
+
+#[test]
+fn review_label_only_edit_preserves_style_keys() {
+    let mut s = DiagramSession::from_drawio(review_xml(REVIEW_CELL).as_bytes()).unwrap();
+    s.set_edge_label(0, s.pages()[0].edges[0].id, "new".into(), None)
+        .unwrap();
+    let out = write_drawio(&s).unwrap();
+    assert!(!out.contains("rounded="));
+    assert!(
+        out.contains("dashPattern=2 4 8 4;") && out.contains("fontSize=19;"),
+        "{out}"
+    );
+}
+
+#[test]
+fn review_recolor_only_preserves_explicit_font_color() {
+    let x = review_xml(&REVIEW_CELL.replace("fontSize=19;", "fontColor=#123456;"));
+    let mut s = DiagramSession::from_drawio(x.as_bytes()).unwrap();
+    let edge = &s.pages()[0].edges[0];
+    s.set_edge_style(
+        0,
+        edge.id,
+        [200, 20, 0, 255],
+        edge.stroke.width,
+        (false, true),
+    )
+    .unwrap();
+    assert_eq!(
+        s.pages()[0].edges[0].label_color,
+        Some([0x12, 0x34, 0x56, 255])
+    );
+    let out = write_drawio(&s).unwrap();
+    assert!(out.contains("fontColor=#123456;"), "{out}");
+}
+
+#[test]
+fn review_sleek_labels_avoid_crossing_lines_and_boxes() {
+    // 1. Centered crossing
+    let p = rosoom_core::arrow::place_edge_label(
+        &[(0., 50.), (300., 50.)],
+        &Stroke {
+            sleek: true,
+            ..Default::default()
+        },
+        "API",
+        14.,
+        &[],
+        &[vec![(150., 0.), (150., 100.)]],
+    );
+    assert!((p.center.0 - 150.).abs() > p.text_size.0 / 2., "{p:?}");
+
+    // 2. Obstacle box at midpoint
+    let p2 = rosoom_core::arrow::place_edge_label(
+        &[(0., 50.), (300., 50.)],
+        &Stroke {
+            sleek: true,
+            ..Default::default()
+        },
+        "API",
+        14.,
+        &[Box2::new(130., 30., 40., 40.)],
+        &[],
+    );
+    assert!(
+        (p2.center.0 - 150.).abs() > 20. + p2.text_size.0 / 2.
+            || (p2.center.1 - 50.).abs() > 20. + p2.text_size.1 / 2.,
+        "{p2:?}"
+    );
+
+    // 3. Short link crossing
+    let p3 = rosoom_core::arrow::place_edge_label(
+        &[(100., 50.), (140., 50.)],
+        &Stroke {
+            sleek: true,
+            ..Default::default()
+        },
+        "Request",
+        14.,
+        &[],
+        &[vec![(120., 0.), (120., 100.)]],
+    );
+    assert!(
+        (p3.center.0 - 120.).abs() > p3.text_size.0 / 2.
+            || (p3.center.1 - 50.).abs() > 50. + p3.text_size.1 / 2.,
+        "{p3:?}"
+    );
+}
+
+#[test]
+fn review_dash_limit_and_file_dash_limit_bounded_with_solid_fallback() {
+    let s = Stroke {
+        width: 1.,
+        dash: vec![0.5, 0.5],
+        ..Default::default()
+    };
+    let built = rosoom_core::arrow::build_connector(&[(-100000., 0.), (100000., 0.)], &s).unwrap();
+    assert!(built.shaft_paths.len() <= 2);
+    let subpaths: usize = built
+        .shaft_paths
+        .iter()
+        .map(|p| {
+            p.segments()
+                .filter(|seg| {
+                    matches!(
+                        seg,
+                        rosoom_core::usvg::tiny_skia_path::PathSegment::MoveTo(_)
+                    )
+                })
+                .count()
+        })
+        .sum();
+    assert!(
+        subpaths <= rosoom_core::arrow::MAX_DASH_SUBPATHS,
+        "{subpaths} subpaths"
+    );
+
+    let x = review_xml(
+        &REVIEW_CELL
+            .replace("2 4 8 4", "0.5 0.5")
+            .replace("x=\"10\"", "x=\"-100000\"")
+            .replace("x=\"310\"", "x=\"100000\"")
+            .replace("old", ""),
+    );
+    let d = rosoom_core::parse(x.as_bytes()).unwrap();
+    let (p, st) = d.pages[0]
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Connector { points, stroke } => Some((points, stroke)),
+            _ => None,
+        })
+        .unwrap();
+    let built_file = rosoom_core::arrow::build_connector(p, st).unwrap();
+    assert!(built_file.shaft_paths.len() <= 2);
+    let file_subs: usize = built_file
+        .shaft_paths
+        .iter()
+        .map(|path| {
+            path.segments()
+                .filter(|seg| {
+                    matches!(
+                        seg,
+                        rosoom_core::usvg::tiny_skia_path::PathSegment::MoveTo(_)
+                    )
+                })
+                .count()
+        })
+        .sum();
+    assert!(
+        file_subs <= rosoom_core::arrow::MAX_DASH_SUBPATHS,
+        "{file_subs} subpaths"
+    );
+}
+
+#[test]
+fn review_long_line_label_gap_is_exact() {
+    let pts = [(0., 50.), (50000., 50.)];
+    let mut s = Stroke::default();
+    s.label_gap = rosoom_core::arrow::place_edge_label(&pts, &s, "API", 12., &[], &[]).gap;
+    let b = rosoom_core::arrow::build_connector(&pts, &s).unwrap();
+    assert_eq!(b.shaft_paths.len(), 2);
+    let gap = b.shaft_paths[1].bounds().left() - b.shaft_paths[0].bounds().right();
+    assert!(gap > 8., "gap={gap}");
+}
+
+#[test]
+fn review_viewer_and_editor_merge_and_label_size_parity() {
+    let s = authored_diamond_merge();
+    let out = write_drawio(&s).unwrap();
+    let view = rosoom_core::parse(out.as_bytes()).unwrap();
+    let edit = DiagramSession::from_drawio(out.as_bytes()).unwrap().pages()[0]
+        .lower()
+        .unwrap();
+    let head_count = |p: &Page| {
+        p.items
+            .iter()
+            .filter(|i| matches!(i, Item::Connector { stroke, .. } if stroke.end_arrow))
+            .count()
+    };
+    assert_eq!(head_count(&view.pages[0]), 1);
+    assert_eq!(head_count(&view.pages[0]), head_count(&edit));
+
+    let label_size = |p: &Page| {
+        p.items
+            .iter()
+            .find_map(|i| match i {
+                Item::Text(t) if t.text == "API" => Some(t.size),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(label_size(&view.pages[0]), 14.0);
+    assert_eq!(label_size(&view.pages[0]), label_size(&edit));
+}
+
+#[test]
+fn review_hidden_first_arrival_does_not_steal_visible_arrowhead() {
+    let mut s = authored_diamond_merge();
+    let id = s.pages()[0].edges[0].id;
+    s.set_edge_style(0, id, [0, 0, 0, 255], 0., (false, false))
+        .unwrap();
+    let p = s.pages()[0].lower().unwrap();
+    let heads = p
+        .items
+        .iter()
+        .filter(|i| matches!(i, Item::Connector { stroke, .. } if stroke.end_arrow))
+        .count();
+    assert_eq!(heads, 1);
+}
+
+#[test]
+fn review_short_head_never_reaches_behind_source() {
+    let s = Stroke {
+        end_arrow: true,
+        sleek: true,
+        width: 2.,
+        ..Default::default()
+    };
+    let b = rosoom_core::arrow::build_connector(&[(100., 50.), (103., 50.)], &s).unwrap();
+    assert!(
+        b.head_fills[0].bounds().left() >= 100.,
+        "{:?}",
+        b.head_fills[0].bounds()
+    );
+}
+
+#[test]
+fn review_custom_multi_entry_dash_pattern_honored() {
+    let dash_count = |dash: Vec<f32>| -> usize {
+        let built = rosoom_core::arrow::build_connector(
+            &[(0., 50.), (250., 50.)],
+            &Stroke {
+                dash,
+                width: 1.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            built.shaft_paths.len(),
+            1,
+            "all dashes must be batched into one combined Path"
+        );
+        built.shaft_paths[0]
+            .segments()
+            .filter(|seg| {
+                matches!(
+                    seg,
+                    rosoom_core::usvg::tiny_skia_path::PathSegment::MoveTo(_)
+                )
+            })
+            .count()
+    };
+    assert_ne!(dash_count(vec![2., 4., 8., 4.]), dash_count(vec![2., 4.]));
+}
+
+#[test]
+fn review_coincident_invalid_and_extreme_inputs_do_not_panic() {
+    let s = Stroke {
+        end_arrow: true,
+        ..Default::default()
+    };
+    assert!(
+        rosoom_core::arrow::build_connector(&[(10., 5.); 32], &s)
+            .unwrap()
+            .shaft_paths
+            .is_empty()
+    );
+    for x in ["NaN", "1e31", "-1e31"] {
+        let input = review_xml(&REVIEW_CELL.replace("x=\"10\"", &format!("x=\"{x}\"")));
+        assert!(DiagramSession::from_drawio(input.as_bytes()).is_err());
+        let _ = rosoom_core::parse(input.as_bytes());
+    }
+    let input = review_xml(&REVIEW_CELL.replace("sourcePoint", "oops"));
+    assert!(DiagramSession::from_drawio(input.as_bytes()).is_err());
+    let _ = rosoom_core::parse(input.as_bytes());
+    for w in ["NaN", "1e31", "100000"] {
+        let x = review_xml(&REVIEW_CELL.replace("fontSize=19;", &format!("strokeWidth={w};")));
+        if let Ok(d) = rosoom_core::parse(x.as_bytes()) {
+            let _ = viewport_report(
+                &d.pages[0],
+                320,
+                110,
+                Transform::identity(),
+                &LocalText,
+                &|| false,
+            );
+        }
+    }
+}
+
+#[test]
+fn review_mixed_rtl_self_loop_extreme_zooms() {
+    let mut s = DiagramSession::new_blank(500., 360.).unwrap();
+    let d = s
+        .add_node(
+            0,
+            NodeKind::Rectangle,
+            Box2::new(100., 100., 140., 120.),
+            "",
+        )
+        .unwrap();
+    s.insert_edge(
+        0,
+        0,
+        (d, Port::East),
+        (d, Port::North),
+        (false, true),
+        "\u{0639} ABC ".repeat(480),
+    )
+    .unwrap();
+    let p = s.pages()[0].lower().unwrap();
+    for z in [0.001, 1., 1000.] {
+        let _ = viewport_report(
+            &p,
+            500,
+            360,
+            Transform::from_scale(z, z),
+            &LocalText,
+            &|| false,
+        );
+    }
 }

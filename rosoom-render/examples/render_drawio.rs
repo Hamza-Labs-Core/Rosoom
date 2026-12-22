@@ -57,15 +57,51 @@ fn box_rect(b: Box2) -> Option<sk::Rect> {
     sk::Rect::from_xywh(b.x, b.y, b.w.max(0.01), b.h.max(0.01))
 }
 
-fn is_page_background(item: &Item, page: &Page) -> bool {
+fn is_exact_page_rect(path: &rosoom_core::Path, page_w: f32, page_h: f32) -> bool {
+    use rosoom_core::usvg::tiny_skia_path::PathSegment;
+    let r = path.bounds();
+    if r.left().abs() >= 0.5
+        || r.top().abs() >= 0.5
+        || (r.width() - page_w).abs() >= 0.5
+        || (r.height() - page_h).abs() >= 0.5
+    {
+        return false;
+    }
+    let mut lines = 0usize;
+    let mut closed = false;
+    for seg in path.segments() {
+        match seg {
+            PathSegment::MoveTo(p) => {
+                let on_x = p.x.abs() < 0.5 || (p.x - page_w).abs() < 0.5;
+                let on_y = p.y.abs() < 0.5 || (p.y - page_h).abs() < 0.5;
+                if !(on_x && on_y) {
+                    return false;
+                }
+            }
+            PathSegment::LineTo(p) => {
+                let on_x = p.x.abs() < 0.5 || (p.x - page_w).abs() < 0.5;
+                let on_y = p.y.abs() < 0.5 || (p.y - page_h).abs() < 0.5;
+                if !(on_x && on_y) {
+                    return false;
+                }
+                lines += 1;
+            }
+            PathSegment::Close => closed = true,
+            PathSegment::QuadTo(_, _) | PathSegment::CubicTo(_, _, _) => return false,
+        }
+    }
+    closed && (3..=4).contains(&lines)
+}
+
+fn is_page_background(item: &Item, idx: usize, total: usize, page: &Page) -> bool {
+    if idx != 0 || total <= 1 {
+        return false;
+    }
     if let Item::Shape(s) = item
         && s.stroke.is_none()
+        && matches!(s.fill, Some(rosoom_core::Fill::Solid(_)))
     {
-        let r = s.path.bounds();
-        return r.left().abs() < 0.5
-            && r.top().abs() < 0.5
-            && (r.width() - page.width).abs() < 0.5
-            && (r.height() - page.height).abs() < 0.5;
+        return is_exact_page_rect(&s.path, page.width, page.height);
     }
     false
 }
@@ -75,9 +111,10 @@ fn items_bounds(items: &[Item], tr: Transform, depth: u8, page: Option<&Page>) -
         return None;
     }
     let mut out: Option<sk::Rect> = None;
-    for item in items {
+    let total = items.len();
+    for (idx, item) in items.iter().enumerate() {
         if let Some(p) = page
-            && is_page_background(item, p)
+            && is_page_background(item, idx, total, p)
         {
             continue;
         }
@@ -136,15 +173,8 @@ fn filter_items(items: &[Item], keep_text: bool, connectors_only: bool) -> Vec<I
                     out.push(item.clone());
                 }
             }
-            Item::Connector { points, stroke } => {
-                let mut st = stroke.clone();
-                if !keep_text {
-                    st.label_gap = None;
-                }
-                out.push(Item::Connector {
-                    points: points.clone(),
-                    stroke: st,
-                });
+            Item::Connector { .. } => {
+                out.push(item.clone());
             }
             Item::Group {
                 opacity,
@@ -354,4 +384,45 @@ fn main() -> Result<()> {
         render_single(&positional[0], &positional[1], cfg)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_filters_keep_geometry() {
+        let mut page = Page::new("t", 400.0, 200.0);
+        let gap = Box2::new(150.0, 88.0, 60.0, 24.0);
+        page.items.push(Item::Connector {
+            points: vec![(20.0, 100.0), (380.0, 100.0)],
+            stroke: Stroke {
+                width: 2.0,
+                label_gap: Some(gap),
+                ..Default::default()
+            },
+        });
+        for connectors_only in [false, true] {
+            let filtered = filter_items(&page.items, false, connectors_only);
+            let Item::Connector { stroke, .. } = &filtered[0] else {
+                panic!("expected connector");
+            };
+            assert_eq!(
+                stroke.label_gap,
+                Some(gap),
+                "text-free filter must preserve real connector label_gap"
+            );
+        }
+    }
+
+    #[test]
+    fn review_full_size_vertex() {
+        let xml = r#"<mxfile><diagram name="Full"><mxGraphModel pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" vertex="1" parent="1" style="ellipse;strokeColor=none;fillColor=#dae8fc;"><mxGeometry x="0" y="0" width="800" height="600" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let doc = rosoom_core::parse(xml.as_bytes()).unwrap();
+        let (w, h, _) = compute_frame(&doc.pages[0], 16.0, 1.0);
+        assert!(
+            w >= 830 && h >= 630,
+            "full-page stroke-free ellipse must not be mistaken for background: {w}x{h}"
+        );
+    }
 }

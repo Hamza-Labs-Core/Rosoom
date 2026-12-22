@@ -726,6 +726,11 @@ pub struct DiagramEdge {
     pub rounded: Option<bool>,
     /// Explicit label ink color (`None` = draw.io default ink `INK`, not the line color).
     pub label_color: Option<Color>,
+    /// True when `label_color` came explicitly from `fontColor=` in a loaded file (so recoloring
+    /// the stroke alone does not overwrite the file's explicit label ink).
+    pub label_color_explicit: bool,
+    /// Explicit label font size from `fontSize=` (`None` = 14 px for sleek edges, 12 px otherwise).
+    pub font_size: Option<f32>,
     /// True for Rosoom-authored sleek connectors (`rosoomAutoCurve=1` / new curved edges);
     /// false for imported draw.io files so they keep draw.io's native head sizing and typography.
     pub sleek: bool,
@@ -1616,6 +1621,8 @@ impl DiagramSession {
             label,
             rtl: None,
             label_color: curved.then_some(stroke.color),
+            label_color_explicit: false,
+            font_size: None,
             sleek: curved,
             stroke,
             orthogonal,
@@ -1693,7 +1700,7 @@ impl DiagramSession {
         ensure!((0.0..=64.).contains(&width), "invalid width");
         self.checkpoint();
         let edge = &mut self.pages[page].edges[index];
-        if edge.label_color == Some(edge.stroke.color) {
+        if !edge.label_color_explicit && edge.label_color == Some(edge.stroke.color) {
             edge.label_color = Some(color);
         }
         edge.stroke.color = color;
@@ -2117,224 +2124,84 @@ pub(crate) struct ResolvedConnector {
     pub label: Option<TextBox>,
 }
 
-fn port_basis(port: Port, rot_deg: f32) -> ((f32, f32), (f32, f32)) {
-    let (nx, ny) = match port {
-        Port::East => (1.0f32, 0.0f32),
-        Port::West => (-1.0, 0.0),
-        Port::South => (0.0, 1.0),
-        Port::North => (0.0, -1.0),
-        Port::Center => (1.0, 0.0),
-    };
-    let (s, c) = rot_deg.to_radians().sin_cos();
-    let rn = (nx * c - ny * s, nx * s + ny * c);
-    // Side tangent perpendicular to outward normal.
-    let rt = (-rn.1, rn.0);
-    (rn, rt)
-}
-
 pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector> {
+    let hidden = dp.hidden();
     let visible: Vec<(usize, &DiagramEdge)> = dp
         .edges
         .iter()
         .enumerate()
-        .filter(|(_, e)| !dp.layers[e.layer].hidden)
+        .filter(|(_, e)| !e.hidden(&hidden) && !dp.layers[e.layer].hidden)
         .collect();
     if visible.is_empty() {
         return Vec::new();
     }
 
-    let find_node = |id: u64| dp.nodes.iter().find(|n| n.id == id);
-
-    // Group edges sharing the same `(node_id, port)` for leaving & arriving sides.
-    let mut leave_groups: std::collections::HashMap<(u64, Port), Vec<usize>> =
-        std::collections::HashMap::new();
-    let mut arrive_groups: std::collections::HashMap<(u64, Port), Vec<usize>> =
-        std::collections::HashMap::new();
-    for &(ei, edge) in &visible {
-        if let Some((nid, p)) = edge.from_node
-            && p != Port::Center
-        {
-            leave_groups.entry((nid, p)).or_default().push(ei);
-        }
-        if let Some((nid, p)) = edge.to_node
-            && p != Port::Center
-        {
-            arrive_groups.entry((nid, p)).or_default().push(ei);
-        }
-    }
-
-    // Precompute per-edge endpoint overrides (spread offsets on non-diamond sides,
-    // or merge junction coordinates on diamond vertices) + shared diamond solid trunks.
-    let mut start_override: std::collections::HashMap<usize, ((f32, f32), f32, bool)> =
-        std::collections::HashMap::new();
-    let mut end_override: std::collections::HashMap<usize, ((f32, f32), f32, bool)> =
-        std::collections::HashMap::new();
-    let mut trunks: Vec<ResolvedConnector> = Vec::new();
-
-    let edge_other_pt = |edge: &DiagramEdge, is_start: bool| -> (f32, f32) {
-        if is_start {
-            edge.to_node
-                .and_then(|(id, p)| find_node(id).map(|n| p.anchor_on_node(n)))
-                .or(edge.to_point)
-                .unwrap_or((0.0, 0.0))
-        } else {
-            edge.from_node
-                .and_then(|(id, p)| find_node(id).map(|n| p.anchor_on_node(n)))
-                .or(edge.from_point)
-                .unwrap_or((0.0, 0.0))
-        }
+    let node_map: std::collections::HashMap<u64, &DiagramNode> =
+        dp.nodes.iter().map(|n| (n.id, n)).collect();
+    let attach = |endpoint: Option<(u64, Port)>| -> Option<crate::arrow::PortAttachment> {
+        let (nid, port) = endpoint?;
+        let node = node_map.get(&nid)?;
+        Some(crate::arrow::PortAttachment {
+            node_id: nid,
+            is_diamond: node.kind == NodeKind::Diamond,
+            bounds: node.bounds,
+            rotation_deg: node.rotation_deg,
+            stroke_width: node.stroke_width,
+            port,
+            anchor: port.anchor_on_node(node),
+        })
     };
 
-    for (is_start, groups) in [(true, &leave_groups), (false, &arrive_groups)] {
-        for (&(nid, port), edge_indices) in groups {
-            if edge_indices.len() < 2 {
-                continue;
-            }
-            let Some(node) = find_node(nid) else {
-                continue;
-            };
-            let anchor = port.anchor_on_node(node);
-            let (norm, tang) = port_basis(port, node.rotation_deg);
-            let inset = crate::arrow::border_inset(node.kind, node.bounds, node.stroke_width, port);
-
-            if node.kind == NodeKind::Diamond {
-                // Merge multiple edges arriving at (or leaving) a diamond tip into ONE
-                // clean short solid trunk with ONE arrowhead.
-                let rep_edge = &dp.edges[edge_indices[0]];
-                let mut trunk_stroke = rep_edge.stroke.clone();
-                trunk_stroke.dash.clear();
-                trunk_stroke.sleek = true;
-                trunk_stroke.curve = ConnectorCurve::Straight;
-                trunk_stroke.label_gap = None;
-                trunk_stroke.start_inset = 0.0;
-                trunk_stroke.end_inset = 0.0;
-
-                let tip = (anchor.0 + norm.0 * inset, anchor.1 + norm.1 * inset);
-                let (head_len, _) = crate::arrow::head_dimensions(
-                    if is_start {
-                        trunk_stroke.start_kind
-                    } else {
-                        trunk_stroke.end_kind
-                    },
-                    None,
-                    &trunk_stroke,
-                );
-                let trunk_len = if is_start {
-                    if edge_indices.iter().any(|&i| dp.edges[i].stroke.start_arrow) {
-                        head_len + 10.0
-                    } else {
-                        12.0
-                    }
-                } else if edge_indices.iter().any(|&i| dp.edges[i].stroke.end_arrow) {
-                    head_len + 10.0
-                } else {
-                    12.0
-                };
-                let junction = (tip.0 + norm.0 * trunk_len, tip.1 + norm.1 * trunk_len);
-
-                if is_start {
-                    trunk_stroke.start_arrow =
-                        edge_indices.iter().any(|&i| dp.edges[i].stroke.start_arrow);
-                    trunk_stroke.end_arrow = false;
-                    trunks.push(ResolvedConnector {
-                        points: vec![tip, junction],
-                        stroke: trunk_stroke,
-                        label: None,
-                    });
-                    for &ei in edge_indices {
-                        start_override.insert(ei, (junction, 0.0, true));
-                    }
-                } else {
-                    trunk_stroke.start_arrow = false;
-                    trunk_stroke.end_arrow =
-                        edge_indices.iter().any(|&i| dp.edges[i].stroke.end_arrow);
-                    trunks.push(ResolvedConnector {
-                        points: vec![junction, tip],
-                        stroke: trunk_stroke,
-                        label: None,
-                    });
-                    for &ei in edge_indices {
-                        end_override.insert(ei, (junction, 0.0, true));
-                    }
-                }
-            } else {
-                // Spread multiple edges cleanly to separate non-crossing points along the side.
-                let mut ordered: Vec<(usize, f32)> = edge_indices
-                    .iter()
-                    .map(|&ei| {
-                        let other = edge_other_pt(&dp.edges[ei], is_start);
-                        let vx = other.0 - anchor.0;
-                        let vy = other.1 - anchor.1;
-                        let dn = vx * norm.0 + vy * norm.1;
-                        let dt = vx * tang.0 + vy * tang.1;
-                        (ei, dt.atan2(dn.max(1.0)))
-                    })
-                    .collect();
-                ordered.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-
-                let side_len = if port.is_vertical() {
-                    node.bounds.w
-                } else {
-                    node.bounds.h
-                };
-                let k = ordered.len();
-                let max_span = (side_len * 0.48).max(12.0);
-                let step = (max_span / (k - 1) as f32).min(24.0);
-                for (rank, &(ei, _)) in ordered.iter().enumerate() {
-                    let off = (rank as f32 - (k as f32 - 1.0) * 0.5) * step;
-                    let pt = (anchor.0 + tang.0 * off, anchor.1 + tang.1 * off);
-                    if is_start {
-                        start_override.insert(ei, (pt, inset, false));
-                    } else {
-                        end_override.insert(ei, (pt, inset, false));
-                    }
-                }
-            }
-        }
-    }
-
-    let node_boxes: Vec<Box2> = dp
-        .nodes
+    let multi_inputs: Vec<crate::arrow::MultiEdgeInput> = visible
         .iter()
-        .filter(|n| !dp.layers[n.layer].hidden)
-        .map(|n| rotated_aabb(n.bounds, n.rotation_deg))
+        .map(|(_, edge)| crate::arrow::MultiEdgeInput {
+            from: attach(edge.from_node),
+            to: attach(edge.to_node),
+            from_point: edge.from_point,
+            to_point: edge.to_point,
+            stroke: edge.stroke.clone(),
+            sleek: edge.sleek,
+        })
         .collect();
+    let resolved = crate::arrow::resolve_shared_endpoints(&multi_inputs);
 
     let mut staged = Vec::with_capacity(visible.len());
-    for &(ei, edge) in &visible {
+    for (vis_idx, &(_, edge)) in visible.iter().enumerate() {
         let mut stroke = edge.stroke.clone();
         stroke.sleek = edge.sleek;
 
         let start_node = edge
             .from_node
-            .and_then(|(id, p)| find_node(id).map(|n| (n, p)));
+            .and_then(|(id, p)| node_map.get(&id).copied().map(|n| (n, p)));
         let end_node = edge
             .to_node
-            .and_then(|(id, p)| find_node(id).map(|n| (n, p)));
+            .and_then(|(id, p)| node_map.get(&id).copied().map(|n| (n, p)));
 
-        let (start_pt, s_inset, suppress_s_arrow) = if let Some(&ov) = start_override.get(&ei) {
-            ov
-        } else if let Some((n, p)) = start_node {
-            (
-                p.anchor_on_node(n),
-                crate::arrow::border_inset(n.kind, n.bounds, n.stroke_width, p),
-                false,
-            )
-        } else {
-            (edge.from_point.unwrap_or((0.0, 0.0)), 0.0, false)
-        };
+        let (start_pt, s_inset, suppress_s_arrow) =
+            if let Some(&ov) = resolved.start_overrides.get(&vis_idx) {
+                ov
+            } else if let Some((n, p)) = start_node {
+                (
+                    p.anchor_on_node(n),
+                    crate::arrow::border_inset(n.kind, n.bounds, n.stroke_width, p),
+                    false,
+                )
+            } else {
+                (edge.from_point.unwrap_or((0.0, 0.0)), 0.0, false)
+            };
 
-        let (end_pt, e_inset, suppress_e_arrow) = if let Some(&ov) = end_override.get(&ei) {
-            ov
-        } else if let Some((n, p)) = end_node {
-            (
-                p.anchor_on_node(n),
-                crate::arrow::border_inset(n.kind, n.bounds, n.stroke_width, p),
-                false,
-            )
-        } else {
-            (edge.to_point.unwrap_or((0.0, 0.0)), 0.0, false)
-        };
+        let (end_pt, e_inset, suppress_e_arrow) =
+            if let Some(&ov) = resolved.end_overrides.get(&vis_idx) {
+                ov
+            } else if let Some((n, p)) = end_node {
+                (
+                    p.anchor_on_node(n),
+                    crate::arrow::border_inset(n.kind, n.bounds, n.stroke_width, p),
+                    false,
+                )
+            } else {
+                (edge.to_point.unwrap_or((0.0, 0.0)), 0.0, false)
+            };
 
         let has_start = start_node.is_some() || edge.from_point.is_some();
         let has_end = end_node.is_some() || edge.to_point.is_some();
@@ -2396,38 +2263,54 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
         staged.push((edge, points, stroke));
     }
 
-    let all_polylines: Vec<Vec<(f32, f32)>> = staged
+    let need_spatial = staged
         .iter()
-        .map(|(_, pts, _)| pts.clone())
-        .chain(trunks.iter().map(|t| t.points.clone()))
-        .collect();
+        .any(|(edge, _, _)| edge.sleek && !edge.label.trim().is_empty());
 
-    let mut out = Vec::with_capacity(staged.len() + trunks.len());
-    for (idx, (edge, points, mut stroke)) in staged.into_iter().enumerate() {
-        let label = if !edge.label.trim().is_empty() {
-            let font_size = if edge.sleek { 14.0 } else { 12.0 };
-            let others: Vec<Vec<(f32, f32)>> = all_polylines
-                .iter()
-                .enumerate()
-                .filter(|&(j, _)| j != idx)
-                .map(|(_, p)| p.clone())
-                .collect();
-            let placed = crate::arrow::place_edge_label(
-                &points,
-                &stroke,
+    let node_boxes: Vec<Box2> = if need_spatial {
+        dp.nodes
+            .iter()
+            .filter(|n| !hidden.contains(&n.id) && !dp.layers[n.layer].hidden)
+            .map(|n| rotated_aabb(n.bounds, n.rotation_deg))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let edge_slices: Vec<&[(f32, f32)]> = if need_spatial {
+        staged
+            .iter()
+            .map(|(_, pts, _)| pts.as_slice())
+            .chain(resolved.trunks.iter().map(|(pts, _)| pts.as_slice()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let spatial = need_spatial.then(|| crate::arrow::SpatialIndex::new(&node_boxes, &edge_slices));
+
+    let mut labels: Vec<Option<TextBox>> = Vec::with_capacity(staged.len());
+    let mut label_gaps: Vec<Option<Box2>> = Vec::with_capacity(staged.len());
+    for (idx, &(edge, ref points, ref stroke)) in staged.iter().enumerate() {
+        if !edge.label.trim().is_empty() {
+            let font_size = edge
+                .font_size
+                .unwrap_or(if edge.sleek { 14.0 } else { 12.0 });
+            let placed = crate::arrow::place_edge_label_indexed(
+                points,
+                stroke,
                 &edge.label,
                 font_size,
-                &node_boxes,
-                &others,
+                spatial.as_ref(),
+                Some(idx),
             );
-            stroke.label_gap = placed.gap;
+            label_gaps.push(placed.gap);
             let (mx, my) = placed.center;
             let text_color = edge.label_color.unwrap_or(if stroke.width == 0.0 {
                 edge.stroke.color
             } else {
                 INK
             });
-            Some(TextBox {
+            labels.push(Some(TextBox {
                 align: Align::Center,
                 anchor: Anchor::Middle,
                 bounds: Box2::new(mx - 60.0, my - 14.0, 120.0, 28.0),
@@ -2441,18 +2324,31 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
                 color: text_color,
                 rtl: edge.rtl,
                 ..TextBox::default()
-            })
+            }));
         } else {
-            None
-        };
+            label_gaps.push(None);
+            labels.push(None);
+        }
+    }
+    drop(spatial);
+    drop(edge_slices);
 
+    let mut out = Vec::with_capacity(staged.len() + resolved.trunks.len());
+    for (((_, points, mut stroke), gap), label) in staged.into_iter().zip(label_gaps).zip(labels) {
+        stroke.label_gap = gap;
         out.push(ResolvedConnector {
             points,
             stroke,
             label,
         });
     }
-    out.extend(trunks);
+    for (points, stroke) in resolved.trunks {
+        out.push(ResolvedConnector {
+            points,
+            stroke,
+            label: None,
+        });
+    }
     out
 }
 

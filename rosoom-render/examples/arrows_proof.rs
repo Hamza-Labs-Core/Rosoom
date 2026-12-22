@@ -294,7 +294,7 @@ fn build_arrow_sheet(dark: bool) -> Result<Page> {
         &mut page,
         24.0,
         314.0,
-        "2. Line Weights 1px to 6px (Slim 5×4 Heads, Zero Stub)",
+        "2. Line Weights 1px to 6px (Tapered 6×4.5 → 4×3.2 Heads, Zero Stub)",
         muted_col,
         12.0,
         None,

@@ -3,7 +3,7 @@
 
 use crate::Color;
 use crate::edit::{DiagramSession, NodeKind, compute_edge_points};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs::{self, OpenOptions},
@@ -833,7 +833,7 @@ fn write_atomic(content: &[u8], target: &Path, protected_input: Option<&Path>) -
         }
     }
     let Some((temp, mut file)) = created else {
-        bail!("failed to allocate unique temporary diagram file");
+        anyhow::bail!("failed to allocate unique temporary diagram file");
     };
     let write_res = file.write_all(content).and_then(|_| file.sync_all());
     if let Err(err) = write_res {

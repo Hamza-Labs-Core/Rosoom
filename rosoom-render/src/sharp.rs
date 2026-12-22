@@ -156,9 +156,11 @@ pub(crate) fn snap_rect_transform(
     snapped_tr.is_valid().then_some((snapped_tr, dev_w))
 }
 
-/// Snap a purely orthogonal (axis-aligned horizontal/vertical) polyline path into device space
-/// so straight connector segments have razor-sharp whole-pixel edges at 1x, 1.25x, 1.5x, and 2x.
-/// Returns `None` if the path contains any diagonal or curved segment (preserving smooth AA).
+/// Snap a purely orthogonal (axis-aligned horizontal/vertical) polyline or multi-subpath dashed
+/// path into device space so straight connector segments have razor-sharp whole-pixel edges at
+/// 1x, 1.25x, 1.5x, and 2x.
+/// Returns `None` with zero heap allocations if the path contains any diagonal or curved segment
+/// (preserving smooth anti-aliasing).
 pub(crate) fn snap_orthogonal_line_in_device(
     path: &Path,
     stroke_width: f32,
@@ -170,71 +172,93 @@ pub(crate) fn snap_orthogonal_line_in_device(
     if stroke_width <= 0.0 || stroke_width > 24.0 {
         return None;
     }
-    let mut pts: Vec<sk::Point> = Vec::new();
+
+    // Zero-allocation pre-check: reject immediately if ANY segment is curved, closed, or diagonal.
+    let mut prev: Option<sk::Point> = None;
+    let mut seg_count = 0usize;
     for seg in path.segments() {
         match seg {
             PathSegment::MoveTo(p) => {
-                if !pts.is_empty() {
+                prev = Some(p);
+            }
+            PathSegment::LineTo(p) => {
+                let a = prev?;
+                let dx = ((p.x - a.x) * sx).abs();
+                let dy = ((p.y - a.y) * sy).abs();
+                if dx > 0.05 && dy > 0.05 {
                     return None;
                 }
-                pts.push(p);
+                prev = Some(p);
+                seg_count += 1;
             }
-            PathSegment::LineTo(p) => pts.push(p),
             PathSegment::QuadTo(_, _) | PathSegment::CubicTo(_, _, _) | PathSegment::Close => {
                 return None;
             }
         }
     }
-    if pts.len() < 2 {
+    if seg_count == 0 {
         return None;
-    }
-    tr.map_points(&mut pts);
-
-    // Every segment must be strictly horizontal or strictly vertical.
-    let mut is_horiz = Vec::with_capacity(pts.len() - 1);
-    for w in pts.windows(2) {
-        let dx = (w[1].x - w[0].x).abs();
-        let dy = (w[1].y - w[0].y).abs();
-        if dy <= 0.05 {
-            is_horiz.push(true);
-        } else if dx <= 0.05 {
-            is_horiz.push(false);
-        } else {
-            return None;
-        }
     }
 
     let dev_w = snap_device_width(stroke_width, sx.min(sy));
-    for (i, &h) in is_horiz.iter().enumerate() {
-        if h {
-            let y = snap_center(pts[i].y, dev_w);
-            pts[i].y = y;
-            pts[i + 1].y = y;
-        } else {
-            let x = snap_center(pts[i].x, dev_w);
-            pts[i].x = x;
-            pts[i + 1].x = x;
-        }
-    }
-
-    if cap == LineCap::Butt {
-        if is_horiz[0] {
-            pts[0].x = pts[0].x.round();
-        } else {
-            pts[0].y = pts[0].y.round();
-        }
-        let last = pts.len() - 1;
-        if *is_horiz.last().unwrap() {
-            pts[last].x = pts[last].x.round();
-        } else {
-            pts[last].y = pts[last].y.round();
-        }
-    }
-
     let mut pb = PathBuilder::new();
-    pb.move_to(pts[0].x, pts[0].y);
-    for p in &pts[1..] {
-        pb.line_to(p.x, p.y);
+    let mut sub: Vec<sk::Point> = Vec::with_capacity(8);
+
+    let flush_sub = |sub: &mut Vec<sk::Point>, pb: &mut PathBuilder| {
+        if sub.len() < 2 {
+            sub.clear();
+            return;
+        }
+        tr.map_points(sub);
+        let mut first_horiz = None;
+        let mut last_horiz = false;
+        for i in 0..sub.len() - 1 {
+            let dy = (sub[i + 1].y - sub[i].y).abs();
+            let horiz = dy <= 0.05;
+            if first_horiz.is_none() {
+                first_horiz = Some(horiz);
+            }
+            last_horiz = horiz;
+            if horiz {
+                let y = snap_center(sub[i].y, dev_w);
+                sub[i].y = y;
+                sub[i + 1].y = y;
+            } else {
+                let x = snap_center(sub[i].x, dev_w);
+                sub[i].x = x;
+                sub[i + 1].x = x;
+            }
+        }
+        if cap == LineCap::Butt {
+            if first_horiz.unwrap_or(true) {
+                sub[0].x = sub[0].x.round();
+            } else {
+                sub[0].y = sub[0].y.round();
+            }
+            let last = sub.len() - 1;
+            if last_horiz {
+                sub[last].x = sub[last].x.round();
+            } else {
+                sub[last].y = sub[last].y.round();
+            }
+        }
+        pb.move_to(sub[0].x, sub[0].y);
+        for p in &sub[1..] {
+            pb.line_to(p.x, p.y);
+        }
+        sub.clear();
+    };
+
+    for seg in path.segments() {
+        match seg {
+            PathSegment::MoveTo(p) => {
+                flush_sub(&mut sub, &mut pb);
+                sub.push(p);
+            }
+            PathSegment::LineTo(p) => sub.push(p),
+            _ => {}
+        }
     }
+    flush_sub(&mut sub, &mut pb);
     pb.finish().map(|p| (p, dev_w))
 }
