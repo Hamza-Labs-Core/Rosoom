@@ -252,13 +252,24 @@ fn rich_text_survives_unusual_markup() {
     assert_eq!((t.runs[0].size, t.runs[1].size), (Some(16.), Some(24.)));
 }
 #[test]
-fn raw_markup_counts_toward_text_limit() {
+fn markup_and_visible_text_have_separate_limits() {
     let mut xml = String::from("<mxGraphModel><root>");
     for id in 0..40 {
         xml.push_str(&format!(r#"<mxCell id="v{id}" vertex="1" style="html=1;" value="&lt;span title='{}'&gt;&lt;/span&gt;"><mxGeometry width="90" height="70"/></mxCell>"#,"x".repeat(14000)));
     }
     xml.push_str("</root></mxGraphModel>");
-    assert!(DiagramSession::from_drawio(xml.as_bytes()).is_err());
+    // The original source fits the XML budget and contains no visible text.
+    let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(session.pages()[0].nodes.len(), 40);
+    let visible = xml
+        .replace(
+            "&gt;&lt;/span&gt;",
+            &format!("&gt;{}&lt;/span&gt;", "y".repeat(3500)),
+        )
+        .replace(&"x".repeat(14000), "x");
+    assert!(DiagramSession::from_drawio(visible.as_bytes()).is_err());
+    let oversized = xml.replace(&"x".repeat(14000), &"x".repeat(60000));
+    assert!(DiagramSession::from_drawio(oversized.as_bytes()).is_err());
 }
 
 #[test]
