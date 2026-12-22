@@ -368,9 +368,18 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                         _ => [255; 4],
                     };
                     let end = apply_opacity(end, "fillOpacity");
+                    let origin = (b.x, b.y);
+                    let right = (b.x + b.w, b.y);
+                    let bottom = (b.x, b.y + b.h);
+                    let (from, to) = match st.get("gradientDirection").copied() {
+                        Some("north") => (bottom, origin),
+                        Some("west") => (right, origin),
+                        Some("east") => (origin, right),
+                        _ => (origin, bottom),
+                    };
                     s.fill = Some(Fill::Linear {
-                        start: (b.x, b.y),
-                        end: (b.x, b.y + b.h),
+                        start: from,
+                        end: to,
                         stops: vec![(0., start), (1., end)],
                     })
                 }
@@ -910,7 +919,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                                 (0., 0.5) => Port::West,
                                 (1., 0.5) => Port::East,
                                 (0.5, 0.5) => Port::Center,
-                                (x, y) if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) => {
+                                // draw.io permits ports outside a shape, for example on a lifeline.
+                                (x, y)
+                                    if (x * b.w + b.x).abs() <= 100000.
+                                        && (y * b.h + b.y).abs() <= 100000. =>
+                                {
                                     Port::Fraction(x.to_bits(), y.to_bits())
                                 }
                                 _ => bail!("unsupported anchor"),

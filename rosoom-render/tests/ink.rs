@@ -35,13 +35,13 @@ fn arrow_extends_across_its_shaft() {
 #[test]
 fn wrap_width_is_not_visible_ink() {
     use rosoom_core::{Box2, TextBox};
-    let mut page = Page::new("", 800., 600.);
+    let mut page = Page::new("", 180., 60.);
     page.items.push(Item::Text(TextBox {
-        bounds: Box2::new(0., 0., 800., 600.),
-        text: "Hello".into(),
+        bounds: Box2::new(0., 0., 180., 60.),
+        text: "Customers".into(),
         ..Default::default()
     }));
     let b = ink_bounds(&page, &LocalText).unwrap();
     assert!(b.width() < 100. && b.height() < 40.);
-    assert!(b.left() > 340. && b.top() > 260.);
+    assert!(b.left() > 35. && b.top() > 10.);
 }

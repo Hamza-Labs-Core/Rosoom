@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Deterministic, injection-safe `.svg` and multi-page `.drawio` (`<mxfile>`) serializers.
 
-use crate::Color;
 use crate::edit::{DiagramSession, NodeKind, compute_edge_points};
+use crate::{Box2, Color};
 use anyhow::{Context, Result, bail, ensure};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -168,16 +168,38 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
         .pages()
         .get(page_idx)
         .ok_or_else(|| anyhow::anyhow!("page index out of bounds"))?;
+    write_svg_region(
+        session,
+        page_idx,
+        Box2::new(0., 0., page.width, page.height),
+    )
+}
+
+/// Export the visible drawing in page coordinates, including negative origins.
+pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
+    let page = session
+        .pages()
+        .get(page_idx)
+        .context("page index out of bounds")?;
+    ensure!(
+        region.w > 0.
+            && region.h > 0.
+            && [region.x, region.y, region.w, region.h]
+                .iter()
+                .all(|v| v.is_finite()),
+        "invalid SVG viewport"
+    );
     let mut out = String::with_capacity(2048);
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">\n",
-        page.width, page.height, page.width, page.height
+         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">\n",
+        region.w,region.h,region.x,region.y,region.w,region.h
     ));
-
     if let Some(bg) = page.background_color() {
         out.push_str(&format!(
-            r#"<rect width="100%" height="100%" fill="{}"/>"#,
+            r#"<rect x="{}" y="{}" width="100%" height="100%" fill="{}"/>"#,
+            region.x,
+            region.y,
             hex_rgba(bg).0
         ));
     }
