@@ -3940,6 +3940,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosoom-sets"
+version = "0.1.7"
+dependencies = [
+ "anyhow",
+ "rosoom-core",
+ "sha2 0.10.9",
+ "ureq",
+]
+
+[[package]]
 name = "rosoom-slint"
 version = "0.1.7"
 dependencies = [

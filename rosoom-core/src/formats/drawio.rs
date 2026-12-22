@@ -338,11 +338,14 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         let item_start = p.items.len();
         let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
         let sign = crate::cloud::sign_key(key);
+        let product = crate::cloud::display_name(raw);
         if let Some(name) = sign {
             p.items
                 .push(crate::cloud::place(crate::cloud::symbol(name, false)?, b));
         } else if let Some(icon) = icon {
             p.items.push(crate::cloud::place(icon.light.load()?, b));
+        } else if product.is_some() {
+            p.items.extend(crate::cloud::placeholder(raw, b, false)?);
         } else if let Some(url) = st.get("image") {
             reference(d, &mut p, b, url, false)?
         } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
@@ -402,7 +405,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         }
         caption(
             &mut p,
-            if icon.is_some() || sign.is_some() {
+            if icon.is_some() || sign.is_some() || product.is_some() {
                 crate::cloud::caption(b)
             } else {
                 b
@@ -695,7 +698,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
             let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
             let sign = crate::cloud::sign_key(key);
-            ensure!(!st.contains_key("image"), "unsupported image");
+            let product = crate::cloud::display_name(raw);
+            ensure!(
+                product.is_some() || !st.contains_key("image"),
+                "unsupported image"
+            );
             if key == "group" {
                 let geom = c
                     .children()
@@ -721,7 +728,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 "cylinder" | "cylinder3" => NodeKind::Cylinder,
                 "" | "rectangle" | "rect" => NodeKind::Rectangle,
                 s if s.contains('=') => NodeKind::Rectangle,
-                _ if icon.is_some() || sign.is_some() => NodeKind::Rectangle,
+                _ if icon.is_some() || sign.is_some() || product.is_some() => NodeKind::Rectangle,
                 _ => bail!("unsupported shape"),
             };
             let kind = if kind == NodeKind::Rectangle && st.get("rounded") == Some(&"1") {
@@ -786,7 +793,8 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 text_color: paint("fontColor", "textOpacity", INK),
                 locked: false,
                 group_id: None,
-                cloud_style: (icon.is_some() || sign.is_some()).then(|| raw.into()),
+                cloud_style: (icon.is_some() || sign.is_some() || product.is_some())
+                    .then(|| raw.into()),
                 art: sign
                     .map(|name| crate::cloud::symbol(name, false))
                     .transpose()?,

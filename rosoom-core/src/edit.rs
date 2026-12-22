@@ -1057,6 +1057,34 @@ impl DiagramSession {
         Ok(id)
     }
 
+    pub fn drop_product(
+        &mut self,
+        page: usize,
+        p: &crate::cloud::Product,
+        x: f32,
+        y: f32,
+        ar: bool,
+    ) -> Result<u64> {
+        let id = self.add_node(
+            page,
+            NodeKind::RoundedRect,
+            Box2::new(x, y, 80., 64.),
+            if ar { p.ar } else { p.name },
+        )?;
+        let n = self.pages[page].nodes.last_mut().unwrap();
+        n.cloud_style = Some(p.style.into());
+        n.rtl = Some(ar);
+        Ok(id)
+    }
+    pub fn apply_icons(&mut self, set: &mut crate::cloud::Library) {
+        for n in self.pages.iter_mut().flat_map(|p| p.nodes.iter_mut()) {
+            if let Some(raw) = n.cloud_style.as_deref()
+                && let Some(art) = set.lookup(raw)
+            {
+                n.art = Some(art);
+            }
+        }
+    }
     pub fn drop_icon(
         &mut self,
         page: usize,
@@ -1635,6 +1663,12 @@ impl DiagramPage {
                 group_items.push(crate::cloud::place(tree, node.bounds));
             } else if let Some(icon) = icon {
                 group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
+            } else if let Some(raw) = node.cloud_style.as_deref() {
+                group_items.extend(crate::cloud::placeholder(
+                    raw,
+                    node.bounds,
+                    node.text_color[0] > 150,
+                )?);
             } else if node.kind != NodeKind::TextBox {
                 let mut shapes = if node.frame.is_some() {
                     preset(

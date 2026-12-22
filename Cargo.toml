@@ -1,5 +1,5 @@
 [workspace]
-members=["rosoom-core","rosoom-render","rosoom-slint"]
+members=["rosoom-core","rosoom-render","rosoom-slint","rosoom-sets"]
 exclude=["fuzz"]
 resolver="3"
 [profile.release]

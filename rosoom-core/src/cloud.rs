@@ -151,7 +151,11 @@ impl Registry {
 }
 mod kubernetes;
 pub use kubernetes::RESOURCES;
+mod library;
 mod panel;
+mod products;
+pub use library::*;
+pub use products::*;
 mod signs;
 use crate::{Box2, Transform};
 pub use panel::Panel;

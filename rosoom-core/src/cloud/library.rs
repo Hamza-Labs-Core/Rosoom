@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: MPL-2.0
+use super::*;
+use std::{
+    collections::HashMap,
+    io::{Cursor, Read},
+};
+
+#[derive(Default)]
+pub struct Library {
+    pub registry: Registry,
+    images: HashMap<&'static str, Arc<str>>,
+}
+impl Library {
+    pub fn lookup(&mut self, style: &str) -> Option<SvgTree> {
+        let (set, key) = product_key(style)?;
+        let id = self.images.get(identify(set, key)?.style)?;
+        self.registry.preview(id, false).ok().map(|(tree, _)| tree)
+    }
+    /// Decode known filenames in memory. Never write archive member paths.
+    pub fn from_zip(
+        set: &str,
+        bytes: &[u8],
+        mut progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<Self> {
+        ensure!(bytes.len() <= 128 * 1024 * 1024, "archive size limit");
+        ensure!(
+            matches!(set, "aws" | "azure" | "gcp" | "oci" | "cisco"),
+            "unsupported official set"
+        );
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+        let count = zip.len();
+        ensure!(count <= 20000, "entry limit");
+        let mut remaining = 16 * 1024 * 1024usize;
+        let mut library = Self::default();
+        for i in 0..count {
+            ensure!(progress(i, count), "cancelled");
+            let mut entry = zip.by_index(i)?;
+            ensure!(
+                entry.enclosed_name().is_some() && !entry.is_symlink(),
+                "invalid path"
+            );
+            let filename = entry.name()?;
+            let Some(stem) = filename
+                .rsplit('/')
+                .next()
+                .and_then(|s| s.strip_suffix(".svg"))
+            else {
+                continue;
+            };
+            if stem.starts_with("._") {
+                continue;
+            }
+            let stem = stem.strip_prefix("Arch_").unwrap_or(stem);
+            let stem = stem
+                .trim_end_matches("_64")
+                .trim_end_matches("_48")
+                .trim_end_matches("_32")
+                .trim_end_matches("_16");
+            let Some(p) = identify(set, stem) else {
+                continue;
+            };
+            if library.images.contains_key(p.style) {
+                continue;
+            }
+            ensure!(
+                entry.size() <= 262144 && entry.size() <= remaining as u64,
+                "icon budget"
+            );
+            let mut buf = Vec::new();
+            (&mut entry).take(262145).read_to_end(&mut buf)?;
+            ensure!(
+                buf.len() <= 262144 && buf.len() <= remaining,
+                "expanded limit"
+            );
+            remaining -= buf.len();
+            read_svg(&buf)?;
+            let id: Arc<str> = format!(
+                "{}.{}",
+                set,
+                p.aliases.split_whitespace().next().unwrap_or("")
+            )
+            .into();
+            library.registry.add(vec![Icon {
+                set: set.into(),
+                id: id.clone(),
+                en: p.name.into(),
+                ar: p.ar.into(),
+                keywords: p.aliases.into(),
+                size: (64, 64),
+                light: Artwork::Bytes(buf.into()),
+                dark: None,
+                style: p.style.into(),
+                drawio: vec![
+                    p.style
+                        .split(';')
+                        .next()
+                        .unwrap_or_default()
+                        .trim_start_matches("shape=")
+                        .into(),
+                ],
+            }])?;
+            library.images.insert(p.style, id);
+        }
+        ensure!(progress(count, count), "cancelled");
+        ensure!(
+            !library.images.is_empty(),
+            "No supported SVG icons in this archive"
+        );
+        Ok(library)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    fn archive(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        w.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(data).unwrap();
+        w.finish().unwrap().into_inner()
+    }
+    #[test]
+    fn local_archive() {
+        let data=br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>"#;
+        let zip = archive("icons/Arch_Amazon-S3_64.svg", data);
+        let mut library = Library::from_zip("aws", &zip, |_, _| true).unwrap();
+        assert!(library.lookup("shape=mxgraph.aws3.s3;").is_some());
+        assert!(Library::from_zip("aws", &zip, |_, _| false).is_err());
+        for bad in [
+            archive("../s3.svg", data),
+            archive("s3.svg", &vec![0; 262145]),
+            archive("s3.svg", b"<svg><script/></svg>"),
+        ] {
+            assert!(Library::from_zip("aws", &bad, |_, _| true).is_err())
+        }
+        assert!(read_svg(br#"<svg onload="x"/>"#).is_err());
+    }
+}

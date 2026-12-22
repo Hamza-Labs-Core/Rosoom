@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Desktop-only actions. A viewer neither calls these functions nor resolves a URL.
+use anyhow::{Context, Result, ensure};
+use rosoom_core::cloud::Library;
+use sha2::{Digest, Sha256};
+use std::{io::Read, path::Path, time::Duration};
+
+pub struct Source {
+    pub id: &'static str,
+    pub terms: &'static str,
+    pub sentence: &'static str,
+    pub version: &'static str,
+    // None means the maker requires a visit to its own page.
+    pub archive: Option<&'static str>,
+}
+pub static SOURCES: &[Source] = &[
+    Source {
+        id: "aws",
+        terms: "https://aws.amazon.com/architecture/icons/",
+        sentence: "We allow customers and partners to use these toolkits and assets to create architecture diagrams.",
+        version: "2026-07-31",
+        archive: Some(
+            "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
+        ),
+    },
+    Source {
+        id: "azure",
+        terms: "https://learn.microsoft.com/en-us/azure/architecture/icons/",
+        sentence: "Microsoft permits the use of these icons in architectural diagrams, training materials, or documentation.",
+        version: "2026-12-22",
+        archive: None,
+    },
+    Source {
+        id: "gcp",
+        terms: "https://cloud.google.com/icons",
+        sentence: "Here you can find the Google Cloud product icons you need for your diagrams, technical documentation, and more.",
+        version: "2025",
+        archive: Some("https://services.google.com/fh/files/misc/core-products-icons.zip"),
+    },
+    Source {
+        id: "oci",
+        terms: "https://docs.oracle.com/en-us/iaas/Content/General/Reference/graphicsfordiagrams.htm",
+        sentence: "Use these assets to draw custom architecture diagrams for your OCI implementation.",
+        version: "2026-12-22",
+        archive: Some(
+            "https://docs.oracle.com/iaas/Content/Resources/Assets/OCI-Style-Guide-for-Drawio.zip",
+        ),
+    },
+    Source {
+        id: "cisco",
+        terms: "https://www.cisco.com/c/en/us/about/brand-center/network-topology-icons.html",
+        sentence: "You may use them freely, but you may not alter them.",
+        version: "2026-12-22",
+        archive: None,
+    },
+];
+const LIMIT: usize = 128 * 1024 * 1024;
+pub enum Action<'a> {
+    AgreeAndDownload,
+    UseDownloadedFile(&'a Path),
+}
+pub enum Progress {
+    Reading(usize),
+    Inspecting(usize, usize),
+}
+pub struct Candidate {
+    pub library: Library,
+    pub fingerprint: String,
+    bytes: Vec<u8>,
+    source: &'static Source,
+}
+fn read(mut reader: impl Read, mut progress: impl FnMut(Progress) -> bool) -> Result<Vec<u8>> {
+    let mut buf = [0; 32768];
+    let mut bytes = Vec::new();
+    loop {
+        ensure!(progress(Progress::Reading(bytes.len())), "cancelled");
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        ensure!(bytes.len() + n <= LIMIT, "archive too large");
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    Ok(bytes)
+}
+pub fn prepare(
+    id: &str,
+    action: Action<'_>,
+    mut progress: impl FnMut(Progress) -> bool,
+) -> Result<Candidate> {
+    let source = SOURCES
+        .iter()
+        .find(|s| s.id == id)
+        .context("unknown source")?;
+    let bytes = match action {
+        Action::UseDownloadedFile(path) => {
+            ensure!(
+                std::fs::symlink_metadata(path)?.is_file(),
+                "expected a file"
+            );
+            read(std::fs::File::open(path)?, &mut progress)?
+        }
+        Action::AgreeAndDownload => {
+            let url = source
+                .archive
+                .context("Review the maker’s terms and choose a downloaded ZIP")?;
+            let config = ureq::Agent::config_builder()
+                .max_redirects(0)
+                .timeout_global(Some(Duration::from_secs(90)))
+                .build();
+            let mut response = ureq::Agent::new_with_config(config)
+                .get(url)
+                .call()
+                .context("Could not reach the maker. Choose a downloaded ZIP to work offline.")?;
+            ensure!(response.status() == 200, "unexpected response from maker");
+            read(response.body_mut().as_reader(), &mut progress)?
+        }
+    };
+    let fingerprint = format!(
+        "{} {} {} {:x}",
+        source.archive.unwrap_or(source.terms),
+        source.version,
+        bytes.len(),
+        Sha256::digest(&bytes)
+    );
+    let library = Library::from_zip(id, &bytes, |n, count| {
+        progress(Progress::Inspecting(n, count))
+    })?;
+    Ok(Candidate {
+        library,
+        fingerprint,
+        bytes,
+        source,
+    })
+}
+impl Candidate {
+    /// Local trust on first use. A replacement must be reviewed explicitly.
+    pub fn remember(&self, dir: &Path) -> Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let pin = dir.join(format!("{}.pin", self.source.id));
+        let archive = dir.join(format!("{}.zip", self.source.id));
+        if pin.try_exists()? {
+            ensure!(
+                std::fs::read_to_string(&pin)? == self.fingerprint,
+                "Official set changed. Review the new fingerprint before replacing the stored set."
+            );
+        } else {
+            rosoom_core::write::create_atomic(self.fingerprint.as_bytes(), &pin)?;
+        }
+        if archive.try_exists()? {
+            let saved = prepare(self.source.id, Action::UseDownloadedFile(&archive), |_| {
+                true
+            })?;
+            ensure!(saved.fingerprint == self.fingerprint, "stored set mismatch");
+        } else {
+            rosoom_core::write::create_atomic(&self.bytes, &archive)?;
+        }
+        Ok(())
+    }
+}
+pub fn reopen(id: &str, dir: &Path) -> Result<Library> {
+    let source = SOURCES
+        .iter()
+        .find(|s| s.id == id)
+        .context("unknown source")?;
+    let archive = dir.join(format!("{}.zip", source.id));
+    let candidate = prepare(id, Action::UseDownloadedFile(&archive), |_| true)?;
+    ensure!(
+        candidate.fingerprint == std::fs::read_to_string(dir.join(format!("{}.pin", source.id)))?,
+        "stored set changed"
+    );
+    Ok(candidate.library)
+}
+#[test]
+fn gated_source_and_cancel() {
+    assert!(prepare("azure", Action::AgreeAndDownload, |_| true).is_err());
+    assert!(read(&b"abc"[..], |_| false).is_err());
+}
