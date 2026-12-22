@@ -154,7 +154,15 @@ impl Catalog {
                     }
                 };
                 if let Ok(art) = tree.and_then(thumbnail) {
+                    let missing = match row {
+                        Sign::Product(p) => self
+                            .libraries
+                            .get(p.set)
+                            .and_then(|lib| lib.missing_label(p.style, ui.get_rtl())),
+                        Sign::Resource(_) => None,
+                    };
                     tiles.push(CloudTile {
+                        hint: missing.as_deref().unwrap_or(label).into(),
                         top: top + count / 3 * 96,
                         col: count % 3,
                         label: label.into(),
@@ -169,6 +177,12 @@ impl Catalog {
         ui.set_cloud_height(top);
         ui.set_cloud_groups(VecModel::from_slice(&groups));
         ui.set_cloud_tiles(VecModel::from_slice(&tiles));
+    }
+
+    pub fn apply(&mut self, doc: &mut DiagramSession) {
+        for lib in self.libraries.values_mut() {
+            doc.apply_icons(lib, false);
+        }
     }
 
     pub fn place(
@@ -365,6 +379,8 @@ pub fn wire(ui: &EditorWindow) -> SharedCatalog {
                 w.set_cloud_status(if w.get_rtl() { message.0 } else { message.1 }.into());
                 providers(&w, Some(&dir));
                 catalog.search(&w, &w.get_cloud_query());
+                drop(catalog);
+                w.invoke_apply_cloud_art();
             });
         });
         if result.is_err() {
