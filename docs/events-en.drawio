@@ -40,22 +40,22 @@
         <mxCell id="notify" parent="results" vertex="1" value="Amazon SNS" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNiAxNlYxMEE2IDYgMCAwIDEgMTggMTBWMTZMMjAgMThINFpNMTAgMjFIMTRNMTIgMlY0IiBmaWxsPSJub25lIiBzdHJva2U9IiM0NjhlYWQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgc3Ryb2tlLXdpZHRoPSIxLjY1Ii8+PC9zdmc+;rosoomSign=Event;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="130" y="351" width="64" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="client-api" parent="1" edge="1" source="client" target="api" value="HTTPS" style="exitX=0.5;exitY=0;entryX=0.5;entryY=1;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;">
+        <mxCell id="client-api" parent="1" edge="1" source="client" target="api" value="HTTPS" style="exitX=0.5;exitY=0;entryX=0.5;entryY=1;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="api-queue" parent="1" edge="1" source="api" target="queue" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="queue-worker" parent="1" edge="1" source="queue" target="worker" value="Batch" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;">
+        <mxCell id="queue-worker" parent="1" edge="1" source="queue" target="worker" value="Batch" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="queue-dead" parent="1" edge="1" source="queue" target="dead" value="" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;dashed=1;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="dead-redrive" parent="1" edge="1" source="dead" target="redrive" value="Inspect" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;dashed=1;">
+        <mxCell id="dead-redrive" parent="1" edge="1" source="dead" target="redrive" value="Inspect" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;dashed=1;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="redrive-queue" parent="1" edge="1" source="redrive" target="queue" value="Retry" style="exitX=0.5;exitY=0;entryX=0.5;entryY=1;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;dashed=1;">
+        <mxCell id="redrive-queue" parent="1" edge="1" source="redrive" target="queue" value="Retry" style="exitX=0.5;exitY=0;entryX=0.5;entryY=1;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;dashed=1;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="894" y="252" />

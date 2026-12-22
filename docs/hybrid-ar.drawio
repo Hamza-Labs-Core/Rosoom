@@ -11,10 +11,10 @@
           <mxGeometry x="274" y="24" width="800" height="468" as="geometry" />
         </mxCell>
         <mxCell id="gwsub" parent="net" vertex="1" value="GatewaySubnet" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#599F82;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="600" y="56" width="180" height="392" as="geometry" />
+          <mxGeometry x="566" y="56" width="214" height="392" as="geometry" />
         </mxCell>
         <mxCell id="apps" parent="net" vertex="1" value="شبكة التطبيقات" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#8689C3;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="264" y="56" width="316" height="392" as="geometry" />
+          <mxGeometry x="264" y="56" width="282" height="392" as="geometry" />
         </mxCell>
         <mxCell id="data" parent="net" vertex="1" value="نقاط اتصال خاصة" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="20" y="56" width="224" height="193" as="geometry" />
@@ -29,7 +29,7 @@
           <mxGeometry x="76" y="202" width="64" height="64" as="geometry" />
         </mxCell>
         <mxCell id="gateway" parent="gwsub" vertex="1" value="VPN Gateway" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNSAyMFY0SDE5VjIwTTMgMjBIOE0xNiAyMEgyMU0zIDEySDE1TTEyIDlMMTUgMTJMMTIgMTUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Gateway;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="58" y="146" width="64" height="64" as="geometry" />
+          <mxGeometry x="74" y="146" width="64" height="64" as="geometry" />
         </mxCell>
         <mxCell id="host1" parent="apps" vertex="1" value="التطبيق أ" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNiA2SDE4VjE4SDZaTTEwIDEwSDE0VjE0SDEwWk05IDNWNk0xNSAzVjZNOSAxOFYyMU0xNSAxOFYyMU0zIDlINk0zIDE1SDZNMTggOUgyMU0xOCAxNUgyMSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=azure.virtual_machines;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="128" y="90" width="64" height="64" as="geometry" />
@@ -58,21 +58,21 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="router-gateway" parent="1" edge="1" source="router" target="gateway" value="IPsec VPN" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;">
+        <mxCell id="router-gateway" parent="1" edge="1" source="router" target="gateway" value="IPsec VPN" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="gateway-host1" parent="1" edge="1" source="gateway" target="host1" value="" style="exitX=0.5;exitY=0;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="964" y="202" />
+              <mxPoint x="946" y="202" />
             </Array>
           </mxGeometry>
         </mxCell>
         <mxCell id="gateway-host2" parent="1" edge="1" source="gateway" target="host2" value="" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="802" y="258" />
-              <mxPoint x="802" y="366" />
+              <mxPoint x="780" y="258" />
+              <mxPoint x="780" y="366" />
             </Array>
           </mxGeometry>
         </mxCell>

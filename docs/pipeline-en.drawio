@@ -67,16 +67,16 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="pub-proc" parent="1" edge="1" source="pub" target="proc" value="Events" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;">
+        <mxCell id="pub-proc" parent="1" edge="1" source="pub" target="proc" value="Events" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="proc-storage" parent="1" edge="1" source="proc" target="storage" value="JSONL" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;">
+        <mxCell id="proc-storage" parent="1" edge="1" source="proc" target="storage" value="JSONL" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="storage-warehouse" parent="1" edge="1" source="storage" target="warehouse" value="" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="warehouse-dashboard" parent="1" edge="1" source="warehouse" target="dashboard" value="SQL" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;">
+        <mxCell id="warehouse-dashboard" parent="1" edge="1" source="warehouse" target="dashboard" value="SQL" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="scheduler-proc" parent="1" edge="1" source="scheduler" target="proc" value="" style="exitX=1;exitY=0.5;entryX=0.5;entryY=0;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;dashed=1;">
@@ -89,11 +89,11 @@
         <mxCell id="proc-monitor" parent="1" edge="1" source="proc" target="monitor" value="" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;dashed=1;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="780" y="264" />
+              <mxPoint x="780" y="262" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="monitor-alert" parent="1" edge="1" source="monitor" target="alert" value="Notify" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;dashed=1;">
+        <mxCell id="monitor-alert" parent="1" edge="1" source="monitor" target="alert" value="Notify" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;dashed=1;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="dashboard-report" parent="1" edge="1" source="dashboard" target="report" value="" style="exitX=1;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
@@ -104,7 +104,7 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="report-users" parent="1" edge="1" source="report" target="users" value="PDF" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;textDirection=ltr;">
+        <mxCell id="report-users" parent="1" edge="1" source="report" target="users" value="PDF" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
       </root>
