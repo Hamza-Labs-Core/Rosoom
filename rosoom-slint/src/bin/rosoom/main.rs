@@ -100,7 +100,7 @@ fn run() -> Result<()> {
         args.next();
         let input = args.next().map(PathBuf::from);
         let ui = rosoom_slint::editor(input.as_deref()).map_err(|_| {
-            anyhow::anyhow!("Unable to open editable diagram / تعذر فتح الرسم للتحرير")
+            anyhow::anyhow!("Unable to open editable diagram / تعذّر فتح الرسم للتحرير")
         })?;
         // The window outlives the terminal the app was started from.
         console::detach();

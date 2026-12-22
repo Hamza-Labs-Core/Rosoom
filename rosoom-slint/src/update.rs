@@ -333,7 +333,7 @@ pub fn default_document_path(
 /// installation directory.
 pub fn install_dir_save_error(rtl: bool) -> &'static str {
     if rtl {
-        "لا يمكن الحفظ داخل مجلد تثبيت رسوم. اختر مجلدًا آخر."
+        "لا يمكن الحفظ داخل مجلد تثبيت «رسوم». اختر مجلدًا آخر."
     } else {
         "Cannot save inside the Rosoom installation folder. Choose another folder."
     }
@@ -341,7 +341,7 @@ pub fn install_dir_save_error(rtl: bool) -> &'static str {
 
 fn install_dir_blocked_message(lang: Lang) -> String {
     match lang {
-        Lang::Ar => "انقل ملفاتك أو احفظها خارج مجلد تثبيت رسوم قبل التحديث.".to_owned(),
+        Lang::Ar => "انقل ملفاتك أو احفظها خارج مجلد تثبيت «رسوم» قبل التحديث.".to_owned(),
         Lang::En => {
             "Move or save your files outside the Rosoom installation folder before updating."
                 .to_owned()
@@ -352,7 +352,7 @@ fn install_dir_blocked_message(lang: Lang) -> String {
 fn relaunch_failed_after_replacement_message(lang: Lang) -> String {
     match lang {
         Lang::Ar => {
-            "تم تثبيت التحديث، لكن تعذّر إعادة تشغيل رسوم تلقائيًا. أغلقه وأعد فتحه.".to_owned()
+            "ثُبّت التحديث، لكن تعذّرت إعادة تشغيل التطبيق تلقائيًا. أغلقه وأعد فتحه.".to_owned()
         }
         Lang::En => {
             "The update was installed, but Rosoom could not restart automatically. Close and reopen Rosoom."
