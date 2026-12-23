@@ -42,8 +42,11 @@ pub fn png(mut b: &[u8]) -> Result<String> {
     bail!("no draw.io PNG metadata")
 }
 pub fn load(d: &mut Document, root: Node) -> Result<()> {
+    load_cached(d, root, &HashMap::new())
+}
+pub(super) fn load_cached(d: &mut Document, root: Node, cache: &HashMap<&str, &str>) -> Result<()> {
     let mut images = crate::embedded::Budget::default();
-    visit_models(root, |m, name| model(d, m, name, &mut images))
+    visit_models(root, |m, name| model(d, m, name, &mut images, cache))
 }
 
 fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> Result<()> {
@@ -105,54 +108,41 @@ fn style(s: &str) -> Style<'_> {
         .filter_map(|pair| pair.split_once('='))
         .collect()
 }
-fn content(raw: &str, html: bool) -> String {
-    if !html {
-        return raw.to_owned();
+fn content(raw: &str, html: bool) -> (String, Vec<crate::label::Run>) {
+    if !html || (raw.len() <= 4096 && !raw.contains(['<', '&', '\n'])) {
+        return (raw.to_owned(), Vec::new());
     }
-    let mut out = String::new();
-    let mut rest = raw;
-    while let Some((head, tail)) = rest.split_once('<') {
-        out.push_str(head);
-        let Some((tag, tail)) = tail.split_once('>') else {
-            out.push('<');
-            out.push_str(tail);
-            rest = "";
-            break;
-        };
-        let tag = tag
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .trim_end_matches('/');
-        if tag.eq_ignore_ascii_case("br")
-            || ((tag.eq_ignore_ascii_case("div") || tag.eq_ignore_ascii_case("/div"))
-                && !out.is_empty()
-                && !out.ends_with('\n'))
-        {
-            out.push('\n')
-        }
-        rest = tail;
+    let mut t = TextBox::default();
+    crate::label::rich(&mut t, raw);
+    (t.text, t.runs)
+}
+fn display_label(
+    raw: &str,
+    st: &Style,
+    cache: &HashMap<&str, &str>,
+) -> (String, Vec<crate::label::Run>) {
+    let html = st.get("html") == Some(&"1");
+    if html && let Some(text) = cache.get(raw) {
+        return ((*text).to_owned(), Vec::new());
     }
-    out.push_str(rest);
-    out.trim_end_matches('\n')
-        .replace("&nbsp;", "\u{a0}")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
+    content(raw, html)
 }
-fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
-    caption_with_default_size(p, b, raw, st, 16.)
-}
-fn caption_with_default_size(
+fn caption(
     p: &mut Page,
     b: Box2,
     raw: &str,
     st: &Style,
+    cache: &HashMap<&str, &str>,
+) -> Result<()> {
+    caption_with_default_size(p, b, display_label(raw, st, cache), st, 16.)
+}
+fn caption_with_default_size(
+    p: &mut Page,
+    b: Box2,
+    (text, runs): (String, Vec<crate::label::Run>),
+    st: &Style,
     default_size: f32,
 ) -> Result<()> {
-    let text = content(raw, st.get("html") == Some(&"1"));
     if text.trim().is_empty() {
         return Ok(());
     }
@@ -165,40 +155,113 @@ fn caption_with_default_size(
             .unwrap_or(default_size),
     )?;
     if let Some(Item::Text(t)) = p.items.last_mut() {
-        t.align = match st.get("align").copied() {
-            Some("left") => Align::Left,
-            Some("right") => Align::Right,
-            _ => Align::Center,
-        };
-        t.anchor = match st.get("verticalAlign").copied() {
-            Some("top") => Anchor::Top,
-            Some("bottom") => Anchor::Bottom,
-            _ => Anchor::Middle,
-        };
-        t.rtl = match st.get("textDirection").copied() {
-            Some("rtl") => Some(true),
-            Some("ltr") => Some(false),
-            _ => None,
-        };
-        t.font = st.get("fontFamily").copied().unwrap_or("").into();
-        let bits = st
-            .get("fontStyle")
-            .and_then(|s| s.parse::<u8>().ok())
-            .unwrap_or(0);
-        t.bold = bits & 1 != 0;
-        t.italic = bits & 2 != 0;
-        t.underline = bits & 4 != 0;
-        t.color = st.get("fontColor").and_then(|s| color(s)).unwrap_or(INK);
-        if let Some(pct) = st
-            .get("textOpacity")
-            .or_else(|| st.get("opacity"))
-            .and_then(|v| num(v).ok())
-        {
-            t.color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+        t.runs = runs;
+        let angle = apply_style(t, st);
+        if angle != 0. {
+            let (x, y) = t.bounds.center();
+            let item = p.items.pop().unwrap();
+            p.items.push(Item::Group {
+                items: vec![item],
+                opacity: 1.,
+                clip: None,
+                transform: Transform::from_rotate_at(angle, x, y),
+            });
         }
-        t.insets = [st.get("spacing").and_then(|s| num(s).ok()).unwrap_or(0.); 4];
     }
     Ok(())
+}
+pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
+    // Shape-only styles have no label properties. Avoid allocating a style
+    // table on every frame for the common unformatted shapes.
+    if source.is_empty()
+        || source.split(';').all(|v| {
+            !v.contains('=')
+                || v == "whiteSpace=wrap"
+                || v.starts_with("rounded=")
+                || v == "html=1"
+                || v.starts_with("shape=")
+        })
+    {
+        t.insets = [0.; 4];
+        return 0.;
+    }
+    let mut st = style(source);
+    // The editor's text_color already reflects textOpacity or its fallback.
+    st.remove("opacity");
+    apply_style(t, &st)
+}
+fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
+    let b = t.bounds;
+    t.align = match st.get("align").copied() {
+        Some("left") => Align::Left,
+        Some("right") => Align::Right,
+        _ => Align::Center,
+    };
+    t.anchor = match st.get("verticalAlign").copied() {
+        Some("top") => Anchor::Top,
+        Some("bottom") => Anchor::Bottom,
+        _ => Anchor::Middle,
+    };
+    t.rtl = match st.get("textDirection").copied() {
+        Some("rtl") => Some(true),
+        Some("ltr") => Some(false),
+        _ => t.rtl,
+    };
+    if let Some(font) = st.get("fontFamily") {
+        t.font = (*font).into();
+    }
+    let bits = st
+        .get("fontStyle")
+        .and_then(|s| s.parse::<u8>().ok())
+        .unwrap_or(0);
+    t.bold |= bits & 1 != 0;
+    t.italic = bits & 2 != 0;
+    t.underline = bits & 4 != 0;
+    t.color = st
+        .get("fontColor")
+        .and_then(|s| color(s))
+        .unwrap_or(t.color);
+    if let Some(pct) = st
+        .get("textOpacity")
+        .or_else(|| st.get("opacity"))
+        .and_then(|v| num(v).ok())
+    {
+        t.color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+    }
+
+    let n = |k: &str| {
+        st.get(k)
+            .and_then(|s| num(s).ok())
+            .unwrap_or(0.)
+            .clamp(-10000., 10000.)
+    };
+    t.insets =
+        ["spacingLeft", "spacingTop", "spacingRight", "spacingBottom"].map(|k| n("spacing") + n(k));
+    t.no_wrap = st.get("whiteSpace") == Some(&"nowrap");
+    t.bounds.x += match st.get("labelPosition").copied() {
+        Some("left") => -b.w,
+        Some("right") => b.w,
+        _ => 0.,
+    };
+    t.bounds.y += match st.get("verticalLabelPosition").copied() {
+        Some("top") => -b.h,
+        Some("bottom") => b.h,
+        _ => 0.,
+    };
+    if st.get("horizontal") == Some(&"0") {
+        // Lay out in the title's local axes before rotating its glyphs.
+        let (cx, cy) = t.bounds.center();
+        t.bounds = Box2::new(cx - b.h / 2., cy - b.w / 2., b.h, b.w);
+        let space = ((b.w - t.size).max(0.) / 2.).floor();
+        t.insets[1] = t.insets[1].min(space);
+        t.insets[3] = t.insets[3].min(space);
+    }
+    n("textRotation")
+        + if st.get("horizontal") == Some(&"0") {
+            -90.
+        } else {
+            0.
+        }
 }
 fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
     let length = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
@@ -223,12 +286,13 @@ fn edge_label(
     stroke: &mut Stroke,
     spatial: Option<&crate::arrow::SpatialIndex<'_>>,
     self_edge_idx: Option<usize>,
+    cache: &HashMap<&str, &str>,
 ) -> Result<()> {
     let Some(raw) = field(c, "value") else {
         return Ok(());
     };
     let st = style(field(c, "style").unwrap_or(""));
-    let text = content(raw, st.get("html") == Some(&"1"));
+    let (text, runs) = display_label(raw, &st, cache);
     if text.trim().is_empty() {
         return Ok(());
     }
@@ -285,7 +349,7 @@ fn edge_label(
     caption_with_default_size(
         p,
         Box2::new(a - w / 2., b - h / 2., w, h),
-        raw,
+        (text, runs),
         &st,
         default_fs,
     )?;
@@ -336,6 +400,7 @@ fn model(
     m: Node,
     name: &str,
     images: &mut crate::embedded::Budget,
+    cache: &HashMap<&str, &str>,
 ) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
     let mut p = Page::new(
@@ -435,7 +500,7 @@ fn model(
             boxes.insert(id, b);
         }
         let raw = field(c, "style").unwrap_or("");
-        let st: HashMap<_, _> = raw.split(';').filter_map(|s| s.split_once('=')).collect();
+        let mut st: HashMap<_, _> = raw.split(';').filter_map(|s| s.split_once('=')).collect();
         let rot = st
             .get("rotation")
             .and_then(|v| num(v).ok())
@@ -582,6 +647,23 @@ fn model(
             reference(d, &mut p, b, url, true)?
         }
         let value = cell_label(c);
+        if icon.is_some() || sign.is_some() || picture.is_some() {
+            // Picture::caption reserves the image-side spacing already.
+            if picture.as_ref().is_some_and(|image| image.label) {
+                match st.get("imageAlign").copied() {
+                    Some("center") => {}
+                    Some("right") => {
+                        st.remove("spacingRight");
+                    }
+                    _ => {
+                        st.remove("spacingLeft");
+                    }
+                }
+            }
+            // The picture or cloud caption already positioned this label.
+            st.remove("verticalLabelPosition");
+            st.remove("labelPosition");
+        }
         caption(
             &mut p,
             if icon.is_some() || sign.is_some() {
@@ -597,6 +679,7 @@ fn model(
                 value
             },
             &st,
+            cache,
         )?;
         if let Some(rot) = rot {
             let items = p.items.split_off(item_start);
@@ -952,6 +1035,7 @@ fn model(
             &mut st_tmp,
             spatial.as_ref(),
             Some(idx),
+            cache,
         );
         if let Some(children) = labels.remove(id) {
             ensure!(
@@ -966,6 +1050,7 @@ fn model(
                     &mut st_tmp,
                     spatial.as_ref(),
                     Some(idx),
+                    cache,
                 );
             }
         }
@@ -1349,7 +1434,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             };
             let number = |key: &str, default: f32| st.get(key).map_or(Ok(default), |v| num(v));
             keys.insert(key_offset(c), format!("n{id}"));
+            let (label, runs) = content(cell_label(c), st.get("html") == Some(&"1"));
             page.nodes.push(DiagramNode {
+                html_edited: false,
+                runs: runs.into(),
+                lost_formatting: false,
                 local_position: None,
                 id,
                 kind,
@@ -1370,9 +1459,14 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                             .clone(),
                     }
                 },
+                html_label: if st.get("html") == Some(&"1") {
+                    Some(cell_label(c).into())
+                } else {
+                    None
+                },
                 bounds: b,
                 rotation_deg: number("rotation", 0.)?,
-                label: content(cell_label(c), st.get("html") == Some(&"1")),
+                label,
                 rtl: direction(st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
                     .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
@@ -1440,7 +1534,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "vertex") == Some("1"));
-            let edge_label_text = content(cell_label(c), st.get("html") == Some(&"1"));
+            let (edge_label_text, runs) = content(cell_label(c), st.get("html") == Some(&"1"));
             if !edge_label_text.trim().is_empty() {
                 let hidden_stroke = st.get("strokeColor") == Some(&"none");
                 let eff_text_op = st
@@ -1632,6 +1726,9 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             let id = allocate(cell_id(c), 'e');
             keys.insert(key_offset(c), format!("e{id}"));
             page.edges.push(DiagramEdge {
+                runs: runs.into(),
+                lost_formatting: false,
+                html_label: (st.get("html") == Some(&"1")).then(|| cell_label(c).into()),
                 local_from: None,
                 local_to: None,
                 local_waypoints: None,

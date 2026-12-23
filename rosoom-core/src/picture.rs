@@ -252,6 +252,16 @@ impl PictureOptions {
                     bg = bg.map(|p| over(fill, p));
                 }
                 n.text_color = legible(n.text_color, bg);
+                if let Some(html) = n
+                    .html_label
+                    .as_deref()
+                    .and_then(|s| crate::label::recolor(s, |c| legible(c, bg)))
+                {
+                    let mut parsed = crate::TextBox::default();
+                    crate::label::rich(&mut parsed, &html);
+                    n.runs = parsed.runs.into();
+                    n.html_label = Some(html);
+                }
             }
             if let Some(bg) = at(n.bounds.center()) {
                 n.stroke = legible(n.stroke, bg);
