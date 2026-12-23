@@ -98,6 +98,7 @@ export global TextOps {
 }
 
 export component Entry inherits Rectangle {
+    in property <string> disabled-reason;
     in property <string> label;
     in property <string> accessible-name;
     in property <string> value;
@@ -141,6 +142,7 @@ export component Entry inherits Rectangle {
     border-width: 1px; border-color: input.has-focus ? Tokens.focus : field-hover.has-hover ? Tokens.border-control : Look.field-border;
     changed value => { if input.text != root.value { input.text = root.value; } }
     field-hover := TouchArea { }
+    if root.disabled-reason != "": Tooltip { width:100%; height:100%; text:root.disabled-reason; hovered:field-hover.has-hover; }
     Rectangle {
         x: 8px; width: parent.width - 16px;
         caption := Text {
@@ -157,7 +159,7 @@ export component Entry inherits Rectangle {
             read-only: root.read-only;
             vertical-alignment: center;
             horizontal-alignment: root.live && root.label == "" ? (root.rtl ? right : left) : Tokens.rtl ? left : right;
-            accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
+            accessible-label: (root.accessible-name != "" ? root.accessible-name : root.label) + (root.disabled-reason == "" ? "" : " " + root.disabled-reason);
             edited => { if !root.read-only { root.submit(self.text); } }
             changed has-focus => {
                 if !self.has-focus && !root.live && !root.read-only {

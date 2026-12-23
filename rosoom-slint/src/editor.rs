@@ -359,6 +359,16 @@ impl Editor {
     fn selection(&self) -> Selection {
         if let Some(n) = self.node() {
             let b = n.bounds;
+            let rotatable = if n.is_official_logo() {
+                let selected: std::collections::HashSet<_> =
+                    self.cursor.nodes.iter().copied().collect();
+                self.active()
+                    .nodes
+                    .iter()
+                    .find(|node| selected.contains(&node.id) && !node.is_official_logo())
+            } else {
+                Some(n)
+            };
             let (first, sub) = n.label.split_once('\n').unwrap_or((&n.label, ""));
             Selection {
                 headline: n.headline,
@@ -373,12 +383,8 @@ impl Editor {
                 top: b.y,
                 w: b.w,
                 h: b.h,
-                official_logo: n.is_official_logo(),
-                angle: if n.is_official_logo() {
-                    0.
-                } else {
-                    n.rotation_deg
-                },
+                official_logo: rotatable.is_none(),
+                angle: rotatable.map_or(0., |node| node.rotation_deg),
                 label: n.label.as_str().into(),
                 rtl: label_rtl(n.rtl, &n.label),
                 fill: color(n.fill.unwrap_or_default()),
@@ -792,8 +798,7 @@ impl Editor {
             Field::Y => b.y = num,
             Field::Width => b.w = num,
             Field::Height => b.h = num,
-            Field::Rotation if n.is_official_logo() => return Ok(()),
-            Field::Rotation => return self.session.rotate_node(page, id, num),
+            Field::Rotation => return self.session.rotate_nodes(page, &self.cursor.nodes, num),
             Field::Weight => return self.session.set_node_style(page, id, None, None, Some(num)),
             _ => bail!("unknown field"),
         }

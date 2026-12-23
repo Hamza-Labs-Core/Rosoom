@@ -180,7 +180,7 @@ component Inspector inherits Rectangle {
                         w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: "" + root.item.w; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                         h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: "" + root.item.h; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
-                    rot-entry := Entry { label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.official-logo; read-only: root.frozen || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.official-logo ? root.commit() : false; } }
+                    rot-entry := Entry { disabled-reason: root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.official-logo; read-only: root.frozen || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.official-logo ? root.commit() : false; } }
                 }
             }
             if !root.item.edge: Rule {}
