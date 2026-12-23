@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use crate::sections::{Flow, Sections};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 fn decode(b: &[u8]) -> Result<String> {
@@ -231,12 +232,35 @@ fn caption(
     st: &Style,
     cache: &HashMap<&str, &str>,
 ) -> Result<()> {
-    caption_with_default_size(p, b, display_label(raw, st, cache), st, sheet::SHAPE_TEXT)
+    caption_with_default_size(
+        p,
+        b,
+        display_label(raw, st, cache),
+        raw,
+        st,
+        sheet::SHAPE_TEXT,
+    )
+}
+/// How a label with lines between its parts is laid out.
+fn flow(st: &Style) -> Flow {
+    let overflow = st.get("overflow").copied().unwrap_or_default();
+    Flow {
+        fill: overflow == "fill",
+        cut: matches!(overflow, "fill" | "hidden" | "width"),
+        wrap: st.get("whiteSpace") == Some(&"wrap"),
+    }
+}
+/// The label of a shape, if it has lines between its parts.
+pub(crate) fn sections(t: &TextBox, html: &str, source: &str) -> Option<Sections> {
+    crate::label::has_rule(html)
+        .then(|| Sections::of(t, html, flow(&shape_style(source))))
+        .flatten()
 }
 fn caption_with_default_size(
     p: &mut Page,
     b: Box2,
     (text, runs): (String, Vec<crate::label::Run>),
+    raw: &str,
     st: &Style,
     default_size: f32,
 ) -> Result<()> {
@@ -255,11 +279,23 @@ fn caption_with_default_size(
         t.runs = runs;
         t.color = sheet::INK;
         let angle = apply_style(t, st);
-        if angle != 0. {
-            let (x, y) = t.bounds.center();
-            let item = p.items.pop().unwrap();
+        let (x, y) = t.bounds.center();
+        let sections = (st.get("html") == Some(&"1"))
+            .then(|| Sections::of(t, raw, flow(st)))
+            .flatten();
+        let items = match sections {
+            Some(sections) => {
+                p.items.pop();
+                sections.into_items()
+            }
+            None if angle != 0. => vec![p.items.pop().unwrap()],
+            None => return Ok(()),
+        };
+        if angle == 0. {
+            p.items.extend(items);
+        } else {
             p.items.push(Item::Group {
-                items: vec![item],
+                items,
                 opacity: 1.,
                 clip: None,
                 transform: Transform::from_rotate_at(angle, x, y),
@@ -485,20 +521,31 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         t.insets[1] = t.insets[1].min(space);
         t.insets[3] = t.insets[3].min(space);
     }
-    if !st.contains_key("rosoomFrame")
-        && !matches!(st.get("overflow"), Some(&("hidden" | "fill" | "width")))
-    {
-        keep_words(t);
-        if st.get("shape") == Some(&"umlLifeline") {
-            keep_lines(t);
-        }
-    }
-    n("textRotation")
+    let angle = n("textRotation")
         + if st.get("horizontal") == Some(&"0") {
             -90.
         } else {
             0.
+        };
+    if !st.contains_key("rosoomFrame")
+        && !matches!(st.get("overflow"), Some(&("hidden" | "fill" | "width")))
+    {
+        let was = t.bounds.center();
+        keep_words(t);
+        if st.get("shape") == Some(&"umlLifeline") {
+            keep_lines(t);
         }
+        if angle != 0. {
+            // The text turns around the middle of its box. When that has moved,
+            // the box moves too, so that the text stays where it was.
+            let now = t.bounds.center();
+            let (dx, dy) = (now.0 - was.0, now.1 - was.1);
+            let (sin, cos) = angle.to_radians().sin_cos();
+            t.bounds.x += dx * cos - dy * sin - dx;
+            t.bounds.y += dx * sin + dy * cos - dy;
+        }
+    }
+    angle
 }
 /// Letters of scripts that are written without spaces between words.
 fn unspaced(c: char) -> bool {
@@ -733,7 +780,7 @@ fn edge_label(
         hung(&mut st, (a, b), (w, h))
     };
     let before_len = p.items.len();
-    caption_with_default_size(p, bounds, (text, runs), &st, default_fs)?;
+    caption_with_default_size(p, bounds, (text, runs), "", &st, default_fs)?;
     // draw.io breaks a line's label only where the file says so.
     let wrap = stroke.sleek || st.get("whiteSpace") == Some(&"wrap");
     for item in &mut p.items[before_len..] {
@@ -1194,7 +1241,7 @@ fn model(
                 service_bounds.y += gap;
             }
         }
-        caption_with_default_size(&mut p, bounds, label, &st, sheet::SHAPE_TEXT)?;
+        caption_with_default_size(&mut p, bounds, label, value, &st, sheet::SHAPE_TEXT)?;
         if let Some(service) = name {
             let mut service_style = st.clone();
             service_style.insert("html", "0");
@@ -1357,6 +1404,12 @@ fn model(
         };
         stroke.start_inset = vertex_inset("source", "exitX", "exitY");
         stroke.end_inset = vertex_inset("target", "entryX", "entryY");
+        if field(c, "source").is_none() {
+            stroke.start_space = 0.;
+        }
+        if field(c, "target").is_none() {
+            stroke.end_space = 0.;
+        }
 
         let make_att = |cell_key: &str,
                         x_key: &str,
@@ -1551,12 +1604,14 @@ fn model(
             stroke.start_inset = inset;
             if suppress {
                 stroke.start_arrow = false;
+                stroke.start_space = 0.;
             }
         }
         if let Some((_, inset, suppress)) = end_ov {
             stroke.end_inset = inset;
             if suppress {
                 stroke.end_arrow = false;
+                stroke.end_space = 0.;
             }
         }
         let start_pt = start_ov.map_or(met[0].0, |o| o.0);
@@ -1793,6 +1848,17 @@ fn edge_stroke(st: &Style) -> Stroke {
             .map(|v| v.clamp(1.0, 64.0)),
         ..Default::default()
     };
+    // Only where the line finds its own place on the border.
+    let space = |key: &str, fixed: &str| {
+        let of = |k: &str| st.get(k).and_then(|v| num(v).ok()).unwrap_or(0.);
+        if st.contains_key(fixed) {
+            0.
+        } else {
+            (of("perimeterSpacing") + of(key)).clamp(0., 1000.)
+        }
+    };
+    stroke.start_space = space("sourcePerimeterSpacing", "exitX");
+    stroke.end_space = space("targetPerimeterSpacing", "entryX");
     let arrow = |k| match st.get(k).copied() {
         Some("open") => Arrow::Open,
         Some("openThin") => Arrow::OpenThin,

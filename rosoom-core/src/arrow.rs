@@ -132,6 +132,8 @@ pub struct BuiltConnector {
     pub head_strokes: Vec<Path>,
     /// Stroke width for `head_strokes`.
     pub head_stroke_width: f32,
+    /// Line join for `head_strokes`: draw.io's heads have sharp corners.
+    pub head_stroke_join: LineJoin,
 }
 
 /// Compute arrowhead `(length, full_width)` in CSS px.
@@ -168,6 +170,98 @@ pub fn head_dimensions(kind: Arrow, explicit: Option<f32>, stroke: &Stroke) -> (
     let len = (6.0 + 2.0 * w + 2.0).clamp(6.0, 96.0);
     let ratio = if thin { 0.62 } else { 0.90 };
     (len, len * ratio)
+}
+
+/// A head as draw.io draws it, for a line that is not Rosoom's own: how long
+/// and how wide it is, and how far back from the end of the line it starts, so
+/// that the corner of its border ends there.
+///
+/// draw.io strokes the border of a filled head too. Rosoom only fills, so a
+/// filled head is larger by that border and starts at the end of the line.
+fn drawio_head(kind: Arrow, filled: bool, size: f32, w: f32) -> Option<(f32, f32, f32)> {
+    let side = size.clamp(1., 64.) + w;
+    // The length, the width and the distance of a hollow head, and how much its
+    // border adds at the back and at both sides together.
+    let (long, wide, back, behind, beside) = match kind {
+        Arrow::Diamond => (side, side, 0.7071, 0.7071, 1.4142),
+        Arrow::DiamondThin => (side, side * 0.588, 0.9862, 0.9862, 1.042),
+        Arrow::Triangle | Arrow::Block | Arrow::Classic | Arrow::Open => {
+            (side, side, 1.118, 0.5, 1.618)
+        }
+        Arrow::BlockThin | Arrow::ClassicThin | Arrow::OpenThin => {
+            (side, side * 2. / 3., 1.118, 0.5, 1.08)
+        }
+        _ => return None,
+    };
+    let open = matches!(kind, Arrow::Open | Arrow::OpenThin);
+    Some(if filled && !open {
+        (long + (back + behind) * w, wide + beside * w, 0.)
+    } else {
+        (long, wide, back * w)
+    })
+}
+
+/// `drawio_head` for one end of a line, unless Rosoom draws its own head there.
+fn drawio_end(stroke: &Stroke, start: bool) -> Option<(f32, f32, f32)> {
+    if stroke.sleek {
+        return None;
+    }
+    let (kind, filled, size) = if start {
+        (stroke.start_kind, stroke.start_fill, stroke.start_size)
+    } else {
+        (stroke.end_kind, stroke.end_fill, stroke.end_size)
+    };
+    drawio_head(
+        kind,
+        filled,
+        size.unwrap_or(6.),
+        stroke.width.clamp(0.5, 64.),
+    )
+}
+
+/// The length and the width of the head at one end of a line.
+pub(crate) fn head_size(stroke: &Stroke, start: bool) -> (f32, f32) {
+    let (kind, size) = if start {
+        (stroke.start_kind, stroke.start_size)
+    } else {
+        (stroke.end_kind, stroke.end_size)
+    };
+    match drawio_end(stroke, start) {
+        // The path of a diamond is 1.3 times as long as its length.
+        Some((long, wide, _)) if matches!(kind, Arrow::Diamond | Arrow::DiamondThin) => {
+            (long / 1.3, wide)
+        }
+        Some((long, wide, _)) => (long, wide),
+        None => head_dimensions(kind, size, stroke),
+    }
+}
+
+/// How far back from its end the line itself stops at a head.
+fn line_end(stroke: &Stroke, start: bool, length: f32) -> f32 {
+    let (kind, filled) = if start {
+        (stroke.start_kind, stroke.start_fill)
+    } else {
+        (stroke.end_kind, stroke.end_fill)
+    };
+    let back = drawio_end(stroke, start).map_or(0., |(.., back)| back);
+    if back > 0. && matches!(kind, Arrow::Open | Arrow::OpenThin) {
+        return back * 2.;
+    }
+    back + shaft_trim(kind, filled, length, stroke.width)
+}
+
+/// The end of a line, moved back to where its head starts.
+fn head_start(stroke: &Stroke, start: bool, tip: (f32, f32), dir: (f32, f32)) -> (f32, f32) {
+    let back = drawio_end(stroke, start).map_or(0., |(.., back)| back);
+    (tip.0 - dir.0 * back, tip.1 - dir.1 * back)
+}
+
+fn head_join(stroke: &Stroke) -> LineJoin {
+    if stroke.sleek {
+        LineJoin::Round
+    } else {
+        LineJoin::Miter
+    }
 }
 
 /// Equivalent normal draw.io `startSize`/`endSize` value for a Rosoom `sleek` arrowhead so
@@ -579,6 +673,8 @@ pub fn resolve_shared_endpoints(edges: &[MultiEdgeInput]) -> MultiEdgeResolution
                 trunk_stroke.label_gap = None;
                 trunk_stroke.start_inset = 0.0;
                 trunk_stroke.end_inset = 0.0;
+                trunk_stroke.start_space = 0.0;
+                trunk_stroke.end_space = 0.0;
 
                 let tip = (att.anchor.0 + norm.0 * inset, att.anchor.1 + norm.1 * inset);
                 let has_arrow = if is_start {
@@ -715,16 +811,16 @@ pub fn place_edge_label_indexed(
         };
     }
 
-    let s_inset = stroke.start_inset.clamp(0.0, total * 0.25);
-    let e_inset = stroke.end_inset.clamp(0.0, total * 0.25);
+    let s_inset = (stroke.start_inset + stroke.start_space).clamp(0.0, total * 0.25);
+    let e_inset = (stroke.end_inset + stroke.end_space).clamp(0.0, total * 0.25);
     let usable = (total - s_inset - e_inset).max(0.5);
     let vis_trim_s = if stroke.start_arrow {
-        head_dimensions(stroke.start_kind, stroke.start_size, stroke).0
+        head_size(stroke, true).0
     } else {
         0.0
     };
     let vis_trim_e = if stroke.end_arrow {
-        head_dimensions(stroke.end_kind, stroke.end_size, stroke).0
+        head_size(stroke, false).0
     } else {
         0.0
     };
@@ -2059,22 +2155,19 @@ pub(crate) fn build_geometry(
                 head_fills: Vec::new(),
                 head_strokes: Vec::new(),
                 head_stroke_width: stroke.width,
+                head_stroke_join: head_join(stroke),
             });
         }
         let ux = dx / total;
         let uy = dy / total;
-        let s_inset = stroke.start_inset.clamp(0.0, total * 0.25);
-        let e_inset = stroke.end_inset.clamp(0.0, total * 0.25);
+        let s_inset = (stroke.start_inset + stroke.start_space).clamp(0.0, total * 0.25);
+        let e_inset = (stroke.end_inset + stroke.end_space).clamp(0.0, total * 0.25);
         let s_tip_pos = s_inset;
         let e_tip_pos = (total - e_inset).max(s_tip_pos + 0.5);
         let usable = (e_tip_pos - s_tip_pos).max(0.5);
 
-        let raw_s = stroke
-            .start_arrow
-            .then(|| head_dimensions(stroke.start_kind, stroke.start_size, stroke));
-        let raw_e = stroke
-            .end_arrow
-            .then(|| head_dimensions(stroke.end_kind, stroke.end_size, stroke));
+        let raw_s = stroke.start_arrow.then(|| head_size(stroke, true));
+        let raw_e = stroke.end_arrow.then(|| head_size(stroke, false));
         let need = raw_s.map_or(0.0, |(l, _)| l * head_extent_factor(stroke.start_kind))
             + raw_e.map_or(0.0, |(l, _)| l * head_extent_factor(stroke.end_kind));
         let head_scale = if need > usable * 0.98 && need > 1e-4 {
@@ -2091,7 +2184,7 @@ pub(crate) fn build_geometry(
             let tip_pt = (p0.0 + ux * s_tip_pos, p0.1 + uy * s_tip_pos);
             let (f, s) = build_head_paths(
                 ArrowTip {
-                    tip: tip_pt,
+                    tip: head_start(stroke, true, tip_pt, (-ux, -uy)),
                     dir: (-ux, -uy),
                     kind: stroke.start_kind,
                     filled: stroke.start_fill,
@@ -2103,7 +2196,7 @@ pub(crate) fn build_geometry(
             );
             head_fills.extend(f);
             head_strokes.extend(s);
-            trim_s = shaft_trim(stroke.start_kind, stroke.start_fill, len, stroke.width);
+            trim_s = line_end(stroke, true, len);
         }
         let mut trim_e = 0.0f32;
         if let Some((len, wid)) = raw_e {
@@ -2111,7 +2204,7 @@ pub(crate) fn build_geometry(
             let tip_pt = (p0.0 + ux * e_tip_pos, p0.1 + uy * e_tip_pos);
             let (f, s) = build_head_paths(
                 ArrowTip {
-                    tip: tip_pt,
+                    tip: head_start(stroke, false, tip_pt, (ux, uy)),
                     dir: (ux, uy),
                     kind: stroke.end_kind,
                     filled: stroke.end_fill,
@@ -2123,7 +2216,7 @@ pub(crate) fn build_geometry(
             );
             head_fills.extend(f);
             head_strokes.extend(s);
-            trim_e = shaft_trim(stroke.end_kind, stroke.end_fill, len, stroke.width);
+            trim_e = line_end(stroke, false, len);
         }
 
         let combined = trim_s + trim_e;
@@ -2160,6 +2253,7 @@ pub(crate) fn build_geometry(
             head_fills,
             head_strokes,
             head_stroke_width: stroke.width.clamp(0.75, 64.0),
+            head_stroke_join: head_join(stroke),
         });
     }
 
@@ -2175,24 +2269,21 @@ pub(crate) fn build_geometry(
             head_fills: Vec::new(),
             head_strokes: Vec::new(),
             head_stroke_width: stroke.width,
+            head_stroke_join: head_join(stroke),
         });
     }
 
     // Pull start/end tips back to the outside edge of attached shape borders.
-    let s_inset = stroke.start_inset.clamp(0.0, total * 0.25);
-    let e_inset = stroke.end_inset.clamp(0.0, total * 0.25);
+    let s_inset = (stroke.start_inset + stroke.start_space).clamp(0.0, total * 0.25);
+    let e_inset = (stroke.end_inset + stroke.end_space).clamp(0.0, total * 0.25);
     let s_tip_pos = s_inset;
     let e_tip_pos = (total - e_inset).max(s_tip_pos + 0.5);
     let usable = (e_tip_pos - s_tip_pos).max(0.5);
 
     // Shrink arrowheads proportionally on very short connectors so a head never
     // reaches behind its own source (or collides with the opposite head).
-    let raw_s = stroke
-        .start_arrow
-        .then(|| head_dimensions(stroke.start_kind, stroke.start_size, stroke));
-    let raw_e = stroke
-        .end_arrow
-        .then(|| head_dimensions(stroke.end_kind, stroke.end_size, stroke));
+    let raw_s = stroke.start_arrow.then(|| head_size(stroke, true));
+    let raw_e = stroke.end_arrow.then(|| head_size(stroke, false));
     let need = raw_s.map_or(0.0, |(l, _)| l * head_extent_factor(stroke.start_kind))
         + raw_e.map_or(0.0, |(l, _)| l * head_extent_factor(stroke.end_kind));
     let head_scale = if need > usable * 0.98 && need > 1e-4 {
@@ -2215,7 +2306,7 @@ pub(crate) fn build_geometry(
         if d > 1e-4 {
             let dir = ((tip_pt.0 - ref_pt.0) / d, (tip_pt.1 - ref_pt.1) / d);
             let tip = ArrowTip {
-                tip: tip_pt,
+                tip: head_start(stroke, true, tip_pt, dir),
                 dir,
                 kind: stroke.start_kind,
                 filled: stroke.start_fill,
@@ -2226,7 +2317,7 @@ pub(crate) fn build_geometry(
             let (f, s) = build_head_paths(tip, stroke.width);
             head_fills.extend(f);
             head_strokes.extend(s);
-            trim_s = shaft_trim(stroke.start_kind, stroke.start_fill, len, stroke.width);
+            trim_s = line_end(stroke, true, len);
             start_head_backoff = (len - trim_s).max(0.0);
         }
     }
@@ -2241,7 +2332,7 @@ pub(crate) fn build_geometry(
         if d > 1e-4 {
             let dir = ((tip_pt.0 - ref_pt.0) / d, (tip_pt.1 - ref_pt.1) / d);
             let tip = ArrowTip {
-                tip: tip_pt,
+                tip: head_start(stroke, false, tip_pt, dir),
                 dir,
                 kind: stroke.end_kind,
                 filled: stroke.end_fill,
@@ -2252,7 +2343,7 @@ pub(crate) fn build_geometry(
             let (f, s) = build_head_paths(tip, stroke.width);
             head_fills.extend(f);
             head_strokes.extend(s);
-            trim_e = shaft_trim(stroke.end_kind, stroke.end_fill, len, stroke.width);
+            trim_e = line_end(stroke, false, len);
             end_head_backoff = (len - trim_e).max(0.0);
         }
     }
@@ -2400,6 +2491,7 @@ pub(crate) fn build_geometry(
         head_fills,
         head_strokes,
         head_stroke_width: stroke.width.clamp(0.75, 64.0),
+        head_stroke_join: head_join(stroke),
     })
 }
 

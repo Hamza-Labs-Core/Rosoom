@@ -371,7 +371,9 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
                 // The panel is a little lighter than the page, so ask for both.
                 let dim = |c: Color| contrast(over(c, PANEL), PANEL) < TEXT_RATIO;
                 if (dim(text.color) || text.runs.iter().any(|r| r.color.is_some_and(dim)))
-                    && painted.under(moved(text.bounds.center(), t)).is_some()
+                    && painted
+                        .under(moved(text.content_box().center(), t))
+                        .is_some()
                 {
                     text.color = readable_color(text.color, PANEL, TEXT_RATIO);
                     for color in text.runs.iter_mut().filter_map(|r| r.color.as_mut()) {
@@ -475,6 +477,49 @@ mod tests {
             assert!(seen >= 3., "{:?} {seen}", stroke.color);
         }
         assert!(lines >= 3 * colors.len());
+    }
+
+    #[test]
+    fn a_name_below_a_colored_head_can_be_read_on_the_dark_page() {
+        let page = shown(&cell(
+            "Order entity",
+            "shape=umlLifeline;participant=umlEntity;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;verticalAlign=top;spacingTop=40;fillColor=#FFF2CC;strokeColor=#D6B656;fontColor=#000000;",
+            100,
+            40,
+            40,
+            300,
+        ));
+        let c = text_color(&page, "Order entity");
+        assert!(contrast(over(c, PAPER), PAPER) >= 4.5, "{c:?}");
+    }
+
+    #[test]
+    fn a_class_box_can_be_read_on_the_dark_page() {
+        let label = "&lt;p style=&quot;text-align:center&quot;&gt;Order&lt;/p&gt;&lt;hr&gt;&lt;p&gt;+ id&lt;/p&gt;";
+        let look = |fill: &str| {
+            let id = "class";
+            let cell = cell(
+                id,
+                &format!(
+                    "verticalAlign=top;align=left;overflow=fill;html=1;whiteSpace=wrap;fontColor=#000000;{fill}"
+                ),
+                100,
+                40,
+                160,
+                90,
+            );
+            shown(&cell.replace(r#"value="class""#, &format!(r#"value="{label}""#)))
+        };
+        let plain = look("");
+        for name in ["Order", "+ id"] {
+            let c = text_color(&plain, name);
+            assert!(contrast(over(c, PAPER), PAPER) >= 4.5, "{name} {c:?}");
+        }
+        let sand = [0xFF, 0xF2, 0xCC, 255];
+        let colored = look("fillColor=#FFF2CC;strokeColor=#D6B656;");
+        for name in ["Order", "+ id"] {
+            assert!(contrast(text_color(&colored, name), sand) >= 4.5, "{name}");
+        }
     }
 
     #[test]

@@ -82,6 +82,25 @@ fn the_name_of_an_actor_shows_below_the_figure() {
     assert_eq!(shown(&middle), whole);
 }
 
+#[test]
+fn an_upright_name_stays_at_its_side_when_its_box_grows() {
+    let left = |width: u32| {
+        let xml = format!(
+            r#"<mxGraphModel pageWidth="400" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="w" value="Shop" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;horizontal=0;verticalAlign=top;size=60;strokeColor=none;fillColor=none;" vertex="1" parent="1"><mxGeometry x="100" y="100" width="{width}" height="200" as="geometry"/></mxCell></root></mxGraphModel>"#
+        );
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let page = session.pages()[0].lower().unwrap();
+        let map = rosoom_render::render(&page, 400, 400, &rosoom_render::LocalText).unwrap();
+        (0..map.pixels().len())
+            .filter(|i| map.pixels()[*i].red() < 128)
+            .map(|i| i % 400)
+            .min()
+            .expect("the name")
+    };
+    // Its top is at the left side, with and without room for the name.
+    assert_eq!(left(4), left(100));
+}
+
 fn label(style: &str, height: u32) -> rosoom_core::Page {
     let xml = format!(
         r#"<mxGraphModel pageWidth="300" pageHeight="100"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="w" value="Curly bracket" style="{style}" vertex="1" parent="1"><mxGeometry x="200" y="20" width="60" height="{height}" as="geometry"/></mxCell></root></mxGraphModel>"#

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Bounded inline formatting. No DOM, external resources or script execution.
-use crate::{Color, TextBox};
+use crate::{Align, Color, TextBox};
 use std::ops::Range;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -102,7 +102,29 @@ fn end_of_tag(input: &str) -> Option<usize> {
     }
     None
 }
+/// What `read` comes across, with the place in the text where it is.
+enum Seen<'a> {
+    /// A piece of text and where it is in the markup.
+    Text(Range<usize>, Range<usize>),
+    /// A `<br>`, and where its line break is in the text.
+    Break(Range<usize>, usize),
+    Open(&'a str, &'a str, usize),
+    Close(&'a str, usize),
+}
+
 pub fn rich(t: &mut TextBox, raw: &str) {
+    read(t, raw, &mut |_| {});
+}
+
+/// Add `text`, a part of the markup `raw`.
+fn piece(t: &mut TextBox, run: &Run, raw: &str, text: &str, seen: &mut dyn FnMut(Seen)) {
+    let start = t.text.len();
+    push(t, run, &html_escape::decode_html_entities(text));
+    let at = text.as_ptr() as usize - raw.as_ptr() as usize;
+    seen(Seen::Text(at..at + text.len(), start..t.text.len()));
+}
+
+fn read(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) {
     t.text.clear();
     t.runs.clear();
     let mut run = Run::default();
@@ -112,10 +134,10 @@ pub fn rich(t: &mut TextBox, raw: &str) {
     let mut ignored = 0usize;
     while !input.is_empty() && t.text.len() < 4096 {
         let Some((head, tail)) = input.split_once('<') else {
-            push(t, &run, &html_escape::decode_html_entities(input));
+            piece(t, &run, raw, input, seen);
             break;
         };
-        push(t, &run, &html_escape::decode_html_entities(head));
+        piece(t, &run, raw, head, seen);
         input = tail;
         if let Some(comment) = tail.strip_prefix("!--") {
             input = comment.split_once("-->").map_or("", |(_, rest)| rest);
@@ -134,7 +156,7 @@ pub fn rich(t: &mut TextBox, raw: &str) {
         input = &tail[i + 1..];
         let (name, attrs) = tag_parts(tag);
         let name = name.to_ascii_lowercase();
-        if tag.ends_with('/') && name != "br" {
+        if tag.ends_with('/') && !matches!(name.as_str(), "br" | "hr") {
             continue;
         }
         if matches!(name.as_str(), "script" | "style") {
@@ -148,11 +170,19 @@ pub fn rich(t: &mut TextBox, raw: &str) {
         if name == "br"
             || (matches!(
                 name.as_str(),
-                "div" | "/div" | "p" | "/p" | "li" | "/li" | "tr" | "/tr"
+                "div" | "/div" | "p" | "/p" | "li" | "/li" | "tr" | "/tr" | "hr"
             ) && !t.text.is_empty()
                 && !t.text.ends_with('\n'))
         {
+            if name == "br" {
+                let at = tail.as_ptr() as usize - raw.as_ptr() as usize;
+                seen(Seen::Break(at - 1..at + i + 1, t.text.len()));
+            }
             push(t, &run, "\n");
+        }
+        match name.strip_prefix('/') {
+            Some(name) => seen(Seen::Close(name, t.text.len())),
+            None => seen(Seen::Open(&name, attrs, t.text.len())),
         }
         if matches!(name.as_str(), "td" | "th") && !t.text.is_empty() && !t.text.ends_with('\n') {
             push(t, &run, " ");
@@ -244,6 +274,267 @@ pub fn rich(t: &mut TextBox, raw: &str) {
         r.range.end = end;
     }
 }
+/// A label from top to bottom, as a browser lays out its paragraphs.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Block {
+    Text {
+        range: Range<usize>,
+        /// None for the side that the label has.
+        align: Option<Align>,
+        left: f32,
+        right: f32,
+    },
+    /// The largest of the margins that touch counts.
+    Margin(f32),
+    Space(f32),
+    /// A line from side to side.
+    Rule {
+        height: f32,
+        color: Color,
+        left: f32,
+        right: f32,
+    },
+}
+
+/// Does a label have a line between its parts?
+pub(crate) fn has_rule(html: &str) -> bool {
+    html.match_indices('<').any(|(i, _)| {
+        html.as_bytes()
+            .get(i + 1..i + 3)
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(b"hr"))
+    })
+}
+
+fn css<'a>(attrs: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+    attr(attrs, "style")
+        .unwrap_or_default()
+        .split(';')
+        .filter_map(|d| d.split_once(':'))
+        .map(|(k, v)| (k.trim(), v.trim()))
+}
+
+/// A length in pixels, for letters of the size `em`.
+fn length(v: &str, em: f32) -> Option<f32> {
+    let v = v.trim();
+    let n = match v.strip_suffix("em") {
+        Some(n) => n.trim().parse::<f32>().ok()? * em,
+        None => v.strip_suffix("px").unwrap_or(v).trim().parse().ok()?,
+    };
+    n.is_finite().then(|| n.clamp(0., 1000.))
+}
+
+/// The top, right, bottom and left of `margin` or `padding`.
+fn sides(attrs: &str, name: &str, em: f32, usual: [f32; 4]) -> [f32; 4] {
+    let mut out = usual;
+    for (key, value) in css(attrs) {
+        let Some(side) = key.strip_prefix(name) else {
+            continue;
+        };
+        if side.is_empty() {
+            let v: Vec<_> = value
+                .split_whitespace()
+                .filter_map(|v| length(v, em))
+                .collect();
+            out = match v[..] {
+                [all] => [all; 4],
+                [y, x] => [y, x, y, x],
+                [top, x, bottom] => [top, x, bottom, x],
+                [top, right, bottom, left] => [top, right, bottom, left],
+                _ => out,
+            };
+        } else if let Some(i) = ["-top", "-right", "-bottom", "-left"]
+            .iter()
+            .position(|s| *s == side)
+            && let Some(v) = length(value, em)
+        {
+            out[i] = v;
+        }
+    }
+    out
+}
+
+/// A paragraph that is still open.
+struct Level {
+    name: String,
+    align: Option<Align>,
+    left: f32,
+    right: f32,
+    /// The padding and the margin below it.
+    below: (f32, f32),
+    /// A height of its own, for one without text, and how many blocks there
+    /// were before it.
+    height: Option<f32>,
+    before: usize,
+}
+
+struct Blocks {
+    out: Vec<Block>,
+    open: Vec<Level>,
+    /// Where the text that has no block yet starts.
+    start: usize,
+    /// Is there a `<br>` in it?
+    broke: bool,
+    em: f32,
+}
+
+impl Blocks {
+    fn around(&self) -> (Option<Align>, f32, f32) {
+        self.open
+            .last()
+            .map_or((None, 0., 0.), |l| (l.align, l.left, l.right))
+    }
+
+    /// The text up to `at` belongs to the paragraph that is open.
+    fn flush(&mut self, text: &str, at: usize) {
+        let mut range = self.start..at;
+        self.start = at;
+        let broke = std::mem::take(&mut self.broke);
+        // The end of a paragraph adds no line of its own.
+        let piece = &text[range.clone()];
+        let piece = piece.strip_suffix('\n').unwrap_or(piece);
+        range.end = range.start + piece.len();
+        if !broke {
+            // White space between two paragraphs.
+            let bare = |c: char| c.is_ascii_whitespace();
+            range.start += piece.len() - piece.trim_start_matches(bare).len();
+            range.end = range.start + piece.trim_matches(bare).len();
+            if range.is_empty() {
+                return;
+            }
+        }
+        let (align, left, right) = self.around();
+        self.out.push(Block::Text {
+            range,
+            align,
+            left,
+            right,
+        });
+    }
+
+    fn open(&mut self, name: &str, attrs: &str) {
+        let em = self.em;
+        let (mut align, left, right) = self.around();
+        if name == "hr" {
+            let [top, r, bottom, l] = sides(attrs, "margin", em, [em / 2., 0., em / 2., 0.]);
+            let solid = css(attrs).any(|(k, v)| k.starts_with("border") && v.contains("solid"));
+            let color = css(attrs)
+                .find(|(k, _)| *k == "border-color")
+                .map(|(_, v)| v)
+                .or_else(|| attr(attrs, "color"))
+                .and_then(crate::formats::color)
+                .unwrap_or(if solid {
+                    [128, 128, 128, 255]
+                } else {
+                    [154, 154, 154, 255]
+                });
+            let height = attr(attrs, "size")
+                .and_then(|v| length(v, em))
+                .unwrap_or(2.)
+                .max(1.);
+            self.out.push(Block::Margin(top));
+            self.out.push(Block::Rule {
+                height,
+                color,
+                left: left + l,
+                right: right + r,
+            });
+            self.out.push(Block::Margin(bottom));
+            return;
+        }
+        if self.open.len() >= 24 {
+            return;
+        }
+        let usual = if name == "p" { em } else { 0. };
+        let margin = sides(attrs, "margin", em, [usual, 0., usual, 0.]);
+        let padding = sides(attrs, "padding", em, [0.; 4]);
+        let wanted = css(attrs)
+            .filter(|(k, _)| *k == "text-align")
+            .last()
+            .map(|(_, v)| v)
+            .or_else(|| attr(attrs, "align"));
+        align = match wanted {
+            Some("left") => Some(Align::Left),
+            Some("center") => Some(Align::Center),
+            Some("right") => Some(Align::Right),
+            _ => align,
+        };
+        self.out.push(Block::Margin(margin[0]));
+        if padding[0] > 0. {
+            self.out.push(Block::Space(padding[0]));
+        }
+        self.open.push(Level {
+            name: name.into(),
+            align,
+            left: left + margin[3] + padding[3],
+            right: right + margin[1] + padding[1],
+            below: (padding[2], margin[2]),
+            height: css(attrs)
+                .find(|(k, _)| *k == "height")
+                .and_then(|(_, v)| length(v, em)),
+            before: self.out.len(),
+        });
+    }
+
+    fn close(&mut self, name: &str) {
+        let Some(i) = self.open.iter().rposition(|l| l.name == name) else {
+            return;
+        };
+        let level = &self.open[i];
+        let ((space, margin), height) = (level.below, level.height);
+        let empty = self.out.len() == level.before;
+        self.open.truncate(i);
+        let space = space + height.filter(|_| empty).unwrap_or(0.);
+        if space > 0. {
+            self.out.push(Block::Space(space));
+        }
+        self.out.push(Block::Margin(margin));
+    }
+}
+
+/// The text of a label, and its paragraphs with the lines between them.
+pub(crate) fn parts(html: &str, em: f32) -> (String, Vec<Block>) {
+    let mut t = TextBox::default();
+    // Collect first: the text is complete only at the end.
+    enum Step {
+        Break,
+        Open(String, String),
+        Close(String),
+    }
+    let mut steps = Vec::new();
+    read(&mut t, html, &mut |s| match s {
+        Seen::Break(_, at) => steps.push((at, Step::Break)),
+        Seen::Open(name @ ("p" | "div" | "hr"), attrs, at) => {
+            steps.push((at, Step::Open(name.into(), attrs.into())));
+        }
+        Seen::Close(name @ ("p" | "div"), at) => steps.push((at, Step::Close(name.into()))),
+        _ => {}
+    });
+    let mut blocks = Blocks {
+        out: Vec::new(),
+        open: Vec::new(),
+        start: 0,
+        broke: false,
+        em,
+    };
+    for (at, step) in steps {
+        // Line breaks at the end of a label are left out of its text.
+        let at = at.min(t.text.len());
+        match step {
+            Step::Break => blocks.broke = true,
+            Step::Open(name, attrs) => {
+                blocks.flush(&t.text, at);
+                blocks.open(&name, &attrs);
+            }
+            Step::Close(name) => {
+                blocks.flush(&t.text, at);
+                blocks.close(&name);
+            }
+        }
+    }
+    blocks.flush(&t.text, t.text.len());
+    (t.text, blocks.out)
+}
+
 // Update only values consumed by the rich label parser. Keep original links,
 // text, unrecognised attributes and the enclosing markup byte for byte.
 pub(crate) fn recolor(html: &str, map: impl Fn(Color) -> Color) -> Option<std::sync::Arc<str>> {
@@ -379,13 +670,35 @@ pub(crate) fn without(html: &str, part: Part) -> Option<String> {
     Some(out)
 }
 
-/// Replace a single visible text fragment only when it maps unambiguously
-/// to one text node. Never edit tag attributes (in particular link targets).
+/// Change the text of a label from `old` to `new` and keep its markup. None
+/// when the change does not fit into it. Never edit tag attributes (in
+/// particular link targets).
 pub(crate) fn replace_text(
     raw: &str,
     old: &str,
     new: &str,
 ) -> Option<(std::sync::Arc<str>, Vec<Run>)> {
+    let one = replace_part(raw, old, new);
+    if one.is_some() || old.matches('\n').count() != new.matches('\n').count() {
+        return one;
+    }
+    // Several rows changed: one after the other.
+    let mut rows: Vec<&str> = old.split('\n').collect();
+    let mut last = None;
+    for (i, row) in new.split('\n').enumerate() {
+        if rows[i] == row {
+            continue;
+        }
+        let from = rows.join("\n");
+        rows[i] = row;
+        let raw = last.as_ref().map_or(raw, |(html, _): &(_, _)| html);
+        last = Some(replace_part(raw, &from, &rows.join("\n"))?);
+    }
+    last
+}
+
+/// The first of the ways to see a change that the markup allows.
+fn replace_part(raw: &str, old: &str, new: &str) -> Option<(std::sync::Arc<str>, Vec<Run>)> {
     let start = old
         .chars()
         .zip(new.chars())
@@ -399,49 +712,129 @@ pub(crate) fn replace_text(
         .take_while(|(a, b)| a == b)
         .map(|(c, _)| c.len_utf8())
         .sum::<usize>();
-    let mut input = raw;
-    let mut offset = 0;
-    while !input.is_empty() {
-        if let Some(rest) = input.strip_prefix('<') {
-            let end = end_of_tag(rest)?;
-            // rich() emits a newline for every break, including adjacent ones.
-            if tag_parts(rest[..end].trim_end())
-                .0
-                .eq_ignore_ascii_case("br")
-            {
-                offset += 1;
-            }
-            input = &rest[end + 1..];
-            continue;
-        }
-        let end = input.find('<').unwrap_or(input.len());
-        let text = html_escape::decode_html_entities(&input[..end]);
-        if start >= offset
-            && old.len() - tail <= offset + text.len()
-            && old.get(offset..offset + text.len()) == Some(text.as_ref())
-        {
-            let mut updated = text.into_owned();
-            updated.replace_range(
-                start - offset..old.len() - tail - offset,
-                &new[start..new.len() - tail],
-            );
-            let pos = raw.len() - input.len();
-            let mut html = raw.to_owned();
-            html.replace_range(
-                pos..pos + end,
-                &html_escape::encode_text(&updated).replace('\n', "<br>"),
-            );
-            if html.len() > 16384 {
-                return None;
-            }
+    let mut pieces = Vec::new();
+    read(&mut TextBox::default(), raw, &mut |s| match s {
+        Seen::Text(at, text) => pieces.push((at, text)),
+        Seen::Break(tag, at) => pieces.push((tag, at..at + 1)),
+        _ => {}
+    });
+    changes(old, start..old.len() - tail, &new[start..new.len() - tail])
+        .into_iter()
+        .filter_map(|(gone, added)| change(raw, &pieces, gone, &added))
+        // A line break at the end of a paragraph shows only with another.
+        .flat_map(|(html, at)| {
+            let mut more = html.clone();
+            more.insert_str(at, "<br>");
+            [html, more]
+        })
+        .filter(|html| html.len() <= 16384)
+        .find_map(|html| {
             let mut parsed = TextBox::default();
             rich(&mut parsed, &html);
-            return (parsed.text == new).then(|| (html.into(), parsed.runs));
+            (parsed.text == new).then(|| (html.into(), parsed.runs))
+        })
+}
+
+/// The ways to see a change. A new row between two others can be the end of the
+/// first or the start of the second, and only one of them may be possible in the
+/// markup. The end of the first comes first, so that a row stays in its part.
+fn changes(old: &str, gone: Range<usize>, added: &str) -> Vec<(Range<usize>, String)> {
+    let (mut gone, mut added) = (gone, added.to_owned());
+    let mut out = vec![(gone.clone(), added.clone())];
+    // Only something new, or something that goes, can be seen in another way.
+    while added.is_empty() != gone.is_empty() && out.len() < 8 {
+        let moves = if added.is_empty() {
+            &old[gone.clone()]
+        } else {
+            added.as_str()
+        };
+        let Some(c) = moves.chars().next_back() else {
+            break;
+        };
+        if !old[..gone.start].ends_with(c) {
+            break;
         }
-        offset += text.len();
-        input = &input[end..];
+        gone = gone.start - c.len_utf8()..gone.end - c.len_utf8();
+        if !added.is_empty() {
+            added.pop();
+            added.insert(0, c);
+        }
+        let moves = if added.is_empty() {
+            &old[gone.clone()]
+        } else {
+            added.as_str()
+        };
+        if moves.starts_with('\n') {
+            out.insert(0, (gone.clone(), added.clone()));
+        } else if moves.ends_with('\n') {
+            out.push((gone.clone(), added.clone()));
+        }
     }
-    None
+    out
+}
+
+/// The markup with `added` in the place of the text `gone`, and where in the
+/// markup it ends. `pieces` has every text and line break, first its place in
+/// the markup and then in the text.
+fn change(
+    raw: &str,
+    pieces: &[(Range<usize>, Range<usize>)],
+    gone: Range<usize>,
+    added: &str,
+) -> Option<(String, usize)> {
+    let is_text = |at: &Range<usize>| !raw[at.clone()].starts_with('<');
+    let touched: Vec<_> = if gone.is_empty() {
+        // Next to other letters if there are some, else in an empty row.
+        let here = |(at, text): &&(Range<usize>, Range<usize>)| {
+            is_text(at) && text.start <= gone.start && gone.start <= text.end
+        };
+        let found = pieces
+            .iter()
+            .filter(here)
+            .find(|(_, text)| !text.is_empty())
+            .or_else(|| pieces.iter().find(here))?;
+        vec![found]
+    } else {
+        pieces
+            .iter()
+            .filter(|(_, text)| text.start < gone.end && text.end > gone.start)
+            .collect()
+    };
+    // New words for differently formatted ones, or for the whole label, have no
+    // formatting of their own.
+    let texts = touched
+        .iter()
+        .filter(|(at, text)| is_text(at) && !text.is_empty());
+    if texts.count() > 1
+        && (!added.is_empty()
+            || pieces
+                .iter()
+                .all(|p| p.1.is_empty() || touched.contains(&p)))
+    {
+        return None;
+    }
+    let markup = |s: &str| html_escape::encode_text(s).replace('\n', "<br>");
+    let mut out = String::with_capacity(raw.len() + added.len());
+    let mut copied = 0;
+    let mut end = None;
+    for (at, text) in touched {
+        out.push_str(&raw[copied..at.start]);
+        copied = at.end;
+        let (mut before, mut after) = (String::new(), String::new());
+        if is_text(at) {
+            let whole = html_escape::decode_html_entities(&raw[at.clone()]);
+            before = markup(whole.get(..gone.start.saturating_sub(text.start))?);
+            after = markup(whole.get((gone.end - text.start).min(whole.len())..)?);
+        }
+        out.push_str(&before);
+        if end.is_none() {
+            out.push_str(&markup(added));
+            end = Some(out.len());
+        }
+        out.push_str(&after);
+    }
+    out.push_str(&raw[copied..]);
+    Some((out, end?))
 }
 
 #[cfg(test)]

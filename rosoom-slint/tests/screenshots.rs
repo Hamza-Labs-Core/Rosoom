@@ -737,9 +737,133 @@ fn sequence(ar: bool) -> String {
     )
 }
 
+/// A small class diagram as draw.io writes it.
+fn classes(ar: bool) -> String {
+    let word = |en: &'static str, name: &'static str| if ar { name } else { en };
+    let (side, margin) = word("left;margin-left", "right;margin-right")
+        .split_once(';')
+        .unwrap();
+    let mut cells = String::new();
+    let mut class = |id: &str, name: String, parts: [&str; 2], fill: &str, at: [i32; 3]| {
+        let part = |text: &str| format!("<hr /><p style='margin: 0px; {margin}: 4px;'>{text}</p>");
+        let label = format!(
+            "<p style='margin: 0px; margin-top: 4px; text-align: center;'>{name}</p>{}{}",
+            part(parts[0]),
+            part(parts[1])
+        )
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+        let [x, y, h] = at;
+        cells += &format!(
+            r#"<mxCell id="{id}" value="{label}" style="verticalAlign=top;align={side};overflow=fill;fontSize=14;html=1;whiteSpace=wrap;{fill}" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="200" height="{h}" as="geometry"/></mxCell>"#
+        );
+    };
+    let blue = "fillColor=#DAE8FC;strokeColor=#6C8EBF;";
+    let bold = |name: &str| format!("<b>{name}</b>");
+    class(
+        "customer",
+        bold(word("Customer", "العميل")),
+        [
+            word(
+                "+ name: Text<br/>+ email: Text",
+                "+ الاسم: نص<br/>+ البريد: نص",
+            ),
+            word("+ register()", "+ تسجيل()"),
+        ],
+        blue,
+        [60, 60, 124],
+    );
+    class(
+        "order",
+        bold(word("Order", "الطلب")),
+        [
+            word(
+                "+ number: Int<br/>+ total: Money",
+                "+ الرقم: عدد<br/>+ الإجمالي: مبلغ",
+            ),
+            word("+ pay()<br/>+ cancel()", "+ دفع()<br/>+ إلغاء()"),
+        ],
+        blue,
+        [380, 60, 140],
+    );
+    class(
+        "line",
+        bold(word("Order line", "بند الطلب")),
+        [
+            word("+ amount: Int", "+ الكمية: عدد"),
+            word("+ price()", "+ السعر()"),
+        ],
+        "",
+        [380, 320, 104],
+    );
+    class(
+        "payment",
+        format!(
+            "<i>&lt;&lt;{}&gt;&gt;</i><br/><b>{}</b>",
+            word("Interface", "واجهة"),
+            word("Payment", "الدفع")
+        ),
+        [
+            word("+ amount: Money", "+ المبلغ: مال"),
+            word("+ confirm()", "+ تأكيد()"),
+        ],
+        "fillColor=#FFF2CC;strokeColor=#D6B656;",
+        [700, 60, 124],
+    );
+    class(
+        "card",
+        bold(word("Card payment", "الدفع بالبطاقة")),
+        [
+            word("- number: Text", "- الرقم: نص"),
+            word("+ confirm()", "+ تأكيد()"),
+        ],
+        "",
+        [700, 320, 104],
+    );
+    for (id, style, from, to) in [
+        ("1", "endArrow=open;endSize=12;", "customer", "order"),
+        (
+            "2",
+            "endArrow=none;startArrow=diamondThin;startFill=1;startSize=14;",
+            "order",
+            "line",
+        ),
+        (
+            "3",
+            "endArrow=none;startArrow=diamondThin;startFill=0;startSize=14;",
+            "order",
+            "payment",
+        ),
+        (
+            "4",
+            "endArrow=block;endFill=0;endSize=16;dashed=1;",
+            "card",
+            "payment",
+        ),
+    ] {
+        cells += &format!(
+            r#"<mxCell id="e{id}" style="html=1;{style}" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
+        );
+    }
+    format!(
+        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="960" pageHeight="480"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+    )
+}
+
+#[test]
+#[ignore = "writes class diagrams"]
+fn class_diagram() {
+    write_diagrams("classes", classes);
+}
+
 #[test]
 #[ignore = "writes sequence diagrams"]
 fn sequence_diagram() {
+    write_diagrams("sequence", sequence);
+}
+
+fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
     let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
         return;
     };
@@ -747,8 +871,8 @@ fn sequence_diagram() {
     std::fs::create_dir_all(dir).unwrap();
     init_renderer();
     for (locale, rtl) in [("en", false), ("ar", true)] {
-        let file = std::env::temp_dir().join(format!("rosoom-sequence-{locale}.drawio"));
-        std::fs::write(&file, sequence(rtl)).unwrap();
+        let file = std::env::temp_dir().join(format!("rosoom-{name}-{locale}.drawio"));
+        std::fs::write(&file, diagram(rtl)).unwrap();
         for (theme, dark) in [("dark", true), ("light", false)] {
             let ui = editor(Some(&file)).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
@@ -759,7 +883,7 @@ fn sequence_diagram() {
             }
             save(
                 &ui,
-                &dir.join(format!("editor-{locale}-sequence-{theme}.png")),
+                &dir.join(format!("editor-{locale}-{name}-{theme}.png")),
             );
             ui.hide().unwrap();
         }
