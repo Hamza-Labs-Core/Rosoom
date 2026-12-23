@@ -162,6 +162,30 @@ fn labels_of_another_app_are_written_back_as_they_were() {
 }
 
 #[test]
+fn further_labels_can_be_read_in_a_picture_for_a_dark_page() {
+    use rosoom_core::{
+        picture::{Background, PictureOptions},
+        write::write_svg_with_options,
+    };
+    // One label names its colour, the other does not.
+    let file = FILE.replace("note=kept;", "note=kept;fontColor=#102030;");
+    let s = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+    let ink = |target, word: &str| {
+        let svg = write_svg_with_options(&s, 0, PictureOptions { target }).unwrap();
+        let end = svg.find(&format!(">{word}<")).unwrap();
+        let text = &svg[svg[..end].rfind("<text").unwrap()..end];
+        let (_, fill) = text.split_once("fill=\"#").unwrap();
+        u32::from_str_radix(&fill[..6], 16).unwrap()
+    };
+    for word in ["many", "one"] {
+        let [_, r, g, b] = ink(Background::Dark, word).to_be_bytes();
+        let bright = (u32::from(r) + 3 * u32::from(g) + u32::from(b)) / 5;
+        assert!(bright > 85, "{word}: {r} {g} {b}");
+    }
+    assert_eq!(ink(Background::White, "one"), 0x102030);
+}
+
+#[test]
 fn one_change_for_many_connectors_is_one_step() {
     let (mut s, [a, b], e) = pair();
     let [a, b] = [a, b].map(|id| Terminal::Node(id, Port::Floating));

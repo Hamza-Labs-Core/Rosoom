@@ -168,6 +168,21 @@ impl EdgeLabel {
         }
     }
 
+    /// The colour of its letters.
+    pub(crate) fn ink(&self, edge: &DiagramEdge) -> crate::Color {
+        style_value(&self.style, "fontColor")
+            .and_then(crate::formats::color)
+            .unwrap_or(edge.label_color.unwrap_or(INK))
+    }
+
+    /// The same label in another ink, for a picture.
+    pub(crate) fn inked(&self, [r, g, b, _]: crate::Color) -> Self {
+        let mut label = self.clone();
+        let color = format!("#{r:02X}{g:02X}{b:02X}");
+        set_style(&mut label.style, "fontColor", Some(&color));
+        label
+    }
+
     /// The text as it is drawn with its place on the line at `at`, and its turn.
     pub(crate) fn text_box(&self, edge: &DiagramEdge, at: Point) -> (TextBox, f32) {
         let size = style_value(&self.style, "fontSize")

@@ -291,6 +291,13 @@ impl PictureOptions {
                     }
                 }
             }
+            // Further labels name their own colour, or take the connector's.
+            let labels: Vec<_> = e
+                .labels
+                .iter()
+                .map(|l| l.inked(edge_ink(l.ink(e), papers, &surfaces)))
+                .collect();
+            e.labels = labels;
             e.stroke.color = edge_ink(e.stroke.color, papers, &surfaces);
             if !e.label.trim().is_empty() {
                 let ink = e.label_color.unwrap_or(crate::INK);
