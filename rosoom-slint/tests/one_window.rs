@@ -610,17 +610,24 @@ fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
     assert_eq!(*count.borrow(), 3);
     assert_eq!(ui.get_nodes(), 0, "o alone in the menu adds no shape");
     press(&ui, "File");
-    for _ in 0..3 {
+    // From the first of five lines: up around the end, then all the way round.
+    for _ in 0..9 {
         keys(&ui, &[Key::UpArrow.into()]);
     }
     keys(&ui, &[Key::Return.into()]);
     assert_eq!(*count.borrow(), 4, "the arrow keys choose a line");
+    press(&ui, "File");
+    for _ in 0..6 {
+        keys(&ui, &[Key::DownArrow.into()]);
+    }
+    keys(&ui, &[Key::Return.into()]);
+    assert_eq!(*count.borrow(), 5, "and pass every line");
     ctrl(&ui, "k");
     for letter in "open file".chars() {
         keys(&ui, &[letter.to_string().into()]);
     }
     keys(&ui, &[Key::Return.into()]);
-    assert_eq!(*count.borrow(), 5);
+    assert_eq!(*count.borrow(), 6);
 }
 
 #[test]
@@ -630,7 +637,8 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
     let names = [
         "New from template Ctrl+N",
         "Open Ctrl+O",
-        "Save as Ctrl+S",
+        "Save Ctrl+S",
+        "Save as Ctrl+Shift+S",
         "Print Ctrl+P",
     ];
     let lines = |ui: &EditorWindow, names: &[&str]| -> Vec<_> {
@@ -644,7 +652,8 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
     let arabic = [
         "جديد من قالب Ctrl+N",
         "فتح Ctrl+O",
-        "حفظ باسم Ctrl+S",
+        "حفظ Ctrl+S",
+        "حفظ باسم Ctrl+Shift+S",
         "طباعة Ctrl+P",
     ];
     for (rtl, file, names) in [(false, "File", names), (true, "ملف", arabic)] {
@@ -662,8 +671,8 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
     ui.set_rtl(false);
     open(&ui, &dir.file("orders.drawio", drawing(false, "")));
     press(&ui, "File");
-    assert_eq!(lines(&ui, &[names[0], names[1], names[3]]).len(), 3);
-    assert!(shown(&ui, names[2]).is_empty());
+    assert_eq!(lines(&ui, &[names[0], names[1], names[4]]).len(), 3);
+    assert!(names[2..4].iter().all(|name| shown(&ui, name).is_empty()));
 }
 
 #[test]
