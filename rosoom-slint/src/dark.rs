@@ -3,10 +3,15 @@
 //! the dark appearance. Only the picture on screen changes. The session, saved
 //! files, exports and copies keep the real colours.
 use rosoom_core::{
-    Box2, Color, Fill, INK, Item, Page, SvgTree, Transform,
+    Box2, Color, Fill, FillRule, INK, Item, Page, Path, PathBuilder, PresetPathFill, Shape,
+    SvgTree, Transform,
     edit::{DiagramEdge, DiagramNode, DiagramPage},
 };
-use std::collections::HashMap;
+use rosoom_render::sk::Rect;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 /// The page itself, the same as the window's canvas.
 pub(crate) const PAPER: Color = [25, 28, 34, 255];
@@ -218,13 +223,95 @@ pub(crate) fn readable(page: &mut Page) {
     );
 }
 
-pub(crate) fn has_pictures(items: &[Item]) -> bool {
-    items.iter().any(|item| match item {
-        Item::Svg(_) | Item::Placeholder { .. } => true,
-        Item::Group { items, .. } => has_pictures(items),
-        Item::Shape(s) => matches!(s.fill, Some(Fill::Image { .. })),
-        _ => false,
-    })
+/// A page that can only be viewed, on the dark page. Its pictures keep their
+/// real colours; one with dark ink on see-through parts gets a light backing.
+pub(crate) fn viewed(page: &Page) -> Page {
+    let mut page = page.clone();
+    page.background = None;
+    // Looking at the pictures must not hold up the window. One that was not
+    // looked at in time is backed, which can always be read.
+    let end = Instant::now() + Duration::from_millis(150);
+    back_pictures(&mut page.items, end);
+    readable(&mut page);
+    page
+}
+
+fn back_pictures(items: &mut [Item], end: Instant) {
+    for item in items {
+        let path = match item {
+            Item::Group { items, .. } => {
+                back_pictures(items, end);
+                continue;
+            }
+            Item::Svg(tree) => {
+                let size = tree.size();
+                let area = Rect::from_xywh(0., 0., size.width(), size.height());
+                area.map(PathBuilder::from_rect)
+            }
+            Item::Shape(s) if matches!(s.fill, Some(Fill::Image { .. })) => Some(s.path.clone()),
+            _ => continue,
+        };
+        let Some(path) = path.filter(|path| has_dark_ink(item, path, end)) else {
+            continue;
+        };
+        let backing = Item::Shape(Shape {
+            role: PresetPathFill::Normal,
+            rule: FillRule::Winding,
+            path,
+            fill: Some(Fill::Solid([255; 4])),
+            stroke: None,
+        });
+        let picture = std::mem::replace(item, backing.clone());
+        *item = Item::Group {
+            opacity: 1.,
+            transform: Transform::identity(),
+            clip: None,
+            items: vec![backing, picture],
+        };
+    }
+}
+
+/// Whether a picture has ink that is lost on the dark page: dark, and next to
+/// a part that shows the page. Judged on a small copy.
+fn has_dark_ink(picture: &Item, area: &Path, end: Instant) -> bool {
+    let b = area.bounds();
+    if b.width() <= 0. || b.height() <= 0. {
+        return false;
+    }
+    let scale = 96. / b.width().max(b.height());
+    let width = (b.width() * scale).ceil().max(1.) as usize;
+    let height = (b.height() * scale).ceil().max(1.) as usize;
+    let mut page = Page::new("", b.width(), b.height());
+    page.items.push(picture.clone());
+    let small = rosoom_render::render_surface(
+        &page,
+        width as u32,
+        height as u32,
+        Transform::from_row(scale, 0., 0., scale, -b.x() * scale, -b.y() * scale),
+        &rosoom_render::LocalText,
+        &|| Instant::now() >= end,
+        true,
+    );
+    let Ok(small) = small else { return true };
+    let pixels = small.pixmap.pixels();
+    let open = |x: usize, y: usize| pixels[y * width + x].alpha() < 200;
+    let mut lost = 0;
+    for y in 0..height {
+        for x in 0..width {
+            let c = pixels[y * width + x].demultiply();
+            // Thin lines are faint in the small copy, but keep their colour.
+            lost += usize::from(
+                c.alpha() >= 24
+                    && contrast([c.red(), c.green(), c.blue(), 255], PAPER) < LINE_RATIO
+                    && (open(x, y)
+                        || (x > 0 && open(x - 1, y))
+                        || (x + 1 < width && open(x + 1, y))
+                        || (y > 0 && open(x, y - 1))
+                        || (y + 1 < height && open(x, y + 1))),
+            );
+        }
+    }
+    lost > 2
 }
 
 fn placed(b: Box2, t: Transform) -> Box2 {
@@ -358,7 +445,8 @@ mod tests {
             let y = i as i32 * 100;
             let label = format!("text;html=1;fontColor={c};");
             cells += &cell(&format!("t{i}"), &label, 500, y, 100, 30);
-            let plain = format!("rounded=0;html=1;strokeColor={c};fontColor={c};");
+            let plain =
+                format!("rounded=0;html=1;fillColor=#FFFFFF;strokeColor={c};fontColor={c};");
             cells += &cell(&format!("s{i}"), &plain, 700, y, 100, 60);
             let empty = format!("rounded=0;html=1;fillColor=none;strokeColor={c};");
             cells += &cell(&format!("n{i}"), &empty, 820, y, 60, 60);
@@ -454,6 +542,80 @@ mod tests {
         assert_eq!(painted.under((-60., 10.)), Some(PAPER));
         painted.add(Box2::new(-50., -50., 9000., 9000.), None);
         assert_eq!(painted.under((250., 10.)), None);
+    }
+
+    #[test]
+    fn a_viewed_picture_keeps_its_colours_and_is_backed_only_for_dark_ink() {
+        let svg = |body: &str| {
+            let text = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">{body}</svg>"#
+            );
+            let tree = rosoom_core::usvg::Tree::from_str(&text, &Default::default()).unwrap();
+            Item::Svg(SvgTree(std::sync::Arc::new(tree)))
+        };
+        let image = |rgba: [u8; 4]| {
+            let mut all = vec![0; 40 * 20 * 4];
+            for i in 0..40 * 5 {
+                all[i * 4..][..4].copy_from_slice(&rgba);
+            }
+            Item::Shape(Shape {
+                role: PresetPathFill::Normal,
+                rule: FillRule::Winding,
+                path: PathBuilder::from_rect(Rect::from_xywh(10., 10., 40., 20.).unwrap()),
+                fill: Some(Fill::Image {
+                    width: 40,
+                    height: 20,
+                    rgba: all.into(),
+                    repeat: false,
+                }),
+                stroke: None,
+            })
+        };
+        for (name, picture, backed) in [
+            (
+                "thin black line",
+                svg(r##"<path d="M10 50H190" stroke="#000" fill="none"/>"##),
+                true,
+            ),
+            (
+                "bright line",
+                svg(r##"<path d="M10 50H190" stroke="#22d3ee" fill="none"/>"##),
+                false,
+            ),
+            (
+                "black on its own white",
+                svg(
+                    r##"<path d="M0 0H200V100H0Z" fill="#fff"/><path d="M10 50H190" stroke="#000"/>"##,
+                ),
+                false,
+            ),
+            (
+                "dark photo",
+                svg(r##"<path d="M0 0H200V100H0Z" fill="#101010"/>"##),
+                false,
+            ),
+            ("dark pixels", image([0, 0, 0, 255]), true),
+            ("bright pixels", image([255, 200, 0, 255]), false),
+        ] {
+            let mut page = Page::new("p", 200., 100.);
+            page.background = Some([255; 4]);
+            page.items.push(picture.clone());
+            let dark = viewed(&page);
+            assert_eq!(dark.background, None);
+            match &dark.items[0] {
+                Item::Group { items, .. } => {
+                    assert!(backed, "{name} needs no backing");
+                    assert!(
+                        matches!(&items[0], Item::Shape(s) if s.fill == Some(Fill::Solid([255; 4])))
+                    );
+                    assert!(items[1] == picture, "{name} keeps its colours");
+                }
+                kept => {
+                    assert!(!backed, "{name} needs a backing");
+                    assert!(*kept == picture, "{name} keeps its colours");
+                }
+            }
+        }
     }
 
     #[test]

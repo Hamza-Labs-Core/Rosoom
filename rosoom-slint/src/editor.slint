@@ -351,7 +351,7 @@ export component EditorWindow inherits Window {
     /// a dark page, unless white was chosen. The file keeps its real colours.
     in-out property <bool> page-white;
     out property <bool> page-dark: root.dark && !root.page-white;
-    /// The page has a background of its own, or pictures that need paper.
+    /// The page has a background of its own.
     in property <bool> page-own-look;
     in property <[bool]> installed;
     in-out property <bool> maximize-hovered;

@@ -375,15 +375,14 @@ fn outline([r, g, b, _]: Color) -> slint::SharedString {
 /// A page of a drawing that can only be viewed.
 struct Viewed {
     page: Arc<rosoom_core::Page>,
-    /// It has a background of its own, or pictures. They may be drawn for
-    /// white paper and cannot be recoloured, so it stays as it is.
+    /// It has a background of its own, so it stays as it is.
     own_look: bool,
     dark: std::cell::OnceCell<Arc<rosoom_core::Page>>,
 }
 
 impl Viewed {
     fn new(mut page: rosoom_core::Page) -> Self {
-        let own_look = page.background.is_some() || dark::has_pictures(&page.items);
+        let own_look = page.background.is_some();
         page.background.get_or_insert([255; 4]);
         Self {
             page: Arc::new(page),
@@ -395,12 +394,7 @@ impl Viewed {
         if !dark || self.own_look {
             return &self.page;
         }
-        self.dark.get_or_init(|| {
-            let mut page = (*self.page).clone();
-            page.background = None;
-            dark::readable(&mut page);
-            Arc::new(page)
-        })
+        self.dark.get_or_init(|| Arc::new(dark::viewed(&self.page)))
     }
 }
 
@@ -436,7 +430,7 @@ impl Editor {
             .map_or(self.session.pages().len(), Vec::len)
     }
     /// Whether a page is shown on the dark page. One with a background of its
-    /// own never is, nor a viewed one with pictures.
+    /// own never is.
     fn is_dark(&self, ui: &EditorWindow, page: usize) -> bool {
         ui.get_page_dark() && !self.has_own_look(page)
     }
@@ -2618,16 +2612,9 @@ mod tests {
         assert_eq!(ink(plain.shown(false)), [0, 0, 0, 255]);
         assert_eq!(plain.shown(true).background, None);
         assert!(dark::contrast(ink(plain.shown(true)), dark::PAPER) >= 4.5);
-        let mut paper = page.clone();
-        paper.background = Some([255, 248, 225, 255]);
-        page.items.push(Item::Placeholder {
-            bounds: Box2::new(0., 0., 10., 10.),
-            reference: String::new(),
-        });
-        for page in [paper, page] {
-            let own = Viewed::new(page);
-            assert!(own.own_look && Arc::ptr_eq(own.shown(true), own.shown(false)));
-        }
+        page.background = Some([255, 248, 225, 255]);
+        let own = Viewed::new(page);
+        assert!(own.own_look && Arc::ptr_eq(own.shown(true), own.shown(false)));
     }
 
     #[test]
