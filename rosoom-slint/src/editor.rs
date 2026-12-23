@@ -1672,7 +1672,7 @@ fn install_chrome(ui: &EditorWindow) {
 /// The entries of the command field that do something for a view-only drawing:
 /// the pages panel, zoom, appearance, language, updates, About and Open.
 fn view_command(id: i32, pages: usize) -> bool {
-    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48) || (id == 24 && pages > 1)
+    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 55) || (id == 24 && pages > 1)
 }
 
 fn page_error(rtl: bool) -> &'static str {
