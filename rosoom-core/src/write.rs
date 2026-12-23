@@ -965,6 +965,7 @@ pub(crate) fn canonical_page(
             let (lh, _) = hex_rgba(lc);
             edge_style.push_str(&format!("fontColor={lh};"));
         }
+        edge_style.push_str(&edge.hang);
         match edge.rounded {
             Some(true) => edge_style.push_str("rounded=1;"),
             Some(false) => edge_style.push_str("rounded=0;"),

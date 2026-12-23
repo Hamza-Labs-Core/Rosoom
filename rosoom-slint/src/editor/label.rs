@@ -89,7 +89,8 @@ impl Editor {
     }
 
     /// The point that a label is kept by. A label in the middle of the line
-    /// may stand beside it, where there was room.
+    /// may stand beside it, where there was room, and its letters may begin or
+    /// end at its point.
     fn label_home(&self, edge: u64, label: Option<u64>) -> Option<Point> {
         let e = self.active().edges.iter().find(|e| e.id == edge)?;
         let place = e.label_place(label)?;
@@ -97,7 +98,10 @@ impl Editor {
             let spots = self.active().label_spots();
             let drawn = spots.iter().find(|s| s.edge == edge && s.label.is_none());
             if let Some(spot) = drawn {
-                return Some(spot.bounds.center());
+                let (x, y) = spot.bounds.center();
+                let usual = self.active().label_spot(edge, None, place)?.bounds.center();
+                let from = self.active().label_point(edge, place)?;
+                return Some((x - usual.0 + from.0, y - usual.1 + from.1));
             }
         }
         self.active().label_point(edge, place)
