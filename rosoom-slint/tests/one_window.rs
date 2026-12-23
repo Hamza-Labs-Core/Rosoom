@@ -326,6 +326,7 @@ fn nothing_can_change_or_save_a_view_only_drawing() {
         Command::Front,
         Command::Back,
         Command::StartArrow,
+        Command::SelectLines,
         Command::Left,
         Command::Copy,
         Command::Cut,

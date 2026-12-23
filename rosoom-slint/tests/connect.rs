@@ -604,3 +604,256 @@ fn a_shape_connects_to_another_point_of_itself() {
     assert_eq!(h.ends(), [end("A", Port::East), end("A", Port::South)]);
     assert_eq!(h.0.get_selection().route, 1);
 }
+
+impl Hand {
+    fn keys(&self, text: &str) {
+        for c in text.chars() {
+            self.key(c.to_string());
+        }
+    }
+    fn double(&self, x: f32, y: f32) {
+        self.click(x, y);
+        self.click(x, y);
+    }
+    /// The text and the place of every label of the only connector, its own first.
+    fn labels(&self) -> Vec<(String, f32, (f32, f32))> {
+        let doc = self.saved();
+        let edge = &doc.pages()[0].edges[0];
+        let page = &doc.pages()[0];
+        std::iter::once(None)
+            .chain(edge.labels.iter().map(|l| Some(l.id)))
+            .filter_map(|l| {
+                let text = edge.label_text(l)?.to_owned();
+                let place = edge.label_place(l)?;
+                let at = page.label_point(edge.id, place)?;
+                (!text.is_empty()).then_some((text, place.along, at))
+            })
+            .collect()
+    }
+    fn stroke(&self) -> rosoom_core::Stroke {
+        self.saved().pages()[0].edges[0].stroke.clone()
+    }
+    /// A second and a third line under the two shapes, with free ends.
+    fn with_lines() -> Self {
+        let h = Self::joined(Command::RouteStraight);
+        for y in [420., 520.] {
+            h.0.invoke_command(Command::Connect);
+            h.drag((200., y), (500., y));
+            h.key(Key::Escape);
+            h.key(Key::Escape);
+        }
+        assert_eq!(h.0.get_edges(), 3);
+        h
+    }
+}
+
+#[test]
+fn a_label_is_typed_dragged_and_nudged() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.keys("Yes");
+    assert!(h.0.get_typing_open());
+    h.key(Key::Return);
+    assert!(!h.0.get_typing_open());
+    assert_eq!(h.0.get_selection().label, "Yes");
+    assert!(h.0.get_selection_text().contains("Yes"));
+    let drawn = h.0.get_label_boxes().row_data(0).unwrap();
+    let grab = (drawn.left + drawn.w / 2., drawn.top + drawn.h / 2.);
+    // Along the line, and off it.
+    h.press(grab.0, grab.1);
+    h.hover(360., 270.);
+    h.hover(360., 250.);
+    assert_eq!(h.0.get_held_label(), "Yes");
+    let shown = h.0.get_label_boxes().row_data(0).unwrap();
+    h.release(360., 250.);
+    let after = h.0.get_label_boxes().row_data(0).unwrap();
+    assert!((shown.left - after.left).abs() < 1. && (shown.top - after.top).abs() < 1.);
+    let [(_, along, at)] = &h.labels()[..] else {
+        panic!("one label")
+    };
+    assert!(*along < -0.3, "{along}");
+    assert!(
+        (at.0 - 360.).abs() <= 1. && (at.1 - 250.).abs() <= 1.,
+        "{at:?}"
+    );
+    // One step each, and the keys move it on.
+    h.key(Key::UpArrow);
+    assert_eq!(h.labels()[0].2.1, at.1 - 1.);
+    h.0.invoke_command(Command::Undo);
+    h.0.invoke_command(Command::Undo);
+    assert_eq!(h.labels()[0].1, 0.);
+    h.0.invoke_command(Command::Undo);
+    assert!(h.labels().is_empty());
+    assert_eq!(h.0.get_edges(), 1);
+}
+
+#[test]
+fn double_clicks_edit_a_label_or_add_another() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.double(340., 290.);
+    assert!(
+        h.0.get_typing_open(),
+        "a new label where the line was clicked"
+    );
+    h.keys("1");
+    h.key(Key::Return);
+    h.double(560., 290.);
+    h.keys("*");
+    // A click elsewhere keeps what was written.
+    h.click(450., 600.);
+    let labels = h.labels();
+    assert_eq!(labels.len(), 2);
+    assert_eq!((&*labels[0].0, &*labels[1].0), ("1", "*"));
+    assert!(labels[0].1 < 0. && labels[1].1 > 0.);
+    // On a label it edits that one. Escape leaves it as it was.
+    let (x, y) = labels[1].2;
+    h.double(x, y);
+    assert_eq!(h.0.get_typing_text(), "*");
+    h.keys("n");
+    h.key(Key::Escape);
+    assert!(!h.0.get_typing_open());
+    assert_eq!(h.labels(), labels);
+    assert!(h.0.get_selection().edge);
+    // Delete takes the label first, then the line.
+    h.click(x, y);
+    assert_eq!(h.0.get_selection().label, "*");
+    h.key(Key::Delete);
+    assert_eq!(h.labels().len(), 1);
+    h.key(Key::Delete);
+    assert_eq!(h.0.get_edges(), 0);
+}
+
+#[test]
+fn labels_keep_their_place_when_the_line_changes() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.double(340., 290.);
+    h.keys("near A");
+    h.key(Key::Return);
+    let along = h.labels()[0].1;
+    h.0.invoke_command(Command::RouteAngled);
+    h.key(Key::Escape);
+    h.drag((670., 260.), (670., 460.));
+    let (_, now, at) = h.labels()[0].clone();
+    assert_eq!(now, along);
+    assert!(at.0 < 445., "still near A: {at:?}");
+}
+
+#[test]
+fn shift_keeps_a_label_on_the_line_and_escape_lets_go() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.double(340., 290.);
+    h.keys("x");
+    h.key(Key::Return);
+    let before = h.labels();
+    let (x, y) = before[0].2;
+    h.press(x, y);
+    h.hover(x + 60., y + 40.);
+    h.key(Key::Escape);
+    h.release(x + 60., y + 40.);
+    assert_eq!(h.labels(), before);
+    h.down(Key::Shift);
+    h.drag((x, y), (x + 100., y + 40.));
+    h.up(Key::Shift);
+    let at = h.labels()[0].2;
+    assert!(
+        (at.0 - x - 100.).abs() < 1.5 && (at.1 - 290.).abs() < 0.5,
+        "{at:?}"
+    );
+}
+
+#[test]
+fn an_arabic_label_reads_from_the_right() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.keys("نعم 2");
+    h.key(Key::Return);
+    assert_eq!(h.labels()[0].0, "نعم 2");
+    assert!(h.0.get_selection().rtl);
+}
+
+#[test]
+fn letters_are_shortcuts_again_without_a_connector() {
+    let h = Hand::with_two();
+    h.key("r");
+    assert_eq!(h.0.get_nodes(), 3);
+    assert!(!h.0.get_typing_open());
+}
+
+#[test]
+fn several_connectors_change_their_look_in_one_step() {
+    let h = Hand::with_lines();
+    h.0.invoke_command(Command::SelectLines);
+    assert_eq!(h.0.get_selection().lines, 3);
+    assert!(h.0.get_selection_text().contains('3'));
+    h.0.invoke_edit(Field::Weight, "4".into());
+    h.0.invoke_edit(Field::Opacity, "50".into());
+    h.0.invoke_edit(Field::Dash, "2".into());
+    h.0.invoke_paint(Field::Stroke, slint::Color::from_rgb_u8(200, 10, 20));
+    h.0.invoke_command(Command::EndArrow);
+    assert_eq!(h.0.get_heads_open(), 2);
+    assert_eq!(h.0.get_heads().row_count(), 35);
+    h.key(Key::Home);
+    h.key(Key::RightArrow);
+    h.key(Key::RightArrow);
+    h.key(Key::Return);
+    assert_eq!(h.0.get_heads_open(), 0);
+    let doc = h.saved();
+    for e in &doc.pages()[0].edges {
+        assert_eq!(e.stroke.width, 4.);
+        assert_eq!(e.stroke.color, [200, 10, 20, 128]);
+        assert_eq!(e.stroke.dash, [4., 8.]);
+        assert_eq!(e.stroke.end_kind, rosoom_core::Arrow::ClassicThin);
+    }
+    h.0.invoke_command(Command::Undo);
+    let doc = h.saved();
+    let kinds = doc.pages()[0].edges.iter().map(|e| e.stroke.end_kind);
+    assert!(
+        kinds
+            .into_iter()
+            .all(|k| k != rosoom_core::Arrow::ClassicThin)
+    );
+    // One of them gets another width: the panel leaves it blank.
+    h.key(Key::Escape);
+    h.click(300., 420.);
+    h.0.invoke_edit(Field::Weight, "1".into());
+    h.0.invoke_command(Command::SelectLines);
+    assert!(h.0.get_selection().mixed_weight);
+    h.key(Key::Delete);
+    assert_eq!(h.0.get_edges(), 0);
+    h.0.invoke_command(Command::Undo);
+    assert_eq!(h.0.get_edges(), 3);
+}
+
+#[test]
+fn shift_clicks_and_a_box_select_connectors() {
+    let h = Hand::with_lines();
+    h.click(300., 420.);
+    assert_eq!(h.0.get_selection().lines, 1);
+    h.down(Key::Shift);
+    h.click(300., 520.);
+    assert_eq!(h.0.get_selection().lines, 2);
+    h.click(300., 520.);
+    h.up(Key::Shift);
+    assert_eq!(h.0.get_selection().lines, 1);
+    h.key(Key::Escape);
+    h.drag((180., 400.), (560., 560.));
+    assert_eq!(h.0.get_selection().lines, 2);
+    assert_eq!(h.0.get_boxes().row_count(), 0);
+}
+
+#[test]
+fn the_next_connector_looks_like_the_last_one() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.0.invoke_edit(Field::Weight, "3".into());
+    h.0.invoke_edit(Field::Dash, "1".into());
+    h.0.invoke_command(Command::StartArrow);
+    h.0.invoke_choose_head(true, 11);
+    h.key(Key::Escape);
+    h.key(Key::Delete);
+    assert_eq!(h.0.get_edges(), 0);
+    h.key(Key::Escape);
+    h.drag(A_EAST, B_WEST);
+    let stroke = h.stroke();
+    assert_eq!(stroke.width, 3.);
+    assert_eq!(stroke.dash, [9., 9.]);
+    assert!(stroke.start_arrow);
+    assert_eq!(stroke.start_kind, rosoom_core::Arrow::Diamond);
+}
