@@ -378,6 +378,47 @@ fn editor_palette_and_banner_work_bilingually_through_single_lifecycle() {
 }
 
 #[test]
+fn editor_about_opens_from_the_command_field_and_checks_for_updates() {
+    run_on_ui_thread(|| {
+        let dir = unique_test_dir("editor-about");
+        let backend = ScriptedBackend::new(
+            move |_cfg, _asked, _cancelled| Ok(None),
+            move |_cfg, _staged, _lang| Ok(()),
+        );
+        let ui = editor_with_updater(None, test_config(&dir), false, backend.clone()).unwrap();
+        ui.show().unwrap();
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        for (calls, rtl) in [(1, false), (2, true)] {
+            ui.set_rtl(rtl);
+            pump();
+            let t = ui.global::<KitText>();
+            click(ui.window(), &t.get_command_field_label());
+            type_text(
+                ui.window(),
+                if rtl {
+                    "حول رسوم"
+                } else {
+                    "About Rosoom"
+                },
+            );
+            key(ui.window(), Key::Return);
+            pump();
+            // The dialog's own button starts the check and closes the dialog.
+            click(ui.window(), &t.get_check_for_updates());
+            wait_until(Duration::from_secs(5), || {
+                ui.get_update_phase() == UpdatePhase::Latest
+            });
+            assert_eq!(backend.check_calls.load(Ordering::SeqCst), calls);
+            ui.invoke_dismiss_update();
+            pump();
+        }
+        assert!(!ui.get_kubernetes_license().is_empty());
+        let _ = ui.hide();
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
 fn viewer_about_dialog_keyboard_route_and_close_freeze_during_handoff() {
     run_on_ui_thread(|| {
         let dir = unique_test_dir("viewer-about");

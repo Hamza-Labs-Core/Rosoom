@@ -17,11 +17,11 @@ cargo test --release --locked -j 4
 cargo run --release --locked --bin rosoom -- docs/example.drawio
 ```
 
-Omit the filename for the built-in example. Drag to pan, use the wheel or ± to zoom, and select ملاءمة to fit. Tabs switch pages. The demo displays clicked link targets without navigating. To capture the window, append an output PNG path and optionally `dark`.
+The file opens in the editor. Omit the filename for a blank diagram. A file the editor cannot take, such as a Visio drawing or a plain SVG, opens view only. To capture that view instead, append an output PNG path and optionally `dark`.
 
 ## Desktop editor
 
-Run `rosoom edit` for a blank diagram or `rosoom --edit docs/example.drawio` to edit a copy. Bare filenames still open in the read-only viewer.
+Run `rosoom` for a blank diagram or `rosoom docs/example.drawio` to edit a copy. `rosoom edit` and `rosoom --edit` do the same.
 
 * Click a preset to insert it. Drag the selection or one of its eight handles, or enter precise values in the inspector. Labels update as you type. Press Enter to commit a numeric field. Shift-click additional shapes to align them.
 * Choose **Connect** and click a source port and a target port. Click the line to change its stroke, label or arrowheads. Click either arrowhead control to cycle through none, triangle, open, diamond and oval. The orthogonal router accounts for both endpoint boxes. Other shapes may intersect the route.
