@@ -235,7 +235,7 @@ impl Exit {
             return Some(Self {
                 from: DIRS
                     .map(|(dir, d)| {
-                        let at = site.fixed(site.facing(d), Fixing::default());
+                        let at = site.side(site.facing(d));
                         (at, Some(dir))
                     })
                     .to_vec(),
@@ -243,7 +243,7 @@ impl Exit {
                 slides: site.border == Border::Box && site.turn.abs() < 0.01,
             });
         }
-        let (x, y) = port.drawio_ratio();
+        let (x, y) = site.seen(port, fixing).drawio_ratio();
         let dir = port_exit_dir(x, y, site.turn);
         Some(Self {
             from: vec![(site.fixed(port, fixing), dir)],

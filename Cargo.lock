@@ -2420,6 +2420,9 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "color_quant",
+ "gif",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
@@ -3977,7 +3980,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.32"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3985,6 +3988,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "html-escape",
+ "image",
  "libc",
  "nosos-text",
  "percent-encoding",
@@ -4000,7 +4004,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.32"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4013,7 +4017,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-sets"
-version = "0.1.32"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "rosoom-core",
@@ -4025,11 +4029,10 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.32"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "arboard",
- "base64 0.22.1",
  "i-slint-backend-testing",
  "i-slint-core",
  "maktab-kit",

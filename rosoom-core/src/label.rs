@@ -296,6 +296,89 @@ pub(crate) fn recolor(html: &str, map: impl Fn(Color) -> Color) -> Option<std::s
     Some(out.into())
 }
 
+/// Something that formatting inside a label can say.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Part {
+    Bold,
+    Italic,
+    Underline,
+    Font,
+    Size,
+    Color,
+}
+
+/// The markup without one kind of formatting, or None when it has none of it.
+/// Everything else stays byte for byte. A `<b>` becomes a `<span>`, so that
+/// its attributes and its end still fit.
+pub(crate) fn without(html: &str, part: Part) -> Option<String> {
+    let (tags, css, font): (&[&str], &str, Option<&str>) = match part {
+        Part::Bold => (&["b", "strong"], "font-weight", None),
+        Part::Italic => (&["i", "em"], "font-style", None),
+        Part::Underline => (&["u"], "text-decoration", None),
+        Part::Font => (&[], "font-family", Some("face")),
+        Part::Size => (&[], "font-size", Some("size")),
+        Part::Color => (&[], "color", Some("color")),
+    };
+    let at = |s: &str| s.as_ptr() as usize - html.as_ptr() as usize;
+    let mut cuts: Vec<(Range<usize>, String)> = Vec::new();
+    let mut rest = html;
+    while let Some((_, after)) = rest.split_once('<') {
+        if let Some(comment) = after.strip_prefix("!--") {
+            rest = comment.split_once("-->").map_or("", |(_, tail)| tail);
+            continue;
+        }
+        if !after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') {
+            rest = after;
+            continue;
+        }
+        let Some(end) = end_of_tag(after) else { break };
+        let tag = &after[..end];
+        rest = &after[end + 1..];
+        let (name, attrs) = tag_parts(tag);
+        let bare = name.strip_prefix('/').unwrap_or(name);
+        if tags.iter().any(|t| bare.eq_ignore_ascii_case(t)) {
+            cuts.push((at(bare)..at(bare) + bare.len(), "span".into()));
+        }
+        if let Some(key) = font.filter(|_| bare.eq_ignore_ascii_case("font"))
+            && let Some(value) = attr(attrs, key)
+        {
+            // From the name of the attribute to the quote after its value.
+            let start = at(value) - at(attrs);
+            let head = attrs[..start].trim_end_matches(['\'', '"']);
+            let head = head.trim_end().trim_end_matches('=').trim_end();
+            let from = at(attrs) + head.len() - key.len();
+            let mut to = at(value) + value.len();
+            if attrs[..start].ends_with(['\'', '"']) {
+                to += 1;
+            }
+            cuts.push((from..to, String::new()));
+        }
+        if let Some(style) = attr(attrs, "style") {
+            let other = |d: &&str| {
+                d.split_once(':')
+                    .is_none_or(|(k, _)| !k.trim().eq_ignore_ascii_case(css))
+            };
+            if !style.split(';').all(|d| other(&d)) {
+                let kept: Vec<_> = style.split(';').filter(other).collect();
+                cuts.push((at(style)..at(style) + style.len(), kept.join(";")));
+            }
+        }
+    }
+    if cuts.is_empty() {
+        return None;
+    }
+    cuts.sort_by_key(|(range, _)| range.start);
+    let mut out = String::with_capacity(html.len());
+    let mut copied = 0;
+    for (range, new) in cuts {
+        out.push_str(&html[copied..range.start]);
+        out.push_str(&new);
+        copied = range.end;
+    }
+    out.push_str(&html[copied..]);
+    Some(out)
+}
+
 /// Replace a single visible text fragment only when it maps unambiguously
 /// to one text node. Never edit tag attributes (in particular link targets).
 pub(crate) fn replace_text(
@@ -363,6 +446,47 @@ pub(crate) fn replace_text(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_kind_of_formatting_goes_and_the_rest_stays() {
+        use super::{Part::*, without};
+        let src = r#"<b class="x">A</b> <font face='Arial' size="5" color=red>1 &lt; 2</font><!-- <b> --><span style="font-size:18px; color: red">ب</span>"#;
+        let mut plain = src.to_owned();
+        for (part, want) in [
+            (
+                Bold,
+                r#"<span class="x">A</span> <font face='Arial' size="5" color=red>1 &lt; 2</font><!-- <b> --><span style="font-size:18px; color: red">ب</span>"#,
+            ),
+            (
+                Size,
+                r#"<span class="x">A</span> <font face='Arial'  color=red>1 &lt; 2</font><!-- <b> --><span style=" color: red">ب</span>"#,
+            ),
+            (
+                Color,
+                r#"<span class="x">A</span> <font face='Arial'  >1 &lt; 2</font><!-- <b> --><span style="">ب</span>"#,
+            ),
+            (
+                Font,
+                r#"<span class="x">A</span> <font   >1 &lt; 2</font><!-- <b> --><span style="">ب</span>"#,
+            ),
+        ] {
+            plain = without(&plain, part).unwrap();
+            assert_eq!(plain, want, "{part:?}");
+            assert!(without(&plain, part).is_none());
+        }
+        assert!(without(src, Italic).is_none());
+        for odd in [
+            "<",
+            "<b",
+            "<font size",
+            "<font size=",
+            "<font size='",
+            "a < b",
+            "</b>",
+            "<b/>",
+        ] {
+            let _ = [Bold, Size].map(|p| without(odd, p));
+        }
+    }
     #[test]
     fn recolor_inline_ink_only() {
         let src = r##"<a href="https://example.org/#000000"><font color="#000000"><span style="font-size:18px; color: black">#000000</span></font></a>"##;

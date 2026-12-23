@@ -161,6 +161,21 @@ fn a_further_label_has_its_own_defaults() {
 }
 
 #[test]
+fn a_shape_that_is_bold_by_name_can_be_made_plain() {
+    use rosoom_core::edit::{Lettering, Retype};
+    for name in ["swimlane;", "label;"] {
+        let xml = file(&format!(r#" style="{name}""#), "");
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let shape = Lettering::Shape(s.pages()[0].nodes[0].id);
+        assert!(s.pages()[0].typeface(shape).unwrap().bold, "{name}");
+        assert!(s.retype(0, &[shape], &[Retype::Bold(false)]).unwrap());
+        let s = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+        let shape = Lettering::Shape(s.pages()[0].nodes[0].id);
+        assert!(!s.pages()[0].typeface(shape).unwrap().bold, "{name}");
+    }
+}
+
+#[test]
 fn a_save_does_not_write_the_defaults() {
     for (shape, line) in [
         ("", ""),
@@ -227,6 +242,70 @@ fn a_line_label_breaks_only_where_the_file_says_so() {
             _ => None,
         });
         assert_eq!(text.unwrap().no_wrap, !wraps, "{style}");
+    }
+}
+
+#[test]
+fn a_label_beside_its_shape_has_room_for_its_text() {
+    let flat = r#"width="160" height="10" as="geometry"/>"#;
+    let named = |style: &str, size: &str, label: &str| {
+        let xml = file(&format!(r#" style="{style}""#), "");
+        let xml = xml.replace("value=\"Shape\"", &format!("value=\"{label}\""));
+        let from = xml.find("width=").unwrap();
+        let to = from + xml[from..].find("/>").unwrap() + 2;
+        let xml = format!("{}{size}{}", &xml[..from], &xml[to..]);
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let pages = [
+            rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0),
+            session.pages()[0].lower().unwrap(),
+        ];
+        pages.map(|page| {
+            let text = page.items.into_iter().find_map(|i| match i {
+                Item::Text(t) if t.text == label => Some(t),
+                _ => None,
+            });
+            text.expect("the label")
+        })
+    };
+    let below = "line;verticalLabelPosition=bottom;verticalAlign=top;";
+    let above = "line;verticalLabelPosition=top;verticalAlign=bottom;";
+    for t in named(below, flat, "Phase") {
+        assert!(t.bounds.h >= t.size * 1.2, "{:?}", t.bounds);
+    }
+    for t in named(above, flat, "Phase") {
+        // It ends at the line, not in it.
+        assert!(t.bounds.h >= t.size * 1.2 && t.bounds.y + t.bounds.h <= 40.);
+    }
+    let long = "A label that needs three lines or more below a line as short as this";
+    for t in named(below, flat, long) {
+        assert!(t.bounds.h >= t.size * 1.3 * 3., "{:?}", t.bounds);
+        assert_eq!(t.bounds.w, 160.);
+    }
+    let bracket = "shape=curlyBracket;labelPosition=left;align=right;whiteSpace=nowrap;";
+    let narrow = r#"width="20" height="120" as="geometry"/>"#;
+    for t in named(bracket, narrow, "Curly bracket") {
+        // As wide as its text (66 to 73, by font), not 20 as the shape.
+        assert!(t.no_wrap && t.bounds.w > 60., "{:?}", t.bounds);
+        assert!(
+            (t.bounds.x + t.bounds.w - 40.).abs() <= 3.,
+            "{:?}",
+            t.bounds
+        );
+    }
+}
+
+#[test]
+fn a_waypoint_is_a_dot_in_the_colour_of_its_line() {
+    let red = [255, 0, 0, 255];
+    for (style, color) in [
+        ("shape=waypoint;fillColor=none;strokeColor=#ff0000;", red),
+        ("shape=waypoint;fillColor=#00ff00;strokeColor=#ff0000;", red),
+        ("shape=waypoint;size=6;", BLACK),
+    ] {
+        for look in looks(&file(&format!(r#" style="{style}""#), "")) {
+            assert_eq!(look.fill, Some(color), "{style}");
+            assert_eq!(look.border.unwrap().color, color, "{style}");
+        }
     }
 }
 

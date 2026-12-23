@@ -219,7 +219,7 @@ impl Editor {
         first.chain(self.cursor.more.iter().copied()).collect()
     }
 
-    fn chosen_edges(&self) -> Vec<&DiagramEdge> {
+    pub(super) fn chosen_edges(&self) -> Vec<&DiagramEdge> {
         let ids: std::collections::HashSet<_> = self.chosen().into_iter().collect();
         let mut edges: Vec<_> = self
             .active()

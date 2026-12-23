@@ -4,7 +4,10 @@ use anyhow::{Context, Result, bail, ensure};
 use dark::dark_page;
 use rosoom_core::{
     Arrow, Box2, Color,
-    edit::{AlignOp, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port, label_rtl},
+    edit::{
+        AlignOp, DiagramNode, DiagramPage, DiagramSession, Motion, NodeKind, Order, Port, Spread,
+        label_rtl,
+    },
     write,
 };
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedPixelBuffer, VecModel};
@@ -27,8 +30,11 @@ mod cloud_window;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
+mod guides;
 mod label;
+mod letters;
 mod look;
+mod picture;
 mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
@@ -60,6 +66,8 @@ struct Drag {
     bounds: Box2,
     angle: f32,
     handle: Point,
+    /// Keep the proportions while resizing.
+    even: bool,
 }
 
 fn rotate((x, y): Point, angle: f32) -> Point {
@@ -69,12 +77,16 @@ fn rotate((x, y): Point, angle: f32) -> Point {
 
 impl Drag {
     fn begin(n: &DiagramNode, origin: Point, tolerance: f32) -> Self {
-        let bounds = n.bounds;
         let angle = if n.is_official_logo() {
             0.
         } else {
             n.rotation_deg
         };
+        Self::on(n.bounds, angle, origin, tolerance)
+    }
+
+    /// A press on a box: on one of its eight handles, or anywhere else.
+    fn on(bounds: Box2, angle: f32, origin: Point, tolerance: f32) -> Self {
         let (cx, cy) = bounds.center();
         let (x, y) = rotate((origin.0 - cx, origin.1 - cy), -angle);
         let axis = |p: f32, size: f32| {
@@ -93,6 +105,7 @@ impl Drag {
             bounds,
             angle,
             handle,
+            even: false,
         }
     }
 
@@ -147,6 +160,18 @@ impl Drag {
             let (dx, dy) = rotate((snap(x + delta.0) - x, snap(y + delta.1) - y), -self.angle);
             ((b.w + hx * dx).max(8.), (b.h + hy * dy).max(8.))
         };
+        let (w, h) = if self.even && b.w > 0. && b.h > 0. {
+            // The side that was pulled further decides.
+            let scale = match (hx == 0., hy == 0.) {
+                (false, true) => w / b.w,
+                (true, false) => h / b.h,
+                _ => (w / b.w).max(h / b.h),
+            };
+            let scale = scale.max((8. / b.w.min(b.h)).min(1.));
+            (b.w * scale, b.h * scale)
+        } else {
+            (w, h)
+        };
         let (sx, sy) = rotate(((w - b.w) * hx / 2., (h - b.h) * hy / 2.), self.angle);
         Box2::new(b.x + sx + (b.w - w) / 2., b.y + sy + (b.h - h) / 2., w, h)
     }
@@ -173,6 +198,11 @@ struct Cursor {
     /// The shape the keyboard points at while connecting.
     pick: Option<u64>,
     drag: Option<Drag>,
+    /// The shapes that the dragged one can line up with. They stay where they
+    /// are during a drag, so they are looked up once.
+    others: std::cell::OnceCell<Vec<Box2>>,
+    /// The picture being cropped.
+    crop: Option<picture::Cropping>,
     marquee: Option<Point>,
     duplicate: bool,
 }
@@ -380,6 +410,9 @@ fn box_view(b: Box2, angle: f32) -> BoxView {
         angle,
     }
 }
+
+/// No guide is shown: a place that no page has.
+const NO_GUIDE: f32 = -1_000_000.;
 
 fn grid_step(ui: &EditorWindow) -> f32 {
     if ui.get_grid() {
@@ -661,14 +694,18 @@ impl Editor {
         ui.set_awaiting_target(self.cursor.link.is_some());
         let mut selection = self.selection();
         self.look_selection(ui, &mut selection);
+        self.letter_selection(&mut selection);
+        self.picture_selection(&mut selection);
+        if selection.picture {
+            selection.resource_type = if ui.get_rtl() { "صورة" } else { "Picture" }.into();
+        }
         if let Some(n) = self.node()
             && !n.source_style.is_empty()
             && selection.resource_type.is_empty()
         {
             let key = rosoom_core::shapes::key(&n.source_style);
-            if let Some(entry) = rosoom_core::shapes::LIBRARY
-                .iter()
-                .find(|e| e.key == key && (key != "rectangle" || n.kind == NodeKind::Rectangle))
+            if let Some(entry) = rosoom_core::shapes::entry(&n.source_style)
+                .filter(|_| key != "rectangle" || n.kind == NodeKind::Rectangle)
             {
                 selection.resource_type = if ui.get_rtl() { entry.ar } else { entry.en }.into();
             }
@@ -684,6 +721,11 @@ impl Editor {
             .filter(|n| selected.contains(&n.id))
             .collect();
         selection.has_group = members.iter().any(|n| n.group);
+        let [loose, sized, flips, turns] = page.arrangeable(&self.cursor.nodes);
+        selection.can_spread = loose > 2;
+        selection.can_match = sized > 1;
+        selection.can_flip = flips > 0;
+        selection.can_turn = turns > 0;
         if members.len() > 1 {
             let first = members[0];
             selection.multiple = true;
@@ -723,6 +765,7 @@ impl Editor {
                     )
                 }),
         ));
+        self.show_crop(ui);
         self.show_marks(ui);
         self.show_offer(ui);
         self.show_typing(ui);
@@ -1063,14 +1106,36 @@ impl Editor {
                 }
                 self.cursor = Cursor::default();
             }
-            Front | Back => {
-                if let Some(&id) = self.cursor.nodes.last() {
-                    if cmd == Front {
-                        self.session.bring_to_front(page, id)?;
-                    } else {
-                        self.session.send_to_back(page, id)?;
-                    }
-                }
+            Front | Forward | Backward | Back => {
+                let order = match cmd {
+                    Front => Order::Front,
+                    Forward => Order::Forward,
+                    Backward => Order::Backward,
+                    _ => Order::Back,
+                };
+                self.session.order_nodes(page, &self.cursor.nodes, order)?;
+            }
+            GapsAcross | GapsDown | CentresAcross | CentresDown => {
+                let how = match cmd {
+                    GapsAcross => Spread::GapsAcross,
+                    GapsDown => Spread::GapsDown,
+                    CentresAcross => Spread::CentresAcross,
+                    _ => Spread::CentresDown,
+                };
+                self.session.spread_nodes(page, &self.cursor.nodes, how)?;
+            }
+            SameWidth | SameHeight | SameSize => {
+                let sides = (cmd != SameHeight, cmd != SameWidth);
+                self.session.match_size(page, &self.cursor.nodes, sides)?;
+            }
+            FlipAcross | FlipDown | TurnLeft | TurnRight => {
+                let motion = match cmd {
+                    FlipAcross => Motion::FlipAcross,
+                    FlipDown => Motion::FlipDown,
+                    TurnLeft => Motion::TurnLeft,
+                    _ => Motion::TurnRight,
+                };
+                self.session.stir_nodes(page, &self.cursor.nodes, motion)?;
             }
             _ => {
                 let op = match cmd {
@@ -1098,7 +1163,7 @@ impl Editor {
     /// Commits every pending draft. Drafts that fail validation stay pending so
     /// they keep the editor dirty; the first failure is returned.
     fn flush(&mut self) -> Result<()> {
-        let mut result = self.finish_typing();
+        let mut result = self.finish_typing().and(self.finish_crop());
         for edit in std::mem::take(&mut self.pending) {
             if Some(edit.origin) != self.origin() {
                 continue;
@@ -1164,6 +1229,12 @@ impl Editor {
                 rtl,
             );
         }
+        if matches!(
+            field,
+            Field::Font | Field::TextSize | Field::TextAlign | Field::TextAnchor
+        ) {
+            return self.edit_letters(field, value);
+        }
         ensure!(!s.text_box || field != Field::Weight, "text has no stroke");
         if self.cursor.edge.is_some() {
             return self.edit_look(field, value);
@@ -1191,8 +1262,18 @@ impl Editor {
             Field::Radius => return self.session.set_radius(page, id, num),
             Field::X => b.x = num,
             Field::Y => b.y = num,
-            Field::Width => b.w = num,
-            Field::Height => b.h = num,
+            Field::Width => {
+                if n.keeps_ratio() && b.w > 0. {
+                    b.h *= num / b.w;
+                }
+                b.w = num;
+            }
+            Field::Height => {
+                if n.keeps_ratio() && b.h > 0. {
+                    b.w *= num / b.h;
+                }
+                b.h = num;
+            }
             Field::Rotation => {
                 ensure!(
                     !self
@@ -1212,6 +1293,9 @@ impl Editor {
 
     fn paint(&mut self, field: Field, c: Color) -> Result<()> {
         let page = self.page;
+        if field == Field::Ink {
+            return self.retype(rosoom_core::edit::Retype::Color(c));
+        }
         if self.cursor.edge.is_some() {
             return self.wear(&[rosoom_core::edit::Restyle::Color(c)]);
         }
@@ -1221,10 +1305,7 @@ impl Editor {
                 .set_selection_stroke(page, &self.cursor.nodes, c);
         }
         let node = self.node().context("select node")?;
-        ensure!(
-            node.kind != NodeKind::TextBox || field == Field::Ink,
-            "text only supports ink"
-        );
+        ensure!(node.kind != NodeKind::TextBox, "text only supports ink");
         let id = node.id;
         match field {
             Field::Fill => {
@@ -1232,7 +1313,6 @@ impl Editor {
                     .set_node_style(page, id, Some((c[3] > 0).then_some(c)), None, None)
             }
             Field::Stroke => self.session.set_node_style(page, id, None, Some(c), None),
-            Field::Ink => self.session.set_node_ink(page, id, c),
             _ => bail!("unknown swatch"),
         }
     }
@@ -1276,62 +1356,13 @@ impl Editor {
         ))
     }
 
-    fn guided(&self, ui: &EditorWindow, d: Drag, p: Point) -> Box2 {
-        let mut b = d.preview(p, grid_step(ui));
-        if !ui.get_guides() || d.handle != (0., 0.) || d.origin == p {
-            return b;
-        }
-        let tolerance = 5. / ui.get_scale().max(0.05);
-        let mut best = [tolerance; 2];
-        let mut delta = [0.; 2];
-        let mut line = [-1.; 2];
-        let mut targets = [b; 2];
-        for n in &self.active().nodes {
-            if self.cursor.nodes.contains(&n.id) || self.active().layers[n.layer].hidden {
-                continue;
-            }
-            let t = rosoom_core::edit::rotated_aabb(n.bounds, n.rotation_deg);
-            for (i, (v, len, w, size)) in [(b.x, b.w, t.x, t.w), (b.y, b.h, t.y, t.h)]
-                .into_iter()
-                .enumerate()
-            {
-                for src in [v, v + len / 2., v + len] {
-                    for dst in [w, w + size / 2., w + size] {
-                        if (dst - src).abs() < best[i] {
-                            best[i] = (dst - src).abs();
-                            delta[i] = dst - src;
-                            line[i] = dst;
-                            targets[i] = t;
-                        }
-                    }
-                }
-            }
-        }
-        b.x += delta[0];
-        b.y += delta[1];
-        let (v, h) = (targets[0], targets[1]);
-        let left = b.x.min(h.x);
-        let top = b.y.min(v.y);
-        ui.set_guide_span(box_view(
-            Box2::new(
-                left,
-                top,
-                (b.x + b.w).max(h.x + h.w) - left,
-                (b.y + b.h).max(v.y + v.h) - top,
-            ),
-            0.,
-        ));
-        ui.set_guide_x(line[0]);
-        ui.set_guide_y(line[1]);
-        b
-    }
-
     /// A press on the drawing that selects, moves or resizes.
     fn select_down(&mut self, ui: &EditorWindow, p: Point, shift: bool) -> Result<()> {
         let page = self.page;
         let scale = ui.get_scale().max(0.05);
         let tolerance = 6. / scale;
         self.cursor.marquee = None;
+        self.cursor.others.take();
         self.cursor.duplicate = ui.get_duplicate_drag();
         let hit = self.session.hit_test_node(page, p.0, p.1);
         // A line drawn across a shape or inside a container can be picked there.
@@ -1351,14 +1382,15 @@ impl Editor {
         let hit = hit
             .filter(|_| line.is_none())
             .map(|id| self.active().group_root(id));
-        if !shift
-            && !self.cursor.duplicate
+        if !self.cursor.duplicate
             && self.cursor.nodes.len() == 1
             && let Some(n) = self.node()
             && !n.group
         {
-            let drag = Drag::begin(n, p, tolerance);
+            let mut drag = Drag::begin(n, p, tolerance);
             if drag.handle != (0., 0.) {
+                // Shift turns the lock around for once.
+                drag.even = n.keeps_ratio() != shift;
                 self.cursor.drag = Some(drag);
                 return Ok(());
             }
@@ -1397,6 +1429,7 @@ impl Editor {
                         bounds,
                         handle: (0., 0.),
                         angle: 0.,
+                        even: false,
                     });
                 }
             }
@@ -1528,6 +1561,7 @@ impl Editor {
             || self.cursor.bend.is_some()
             || self.cursor.held.is_some()
             || self.cursor.typing.is_some()
+            || self.cursor.crop.is_some()
     }
 
     fn write(&mut self, ui: &EditorWindow, path: &Path, export: bool) -> Result<()> {
@@ -1785,8 +1819,9 @@ fn clear_drag(ui: &EditorWindow) {
     ui.set_drag_box(Default::default());
     ui.set_drag_art(Default::default());
     ui.set_marquee(Default::default());
-    ui.set_guide_x(-1.);
-    ui.set_guide_y(-1.);
+    ui.set_guide_x(NO_GUIDE);
+    ui.set_guide_y(NO_GUIDE);
+    ui.set_measures(Default::default());
 }
 
 fn set_default_paths(ui: &EditorWindow, editor: &Editor) {
@@ -1943,6 +1978,12 @@ fn wire_open(
     let state = state.clone();
     ui.on_pick_file(move || {
         let Some(w) = weak.upgrade() else { return };
+        let dropped = w.get_dropped_file();
+        if !dropped.is_empty() {
+            w.set_dropped_file(Default::default());
+            open(Path::new(dropped.as_str()), false);
+            return;
+        }
         let folder = state.borrow().current_file.clone();
         let mut dialog = rfd::FileDialog::new()
             .set_parent(&w.window().window_handle())
@@ -2058,7 +2099,10 @@ fn editor_internal(
             current_file: Box::new(move || file.borrow().current_file.clone()),
             has_unsaved_changes: Box::new(move || {
                 let s = unsaved.borrow();
-                s.session.is_dirty() || !s.pending.is_empty() || s.cursor.typing.is_some()
+                s.session.is_dirty()
+                    || !s.pending.is_empty()
+                    || s.cursor.typing.is_some()
+                    || s.crop_is_new()
             }),
             is_dragging: Box::new(move || dragging.borrow().cursor.drag.is_some()),
         }
@@ -2385,9 +2429,17 @@ fn editor_internal(
                 }
                 let s = &mut *state.borrow_mut();
                 w.set_error(Default::default());
-                let result = s
-                    .flush()
-                    .and_then(|()| s.execute_command_with(&w, cmd, DiagramPage::lower));
+                let cropping = s.cursor.crop.is_some();
+                let result = if cropping && cmd == Command::Cancel {
+                    // Leave the picture as it was.
+                    s.cursor.crop = None;
+                    s.sync(&w)
+                } else if cropping && cmd == Command::Crop {
+                    s.flush().and_then(|()| s.sync(&w))
+                } else {
+                    s.flush()
+                        .and_then(|()| s.execute_command_with(&w, cmd, DiagramPage::lower))
+                };
                 if result.is_err() {
                     let _ = s.sync(&w);
                     w.set_dirty(s.session.is_dirty());
@@ -2422,6 +2474,7 @@ fn editor_internal(
         });
     }
     wire_open(&ui, &state, &installing, &catalog, &update_handle);
+    picture::wire(&ui, &state, &installing);
     wire_links(&ui, &state);
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(
@@ -2598,7 +2651,15 @@ fn editor_internal(
             }
             let s = &mut *state.borrow_mut();
             let before = s.cursor.clone();
-            let result = s.flush().and_then(|()| s.navigate(&w, key, large));
+            if key != Nav::Accept
+                && let Some(done) = s.crop_key(&w, key, large)
+            {
+                return done;
+            }
+            let cropping = s.cursor.crop.is_some();
+            let result = s
+                .flush()
+                .and_then(|()| Ok(cropping || s.navigate(&w, key, large)?));
             if let Ok(false) = result {
                 return false;
             }
@@ -2642,6 +2703,10 @@ fn editor_internal(
             s.at = (phase != Gesture::Leave).then_some((x, y));
             s.shift = shift;
             if matches!(phase, Gesture::Hover | Gesture::Leave) {
+                s.show_marks(&w);
+                return;
+            }
+            if s.crop_pointer(&w, phase, (x, y), shift) {
                 s.show_marks(&w);
                 return;
             }
@@ -2918,6 +2983,7 @@ mod tests {
             angle,
             origin: (100.0, 100.0),
             handle: (1.0, 0.0),
+            even: false,
         };
         let next = drag.preview((160.0, 140.0), 20.0);
         let (ncx, ncy) = next.center();
