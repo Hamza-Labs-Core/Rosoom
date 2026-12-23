@@ -205,32 +205,22 @@ impl EdgeLabel {
             color: ink,
             ..TextBox::default()
         };
-        // Without a size of its own, the text grows from its place.
         let (w, h) = ((tw + 12.).max(120.), (th + 8.).max(28.));
         text.bounds = Box2::new(at.0 - w / 2., at.1 - h / 2., w, h);
         let turn = style_value(&self.style, "rotation")
             .and_then(|v| v.trim().parse::<f32>().ok())
             .filter(|v| v.is_finite())
             .unwrap_or(0.);
-        let turn = turn + crate::formats::drawio::label_style(&mut text, &self.style);
-        if let (Some(w), Some(h)) = self.size
-            && w > 0.
-            && h > 0.
-        {
+        let sized = match self.size {
+            (Some(w), Some(h)) if w > 0. && h > 0. => Some((w, h)),
+            _ => None,
+        };
+        let from = sized.is_none().then_some(at);
+        let turn = turn + crate::formats::drawio::label_style(&mut text, &self.style, from);
+        if let Some((w, h)) = sized {
             // draw.io puts the corner of a label with a size there.
             text.bounds.x += at.0 - (text.bounds.x + text.bounds.w / 2.) + w / 2.;
             text.bounds.y += at.1 - (text.bounds.y + text.bounds.h / 2.) + h / 2.;
-        } else if turn == 0. {
-            match text.align {
-                Align::Left => text.bounds.x = at.0,
-                Align::Right => text.bounds.x = at.0 - text.bounds.w,
-                Align::Center => {}
-            }
-            match text.anchor {
-                Anchor::Top => text.bounds.y = at.1,
-                Anchor::Bottom => text.bounds.y = at.1 - text.bounds.h,
-                Anchor::Middle => {}
-            }
         }
         (text, turn)
     }
@@ -290,6 +280,25 @@ impl DiagramEdge {
         } else {
             self.font_family.clone()
         }
+    }
+
+    /// The connector's own label with its place on the line at `at`.
+    pub(crate) fn own_box(&self, at: Point) -> TextBox {
+        let size = self.label_size();
+        let (tw, th) = crate::arrow::estimate_label_size(&self.label, size);
+        let (w, h) = ((tw + 12.).max(120.), (th + 8.).max(28.));
+        let mut text = TextBox {
+            align: Align::Center,
+            anchor: Anchor::Middle,
+            bounds: Box2::new(at.0 - w * 0.5, at.1 - h * 0.5, w, h),
+            text: self.label.clone(),
+            size,
+            ..TextBox::default()
+        };
+        if !self.hang.is_empty() {
+            crate::formats::drawio::label_style(&mut text, &self.hang, Some(at));
+        }
+        text
     }
 
     pub(crate) fn has_labels(&self) -> bool {
@@ -354,15 +363,7 @@ impl DiagramPage {
         let e = self.edges.iter().find(|e| e.id == edge)?;
         let at = place.on(&self.line_of(e)?.0);
         let (text, turn) = match label {
-            None => {
-                let text = TextBox {
-                    bounds: Box2::new(at.0, at.1, 0., 0.),
-                    text: e.label.clone(),
-                    size: e.label_size(),
-                    ..TextBox::default()
-                };
-                (text, 0.)
-            }
+            None => (e.own_box(at), 0.),
             Some(id) => e.labels.iter().find(|l| l.id == id)?.text_box(e, at),
         };
         Some(LabelSpot {
