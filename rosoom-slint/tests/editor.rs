@@ -1140,3 +1140,28 @@ fn shape_library_search_insert_drop_and_recent() {
     assert!(!ui.get_error().is_empty());
     assert_eq!(ui.get_nodes(), 2);
 }
+
+#[test]
+fn open_template_from_shape_catalog_then_return_to_cloud() {
+    let ui = window();
+    ui.set_rtl(false);
+    ui.window().set_size(slint::LogicalSize::new(1440., 900.));
+    press(&ui, "All shapes");
+    assert!(ui.get_library_open() && ui.get_cloud_open());
+    press(&ui, "File");
+    press(&ui, "New from template   Ctrl+N");
+    assert!(ui.get_templates_open());
+    assert!(!ui.get_library_open() && !ui.get_cloud_open());
+    ui.invoke_search_templates("Hybrid network".into(), 0);
+    let card = ui.get_template_cards().row_data(0).unwrap();
+    ui.invoke_choose_template(card.index, false);
+    assert!(!ui.get_templates_open());
+    assert!(ui.get_dirty() && ui.get_doc_name().is_empty());
+    let nodes = ui.get_nodes();
+    assert!(nodes > 0);
+    press(&ui, "Cloud");
+    assert!(ui.get_cloud_open() && !ui.get_library_open());
+    ui.invoke_search_cloud("kubernetes pod".into());
+    assert!(ui.get_cloud_tiles().row_count() > 0);
+    assert_eq!(ui.get_nodes(), nodes);
+}

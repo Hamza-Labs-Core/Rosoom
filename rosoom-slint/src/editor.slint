@@ -382,6 +382,7 @@ export component EditorWindow inherits Window {
     public function open-templates() {
         root.file-menu = false;
         if root.design-open || root.dialog-open || root.confirm-close || !root.flush-composition() {return;}
+        root.provider = -1;
         root.close-cloud();
         root.templates-open = true;
         root.template-pending = -1;
