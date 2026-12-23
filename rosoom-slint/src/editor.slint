@@ -257,6 +257,7 @@ export component EditorWindow inherits Window {
     in-out property <bool> confirm-close;
     callback discard;
     in property <image> design-preview;
+    in property <bool> design-small;
     in property <string> design-message;
     out property <bool> design-open;
     out property <bool> design-theme;
@@ -334,7 +335,7 @@ export component EditorWindow inherits Window {
     in property <[PointView]> route;
     // Zero tracks the available space. Positive values are logical pixels per unit.
     in-out property <float> zoom: 0;
-    pure function fit-for(w:float,h:float) -> float {
+    public pure function fit-for(w:float,h:float) -> float {
         return max(0.001,min((stage.width - 72px)/1px / max(1,w),(stage.height - 72px)/1px / max(1,h)));
     }
     out property <float> fit-scale: fit-for(doc-width,doc-height);
@@ -1088,7 +1089,7 @@ export component EditorWindow inherits Window {
                 background:Tokens.scrim;
                 TouchArea {}
                 Rectangle {
-                    width: 740px; height: 404px; x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    width:min(parent.width - 24px,parent.width * 0.70 + 244px); height:min(parent.height - 24px,parent.height * 0.70 + 124px); x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
                     background:Tokens.popover; border-radius:10px; border-color:Tokens.border-control; border-width:1px;
                     Text {
                         x:20px; y:16px; width:parent.width - 40px; height:24px; color:Tokens.ink;
@@ -1105,6 +1106,27 @@ export component EditorWindow inherits Window {
                               : (root.rtl ? ["من اليسار إلى اليمين","من اليمين إلى اليسار","من الأعلى إلى الأسفل","شجرة","هيكل تنظيمي"][i] : ["Left to right","Right to left","Top to bottom","Tree","Organization chart"][i]);
                             clicked => {root.preview-design(i,root.design-dark);}
                         }
+                        for row in (root.design-theme ? 3 : 5): Rectangle {
+                            x:root.rtl ? parent.width - 32px : 4px; y:row*42px + 6px; width:28px; height:22px;
+                            if root.design-theme: HorizontalLayout {
+                                alignment:center; spacing:1px;
+                                for j in 3: Rectangle {
+                                    width:7px; height:7px; border-radius:4px; border-width:1px; border-color:Tokens.border-control;
+                                    background:j==0 ? (root.design-dark ? #1d2128 : #fff) : j==2 ? (root.design-dark ? #f4f7fc : #101c31)
+                                        : [#06b6d4,#5974dd,#059669][row];
+                                }
+                            }
+                            if !root.design-theme: Path {
+                                width:22px; height:20px; viewbox-width:24; viewbox-height:22;
+                                stroke:root.design-index == row ? Look.on-accent : Tokens.ink-body;
+                                stroke-width:1.6px; fill:transparent;
+                                commands:["M2 8H8V14H2Z M9 11H21 M17 7L21 11L17 15",
+                                          "M16 8H22V14H16Z M15 11H3 M7 7L3 11L7 15",
+                                          "M9 1H15V6H9Z M12 7V20 M8 16L12 20L16 16",
+                                          "M9 1H15V6H9Z M12 6L5 15 M12 6L19 15 M2 15H8V20H2Z M16 15H22V20H16Z",
+                                          "M9 1H15V6H9Z M12 6V10 M5 15V10H19V15 M2 15H8V20H2Z M16 15H22V20H16Z"][row];
+                            }
+                        }
                         if root.design-theme: HorizontalLayout {
                             y:144px; spacing:6px; height:32px;
                             for i in 2: Tool {
@@ -1120,7 +1142,7 @@ export component EditorWindow inherits Window {
                         }
                     }
                     Rectangle {
-                        x:root.rtl ? 20px : 220px; y:50px; width:500px; height:290px;
+                        x:root.rtl ? 20px : 220px; y:46px; width:parent.width - 240px; height:parent.height - 122px;
                         background:Tokens.canvas; border-color:Tokens.border-card; border-width:1px; border-radius:6px; clip:true;
                         if root.design-ready: Image { width:100%; height:100%; source:root.design-preview; image-fit:contain; }
                         if !root.design-ready: Text {
@@ -1128,8 +1150,13 @@ export component EditorWindow inherits Window {
                             color:Tokens.ink; wrap:word-wrap; font-size:14px; text:root.design-message;
                         }
                     }
+                    if root.design-ready && root.design-small: Text {
+                        x:root.rtl ? 20px : 220px; y:parent.height - 74px; height:24px; width:parent.width - 240px;
+                        horizontal-alignment:root.rtl ? right : left; color:Tokens.ink; font-size:12px;
+                        text:root.rtl ? "قد يصعب قراءة النص عند عرض الصفحة كاملة. جرّب ترتيبًا آخر." : "Text may be hard to read at page fit. Try another layout.";
+                    }
                     HorizontalLayout {
-                        x:20px; y:354px; width:parent.width - 40px; height:32px; alignment:root.rtl ? start : end; spacing:10px;
+                        x:20px; y:parent.height - 46px; width:parent.width - 40px; height:32px; alignment:root.rtl ? start : end; spacing:10px;
                         Tool { label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-design();} }
                         Tool { primary:true; enabled:root.design-ready && !root.update-installing; label:root.rtl ? "تطبيق" : "Apply"; clicked => {root.apply-design();} }
                     }

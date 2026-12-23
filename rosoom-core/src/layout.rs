@@ -77,7 +77,12 @@ pub fn initial_bounds(key: &str, x: f32, y: f32) -> Box2 {
     };
     Box2::new(x, y, w, h)
 }
-pub(crate) fn arrange(page: &DiagramPage, layout: Layout, selection: &[u64]) -> Vec<Box2> {
+pub(crate) fn arrange(
+    page: &DiagramPage,
+    layout: Layout,
+    selection: &[u64],
+    flow: &mut HashMap<u64, (usize, usize)>,
+) -> Vec<Box2> {
     let horizontal = matches!(layout, Layout::LeftToRight | Layout::RightToLeft);
     let n = page.nodes.len();
     let ids: HashMap<_, _> = page
@@ -139,6 +144,12 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout, selection: &[u64]) -> 
             }
         }
         boxes
+    };
+    // Allow enough shaft on labelled vertical links for an inline caption.
+    let rank_gap = if !horizontal && page.edges.iter().any(|e| !e.label.trim().is_empty()) {
+        112.
+    } else {
+        72.
     };
     let mut next = vec![vec![]; n];
     let mut degree = vec![0usize; n];
@@ -221,6 +232,58 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout, selection: &[u64]) -> 
         }
         restore_children(positions)
     };
+    // Keep parallel branches in one rank. Alternate the direction of each
+    // band so a turn never has to cross the width of the page.
+    let rank_count = rows.len();
+    let cell_w = rows
+        .iter()
+        .flatten()
+        .map(|&i| boxes[i].w)
+        .fold(0., f32::max)
+        + 72.;
+    let cell_h = rows
+        .iter()
+        .flatten()
+        .map(|&i| boxes[i].h)
+        .fold(0., f32::max)
+        + 88.;
+    let aspect = (page.width / page.height).clamp(0.8, 2.);
+    let cols = if horizontal && rank_count >= 5 {
+        ((rank_count as f32 * aspect * cell_h / cell_w)
+            .sqrt()
+            .round() as usize)
+            .clamp(3, rank_count)
+    } else {
+        rank_count
+    };
+    for (rank, row) in rows.iter().enumerate() {
+        for &i in row {
+            flow.insert(page.nodes[i].id, (rank, rank / cols));
+        }
+    }
+    if cols < rank_count {
+        let mut y = 48.;
+        for (band, chunk) in rows.chunks(cols).enumerate() {
+            let reverse = (layout == Layout::RightToLeft) != (band % 2 == 1);
+            let heights: Vec<f32> = chunk
+                .iter()
+                .map(|r| r.iter().map(|&i| boxes[i].h + gap).sum::<f32>() - gap)
+                .collect();
+            let height = heights.iter().copied().fold(0., f32::max);
+            for (j, (rank, h)) in chunk.iter().zip(heights).enumerate() {
+                let col = if reverse { cols - 1 - j } else { j };
+                let mut top = y + (height - h) / 2.;
+                for &i in rank {
+                    let b = &mut boxes[i];
+                    b.x = 48. + cell_w * col as f32 + (cell_w - 72. - b.w) / 2.;
+                    b.y = top;
+                    top += b.h + gap;
+                }
+            }
+            y += height + 88.;
+        }
+        return finish(boxes);
+    }
     if matches!(layout, Layout::Tree | Layout::Organization) {
         // Pick one forward parent for each shared child. Back edges stay
         // connected but cannot create recursion or consume a subtree twice.
@@ -235,7 +298,7 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout, selection: &[u64]) -> 
             spans[i] = spans[i].max(children[i]);
         }
         let mut left = vec![40.; n];
-        let mut cursor = 40.;
+        let mut cursor = 84.;
         let mut y = 40.;
         for row in &rows {
             let mut height = 0f32;
@@ -254,7 +317,7 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout, selection: &[u64]) -> 
                     x += spans[j] + gap;
                 }
             }
-            y += height + 72.;
+            y += height + rank_gap;
         }
         return finish(boxes);
     }
@@ -266,7 +329,7 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout, selection: &[u64]) -> 
     let mut distance = 40.;
     for (row, width) in rows.iter().zip(widths) {
         let size = row.iter().map(|&i| along(boxes[i])).fold(0., f32::max);
-        let mut cursor = 40. + (widest - width) / 2.;
+        let mut cursor = (if horizontal { 40. } else { 84. }) + (widest - width) / 2.;
         for &i in row {
             let b = &mut boxes[i];
             let pos = distance + (size - along(*b)) / 2.;
@@ -277,7 +340,7 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout, selection: &[u64]) -> 
             };
             cursor += cross(*b) + gap;
         }
-        distance += size + 72.;
+        distance += size + rank_gap;
     }
     if layout == Layout::RightToLeft {
         for b in &mut boxes {
@@ -309,6 +372,101 @@ mod tests {
         let x = |i: usize| nodes[i].bounds.center().0;
         assert_eq!(x(1), (x(3) + x(4)) / 2.);
         assert!(x(2) > x(4));
+    }
+    #[test]
+    fn review_branches_and_return_clear_other_boxes() {
+        for data in [
+            include_bytes!("../../docs/Contract_approval.drawio").as_slice(),
+            include_bytes!("../../docs/اعتماد_العقود.drawio").as_slice(),
+        ] {
+            for layout in [
+                Layout::LeftToRight,
+                Layout::RightToLeft,
+                Layout::TopDown,
+                Layout::Tree,
+                Layout::Organization,
+            ] {
+                let mut doc = DiagramSession::from_drawio(data).unwrap();
+                doc.auto_layout(0, layout).unwrap();
+                let page = &doc.pages()[0];
+                for edge in &page.edges {
+                    let path = crate::edit::compute_edge_points(page, edge);
+                    for node in &page.nodes {
+                        if [edge.from_node, edge.to_node]
+                            .iter()
+                            .flatten()
+                            .any(|(id, _)| *id == node.id)
+                        {
+                            continue;
+                        }
+                        let b = node.bounds;
+                        for seg in path.windows(2) {
+                            let (x, y) = seg[0];
+                            let (dx, dy) = (seg[1].0 - x, seg[1].1 - y);
+                            let steps = dx.hypot(dy).ceil().max(1.) as usize;
+                            for k in 0..=steps {
+                                let t = k as f32 / steps as f32;
+                                let (x, y) = (x + dx * t, y + dy * t);
+                                let distance = (b.x - x)
+                                    .max(x - b.x - b.w)
+                                    .max(0.)
+                                    .hypot((b.y - y).max(y - b.y - b.h).max(0.));
+                                assert!(
+                                    distance >= 8. + edge.stroke.width / 2.,
+                                    "{layout:?} edge {} near {} at {x},{y}",
+                                    edge.id,
+                                    node.label
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn long_flows_turn_at_the_end_of_each_band() {
+        for count in [5, 9, 25] {
+            for layout in [Layout::LeftToRight, Layout::RightToLeft] {
+                let mut s = DiagramSession::new_blank(1000., 700.).unwrap();
+                let ids: Vec<_> = (0..count)
+                    .map(|_| {
+                        s.add_node(0, NodeKind::Rectangle, initial_bounds("", 0., 0.), "Step")
+                            .unwrap()
+                    })
+                    .collect();
+                for pair in ids.windows(2) {
+                    s.insert_edge(
+                        0,
+                        0,
+                        (pair[0], Port::East),
+                        (pair[1], Port::West),
+                        (false, true),
+                        "",
+                    )
+                    .unwrap();
+                }
+                s.auto_layout(0, layout).unwrap();
+                let page = &s.pages()[0];
+                let mut turns = 0;
+                for (pair, edge) in page.nodes.windows(2).zip(&page.edges) {
+                    let (a, b) = (pair[0].bounds, pair[1].bounds);
+                    if a.y != b.y {
+                        assert!(b.y > a.y + a.h);
+                        assert_eq!(a.x, b.x);
+                        assert_eq!(edge.from_node.unwrap().1, Port::South);
+                        turns += 1;
+                    } else {
+                        assert!((a.x - b.x).abs() > a.w);
+                        assert_eq!(
+                            a.x > b.x,
+                            (layout == Layout::RightToLeft) != (turns % 2 == 1)
+                        );
+                    }
+                }
+                assert!(turns > 0);
+            }
+        }
     }
     #[test]
     fn cycle_and_undo() {

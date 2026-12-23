@@ -369,21 +369,43 @@ fn design45() {
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
-            for (tool, theme) in [("arrange", false), ("theme", true)] {
+            for (theme, tools) in [
+                (false, &["ltr", "rtl", "top", "tree", "org"][..]),
+                (true, &["cyan", "indigo", "emerald"][..]),
+            ] {
                 ui.invoke_open_design(theme);
-                if theme {
-                    ui.invoke_preview_design(1, dark);
+                for (i, tool) in tools.iter().enumerate() {
+                    ui.invoke_preview_design(i as i32, dark);
+                    assert!(
+                        ui.get_design_message().is_empty(),
+                        "{}",
+                        ui.get_design_message()
+                    );
+                    capture(&ui, &dir.join(format!("{locale}-{mode}-{tool}.png")));
                 }
-                assert!(
-                    ui.get_design_message().is_empty(),
-                    "{}",
-                    ui.get_design_message()
-                );
-                capture(&ui, &dir.join(format!("{locale}-{mode}-{tool}.png")));
                 ui.invoke_close_design();
             }
             capture(&ui, &dir.join(format!("{locale}-{mode}-editor.png")));
             ui.hide().unwrap();
         }
     }
+}
+
+#[test]
+fn design_layout_labels_clear_ink() {
+    use rosoom_core::{edit::DiagramSession, layout::Layout::*};
+    let mut errors = vec![];
+    for bytes in [
+        include_bytes!("../../docs/Contract_approval.drawio").as_slice(),
+        include_bytes!("../../docs/اعتماد_العقود.drawio").as_slice(),
+    ] {
+        for layout in [LeftToRight, RightToLeft, TopDown, Tree, Organization] {
+            let mut doc = DiagramSession::from_drawio(bytes).unwrap();
+            doc.auto_layout(0, layout).unwrap();
+            for issue in labels::label_issues(&doc) {
+                errors.push(format!("{layout:?} {issue}"));
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
 }

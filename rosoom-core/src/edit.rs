@@ -1345,7 +1345,8 @@ impl DiagramSession {
             .pages
             .get(page)
             .ok_or_else(|| anyhow::anyhow!("missing page"))?;
-        let boxes = crate::layout::arrange(p, layout, selection);
+        let mut flow = HashMap::new();
+        let boxes = crate::layout::arrange(p, layout, selection, &mut flow);
         let (mut width, mut height) = (p.width, p.height);
         for (&b, node) in boxes.iter().zip(&p.nodes) {
             if b == node.bounds || node.locked || !p.layers[node.layer].editable() {
@@ -1371,10 +1372,27 @@ impl DiagramSession {
         let mut updated = p.translated(&proposed)?;
         // Point automatic curves along the new flow. Leave imported anchors,
         // manual bends and connectors to shapes outside the move untouched.
-        let moved: HashMap<_, _> = proposed
+        let bounds: HashMap<_, _> = updated
+            .nodes
             .iter()
-            .map(|(i, b)| (p.nodes[*i].id, b.center()))
+            .filter(|n| flow.contains_key(&n.id))
+            .map(|n| (n.id, n.bounds))
             .collect();
+        let left = bounds.values().map(|b| b.x).fold(f32::INFINITY, f32::min) - 32.;
+        let top = bounds.values().map(|b| b.y).fold(f32::INFINITY, f32::min) - 32.;
+        let right = bounds
+            .values()
+            .map(|b| b.x + b.w)
+            .fold(f32::NEG_INFINITY, f32::max)
+            + 32.;
+        let mut band_top = HashMap::new();
+        let mut rank_top = HashMap::new();
+        for (&id, b) in &bounds {
+            let t = rank_top.entry(flow[&id].0).or_insert(b.y);
+            *t = t.min(b.y);
+            let y = band_top.entry(flow[&id].1).or_insert(b.y);
+            *y = y.min(b.y);
+        }
         for edge in &mut updated.edges {
             if !edge.sleek
                 || !edge.curved
@@ -1386,18 +1404,51 @@ impl DiagramSession {
             let (Some((a, from)), Some((b, to))) = (&mut edge.from_node, &mut edge.to_node) else {
                 continue;
             };
-            let (Some(start), Some(end)) = (moved.get(a), moved.get(b)) else {
+            let (Some(&(r, u)), Some(&(s, v))) = (flow.get(a), flow.get(b)) else {
                 continue;
             };
             if a == b {
                 continue;
             }
+            let start = bounds[a].center();
+            let end = bounds[b].center();
             let ports = layout.ports();
-            (*from, *to) = match ports.0 {
-                Port::East if start.0 >= end.0 => (Port::North, Port::North),
-                Port::West if start.0 <= end.0 => (Port::North, Port::North),
-                Port::South if start.1 >= end.1 => (Port::West, Port::West),
-                _ => ports,
+            (*from, *to) = if s <= r {
+                // A return leaves through a free gutter, outside the ranks.
+                if ports.0 == Port::South {
+                    edge.waypoints = vec![
+                        (left, start.1),
+                        (left, start.1 - 24.),
+                        (left, end.1 + 24.),
+                        (left, end.1),
+                    ];
+                    (Port::West, Port::West)
+                } else if u == v + 1 {
+                    let y = band_top[&u] - 44.;
+                    edge.waypoints = vec![(start.0, y), (end.0, y)];
+                    (Port::North, Port::South)
+                } else {
+                    let y = if u == 0 { top } else { band_top[&u] - 32. };
+                    edge.waypoints = vec![(start.0, y), (left, y), (left, end.1)];
+                    (Port::North, Port::West)
+                }
+            } else if u != v && bounds[b].y > rank_top[&s] {
+                // Reach lower siblings around the outside of the turn,
+                // keeping the arrow out of the first sibling's label.
+                let west = (ports.0 == Port::West) != (u % 2 == 1);
+                let (x, side) = if west {
+                    (left, Port::West)
+                } else {
+                    (right, Port::East)
+                };
+                edge.waypoints = vec![(x, start.1), (x, end.1)];
+                (side, side)
+            } else if u != v {
+                (Port::South, Port::North)
+            } else if u % 2 == 1 {
+                (ports.1, ports.0)
+            } else {
+                ports
             };
         }
         updated.width = width;
@@ -2993,7 +3044,14 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
                 spatial.as_ref(),
                 Some(idx),
             );
-            label_gaps.push(placed.gap);
+            let mut gap = placed.gap;
+            if edge.sleek
+                && let Some(g) = gap.as_mut()
+            {
+                g.y -= 3.;
+                g.h += 6.;
+            }
+            label_gaps.push(gap);
             let (mx, my) = placed.center;
             let text_color = edge.label_color.unwrap_or(if stroke.width == 0.0 {
                 edge.stroke.color
@@ -3354,6 +3412,10 @@ impl DiagramNode {
             bounds.y -= self.font_size * 0.62;
             let mut sub = label_bounds;
             sub.y += self.font_size * 0.75;
+            // Arabic marks above the subtitle need extra leading.
+            if label_rtl(self.rtl, rest) || label_rtl(None, rest) {
+                sub.y += 2.;
+            }
             subtitle = Some(TextBox {
                 align: Align::Center,
                 anchor: Anchor::Middle,

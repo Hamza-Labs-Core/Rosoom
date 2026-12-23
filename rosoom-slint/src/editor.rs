@@ -643,6 +643,15 @@ impl Editor {
             }
         } else {
             let page = &candidate.pages()[self.page];
+            let fit = ui.invoke_fit_for(page.width, page.height);
+            ui.set_design_small(
+                !theme
+                    && fit < ui.get_fit_scale()
+                    && page
+                        .nodes
+                        .iter()
+                        .any(|n| !n.label.is_empty() && n.font_size * fit < 10.),
+            );
             let mut page = if ui.get_dark() && page.background_color().is_none() {
                 dark_page(page)
             } else {
@@ -656,8 +665,8 @@ impl Editor {
                 rosoom_core::picture::PictureOptions {
                     target: rosoom_core::picture::Background::White,
                 },
-                1000,
-                580,
+                1536,
+                840,
                 &rosoom_render::LocalText,
             )?;
             ui.set_design_preview(Image::from_rgba8_premultiplied(
