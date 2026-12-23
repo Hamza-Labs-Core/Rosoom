@@ -385,6 +385,7 @@ pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
         })
     {
         t.insets = [0.; 4];
+        keep_words(t);
         return 0.;
     }
     let mut st = shape_style(source);
@@ -484,12 +485,66 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         t.insets[1] = t.insets[1].min(space);
         t.insets[3] = t.insets[3].min(space);
     }
+    if !st.contains_key("rosoomFrame")
+        && !matches!(st.get("overflow"), Some(&("hidden" | "fill" | "width")))
+    {
+        keep_words(t);
+    }
     n("textRotation")
         + if st.get("horizontal") == Some(&"0") {
             -90.
         } else {
             0.
         }
+}
+/// Letters of scripts that are written without spaces between words.
+fn unspaced(c: char) -> bool {
+    matches!(
+        c,
+        '\u{e00}'..='\u{eff}'
+            | '\u{1000}'..='\u{109f}'
+            | '\u{1780}'..='\u{17ff}'
+            | '\u{2e80}'..='\u{d7ff}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{20000}'..='\u{3ffff}'
+    )
+}
+/// A word that is wider than its shape stays whole and sticks out, as in
+/// draw.io. The box grows for it, since text is broken and cut there.
+fn keep_words(t: &mut TextBox) {
+    let room = t.content_box().w;
+    if t.no_wrap || room <= 0. {
+        return;
+    }
+    // A label of one word that is a little too wide gets smaller letters.
+    let single = !t.text.contains(char::is_whitespace);
+    let limit = if single { room * 1.35 } else { room };
+    let mut wide = 0f32;
+    for word in t.text.split_whitespace().take(200) {
+        for part in word.split_inclusive('-') {
+            // Measure only what may be too wide. Some scripts have no spaces
+            // and break between any two letters.
+            if part.chars().count() as f32 * t.size * 1.1 <= limit || part.chars().any(unspaced) {
+                continue;
+            }
+            let word = TextBox {
+                text: part.into(),
+                runs: Vec::new(),
+                ..t.clone()
+            };
+            wide = wide.max(word.natural_width());
+        }
+    }
+    if wide <= limit {
+        return;
+    }
+    let more = wide + 0.5 - room;
+    t.bounds.w += more;
+    t.bounds.x -= match t.align {
+        Align::Left => 0.,
+        Align::Center => more / 2.,
+        Align::Right => more,
+    };
 }
 /// A label beside its shape may need more room than the shape has: a flat line
 /// or a narrow bracket. Its box grows away from the shape, since text is cut at

@@ -846,6 +846,8 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
                 }
             }
         }
+        // draw.io gives the label of this one its whole box.
+        "mxgraph.flowchart.preparation" => g.text_rect = b,
         "rhombus" => {
             // A single line can use the wider region around the equator.
             g.text_rect = Box2::new(b.x + b.w * 0.13, b.y + b.h * 0.28, b.w * 0.74, b.h * 0.44);
