@@ -1948,6 +1948,8 @@ fn editor_internal(
     )?;
     install_chrome(&ui);
     ui.set_kubernetes_license(include_str!("../../packaging/KUBERNETES-LICENSE.txt").into());
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    ui.on_copy_version(|| clipboard::copy_version().is_ok());
     ui.global::<TextOps>()
         .on_splice_preedit(|base, preedit, anchor, cursor| {
             splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()
@@ -2714,6 +2716,8 @@ mod tests {
             shift: false,
             lines: None,
             shown: None,
+            kind: rosoom_core::edit::RouteKind::Curved,
+            next_follow: None,
             rendered: None,
             install_dir: None,
             current_file: None,
@@ -2753,6 +2757,8 @@ mod tests {
             shift: false,
             lines: None,
             shown: None,
+            kind: rosoom_core::edit::RouteKind::Curved,
+            next_follow: None,
             rendered: None,
             install_dir: None,
             current_file: None,
@@ -2931,6 +2937,8 @@ mod tests {
             shift: false,
             lines: None,
             shown: None,
+            kind: rosoom_core::edit::RouteKind::Curved,
+            next_follow: None,
             install_dir: None,
             current_file: None,
         };

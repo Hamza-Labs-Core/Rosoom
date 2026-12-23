@@ -27,6 +27,11 @@ fn copy_text(xml: String) -> Result<()> {
     native(|c| Ok(c.set_text(xml)?))
 }
 
+/// The app name and version, as a problem report needs them.
+pub(super) fn copy_version() -> Result<()> {
+    copy_text(concat!("Rosoom ", env!("CARGO_PKG_VERSION")).into())
+}
+
 pub(super) fn can_paste() -> bool {
     read_clipboard().is_ok_and(|doc| {
         doc.pages()
@@ -193,6 +198,19 @@ mod tests {
         );
         b.invoke_command(Command::Undo);
         assert_eq!(b.get_nodes(), 0);
+    }
+    #[test]
+    fn about_copies_the_name_and_version() {
+        i_slint_backend_testing::init_no_event_loop();
+        TEST_TEXT.set(Some(String::new()));
+        let ui = editor(None).unwrap();
+        assert_eq!(ui.get_app_version(), env!("CARGO_PKG_VERSION"));
+        assert!(ui.invoke_copy_version());
+        assert_eq!(
+            TEST_TEXT.with_borrow(Clone::clone),
+            Some(format!("Rosoom {}", ui.get_app_version()))
+        );
+        assert!(!ui.get_dirty() && ui.get_error().is_empty());
     }
     #[test]
     fn a_view_only_drawing_leaves_the_clipboard_alone() {
