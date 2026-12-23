@@ -982,7 +982,9 @@ impl DiagramSession {
             .flat_map(|p| {
                 let nodes = p.nodes.iter().filter(|n| n.lost_formatting).map(|n| n.id);
                 let edges = p.edges.iter().filter(|e| e.lost_formatting).map(|e| e.id);
-                nodes.chain(edges)
+                let more = p.edges.iter().flat_map(|e| &e.labels);
+                let more = more.filter(|l| l.lost_formatting).map(|l| l.id);
+                nodes.chain(edges).chain(more)
             })
             .collect()
     }
