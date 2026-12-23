@@ -265,7 +265,11 @@ pub(crate) fn letters(text: &TextBox, sleek: bool) -> Box2 {
     if sleek {
         return b;
     }
-    let (usual, h) = crate::arrow::estimate_label_size(&text.text, text.size);
+    let (mut usual, h) = crate::arrow::estimate_label_size(&text.text, text.size);
+    if !text.no_wrap {
+        // Broken into lines, it is never wider than its box.
+        usual = usual.min(text.bounds.w);
+    }
     reaching(placed(text, usual.max(b.w + 1.), h), text, 0.75)
 }
 
