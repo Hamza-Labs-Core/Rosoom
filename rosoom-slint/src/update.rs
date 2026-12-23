@@ -367,19 +367,20 @@ fn is_install_dir_user_file_refusal(message: &str) -> bool {
     message.contains("user or modified file")
 }
 
+// Setup carries unowned entries over without following nested links.
+fn unsafe_install_root(dir: &std::path::Path) -> bool {
+    use maktab_kit::update::owned_tree::{is_symlink_or_reparse, normalize_root_path};
+    match std::fs::symlink_metadata(normalize_root_path(dir)) {
+        Ok(meta) => !meta.is_dir() || is_symlink_or_reparse(&meta),
+        Err(err) => err.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 fn inspect_install_dir_safety(install_dir: &Path) -> Result<(), String> {
-    match scan_install_dir_safety(install_dir) {
-        InstallDirSafety::Clean => Ok(()),
-        InstallDirSafety::ContainsUserFiles(files) => {
-            let summary = files
-                .first()
-                .map(|p| format!("{} ({} file(s))", p.display(), files.len()))
-                .unwrap_or_else(|| "user files".to_owned());
-            Err(format!("install directory contains user files: {summary}"))
-        }
-        InstallDirSafety::Incomplete(reason) => Err(format!(
-            "install directory safety scan incomplete: {reason}"
-        )),
+    if unsafe_install_root(install_dir) {
+        Err("invalid installation folder".to_owned())
+    } else {
+        Ok(())
     }
 }
 
@@ -409,6 +410,7 @@ pub struct UpdateModel {
     recheck: Recheck,
     status: StatusState,
     blocked_reason: Option<BlockReason>,
+    blocked_filename: Option<String>,
     staged: Option<StagedUpdate>,
     in_flight: Option<CheckKind>,
     downloading: bool,
@@ -430,6 +432,7 @@ impl UpdateModel {
             recheck: Recheck::new(),
             status: StatusState::Idle,
             blocked_reason: None,
+            blocked_filename: None,
             staged: None,
             in_flight: None,
             downloading: false,
@@ -521,7 +524,15 @@ impl UpdateModel {
             );
         let message = match (&self.status, self.blocked_reason) {
             (StatusState::Blocked, Some(BlockReason::InstallDir)) => {
-                install_dir_blocked_message(self.lang)
+                match (&self.blocked_filename, self.lang) {
+                    (Some(name), Lang::En) => format!(
+                        "Save “{name}” outside the Rosoom installation folder, then try again."
+                    ),
+                    (Some(name), Lang::Ar) => {
+                        format!("احفظ «{name}» خارج مجلد تثبيت «رسوم» ثم أعد المحاولة.")
+                    }
+                    (None, _) => install_dir_blocked_message(self.lang),
+                }
             }
             (StatusState::RelaunchFailed, _) if self.replaced_in_place => {
                 relaunch_failed_after_replacement_message(self.lang)
@@ -976,7 +987,7 @@ impl UpdateHost for EditorWindow {
 }
 
 pub(crate) struct HostGuards {
-    pub(crate) open_file_in_install_dir: Rc<dyn Fn() -> bool>,
+    pub(crate) open_file_in_install_dir: Rc<dyn Fn() -> Option<PathBuf>>,
     pub(crate) has_pending_edit: Rc<dyn Fn() -> bool>,
     pub(crate) session_is_dirty: Rc<dyn Fn() -> bool>,
 }
@@ -1389,7 +1400,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         let flushed = ui.flush_before_update();
         let open_in_install_dir = (self.guards.open_file_in_install_dir)();
         let scan_err = inspect_install_dir_safety(&install_dir).err();
-        let in_install_dir = open_in_install_dir || scan_err.is_some();
+        let in_install_dir = open_in_install_dir.is_some() || scan_err.is_some();
         let has_pending = (self.guards.has_pending_edit)();
         let session_dirty = (self.guards.session_is_dirty)();
         let dirty = !flushed
@@ -1404,6 +1415,10 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                 return;
             };
             state.model.set_lang(lang);
+            state.model.blocked_filename = open_in_install_dir
+                .as_deref()
+                .and_then(Path::file_name)
+                .map(|s| s.to_string_lossy().into_owned());
             let decision = state.model.begin_handoff(dirty, in_install_dir);
             let log_file = state.model.config().log_file.clone();
             match &decision {
@@ -1489,7 +1504,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                     Ok(()) => {
                         let guards_snapshot = with_ui_guards(ui_rt_key, |guards| {
                             (
-                                (guards.open_file_in_install_dir)(),
+                                (guards.open_file_in_install_dir)().is_some(),
                                 (guards.has_pending_edit)(),
                                 (guards.session_is_dirty)(),
                             )
@@ -1978,8 +1993,9 @@ pub(crate) fn attach_viewer(
     let guards = HostGuards {
         open_file_in_install_dir: Rc::new(move || {
             open_file
-                .as_deref()
-                .is_some_and(|p| path_is_inside_dir(p, &install_dir))
+                .as_ref()
+                .filter(|p| path_is_inside_dir(p, &install_dir))
+                .cloned()
         }),
         has_pending_edit: Rc::new(|| false),
         session_is_dirty: Rc::new(|| false),
@@ -2006,8 +2022,9 @@ pub(crate) fn attach_viewer_with_backend(
     let guards = HostGuards {
         open_file_in_install_dir: Rc::new(move || {
             open_file
-                .as_deref()
-                .is_some_and(|p| path_is_inside_dir(p, &install_dir))
+                .as_ref()
+                .filter(|p| path_is_inside_dir(p, &install_dir))
+                .cloned()
         }),
         has_pending_edit: Rc::new(|| false),
         session_is_dirty: Rc::new(|| false),
@@ -2287,16 +2304,13 @@ mod tests {
             evaluate_pre_exit_guards(Some((false, false, false)), &install, false, false, false);
         assert_eq!(outcome, PreExitOutcome::AllowExit);
 
-        // PNG export inside install dir blocks exit via scan_install_dir_safety.
+        // Setup preserves exports as well as modified program files.
         let png = install.join("export.png");
         fs::write(&png, b"fake-png").unwrap();
         let (outcome, detail) =
             evaluate_pre_exit_guards(Some((false, false, false)), &install, false, false, false);
-        assert_eq!(
-            outcome,
-            PreExitOutcome::Abort(BlockReason::InstallDir, "handoff_aborted_install_dir")
-        );
-        assert!(detail.unwrap_or_default().contains("user files"));
+        assert_eq!(outcome, PreExitOutcome::AllowExit);
+        assert!(detail.is_none());
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -2351,12 +2365,28 @@ mod tests {
     }
 
     #[test]
-    fn install_dir_safety_blocks_odg_fodg_mxfile_and_xml_files() {
+    fn setup_preserves_odg_fodg_mxfile_and_xml_files() {
         let base =
             std::env::temp_dir().join(format!("rosoom-v092-extensions-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let install = base.join("install");
-        fs::create_dir_all(&install).unwrap();
+        use maktab_kit::update::owned_tree::{DEFAULT_MAX_MANIFEST_BYTES, write_manifest};
+        std::fs::create_dir_all(&install).unwrap();
+        std::fs::write(install.join("Rosoom.exe"), b"bin").unwrap();
+        std::fs::write(install.join("Rosoom.ico"), b"icon").unwrap();
+        std::fs::write(install.join("uninstall.exe"), b"uninst").unwrap();
+        write_manifest(&install, DEFAULT_MAX_MANIFEST_BYTES).unwrap();
+        inspect_install_dir_safety(&install).unwrap();
+        fs::write(install.join("Rosoom.exe"), b"changed").unwrap();
+        inspect_install_dir_safety(&install).unwrap();
+
+        assert!(matches!(
+            scan_install_dir_safety(&install),
+            InstallDirSafety::ContainsUserFiles(files) if files == [install.join("Rosoom.exe")]
+        ));
+        // Restore the original program bytes before checking each document alone.
+        fs::write(install.join("Rosoom.exe"), b"bin").unwrap();
+        assert_eq!(scan_install_dir_safety(&install), InstallDirSafety::Clean);
 
         for ext in ["odg", "fodg", "mxfile", "xml"] {
             let file = install.join(format!("user-diagram.{ext}"));
@@ -2376,12 +2406,7 @@ mod tests {
                 }
             }
 
-            let inspect_err = inspect_install_dir_safety(&install)
-                .expect_err("inspect_install_dir_safety must block handoff");
-            assert!(
-                inspect_err.contains(&format!("user-diagram.{ext}")),
-                "unexpected inspect error for .{ext}: {inspect_err}"
-            );
+            inspect_install_dir_safety(&install).unwrap();
 
             let (outcome, _) = evaluate_pre_exit_guards(
                 Some((false, false, false)),
@@ -2390,11 +2415,7 @@ mod tests {
                 false,
                 false,
             );
-            assert_eq!(
-                outcome,
-                PreExitOutcome::Abort(BlockReason::InstallDir, "handoff_aborted_install_dir"),
-                "pre-exit guard must block update handoff when .{ext} exists in install_dir"
-            );
+            assert_eq!(outcome, PreExitOutcome::AllowExit);
 
             fs::remove_file(&file).unwrap();
         }

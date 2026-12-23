@@ -1072,6 +1072,101 @@ fn template_picker_preserves_unsaved_changes_until_confirmed() {
 }
 
 #[test]
+fn shape_library_search_insert_drop_and_recent() {
+    use slint::{
+        LogicalPosition, LogicalSize,
+        platform::{Key, PointerEventButton, WindowEvent},
+    };
+    let ui = window();
+    ui.set_rtl(false);
+    ui.window().set_size(LogicalSize::new(1440., 900.));
+    press(&ui, "All shapes");
+    let count = rosoom_core::panel::search("", None, &[], &[]).len();
+    assert_eq!(ui.get_shape_tiles().row_count(), count);
+    assert!(
+        ui.get_shape_tiles()
+            .iter()
+            .all(|tile| tile.art.size().width > 0)
+    );
+    assert!(ui.get_shape_groups().row_count() >= 8);
+    press(&ui, "Triangle");
+    assert_eq!(ui.get_selection().resource_type.as_str(), "Triangle");
+    assert_eq!(
+        ui.get_shape_tiles().row_data(0).unwrap().key.as_str(),
+        "triangle"
+    );
+    let e = element(&ui, "Ellipse");
+    let p = e.absolute_position();
+    let button = PointerEventButton::Left;
+    let position = LogicalPosition::new(p.x + 25., p.y + 24.);
+    send(&ui, WindowEvent::PointerMoved { position });
+    send(&ui, WindowEvent::PointerPressed { position, button });
+    let position = LogicalPosition::new(674., 454.);
+    send(&ui, WindowEvent::PointerMoved { position });
+    send(&ui, WindowEvent::PointerReleased { position, button });
+    let n = ui.get_selection();
+    assert_eq!(ui.get_nodes(), 2);
+    assert!((n.left + n.w / 2. - (position.x - ui.get_sheet_x()) / ui.get_scale()).abs() < 1.);
+    assert!((n.top + n.h / 2. - (position.y - ui.get_sheet_y()) / ui.get_scale()).abs() < 1.);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 1);
+    ui.set_rtl(true);
+    press(&ui, "البحث في الأشكال");
+    keys(&ui, "circle");
+    assert_eq!(
+        ui.get_shape_tiles().row_data(0).unwrap().key.as_str(),
+        "ellipse"
+    );
+    send(
+        &ui,
+        WindowEvent::KeyPressed {
+            text: Key::Return.into(),
+        },
+    );
+    send(
+        &ui,
+        WindowEvent::KeyReleased {
+            text: Key::Return.into(),
+        },
+    );
+    assert_eq!(ui.get_nodes(), 2);
+    ui.invoke_search_shapes("قاعده بيانات".into());
+    assert_eq!(
+        ui.get_shape_tiles().row_data(0).unwrap().key.as_str(),
+        "cylinder3"
+    );
+    ui.invoke_layer_action(0, 2, Default::default());
+    ui.invoke_place_shape("triangle".into(), false, 0., 0.);
+    assert!(!ui.get_error().is_empty());
+    assert_eq!(ui.get_nodes(), 2);
+}
+
+#[test]
+fn open_template_from_shape_catalog_then_return_to_cloud() {
+    let ui = window();
+    ui.set_rtl(false);
+    ui.window().set_size(slint::LogicalSize::new(1440., 900.));
+    press(&ui, "All shapes");
+    assert!(ui.get_library_open() && ui.get_cloud_open());
+    press(&ui, "File");
+    press(&ui, "New from template   Ctrl+N");
+    assert!(ui.get_templates_open());
+    assert!(!ui.get_library_open() && !ui.get_cloud_open());
+    ui.invoke_search_templates("Hybrid network".into(), 0);
+    let card = ui.get_template_cards().row_data(0).unwrap();
+    ui.invoke_choose_template(card.index, false);
+    assert!(!ui.get_templates_open());
+    assert!(ui.get_dirty() && ui.get_doc_name().is_empty());
+    let nodes = ui.get_nodes();
+    assert!(nodes > 0);
+    press(&ui, "Cloud");
+    assert!(ui.get_cloud_open() && !ui.get_library_open());
+    ui.invoke_search_cloud("kubernetes pod".into());
+    assert!(ui.get_cloud_tiles().row_count() > 0);
+    assert_eq!(ui.get_nodes(), nodes);
+}
+
+#[test]
 fn planning_starters_are_searchable_in_both_languages() {
     let ui = window();
     ui.set_rtl(true);
