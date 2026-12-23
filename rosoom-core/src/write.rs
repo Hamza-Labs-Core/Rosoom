@@ -266,7 +266,7 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
         .iter()
         .any(|line| line.truncated || line.width > t.bounds.w);
     if clip {
-        let Box2 { x, y, w, h } = t.bounds;
+        let Box2 { x, y, w, h } = t.clip_box();
         let id = out.len();
         write!(
             out,

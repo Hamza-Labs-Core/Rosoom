@@ -682,7 +682,7 @@ fn sequence(ar: bool) -> String {
     shape("p", "a", bar, "", [55, 70, 10, 330]);
     shape("q", "b", bar, "", [55, 90, 10, 290]);
     shape("r", "c", bar, "", [55, 200, 10, 90]);
-    shape("s", "b", bar, "", [60, 120, 10, 50]);
+    shape("s", "b", bar, "", [60, 145, 10, 35]);
     for (id, style, ends, name, y) in [
         (
             "1",

@@ -823,8 +823,6 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
                 outline.line_to(r, y + f);
                 outline.line_to(r, d);
                 line(&[(1. - f / b.w, 0.), (1. - f / b.w, f / b.h), (1., f / b.h)]);
-                g.text_rect.h -= f / 2.;
-                g.text_rect.y += f / 2.;
             }
             outline.line_to(x, d);
             outline.close();
