@@ -251,7 +251,7 @@ fn release_license_matches_the_bundled_art() {
             .contains("packaging/KUBERNETES-LICENSE.txt")
     );
     assert!(
-        include_str!("../../rosoom-slint/src/viewer-window.slint")
+        include_str!("../../rosoom-slint/src/editor.slint")
             .contains("text: root.kubernetes-license;")
     );
 }

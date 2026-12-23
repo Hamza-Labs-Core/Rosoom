@@ -3967,7 +3967,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3990,7 +3990,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4003,7 +4003,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-sets"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "anyhow",
  "rosoom-core",
@@ -4015,7 +4015,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
@@ -4030,6 +4030,7 @@ dependencies = [
  "slint-build",
  "tracing",
  "webbrowser",
+ "zip",
 ]
 
 [[package]]
@@ -4436,6 +4437,7 @@ dependencies = [
  "i-slint-renderer-software",
  "once_cell",
  "pin-weak",
+ "raw-window-handle",
  "slint-macros",
  "vtable",
 ]

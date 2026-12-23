@@ -14,5 +14,14 @@ fn main() {
         )]))
         // The title-bar test finds the kit's controls by their labels.
         .with_debug_info(true);
-    slint_build::compile_with_config("src/editor.slint", config).expect("compile the editor UI");
+    slint_build::compile_with_config("src/editor.slint", config.clone())
+        .expect("compile the editor UI");
+    // A host window for tests/viewer.rs: RosoomViewer is for other apps, and
+    // no window of this one uses it.
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("embed.rs");
+    let inputs = slint_build::compile_with_output_path("tests/embed.slint", out, config)
+        .expect("compile the viewer for hosts");
+    for input in inputs {
+        println!("cargo:rerun-if-changed={}", input.display());
+    }
 }

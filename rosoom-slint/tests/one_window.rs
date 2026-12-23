@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The one window of the app: drawings it can only show, and Open. Every file
+//! goes in as a start with a file or the Open command does it.
+use i_slint_backend_testing::ElementHandle;
+use rosoom_slint::{Command, EditorWindow, Field, Gesture, PaletteItem, editor};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
+use std::{
+    cell::RefCell,
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
+
+#[path = "support/view_only.rs"]
+mod view_only;
+use view_only::{LINK, drawing};
+
+const VIEW_EN: &str = "View only: this diagram has parts Rosoom cannot edit.";
+const VIEW_AR: &str = "للعرض فقط: يحتوي هذا المخطط على أجزاء لا يستطيع رسوم تحريرها.";
+
+/// A folder of its own for one test, removed at the end.
+struct Folder(PathBuf);
+impl Folder {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("rosoom-one-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+    fn file(&self, name: &str, content: impl AsRef<[u8]>) -> PathBuf {
+        let path = self.0.join(name);
+        fs::write(&path, content).unwrap();
+        path
+    }
+}
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn wait() {
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+}
+
+fn start(file: Option<&Path>) -> EditorWindow {
+    thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+    BACKEND.with(|()| ());
+    let ui = editor(file).unwrap();
+    ui.window().set_size(PhysicalSize::new(1360, 840));
+    ui.show().unwrap();
+    ui.set_rtl(false);
+    wait();
+    ui
+}
+
+fn example() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/Contract_approval.drawio")
+}
+
+fn open(ui: &EditorWindow, path: &Path) {
+    ui.invoke_open_file(path.to_str().unwrap().into());
+    wait();
+}
+
+fn shown(ui: &EditorWindow, label: &str) -> Vec<ElementHandle> {
+    ElementHandle::find_by_accessible_label(ui, label)
+        .filter(|e| e.size().width > 0.)
+        .collect()
+}
+
+fn press(ui: &EditorWindow, label: &str) {
+    let found = shown(ui, label);
+    assert!(!found.is_empty(), "nothing is named {label:?}");
+    found[0].invoke_accessible_default_action();
+    wait();
+}
+
+fn keys(ui: &EditorWindow, keys: &[slint::SharedString]) {
+    for text in keys {
+        let text = text.clone();
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+    }
+    for text in keys.iter().rev() {
+        let text = text.clone();
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    wait();
+}
+
+fn ctrl(ui: &EditorWindow, letter: &str) {
+    keys(ui, &[Key::Control.into(), letter.into()]);
+}
+
+/// Press at a point of the page, move by some pixels, and release.
+fn drag(ui: &EditorWindow, (x, y): (f32, f32), (dx, dy): (f32, f32)) {
+    let scale = ui.get_scale();
+    let (x, y) = (ui.get_sheet_x() + x * scale, ui.get_sheet_y() + y * scale);
+    let button = PointerEventButton::Left;
+    let at = LogicalPosition::new;
+    let window = ui.window();
+    window.dispatch_event(WindowEvent::PointerMoved { position: at(x, y) });
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x, y),
+        button,
+    });
+    let position = at(x + dx, y + dy);
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    wait();
+}
+
+/// Counts how often the system's file picker is asked for.
+fn picks(ui: &EditorWindow) -> Rc<RefCell<usize>> {
+    let count = Rc::new(RefCell::new(0));
+    let seen = count.clone();
+    ui.on_pick_file(move || *seen.borrow_mut() += 1);
+    count
+}
+
+fn links(ui: &EditorWindow) -> Rc<RefCell<Vec<String>>> {
+    let opened = Rc::new(RefCell::new(vec![]));
+    let seen = opened.clone();
+    ui.on_open_link(move |url| seen.borrow_mut().push(url.into()));
+    opened
+}
+
+#[test]
+fn a_drawing_the_editor_cannot_take_is_shown_view_only() {
+    let dir = Folder::new("show");
+    let xml = drawing(false, "");
+    assert!(rosoom_core::edit::DiagramSession::from_drawio(xml.as_bytes()).is_err());
+    let ui = start(Some(&dir.file("orders.drawio", &xml)));
+    assert!(ui.get_view_only());
+    assert_eq!(ui.get_doc_name(), "orders.drawio");
+    assert_eq!(ui.get_pages().row_count(), 3);
+    assert!(ui.get_frame().size().width > 0, "the page is drawn");
+    assert_eq!(shown(&ui, VIEW_EN).len(), 1);
+    // The pages, zoom, moving the page and the dark appearance work.
+    press(&ui, "Delivery");
+    assert_eq!((ui.get_page(), ui.get_doc_width()), (1, 400.));
+    let fit = ui.get_scale();
+    press(&ui, "Zoom in");
+    assert!(ui.get_scale() > fit);
+    drag(&ui, (200., 150.), (40., 25.));
+    assert_eq!((ui.get_pan_x(), ui.get_pan_y()), (40., 25.));
+    ui.invoke_toggle_theme();
+    assert!(ui.get_dark());
+    press(&ui, "Fit to window");
+    assert_eq!((ui.get_scale(), ui.get_pan_x()), (fit, 0.));
+    ui.set_rtl(true);
+    wait();
+    assert_eq!(shown(&ui, VIEW_AR).len(), 1);
+    press(&ui, "Notes");
+    assert_eq!((ui.get_page(), ui.get_doc_width()), (2, 640.));
+}
+
+#[test]
+fn a_plain_svg_opens_view_only() {
+    let dir = Folder::new("svg");
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect x="20" y="20" width="260" height="160" fill="#0891b2"/></svg>"##;
+    let ui = start(Some(&dir.file("shape.svg", svg)));
+    assert!(ui.get_view_only());
+    assert_eq!((ui.get_doc_width(), ui.get_doc_height()), (300., 200.));
+    // One page needs no list of pages, and no button for one.
+    assert!(!ui.get_rail_shown());
+    assert!(shown(&ui, "Pages").is_empty());
+}
+
+#[test]
+fn a_visio_drawing_opens_view_only() {
+    use std::io::Write;
+    let page = "<PageContents><Shapes><Shape><Cell N='PinX' V='2'/><Cell N='PinY' V='5'/><Cell N='Width' V='2'/><Cell N='Height' V='1'/><Text>Order</Text></Shape></Shapes></PageContents>";
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("visio/pages/page1.xml", options).unwrap();
+    zip.write_all(page.as_bytes()).unwrap();
+    let dir = Folder::new("visio");
+    let ui = start(Some(
+        &dir.file("plan.vsdx", zip.finish().unwrap().into_inner()),
+    ));
+    assert!(ui.get_view_only() && ui.get_error().is_empty());
+    assert!(ui.get_frame().size().width > 0);
+}
+
+#[test]
+fn nothing_can_change_or_save_a_view_only_drawing() {
+    let dir = Folder::new("guard");
+    let xml = drawing(false, "");
+    let file = dir.file("orders.drawio", &xml);
+    let ui = start(Some(&file));
+    let before = fs::read_dir(&dir.0).unwrap().count();
+    // Call everything a button, a key or a command could reach.
+    let copy = dir.0.join("copy.drawio");
+    for path in [
+        &file,
+        &copy,
+        &dir.0.join("copy.png"),
+        &dir.0.join("copy.svg"),
+    ] {
+        for export in [false, true] {
+            ui.invoke_write_file(path.to_str().unwrap().into(), export);
+        }
+    }
+    for command in [
+        Command::Undo,
+        Command::Redo,
+        Command::Select,
+        Command::Connect,
+        Command::AddPage,
+        Command::DeletePage,
+        Command::Remove,
+        Command::Front,
+        Command::Back,
+        Command::StartArrow,
+        Command::Left,
+    ] {
+        ui.invoke_command(command);
+    }
+    for kind in 0..7 {
+        ui.invoke_insert(kind);
+    }
+    ui.invoke_edit(Field::Label, "Changed".into());
+    ui.invoke_stage_edit(Field::Width, "300".into());
+    ui.invoke_paint(Field::Fill, slint::Color::from_rgb_u8(1, 2, 3));
+    ui.invoke_place_shape("rectangle".into(), true, 50., 50.);
+    ui.invoke_place_cloud(0);
+    ui.invoke_apply_cloud_art();
+    ui.invoke_layer_action(1, 0, "Layer".into());
+    assert!(!ui.invoke_page_design(false, 0, false, true));
+    ui.invoke_pointer(Gesture::Down, 100., 100., false);
+    ui.invoke_pointer(Gesture::Up, 200., 200., false);
+    // And what the window itself offers.
+    ui.invoke_file_dialog(false);
+    ui.invoke_file_dialog(true);
+    ui.invoke_open_design(false);
+    ui.invoke_show_library(true);
+    ui.invoke_toggle_inspector();
+    for key in ["r", "o", "d", "t", "c", "g"] {
+        keys(&ui, &[key.into()]);
+    }
+    keys(&ui, &[Key::Delete.into()]);
+    ctrl(&ui, "s");
+    assert!(!ui.get_dialog_open() && !ui.get_design_open() && !ui.get_cloud_open());
+    assert!(!ui.get_dirty() && !ui.get_can_undo() && !ui.get_connecting() && !ui.get_grid());
+    assert_eq!((ui.get_nodes(), ui.get_pages().row_count()), (0, 3));
+    assert_eq!(fs::read_to_string(&file).unwrap(), xml);
+    assert_eq!(
+        fs::read_dir(&dir.0).unwrap().count(),
+        before,
+        "a file was written"
+    );
+    // Closing asks nothing.
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(!ui.get_confirm_close());
+}
+
+#[test]
+fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
+    let dir = Folder::new("buttons");
+    let ui = start(Some(&dir.file("orders.drawio", drawing(false, ""))));
+    for gone in [
+        "Select (V)",
+        "Add shape (R)",
+        "Connect (C)",
+        "Undo (Ctrl+Z)",
+        "Delete (Delete)",
+        "Grid",
+        "Shapes",
+        "Shape library",
+        "Inspector",
+        "Arrange",
+        "Diagram theme",
+        "Export",
+        "New page",
+        "Delete page",
+    ] {
+        assert!(shown(&ui, gone).is_empty(), "{gone:?} is still shown");
+    }
+    for kept in ["Pages", "Zoom in", "Zoom out", "Open another file (Ctrl+O)"] {
+        assert!(!shown(&ui, kept).is_empty(), "{kept:?} is missing");
+    }
+    let all: Vec<_> = (0..=40)
+        .map(|id| PaletteItem {
+            id,
+            en: "Entry".into(),
+            ..Default::default()
+        })
+        .collect();
+    let offered = ui.invoke_filter_commands(ModelRc::new(VecModel::from(all)), "".into());
+    let ids: Vec<_> = offered.iter().map(|c| c.id).collect();
+    assert_eq!(ids, [24, 27, 28, 29, 32, 33, 34, 36, 39, 40]);
+}
+
+#[test]
+fn a_link_is_opened_only_after_the_answer() {
+    let dir = Folder::new("links");
+    let ui = start(Some(&dir.file("orders.drawio", drawing(false, LINK))));
+    let opened = links(&ui);
+    assert_eq!(ui.invoke_link_at(100., 100.), LINK);
+    assert_eq!(ui.invoke_link_at(400., 100.), "");
+    // Dragging the page from a link does not follow it.
+    drag(&ui, (100., 100.), (30., 0.));
+    assert_eq!(ui.get_link_prompt(), "");
+    drag(&ui, (100., 100.), (2., 0.));
+    assert_eq!(ui.get_link_prompt(), LINK, "the whole address is shown");
+    keys(&ui, &[Key::Escape.into()]);
+    assert_eq!(ui.get_link_prompt(), "");
+    drag(&ui, (100., 100.), (0., 0.));
+    press(&ui, "Cancel");
+    assert!(opened.borrow().is_empty(), "opened without a yes");
+    drag(&ui, (100., 100.), (0., 0.));
+    press(&ui, "Open in browser");
+    assert_eq!(*opened.borrow(), [LINK]);
+    assert_eq!(ui.get_link_prompt(), "");
+}
+
+#[test]
+fn only_web_addresses_are_links() {
+    let dir = Folder::new("schemes");
+    for bad in [
+        "javascript:alert(1)",
+        "file:///C:/Windows/notepad.exe",
+        "data:text/html,x",
+        "https://bank.example@evil.example/",
+        "https://evil.example/\u{202e}gpj.exe",
+        "https://",
+    ] {
+        let ui = start(Some(&dir.file("orders.drawio", drawing(false, bad))));
+        assert!(ui.get_view_only());
+        assert_eq!(ui.invoke_link_at(100., 100.), "", "{bad}");
+        drag(&ui, (100., 100.), (0., 0.));
+        assert_eq!(ui.get_link_prompt(), "", "{bad}");
+    }
+}
+
+#[test]
+fn open_replaces_the_diagram_like_a_start_with_the_file() {
+    let dir = Folder::new("open");
+    let ui = start(None);
+    ui.invoke_actual_size();
+    open(&ui, &example());
+    let fresh = start(Some(&example()));
+    assert!(!ui.get_view_only() && !ui.get_dirty() && !ui.get_can_undo());
+    assert_eq!(ui.get_doc_name(), "Contract_approval.drawio");
+    assert_eq!(
+        (ui.get_nodes(), ui.get_edges(), ui.get_simplified()),
+        (fresh.get_nodes(), fresh.get_edges(), fresh.get_simplified())
+    );
+    assert_eq!(ui.get_default_save_path(), fresh.get_default_save_path());
+    assert_eq!(ui.get_zoom(), 0., "the new page fits the window");
+    // To a drawing that is view only, and back to one that can be edited.
+    open(&ui, &dir.file("orders.drawio", drawing(false, "")));
+    assert!(ui.get_view_only());
+    assert_eq!(ui.get_pages().row_count(), 3);
+    open(&ui, &example());
+    assert!(!ui.get_view_only());
+    assert_eq!(ui.get_nodes(), fresh.get_nodes());
+    ui.invoke_insert(0);
+    assert_eq!(ui.get_nodes(), fresh.get_nodes() + 1);
+    // A template leaves view only as well.
+    open(&ui, &dir.0.join("orders.drawio"));
+    ui.invoke_open_templates();
+    ui.invoke_choose_template(0, false);
+    wait();
+    assert!(!ui.get_view_only());
+    ui.invoke_insert(0);
+    assert_eq!(ui.get_nodes(), 1);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_keeps_the_diagram() {
+    let dir = Folder::new("bad");
+    let ui = start(None);
+    ui.invoke_insert(0);
+    let bad = dir.file("letter.drawio", "this is not a drawing");
+    let missing = dir.0.join("gone.drawio");
+    let huge = dir.0.join("huge.drawio");
+    let size = rosoom_core::MAX_DOCUMENT_BYTES as u64 + 1;
+    fs::File::create(&huge).unwrap().set_len(size).unwrap();
+    for (rtl, before, after) in [
+        (
+            false,
+            "Could not open “",
+            "”. The current diagram is unchanged.",
+        ),
+        (true, "تعذّر فتح «", "». بقي المخطط الحالي كما هو."),
+    ] {
+        ui.set_rtl(rtl);
+        for path in [&bad, &missing] {
+            open(&ui, path);
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let said = ui.get_error().replace(['\u{2068}', '\u{2069}'], "");
+            assert_eq!(said, format!("{before}{name}{after}"));
+        }
+        open(&ui, &huge);
+        let said = ui.get_error();
+        assert!(!said.is_empty() && rosoom_core::FILE_TOO_LARGE.contains(said.as_str()));
+        assert!(!said.contains(" / "), "one language: {said}");
+        assert_eq!(ui.get_nodes(), 1);
+        assert!(ui.get_dirty() && ui.get_can_undo() && ui.get_doc_name().is_empty());
+    }
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 0, "the history is kept");
+    // A view-only drawing is kept as well.
+    open(&ui, &dir.file("orders.drawio", drawing(false, "")));
+    ui.invoke_switch_page(1);
+    open(&ui, &bad);
+    assert!(ui.get_view_only());
+    assert_eq!((ui.get_page(), ui.get_pages().row_count()), (1, 3));
+}
+
+#[test]
+fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
+    let ui = start(None);
+    let count = picks(&ui);
+    ctrl(&ui, "o");
+    assert_eq!(*count.borrow(), 1);
+    press(&ui, "File");
+    press(&ui, "Open   Ctrl+O");
+    assert_eq!(*count.borrow(), 2);
+    press(&ui, "File");
+    keys(&ui, &["o".into()]);
+    assert_eq!(*count.borrow(), 3);
+    assert_eq!(ui.get_nodes(), 0, "o alone in the menu adds no shape");
+    ctrl(&ui, "k");
+    for letter in "open file".chars() {
+        keys(&ui, &[letter.to_string().into()]);
+    }
+    keys(&ui, &[Key::Return.into()]);
+    assert_eq!(*count.borrow(), 4);
+}
+
+#[test]
+fn open_asks_first_about_unsaved_changes() {
+    let ui = start(None);
+    let count = picks(&ui);
+    ui.invoke_insert(0);
+    ctrl(&ui, "o");
+    assert!(ui.get_confirm_close() && *count.borrow() == 0);
+    press(&ui, "Keep editing");
+    assert!(!ui.get_confirm_close() && *count.borrow() == 0);
+    ctrl(&ui, "o");
+    press(&ui, "Discard changes");
+    assert!(!ui.get_confirm_close());
+    assert_eq!(*count.borrow(), 1);
+    assert!(ui.window().is_visible(), "the window stays");
+    // The picker was closed without a file: the changes are still there.
+    assert_eq!(ui.get_nodes(), 1);
+    assert!(ui.get_dirty());
+    // The same question about closing still closes.
+    ctrl(&ui, "o");
+    keys(&ui, &[Key::Escape.into()]);
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    wait();
+    press(&ui, "Discard changes");
+    assert_eq!(*count.borrow(), 1);
+    assert!(!ui.window().is_visible());
+}

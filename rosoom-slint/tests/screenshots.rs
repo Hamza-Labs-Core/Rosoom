@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Screenshots of the editor and the viewer, drawn by the software renderer
+//! Screenshots of the window, drawn by the software renderer
 //! without opening a window:
 //!
 //! `ROSOOM_SHOTS=<folder> cargo test -p rosoom-slint --test screenshots -- --ignored`
 //!
 //! Arabic and English, dark and light, and a tooltip on a toolbar button.
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
-use rosoom_slint::{Gesture, editor, viewer};
+use rosoom_slint::{Gesture, editor};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
 use std::{path::Path, time::Duration};
@@ -186,18 +186,88 @@ fn screenshots() {
         ui.window().dispatch_event(WindowEvent::PointerExited);
         ui.hide().unwrap();
     }
-    let doc = rosoom_core::parse(include_bytes!("../../docs/example.drawio")).unwrap();
-    let ui = viewer(doc).unwrap();
-    ui.window().set_size(PhysicalSize::new(1440, 900));
-    ui.show().unwrap();
-    for (name, dark) in [("ar-dark", true), ("ar-light", false)] {
-        ui.set_dark(dark);
-        save(&ui, &dir.join(format!("viewer-{name}.png")));
+}
+
+#[path = "support/view_only.rs"]
+mod view_only;
+
+/// A drawing that is view only, the question about its links, and opening
+/// another file.
+fn view_only_and_open(locale: &str, rtl: bool, file: &str, name: &str) {
+    let Some(dir) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&dir);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    let viewed = dir.join(name);
+    std::fs::write(&viewed, view_only::drawing(rtl, view_only::LINK)).unwrap();
+    for (theme, dark) in [("dark", true), ("light", false)] {
+        let shot = |ui: &rosoom_slint::EditorWindow, state: &str| {
+            save(
+                ui,
+                &dir.join(format!("editor-{state}-{locale}-{theme}.png")),
+            );
+        };
+        let window = |path: &Path| {
+            let ui = editor(Some(path)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if dark {
+                ui.invoke_toggle_theme();
+            }
+            ui
+        };
+        let ui = window(&viewed);
+        assert!(ui.get_view_only());
+        shot(&ui, "view-only");
+        ui.window().set_size(PhysicalSize::new(1024, 700));
+        shot(&ui, "view-only-compact");
+        ui.window().set_size(PhysicalSize::new(1440, 900));
+        ui.set_link_prompt(ui.invoke_link_at(100., 100.));
+        shot(&ui, "link");
+        ui.hide().unwrap();
+
+        let edited = if dark {
+            docs.clone()
+        } else {
+            docs.join("light")
+        };
+        let ui = window(&edited.join(file));
+        ElementHandle::find_by_accessible_label(&ui, if rtl { "ملف" } else { "File" })
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+        shot(&ui, "open-menu");
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Escape.into(),
+        });
+        ui.invoke_insert(1);
+        ui.invoke_open_document();
+        shot(&ui, "open-question");
+        ui.set_confirm_close(false);
+        let bad = dir.join(format!("letter-{locale}.drawio"));
+        std::fs::write(&bad, "not a drawing").unwrap();
+        ui.invoke_open_file(bad.to_str().unwrap().into());
+        std::fs::remove_file(bad).unwrap();
+        shot(&ui, "open-failed");
+        ui.hide().unwrap();
     }
-    if hover(&ui, &["تكبير العرض", "+"]) {
-        save(&ui, &dir.join("viewer-ar-light-tooltip.png"));
-    }
-    ui.hide().unwrap();
+    std::fs::remove_file(viewed).unwrap();
+}
+
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn view_only_and_open_in_arabic() {
+    view_only_and_open("ar", true, "اعتماد_العقود.drawio", "الطلبات.drawio");
+}
+
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn view_only_and_open_in_english() {
+    view_only_and_open("en", false, "Contract_approval.drawio", "Orders.drawio");
 }
 
 // Compare the actual composited title and subtitle with a native-resolution

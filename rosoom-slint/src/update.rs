@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Signed in-app self-update controller for Rosoom, built on `maktab_kit::update`.
 //!
-//! Connects both [`EditorWindow`] and [`ViewerWindow`] to:
-//! - Manual "Check for updates" from the editor command palette and viewer About dialog
+//! Connects [`EditorWindow`] to:
+//! - Manual "Check for updates" from the command field and the About dialog
 //! - Quiet background scheduled checks (~5s after startup, then respecting `maktab_kit::update::Recheck`)
 //! - Cooperative cancellation with generation invalidation so stale/cancelled completions never apply
 //! - Hardened install handoff that flushes active edits/IME, freezes all mutations and close requests,
 //!   protects user diagrams inside the managed install directory, and revalidates state before exit
 
-use crate::{EditorWindow, UpdatePhase, ViewerWindow};
+use crate::{EditorWindow, UpdatePhase};
 use maktab_kit::update::{
     AuthenticodePolicy, Gate, Lang, RECHECK_TICK, Recheck, StagedUpdate, StatusState,
     TransferCause, TransferError, UpdateConfig, UpdateError, Updater, awake, clock, decode_hex,
@@ -87,7 +87,7 @@ pub enum HandoffDecision {
     NoStagedUpdate,
 }
 
-/// Pure UI projection applied to `UpdateBanner` on `EditorWindow` / `ViewerWindow`.
+/// Pure UI projection applied to `UpdateBanner` on `EditorWindow`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BannerView {
     pub phase: UpdatePhase,
@@ -902,48 +902,6 @@ trait UpdateHost: ComponentHandle + 'static {
     fn on_dismiss_update_action(&self, f: impl FnMut() + 'static);
 }
 
-impl UpdateHost for ViewerWindow {
-    fn is_rtl(&self) -> bool {
-        self.get_rtl()
-    }
-    fn is_dirty(&self) -> bool {
-        false
-    }
-    fn is_composing(&self) -> bool {
-        false
-    }
-    fn has_open_dialog(&self) -> bool {
-        false
-    }
-    fn flush_before_update(&self) -> bool {
-        true
-    }
-    fn set_installing(&self, installing: bool) {
-        self.set_update_installing(installing);
-    }
-    fn restore_focus(&self) {
-        self.invoke_focus_viewer();
-    }
-    fn apply_update_banner(&self, view: &BannerView) {
-        self.set_update_phase(view.phase);
-        self.set_update_message(view.message.as_str().into());
-        self.set_update_version(view.version.as_str().into());
-        self.set_update_busy(view.busy);
-    }
-    fn on_check_updates_action(&self, f: impl FnMut() + 'static) {
-        self.on_check_updates(f);
-    }
-    fn on_retry_update_action(&self, f: impl FnMut() + 'static) {
-        self.on_retry_update(f);
-    }
-    fn on_install_update_action(&self, f: impl FnMut() + 'static) {
-        self.on_install_update(f);
-    }
-    fn on_dismiss_update_action(&self, f: impl FnMut() + 'static) {
-        self.on_dismiss_update(f);
-    }
-}
-
 impl UpdateHost for EditorWindow {
     fn is_rtl(&self) -> bool {
         self.get_rtl()
@@ -955,7 +913,7 @@ impl UpdateHost for EditorWindow {
         self.get_has_composition()
     }
     fn has_open_dialog(&self) -> bool {
-        self.get_dialog_open() || self.get_confirm_close()
+        self.get_dialog_open() || self.get_confirm_close() || !self.get_link_prompt().is_empty()
     }
     fn flush_before_update(&self) -> bool {
         self.invoke_flush_composition()
@@ -1970,65 +1928,6 @@ pub(crate) fn attach_editor_with_backend(
     guards: HostGuards,
     backend: Arc<dyn UpdateBackend>,
 ) -> UpdateHandle {
-    attach_host_with_backend(ui, config, installed, installing_flag, guards, backend)
-}
-
-pub(crate) fn attach_viewer(
-    ui: &ViewerWindow,
-    installing_flag: Arc<AtomicBool>,
-    open_file: Option<PathBuf>,
-) -> Option<UpdateHandle> {
-    let config = match default_update_config() {
-        Ok(cfg) => cfg,
-        Err(err) => {
-            tracing::warn!(error = %err, "could not initialize viewer in-app updater config");
-            return None;
-        }
-    };
-    if let Err(err) = recover_interrupted_install(&config.install_dir, &config.app_name) {
-        tracing::warn!(error = %err, "failed to recover interrupted install backup");
-    }
-    let installed = current_exe_is_installed(&config.install_dir);
-    let install_dir = config.install_dir.clone();
-    let guards = HostGuards {
-        open_file_in_install_dir: Rc::new(move || {
-            open_file
-                .as_ref()
-                .filter(|p| path_is_inside_dir(p, &install_dir))
-                .cloned()
-        }),
-        has_pending_edit: Rc::new(|| false),
-        session_is_dirty: Rc::new(|| false),
-    };
-    Some(attach_host_with_backend(
-        ui,
-        config,
-        installed,
-        installing_flag,
-        guards,
-        Arc::new(ProductionUpdateBackend::new()),
-    ))
-}
-
-pub(crate) fn attach_viewer_with_backend(
-    ui: &ViewerWindow,
-    config: UpdateConfig,
-    installed: bool,
-    installing_flag: Arc<AtomicBool>,
-    open_file: Option<PathBuf>,
-    backend: Arc<dyn UpdateBackend>,
-) -> UpdateHandle {
-    let install_dir = config.install_dir.clone();
-    let guards = HostGuards {
-        open_file_in_install_dir: Rc::new(move || {
-            open_file
-                .as_ref()
-                .filter(|p| path_is_inside_dir(p, &install_dir))
-                .cloned()
-        }),
-        has_pending_edit: Rc::new(|| false),
-        session_is_dirty: Rc::new(|| false),
-    };
     attach_host_with_backend(ui, config, installed, installing_flag, guards, backend)
 }
 
