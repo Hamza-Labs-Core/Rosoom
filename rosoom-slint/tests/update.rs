@@ -711,7 +711,7 @@ fn unsaved_changes_are_asked_about_and_saving_goes_on_with_the_update() {
         wait_until(Duration::from_secs(5), || {
             ui.get_update_phase() == UpdatePhase::Blocked
         });
-        assert_eq!(ui.get_update_message(), "The update was cancelled.");
+        assert_eq!(ui.get_update_message(), "The update was canceled.");
         assert!(ui.get_dirty() && !ui.get_confirm_close() && !ui.get_asking_update());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
 
