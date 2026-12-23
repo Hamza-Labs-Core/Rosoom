@@ -1174,6 +1174,11 @@ impl DiagramEdge {
         self.elbow_vertical.is_some() && !self.curved && self.waypoints.len() <= 1
     }
 
+    /// Does it have bends that no automatic route made?
+    pub fn bent_by_hand(&self) -> bool {
+        !self.auto_route && !self.waypoints.is_empty()
+    }
+
     pub fn route_kind(&self) -> RouteKind {
         if self.curved {
             RouteKind::Curved

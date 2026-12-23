@@ -1,0 +1,93 @@
+# Draw and connect
+
+## Add a shape
+
+Click a preset in the library pane: **Rounded**, **Decision**, **Ellipse**, **Rectangle**, **Cylinder**, **Slanted** or **Text**. **Link** starts the connect tool. The shape appears on the page and is selected.
+
+You can also use the toolbar: **Shape** adds a rounded rectangle, and **Decision** adds a diamond.
+
+For more shapes, see [Shape library, cloud icons and templates](06-shapes-cloud-and-templates.md).
+
+## Move and resize
+
+- Drag a shape to move it.
+- Drag one of the handles around it to resize it.
+- Type exact values in the inspector. See [Change properties](04-change-properties.md).
+
+While you drag, coloured guides show which edges and centres line up with other shapes.
+
+## Write a label
+
+Select the shape. In the inspector, type under **Shape label**. The label changes as you type.
+
+In a file made in draw.io, changing the words of a formatted label can remove its formatting. See [What can be lost](02-open-and-save.md#what-can-be-lost).
+
+## Connect two shapes
+
+1. Point at a shape. Its connection points show.
+2. Drag from a point to the other shape.
+3. Let go on a point to fix the line there, or anywhere else on the shape to let the line find the best side.
+
+The line stays attached when you move or resize a shape. The shape that the line will attach to is marked while you drag.
+
+- **From the selected shape.** Four arrows show around it when the pointer is close. Drag one to another shape, or click it to add a new shape on that side.
+- **On an empty place.** Let go there and a row of shapes shows. Choose one to add it, or press <kbd>Esc</kbd> to leave the end free.
+- **A level line.** Hold <kbd>Shift</kbd> while you drag to keep it level, upright or diagonal.
+- **With two shapes selected.** Press <kbd>C</kbd> to connect them.
+
+Choose **Connector** on the toolbar, or press <kbd>C</kbd>, to draw with two clicks: one on each shape. Press <kbd>Esc</kbd> to stop.
+
+### With the keyboard
+
+1. Press <kbd>Tab</kbd> or an arrow key until the first shape is selected.
+2. Press <kbd>C</kbd>.
+3. Choose the other shape with the arrow keys or <kbd>Tab</kbd>.
+4. Press <kbd>Enter</kbd>.
+
+## Attach, detach and reverse
+
+Click a line to select it. A filled end is attached to a shape. A hollow end is free.
+
+- Drag an end to another shape or point to attach it there, or to an empty place to detach it.
+- Beside **Arrowheads**, choose **Reverse** to swap the two ends.
+
+## Bend a line
+
+Click a line to select it. Small handles show where it can be bent.
+
+- **Add a bend.** Drag the line anywhere.
+- **Move a bend.** Drag it. It settles in line with the bends beside it. Hold <kbd>Shift</kbd> to keep the line level or upright.
+- **Remove a bend.** Double-click it, or click it and press <kbd>Delete</kbd>. A bend that you drag back in line goes away too.
+- **Move part of a right-angled line.** Drag that part sideways.
+
+Bends stay where you put them when a shape moves. A right-angled line without bends of yours finds its own way around other shapes.
+
+With the keyboard, press <kbd>Page Down</kbd> or <kbd>Page Up</kbd> to choose a part of the selected line, then move it with the arrow keys.
+
+## Change a connector
+
+Click the line. The inspector shows its properties.
+
+- **Straight**, **Right-angled** and **Curved** choose how the line runs. The next connector you draw runs the same way.
+- **Rounded corners** rounds the corners of a line that is not curved.
+- **Line jumps** makes the line jump over the lines below it.
+- **Reset route** removes the bends you made.
+- **Dashed** makes the line dashed.
+- Under **Arrowheads**, click **Start** or **End** to step through the heads: none, triangle, open, diamond and oval.
+- Under **Stroke**, pick a colour and type a **Width**.
+- Under **Connector label**, type the text on the line.
+
+To go back to the **Select** tool, press <kbd>V</kbd>.
+
+## Delete
+
+Select a shape or a line and press <kbd>Delete</kbd>, or choose **Delete** on the toolbar.
+
+## Undo and redo
+
+- Press <kbd>Ctrl+Z</kbd> to undo.
+- Press <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> to redo.
+
+## A value is refused
+
+When a number cannot be used, Rosoom shows **Invalid value** and the shape stays as it was.
