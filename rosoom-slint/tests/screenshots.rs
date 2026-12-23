@@ -551,7 +551,7 @@ fn sheet(groups: &[&str], rtl: bool) -> rosoom_core::edit::DiagramSession {
         .filter(|e| groups.contains(&e.group) && !matches!(e.key, "tableRow" | "flexArrow"))
         .collect();
     let columns = 8;
-    let (cell_w, cell_h) = (170., 150.);
+    let (cell_w, cell_h) = (170., 175.);
     let rows = entries.len().div_ceil(columns);
     let mut doc =
         rosoom_core::edit::DiagramSession::new_blank(columns as f32 * cell_w, rows as f32 * cell_h)
@@ -559,13 +559,57 @@ fn sheet(groups: &[&str], rtl: bool) -> rosoom_core::edit::DiagramSession {
     for (i, e) in entries.into_iter().enumerate() {
         let (w, h) = panel::size(e.key).unwrap_or((130., 80.));
         let x = (i % columns) as f32 * cell_w + (cell_w - w) / 2.;
-        let y = (i / columns) as f32 * cell_h + (cell_h - 25. - h) / 2.;
+        let y = (i / columns) as f32 * cell_h + (cell_h - 50. - h) / 2.;
         let row = panel::Row::Shape(e);
         let label = if rtl { e.ar } else { e.en };
         doc.insert_panel_node(0, 0, &row, Box2::new(x, y, w, h), label)
             .unwrap();
     }
     doc
+}
+
+#[test]
+fn labels_beside_shapes_are_whole_and_clear_of_them() {
+    use rosoom_core::Item;
+    for rtl in [false, true] {
+        let doc = sheet(
+            &["General", "Arrows", "Basic", "Flowchart", "Callouts"],
+            rtl,
+        );
+        let page = doc.pages()[0].lower().unwrap();
+        let mut seen = 0;
+        for node in &doc.pages()[0].nodes {
+            let texts = page.items.iter().filter_map(|i| match i {
+                Item::Text(t) if t.text == node.label => Some(t),
+                _ => None,
+            });
+            // Several shapes can have the same name: take the nearest label.
+            let (x, y) = node.bounds.center();
+            let far = |t: &&rosoom_core::TextBox| {
+                let c = t.bounds.center();
+                (c.0 - x).hypot(c.1 - y)
+            };
+            let Some(t) = texts.min_by(|a, b| far(a).total_cmp(&far(b))) else {
+                continue;
+            };
+            let below = t.bounds.y >= node.bounds.y + node.bounds.h;
+            let left = t.bounds.x + t.bounds.w <= node.bounds.x;
+            if !below && !left {
+                continue;
+            }
+            seen += 1;
+            let lines = t.shaped_lines().unwrap();
+            for line in &lines {
+                assert!(!line.truncated, "{}", t.text);
+                assert!(line.width <= t.bounds.w + 0.5, "{} is cut", t.text);
+                let end = t.text[line.range.end..].chars().next();
+                let whole = end.is_none_or(char::is_whitespace)
+                    || t.text[..line.range.end].ends_with(char::is_whitespace);
+                assert!(whole, "{} breaks inside a word", t.text);
+            }
+        }
+        assert!(seen > 40, "{seen} labels beside their shapes");
+    }
 }
 
 #[test]

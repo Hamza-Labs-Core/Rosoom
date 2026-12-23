@@ -234,7 +234,26 @@ fn style(key: &str) -> String {
         | "mxgraph.basic.x" => "verticalLabelPosition=bottom;verticalAlign=top;",
         _ => "",
     };
-    format!("shape={key};{options}whiteSpace=wrap;")
+    // A label inside these would run across their own lines.
+    let place = match key {
+        "actor"
+        | "corner"
+        | "cross"
+        | "dataStorage"
+        | "doubleArrow"
+        | "internalStorage"
+        | "lineEllipse"
+        | "tape"
+        | "tee"
+        | "xor"
+        | "mxgraph.arrows2.arrow"
+        | "mxgraph.basic.pointed_oval"
+        | "mxgraph.flowchart.extract_or_measurement"
+        | "mxgraph.flowchart.merge_or_storage"
+        | "mxgraph.flowchart.sequential_data" => "verticalLabelPosition=bottom;verticalAlign=top;",
+        _ => "",
+    };
+    format!("shape={key};{options}{place}whiteSpace=wrap;")
 }
 /// The size a new shape gets when its usual one is not that of a box.
 pub fn size(key: &str) -> Option<(f32, f32)> {
@@ -242,7 +261,8 @@ pub fn size(key: &str) -> Option<(f32, f32)> {
         "line" => (160., 10.),
         "curlyBracket" => (20., 120.),
         "actor" => (60., 80.),
-        "mxgraph.flowchart.annotation_1" | "mxgraph.flowchart.annotation_2" => (50., 100.),
+        "mxgraph.flowchart.annotation_1" => (120., 100.),
+        "mxgraph.flowchart.annotation_2" => (50., 100.),
         "or" | "xor" | "datastore" => (80., 80.),
         "card" => (100., 80.),
         "mxgraph.flowchart.parallel_mode" => (95., 40.),

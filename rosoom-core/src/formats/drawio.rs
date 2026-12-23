@@ -495,20 +495,34 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
 /// or a narrow bracket. Its box grows away from the shape, since text is cut at
 /// the box and draw.io does not cut it.
 fn fit_beside(t: &mut TextBox) {
-    let (natural, tall) = crate::arrow::estimate_label_size(&t.text, t.size);
-    // The estimate is for narrow letters.
-    let natural = natural * 1.4 + t.insets[0] + t.insets[2] + 4.;
-    let b = &mut t.bounds;
-    let mut lines = 1.;
-    if t.no_wrap {
-        let more = (natural - b.w).max(0.);
-        b.w += more;
-        b.x -= match t.align {
-            Align::Left => 0.,
-            Align::Center => more / 2.,
-            Align::Right => more,
-        };
+    let (_, tall) = crate::arrow::estimate_label_size(&t.text, t.size);
+    let edges = t.insets[0] + t.insets[2] + 4.;
+    let natural = t.natural_width() + edges;
+    // A line breaks between words, never inside one.
+    let wide = if t.no_wrap {
+        natural
     } else {
+        let mut word = t.clone();
+        word.runs = Vec::new();
+        t.text
+            .split_whitespace()
+            .take(200)
+            .map(|w| {
+                word.text = w.into();
+                word.natural_width() + edges
+            })
+            .fold(0., f32::max)
+    };
+    let b = &mut t.bounds;
+    let more = (wide - b.w).max(0.);
+    b.w += more;
+    b.x -= match t.align {
+        Align::Left => 0.,
+        Align::Center => more / 2.,
+        Align::Right => more,
+    };
+    let mut lines = 1.;
+    if !t.no_wrap {
         // Whole words go to the next line, so lines are not full.
         lines = (natural * 1.3 / b.w.max(1.)).ceil().clamp(1., 128.);
     }
