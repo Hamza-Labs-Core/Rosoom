@@ -551,14 +551,20 @@ fn sheet(groups: &[&str], rtl: bool) -> rosoom_core::edit::DiagramSession {
         .filter(|e| groups.contains(&e.group) && !matches!(e.key, "tableRow" | "flexArrow"))
         .collect();
     let columns = 8;
-    let (cell_w, cell_h) = (170., 175.);
+    let (cell_w, cell_h) = (170., 190.);
     let rows = entries.len().div_ceil(columns);
     let mut doc =
         rosoom_core::edit::DiagramSession::new_blank(columns as f32 * cell_w, rows as f32 * cell_h)
             .unwrap();
     for (i, e) in entries.into_iter().enumerate() {
         let (w, h) = panel::size(e.key).unwrap_or((130., 80.));
-        let x = (i % columns) as f32 * cell_w + (cell_w - w) / 2.;
+        // Room in the cell for a label that stands at the side.
+        let side = match e.key {
+            "curlyBracket" => 50.,
+            "mxgraph.flowchart.annotation_2" => -45.,
+            _ => 0.,
+        };
+        let x = (i % columns) as f32 * cell_w + (cell_w - w) / 2. + side;
         let y = (i / columns) as f32 * cell_h + (cell_h - 50. - h) / 2.;
         let row = panel::Row::Shape(e);
         let label = if rtl { e.ar } else { e.en };

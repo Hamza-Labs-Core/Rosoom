@@ -284,7 +284,8 @@ fn a_label_beside_its_shape_has_room_for_its_text() {
     let bracket = "shape=curlyBracket;labelPosition=left;align=right;whiteSpace=nowrap;";
     let narrow = r#"width="20" height="120" as="geometry"/>"#;
     for t in named(bracket, narrow, "Curly bracket") {
-        assert!(t.no_wrap && t.bounds.w > 70., "{:?}", t.bounds);
+        // As wide as its text (66 to 73, by font), not 20 as the shape.
+        assert!(t.no_wrap && t.bounds.w > 60., "{:?}", t.bounds);
         assert!(
             (t.bounds.x + t.bounds.w - 40.).abs() <= 3.,
             "{:?}",
