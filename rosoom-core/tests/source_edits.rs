@@ -188,6 +188,29 @@ fn edits_preserve_geometry_hierarchy_and_untouched_cells() {
                 7 => s
                     .set_node_label(0, id, format!("طلب {step} & <review>"), Some(true))
                     .unwrap(),
+                8 => {
+                    use rosoom_core::layout::Layout;
+                    let mut arranged = s.clone();
+                    arranged
+                        .auto_layout(
+                            0,
+                            [Layout::LeftToRight, Layout::RightToLeft, Layout::Tree]
+                                [next() as usize % 3],
+                        )
+                        .unwrap();
+                    let xml = write_drawio(&arranged).unwrap();
+                    let opened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+                    let bounds = |d: &DiagramSession| {
+                        let mut nodes: Vec<_> = d.pages()[0]
+                            .nodes
+                            .iter()
+                            .map(|n| (n.label.clone(), n.bounds))
+                            .collect();
+                        nodes.sort_by(|a, b| a.0.cmp(&b.0));
+                        nodes
+                    };
+                    assert_eq!(bounds(&arranged), bounds(&opened), "layout seed {seed}");
+                }
                 9 if n.source_style.contains("shape=note") => s
                     .set_shape_handle(0, id, "size", 4. + (next() % 24) as f32)
                     .unwrap(),
