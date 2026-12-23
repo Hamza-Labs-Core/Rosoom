@@ -2,13 +2,13 @@
 //! Where connectors meet their shapes, and attaching and detaching them.
 use rosoom_core::{
     Box2,
-    edit::{DiagramPage, DiagramSession, NodeKind, Port, Route, Terminal},
+    edit::{DiagramPage, DiagramSession, NodeKind, Port, Route, RouteKind, Terminal},
     write::write_drawio,
 };
 
-const STRAIGHT: (bool, bool) = (false, false);
-const SQUARE: (bool, bool) = (true, false);
-const CURVED: (bool, bool) = (false, true);
+const STRAIGHT: RouteKind = RouteKind::Straight;
+const SQUARE: RouteKind = RouteKind::RightAngled;
+const CURVED: RouteKind = RouteKind::Curved;
 
 fn pair(kind: NodeKind, to: Box2) -> (DiagramSession, u64, u64) {
     let mut s = DiagramSession::new_blank(1000., 800.).unwrap();

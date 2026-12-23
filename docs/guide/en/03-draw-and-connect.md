@@ -37,7 +37,7 @@ The line stays attached when you move or resize a shape. The shape that the line
 - **A level line.** Hold <kbd>Shift</kbd> while you drag to keep it level, upright or diagonal.
 - **With two shapes selected.** Press <kbd>C</kbd> to connect them.
 
-Choose **Curved connector** on the toolbar, or press <kbd>C</kbd>, to draw with two clicks: one on each shape. Press <kbd>Esc</kbd> to stop.
+Choose **Connector** on the toolbar, or press <kbd>C</kbd>, to draw with two clicks: one on each shape. Press <kbd>Esc</kbd> to stop.
 
 ### With the keyboard
 
@@ -53,11 +53,28 @@ Click a line to select it. A filled end is attached to a shape. A hollow end is 
 - Drag an end to another shape or point to attach it there, or to an empty place to detach it.
 - Beside **Arrowheads**, choose **Reverse** to swap the two ends.
 
+## Bend a line
+
+Click a line to select it. Small handles show where it can be bent.
+
+- **Add a bend.** Drag the line anywhere.
+- **Move a bend.** Drag it. It settles in line with the bends beside it. Hold <kbd>Shift</kbd> to keep the line level or upright.
+- **Remove a bend.** Double-click it, or click it and press <kbd>Delete</kbd>. A bend that you drag back in line goes away too.
+- **Move part of a right-angled line.** Drag that part sideways.
+
+Bends stay where you put them when a shape moves. A right-angled line without bends of yours finds its own way around other shapes.
+
+With the keyboard, press <kbd>Page Down</kbd> or <kbd>Page Up</kbd> to choose a part of the selected line, then move it with the arrow keys.
+
 ## Change a connector
 
 Click the line. The inspector shows its properties.
 
-- **Curved** and **Dashed** switch the line style.
+- **Straight**, **Right-angled** and **Curved** choose how the line runs. The next connector you draw runs the same way.
+- **Rounded corners** rounds the corners of a line that is not curved.
+- **Line jumps** makes the line jump over the lines below it.
+- **Reset route** removes the bends you made.
+- **Dashed** makes the line dashed.
 - Under **Arrowheads**, click **Start** or **End** to step through the heads: none, triangle, open, diamond and oval.
 - Under **Stroke**, pick a colour and type a **Width**.
 - Under **Connector label**, type the text on the line.

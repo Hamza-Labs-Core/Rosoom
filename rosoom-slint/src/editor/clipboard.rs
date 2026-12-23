@@ -155,6 +155,12 @@ impl Editor {
                     .session
                     .reverse_edge(page, edge.context("select a connector")?);
             }
+            Command::RouteStraight
+            | Command::RouteAngled
+            | Command::RouteCurved
+            | Command::RouteRounded
+            | Command::RouteJumps
+            | Command::RouteReset => return self.route_command(cmd),
             _ => return self.command(cmd),
         };
         self.cursor = Cursor {

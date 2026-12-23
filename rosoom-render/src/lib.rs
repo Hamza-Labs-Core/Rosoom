@@ -1459,9 +1459,23 @@ struct ConnectorStrokeKey {
     start_size: Option<u32>,
     end_size: Option<u32>,
     label_gap: Option<[u32; 4]>,
+    jumps: Vec<u32>,
     curve: (u8, u32),
     flags: u32,
     dash: Vec<u32>,
+}
+
+/// Where a connector passes over others, and how.
+fn jump_bits(s: &Stroke) -> impl Iterator<Item = u32> + '_ {
+    let look = s
+        .jump
+        .filter(|_| !s.crossings.is_empty())
+        .map(|j| [j.kind as u32, j.size.to_bits()]);
+    look.into_iter().flatten().chain(
+        s.crossings
+            .iter()
+            .flat_map(|(x, y)| [x.to_bits(), y.to_bits()]),
+    )
 }
 
 impl ConnectorStrokeKey {
@@ -1502,6 +1516,7 @@ impl ConnectorStrokeKey {
             label_gap: s
                 .label_gap
                 .map(|g| [g.x.to_bits(), g.y.to_bits(), g.w.to_bits(), g.h.to_bits()]),
+            jumps: jump_bits(s).collect(),
             curve,
             flags,
             dash: s.dash.iter().map(|v| v.to_bits()).collect(),
@@ -1531,7 +1546,7 @@ impl ConnectorStrokeKey {
         let gap = s
             .label_gap
             .map(|g| [g.x.to_bits(), g.y.to_bits(), g.w.to_bits(), g.h.to_bits()]);
-        if self.label_gap != gap {
+        if self.label_gap != gap || !jump_bits(s).eq(self.jumps.iter().copied()) {
             return false;
         }
         let cap = match s.cap {
@@ -1636,6 +1651,9 @@ fn hash_connector(points: &[(f32, f32)], s: &Stroke, clip: Option<[u32; 4]>) -> 
         h = fnv_u32(h, g.y.to_bits());
         h = fnv_u32(h, g.w.to_bits());
         h = fnv_u32(h, g.h.to_bits());
+    }
+    for v in jump_bits(s) {
+        h = fnv_u32(h, v);
     }
     for &d in &s.dash {
         h = fnv_u32(h, d.to_bits());

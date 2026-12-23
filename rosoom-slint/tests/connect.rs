@@ -398,6 +398,214 @@ fn the_connector_tool_works_by_clicks_and_by_dragging() {
     assert_eq!(h.ends(), [None, None]);
 }
 
+impl Hand {
+    /// A connector from A to B with this command's kind, still selected.
+    fn joined(kind: Command) -> Self {
+        let h = Self::with_two();
+        h.drag(A_EAST, B_WEST);
+        h.0.invoke_command(kind);
+        assert!(h.0.get_selection().edge);
+        h
+    }
+    fn bends(&self) -> Vec<(f32, f32)> {
+        self.saved().pages()[0].edges[0].waypoints.clone()
+    }
+    /// The handles on the line: a leg, a bend, a level or an upright part.
+    fn handles(&self, kind: f32) -> Vec<(f32, f32)> {
+        let all = self.0.get_bends();
+        all.iter()
+            .filter(|b| b.length == kind)
+            .map(|b| (b.x, b.y))
+            .collect()
+    }
+}
+
+#[test]
+fn drag_a_line_to_bend_it_and_double_click_the_bend_away() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.0.set_grid(true);
+    let middle = h.handles(0.)[0];
+    h.press(middle.0, middle.1);
+    h.hover(440., 380.);
+    h.hover(440., 400.);
+    let shown = h.route();
+    // The corner is drawn rounded, so the line passes close to the pointer.
+    let near = shown
+        .iter()
+        .any(|p| (p.0 - 440.).abs() < 1. && (p.1 - 400.).abs() < 4.);
+    assert!(near, "{shown:?}");
+    h.release(440., 400.);
+    assert_eq!(h.route(), shown, "the line shown is the line drawn");
+    assert_eq!(h.bends(), [(440., 400.)]);
+    h.0.invoke_command(Command::Undo);
+    assert!(h.bends().is_empty(), "one step");
+    h.0.invoke_command(Command::Redo);
+
+    // It moves again, and a click alone does not move it.
+    h.click(440., 400.);
+    h.drag((440., 400.), (400., 460.));
+    assert_eq!(h.bends(), [(400., 460.)], "a quick drag is no double click");
+    h.click(402., 459.);
+    assert_eq!(h.bends(), [(400., 460.)]);
+    h.click(402., 459.);
+    assert!(h.bends().is_empty(), "a double click takes it out");
+    assert_eq!(h.0.get_edges(), 1);
+}
+
+#[test]
+fn delete_takes_the_selected_bend_before_the_line() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.drag(h.handles(0.)[0], (450., 400.));
+    let bend = h.handles(1.)[0];
+    h.click(bend.0, bend.1);
+    assert!(h.0.get_selection_text().contains("Bend 1"));
+    h.key(Key::Delete);
+    assert!(h.bends().is_empty());
+    assert!(h.0.get_selection().edge, "the line is still selected");
+    h.key(Key::Delete);
+    assert_eq!(h.0.get_edges(), 0);
+}
+
+#[test]
+fn escape_and_a_right_click_leave_the_line_alone() {
+    let h = Hand::joined(Command::RouteStraight);
+    let before = h.route();
+    let middle = h.handles(0.)[0];
+    h.press(middle.0, middle.1);
+    h.hover(450., 400.);
+    assert_ne!(h.route(), before);
+    h.key(Key::Escape);
+    assert_eq!(h.route(), before);
+    h.release(450., 400.);
+    assert!(h.bends().is_empty());
+    assert!(h.0.get_selection().edge);
+}
+
+#[test]
+fn a_press_on_an_unselected_line_can_bend_it() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.key(Key::Escape);
+    assert!(!h.0.get_selection().edge);
+    h.drag((445., 293.), (445., 400.));
+    assert!(h.0.get_selection().edge);
+    assert_eq!(h.bends().len(), 1);
+}
+
+#[test]
+fn slide_a_part_of_a_right_angled_line() {
+    let h = Hand::with_two();
+    // B goes lower, so that the line needs an upright part.
+    h.drag((670., 310.), (670., 510.));
+    h.drag(A_EAST, (600., 490.));
+    h.0.invoke_command(Command::RouteAngled);
+    assert!(h.bends().len() <= 2);
+    let (x, y) = h.handles(3.)[0];
+    h.hover(x, y);
+    assert_eq!(h.0.get_pointer_shape(), 5, "it moves sideways");
+    h.press(x, y);
+    h.hover(x + 40., y + 30.);
+    h.hover(x + 60., y + 30.);
+    let shown = h.route();
+    h.release(x + 60., y + 30.);
+    assert_eq!(h.route(), shown);
+    let bends = h.bends();
+    assert_eq!(bends.len(), 2, "{bends:?}");
+    assert_eq!(bends[0].0, bends[1].0);
+    assert!((bends[0].0 - x - 60.).abs() <= 10., "{bends:?} from {x}");
+    assert!(h.0.get_selection().bent);
+    h.0.invoke_command(Command::RouteReset);
+    assert!(!h.0.get_selection().bent);
+}
+
+#[test]
+fn bend_with_the_keyboard_alone() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.key(Key::PageDown);
+    assert!(h.0.get_selection_text().contains("part 1"));
+    h.key(Key::DownArrow);
+    h.key(Key::DownArrow);
+    assert_eq!(h.bends().len(), 1);
+    assert!(h.0.get_selection_text().contains("Bend 1"));
+    let before = h.bends()[0];
+    h.key(Key::RightArrow);
+    let after = h.bends()[0];
+    assert!(after.0 > before.0 && after.1 == before.1);
+    h.key(Key::Delete);
+    assert!(h.bends().is_empty());
+    assert_eq!(h.0.get_edges(), 1);
+    h.key(Key::PageUp);
+    h.key(Key::Escape);
+    assert!(h.0.get_selection().edge, "Escape leaves the part first");
+    h.key(Key::Escape);
+    assert!(!h.0.get_selection().edge);
+}
+
+#[test]
+fn a_free_line_moves_as_a_whole() {
+    let h = Hand::new();
+    h.0.set_grid(true);
+    h.0.invoke_command(Command::Connect);
+    h.drag((200., 200.), (400., 300.));
+    h.key(Key::Escape);
+    h.0.invoke_command(Command::RouteStraight);
+    // Away from the handle in the middle.
+    h.drag((240., 220.), (300., 320.));
+    let doc = h.saved();
+    let edge = &doc.pages()[0].edges[0];
+    assert!(edge.waypoints.is_empty());
+    assert_eq!(edge.from_point, Some((260., 300.)));
+    assert_eq!(edge.to_point, Some((460., 400.)));
+}
+
+#[test]
+fn lines_follow_a_shape_while_it_is_dragged() {
+    let h = Hand::joined(Command::RouteAngled);
+    h.click(670., 310.);
+    assert!(h.route().is_empty());
+    h.press(670., 310.);
+    h.hover(670., 400.);
+    h.hover(670., 510.);
+    let shown = h.route();
+    assert!(shown.len() >= 2, "the line shows on the way");
+    h.release(670., 510.);
+    assert!(h.route().is_empty());
+    h.click(445., 290.);
+    if !h.0.get_selection().edge {
+        let doc = h.saved();
+        let page = &doc.pages()[0];
+        let drawn = page.route(page.edges[0].id).unwrap().points;
+        let middle = drawn[drawn.len() / 2];
+        h.click(middle.0, middle.1);
+    }
+    assert_eq!(h.route(), shown, "and is the line drawn");
+}
+
+#[test]
+fn the_route_buttons_change_the_line_and_the_next_one() {
+    let h = Hand::joined(Command::RouteStraight);
+    assert_eq!(h.0.get_selection().route, 0);
+    h.0.invoke_command(Command::RouteAngled);
+    assert_eq!(h.0.get_selection().route, 1);
+    let rounded = h.0.get_selection().rounded;
+    h.0.invoke_command(Command::RouteRounded);
+    assert_eq!(h.0.get_selection().rounded, !rounded);
+    h.0.invoke_command(Command::RouteJumps);
+    assert!(h.0.get_selection().jumps);
+    h.0.invoke_command(Command::RouteJumps);
+    assert!(!h.0.get_selection().jumps);
+    h.key(Key::Delete);
+    h.drag(A_EAST, B_WEST);
+    assert_eq!(h.0.get_selection().route, 1, "the kind chosen last");
+}
+
+#[test]
+fn a_shape_connects_to_another_point_of_itself() {
+    let h = Hand::with_two();
+    h.drag(A_EAST, (220., 330.));
+    assert_eq!(h.ends(), [end("A", Port::East), end("A", Port::South)]);
+    assert_eq!(h.0.get_selection().route, 1);
+}
+
 #[test]
 fn one_escape_leaves_the_connector_tool() {
     let h = Hand::with_two();

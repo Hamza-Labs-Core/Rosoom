@@ -2,14 +2,12 @@
 //! Drawing connectors by hand: from a shape's points and side arrows, by moving
 //! either end, with the connector tool, and from the keyboard.
 use super::*;
-use rosoom_core::edit::{DiagramEdge, Terminal, rotated_aabb};
+use rosoom_core::edit::{DiagramEdge, RouteKind, Terminal, rotated_aabb};
 
-/// New connectors are curved, like the connector tool says.
-const LOOK: (bool, bool) = (false, true);
 /// How near the pointer must be, in screen pixels.
 const GRAB: f32 = 10.;
-const LINE: f32 = 8.;
-const CLICK: f32 = 4.;
+pub(super) const LINE: f32 = 8.;
+pub(super) const CLICK: f32 = 4.;
 /// How far the side arrows stand from the selected shape, in screen pixels.
 const ARROW_GAP: f32 = 24.;
 
@@ -87,6 +85,8 @@ pub(super) struct Marks {
     hot: Option<usize>,
     arrows: Vec<(Point, f32)>,
     target: Option<(Box2, f32)>,
+    bends: Vec<bend::Handle>,
+    hot_bend: Option<usize>,
     pointer: i32,
 }
 
@@ -97,7 +97,7 @@ const SIDES: [(Point, f32); 4] = [
     ((-1., 0.), 180.),
 ];
 
-fn distance(a: Point, b: Point) -> f32 {
+pub(super) fn distance(a: Point, b: Point) -> f32 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 
@@ -116,7 +116,7 @@ impl Editor {
         self.active().nodes.iter().find(|n| n.id == id)
     }
 
-    fn drawn_edge(&self) -> Option<&DiagramEdge> {
+    pub(super) fn drawn_edge(&self) -> Option<&DiagramEdge> {
         let id = self.cursor.edge?;
         self.active().edges.iter().find(|e| e.id == id)
     }
@@ -164,7 +164,16 @@ impl Editor {
             .map(|(_, i)| i)
     }
 
-    /// Where a connector let go here would end. None on the shape at its other end.
+    /// A line from one point of a shape to another goes around the shape.
+    fn kind_between(&self, from: Terminal, to: Terminal) -> RouteKind {
+        match (from, to) {
+            (Terminal::Node(a, _), Terminal::Node(b, _)) if a == b => RouteKind::RightAngled,
+            _ => self.kind,
+        }
+    }
+
+    /// Where a connector let go here would end. On the shape at its other end
+    /// that is only another of its points.
     fn terminal_at(
         &self,
         ui: &EditorWindow,
@@ -184,11 +193,15 @@ impl Editor {
             };
             return Some(Terminal::Point(snap(p.0), snap(p.1)));
         };
-        if matches!(other, Some(Terminal::Node(id, _)) if id == n.id) {
-            return None;
-        }
         let points = Self::points(n, scale);
         let port = Self::nearest(&points, p, reach).map_or(Port::Floating, |i| points[i].0);
+        if let Some(Terminal::Node(id, from)) = other
+            && id == n.id
+        {
+            let new = self.cursor.link.is_some_and(|link| link.edge.is_none());
+            let loops = new && port != from && port != Port::Floating && from != Port::Floating;
+            return loops.then_some(Terminal::Node(id, port));
+        }
         Some(Terminal::Node(n.id, port))
     }
 
@@ -251,7 +264,7 @@ impl Editor {
             .to_vec()
     }
 
-    fn end_places(&self) -> Vec<(Point, bool)> {
+    pub(super) fn end_places(&self) -> Vec<(Point, bool)> {
         let Some(edge) = self.drawn_edge() else {
             return Vec::new();
         };
@@ -315,7 +328,7 @@ impl Editor {
                 .map(|e| e.with_terminal(link.start, to)),
             None => {
                 let layer = (ui.get_layer() as usize).min(page.layers.len() - 1);
-                Some(page.draft(layer, link.fixed, to, LOOK))
+                Some(page.draft(layer, link.fixed, to, self.kind_between(link.fixed, to)))
             }
         }
     }
@@ -336,6 +349,13 @@ impl Editor {
             }))
         };
         show_route(ui, &[&marks.route]);
+        ui.set_bends(model(marks.bends.iter().map(|&((x, y), look)| PointView {
+            x,
+            y,
+            length: look as f32,
+            angle: 0.,
+        })));
+        ui.set_hot_bend(marks.hot_bend.map_or(-1, |i| i as i32));
         ui.set_link_ends(model(marks.ends.iter().map(|&((x, y), attached)| {
             PointView {
                 x,
@@ -428,7 +448,20 @@ impl Editor {
             marks.pointer = 1;
             return marks;
         }
+        if let Some(bend) = self.cursor.bend.filter(|bend| bend.moved)
+            && let Some(p) = self.at
+        {
+            if let Some((route, held)) = self.bend_preview(ui, &bend, p) {
+                marks.route = route.points;
+                marks.bends = held.into_iter().collect();
+                marks.hot_bend = held.map(|_| 0);
+            }
+            marks.pointer = Self::bend_pointer(&bend);
+            return marks;
+        }
+        let mut on_line = None;
         if let Some(edge) = self.cursor.edge {
+            (marks.bends, marks.hot_bend, on_line) = self.handle_marks(scale);
             marks.route = self
                 .active()
                 .route(edge)
@@ -453,6 +486,10 @@ impl Editor {
         };
         if marks.ends.iter().any(|(at, _)| distance(*at, p) <= reach) {
             marks.pointer = 2;
+            return marks;
+        }
+        if let Some(pointer) = on_line {
+            marks.pointer = pointer;
             return marks;
         }
         if let Some(handle) = self.resize_direction(p, 6. / scale) {
@@ -532,7 +569,8 @@ impl Editor {
             return Ok(true);
         }
         self.cursor.link = None;
-        if shift || ui.get_duplicate_drag() {
+        self.cursor.bend = None;
+        if ui.get_duplicate_drag() {
             return Ok(false);
         }
         if let Some(edge) = self.drawn_edge() {
@@ -553,6 +591,12 @@ impl Editor {
                 });
                 return Ok(true);
             }
+            if self.bend_down(ui, p) {
+                return Ok(true);
+            }
+        }
+        if shift {
+            return Ok(false);
         }
         if self.resize_direction(p, 6. / scale).is_some() {
             return Ok(false);
@@ -582,6 +626,9 @@ impl Editor {
 
     /// Follow the pointer. False when no connector is being drawn.
     pub(super) fn link_drag(&mut self, ui: &EditorWindow, p: Point) -> bool {
+        if self.bend_drag(ui, p) {
+            return true;
+        }
         let far = CLICK / ui.get_scale().max(0.05);
         let connecting = self.cursor.connecting;
         let Some(link) = &mut self.cursor.link else {
@@ -597,6 +644,9 @@ impl Editor {
 
     /// Let go. False when no connector was being drawn.
     pub(super) fn link_up(&mut self, ui: &EditorWindow, p: Point, shift: bool) -> Result<bool> {
+        if self.bend_up(ui, p, shift)? {
+            return Ok(true);
+        }
         let Some(link) = self.cursor.link else {
             return Ok(self.cursor.connecting);
         };
@@ -635,6 +685,7 @@ impl Editor {
 
     /// The press became something else, such as a right click.
     pub(super) fn link_cancel(&mut self, ui: &EditorWindow) -> Result<()> {
+        self.cursor.bend = None;
         if self.cursor.connecting {
             return Ok(());
         }
@@ -667,9 +718,10 @@ impl Editor {
             return Ok(());
         }
         let layer = ui.get_layer() as usize;
+        let kind = self.kind_between(link.fixed, to);
         let id = self
             .session
-            .connect(self.page, layer, link.fixed, to, LOOK, "")?;
+            .connect(self.page, layer, link.fixed, to, kind, "")?;
         let offer = match to {
             Terminal::Point(x, y) => {
                 let from = self.place_of(link.fixed).unwrap_or((x, y));
@@ -762,7 +814,7 @@ impl Editor {
         let layer = ui.get_layer() as usize;
         let (_, node) =
             self.session
-                .connect_new(self.page, layer, offer.from, (kind, b), like, LOOK)?;
+                .connect_new(self.page, layer, offer.from, (kind, b), like, self.kind)?;
         self.cursor = Cursor {
             nodes: vec![node],
             ..Default::default()
@@ -777,6 +829,8 @@ impl Editor {
         // One press leaves the connector tool, also after the first shape.
         std::mem::take(&mut c.connecting)
             | c.link.take().is_some()
+            | c.bend.take().is_some()
+            | c.grip.take().is_some()
             | c.offer.take().is_some()
             | c.drag.take().is_some()
             | c.marquee.take().is_some()
@@ -861,6 +915,9 @@ impl Editor {
             list.get(next).copied()
         };
         if self.cursor.connecting {
+            if matches!(key, Nav::Later | Nav::Earlier) {
+                return Ok(false);
+            }
             let source = match self.cursor.link.map(|l| l.fixed) {
                 Some(Terminal::Node(id, _)) => Some(id),
                 _ => None,
@@ -904,6 +961,9 @@ impl Editor {
             return Ok(true);
         }
         let Some((dx, dy)) = dir else {
+            if matches!(key, Nav::Later | Nav::Earlier) {
+                return Ok(self.walk_grips(key == Nav::Earlier));
+            }
             if key == Nav::Accept {
                 return Ok(false);
             }
@@ -938,6 +998,9 @@ impl Editor {
             (grid, true) => grid * 5.,
         };
         self.cursor.offer = None;
+        if self.nudge_grip(dx * step, dy * step)? {
+            return Ok(true);
+        }
         if let Some(edge) = self.cursor.edge {
             self.session
                 .move_edge(self.page, edge, dx * step, dy * step)?;
@@ -975,6 +1038,9 @@ impl Editor {
                 (_, true) => format!("توصيل من {to}"),
                 (_, false) => format!("Connect from {to}"),
             };
+        }
+        if let Some(part) = self.describe_grip(rtl) {
+            return part;
         }
         if let Some(edge) = self.drawn_edge() {
             let end = |t: Option<(u64, Port)>| {

@@ -1069,6 +1069,21 @@ impl ArcCurve {
         (a.0 + (b.0 - a.0) * frac, a.1 + (b.1 - a.1) * frac)
     }
 
+    /// The arc length of the place on the curve that is nearest to `p`.
+    fn nearest(&self, p: (f32, f32)) -> f32 {
+        let mut best = (f32::INFINITY, 0.);
+        for (w, s) in self.pts.windows(2).zip(&self.cum) {
+            let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+            let len = dx.hypot(dy).max(1e-6);
+            let t = (((p.0 - w[0].0) * dx + (p.1 - w[0].1) * dy) / len).clamp(0., len);
+            let gap = (p.0 - w[0].0 - dx * t / len).hypot(p.1 - w[0].1 - dy * t / len);
+            if gap < best.0 {
+                best = (gap, s + t);
+            }
+        }
+        best.1
+    }
+
     /// Append the sub-polyline spanning arc length `[s0, s1]` directly into `pb` with zero
     /// intermediate heap allocations.
     fn push_slice(&self, s0: f32, s1: f32, pb: &mut PathBuilder) {
@@ -1296,6 +1311,185 @@ fn subtract_label_gap(arc: &ArcCurve, s0: f32, s1: f32, gap_box: Option<Box2>) -
         out.push((b, s1));
     }
     out
+}
+
+/// Find where connectors with a jump style cross the ones below them, as
+/// draw.io does. The lines come in stacking order.
+pub(crate) fn mark_crossings(mut lines: Vec<(&[(f32, f32)], &mut Stroke)>) {
+    type Point = (f32, f32);
+    // More than any real drawing needs. Beyond it, lines cross without jumps.
+    let mut work = 4_000_000usize;
+    let drawn: Vec<(Vec<Point>, Box2)> = lines
+        .iter()
+        .map(|(points, stroke)| {
+            let points = match stroke.curve {
+                ConnectorCurve::Straight | ConnectorCurve::Rounded { .. } => {
+                    let mut runs: Vec<Point> = Vec::with_capacity(points.len());
+                    for &p in *points {
+                        // A bend on a straight run is not a corner.
+                        while let [.., a, b] = runs[..]
+                            && off_segment(b, a, p) < 1.
+                        {
+                            runs.pop();
+                        }
+                        runs.push(p);
+                    }
+                    runs
+                }
+                _ => drawn_points(points, stroke.curve),
+            };
+            let around = bounds_of(&points);
+            (points, around)
+        })
+        .collect();
+    let apart = |a: &Box2, b: &Box2| {
+        a.x > b.x + b.w || b.x > a.x + a.w || a.y > b.y + b.h || b.y > a.y + a.h
+    };
+    for i in 1..lines.len() {
+        let stroke = &mut lines[i].1;
+        if stroke.jump.is_none() || stroke.width <= 0. {
+            continue;
+        }
+        let (own, around) = &drawn[i];
+        let mut found: Vec<Point> = Vec::new();
+        for leg in own.windows(2) {
+            let (p, q) = (leg[0], leg[1]);
+            let near = bounds_of(leg);
+            let mut here: Vec<(f32, Point)> = Vec::new();
+            for (other, reach) in &drawn[..i] {
+                if apart(around, reach) || apart(&near, reach) {
+                    continue;
+                }
+                let Some(left) = work.checked_sub(other.len()) else {
+                    return;
+                };
+                work = left;
+                for (k, w) in other.windows(2).enumerate() {
+                    let Some(at) = meet(p, q, w[0], w[1]) else {
+                        continue;
+                    };
+                    let far =
+                        |a: Point, b: Point| (a.0 - b.0).abs() > 0.5 || (a.1 - b.1).abs() > 0.5;
+                    let on = |a: Option<&Point>| a.is_some_and(|a| off_line(*a, p, q) <= 0.5);
+                    // Two lines that run on top of each other do not cross.
+                    let along = (k > 0 && on(other.get(k - 1)) && on(Some(&w[0])))
+                        || (on(other.get(k + 2)) && on(Some(&w[1])));
+                    if far(at, p) && far(at, q) && !along && here.iter().all(|(_, b)| far(at, *b)) {
+                        here.push(((at.0 - p.0).hypot(at.1 - p.1), at));
+                    }
+                }
+            }
+            here.sort_by(|a, b| a.0.total_cmp(&b.0));
+            found.extend(here.into_iter().map(|(_, at)| at));
+        }
+        stroke.crossings = found;
+    }
+}
+
+fn bounds_of(points: &[(f32, f32)]) -> Box2 {
+    let (mut l, mut t, mut r, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in points {
+        (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
+    }
+    Box2::new(l, t, r - l, b - t)
+}
+
+fn off_line(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    ((p.0 - a.0) * dy - (p.1 - a.1) * dx).abs() / dx.hypot(dy).max(1e-6)
+}
+
+fn off_segment(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0., 1.);
+    (p.0 - a.0 - dx * t).hypot(p.1 - a.1 - dy * t)
+}
+
+/// Where two segments cross. None when they are parallel.
+fn meet(a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32)) -> Option<(f32, f32)> {
+    let (u, v) = ((b.0 - a.0, b.1 - a.1), (d.0 - c.0, d.1 - c.1));
+    let det = u.0 * v.1 - u.1 * v.0;
+    if det.abs() < 1e-6 {
+        return None;
+    }
+    let (x, y) = (c.0 - a.0, c.1 - a.1);
+    let s = (x * v.1 - y * v.0) / det;
+    let t = (x * u.1 - y * u.0) / det;
+    ((0. ..=1.).contains(&s) && (0. ..=1.).contains(&t)).then_some((a.0 + u.0 * s, a.1 + u.1 * s))
+}
+
+/// The parts of a line that a jump takes the place of, in order.
+fn jump_spans(arc: &ArcCurve, stroke: &Stroke, open: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    let Some(jump) = stroke.jump.filter(|_| !stroke.crossings.is_empty()) else {
+        return Vec::new();
+    };
+    let half = (jump.size - 2.) / 2. + stroke.width;
+    let mut places: Vec<f32> = stroke.crossings.iter().map(|p| arc.nearest(*p)).collect();
+    places.sort_by(f32::total_cmp);
+    let mut spans: Vec<(f32, f32)> = Vec::with_capacity(places.len());
+    for s in places {
+        let (from, to) = (s - half, s + half);
+        if spans.last().is_none_or(|last| last.1 < from)
+            && open.iter().any(|(a, b)| from > *a && to < *b)
+        {
+            spans.push((from, to));
+        }
+    }
+    spans
+}
+
+fn cut_spans(open: Vec<(f32, f32)>, spans: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    let mut out = Vec::with_capacity(open.len() + spans.len());
+    for (mut from, to) in open {
+        for &(a, b) in spans {
+            if a > from && b < to {
+                out.push((from, a));
+                from = b;
+            }
+        }
+        out.push((from, to));
+    }
+    out
+}
+
+/// draw.io's shapes for passing over another line.
+fn jump_path(arc: &ArcCurve, (from, to): (f32, f32), stroke: &Stroke) -> Option<Path> {
+    let kind = stroke.jump?.kind;
+    let (p, q) = (arc.sample_at(from), arc.sample_at(to));
+    let n = ((q.0 - p.0) / 2., (q.1 - p.1) / 2.);
+    let len = n.0.hypot(n.1);
+    if len < 0.01 {
+        return None;
+    }
+    let up = n.0.round() < 0. || (n.0.round() == 0. && n.1.round() <= 0.);
+    let f = if up { 1. } else { -1. };
+    let side = (-n.1 * f, n.0 * f);
+    // A short piece of the line itself closes the corner at each end.
+    let lead = (n.0 / len * stroke.width / 2., n.1 / len * stroke.width / 2.);
+    let mut pb = PathBuilder::new();
+    match kind {
+        crate::JumpKind::Gap => return None,
+        crate::JumpKind::Line => {
+            for at in [p, q] {
+                pb.move_to(at.0 - side.0, at.1 - side.1);
+                pb.line_to(at.0 + side.0, at.1 + side.1);
+            }
+        }
+        crate::JumpKind::Sharp | crate::JumpKind::Arc => {
+            pb.move_to(p.0 - lead.0, p.1 - lead.1);
+            pb.line_to(p.0, p.1);
+            if kind == crate::JumpKind::Sharp {
+                pb.line_to(p.0 + side.0, p.1 + side.1);
+                pb.line_to(q.0 + side.0, q.1 + side.1);
+                pb.line_to(q.0, q.1);
+            } else {
+                let (x, y) = (side.0 * 1.3, side.1 * 1.3);
+                pb.cubic_to(p.0 + x, p.1 + y, q.0 + x, q.1 + y, q.0, q.1);
+            }
+            pb.line_to(q.0 + lead.0, q.1 + lead.1);
+        }
+    }
+    pb.finish()
 }
 
 struct DashEmitCfg<'a> {
@@ -1824,7 +2018,8 @@ pub(crate) fn build_geometry(
 
     // Fast path for the common case: 2-point straight solid connector without label gap.
     // Avoids all ArcCurve Vec allocations on large diagrams (1,000+ connectors).
-    if points.len() == 2 && !is_curved && !is_dashed && stroke.label_gap.is_none() {
+    let plain = stroke.label_gap.is_none() && stroke.crossings.is_empty();
+    if points.len() == 2 && !is_curved && !is_dashed && plain {
         let (p0, p1) = (points[0], points[1]);
         let dx = p1.0 - p0.0;
         let dy = p1.1 - p0.1;
@@ -2052,11 +2247,14 @@ pub(crate) fn build_geometry(
     let shaft_s1 = (e_tip_pos - (trim_e + dash_pad_e) * trim_scale).max(shaft_s0);
 
     let intervals = subtract_label_gap(&arc, shaft_s0, shaft_s1, stroke.label_gap);
+    let jumps = jump_spans(&arc, stroke, &intervals);
+    let intervals = cut_spans(intervals, &jumps);
     let mut shaft_paths = Vec::with_capacity(intervals.len().max(1));
 
     // SVG can express an unfitted, uninterrupted pattern directly. Use the
     // same full-length budget as raster output, including the solid fallback.
-    let native = native_dash && is_dashed && !stroke.sleek && stroke.label_gap.is_none();
+    let whole = stroke.label_gap.is_none() && jumps.is_empty();
+    let native = native_dash && is_dashed && !stroke.sleek && whole;
     let mut pre_dashed = is_dashed;
     if native {
         let repeat = if stroke.dash.len().is_multiple_of(2) {
@@ -2074,7 +2272,7 @@ pub(crate) fn build_geometry(
         }
     } else if is_dashed {
         let mut pb = PathBuilder::new();
-        if !stroke.sleek && stroke.label_gap.is_some() {
+        if !stroke.sleek && !whole {
             let mut budget = MAX_DASH_SUBPATHS;
             // Keep imported draw.io dash phase continuous across label gaps.
             emit_fitted_dashes(
@@ -2142,6 +2340,8 @@ pub(crate) fn build_geometry(
             }
         }
     }
+
+    shaft_paths.extend(jumps.iter().filter_map(|j| jump_path(&arc, *j, stroke)));
 
     let shaft_cap = if stroke.sleek {
         LineCap::Round

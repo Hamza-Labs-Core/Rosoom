@@ -65,6 +65,22 @@ pub enum ConnectorCurve {
     /// Single smooth cubic Bezier curve (`[start, c1, c2, end]`).
     SmoothCubic,
 }
+/// draw.io's `jumpStyle` and `jumpSize`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Jump {
+    pub kind: JumpKind,
+    pub size: f32,
+}
+impl Jump {
+    pub const SIZE: f32 = 6.;
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JumpKind {
+    Arc,
+    Gap,
+    Sharp,
+    Line,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum FillRule {
     #[default]
@@ -177,6 +193,9 @@ pub struct Stroke {
     pub curve: ConnectorCurve,
     /// Transparent cutout rectangle along the shaft behind a centered edge label.
     pub label_gap: Option<Box2>,
+    /// How this connector passes over the ones below it, and where it meets them.
+    pub jump: Option<Jump>,
+    pub crossings: Vec<(f32, f32)>,
     /// Use Rosoom's refined slim slightly-rounded arrowheads and fitted round-cap dashes.
     pub sleek: bool,
     /// Preserve fractional border coverage on imported shapes.
@@ -205,6 +224,8 @@ impl Default for Stroke {
             end_arrow: false,
             curve: ConnectorCurve::Straight,
             label_gap: None,
+            jump: None,
+            crossings: vec![],
             sleek: false,
             preserve_border: false,
         }

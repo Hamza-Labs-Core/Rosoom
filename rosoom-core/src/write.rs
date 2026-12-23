@@ -941,6 +941,19 @@ pub(crate) fn canonical_page(
             Some(false) => edge_style.push_str("rounded=0;"),
             None => {}
         }
+        if edge.auto_route {
+            let mark = crate::edit::route_mark(&edge.waypoints);
+            edge_style.push_str(&format!("rosoomRoute={mark};"));
+        }
+        if let Some(jump) = edge.stroke.jump {
+            let kind = match jump.kind {
+                crate::JumpKind::Arc => "arc",
+                crate::JumpKind::Gap => "gap",
+                crate::JumpKind::Sharp => "sharp",
+                crate::JumpKind::Line => "line",
+            };
+            edge_style.push_str(&format!("jumpStyle={kind};jumpSize={};", jump.size));
+        }
         let mut controls = edge.waypoints.clone();
         if edge.curved {
             edge_style.push_str("curved=1;");
@@ -950,12 +963,12 @@ pub(crate) fn canonical_page(
             if controls.is_empty() {
                 // diagrams.net needs explicit control points even for automatic curves.
                 let met = crate::edit::ends(edge, |id| page.nodes.iter().find(|n| n.id == id));
-                let [vs, ve] = met.map(|end| end.is_some_and(|e| e.port.is_vertical()));
+                let ways = crate::edit::ways(met, |id| page.nodes.iter().find(|n| n.id == id));
                 if let (Some(a), Some(b)) = (
                     met[0].map(|e| e.at).or(edge.from_point),
                     met[1].map(|e| e.at).or(edge.to_point),
                 ) {
-                    controls.extend(crate::edit::curve_controls(a, b, vs, ve));
+                    controls.extend(crate::edit::curve_controls(a, b, ways));
                     edge_style.push_str("rosoomAutoCurve=1;");
                 }
             }

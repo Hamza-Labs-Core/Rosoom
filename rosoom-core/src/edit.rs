@@ -744,6 +744,8 @@ pub struct DiagramEdge {
     pub(crate) local_waypoints: Option<std::sync::Arc<[(f32, f32)]>>,
     pub(crate) from_fixing: Fixing,
     pub(crate) to_fixing: Fixing,
+    /// The bends are Rosoom's own: it finds them again when a shape moves.
+    pub(crate) auto_route: bool,
     pub group_id: Option<u64>,
     pub id: u64,
     pub from_node: Option<(u64, Port)>,
@@ -900,6 +902,22 @@ impl DiagramSession {
             redo_stack: VecDeque::new(),
             history_bytes: 0,
         })
+    }
+
+    /// A session of one page, for trying an edit out.
+    fn of_page(page: DiagramPage) -> Self {
+        Self {
+            pages: vec![page],
+            around: Default::default(),
+            next_id: u64::MAX / 2,
+            revision: 0,
+            next_revision: 1,
+            saved_revision: 0,
+            import_simplified: false,
+            undo_stack: VecDeque::new(),
+            redo_stack: VecDeque::new(),
+            history_bytes: 0,
+        }
     }
 
     /// Import the supported diagrams.net subset without creating undo checkpoints.
@@ -1207,6 +1225,11 @@ impl DiagramSession {
         let idx = self.edge_index(page, id)?;
         self.checkpoint();
         let e = &mut self.pages[page].edges[idx];
+        if e.auto_route {
+            e.waypoints.clear();
+            e.local_waypoints = None;
+            e.auto_route = false;
+        }
         e.curved = curved;
         // An imported elbow retains its orientation while the curve is active.
         e.orthogonal = !curved && e.elbow_vertical.is_none();
@@ -1973,6 +1996,7 @@ impl DiagramSession {
             node.source_style = node.source_style.to_string().into();
         }
         node.bounds = new_bounds;
+        self.pages[page_idx].settle(&[node_id]);
         Ok(())
     }
 
@@ -2007,6 +2031,7 @@ impl DiagramSession {
             for i in positions {
                 self.pages[page_idx].nodes[i].rotation_deg = degrees.rem_euclid(360.);
             }
+            self.pages[page_idx].settle(ids);
         }
         Ok(())
     }
@@ -2403,14 +2428,26 @@ impl DiagramSession {
         (orthogonal, curved): (bool, bool),
         label: impl Into<String>,
     ) -> Result<u64> {
-        self.connect(
+        let kind = match (curved, orthogonal) {
+            (true, _) => RouteKind::Curved,
+            (_, true) => RouteKind::RightAngled,
+            _ => RouteKind::Straight,
+        };
+        let id = self.connect(
             page_idx,
             layer,
             Terminal::Node(from.0, from.1),
             Terminal::Node(to.0, to.1),
-            (orthogonal, curved),
+            kind,
             label,
-        )
+        )?;
+        if let Some(edge) = self.pages[page_idx].edges.last_mut() {
+            // Drawings made by a program keep draw.io's own routes.
+            edge.auto_route = false;
+            edge.waypoints.clear();
+            edge.rounded = None;
+        }
+        Ok(id)
     }
 
     pub fn set_node_ink(&mut self, page: usize, id: u64, ink: Color) -> Result<()> {
@@ -2666,10 +2703,8 @@ impl DiagramPage {
                     .collect()
             });
         }
-        if a != b && !e.waypoints.is_empty() {
-            e.waypoints.clear();
-            e.orthogonal = true;
-        } else if a != (0., 0.) {
+        // With one end held, the bends stay where they were put.
+        if a == b && a != (0., 0.) {
             for (x, y) in &mut e.waypoints {
                 *x += a.0;
                 *y += a.1;
@@ -2748,16 +2783,32 @@ impl DiagramPage {
         moves: &HashMap<u64, (f32, f32)>,
         positions: &HashMap<u64, Box2>,
     ) -> Result<()> {
+        let places: HashMap<u64, Box2> = if self.edges.iter().any(|e| e.auto_route) {
+            let moved = delta.nodes.iter().map(|(i, b, ..)| (self.nodes[*i].id, *b));
+            moved.collect()
+        } else {
+            HashMap::new()
+        };
+        let scene = (!places.is_empty()).then(|| Scene::new(self, &places));
         for (i, e) in self.edges.iter().enumerate() {
-            if ![e.group_id, e.from_node.map(|t| t.0), e.to_node.map(|t| t.0)]
+            let scene = scene.as_ref().filter(|_| e.auto_route);
+            let joined = [e.group_id, e.from_node.map(|t| t.0), e.to_node.map(|t| t.0)]
                 .into_iter()
                 .flatten()
-                .any(|id| moves.contains_key(&id))
+                .any(|id| moves.contains_key(&id));
+            if !joined && !scene.is_some_and(|s| self.layers[e.layer].editable() && s.disturbed(e))
             {
                 continue;
             }
             let mut updated = e.clone();
             Self::translate_edge(&mut updated, moves, positions)?;
+            if let Some(scene) = scene.filter(|s| !s.carried(&updated)) {
+                let bends = scene.bends(&updated);
+                if bends != updated.waypoints {
+                    updated.waypoints = bends;
+                    updated.local_waypoints = None;
+                }
+            }
             if updated != *e {
                 delta.edges.push((i, updated));
             }
@@ -2823,6 +2874,8 @@ impl DiagramPage {
         for e in &mut page.edges {
             Self::translate_edge(e, &moves, &positions)?;
         }
+        let moved: Vec<u64> = moves.into_keys().collect();
+        page.settle(&moved);
         Ok(page)
     }
     pub(crate) fn parent_first(&self) -> Result<Vec<&DiagramNode>> {
@@ -3059,6 +3112,9 @@ impl std::hash::Hasher for IdHasher {
     }
 }
 
+/// The shapes at both ends, and where the connector meets them.
+type Attached<'a> = [Option<(&'a DiagramNode, End)>; 2];
+
 /// Resolve the connectors in `only`, or all of them, with or without labels.
 fn resolve_connectors(
     dp: &DiagramPage,
@@ -3086,7 +3142,7 @@ fn resolve_connectors(
         .collect();
     let mut sites: Vec<Option<Site>> = Vec::new();
     sites.resize_with(dp.nodes.len(), || None);
-    let met: Vec<[Option<(&DiagramNode, End)>; 2]> = visible
+    let met: Vec<(Attached<'_>, Vec<(f32, f32)>)> = visible
         .iter()
         .map(|(_, edge)| {
             let at = [edge.from_node, edge.to_node]
@@ -3094,8 +3150,9 @@ fn resolve_connectors(
             for i in at.into_iter().flatten() {
                 sites[i].get_or_insert_with(|| Site::of(&dp.nodes[i]));
             }
-            let met = ends_on(edge, at.map(|i| i.and_then(|i| sites[i].as_ref())));
-            std::array::from_fn(|k| Some((&dp.nodes[at[k]?], met[k]?)))
+            let met = met_on(edge, at.map(|i| i.and_then(|i| sites[i].as_ref())));
+            let ends = std::array::from_fn(|k| Some((&dp.nodes[at[k]?], met.ends[k]?)));
+            (ends, met.bends)
         })
         .collect();
     let attach = |end: Option<(&DiagramNode, End)>| -> Option<crate::arrow::PortAttachment> {
@@ -3114,7 +3171,7 @@ fn resolve_connectors(
     let multi_inputs: Vec<crate::arrow::MultiEdgeInput> = visible
         .iter()
         .zip(&met)
-        .map(|((_, edge), met)| crate::arrow::MultiEdgeInput {
+        .map(|((_, edge), (met, _))| crate::arrow::MultiEdgeInput {
             from: attach(met[0]),
             to: attach(met[1]),
             from_point: edge.from_point,
@@ -3126,11 +3183,11 @@ fn resolve_connectors(
     let resolved = crate::arrow::resolve_shared_endpoints(&multi_inputs);
 
     let mut staged = Vec::with_capacity(visible.len());
-    for (vis_idx, &(_, edge)) in visible.iter().enumerate() {
+    for ((vis_idx, &(_, edge)), (met, mut bends)) in visible.iter().enumerate().zip(met) {
         let mut stroke = edge.stroke.clone();
         stroke.sleek = edge.sleek;
 
-        let [start_node, end_node] = met[vis_idx].map(|end| end.map(|(n, e)| (n, e.port, e.at)));
+        let [start_node, end_node] = met.map(|end| end.map(|(n, e)| (n, e.port, e.at)));
 
         let (start_pt, s_inset, suppress_s_arrow) =
             if let Some(&ov) = resolved.start_overrides.get(&vis_idx) {
@@ -3164,6 +3221,23 @@ fn resolve_connectors(
             continue;
         }
 
+        if edge.orthogonal && !bends.is_empty() {
+            // Connectors that share a side are spread along it: the first
+            // and last corners go with their ends.
+            let last = bends.len() - 1;
+            for (node, at, i) in [(start_node, start_pt, 0), (end_node, end_pt, last)] {
+                if let Some((.., was)) = node
+                    && was != at
+                {
+                    if bends[i].1 == was.1 {
+                        bends[i].1 = at.1;
+                    } else if bends[i].0 == was.0 {
+                        bends[i].0 = at.0;
+                    }
+                }
+            }
+        }
+
         stroke.start_inset = s_inset;
         stroke.end_inset = e_inset;
         if suppress_s_arrow {
@@ -3183,20 +3257,20 @@ fn resolve_connectors(
             drawio_elbow(a.bounds, b.bounds, vertical, &edge.waypoints)
         } else if edge.curved {
             if edge.waypoints.is_empty() {
-                let vs = start_node.is_some_and(|(_, p, _)| p.is_vertical());
-                let ve = end_node.is_some_and(|(_, p, _)| p.is_vertical());
-                let [c1, c2] = curve_controls(start_pt, end_pt, vs, ve);
+                let ways = [start_node, end_node]
+                    .map(|end| end.map_or(Way::default(), |(n, p, _)| way(p, n.rotation_deg)));
+                let [c1, c2] = curve_controls(start_pt, end_pt, ways);
                 stroke.curve = ConnectorCurve::SmoothCubic;
                 vec![start_pt, c1, c2, end_pt]
             } else {
                 stroke.curve = ConnectorCurve::Curved;
-                let mut pts = Vec::with_capacity(edge.waypoints.len() + 2);
+                let mut pts = Vec::with_capacity(bends.len() + 2);
                 pts.push(start_pt);
-                pts.extend_from_slice(&edge.waypoints);
+                pts.extend(bends);
                 pts.push(end_pt);
                 pts
             }
-        } else if edge.orthogonal && edge.waypoints.is_empty() {
+        } else if edge.orthogonal && bends.is_empty() {
             let start_dir = start_node.and_then(|(n, p, _)| {
                 let (rx, ry) = p.drawio_ratio();
                 port_exit_dir(rx, ry, n.rotation_deg)
@@ -3214,9 +3288,9 @@ fn resolve_connectors(
             pts.push(end_pt);
             pts
         } else {
-            let mut pts = Vec::with_capacity(edge.waypoints.len() + 2);
+            let mut pts = Vec::with_capacity(bends.len() + 2);
             pts.push(start_pt);
-            pts.extend_from_slice(&edge.waypoints);
+            pts.extend(bends);
             pts.push(end_pt);
             pts
         };
@@ -3336,6 +3410,10 @@ fn resolve_connectors(
             label: None,
         });
     }
+    if out.iter().any(|c| c.stroke.jump.is_some()) {
+        let lines = out.iter_mut().map(|c| (&c.points[..], &mut c.stroke));
+        crate::arrow::mark_crossings(lines.collect());
+    }
     out
 }
 
@@ -3389,7 +3467,9 @@ pub(crate) fn drawio_elbow(
 
 pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec<(f32, f32)> {
     let find = |id: u64| page.nodes.iter().find(|n| n.id == id);
-    let met = ends(edge, find);
+    let sites =
+        [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| find(id)).map(Site::of));
+    let Met { ends: met, bends } = met_on(edge, sites.each_ref().map(Option::as_ref));
     let [start_info, end_info] = met.map(|end| {
         let end = end?;
         let n = find(end.id)?;
@@ -3400,7 +3480,12 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
             rotated_aabb(n.bounds, n.rotation_deg),
         ))
     });
-    let [vertical_start, vertical_end] = met.map(|e| e.is_some_and(|e| e.port.is_vertical()));
+    let ways = [0, 1].map(|i| {
+        (
+            [start_info, end_info][i].and_then(|(_, d, _)| d),
+            met[i].is_some_and(|e| e.port.is_vertical()),
+        )
+    });
     if let (Some(vertical), Some((_, _, a)), Some((_, _, b))) =
         (edge.elbow_vertical, start_info, end_info)
         && !edge.curved
@@ -3417,9 +3502,9 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     if edge.curved
         && let (Some(a), Some(b)) = (start, end)
     {
-        return curve(a, b, &edge.waypoints, vertical_start, vertical_end);
+        return curve(a, b, &bends, ways);
     }
-    if edge.orthogonal && edge.waypoints.is_empty() {
+    if edge.orthogonal && bends.is_empty() {
         if let (Some(s), Some(e)) = (start, end) {
             let start_dir = start_info.and_then(|(_, d, _)| d);
             let end_dir = end_info.and_then(|(_, d, _)| d);
@@ -3430,7 +3515,7 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
             ));
         }
     } else {
-        pts.extend_from_slice(&edge.waypoints);
+        pts.extend(bends);
     }
     if let Some(e) = end {
         pts.push(e);
@@ -3456,13 +3541,66 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     pts
 }
 
-pub(crate) fn curve_controls(
+/// The way a connector leaves one end, and whether it does so upright.
+pub(crate) type Way = (Option<PortDir>, bool);
+
+pub(crate) fn way(port: Port, turn: f32) -> Way {
+    let (x, y) = port.drawio_ratio();
+    (port_exit_dir(x, y, turn), port.is_vertical())
+}
+
+/// The two points that shape an automatic curve.
+pub(crate) fn curve_controls(a: (f32, f32), b: (f32, f32), ways: [Way; 2]) -> [(f32, f32); 2] {
+    let [(from, upright_start), (to, upright_end)] = ways;
+    if let Some(d) = from.filter(|_| from == to) {
+        // Both sides face the same way: bow out past the farther one instead
+        // of running flat along the shapes.
+        let (upright, sign) = match d {
+            PortDir::East => (false, 1.),
+            PortDir::West => (false, -1.),
+            PortDir::South => (true, 1.),
+            PortDir::North => (true, -1.),
+        };
+        let (along, across) = if upright {
+            ([a.1, b.1], (a.0 - b.0).abs())
+        } else {
+            ([a.0, b.0], (a.1 - b.1).abs())
+        };
+        let far = (along[0] * sign).max(along[1] * sign) + (across * 0.25).clamp(24., 80.);
+        return if upright {
+            [(a.0, far * sign), (b.0, far * sign)]
+        } else {
+            [(far * sign, a.1), (far * sign, b.1)]
+        };
+    }
+    crate::arrow::curve_controls(a, b, upright_start, upright_end)
+}
+
+/// Did Rosoom write these bends for a curve that it shapes itself? The two
+/// points are there for diagrams.net.
+pub(crate) fn own_curve(
+    bends: &[(f32, f32)],
     a: (f32, f32),
     b: (f32, f32),
-    vertical_start: bool,
-    vertical_end: bool,
-) -> [(f32, f32); 2] {
-    crate::arrow::curve_controls(a, b, vertical_start, vertical_end)
+    ways: [Way; 2],
+) -> bool {
+    let [p, q] = *bends else {
+        return false;
+    };
+    let near = |[c1, c2]: [(f32, f32); 2]| {
+        let close =
+            |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() <= 0.6 && (p.1 - q.1).abs() <= 0.6;
+        close(p, c1) && close(q, c2)
+    };
+    let [vs, ve] = ways.map(|w| w.1);
+    let (dx, dy) = ((b.0 - a.0) * 0.5, (b.1 - a.1) * 0.5);
+    // The forms it had in earlier versions come after the one it has now.
+    near(curve_controls(a, b, ways))
+        || near(crate::arrow::curve_controls(a, b, vs, ve))
+        || near([
+            if vs { (a.0, a.1 + dy) } else { (a.0 + dx, a.1) },
+            if ve { (b.0, b.1 - dy) } else { (b.0 - dx, b.1) },
+        ])
 }
 
 // Bound tessellation independently of page dimensions and waypoint count.
@@ -3472,11 +3610,10 @@ pub(crate) fn curve(
     a: (f32, f32),
     b: (f32, f32),
     via: &[(f32, f32)],
-    vertical_start: bool,
-    vertical_end: bool,
+    ways: [Way; 2],
 ) -> Vec<(f32, f32)> {
     if via.is_empty() {
-        let [c1, c2] = curve_controls(a, b, vertical_start, vertical_end);
+        let [c1, c2] = curve_controls(a, b, ways);
         let steps = 48usize;
         let mut out = Vec::with_capacity(steps + 1);
         for j in 0..=steps {
@@ -3916,7 +4053,11 @@ mod tests {
 }
 
 mod connect;
+mod route;
 mod selection;
-pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends};
-use connect::{End, ends_on};
+pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends, ways};
+use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
+use route::Scene;
+pub use route::{Grip, RouteKind};
+pub(crate) use route::{is_route, right_angled, route_mark};

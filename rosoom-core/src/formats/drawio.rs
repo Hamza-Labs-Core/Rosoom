@@ -134,6 +134,15 @@ fn style(s: &str) -> Style<'_> {
         .filter_map(|pair| pair.split_once('='))
         .collect()
 }
+/// The style of a connector. `noEdgeStyle` puts its edge style out of use: the
+/// line runs straight from bend to bend.
+fn edge_style(s: &str) -> Style<'_> {
+    let mut st = style(s);
+    if st.get("noEdgeStyle") == Some(&"1") {
+        st.remove("edgeStyle");
+    }
+    st
+}
 
 /// What draw.io's own stylesheet (`styles/default.xml`, version 33.0.6) says
 /// about a key that a cell leaves out. The colours are its light page. Only the
@@ -910,7 +919,7 @@ fn model(
     let mut multi_inputs: Vec<crate::arrow::MultiEdgeInput> = Vec::new();
 
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
-        let st = style(field(c, "style").unwrap_or(""));
+        let st = edge_style(field(c, "style").unwrap_or(""));
         let resolve_end = |key: &str, x_key: &str, y_key: &str| -> Result<Endpoint> {
             if let Some(id) = field(c, key)
                 && let Some(&b) = boxes.get(id)
@@ -957,7 +966,7 @@ fn model(
         }
         let mut stroke = edge_stroke(&st);
         let is_sleek = st.get("rosoomAutoCurve") == Some(&"1");
-        let is_auto_curve = is_sleek && st.get("curved") == Some(&"1");
+        let mut is_auto_curve = is_sleek && st.get("curved") == Some(&"1");
         stroke.sleek = is_sleek;
         if is_sleek {
             if let Some(sz) = stroke.end_size {
@@ -1043,26 +1052,44 @@ fn model(
                 drawn,
             })
         });
-        let met = std::array::from_fn(|i| {
-            let (end, other) = [(&src, &dst), (&dst, &src)][i];
-            let Some(site) = &sites[i] else {
-                return (end.0, end.3, false);
-            };
+        let fixed = |site: &crate::edit::Site, i: usize| {
             let (x, y, off) = [
                 ("exitX", "exitY", "exitPerimeter"),
                 ("entryX", "entryY", "entryPerimeter"),
             ][i];
+            let ratio = |key: &str| st.get(key).and_then(|v| num(v).ok()).unwrap_or(0.5);
+            let port = parse_port(&st, x, y).unwrap_or(crate::edit::Port::Fraction(
+                ratio(x).to_bits(),
+                ratio(y).to_bits(),
+            ));
+            let fixing = crate::edit::Fixing {
+                off_border: st.get(off) == Some(&"0"),
+                ..Default::default()
+            };
+            (site.fixed(port, fixing), port.is_vertical())
+        };
+        if st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
+            && !waypoints.is_empty()
+            && !is_auto_curve
+        {
+            let end = |i: usize| {
+                let end = [&src, &dst][i];
+                match &sites[i] {
+                    Some(site) if !end.2 => (None, Some(site.around())),
+                    Some(site) => (Some(fixed(site, i).0), None),
+                    None => (Some(end.0), None),
+                }
+            };
+            waypoints = crate::edit::right_angled(&waypoints, [end(0), end(1)]);
+        }
+        let meet = |auto: bool, i: usize| {
+            let (end, other) = [(&src, &dst), (&dst, &src)][i];
+            let Some(site) = &sites[i] else {
+                return (end.0, end.3, false);
+            };
             if end.2 {
-                let ratio = |key: &str| st.get(key).and_then(|v| num(v).ok()).unwrap_or(0.5);
-                let port = parse_port(&st, x, y).unwrap_or(crate::edit::Port::Fraction(
-                    ratio(x).to_bits(),
-                    ratio(y).to_bits(),
-                ));
-                let fixing = crate::edit::Fixing {
-                    off_border: st.get(off) == Some(&"0"),
-                    ..Default::default()
-                };
-                return (site.fixed(port, fixing), end.3, port.is_vertical());
+                let (at, upright) = fixed(site, i);
+                return (at, end.3, upright);
             }
             let far = match &sites[1 - i] {
                 Some(site) if !other.2 => site.around(),
@@ -1078,7 +1105,7 @@ fn model(
                 waypoints.last()
             };
             // The bends of an automatic curve are where Rosoom put them.
-            let bend = bend.filter(|_| !is_auto_curve);
+            let bend = bend.filter(|_| !auto);
             let (port, at) = site.floating(look, bend.copied(), Some(far));
             let (x, y) = port.drawio_ratio();
             (
@@ -1086,7 +1113,16 @@ fn model(
                 crate::edit::port_exit_dir(x, y, site.turn),
                 port.is_vertical(),
             )
-        });
+        };
+        let mut met = [0, 1].map(|i| meet(is_auto_curve, i));
+        if is_auto_curve && !waypoints.is_empty() {
+            let ways = met.map(|end| (end.1, end.2));
+            if !crate::edit::own_curve(&waypoints, met[0].0, met[1].0, ways) {
+                // Bent by hand.
+                is_auto_curve = false;
+                met = [0, 1].map(|i| meet(false, i));
+            }
+        }
         raw_edges.push(RawEdge {
             cell: c,
             met,
@@ -1136,7 +1172,7 @@ fn model(
         }
         let start_pt = start_ov.map_or(met[0].0, |o| o.0);
         let end_pt = end_ov.map_or(met[1].0, |o| o.0);
-        let [vs, ve] = met.map(|end| end.2);
+        let ways = met.map(|end| (end.1, end.2));
         let mut points = Vec::new();
         if st.get("edgeStyle") == Some(&"elbowEdgeStyle")
             && waypoints.len() <= 1
@@ -1164,12 +1200,12 @@ fn model(
         if is_auto_curve && points.len() >= 2 {
             let a = points[0];
             let b = points[points.len() - 1];
-            let [c1, c2] = crate::arrow::curve_controls(a, b, vs, ve);
+            let [c1, c2] = crate::edit::curve_controls(a, b, ways);
             points = vec![a, c1, c2, b];
             stroke.curve = crate::ConnectorCurve::SmoothCubic;
             stroke.sleek = true;
         } else if st.get("curved") == Some(&"1") {
-            points = crate::edit::curve(points[0], points[points.len() - 1], &waypoints, vs, ve);
+            points = crate::edit::curve(points[0], points[points.len() - 1], &waypoints, ways);
         } else if st.get("rounded") != Some(&"0") && points.len() >= 3 {
             let radius = st
                 .get("arcSize")
@@ -1180,7 +1216,7 @@ fn model(
         }
         let id = field(c, "id").unwrap_or("");
         let label_pts = if stroke.curve == crate::ConnectorCurve::SmoothCubic && points.len() == 4 {
-            crate::edit::curve(points[0], points[3], &[], vs, ve)
+            crate::edit::curve(points[0], points[3], &[], ways)
         } else {
             points.clone()
         };
@@ -1194,6 +1230,11 @@ fn model(
             label_pts,
             stroke,
         });
+    }
+
+    if staged.iter().any(|e| e.stroke.jump.is_some()) {
+        let lines = staged.iter_mut().map(|e| (&e.points[..], &mut e.stroke));
+        crate::arrow::mark_crossings(lines.collect());
     }
 
     let need_spatial = staged.iter().any(|e| {
@@ -1381,12 +1422,28 @@ fn edge_stroke(st: &Style) -> Stroke {
         Some("ERzeroToMany") => Arrow::ErZeroToMany,
         _ => Arrow::Triangle,
     };
+    stroke.jump = match st.get("jumpStyle").copied() {
+        Some("arc") => Some(JumpKind::Arc),
+        Some("gap") => Some(JumpKind::Gap),
+        Some("sharp") => Some(JumpKind::Sharp),
+        Some("line") => Some(JumpKind::Line),
+        _ => None,
+    }
+    .map(|kind| Jump {
+        kind,
+        size: st
+            .get("jumpSize")
+            .and_then(|v| num(v).ok())
+            .unwrap_or(Jump::SIZE)
+            .clamp(2., 64.),
+    });
     stroke.start_kind = arrow("startArrow");
     stroke.end_kind = arrow("endArrow");
     stroke
 }
 
 use crate::edit::{DiagramEdge, DiagramNode, DiagramPage, NodeKind, Port};
+use crate::{Jump, JumpKind};
 
 fn direction(st: &Style) -> Option<bool> {
     match st.get("textDirection").copied() {
@@ -1786,7 +1843,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             }
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
-            let st = style(field(c, "style").unwrap_or_default());
+            let st = edge_style(field(c, "style").unwrap_or_default());
             let (dx, dy, layer) = parent_offset(c)?;
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
@@ -1952,6 +2009,12 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 }
             };
             keys.insert(key_offset(c), format!("e{next_id}"));
+            // Another program can bend the line and leave the key as it was.
+            let auto_route = st
+                .get("rosoomRoute")
+                .is_some_and(|mark| crate::edit::is_route(mark, &waypoints))
+                && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
+                && st.get("curved") != Some(&"1");
             let mut edge = DiagramEdge {
                 runs: runs.into(),
                 lost_formatting: false,
@@ -1988,37 +2051,20 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 layer,
                 curved: st.get("curved") == Some(&"1"),
                 rounded,
+                auto_route,
             };
             if is_sleek && edge.curved && edge.waypoints.len() == 2 {
                 // Rosoom wrote these two points for a curve it shapes itself.
                 let mut free = edge.clone();
                 free.waypoints.clear();
                 let met = crate::edit::ends(&free, |id| page.nodes.iter().find(|n| n.id == id));
-                let [vs, ve] = met.map(|end| end.is_some_and(|e| e.port.is_vertical()));
+                let ways = crate::edit::ways(met, |id| page.nodes.iter().find(|n| n.id == id));
                 if let (Some(a), Some(b)) = (
                     met[0].map(|e| e.at).or(free.from_point),
                     met[1].map(|e| e.at).or(free.to_point),
-                ) {
-                    let cur = crate::edit::curve_controls(a, b, vs, ve);
-                    let legacy_c1 = if vs {
-                        (a.0, a.1 + (b.1 - a.1) * 0.5)
-                    } else {
-                        (a.0 + (b.0 - a.0) * 0.5, a.1)
-                    };
-                    let legacy_c2 = if ve {
-                        (b.0, b.1 - (b.1 - a.1) * 0.5)
-                    } else {
-                        (b.0 - (b.0 - a.0) * 0.5, b.1)
-                    };
-                    let near = |p: (f32, f32), q: (f32, f32)| {
-                        (p.0 - q.0).abs() <= 0.6 && (p.1 - q.1).abs() <= 0.6
-                    };
-                    let bends = &edge.waypoints;
-                    if (near(bends[0], cur[0]) && near(bends[1], cur[1]))
-                        || (near(bends[0], legacy_c1) && near(bends[1], legacy_c2))
-                    {
-                        edge = free;
-                    }
+                ) && crate::edit::own_curve(&edge.waypoints, a, b, ways)
+                {
+                    edge = free;
                 }
             }
             page.edges.push(edge);
