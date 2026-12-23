@@ -1344,7 +1344,12 @@ fn editor_internal(
         let state_dirty = state.clone();
         crate::update::HostGuards {
             open_file_in_install_dir: Rc::new(move || {
-                state_dir.borrow().current_file_in_install_dir()
+                let state = state_dir.borrow();
+                if state.current_file_in_install_dir() {
+                    state.current_file.clone()
+                } else {
+                    None
+                }
             }),
             has_pending_edit: Rc::new(move || state_edit.borrow().has_active_edit()),
             session_is_dirty: Rc::new(move || state_dirty.borrow().session.is_dirty()),

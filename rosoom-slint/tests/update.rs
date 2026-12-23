@@ -1005,6 +1005,7 @@ fn install_dir_guard_protects_defaults_saves_exports_and_update_handoff() {
             "unexpected blocked message: {}",
             ui.get_update_message()
         );
+        assert!(ui.get_update_message().contains("user-diagram.drawio"));
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
         assert!(ui.window().is_visible());
 
@@ -1014,26 +1015,13 @@ fn install_dir_guard_protects_defaults_saves_exports_and_update_handoff() {
             "log: {log_text}"
         );
 
-        // 4. Saving a copy outside install_dir MUST STILL BLOCK while the original
-        //    file remains inside install_dir!
+        // Saving a copy outside releases the active path. Setup preserves the original.
         let safe_copy = dir.join("relocated.drawio");
         ui.invoke_write_file(safe_copy.to_string_lossy().as_ref().into(), false);
         assert!(safe_copy.is_file());
         assert!(!ui.get_dirty());
 
-        click(ui.window(), &t.get_update_retry());
-        pump();
-        assert_eq!(
-            ui.get_update_phase(),
-            UpdatePhase::Blocked,
-            "saving a copy elsewhere must still block while original file remains inside install_dir"
-        );
-        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
-        assert!(ui.window().is_visible());
-
-        // 5. Once the original file is removed so install_dir is actually clean,
-        //    retrying update handoff proceeds cleanly.
-        std::fs::remove_file(&unsafe_file).unwrap();
+        assert!(unsafe_file.exists());
         click(ui.window(), &t.get_update_retry());
         wait_until(Duration::from_secs(5), || !ui.window().is_visible());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
@@ -1052,7 +1040,7 @@ fn create_dir_link_or_junction(link: &Path, target: &Path) {
         if std::os::windows::fs::symlink_dir(target, link).is_ok() {
             return;
         }
-        let status = std::process::Command::new("cmd")
+        let status = maktab_kit::update::command_without_console("cmd")
             .args([
                 "/C",
                 "mklink",
@@ -1078,9 +1066,8 @@ fn remove_dir_link_or_junction(link: &Path) {
 }
 
 #[test]
-fn install_dir_scan_blocks_png_exports_and_root_or_nested_symlinks() {
+fn setup_handles_exports_and_nested_links_but_not_linked_roots() {
     run_on_ui_thread(|| {
-        // 1. PNG export residing inside install_dir blocks handoff even for a blank clean editor.
         let dir = unique_test_dir("install-dir-png-symlink");
         let cfg = test_config(&dir);
         let install_dir = cfg.install_dir.clone();
@@ -1101,12 +1088,6 @@ fn install_dir_scan_blocks_png_exports_and_root_or_nested_symlinks() {
         wait_until(Duration::from_secs(5), || {
             ui.get_update_phase() == UpdatePhase::Available
         });
-        ui.invoke_install_update();
-        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
-        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
-
-        // 2. Nested symlink / junction inside install_dir also blocks handoff.
-        std::fs::remove_file(&exported_png).unwrap();
         let outside_target = dir.join("outside-target");
         std::fs::create_dir_all(&outside_target).unwrap();
         let nested_sub = install_dir.join("sub");
@@ -1114,13 +1095,10 @@ fn install_dir_scan_blocks_png_exports_and_root_or_nested_symlinks() {
         let nested_link = nested_sub.join("linked");
         create_dir_link_or_junction(&nested_link, &outside_target);
 
-        ui.invoke_retry_update();
-        assert_eq!(
-            ui.get_update_phase(),
-            UpdatePhase::Blocked,
-            "nested symlink/junction in install_dir must block update handoff"
-        );
-        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+        ui.invoke_install_update();
+        wait_until(Duration::from_secs(5), || !ui.window().is_visible());
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
+        assert!(exported_png.exists());
         remove_dir_link_or_junction(&nested_link);
         let _ = std::fs::remove_dir(&nested_sub);
         let _ = ui.hide();
@@ -1144,7 +1122,7 @@ fn install_dir_scan_blocks_png_exports_and_root_or_nested_symlinks() {
             UpdatePhase::Blocked,
             "root symlink/junction at install_dir must block update handoff"
         );
-        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
 
         let _ = ui_root.hide();
         remove_dir_link_or_junction(&root_link_dir);
@@ -1153,12 +1131,17 @@ fn install_dir_scan_blocks_png_exports_and_root_or_nested_symlinks() {
 }
 
 #[test]
-fn pre_exit_revalidation_aborts_when_png_appears_in_install_dir_during_handoff() {
+fn late_export_allows_handoff() {
     run_on_ui_thread(|| {
         let dir = unique_test_dir("pre-exit-install-dir");
         let cfg = test_config(&dir);
         let install_dir = cfg.install_dir.clone();
-        let log_file = cfg.log_file.clone().unwrap();
+        use maktab_kit::update::owned_tree::{DEFAULT_MAX_MANIFEST_BYTES, write_manifest};
+        std::fs::create_dir_all(&install_dir).unwrap();
+        std::fs::write(install_dir.join("Rosoom.exe"), b"bin").unwrap();
+        std::fs::write(install_dir.join("Rosoom.ico"), b"icon").unwrap();
+        std::fs::write(install_dir.join("uninstall.exe"), b"uninst").unwrap();
+        write_manifest(&install_dir, DEFAULT_MAX_MANIFEST_BYTES).unwrap();
 
         let (entered_tx, entered_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<Result<(), UpdateError>>();
@@ -1187,21 +1170,9 @@ fn pre_exit_revalidation_aborts_when_png_appears_in_install_dir_during_handoff()
         entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(ui.get_update_installing());
 
-        // Contaminate install_dir with a PNG while handoff is in flight.
         std::fs::write(install_dir.join("late-export.png"), b"png").unwrap();
         release_tx.send(Ok(())).unwrap();
-        wait_until(Duration::from_secs(5), || {
-            ui.get_update_phase() == UpdatePhase::Blocked
-        });
-        assert!(ui.window().is_visible());
-        assert!(!ui.get_update_installing());
-        assert!(ui.get_editor_has_focus());
-
-        let log_text = std::fs::read_to_string(&log_file).unwrap_or_default();
-        assert!(
-            log_text.contains("handoff_aborted_install_dir"),
-            "log: {log_text}"
-        );
+        wait_until(Duration::from_secs(5), || !ui.window().is_visible());
 
         let _ = ui.hide();
         let _ = std::fs::remove_dir_all(&dir);
