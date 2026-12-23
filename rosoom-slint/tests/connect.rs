@@ -429,7 +429,11 @@ fn drag_a_line_to_bend_it_and_double_click_the_bend_away() {
     h.hover(440., 380.);
     h.hover(440., 400.);
     let shown = h.route();
-    assert!(shown.contains(&(440., 400.)), "{shown:?}");
+    // The corner is drawn rounded, so the line passes close to the pointer.
+    let near = shown
+        .iter()
+        .any(|p| (p.0 - 440.).abs() < 1. && (p.1 - 400.).abs() < 4.);
+    assert!(near, "{shown:?}");
     h.release(440., 400.);
     assert_eq!(h.route(), shown, "the line shown is the line drawn");
     assert_eq!(h.bends(), [(440., 400.)]);
