@@ -1406,10 +1406,26 @@ fn a_page_with_its_own_background_keeps_it() {
     if ui.get_dark() {
         ui.invoke_toggle_theme();
     }
-    let light = ui.get_frame().to_rgba8_premultiplied().unwrap();
+    // The first frame was drawn before the window had its size, at another
+    // scale. Draw both again at the same one.
     ui.invoke_toggle_theme();
     let dark = ui.get_frame().to_rgba8_premultiplied().unwrap();
-    assert!(ui.get_page_own_look());
-    assert_eq!(light.as_bytes(), dark.as_bytes());
+    assert!(ui.get_dark() && ui.get_page_own_look());
+    ui.invoke_toggle_theme();
+    let light = ui.get_frame().to_rgba8_premultiplied().unwrap();
+    assert!(!ui.get_dark());
+    assert_eq!(
+        (light.width(), light.height()),
+        (dark.width(), dark.height())
+    );
+    let pairs = || light.as_slice().iter().zip(dark.as_slice()).enumerate();
+    let changed = pairs().filter(|(_, (a, b))| a != b).count();
+    if let Some((at, (a, b))) = pairs().find(|(_, (a, b))| a != b) {
+        let (x, y) = (at as u32 % light.width(), at as u32 / light.width());
+        panic!("{changed} pixels differ, first at {x}, {y}: light {a:?}, dark {b:?}");
+    }
+    let shows = |[r, g, b]: [u8; 3]| dark.as_slice().iter().any(|p| [p.r, p.g, p.b] == [r, g, b]);
+    assert!(shows([0xFF, 0xF8, 0xE1]), "the background of the page");
+    assert!(shows([218, 232, 252]), "the shape on it");
     fs::remove_file(file).unwrap();
 }

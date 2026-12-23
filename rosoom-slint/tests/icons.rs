@@ -215,7 +215,7 @@ fn editor_dialog_buttons() {
     ui.set_rtl(false);
     ui.set_dialog_open(true);
     wait(1);
-    let cancel = shown(&ui, "Cancel (Esc)");
+    let cancel = shown(&ui, "Cancel");
     assert_eq!(cancel.len(), 1);
     cancel[0].invoke_accessible_default_action();
     wait(1);
