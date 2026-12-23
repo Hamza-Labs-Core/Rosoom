@@ -1037,3 +1037,73 @@ fn arrange_and_theme_commands_preview_cancel_and_undo() {
     key(Key::Escape);
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn shape_library_search_insert_drop_and_recent() {
+    use slint::{
+        LogicalPosition, LogicalSize,
+        platform::{Key, PointerEventButton, WindowEvent},
+    };
+    let ui = window();
+    ui.set_rtl(false);
+    ui.window().set_size(LogicalSize::new(1440., 900.));
+    press(&ui, "All shapes");
+    let count = rosoom_core::panel::search("", None, &[], &[]).len();
+    assert_eq!(ui.get_shape_tiles().row_count(), count);
+    assert!(
+        ui.get_shape_tiles()
+            .iter()
+            .all(|tile| tile.art.size().width > 0)
+    );
+    assert!(ui.get_shape_groups().row_count() >= 8);
+    press(&ui, "Triangle");
+    assert_eq!(ui.get_selection().resource_type.as_str(), "Triangle");
+    assert_eq!(
+        ui.get_shape_tiles().row_data(0).unwrap().key.as_str(),
+        "triangle"
+    );
+    let e = element(&ui, "Ellipse");
+    let p = e.absolute_position();
+    let button = PointerEventButton::Left;
+    let position = LogicalPosition::new(p.x + 25., p.y + 24.);
+    send(&ui, WindowEvent::PointerMoved { position });
+    send(&ui, WindowEvent::PointerPressed { position, button });
+    let position = LogicalPosition::new(674., 454.);
+    send(&ui, WindowEvent::PointerMoved { position });
+    send(&ui, WindowEvent::PointerReleased { position, button });
+    let n = ui.get_selection();
+    assert_eq!(ui.get_nodes(), 2);
+    assert!((n.left + n.w / 2. - (position.x - ui.get_sheet_x()) / ui.get_scale()).abs() < 1.);
+    assert!((n.top + n.h / 2. - (position.y - ui.get_sheet_y()) / ui.get_scale()).abs() < 1.);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 1);
+    ui.set_rtl(true);
+    press(&ui, "البحث في الأشكال");
+    keys(&ui, "circle");
+    assert_eq!(
+        ui.get_shape_tiles().row_data(0).unwrap().key.as_str(),
+        "ellipse"
+    );
+    send(
+        &ui,
+        WindowEvent::KeyPressed {
+            text: Key::Return.into(),
+        },
+    );
+    send(
+        &ui,
+        WindowEvent::KeyReleased {
+            text: Key::Return.into(),
+        },
+    );
+    assert_eq!(ui.get_nodes(), 2);
+    ui.invoke_search_shapes("قاعده بيانات".into());
+    assert_eq!(
+        ui.get_shape_tiles().row_data(0).unwrap().key.as_str(),
+        "cylinder3"
+    );
+    ui.invoke_layer_action(0, 2, Default::default());
+    ui.invoke_place_shape("triangle".into(), false, 0., 0.);
+    assert!(!ui.get_error().is_empty());
+    assert_eq!(ui.get_nodes(), 2);
+}
