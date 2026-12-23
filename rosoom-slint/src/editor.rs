@@ -23,6 +23,8 @@ slint::include_modules!();
 mod cloud_window;
 #[path = "templates.rs"]
 mod templates;
+#[path = "shape_window.rs"]
+mod shape_window;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
@@ -507,6 +509,18 @@ impl Editor {
         ui.set_connecting(self.cursor.connecting);
         ui.set_awaiting_target(self.cursor.source.is_some());
         let mut selection = self.selection();
+        if let Some(n) = self.node()
+            && !n.source_style.is_empty()
+            && selection.resource_type.is_empty()
+        {
+            let key = rosoom_core::shapes::key(&n.source_style);
+            if let Some(entry) = rosoom_core::shapes::LIBRARY
+                .iter()
+                .find(|e| e.key == key && (key != "rectangle" || n.kind == NodeKind::Rectangle))
+            {
+                selection.resource_type = if ui.get_rtl() { entry.ar } else { entry.en }.into();
+            }
+        }
         selection.dark_preview = ui.get_dark()
             && page.background_color().is_none()
             && self.node().is_some_and(|n| n.fill == Some([255; 4]));
@@ -571,8 +585,7 @@ impl Editor {
     fn insert(&mut self, index: i32, rtl: bool) -> Result<()> {
         self.place(index, rtl, 0)
     }
-    fn place(&mut self, index: i32, rtl: bool, layer: usize) -> Result<()> {
-        let kind = *PRESETS.get(index as usize).context("unknown preset")?;
+    fn next_bounds(&self) -> Box2 {
         let page = self.active();
         let w = 140f32.min(page.width * 0.3);
         let h = 80f32.min(page.height * 0.3);
@@ -581,12 +594,16 @@ impl Editor {
         let slot = page.nodes.len() % (cols * rows);
         let x = (slot % cols) as f32;
         let y = (slot / cols) as f32;
-        let b = Box2::new(
+        Box2::new(
             (x + 0.5) * page.width / cols as f32 - w / 2.,
             (y + 0.5) * page.height / rows as f32 - h / 2.,
             w,
             h,
-        );
+        )
+    }
+    fn place(&mut self, index: i32, rtl: bool, layer: usize) -> Result<()> {
+        let kind = *PRESETS.get(index as usize).context("unknown preset")?;
+        let b = self.next_bounds();
         let label = if kind == NodeKind::TextBox {
             if rtl { "نص" } else { "Text" }
         } else {
@@ -1346,7 +1363,12 @@ fn editor_internal(
         let state_dirty = state.clone();
         crate::update::HostGuards {
             open_file_in_install_dir: Rc::new(move || {
-                state_dir.borrow().current_file_in_install_dir()
+                let state = state_dir.borrow();
+                if state.current_file_in_install_dir() {
+                    state.current_file.clone()
+                } else {
+                    None
+                }
             }),
             has_pending_edit: Rc::new(move || state_edit.borrow().has_active_edit()),
             session_is_dirty: Rc::new(move || state_dirty.borrow().session.is_dirty()),
@@ -1682,6 +1704,12 @@ fn editor_internal(
         });
     }
     templates::wire(&ui, state.clone());
+    shape_window::wire(&ui);
+    bind!(on_place_shape, |s, w, key, drag, x, y| s.place_shape(
+        &w,
+        &key,
+        drag.then_some((x, y))
+    ));
     let catalog = cloud_window::wire(&ui);
     {
         let catalog = catalog.clone();

@@ -105,8 +105,8 @@ pub static LIBRARY: &[Entry] = &[
     Entry {
         key: "mxgraph.flowchart.terminator",
         group: "Flowchart",
-        en: "Start end",
-        ar: "بداية نهاية",
+        en: "Start / End",
+        ar: "بداية / نهاية",
         preset: "flowChartTerminator",
     },
     Entry {
@@ -140,7 +140,7 @@ pub static LIBRARY: &[Entry] = &[
     Entry {
         key: "mxgraph.flowchart.off_page_connector",
         group: "Flowchart",
-        en: "Off page connector",
+        en: "Off-page connector",
         ar: "موصل صفحة",
         preset: "flowChartOffpageConnector",
     },
@@ -351,7 +351,8 @@ pub(crate) fn plain(raw: &str) -> bool {
             | "rounded=1;whiteSpace=wrap;html=1;"
     )
 }
-pub(crate) fn key(raw: &str) -> &str {
+/// Normalize a saved style to its library key.
+pub fn key(raw: &str) -> &str {
     let first = raw.split(';').next().unwrap_or("");
     match raw
         .rsplit(';')
