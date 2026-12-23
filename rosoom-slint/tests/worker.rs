@@ -1,65 +1,49 @@
 // SPDX-License-Identifier: MPL-2.0
-use rosoom_core::{Page, parse};
-use rosoom_slint::viewer;
+//! The zoom worker of the window with a drawing that is view only.
+use rosoom_slint::editor;
 use slint::{ComponentHandle, Timer, TimerMode};
-use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+#[path = "support/view_only.rs"]
+mod view_only;
 
 #[test]
-fn worker_keeps_previous_page_on_error_and_fits_on_success() {
+fn a_viewed_page_stays_on_screen_until_the_next_picture_is_ready() {
     i_slint_backend_testing::init_integration_test_with_system_time();
-    let mut d = parse(include_bytes!("../../docs/example.drawio")).unwrap();
-    d.pages.push(Page::new("bad", 0., 0.));
-    let window = viewer(d).unwrap();
-    assert_eq!(window.get_sheet_height(), 0.);
-    let phase = std::rc::Rc::new(Cell::new(0));
-    let state = phase.clone();
-    let weak = window.as_weak();
-    let timer = Timer::default();
-    let start = Instant::now();
+    let file = std::env::temp_dir().join(format!("rosoom-worker-{}.drawio", std::process::id()));
+    std::fs::write(&file, view_only::drawing(false, "")).unwrap();
+    let ui = editor(Some(&file)).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert!(ui.get_view_only());
+    ui.window().set_size(slint::PhysicalSize::new(1024, 700));
+    ui.show().unwrap();
+    ui.invoke_refresh_view();
+    // The jump keeps the old pixels, enlarged, until the sharp ones arrive.
+    ui.set_zoom(3.);
+    ui.invoke_refresh_view();
+    let old = ui.get_tiles();
+    ui.invoke_pan_view(-400., 0.);
+    assert!(ui.get_zoom_preview());
+    assert!(old == ui.get_tiles());
+    let done = Rc::new(Cell::new(false));
+    let (seen, weak, timer) = (done.clone(), ui.as_weak(), Timer::default());
     timer.start(TimerMode::Repeated, Duration::from_millis(20), move || {
-        let ui = weak.unwrap();
-        if start.elapsed() > Duration::from_secs(15) {
+        if !weak.unwrap().get_zoom_preview() {
+            seen.set(true);
             slint::quit_event_loop().unwrap();
-            return;
-        }
-        match state.get() {
-            0 if ui.get_frame().size().width > 0 => {
-                ui.invoke_scroll(1., 0., 0.);
-                ui.set_status("old error".into());
-                ui.invoke_request_detail(0., 0., 900., 485., 500., 400.);
-                state.set(4);
-            }
-            4 if ui.get_detail().size().width > 0 => {
-                assert!(ui.get_status().is_empty(), "stale detail status");
-                ui.invoke_scroll(1., 0., 0.);
-                assert!(ui.get_detail().size().width > 0, "detail cleared on zoom");
-                ui.set_status("old detail error".into());
-                ui.invoke_fit();
-                assert!(ui.get_status().is_empty());
-                assert_eq!(ui.get_detail().size().width, 0);
-                ui.invoke_scroll(1., 0., 0.);
-                ui.invoke_request_page(2);
-                state.set(1);
-            }
-            1 if !ui.get_status().is_empty() => {
-                assert_eq!(ui.get_page(), 0);
-                assert_eq!(ui.get_zoom(), 1.25);
-                ui.invoke_request_page(0);
-                ui.invoke_request_page(1);
-                state.set(2);
-            }
-            2 if ui.get_page() == 1 => {
-                assert_eq!(ui.get_zoom(), 1.);
-                assert!(ui.get_status().is_empty());
-                state.set(3);
-                slint::quit_event_loop().unwrap();
-            }
-            _ => (),
         }
     });
-    window.run().unwrap();
-    assert_eq!(phase.get(), 3, "worker stalled");
+    Timer::single_shot(Duration::from_secs(20), || {
+        let _ = slint::quit_event_loop();
+    });
+    slint::run_event_loop().unwrap();
+    assert!(done.get(), "worker stalled");
+    assert!(old != ui.get_tiles());
+    assert_eq!(ui.get_painted_scale(), ui.get_raster_scale());
+
+    // Another page fits the window.
+    ui.invoke_switch_page(1);
+    assert_eq!(ui.get_page(), 1);
+    assert!(old != ui.get_tiles() && ui.get_error().is_empty());
+    ui.hide().unwrap();
 }

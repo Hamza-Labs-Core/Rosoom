@@ -179,6 +179,10 @@ impl Catalog {
         ui.set_cloud_tiles(VecModel::from_slice(&tiles));
     }
 
+    pub fn has_sets(&self) -> bool {
+        !self.libraries.is_empty()
+    }
+
     pub fn apply(&mut self, doc: &mut DiagramSession) {
         for lib in self.libraries.values_mut() {
             doc.apply_icons(lib, false);

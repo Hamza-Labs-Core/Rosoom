@@ -4,7 +4,7 @@
 //! hover delay and hides when the pointer leaves. Pointer events go through
 //! the window event API, never the system cursor.
 use i_slint_backend_testing::{ElementHandle, ElementRoot};
-use rosoom_slint::{EditorWindow, TooltipState, ViewerWindow, editor, viewer};
+use rosoom_slint::{EditorWindow, TooltipState, editor};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize};
 use std::time::Duration;
@@ -16,15 +16,6 @@ fn wait(ms: u64) {
 fn editor_window() -> EditorWindow {
     i_slint_backend_testing::init_no_event_loop();
     let ui = editor(None).unwrap();
-    ui.window().set_size(PhysicalSize::new(1440, 900));
-    ui.show().unwrap();
-    ui
-}
-
-fn viewer_window() -> ViewerWindow {
-    i_slint_backend_testing::init_no_event_loop();
-    let doc = rosoom_core::parse(include_bytes!("../../docs/example.drawio")).unwrap();
-    let ui = viewer(doc).unwrap();
     ui.window().set_size(PhysicalSize::new(1440, 900));
     ui.show().unwrap();
     ui
@@ -179,33 +170,4 @@ fn editor_dialog_buttons() {
     ui.set_confirm_close(true);
     wait(1);
     assert_eq!(shown(&ui, "Discard changes").len(), 1);
-}
-
-#[test]
-fn viewer_buttons_are_icons_with_tooltips() {
-    let ui = viewer_window();
-    ui.set_dark(false);
-    wait(1);
-    assert_named(
-        &ui,
-        &[
-            "المظهر الداكن",
-            "حول رسوم",
-            "ملاءمة للنافذة",
-            "تصغير العرض",
-            "تكبير العرض",
-        ],
-    );
-    let zoom_in = shown(&ui, "تكبير العرض").remove(0);
-    point_at(&ui, &zoom_in);
-    wait(700);
-    assert_eq!(tip(&ui), (true, "تكبير العرض".into()));
-    zoom_in.invoke_accessible_default_action();
-    wait(1);
-    assert!(ui.get_zoom() > 1., "zoomed in");
-    let theme = shown(&ui, "المظهر الداكن").remove(0);
-    theme.invoke_accessible_default_action();
-    wait(1);
-    assert!(ui.get_dark());
-    assert_named(&ui, &["المظهر الفاتح"]);
 }

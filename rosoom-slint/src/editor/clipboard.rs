@@ -102,6 +102,7 @@ fn image_source(img: ImageData<'_>) -> Result<DiagramSession> {
 
 impl Editor {
     pub(super) fn transfer(&mut self, ui: &EditorWindow, cmd: Command) -> Result<()> {
+        ensure!(self.view.is_none(), "view only");
         let page = self.page;
         let layer = ui.get_layer() as usize;
         let ids = &self.cursor.nodes;
@@ -173,6 +174,37 @@ mod tests {
         );
         b.invoke_command(Command::Undo);
         assert_eq!(b.get_nodes(), 0);
+    }
+    #[test]
+    fn a_view_only_drawing_leaves_the_clipboard_alone() {
+        i_slint_backend_testing::init_no_event_loop();
+        let text = "Clipboard text";
+        TEST_TEXT.set(Some(text.into()));
+        assert!(editor(None).unwrap().invoke_can_paste());
+        let path = std::env::temp_dir().join(format!("rosoom-clip-{}.svg", std::process::id()));
+        std::fs::write(
+            &path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect width="40" height="30" fill="#123456"/></svg>"##,
+        )
+        .unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(ui.get_view_only());
+        assert!(!ui.invoke_can_paste());
+        for cmd in [
+            Command::SelectAll,
+            Command::Copy,
+            Command::Cut,
+            Command::Paste,
+            Command::Duplicate,
+            Command::Group,
+            Command::Ungroup,
+        ] {
+            ui.invoke_command(cmd);
+        }
+        assert_eq!(TEST_TEXT.with_borrow(Clone::clone).as_deref(), Some(text));
+        assert!(!ui.get_dirty() && ui.get_error().is_empty());
+        assert_eq!(ui.get_nodes(), 0);
     }
     #[test]
     fn paste_raw_uri_text_and_picture_offline() {

@@ -11,6 +11,7 @@ pub mod panel;
 pub mod picture;
 mod preserve;
 pub mod shapes;
+pub mod templates;
 mod text_layout;
 pub mod write;
 use anyhow::{Result, bail, ensure};

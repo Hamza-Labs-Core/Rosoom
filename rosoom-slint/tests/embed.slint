@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MPL-2.0
+// The smallest window of a host that shows drawings with RosoomViewer.
+import { RosoomViewer } from "../src/viewer.slint";
+import { TooltipLayer, TooltipState } from "@maktab-kit/kit.slint";
+export { TooltipState }
+export component Embed inherits Window {
+    in property <image> frame <=> view.frame;
+    in property <[string]> pages <=> view.pages;
+    in-out property <bool> dark <=> view.dark;
+    out property <float> zoom <=> view.zoom;
+    out property <float> pan-x <=> view.pan-x;
+    out property <float> sheet-height <=> view.sheet-height;
+    callback request-page <=> view.request-page;
+    public function scroll(delta:float,x:float,y:float) { view.scroll(delta,x,y); }
+    view := RosoomViewer { width: 100%; height: 100%; }
+    TooltipLayer { width: 100%; height: 100%; }
+}

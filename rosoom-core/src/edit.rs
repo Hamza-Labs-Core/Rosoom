@@ -704,7 +704,7 @@ pub struct DiagramNode {
     pub stroke: Color,
     pub stroke_width: f32,
     pub font_size: f32,
-    pub font_family: &'static str,
+    pub font_family: String,
     pub text_color: Color,
     pub locked: bool,
     pub group: bool,
@@ -946,6 +946,11 @@ impl DiagramSession {
 
     pub fn is_dirty(&self) -> bool {
         self.revision != self.saved_revision
+    }
+
+    /// A new document made from a template has no saved revision.
+    pub fn mark_unsaved(&mut self) {
+        self.saved_revision = u64::MAX;
     }
 
     pub fn mark_saved(&mut self) {
@@ -1509,7 +1514,7 @@ impl DiagramSession {
             stroke: [6, 182, 212, 255],
             stroke_width,
             font_size: 15.0,
-            font_family: "",
+            font_family: "Alexandria".into(),
             text_color: INK,
             locked: false,
             group: false,
@@ -1525,6 +1530,60 @@ impl DiagramSession {
         Ok(id)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn drop_file(
+        &mut self,
+        page: usize,
+        file: &crate::cloud::LocalFile,
+        x: f32,
+        y: f32,
+    ) -> Result<u64> {
+        self.drop_file_on_layer(page, 0, file, x, y)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn drop_file_on_layer(
+        &mut self,
+        page: usize,
+        layer: usize,
+        file: &crate::cloud::LocalFile,
+        x: f32,
+        y: f32,
+    ) -> Result<u64> {
+        let (image, style) = file.portable()?;
+        let id = self.insert_node(
+            page,
+            layer,
+            NodeKind::Rectangle,
+            Box2::new(x, y, 64., 64.),
+            &file.name,
+        )?;
+        let n = self.pages[page].nodes.last_mut().unwrap();
+        n.cloud_style = Some(style);
+        n.set_local(image);
+        Ok(id)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn restore_files(&mut self, files: &[crate::cloud::LocalFile]) -> Result<usize> {
+        ensure!(files.len() <= 2048, "folder limit");
+        let selected: HashMap<_, _> = files.iter().map(|f| (&*f.key, f)).collect();
+        let mut loaded = HashMap::new();
+        for n in self.pages.iter().flat_map(|page| &page.nodes) {
+            if let Some(key) = n.file_key()
+                && let Some(file) = selected.get(key)
+                && !loaded.contains_key(key)
+            {
+                ensure!(loaded.len() < 16, "local artwork budget");
+                loaded.insert(file.key.clone(), file.portable()?);
+            }
+        }
+        for n in self.pages.iter_mut().flat_map(|page| &mut page.nodes) {
+            if let Some((image, style)) = n.file_key().and_then(|key| loaded.get(key)) {
+                n.cloud_style = Some(style.clone());
+                n.set_local(image.clone());
+            }
+        }
+        Ok(loaded.len())
+    }
     pub fn drop_product(
         &mut self,
         page: usize,
@@ -1544,23 +1603,27 @@ impl DiagramSession {
         let n = self.pages[page].nodes.last_mut().unwrap();
         n.cloud_style = Some(p.style.into());
         n.headline = false;
-        n.font_family = "Alexandria";
+        n.font_family = "Alexandria".into();
         n.rtl = Some(false);
         Ok(id)
     }
     pub fn apply_icons(&mut self, set: &mut crate::cloud::Library, dark: bool) {
         for n in self.pages.iter_mut().flat_map(|p| p.nodes.iter_mut()) {
-            if let Some(raw) = n.cloud_style.as_deref()
-                && let Some(art) = set.lookup_variant(raw, dark)
-            {
-                if raw.contains("rosoomProduct=") {
-                    if crate::cloud::has_product_picture(raw) {
-                        continue;
-                    }
-                    n.cloud_style = Some(crate::cloud::portable_style(raw, set.artwork(raw, dark)));
+            if let Some(raw) = n.cloud_style.as_deref() {
+                if crate::cloud::has_product_picture(raw) {
+                    continue;
                 }
-                n.rotation_deg = 0.;
-                n.art = Some(art);
+                if let Some(art) = set.lookup_variant(raw, dark) {
+                    n.rotation_deg = 0.;
+                    n.cloud_style = Some(crate::cloud::portable_style(raw, set.artwork(raw, dark)));
+                    n.art = Some(art);
+                    n.picture = None;
+                } else if let Some(png) = set.lookup_png(raw, dark) {
+                    n.rotation_deg = 0.;
+                    n.art = None;
+                    n.cloud_style = Some(crate::cloud::inline_art(raw, "png", png.data()));
+                    n.picture = Some(png.0);
+                }
             }
         }
     }
@@ -2359,7 +2422,7 @@ impl DiagramSession {
             label_color: curved.then_some(stroke.color),
             label_color_explicit: false,
             font_size: None,
-            font_family: String::new(),
+            font_family: "Alexandria".into(),
             font_style: 0,
             sleek: curved,
             stroke,
@@ -2878,7 +2941,7 @@ impl DiagramPage {
                 group_items.push(crate::cloud::place(
                     icon,
                     Box2::new(
-                        if rtl { b.x + b.w - 32. } else { b.x + 12. },
+                        if rtl { b.x + b.w - 31. } else { b.x + 11. },
                         b.y + 9.,
                         20.,
                         20.,
@@ -3445,7 +3508,7 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
                     .fold(0usize, usize::saturating_add)
                 + p.edges
                     .iter()
-                    .map(|e| 160 + e.label.len() + e.waypoints.len() * 8)
+                    .map(|e| 160 + e.font_family.len() + e.label.len() + e.waypoints.len() * 8)
                     .fold(0usize, usize::saturating_add)
         })
         .fold(256usize, usize::saturating_add)
@@ -3488,7 +3551,7 @@ impl DiagramNode {
         Some(TextBox {
             bounds,
             text: name,
-            font: self.font_family.into(),
+            font: self.font_family.clone(),
             color: self.text_color,
             size: self.font_size,
             rtl: Some(false),
@@ -3520,7 +3583,11 @@ impl DiagramNode {
                 anchor: Anchor::Middle,
                 bounds: sub,
                 text: rest.into(),
-                font: "Alexandria".into(),
+                font: if self.font_family.is_empty() {
+                    "Alexandria".into()
+                } else {
+                    self.font_family.clone()
+                },
                 size: (self.font_size * 0.72).max(1.),
                 color: match (self.fill, self.text_color) {
                     (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
@@ -3552,10 +3619,10 @@ impl DiagramNode {
             },
             bounds,
             bold: self.headline,
-            font: if self.headline {
+            font: if self.headline && self.font_family.is_empty() {
                 "Alexandria".into()
             } else {
-                self.font_family.into()
+                self.font_family.clone()
             },
             eastern_digits: false,
             text: title.into(),
@@ -3593,6 +3660,7 @@ impl DiagramNode {
     fn history_size(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.label.len()
+            + self.font_family.len()
             + self.source_style.len()
             + self.html_label.as_deref().map_or(0, str::len)
             + self.cloud_style.as_deref().map_or(0, str::len)
@@ -3600,14 +3668,44 @@ impl DiagramNode {
 
     pub(crate) fn frame_symbol(&self) -> &'static str {
         let title = self.label.to_lowercase();
-        if title.contains("region") || title.contains("منطقة") {
+        if title.starts_with("private subnet ") || title.starts_with("شبكة فرعية خاصة")
+        {
+            "Switch"
+        } else if title.starts_with("zone ")
+            || title.starts_with("availability zone ")
+            || title.starts_with("منطقة التوافر")
+        {
+            "Location"
+        } else if title.contains("region") || title.contains("منطقة") || title.contains("الإقليمي")
+        {
             "Region"
         } else if title.contains("cluster") || title.contains("عنقود") {
             "Cluster"
-        } else if title.contains("subnet") || title.contains("فرعية") {
+        } else if title.contains("subnet")
+            || title.contains("فرعية")
+            || title.contains("الشبكات العامة")
+            || title.contains("الشبكات الخاصة")
+            || title.contains("شبكة التطبيقات")
+        {
             "Switch"
         } else {
             "Network"
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn file_key(&self) -> Option<&str> {
+        self.cloud_style
+            .as_deref()?
+            .split(';')
+            .find_map(|s| s.strip_prefix("rosoomProduct="))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_local(&mut self, image: crate::cloud::LocalArt) {
+        self.art = None;
+        self.picture = None;
+        match image {
+            crate::cloud::LocalArt::Svg(tree) => self.art = Some(tree),
+            crate::cloud::LocalArt::Png(png) => self.picture = Some(png.0),
         }
     }
     /// Provider artwork stays upright even when a mixed selection rotates.
@@ -3657,7 +3755,7 @@ impl DiagramNode {
             .transpose()
     }
     pub(crate) fn service_name(&self) -> Option<String> {
-        if self.art.is_some() {
+        if self.art.is_some() || self.picture.is_some() {
             return None;
         }
         crate::cloud::service_name(self.cloud_style.as_deref()?, &self.label)
@@ -3666,19 +3764,24 @@ impl DiagramNode {
         let mut b =
             crate::cloud::caption(self.bounds, self.cloud_style.as_deref().unwrap_or_default());
         if b.y >= self.bounds.y && !self.label.trim().is_empty() {
-            b.y += self.font_size * 1.28;
+            b.y += crate::cloud::service_gap(
+                self.cloud_style.as_deref().unwrap_or_default(),
+                self.font_size,
+            );
         }
         b
     }
     pub(crate) fn caption_bounds(&self) -> Box2 {
-        if let Some(pic) = &self.picture {
+        if self.cloud_style.is_none()
+            && let Some(pic) = &self.picture
+        {
             return pic.caption(self.bounds);
         }
         if let Some(raw) = self.cloud_style.as_deref() {
             let mut b = crate::cloud::caption(self.bounds, raw);
             if b.y < self.bounds.y && self.service_name().is_some() && !self.label.trim().is_empty()
             {
-                b.y -= self.font_size * 1.28;
+                b.y -= crate::cloud::service_gap(raw, self.font_size);
             }
             b
         } else if self.frame.is_some() {

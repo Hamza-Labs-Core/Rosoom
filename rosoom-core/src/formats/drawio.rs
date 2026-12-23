@@ -721,7 +721,10 @@ fn model(
         };
         let mut service_bounds = bounds;
         if name.is_some() && !label.0.trim().is_empty() {
-            let gap = st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.) * 1.28;
+            let gap = crate::cloud::service_gap(
+                raw,
+                st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.),
+            );
             if bounds.y < b.y {
                 bounds.y -= gap;
             } else {
@@ -1325,9 +1328,9 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 || (field(c, "edge") == Some("1")
                     && st.get("rounded") == Some(&"1")
                     && st.get("curved") != Some(&"1")
-                    && (st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
-                        || c.descendants()
-                            .any(|n| tag(n) == "mxPoint" && field(n, "as").is_none())))
+                    // Explicit waypoints now use the same rounded path in both views.
+                    // Automatic orthogonal routing can still differ from draw.io.
+                    && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"))
                 || (field(c, "vertex") == Some("1")
                     && st.get("dashed") == Some(&"1")
                     && st.get("strokeColor") != Some(&"none")
@@ -1578,11 +1581,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     number("strokeWidth", 1.5)?
                 },
                 font_size: number("fontSize", 16.)?,
-                font_family: if st.get("fontFamily") == Some(&"Alexandria") {
-                    "Alexandria"
-                } else {
-                    ""
-                },
+                font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
                 text_color: paint("fontColor", "textOpacity", INK),
                 locked: false,
                 group: key == "group",

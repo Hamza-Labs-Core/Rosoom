@@ -277,3 +277,182 @@ fn narrow_frame_marks_overflow_without_changing_the_saved_title() {
         assert_eq!(saved.pages()[0].nodes[0].label, title);
     }
 }
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn offline_templates_at_double_size() -> anyhow::Result<()> {
+    use cloud::Starter;
+    let Some(path) = std::env::var_os("ROSOOM_SHEET") else {
+        return Ok(());
+    };
+    for (name, kind) in [
+        ("web", Starter::Web),
+        ("hybrid", Starter::Hybrid),
+        ("events", Starter::Events),
+        ("pipeline", Starter::Pipeline),
+    ] {
+        for (ar, lang) in [(true, "ar"), (false, "en")] {
+            let s = kind.create(ar)?;
+            for (theme, color) in [("dark", [27, 30, 36, 255]), ("light", [255; 4])] {
+                let mut model = s.pages()[0].clone();
+                let dark = theme == "dark";
+                if dark {
+                    cloud::brighten_signs(&mut model);
+                    for node in &mut model.nodes {
+                        node.text_color = [235, 242, 255, 255];
+                    }
+                    for edge in &mut model.edges {
+                        edge.stroke.color = if edge.stroke.dash.is_empty() {
+                            [40, 207, 222, 255]
+                        } else {
+                            [180, 180, 255, 255]
+                        };
+                        edge.label_color = Some(edge.stroke.color);
+                    }
+                }
+                let mut page = model.lower_with_frame_ink(dark.then_some(cloud::DARK_SIGN_INK))?;
+                let width = page.width;
+                backdrop(&mut page, 0., width, color)?;
+                let pix = render(
+                    &page,
+                    (2. * width) as u32,
+                    (2. * page.height) as u32,
+                    &LocalText,
+                )?;
+                let file = format!("template-{name}-{lang}-{theme}.png");
+                std::fs::write(
+                    std::path::Path::new(&path).with_file_name(file),
+                    pix.encode_png()?,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn starter_routes_clear_captions_and_do_not_share_segments() -> anyhow::Result<()> {
+    let mut collisions = Vec::new();
+    use cloud::Starter;
+    for kind in [
+        Starter::Web,
+        Starter::Hybrid,
+        Starter::Pipeline,
+        Starter::Events,
+    ] {
+        for ar in [false, true] {
+            let session = kind.create(ar)?;
+            let model = &session.pages()[0];
+            assert!(
+                model
+                    .edges
+                    .iter()
+                    .all(|e| e.rounded == Some(true) && !e.curved)
+            );
+            let page = model.lower()?;
+            let mut segments = Vec::new();
+            for (i, item) in page.items.iter().enumerate() {
+                if let Item::Connector { points, .. } = item {
+                    for pair in points.windows(2) {
+                        let [a, b] = [pair[0], pair[1]];
+                        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                        let length = dx.hypot(dy);
+                        if length < 0.01 {
+                            continue;
+                        }
+                        let along = |(x, y): (f32, f32)| ((x - a.0) * dx + (y - a.1) * dy) / length;
+                        let distance =
+                            |(x, y): (f32, f32)| ((x - a.0) * dy - (y - a.1) * dx).abs() / length;
+                        for &(j, c, d) in &segments {
+                            if i == j || distance(c) > 0.1 || distance(d) > 0.1 {
+                                continue;
+                            }
+                            let (u, v) = (along(c), along(d));
+                            assert!(
+                                u.max(v).min(length) - u.min(v).max(0.) < 0.1,
+                                "{} shared line {a:?} to {b:?} with {c:?} to {d:?}",
+                                model.name
+                            );
+                        }
+                        segments.push((i, a, b));
+                    }
+                }
+            }
+            collisions.extend(labels::label_issues(&session));
+        }
+    }
+    assert!(collisions.is_empty(), "{}", collisions.join("\n"));
+    Ok(())
+}
+
+// These templates use a single block arrow at the target of every route.
+#[cfg(feature = "bundled-fonts")]
+fn shaft_distance((x, y): (f32, f32), (a, b): (f32, f32), (c, d): (f32, f32)) -> f32 {
+    let (dx, dy) = (c - a, d - b);
+    let squared = dx * dx + dy * dy;
+    if squared == 0. {
+        return (x - a).hypot(y - b);
+    }
+    let t = (((x - a) * dx + (y - b) * dy) / squared).clamp(0., 1.);
+    (x - a - t * dx).hypot(y - b - t * dy)
+}
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn arrow_clearance_includes_diagonal_shafts_and_their_endpoints() {
+    let a = (10., 10.);
+    let b = (30., 30.);
+    assert_eq!(shaft_distance(a, a, b), 0.);
+    assert!(shaft_distance((15., 25.), a, b) < 8.);
+    assert_eq!(shaft_distance((38., 30.), a, b), 8.);
+}
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn starter_arrows_clear_other_routes() -> anyhow::Result<()> {
+    use cloud::Starter;
+    for kind in [
+        Starter::Web,
+        Starter::Events,
+        Starter::Hybrid,
+        Starter::Pipeline,
+    ] {
+        for ar in [false, true] {
+            let session = kind.create(ar)?;
+            let model = &session.pages()[0];
+            let page = model.lower()?;
+            let routes: Vec<_> = page
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Connector { points, .. } => Some(points),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(routes.len(), model.edges.len());
+            for (i, route) in routes.iter().enumerate() {
+                for pair in route.windows(2) {
+                    let [a, b] = [pair[0], pair[1]];
+                    assert!(
+                        a.0 == b.0 || a.1 == b.1,
+                        "{} diagonal {a:?} to {b:?}",
+                        model.name
+                    );
+                    for (j, other) in routes.iter().enumerate() {
+                        if i == j {
+                            continue;
+                        }
+                        let tip = *other.last().unwrap();
+                        assert!(
+                            shaft_distance(tip, a, b) >= 8.,
+                            "{} head {tip:?} near {a:?} to {b:?}",
+                            model.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}

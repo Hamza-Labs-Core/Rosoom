@@ -280,6 +280,14 @@ pub fn product_key(raw: &str) -> Option<(&str, &str)> {
         .find_map(|f| f.strip_prefix("rosoomProduct="))
     {
         let (set, key) = code.split_once('.')?;
+        if set == "local"
+            && key.len() <= 400
+            && key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"%-_.".contains(&c))
+        {
+            return Some((set, key));
+        }
         return (code.len() <= 128 && identify(set, key).is_some()).then_some((set, key));
     }
     if raw.len() > 4096 || (!raw.contains("mxgraph.") && !raw.contains("img/lib/")) {
@@ -323,7 +331,7 @@ pub fn product_key(raw: &str) -> Option<(&str, &str)> {
         "azure" | "azure2" => "azure",
         "gcp" | "gcp2" => "gcp",
         "cisco19" => "cisco",
-        "kubernetes" | "cisco" | "oci" | "digitalocean" | "cloudflare" | "alibaba"
+        "local" | "kubernetes" | "cisco" | "oci" | "digitalocean" | "cloudflare" | "alibaba"
         | "postgresql" | "python" | "github" | "microsoft" | "reddit" => family,
         _ => return None,
     };
@@ -451,6 +459,16 @@ pub(crate) fn embedded_logo(raw: &str) -> bool {
         && raw.contains("image=data:image/")
         && product_key(raw).is_some_and(|(set, _)| set != "local")
 }
+// Rosoom placeholders stack the editable caption and the product name.
+// Leave room for Arabic marks while preserving imported stencil spacing.
+pub(crate) fn service_gap(raw: &str, size: f32) -> f32 {
+    if raw.contains("rosoomProduct=") {
+        size * 1.8
+    } else {
+        size * 1.28
+    }
+}
+
 pub(crate) fn service_name(raw: &str, label: &str) -> Option<String> {
     let (set, _) = product_key(raw)?;
     if has_product_picture(raw) || matches!(set, "kubernetes" | "local") {
@@ -473,9 +491,14 @@ pub(crate) fn portable_style(raw: &str, art: Option<&Artwork>) -> Arc<str> {
     let Some(Artwork::Bytes(bytes)) = art else {
         return raw.into();
     };
+    inline_art(raw, "svg+xml", &STANDARD.encode(bytes))
+}
+pub(crate) fn inline_art(raw: &str, mime: &str, encoded: &str) -> Arc<str> {
+    if !raw.contains("rosoomProduct=") {
+        return raw.into();
+    }
     let mut out = format!(
-        "shape=image;aspect=fixed;image=data:image/svg+xml,{};fillColor=none;strokeColor=none;",
-        STANDARD.encode(bytes)
+        "shape=image;aspect=fixed;image=data:image/{mime},{encoded};fillColor=none;strokeColor=none;"
     );
     for pair in raw.split(';').filter(|p| !p.is_empty()) {
         if !matches!(

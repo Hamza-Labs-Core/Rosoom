@@ -42,13 +42,7 @@ fn write_snapshot_png(png_bytes: &[u8], output: &Path, install_dir: Option<&Path
     rosoom_core::write::create_atomic(png_bytes, output)
 }
 
-fn finalize_snapshot_outcome(
-    snapshot_requested: bool,
-    outcome: Option<Result<(), String>>,
-) -> Result<()> {
-    if !snapshot_requested {
-        return Ok(());
-    }
+fn snapshot_outcome(outcome: Option<Result<(), String>>) -> Result<()> {
     match outcome {
         Some(Ok(())) => Ok(()),
         Some(Err(err)) => anyhow::bail!("{err}"),
@@ -57,7 +51,7 @@ fn finalize_snapshot_outcome(
 }
 
 fn schedule_snapshot(
-    ui: &rosoom_slint::ViewerWindow,
+    ui: &rosoom_slint::EditorWindow,
     output: PathBuf,
     install_dir: Option<PathBuf>,
     delay: std::time::Duration,
@@ -113,9 +107,61 @@ fn document_read_limit() {
     std::fs::remove_file(path).unwrap();
 }
 
+#[cfg(test)]
 fn read_file(path: &Path) -> Result<Vec<u8>> {
     rosoom_core::read_document(path)
 }
+
+/// What a start of the app asks for. The shortcut passes no argument, and a
+/// file opened from the desktop passes its path alone: both are for editing.
+#[derive(Debug, PartialEq)]
+enum Start {
+    Edit(Option<PathBuf>),
+    Snapshot {
+        file: PathBuf,
+        output: PathBuf,
+        dark: bool,
+    },
+}
+
+fn start(args: impl Iterator<Item = std::ffi::OsString>) -> Start {
+    let mut args = args.peekable();
+    let edit = args.next_if(|a| a == "edit" || a == "--edit").is_some();
+    let file = args.next().map(PathBuf::from);
+    match (file, args.next()) {
+        (Some(file), Some(output)) if !edit => Start::Snapshot {
+            file,
+            output: output.into(),
+            dark: args.next().is_some(),
+        },
+        (file, _) => Start::Edit(file),
+    }
+}
+
+/// The window, with the file if there is one. A drawing the editor cannot take
+/// is shown in it, view only.
+fn open(file: Option<&Path>) -> Result<rosoom_slint::EditorWindow> {
+    rosoom_slint::editor(file).with_context(|| match file {
+        Some(file) => format!("Unable to open {} / تعذّر فتح الملف", file.display()),
+        None => "Unable to open Rosoom / تعذّر فتح رسوم".into(),
+    })
+}
+
+/// Draw the window with a file in it to a picture, and close it.
+fn snapshot(file: &Path, output: PathBuf, dark: bool) -> Result<()> {
+    let install_dir = maktab_kit::update::default_install_dir("Rosoom").ok();
+    validate_snapshot_output(&output, install_dir.as_deref())?;
+    let ui = open(Some(file))?;
+    if dark {
+        ui.invoke_toggle_theme();
+    }
+    let outcome = Rc::new(RefCell::new(None));
+    let delay = std::time::Duration::from_millis(700);
+    schedule_snapshot(&ui, output, install_dir, delay, outcome.clone());
+    ui.run()?;
+    snapshot_outcome(outcome.take())
+}
+
 fn run() -> Result<()> {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "--kubernetes-license") {
@@ -125,64 +171,87 @@ fn run() -> Result<()> {
         );
         return Ok(());
     }
-    if args.peek().is_some_and(|a| a == "edit" || a == "--edit") {
-        args.next();
-        let input = args.next().map(PathBuf::from);
-        let ui = rosoom_slint::editor(input.as_deref())
-            .context("Unable to open editable diagram / تعذّر فتح الرسم للتحرير")?;
-        // The window outlives the terminal the app was started from.
-        console::detach();
-        ui.run()?;
-        return Ok(());
-    }
-    let mut bytes = vec![];
-    let opened_file = if let Some(file) = args.next() {
-        let file = PathBuf::from(file);
-        let named = || format!("Unable to open {}", file.display());
-        bytes = read_file(&file).with_context(named)?;
-        Some(file)
-    } else {
-        bytes.extend_from_slice(include_bytes!("../../../../docs/example.drawio"));
-        None
-    };
-    let doc = rosoom_core::parse(&bytes)?;
-    let picture = args.next().map(PathBuf::from);
-    let snapshot_dark = args.next().is_some();
-    let install_dir = maktab_kit::update::default_install_dir("Rosoom").ok();
-    if let Some(output) = picture.as_deref() {
-        validate_snapshot_output(output, install_dir.as_deref())?;
-    }
-    let ui = rosoom_slint::viewer_with_path(doc, opened_file)?;
-    let weak = ui.as_weak();
-    ui.on_link(move |url| {
-        if let Some(ui) = weak.upgrade() {
-            ui.set_status(url)
+    match start(args) {
+        Start::Edit(file) => {
+            let ui = open(file.as_deref())?;
+            // The window outlives the terminal the app was started from. A
+            // snapshot is a command of the terminal, and stays with it.
+            console::detach();
+            Ok(ui.run()?)
         }
-    });
-    if picture.is_none() {
-        // The window outlives the terminal the app was started from. A
-        // snapshot is a command of the terminal, and stays with it.
-        console::detach();
+        Start::Snapshot { file, output, dark } => snapshot(&file, output, dark),
     }
-    let snapshot_requested = picture.is_some();
-    let snapshot_outcome: Rc<RefCell<Option<Result<(), String>>>> = Rc::new(RefCell::new(None));
-    if let Some(output) = picture {
-        ui.set_dark(snapshot_dark);
-        schedule_snapshot(
-            &ui,
-            output,
-            install_dir,
-            std::time::Duration::from_millis(700),
-            snapshot_outcome.clone(),
-        );
-    }
-    ui.run()?;
-    finalize_snapshot_outcome(snapshot_requested, snapshot_outcome.borrow_mut().take())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shortcut_and_an_opened_file_start_the_editor() {
+        let start = |args: &[&str]| start(args.iter().map(std::ffi::OsString::from));
+        // What the shortcut, the desktop and a restart after an update pass.
+        assert_eq!(start(&[]), Start::Edit(None));
+        assert_eq!(start(&["a.drawio"]), Start::Edit(Some("a.drawio".into())));
+        assert_eq!(start(&["edit"]), Start::Edit(None));
+        assert_eq!(
+            start(&["--edit", "a.drawio"]),
+            Start::Edit(Some("a.drawio".into()))
+        );
+        assert_eq!(
+            start(&["a.drawio", "b.png", "dark"]),
+            Start::Snapshot {
+                file: "a.drawio".into(),
+                output: "b.png".into(),
+                dark: true
+            }
+        );
+
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = open(None).unwrap();
+        assert!(!ui.get_view_only() && ui.get_doc_name().is_empty());
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/example.drawio");
+        let ui = open(Some(&example)).unwrap();
+        assert!(!ui.get_view_only());
+        assert_eq!(ui.get_doc_name(), "example.drawio");
+    }
+
+    /// Every diagram of the repository that can be shown opens in the editor.
+    #[test]
+    fn diagrams_that_can_be_shown_can_be_edited() {
+        fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                let name = entry.file_name();
+                if path.is_dir() {
+                    if name != "target" && name != ".git" {
+                        walk(&path, found)
+                    }
+                } else if path.extension().is_some_and(|e| e == "drawio") {
+                    found.push(path)
+                }
+            }
+        }
+        let mut found = vec![];
+        walk(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join(".."),
+            &mut found,
+        );
+        let shown = found.iter().filter_map(|p| Some((p, read_file(p).ok()?)));
+        let shown: Vec<_> = shown
+            .filter(|(_, b)| rosoom_core::parse(b).is_ok())
+            .collect();
+        assert!(!shown.is_empty());
+        let refused: Vec<_> = shown
+            .iter()
+            .filter_map(|(p, b)| {
+                let error = rosoom_core::edit::DiagramSession::from_drawio(b).err()?;
+                Some(format!("{}: {error:#}", p.display()))
+            })
+            .collect();
+        println!("{} shown, {} view only", shown.len(), refused.len());
+        assert!(refused.is_empty(), "{refused:#?}");
+    }
 
     #[test]
     fn snapshot_output_rejects_install_dir_and_existing_files() {
@@ -217,21 +286,65 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// `rosoom FILE OUT.png [dark]` draws the window, for a file that can be
+    /// edited and for one that is view only.
+    #[test]
+    fn a_snapshot_shows_the_window_with_the_file() {
+        use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
+        let backend = TestingBackend::new(TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        });
+        slint::platform::set_platform(Box::new(backend)).unwrap();
+        let base = std::env::temp_dir().join(format!("rosoom-snap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let svg = base.join("shape.svg");
+        let drawing = r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#0891b2"/></svg>"##;
+        std::fs::write(&svg, drawing).unwrap();
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/example.drawio");
+        let mut pictures = vec![];
+        for (file, view_only) in [(&example, false), (&svg, true)] {
+            let ui = open(Some(file)).unwrap();
+            assert_eq!(ui.get_view_only(), view_only);
+            let output = base.join(format!("{view_only}.png"));
+            let outcome = Rc::new(RefCell::new(None));
+            let delay = std::time::Duration::from_millis(700);
+            let install = Some(base.join("install"));
+            schedule_snapshot(&ui, output.clone(), install, delay, outcome.clone());
+            ui.show().unwrap();
+            i_slint_backend_testing::mock_elapsed_time(delay);
+            snapshot_outcome(outcome.take()).unwrap();
+            assert!(!ui.window().is_visible());
+            let picture = rosoom_render::sk::Pixmap::load_png(&output).unwrap();
+            assert!(picture.width() >= 1024);
+            pictures.push(picture);
+        }
+        let teal = |p: &rosoom_render::sk::Pixmap| {
+            let is = |c: &&_| {
+                let c: &rosoom_render::sk::PremultipliedColorU8 = c;
+                (c.red(), c.green(), c.blue()) == (8, 145, 178)
+            };
+            p.pixels().iter().filter(is).count()
+        };
+        assert!(teal(&pictures[1]) > 10_000 && teal(&pictures[0]) == 0);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn snapshot_cancellation_before_publication_returns_error() {
-        // 1. Direct outcome contract: None when requested is an error; Some(Ok(())) succeeds.
-        let err = finalize_snapshot_outcome(true, None)
-            .expect_err("closing before snapshot output must fail");
+        // 1. Direct outcome contract: no outcome is an error; Some(Ok(())) succeeds.
+        let err = snapshot_outcome(None).expect_err("closing before snapshot output must fail");
         assert!(
             err.to_string()
                 .contains("snapshot cancelled before output was written"),
             "unexpected error: {err}"
         );
-        assert!(finalize_snapshot_outcome(true, Some(Err("encode failed".into()))).is_err());
-        assert!(finalize_snapshot_outcome(true, Some(Ok(()))).is_ok());
-        assert!(finalize_snapshot_outcome(false, None).is_ok());
+        assert!(snapshot_outcome(Some(Err("encode failed".into()))).is_err());
+        assert!(snapshot_outcome(Some(Ok(()))).is_ok());
 
-        // 2. End-to-end ViewerWindow closed before the 700ms snapshot timer fires.
+        // 2. The window closed before the 700ms snapshot timer fires.
         i_slint_backend_testing::init_no_event_loop();
         let base =
             std::env::temp_dir().join(format!("rosoom-cli-snap-cancel-{}", std::process::id()));
@@ -242,8 +355,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         let output = outside.join("cancelled.png");
 
-        let doc = rosoom_core::parse(include_bytes!("../../../../docs/example.drawio")).unwrap();
-        let ui = rosoom_slint::viewer_with_path(doc, None).unwrap();
+        let ui = open(None).unwrap();
         let outcome_slot: Rc<RefCell<Option<Result<(), String>>>> = Rc::new(RefCell::new(None));
         schedule_snapshot(
             &ui,
@@ -263,7 +375,7 @@ mod tests {
             !output.exists(),
             "cancelled snapshot must not leave output file"
         );
-        let res = finalize_snapshot_outcome(true, outcome_slot.borrow_mut().take());
+        let res = snapshot_outcome(outcome_slot.borrow_mut().take());
         let err = res.expect_err("cancelled snapshot must return Err (non-zero exit)");
         assert!(
             err.to_string()
