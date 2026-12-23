@@ -100,6 +100,10 @@ fn connector_and_alignment() {
     assert_eq!(ui.get_boxes().row_count(), 2);
     ui.invoke_command(Command::Top);
     assert_eq!(ui.get_selection().top, a.top);
+    // Select just B before editing its individual position and label.
+    click(&ui, a.left + 30., a.top + 30., true);
+    assert_eq!(ui.get_boxes().row_count(), 1);
+    assert_eq!(ui.get_selection().top, a.top);
     ui.invoke_edit(Field::X, a.left.to_string().into());
     ui.invoke_edit(Field::Label, "B".into());
     ui.invoke_command(Command::Back);

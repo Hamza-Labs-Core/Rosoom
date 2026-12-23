@@ -124,7 +124,7 @@ component Inspector inherits Rectangle {
                 padding: 12px; spacing: 8px;
                 Caption { text:Tokens.rtl ? "الخصائص" : "Properties"; }
                 if root.item.multiple: Caption {
-                    text: Tokens.rtl ? "الأشكال المحددة " + root.count : root.count + " shapes selected";
+                    text: Tokens.rtl ? "الأشكال المحددة: " + root.count : root.count + " shapes selected";
                     color: Tokens.ink; font-size:14px;
                 }
                 if !root.item.multiple: PropertyRow { caption:Tokens.rtl ? "النوع" : "Type";
@@ -995,7 +995,7 @@ export component EditorWindow inherits Window {
                                 y:44px; height:parent.height - 44px; content-width:self.width; content-height:max(self.height,334px + root.layers.length * 40px);
                                 for kind[i] in [1,3,2,0,4,5,6]: Preset {
                                     x:12px + (root.rtl ? 1 - mod(i,2) : mod(i,2)) * 85px; width:77px; y:floor(i/2) * 60px;
-                                    index:kind; selected:root.selection.node && root.selection.kind == kind; enabled:!root.update-installing;
+                                    index:kind; selected:root.selection.node && !root.selection.multiple && root.selection.kind == kind; enabled:!root.update-installing;
                                     label:root.rtl ? ["مستدير","قرار","بيضاوي","مستطيل","أسطوانة","متوازي الأضلاع","نص"][i] : ["Rounded","Decision","Ellipse","Rectangle","Cylinder","Slanted","Text"][i];
                                     clicked => {keys.focus();root.insert(kind);}
                                 }
