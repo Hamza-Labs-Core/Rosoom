@@ -266,3 +266,63 @@ fn ctrl_p_prints_and_saves() {
     assert!(pdf.starts_with(b"%PDF-"));
     assert!(ui.get_told().starts_with("Saved as "));
 }
+
+/// The print window at twice the size, in both languages and appearances.
+/// Alone in its process, for the renderer.
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_PRINT_OUT"]
+fn print_window_captures() {
+    use i_slint_backend_testing::{TestingBackend, TestingBackendOptions};
+    let folder = PathBuf::from(std::env::var_os("ROSOOM_PRINT_OUT").unwrap());
+    std::fs::create_dir_all(&folder).unwrap();
+    slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
+        mock_time: true,
+        threading: false,
+        renderer_name: Some("software".into()),
+    })))
+    .unwrap();
+    let desktop = || Desktop {
+        printers: || Arc::new(Notes),
+        ..Default::default()
+    };
+    for arabic in [false, true] {
+        let name = if arabic { "orders-ar" } else { "orders-en" };
+        let ui = editor(Some(&sample(&format!("{name}.drawio")))).unwrap();
+        ui.set_rtl(arabic);
+        let weak = ui.as_weak();
+        ui.on_print(move || {
+            let drawing = session(&format!("{name}.drawio"));
+            let paper = Paper::new(drawing.pages(), 0, name).unwrap();
+            print::open(&weak.unwrap(), paper, "Orders.pdf".into(), desktop());
+        });
+        ui.show().unwrap();
+        let window = ui.window();
+        let size = slint::PhysicalSize::new(2720, 1680);
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+        window.set_size(size);
+        window.dispatch_event(WindowEvent::Resized {
+            size: size.to_logical(2.),
+        });
+        ui.invoke_focus_editor();
+        ctrl_p(&ui);
+        let state = ui.global::<PrintState>();
+        for (look, dark) in [("dark", true), ("light", false)] {
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            wait(&ui, |s| {
+                !s.get_busy() && s.get_can_print() && s.get_preview().size().width > 0
+            });
+            let shot = ui.window().take_snapshot().unwrap();
+            assert_eq!((shot.width(), shot.height()), (2720, 1680));
+            let name = format!("window-{}-{look}@2x.png", if arabic { "ar" } else { "en" });
+            let file = folder.join(name);
+            let whole = rosoom_render::sk::IntSize::from_wh(shot.width(), shot.height()).unwrap();
+            rosoom_render::sk::Pixmap::from_vec(shot.as_bytes().to_vec(), whole)
+                .unwrap()
+                .save_png(file)
+                .unwrap();
+        }
+        ui.hide().unwrap();
+    }
+}

@@ -16,7 +16,6 @@ use rosoom_core::{
     picture::{Background, PictureOptions},
 };
 use rosoom_render::{Ink, Pen, Surface, draw_page};
-use slint::ComponentHandle;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
