@@ -466,7 +466,7 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
     for kept in ["Pages", "Zoom in", "Zoom out", "Open"] {
         assert!(!shown(&ui, kept).is_empty(), "{kept:?} is missing");
     }
-    let all: Vec<_> = (0..=47)
+    let all: Vec<_> = (0..=48)
         .map(|id| PaletteItem {
             id,
             en: "Entry".into(),
@@ -475,7 +475,7 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
         .collect();
     let offered = ui.invoke_filter_commands(ModelRc::new(VecModel::from(all)), "".into());
     let ids: Vec<_> = offered.iter().map(|c| c.id).collect();
-    assert_eq!(ids, [24, 27, 28, 29, 32, 33, 34, 36, 39, 40]);
+    assert_eq!(ids, [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48]);
 }
 
 #[test]
