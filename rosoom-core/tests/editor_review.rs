@@ -157,9 +157,9 @@ fn dashed_arrows_use_viewer_geometry() {
     assert!(!svg.contains("stroke-dasharray") && !svg.contains("marker"));
     assert!(svg.matches('M').count() > 10);
     // Both heads (start diamond at (10,20), end block at (75,140)) are emitted as real filled
-    // vector paths in the prepared connector colour (`balanced_ink(INK)`), with zero SVG markers
+    // vector paths in the prepared connector colour (draw.io's black, balanced), with zero SVG markers
     // or stroke-dasharray.
-    let expected = rosoom_core::picture::balanced_ink(rosoom_core::INK);
+    let expected = rosoom_core::picture::balanced_ink([0, 0, 0, 255]);
     let tree = rosoom_core::usvg::Tree::from_str(&svg, &rosoom_core::usvg::Options::default())
         .expect("parse SVG");
     let mut head_boxes = Vec::new();
