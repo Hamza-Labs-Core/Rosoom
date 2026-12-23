@@ -627,7 +627,7 @@ impl DiagramPage {
 }
 
 impl ResolvedConnector {
-    fn route(self) -> Option<Route> {
+    pub(super) fn route(self) -> Option<Route> {
         Some(Route {
             id: self.edge?,
             points: crate::arrow::drawn_points(&self.points, self.stroke.curve),

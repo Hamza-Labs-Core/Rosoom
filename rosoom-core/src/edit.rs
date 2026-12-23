@@ -3050,6 +3050,9 @@ impl std::hash::Hasher for IdHasher {
     }
 }
 
+/// The shapes at both ends, and where the connector meets them.
+type Attached<'a> = [Option<(&'a DiagramNode, End)>; 2];
+
 /// Resolve the connectors in `only`, or all of them, with or without labels.
 fn resolve_connectors(
     dp: &DiagramPage,
@@ -3077,7 +3080,7 @@ fn resolve_connectors(
         .collect();
     let mut sites: Vec<Option<Site>> = Vec::new();
     sites.resize_with(dp.nodes.len(), || None);
-    let met: Vec<([Option<(&DiagramNode, End)>; 2], Vec<(f32, f32)>)> = visible
+    let met: Vec<(Attached<'_>, Vec<(f32, f32)>)> = visible
         .iter()
         .map(|(_, edge)| {
             let at = [edge.from_node, edge.to_node]

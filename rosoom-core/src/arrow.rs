@@ -1415,7 +1415,7 @@ fn meet(a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32)) -> Option<(f
     let (x, y) = (c.0 - a.0, c.1 - a.1);
     let s = (x * v.1 - y * v.0) / det;
     let t = (x * u.1 - y * u.0) / det;
-    ((0. ..=1.).contains(&s) && (0. ..=1.).contains(&t)).then(|| (a.0 + u.0 * s, a.1 + u.1 * s))
+    ((0. ..=1.).contains(&s) && (0. ..=1.).contains(&t)).then_some((a.0 + u.0 * s, a.1 + u.1 * s))
 }
 
 /// The parts of a line that a jump takes the place of, in order.
@@ -1441,9 +1441,11 @@ fn jump_spans(arc: &ArcCurve, stroke: &Stroke, open: &[(f32, f32)]) -> Vec<(f32,
 fn cut_spans(open: Vec<(f32, f32)>, spans: &[(f32, f32)]) -> Vec<(f32, f32)> {
     let mut out = Vec::with_capacity(open.len() + spans.len());
     for (mut from, to) in open {
-        for &(a, b) in spans.iter().filter(|(a, b)| *a > from && *b < to) {
-            out.push((from, a));
-            from = b;
+        for &(a, b) in spans {
+            if a > from && b < to {
+                out.push((from, a));
+                from = b;
+            }
         }
         out.push((from, to));
     }

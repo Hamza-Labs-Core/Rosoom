@@ -2,10 +2,10 @@
 //! Drawing connectors by hand: from a shape's points and side arrows, by moving
 //! either end, with the connector tool, and from the keyboard.
 use super::*;
-use rosoom_core::edit::{DiagramEdge, Terminal, rotated_aabb};
+use rosoom_core::edit::{DiagramEdge, RouteKind, Terminal, rotated_aabb};
 
 /// New connectors are curved, like the connector tool says.
-const LOOK: (bool, bool) = (false, true);
+const LOOK: RouteKind = RouteKind::Curved;
 /// How near the pointer must be, in screen pixels.
 const GRAB: f32 = 10.;
 const LINE: f32 = 8.;

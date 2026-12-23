@@ -718,7 +718,7 @@ impl<'a> Scene<'a> {
     }
 
     /// Does the drawn line of a connector run through a shape that moved here?
-    fn disturbed(&self, edge: &DiagramEdge) -> bool {
+    pub(super) fn disturbed(&self, edge: &DiagramEdge) -> bool {
         let sites = [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| self.site(id)));
         let Met { ends, bends } = met_on(edge, sites.each_ref().map(Option::as_ref));
         let first = ends[0].map(|e| e.at).or(edge.from_point);
