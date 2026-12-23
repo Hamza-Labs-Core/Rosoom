@@ -1797,7 +1797,11 @@ fn restore_view(ui: &EditorWindow, view: &str) {
         ui.invoke_toggle_language();
     }
     if page as i32 != ui.get_page() {
+        ui.set_page_keeps_view(page as i32);
         ui.invoke_switch_page(page as i32);
+        if ui.get_page() != page as i32 {
+            ui.set_page_keeps_view(-1);
+        }
     }
     // Zero fits the page to the window.
     ui.set_zoom(if zoom > 0. {

@@ -857,7 +857,13 @@ export component EditorWindow inherits Window {
         else if id == 39 { root.open-about(); }
         else if id == 40 { root.open-document(); }
     }
-    changed page => { root.fit(); }
+    // This runs after the switch itself, so a zoom set together with the page
+    // would be lost. The page named here keeps it, once.
+    in-out property <int> page-keeps-view: -1;
+    changed page => {
+        if root.page != root.page-keeps-view { root.fit(); }
+        root.page-keeps-view = -1;
+    }
     forward-focus: keys;
     // Credits and licences.
     about := PopupWindow {

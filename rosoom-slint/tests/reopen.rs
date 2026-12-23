@@ -172,11 +172,11 @@ fn window() {
             let mut words = order.splitn(2, ' ');
             let (verb, rest) = (words.next().unwrap(), words.next().unwrap_or_default());
             match verb {
+                "page" => ui.invoke_switch_page(rest.parse().unwrap()),
                 "view" => {
                     let v: Vec<f32> = rest.split(' ').map(|v| v.parse().unwrap()).collect();
-                    ui.invoke_switch_page(v[0] as i32);
-                    ui.set_zoom(v[1]);
-                    ui.invoke_pan_view(v[2], v[3]);
+                    ui.set_zoom(v[0]);
+                    ui.invoke_pan_view(v[1], v[2]);
                 }
                 "draw" => ui.invoke_insert(0),
                 "check" => ui.invoke_check_updates(),
@@ -427,8 +427,10 @@ fn every_window_agrees_and_comes_back_once_where_it_was() {
     app.open("viewed", "viewed.drawio");
     app.open("unsaved", "");
     app.open("empty", "");
-    app.tell("a", "view 0 1.5 40 -25");
-    app.tell("viewed", "view 2 0.75 -12.5 8");
+    app.tell("a", "view 1.5 40 -25");
+    app.tell("viewed", "page 2");
+    app.tell("viewed", "view 0.75 -12.5 8");
+    app.until("viewed", &["page=2 zoom=0.75 x=-12.5 y=8"]);
     app.tell("unsaved", "draw");
     app.until("unsaved", &["dirty=true"]);
 
@@ -540,7 +542,9 @@ fn a_failed_installation_opens_the_closed_windows_again() {
     let Some(mut app) = app("broken") else { return };
     app.open("a", "a.drawio");
     app.open("b", "viewed.drawio");
-    app.tell("b", "view 1 2 5 6");
+    app.tell("b", "page 1");
+    app.tell("b", "view 2 5 6");
+    app.until("b", &["page=1 zoom=2 x=5 y=6"]);
     std::fs::write(app.root.join("broken"), "").unwrap();
     app.update_from("a");
     app.until("a", &["Failed", "frozen=false", "file=[a.drawio]"]);
