@@ -150,7 +150,8 @@ export component TitleBar inherits Rectangle {
     private property <int> chosen;
     private property <[PaletteItem]> results: root.filter(root.commands, root.query);
     private property <bool> wide: root.width >= 1200px;
-    private property <bool> show-field: root.width >= 900px;
+    in property <bool> hide-field;
+    private property <bool> show-field: !root.hide-field && root.width >= 900px;
     private property <length> center-width: root.show-field ? clamp(root.width * 0.3, 240px, 380px) : 0px;
     private property <length> zone-width: (root.width - 20px - root.center-width - (root.show-field ? 24px : 12px)) / 2;
     private property <SuiteApp> me: Suite.apps[root.app];

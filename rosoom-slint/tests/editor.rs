@@ -578,9 +578,14 @@ fn title_bar_reaches_existing_commands() {
         click(&ui, 300., 300., false);
         take();
 
-        // Quick save opens Save As.
-        press(&ui, t("حفظ (Ctrl+S)", "Save (Ctrl+S)"));
-        assert!(ui.get_dialog_open(), "quick save, rtl={rtl}");
+        // File exposes both the template picker and Save As.
+        press(&ui, t("ملف", "File"));
+        assert!(present(
+            &ui,
+            t("جديد من قالب   Ctrl+N", "New from template   Ctrl+N")
+        ));
+        press(&ui, t("حفظ باسم   Ctrl+S", "Save as   Ctrl+S"));
+        assert!(ui.get_dialog_open(), "File → Save as, rtl={rtl}");
         ui.set_dialog_open(false);
 
         let nodes = ui.get_nodes();
