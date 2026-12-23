@@ -556,7 +556,7 @@ fn everything_around_the_pages_is_written_back() {
     };
     let vars = r#"vars='{"project":"مشروع &gt; Alpha","عميل":"شركة &amp; Co"}'"#;
     let xml = format!(
-        r#"<mxfile xmlns:app="urn:app" host="app.diagrams.net" {vars} locked="1" pageScale='0.7' math="1" extFonts="Cairo^https://example.org/a?b&amp;c" app:own="a > b" pages="2"><!-- kept --><app:first note="1"/>{}{}<settings><item key="ع"/></settings></mxfile>"#,
+        r#"<!-- above --><?note here?><mxfile xmlns:app="urn:app" host="app.diagrams.net" {vars} locked="1" pageScale='0.7' math="1" extFonts="Cairo^https://example.org/a?b&amp;c" app:own="a > b" pages="2"><!-- kept --><app:first note="1"/>{}{}<settings><item key="ع"/></settings></mxfile><!-- below -->"#,
         page("One", ""),
         page("Two", "<app:beside/>"),
     );
@@ -569,7 +569,10 @@ fn everything_around_the_pages_is_written_back() {
             r#"locked="1" pageScale='0.7' math="1""#,
             r#"extFonts="Cairo^https://example.org/a?b&amp;c""#,
             r#"app:own="a > b""#,
+            "<!-- above -->",
+            "<?note here?>",
             "<!-- kept -->",
+            "<!-- below -->",
             r#"<app:first note="1"/>"#,
             "<app:beside/>",
             r#"<settings><item key="ع"/></settings>"#,
@@ -580,6 +583,7 @@ fn everything_around_the_pages_is_written_back() {
         assert!(!saved.contains("app.diagrams.net"));
         let at = |part: &str| saved.find(part).unwrap();
         assert!(at("<app:first") < at("<diagram") && at("</diagram>") < at("<settings>"));
+        assert!(at("<!-- above") < at("<mxfile") && at("</mxfile>") < at("<!-- below"));
         s = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
         if s.pages().len() == 2 {
             s.add_page("Three", 800., 600.).unwrap();
