@@ -307,3 +307,74 @@ fn starter_routes_clear_captions_and_do_not_share_segments() -> anyhow::Result<(
     assert!(collisions.is_empty(), "{}", collisions.join("\n"));
     Ok(())
 }
+
+// These templates use a single block arrow at the target of every route.
+#[cfg(feature = "bundled-fonts")]
+fn shaft_distance((x, y): (f32, f32), (a, b): (f32, f32), (c, d): (f32, f32)) -> f32 {
+    let (dx, dy) = (c - a, d - b);
+    let squared = dx * dx + dy * dy;
+    if squared == 0. {
+        return (x - a).hypot(y - b);
+    }
+    let t = (((x - a) * dx + (y - b) * dy) / squared).clamp(0., 1.);
+    (x - a - t * dx).hypot(y - b - t * dy)
+}
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn arrow_clearance_includes_diagonal_shafts_and_their_endpoints() {
+    let a = (10., 10.);
+    let b = (30., 30.);
+    assert_eq!(shaft_distance(a, a, b), 0.);
+    assert!(shaft_distance((15., 25.), a, b) < 8.);
+    assert_eq!(shaft_distance((38., 30.), a, b), 8.);
+}
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn starter_arrows_clear_other_routes() -> anyhow::Result<()> {
+    use cloud::Starter;
+    for kind in [
+        Starter::Web,
+        Starter::Events,
+        Starter::Hybrid,
+        Starter::Pipeline,
+    ] {
+        for ar in [false, true] {
+            let session = kind.create(ar)?;
+            let model = &session.pages()[0];
+            let page = model.lower()?;
+            let routes: Vec<_> = page
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Connector { points, .. } => Some(points),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(routes.len(), model.edges.len());
+            for (i, route) in routes.iter().enumerate() {
+                for pair in route.windows(2) {
+                    let [a, b] = [pair[0], pair[1]];
+                    assert!(
+                        a.0 == b.0 || a.1 == b.1,
+                        "{} diagonal {a:?} to {b:?}",
+                        model.name
+                    );
+                    for (j, other) in routes.iter().enumerate() {
+                        if i == j {
+                            continue;
+                        }
+                        let tip = *other.last().unwrap();
+                        assert!(
+                            shaft_distance(tip, a, b) >= 8.,
+                            "{} head {tip:?} near {a:?} to {b:?}",
+                            model.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
