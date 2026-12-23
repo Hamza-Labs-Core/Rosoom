@@ -7,7 +7,7 @@ import {
     KitText, UpdateBanner, UpdatePhase, SaveDialog, SaveQuestion,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
-import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, TextOps } from "controls.slint";
+import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
@@ -17,10 +17,10 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
-export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size }
+export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
 export struct HeadTile { name:string, art:image }
 export struct RasterTile { left:int, top:int, art:image }
 export struct Crop { left:int, top:int, w:int, h:int }
@@ -40,7 +40,10 @@ export struct Selection {
     dash:int,
     node: bool, edge: bool, text-box: bool, official-logo: bool, resource-type:string, left: float, top: float, w: float, h: float, angle: float,
     label: string, rtl: bool, fill: color, stroke: color, ink: color, weight: float,
-    start-arrow: bool, end-arrow: bool
+    start-arrow: bool, end-arrow: bool,
+    // The letters of the selected labels. The side and the height are 0 to 2,
+    // or -1 where they differ.
+    letters:bool, font:string, text-size:string, bold:bool, italic:bool, underline:bool, aligns:bool, text-align:int, text-anchor:int
 }
 
 component AlignmentActions inherits Rectangle {
@@ -82,6 +85,7 @@ component Inspector inherits Rectangle {
     in property <bool> frozen: false;
     /// The list of arrowheads that is open: 1 for the start, 2 for the end.
     in property <int> heads-open;
+    in property <bool> fonts-open;
     private property <bool> many: root.item.multiple || root.item.lines > 1;
     callback edit(Field,string);
     callback stage-edit(Field,string);
@@ -91,11 +95,11 @@ component Inspector inherits Rectangle {
     out property <bool> has-composition: label-entry.has-composition || subtitle-entry.has-composition
         || (!root.item.edge && (x-entry.has-composition || y-entry.has-composition || w-entry.has-composition || h-entry.has-composition || rot-entry.has-composition))
         || outline-entry.has-composition || radius-entry.has-composition || (!root.item.text-box && weight-entry.has-composition)
-        || opacity-entry.has-composition || start-size-entry.has-composition || end-size-entry.has-composition;
+        || opacity-entry.has-composition || start-size-entry.has-composition || end-size-entry.has-composition || size-entry.has-composition;
     out property <bool> has-inline-focus: label-entry.input-has-focus || subtitle-entry.input-has-focus
         || (!root.item.edge && (x-entry.input-has-focus || y-entry.input-has-focus || w-entry.input-has-focus || h-entry.input-has-focus || rot-entry.input-has-focus))
         || outline-entry.input-has-focus || radius-entry.input-has-focus || (!root.item.text-box && weight-entry.input-has-focus)
-        || opacity-entry.input-has-focus || start-size-entry.input-has-focus || end-size-entry.input-has-focus;
+        || opacity-entry.input-has-focus || start-size-entry.input-has-focus || end-size-entry.input-has-focus || size-entry.input-has-focus;
     public function clear-all-focus() {
         label-entry.clear-input-focus();subtitle-entry.clear-input-focus();
         x-entry.clear-input-focus();
@@ -104,10 +108,11 @@ component Inspector inherits Rectangle {
         h-entry.clear-input-focus();
         rot-entry.clear-input-focus();
         outline-entry.clear-input-focus();radius-entry.clear-input-focus();weight-entry.clear-input-focus();
-        opacity-entry.clear-input-focus();start-size-entry.clear-input-focus();end-size-entry.clear-input-focus();
+        opacity-entry.clear-input-focus();start-size-entry.clear-input-focus();end-size-entry.clear-input-focus();size-entry.clear-input-focus();
     }
     public function flush-composition() -> bool {
         if !outline-entry.flush-ime() || !subtitle-entry.flush-ime() || !radius-entry.flush-ime() || !label-entry.flush-ime() { return false; }
+        if root.item.letters && !size-entry.flush-ime() { return false; }
         if root.item.edge {
             if !opacity-entry.flush-ime() || !start-size-entry.flush-ime() || !end-size-entry.flush-ime() { return false; }
         }
@@ -240,13 +245,57 @@ component Inspector inherits Rectangle {
                     rot-entry := Entry { disabled-reason: root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.official-logo ? root.commit() : false; } }
                 }
             }
-            if !root.item.edge && !root.item.multiple: Rule {}
-            if !root.item.edge && !root.item.multiple: VerticalLayout {
+            if !root.item.edge && !root.item.multiple && !root.item.text-box: Rule {}
+            if !root.item.edge && !root.item.multiple && !root.item.text-box: VerticalLayout {
                 padding: 12px; spacing: 8px;
-                if !root.item.text-box: Caption { text: root.item.dark-preview ? (Tokens.rtl ? "التعبئة · أبيض في الملف" : "Fill · white in file") : Tokens.rtl ? "التعبئة" : "Fill"; accessible-role: none; }
-                if !root.item.text-box: Swatches { fill-row: true; dark-preview:root.item.dark-preview; enabled: !root.frozen; selected: root.item.fill; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.fill,c); } } }
-                Caption { text: Tokens.rtl ? "لون النص" : "Ink"; accessible-role: none; }
-                Swatches { enabled: !root.frozen; selected: root.item.ink; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.ink,c); } } }
+                Caption { text: root.item.dark-preview ? (Tokens.rtl ? "التعبئة · أبيض في الملف" : "Fill · white in file") : Tokens.rtl ? "التعبئة" : "Fill"; accessible-role: none; }
+                Swatches { fill-row: true; dark-preview:root.item.dark-preview; enabled: !root.frozen; selected: root.item.fill; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.fill,c); } } }
+            }
+            if root.item.letters: Rule {}
+            Rectangle {
+                visible: root.item.letters;
+                height: self.visible ? letters-sec.preferred-height : 0px;
+                clip: true;
+                letters-sec := VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    Caption { text: Tokens.rtl ? "النص" : "Text"; accessible-role: none; }
+                    PickButton {
+                        label: Tokens.rtl ? "الخط" : "Font"; value: root.item.font; open: root.fonts-open; enabled: root.item.letters && !root.frozen;
+                        clicked => { if !root.frozen { root.command(Command.fonts); } }
+                    }
+                    Rectangle {
+                        height: 32px;
+                        size-entry := Entry {
+                            x: Tokens.rtl ? parent.width - self.width : 0px; width: 94px;
+                            label: Tokens.rtl ? "الحجم" : "Size"; accessible-name: Tokens.rtl ? "حجم النص" : "Text size"; value: root.item.text-size;
+                            enabled: root.item.letters && !root.frozen; read-only: root.frozen;
+                            submit(v) => { if !root.frozen { root.stage-edit(Field.text-size,v); } }
+                            commit => { return !root.frozen ? root.commit() : false; }
+                        }
+                        for kind[i] in [Command.bold,Command.italic,Command.underline]: IconButton {
+                            x: Tokens.rtl ? parent.width - 130px - i * 32px : 102px + i * 32px; y: 2px; size: 28px; enabled: !root.frozen;
+                            checked: [root.item.bold,root.item.italic,root.item.underline][i];
+                            icon: [FormatIcons.bold,FormatIcons.italic,FormatIcons.underline][i];
+                            text: Tokens.rtl ? ["غامق","مائل","تسطير"][i] : ["Bold","Italic","Underline"][i];
+                            clicked => { root.command(kind); }
+                        }
+                    }
+                    if root.item.aligns: Rectangle {
+                        height: 28px;
+                        // Left and right are sides of the shape, whatever the language.
+                        for name[i] in (Tokens.rtl ? ["النص إلى اليسار","النص في الوسط","النص إلى اليمين"] : ["Text left","Text centre","Text right"]): IconButton {
+                            x: (Tokens.rtl ? 3 : 0) * 32px + i * 32px; size: 28px; checked: root.item.text-align == i; enabled: !root.frozen;
+                            icon: { path: [FormatIcons.align-start,FormatIcons.align-center,FormatIcons.align-end][i].path };
+                            text: name; clicked => { root.edit(Field.text-align,i); }
+                        }
+                        for name[i] in (Tokens.rtl ? ["النص في الأعلى","النص في المنتصف","النص في الأسفل"] : ["Text at the top","Text in the middle","Text at the bottom"]): IconButton {
+                            x: (Tokens.rtl ? 2 - i : 3 + i) * 32px; size: 28px; checked: root.item.text-anchor == i; enabled: !root.frozen;
+                            icon: [DiagramIcons.text-top,DiagramIcons.text-middle,DiagramIcons.text-bottom][i];
+                            text: name; clicked => { root.edit(Field.text-anchor,i); }
+                        }
+                    }
+                    Swatches { enabled: !root.frozen; selected: root.item.ink; accessible-role: groupbox; accessible-label: Tokens.rtl ? "لون النص" : "Ink"; picked(c) => { if !root.frozen { root.paint(Field.ink,c); } } }
+                }
             }
             if !root.item.text-box && !root.item.multiple: Rule {}
             Rectangle {
@@ -509,7 +558,7 @@ export component EditorWindow inherits Window {
         root.cancel-set();
         root.provider = -1;
         root.cloud-open = false; root.library-open = false; root.shape-drag = false; root.has-cloud-focus = false;
-        root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0;
+        root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
         root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false;
@@ -738,7 +787,19 @@ export component EditorWindow inherits Window {
     in property <[HeadTile]> heads;
     in-out property <int> head-row;
     callback choose-head(bool,int);
-    changed selection => { if !root.selection.edge { root.heads-open = 0; } }
+    changed selection => {
+        if !root.selection.edge { root.heads-open = 0; }
+        if !root.selection.letters { root.fonts-open = false; }
+    }
+    // The list of fonts.
+    in-out property <bool> fonts-open;
+    in property <[HeadTile]> fonts;
+    in-out property <int> font-row;
+    function close-fonts(chosen:bool) {
+        root.fonts-open = false;
+        if chosen && root.font-row < root.fonts.length { root.edit(Field.font,root.fonts[root.font-row].name); }
+        keys.focus();
+    }
     function close-heads(chosen:bool) {
         let start = root.heads-open == 1;
         root.heads-open = 0;
@@ -1335,6 +1396,16 @@ export component EditorWindow inherits Window {
                         else if e.text == Key.End { root.head-row = last; }
                         return accept;
                     }
+                    if root.fonts-open {
+                        let last = root.fonts.length - 1;
+                        if e.text == Key.Escape { root.close-fonts(false); }
+                        else if e.text == Key.Return || e.text == " " { root.close-fonts(true); }
+                        else if e.text == Key.UpArrow { root.font-row = max(0,root.font-row - 1); }
+                        else if e.text == Key.DownArrow { root.font-row = min(last,root.font-row + 1); }
+                        else if e.text == Key.Home { root.font-row = 0; }
+                        else if e.text == Key.End { root.font-row = last; }
+                        return accept;
+                    }
                     if root.typing-open {
                         if e.text == Key.Escape { root.stop-typing(); self.focus(); return accept; }
                         // The text field takes all other keys, except to save.
@@ -1343,6 +1414,11 @@ export component EditorWindow inherits Window {
                     if !root.confirm-close && !root.dialog-open && !root.has-inline-focus && !root.has-composition {
                         if root.renaming < 0 && !root.view-only {
                             if e.modifiers.shift && e.text == Key.F10 { root.show-actions(stage.width/2,stage.height/2); return accept; }
+                            if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && root.selection.letters {
+                                if e.text == "b" || e.text == "B" || e.text == "لا" { root.command(Command.bold);return accept; }
+                                if e.text == "i" || e.text == "I" || e.text == "ه" { root.command(Command.italic);return accept; }
+                                if e.text == "u" || e.text == "U" || e.text == "ع" { root.command(Command.underline);return accept; }
+                            }
                             if e.modifiers.control || e.modifiers.meta {
                                 if e.text == "c" || e.text == "C" || e.text == "ؤ" { root.command(Command.copy);return accept; }
                                 if e.text == "x" || e.text == "X" || e.text == "ء" { root.command(Command.cut);return accept; }
@@ -1675,7 +1751,7 @@ export component EditorWindow inherits Window {
                             width: root.end-size;
                             clip: true;
                             x: root.rtl ? 0px : parent.width - self.width;
-                            item: root.selection; count:root.boxes.length; heads-open: root.heads-open;
+                            item: root.selection; count:root.boxes.length; heads-open: root.heads-open; fonts-open: root.fonts-open;
                             frozen: root.update-installing || !root.inspector-shown || root.selection.kind == 7;
                             edit(f,v) => { root.edit(f,v); }
                             stage-edit(f,v) => { root.stage-edit(f,v); }
@@ -2008,6 +2084,37 @@ export component EditorWindow inherits Window {
                         x: 8px + (root.rtl ? 4 - mod(i,5) : mod(i,5)) * 56px + 1px; y: 36px + floor(i / 5) * 34px;
                         width: 54px; art: head.art; text: head.name; checked: i == root.head-row;
                         clicked => { root.head-row = i; root.close-heads(true); }
+                    }
+                }
+            }
+            if root.fonts-open: Rectangle {
+                TouchArea { clicked => { root.close-fonts(false); } }
+                Rectangle {
+                    width: 236px; height: min(12,root.fonts.length) * 32px + 16px;
+                    x: root.rtl ? root.end-size + 8px : parent.width - self.width - root.end-size - 8px;
+                    y: max(titlebar.height + 8px,(parent.height - self.height) / 2);
+                    background: Tokens.popover; border-width: 1px; border-color: Tokens.border-control; border-radius: 10px;
+                    accessible-role: list; accessible-label: root.rtl ? "الخط" : "Font";
+                    TouchArea {}
+                    font-list := Flickable {
+                        x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+                        content-width: self.width; content-height: root.fonts.length * 32px;
+                        // Keep the marked font in sight.
+                        property <int> marked: root.font-row;
+                        function reveal() {
+                            self.content-y = min(-max(0px,(self.marked + 1) * 32px - self.height),max(-self.marked * 32px,self.content-y));
+                        }
+                        init => { self.reveal(); }
+                        changed marked => { self.reveal(); }
+                        for font[i] in root.fonts: Rectangle {
+                            y: i * 32px; width: parent.width; height: 32px; border-radius: 5px;
+                            background: i == root.font-row ? Tokens.accent-soft : choice.has-hover ? Tokens.surface : transparent;
+                            accessible-role: list-item; accessible-label: font.name;
+                            accessible-item-selectable: true; accessible-item-selected: i == root.font-row; accessible-item-index: i;
+                            accessible-action-default => { root.font-row = i; root.close-fonts(true); }
+                            Image { x: root.rtl ? parent.width - self.width - 8px : 8px; y: 2px; width: 200px; height: 28px; source: font.art; }
+                            choice := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.font-row = i; root.close-fonts(true); } }
+                        }
                     }
                 }
             }

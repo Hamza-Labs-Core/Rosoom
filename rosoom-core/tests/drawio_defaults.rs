@@ -161,6 +161,21 @@ fn a_further_label_has_its_own_defaults() {
 }
 
 #[test]
+fn a_shape_that_is_bold_by_name_can_be_made_plain() {
+    use rosoom_core::edit::{Lettering, Retype};
+    for name in ["swimlane;", "label;"] {
+        let xml = file(&format!(r#" style="{name}""#), "");
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let shape = Lettering::Shape(s.pages()[0].nodes[0].id);
+        assert!(s.pages()[0].typeface(shape).unwrap().bold, "{name}");
+        assert!(s.retype(0, &[shape], &[Retype::Bold(false)]).unwrap());
+        let s = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+        let shape = Lettering::Shape(s.pages()[0].nodes[0].id);
+        assert!(!s.pages()[0].typeface(shape).unwrap().bold, "{name}");
+    }
+}
+
+#[test]
 fn a_save_does_not_write_the_defaults() {
     for (shape, line) in [
         ("", ""),

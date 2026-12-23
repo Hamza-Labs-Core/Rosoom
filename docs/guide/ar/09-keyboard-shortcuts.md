@@ -19,6 +19,7 @@
 | <kbd>Ctrl+X</kbd> | قص |
 | <kbd>Ctrl+V</kbd> | لصق |
 | <kbd>Ctrl+D</kbd> | تكرار |
+| <kbd>Ctrl+B</kbd> و<kbd>Ctrl+I</kbd> و<kbd>Ctrl+U</kbd> | غامق، مائل، تسطير |
 | <kbd>Ctrl+G</kbd> | تجميع |
 | <kbd>Ctrl+Shift+G</kbd> | فك التجميع |
 | <kbd>Ctrl+A</kbd> | تحديد الكل |

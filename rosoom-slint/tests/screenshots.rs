@@ -6,7 +6,7 @@
 //!
 //! Arabic and English, dark and light, and a tooltip on a toolbar button.
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
-use rosoom_slint::{EditorWindow, Gesture, editor, finish_painting};
+use rosoom_slint::{EditorWindow, Field, Gesture, editor, finish_painting};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
 use std::{path::Path, time::Duration};
@@ -722,6 +722,62 @@ fn gallery_window() {
                 capture(&ui, &dir.join(format!("{locale}-{mode}-{}.png", t.id)));
                 ui.invoke_open_templates();
             }
+            ui.hide().unwrap();
+        }
+    }
+}
+
+/// The Text section of the panel: one shape, the list of fonts, a changed
+/// label and several shapes.
+#[test]
+#[ignore = "writes label previews; set ROSOOM_SHOTS"]
+fn letter_states() {
+    use rosoom_slint::Command;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            if !dark {
+                file.push("light");
+            }
+            let ui = editor(Some(&file.join(name))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-text-{state}-{theme}.png")),
+                );
+            };
+            let x = if rtl { 1010. - 194. } else { 194. };
+            ui.invoke_pointer(Gesture::Down, x, 100., false);
+            ui.invoke_pointer(Gesture::Up, x, 100., false);
+            assert!(ui.get_selection().letters);
+            shot("shape");
+            ui.invoke_command(Command::Fonts);
+            assert!(ui.get_fonts_open());
+            shot("fonts");
+            ui.set_fonts_open(false);
+            ui.invoke_edit(Field::Font, "Times New Roman".into());
+            ui.invoke_edit(Field::TextSize, "20".into());
+            ui.invoke_edit(Field::TextAlign, if rtl { "2" } else { "0" }.into());
+            ui.invoke_command(Command::Italic);
+            ui.invoke_command(Command::Underline);
+            shot("changed");
+            ui.invoke_command(Command::SelectAll);
+            shot("several");
             ui.hide().unwrap();
         }
     }

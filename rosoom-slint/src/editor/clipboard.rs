@@ -166,6 +166,10 @@ impl Editor {
                 }
                 return Ok(());
             }
+            Command::Fonts => return self.show_fonts(ui),
+            Command::Bold | Command::Italic | Command::Underline => {
+                return self.letter_command(cmd);
+            }
             Command::Link => return self.link_selection(ui),
             Command::Reverse => return self.session.reverse_edges(page, &edges),
             Command::RouteStraight

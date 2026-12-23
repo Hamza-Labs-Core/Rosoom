@@ -19,6 +19,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+X</kbd> | Cut |
 | <kbd>Ctrl+V</kbd> | Paste |
 | <kbd>Ctrl+D</kbd> | Duplicate |
+| <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+U</kbd> | Bold, italic, underline |
 | <kbd>Ctrl+G</kbd> | Group |
 | <kbd>Ctrl+Shift+G</kbd> | Ungroup |
 | <kbd>Ctrl+A</kbd> | Select all |
