@@ -172,7 +172,8 @@ fn further_labels_can_be_read_in_a_picture_for_a_dark_page() {
     let s = DiagramSession::from_drawio(file.as_bytes()).unwrap();
     let ink = |target, word: &str| {
         let svg = write_svg_with_options(&s, 0, PictureOptions { target }).unwrap();
-        let end = svg.find(&format!(">{word}<")).unwrap();
+        // The first one is the title of the label, for screen readers.
+        let end = svg.rfind(&format!(">{word}<")).unwrap();
         let text = &svg[svg[..end].rfind("<text").unwrap()..end];
         let (_, fill) = text.split_once("fill=\"#").unwrap();
         u32::from_str_radix(&fill[..6], 16).unwrap()
