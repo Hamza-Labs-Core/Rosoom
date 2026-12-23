@@ -64,6 +64,7 @@ pub(super) fn show_route(ui: &EditorWindow, routes: &[&[Point]]) {
         ..Default::default()
     })));
     ui.set_route_line(page_line(routes));
+    ui.set_route_shaded(false);
 }
 
 /// A place where a shape can be added at the end of a connector.
@@ -81,6 +82,8 @@ pub(super) struct Offer {
 pub(super) struct Marks {
     /// The lines, one after the other.
     route: Vec<Vec<Point>>,
+    /// Several lines are only shaded, so their colours and labels show.
+    shaded: bool,
     labels: Vec<Box2>,
     /// The text of the label being dragged.
     text: String,
@@ -367,6 +370,7 @@ impl Editor {
         };
         let lines: Vec<_> = marks.route.iter().map(Vec::as_slice).collect();
         show_route(ui, &lines);
+        ui.set_route_shaded(marks.shaded);
         ui.set_label_boxes(model(marks.labels.iter().map(|b| box_view(*b, 0.))));
         ui.set_held_label(marks.text.as_str().into());
         ui.set_bends(model(marks.bends.iter().map(|&((x, y), look)| PointView {
@@ -511,6 +515,7 @@ impl Editor {
             }
         } else if self.cursor.edge.is_some() {
             marks.route = self.chosen_lines();
+            marks.shaded = true;
         }
         if self.cursor.connecting {
             marks.pointer = 1;

@@ -952,6 +952,9 @@ pub(crate) fn canonical_page(
         let mut controls = edge.waypoints.clone();
         if edge.curved {
             edge_style.push_str("curved=1;");
+            if edge.along_curve {
+                edge_style.push_str("curveGeometry=1;");
+            }
             if edge.sleek && !controls.is_empty() {
                 edge_style.push_str("rosoomAutoCurve=1;");
             }

@@ -293,3 +293,92 @@ fn the_next_connector_takes_over_the_look() {
     assert_eq!((new.stroke.width, new.stroke.color), (5., [9, 8, 7, 255]));
     assert_eq!(draft.stroke, new.stroke, "what is shown is what is drawn");
 }
+
+#[test]
+fn an_opacity_from_a_file_can_be_changed() {
+    let look = "endArrow=ERmany;startArrow=ERone;html=1;custom=1;";
+    for (label, text) in [("", None), ("fontColor=#203040;", Some("textOpacity=50"))] {
+        let file = FILE.replace(look, &format!("{look}opacity=50;{label}"));
+        for (part, key) in [(1., None), (0.8, Some("strokeOpacity=80"))] {
+            let mut s = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+            let e = s.pages()[0].edges[0].id;
+            s.restyle(0, &[e], &[Restyle::Opacity(part)]).unwrap();
+            let saved = write_drawio(&s).unwrap();
+            let line = cell(&saved, "e");
+            // draw.io multiplies the two, so the old one has to go.
+            assert!(!line.contains(";opacity="), "{line}");
+            assert!(key.is_none_or(|k| line.contains(k)), "{line}");
+            assert!(text.is_none_or(|t| line.contains(t)), "{line}");
+            let color = reopen(&s).pages()[0].edges[0].stroke.color;
+            assert_eq!(color[3], (part * 255.) as u8);
+        }
+    }
+}
+
+#[test]
+fn labels_on_a_curve_are_where_draw_io_puts_them() {
+    // Two points shape an automatic curve. draw.io measures along the legs
+    // between them.
+    let (mut s, [_, b], e) = pair();
+    s.move_node(0, b, 0., 200.).unwrap();
+    s.restyle(0, &[e], &[Restyle::Route(RouteKind::Curved)])
+        .unwrap();
+    s.add_label(0, e, place(-0.5, 0.), "start").unwrap();
+    let xml = write_drawio(&s).unwrap();
+    let edge = &xml[xml.find("edge=\"1\"").unwrap()..];
+    let points: Vec<(f32, f32)> = edge
+        .split("<mxPoint x=\"")
+        .skip(1)
+        .take(2)
+        .map(|p| {
+            let mut numbers = p.split('"');
+            let x = numbers.next().unwrap().parse().unwrap();
+            (x, numbers.nth(1).unwrap().parse().unwrap())
+        })
+        .collect();
+    let route = s.pages()[0].route(e).unwrap().points;
+    let mut line = vec![route[0]];
+    line.extend(points);
+    line.push(route[route.len() - 1]);
+    let length = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+    let mut left = line.windows(2).map(length).sum::<f32>() / 4.;
+    let leg = line
+        .windows(2)
+        .find(|w| {
+            let inside = left <= length(w);
+            if !inside {
+                left -= length(w);
+            }
+            inside
+        })
+        .unwrap();
+    let part = left / length(leg);
+    let want = (
+        leg[0].0 + (leg[1].0 - leg[0].0) * part,
+        leg[0].1 + (leg[1].1 - leg[0].1) * part,
+    );
+    let at = s.pages()[0].label_point(e, place(-0.5, 0.)).unwrap();
+    assert!(
+        (at.0 - want.0).hypot(at.1 - want.1) < 0.5,
+        "{at:?}, not {want:?}"
+    );
+    // Dropped beside the curve or on it, a label stays there.
+    let on = route[route.len() / 4];
+    for (p, snap) in [((on.0 + 30., on.1 - 40.), 0.), ((on.0 + 2., on.1), 6.)] {
+        let place = s.pages()[0].place_at(e, p, snap).unwrap();
+        let at = s.pages()[0].label_point(e, place).unwrap();
+        assert!((at.0 - p.0).hypot(at.1 - p.1) < 3., "{p:?} became {at:?}");
+    }
+}
+
+#[test]
+fn a_colour_does_not_look_for_a_new_route() {
+    let (mut s, _, e) = pair();
+    s.restyle(0, &[e], &[Restyle::Route(RouteKind::RightAngled)])
+        .unwrap();
+    let before = s.pages()[0].edges[0].waypoints.clone();
+    s.restyle(0, &[e], &[Restyle::Color([200, 30, 30, 255])])
+        .unwrap();
+    assert_eq!(s.pages()[0].edges[0].waypoints, before);
+    assert!(s.pages()[0].edges[0].finds_its_way());
+}

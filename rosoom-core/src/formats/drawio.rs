@@ -305,7 +305,7 @@ pub(crate) fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (
 fn edge_label(
     p: &mut Page,
     c: Node,
-    points: &[(f32, f32)],
+    (points, measured): (&[(f32, f32)], &[(f32, f32)]),
     stroke: &mut Stroke,
     spatial: Option<&crate::arrow::SpatialIndex<'_>>,
     self_edge_idx: Option<usize>,
@@ -353,10 +353,10 @@ fn edge_label(
         }
         placed.center
     } else if rel {
-        let (a, b) = edge_position(points, (x + 1.) / 2., y);
+        let (a, b) = edge_position(measured, (x + 1.) / 2., y);
         (a + ox, b + oy)
     } else {
-        let (a, b) = edge_position(points, 0.5, 0.);
+        let (a, b) = edge_position(measured, 0.5, 0.);
         (a + x + ox, b + y + oy)
     };
     let (mut w, mut h) = (
@@ -1071,6 +1071,8 @@ fn model(
         cell: Node<'a, 'b>,
         points: Vec<(f32, f32)>,
         label_pts: Vec<(f32, f32)>,
+        /// The line that places of labels are measured on.
+        measured: Vec<(f32, f32)>,
         stroke: Stroke,
     }
     let mut staged: Vec<StagedEdge> = Vec::with_capacity(raw_edges.len());
@@ -1126,6 +1128,7 @@ fn model(
         }
         crate::edit::drop_repeats(&mut points);
 
+        let shaped = points.clone();
         if is_auto_curve && points.len() >= 2 {
             let a = points[0];
             let b = points[points.len() - 1];
@@ -1149,6 +1152,16 @@ fn model(
         } else {
             points.clone()
         };
+        // draw.io measures along the points that shape a curve.
+        let measured = if st.get("curved") != Some(&"1") {
+            points.clone()
+        } else if st.get("curveGeometry") == Some(&"1") {
+            label_pts.clone()
+        } else if is_auto_curve {
+            points.clone()
+        } else {
+            shaped
+        };
         let (x, y) = edge_position(&label_pts, 0.5, 0.);
         if !id.is_empty() {
             boxes.insert(id, Box2::new(x, y, 0.001, 0.001));
@@ -1157,6 +1170,7 @@ fn model(
             cell: c,
             points,
             label_pts,
+            measured,
             stroke,
         });
     }
@@ -1202,7 +1216,7 @@ fn model(
         let _ = edge_label(
             &mut captions,
             e.cell,
-            &e.points,
+            (&e.points, &e.measured),
             &mut st_tmp,
             spatial.as_ref(),
             Some(idx),
@@ -1217,7 +1231,7 @@ fn model(
                 let _ = edge_label(
                     &mut captions,
                     child,
-                    &e.label_pts,
+                    (&e.label_pts, &e.measured),
                     &mut st_tmp,
                     spatial.as_ref(),
                     Some(idx),
@@ -1950,6 +1964,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 local_from: None,
                 local_to: None,
                 local_waypoints: None,
+                along_curve: st.get("curveGeometry") == Some(&"1"),
                 from_fixing: fixing("exitDx", "exitDy", "exitPerimeter"),
                 to_fixing: fixing("entryDx", "entryDy", "entryPerimeter"),
                 group_id: editable_parent(c),

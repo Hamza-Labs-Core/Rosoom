@@ -136,13 +136,23 @@ impl DiagramSession {
     pub fn restyle(&mut self, page: usize, ids: &[u64], changes: &[Restyle]) -> Result<bool> {
         ensure!(!ids.is_empty(), "select a connector");
         let mut changed = Vec::new();
+        // Only another course needs a look at what is in the way, and one look
+        // is enough for all.
+        let rerouted = changes
+            .iter()
+            .any(|c| matches!(c, Restyle::Route(_) | Restyle::Straighten));
+        let still = HashMap::new();
+        let mut scene = None;
         for id in ids {
             let index = self.edge_index(page, *id)?;
             let mut edge = self.pages[page].edges[index].clone();
             for change in changes {
                 edge.restyle(change)?;
             }
-            let edge = self.pages[page].routed(edge);
+            if rerouted {
+                let scene = scene.get_or_insert_with(|| Scene::new(&self.pages[page], &still));
+                scene.route(&mut edge);
+            }
             if edge != self.pages[page].edges[index] {
                 changed.push((index, edge));
             }

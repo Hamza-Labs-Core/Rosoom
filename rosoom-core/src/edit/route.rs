@@ -718,6 +718,18 @@ impl<'a> Scene<'a> {
         }
     }
 
+    /// Give an automatic connector its route.
+    pub fn route(&self, edge: &mut DiagramEdge) {
+        if !edge.auto_route {
+            return;
+        }
+        let bends = self.bends(edge);
+        if bends != edge.waypoints {
+            edge.waypoints = bends;
+            edge.local_waypoints = None;
+        }
+    }
+
     /// Does the drawn line of a connector run through a shape that moved here?
     pub(super) fn disturbed(&self, edge: &DiagramEdge) -> bool {
         let sites = [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| self.site(id)));
@@ -878,11 +890,7 @@ impl DiagramPage {
     /// This connector with its automatic route, if it has one.
     pub(crate) fn routed(&self, mut edge: DiagramEdge) -> DiagramEdge {
         if edge.auto_route {
-            let bends = Scene::new(self, &HashMap::new()).bends(&edge);
-            if bends != edge.waypoints {
-                edge.waypoints = bends;
-                edge.local_waypoints = None;
-            }
+            Scene::new(self, &HashMap::new()).route(&mut edge);
         }
         edge
     }

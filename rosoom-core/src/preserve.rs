@@ -203,6 +203,19 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
     {
         delta.insert("html", Some("0"));
     }
+    // One opacity for the whole connector would still count for its line, and
+    // draw.io multiplies the two.
+    let source = style_parts(input);
+    if cell.attribute("edge") == Some("1") && source.contains_key("opacity") {
+        if delta.contains_key("strokeOpacity") {
+            delta.insert("opacity", None);
+            if let Some(v) = b.get("textOpacity") {
+                delta.insert("textOpacity", Some(v));
+            }
+        } else if delta.get("textOpacity") == Some(&None) {
+            delta.insert("textOpacity", Some("100"));
+        }
+    }
     if delta.is_empty() {
         return;
     }

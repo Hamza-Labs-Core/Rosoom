@@ -758,6 +758,8 @@ pub struct DiagramEdge {
     pub place: Place,
     /// More labels, each with a place of its own.
     pub labels: Vec<EdgeLabel>,
+    /// Labels are measured along the curve (`curveGeometry` in the file).
+    pub(crate) along_curve: bool,
     pub rtl: Option<bool>,
     pub stroke: Stroke,
     pub orthogonal: bool,
@@ -3345,7 +3347,7 @@ fn resolve_connectors(
         let line = if with_labels
             && (!edge.labels.is_empty() || !edge.place.is_middle() && !edge.label.trim().is_empty())
         {
-            label_line(points, stroke)
+            label_line(edge, points, stroke)
         } else {
             Vec::new()
         };

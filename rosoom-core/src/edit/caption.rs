@@ -254,9 +254,11 @@ pub(crate) fn letters(text: &TextBox) -> Box2 {
     Box2::new(x, y, w, h)
 }
 
-/// The line that places along a connector are measured on.
-pub(crate) fn label_line(points: &[Point], stroke: &Stroke) -> Vec<Point> {
-    if stroke.curve == ConnectorCurve::SmoothCubic {
+/// The line that places along a connector are measured on. For a curve draw.io
+/// takes the straight legs between the points that shape it, unless the file
+/// asks for the curve itself.
+pub(crate) fn label_line(edge: &DiagramEdge, points: &[Point], stroke: &Stroke) -> Vec<Point> {
+    if edge.along_curve && edge.curved {
         crate::arrow::drawn_points(points, stroke.curve)
     } else {
         points.to_vec()
@@ -345,7 +347,7 @@ impl DiagramPage {
     /// Where one label is drawn once `place` is its place.
     pub fn label_spot(&self, edge: u64, label: Option<u64>, place: Place) -> Option<LabelSpot> {
         let e = self.edges.iter().find(|e| e.id == edge)?;
-        let at = place.on(&self.line_of(e)?);
+        let at = place.on(&self.line_of(e)?.0);
         let (text, turn) = match label {
             None => {
                 let text = TextBox {
@@ -368,22 +370,37 @@ impl DiagramPage {
     /// The point on the page that a place on a connector stands for.
     pub fn label_point(&self, edge: u64, place: Place) -> Option<Point> {
         let e = self.edges.iter().find(|e| e.id == edge)?;
-        Some(place.on(&self.line_of(e)?))
+        Some(place.on(&self.line_of(e)?.0))
     }
 
-    fn line_of(&self, edge: &DiagramEdge) -> Option<Vec<Point>> {
+    /// The line that places are measured on, and the drawn one if that is a curve.
+    fn line_of(&self, edge: &DiagramEdge) -> Option<(Vec<Point>, Option<Vec<Point>>)> {
         let mut near = self.touching([edge.from_node, edge.to_node]);
         near.insert(edge.id);
         let drawn = resolve_connectors(self, Some(&near), false)
             .into_iter()
             .find(|c| c.edge == Some(edge.id))?;
-        Some(label_line(&drawn.points, &drawn.stroke))
+        let line = label_line(edge, &drawn.points, &drawn.stroke);
+        let curve = (edge.curved && !edge.along_curve)
+            .then(|| crate::arrow::drawn_points(&drawn.points, drawn.stroke.curve));
+        Some((line, curve))
     }
 
     /// The place on a connector for a label let go at a point.
     pub fn place_at(&self, edge: u64, p: Point, snap: f32) -> Option<Place> {
         let e = self.edges.iter().find(|e| e.id == edge)?;
-        Some(Place::of(&self.line_of(e)?, p, snap))
+        let (line, curve) = self.line_of(e)?;
+        let Some(curve) = curve else {
+            return Some(Place::of(&line, p, snap));
+        };
+        // It settles on the line that is seen.
+        let near = Place::of(&curve, p, snap);
+        if near.is_middle() {
+            return Some(near);
+        }
+        let settled = near.away == 0. && near.offset == (0., 0.);
+        let at = if settled { near.on(&curve) } else { p };
+        Some(Place::of(&line, at, 0.))
     }
 }
 
