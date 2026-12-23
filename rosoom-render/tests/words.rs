@@ -48,6 +48,40 @@ fn a_word_wider_than_its_shape_stays_whole() {
     }
 }
 
+#[test]
+fn the_name_of_an_actor_shows_below_the_figure() {
+    let shown = |style: &str| {
+        let xml = format!(
+            r#"<mxGraphModel pageWidth="300" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="w" value="Web customer" style="{style}" vertex="1" parent="1"><mxGeometry x="140" y="40" width="20" height="300" as="geometry"/></mxCell></root></mxGraphModel>"#
+        );
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let editor = session.pages()[0].lower().unwrap();
+        let viewer = rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0);
+        [editor, viewer].map(|page| {
+            let lines = page
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Text(t) => Some(t.shaped_lines().unwrap().len()),
+                    _ => None,
+                })
+                .expect("the label");
+            let map = rosoom_render::render(&page, 300, 400, &rosoom_render::LocalText).unwrap();
+            let ink = map.pixels().iter().filter(|p| p.red() < 128).count();
+            (lines, ink)
+        })
+    };
+    let life = "shape=umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;verticalAlign=top;strokeColor=none;fillColor=none;";
+    let plain = shown("text;whiteSpace=wrap;html=1;verticalAlign=top;");
+    assert!(plain[0].1 > 50, "{plain:?}");
+    assert_eq!(plain.map(|(lines, _)| lines), [2; 2]);
+    assert_eq!(shown(&format!("{life}spacingTop=36;")), plain);
+    // Without room in the head, a name in its middle grows both ways.
+    let middle = life.replace("verticalAlign=top;", "size=10;");
+    let whole = shown("text;whiteSpace=wrap;html=1;verticalAlign=middle;");
+    assert_eq!(shown(&middle), whole);
+}
+
 fn label(style: &str, height: u32) -> rosoom_core::Page {
     let xml = format!(
         r#"<mxGraphModel pageWidth="300" pageHeight="100"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="w" value="Curly bracket" style="{style}" vertex="1" parent="1"><mxGeometry x="200" y="20" width="60" height="{height}" as="geometry"/></mxCell></root></mxGraphModel>"#

@@ -74,6 +74,11 @@ impl TextBox {
         Natural::of(self, &lines).unwrap_or(natural)
     }
 
+    /// The height of all its lines.
+    pub(crate) fn lines_height(&self) -> f32 {
+        self.drawn().sizes.iter().sum::<f32>() * 1.3
+    }
+
     /// The highest and the lowest place of its letters.
     pub(crate) fn letters_reach(&self) -> (f32, f32) {
         let drawn = self.drawn();

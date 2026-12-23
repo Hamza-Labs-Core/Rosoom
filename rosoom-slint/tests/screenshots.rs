@@ -679,6 +679,15 @@ fn sequence(ar: bool) -> String {
     );
     shape("b", "1", life, word("Shop", "المتجر"), [320, 40, 120, 440]);
     shape("c", "1", life, word("Bank", "البنك"), [580, 40, 120, 440]);
+    // As draw.io 20 wrote it: the name stands below the figure.
+    let actor = "shape=umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=36;outlineConnect=0;fillColor=#DAE8FC;strokeColor=#6C8EBF;";
+    shape(
+        "d",
+        "1",
+        actor,
+        word("Web customer", "عميل الموقع"),
+        [730, 40, 20, 440],
+    );
     shape("p", "a", bar, "", [55, 70, 10, 330]);
     shape("q", "b", bar, "", [55, 90, 10, 290]);
     shape("r", "c", bar, "", [55, 200, 10, 90]);
@@ -724,7 +733,7 @@ fn sequence(ar: bool) -> String {
         );
     }
     format!(
-        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="760" pageHeight="520"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="800" pageHeight="520"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
     )
 }
 

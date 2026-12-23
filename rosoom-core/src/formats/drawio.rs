@@ -381,7 +381,7 @@ pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
                 || v == "whiteSpace=wrap"
                 || v.starts_with("rounded=")
                 || v == "html=1"
-                || v.starts_with("shape=")
+                || (v.starts_with("shape=") && v != "shape=umlLifeline")
         })
     {
         t.insets = [0.; 4];
@@ -489,6 +489,9 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         && !matches!(st.get("overflow"), Some(&("hidden" | "fill" | "width")))
     {
         keep_words(t);
+        if st.get("shape") == Some(&"umlLifeline") {
+            keep_lines(t);
+        }
     }
     n("textRotation")
         + if st.get("horizontal") == Some(&"0") {
@@ -544,6 +547,27 @@ fn keep_words(t: &mut TextBox) {
         Align::Left => 0.,
         Align::Center => more / 2.,
         Align::Right => more,
+    };
+}
+/// The name of a lifeline stands at its head but may be taller, or begin below
+/// it. The box grows for all its lines, since text is cut there.
+fn keep_lines(t: &mut TextBox) {
+    let tall = TextBox {
+        bounds: Box2 {
+            h: 100000.,
+            ..t.bounds
+        },
+        ..t.clone()
+    };
+    let more = tall.lines_height() - t.content_box().h;
+    if more <= 0. {
+        return;
+    }
+    t.bounds.h += more;
+    t.bounds.y -= match t.anchor {
+        Anchor::Top => 0.,
+        Anchor::Middle => more / 2.,
+        Anchor::Bottom => more,
     };
 }
 /// A label beside its shape may need more room than the shape has: a flat line

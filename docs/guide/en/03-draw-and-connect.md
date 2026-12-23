@@ -64,7 +64,7 @@ Click a line to select it. Small handles show where it can be bent.
 
 Bends stay where you put them when a shape moves. A right-angled line without bends of yours finds its own way around other shapes.
 
-In a sequence diagram from draw.io, messages stay level when you move a bar or a lifeline. Drag a message up or down to move it. A message that is fixed to a point of a bar moves with that bar only.
+In a sequence diagram from draw.io, messages stay level when you move a bar or a lifeline. A message slants only when its two bars no longer share any height. Drag a message up or down to move it. If draw.io's sequence line style is used, a message that is fixed to a point of a bar moves with that bar only.
 
 With the keyboard, press <kbd>Page Down</kbd> or <kbd>Page Up</kbd> to choose a part of the selected line, then move it with the arrow keys.
 
