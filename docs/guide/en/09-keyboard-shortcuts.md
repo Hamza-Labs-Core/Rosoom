@@ -37,6 +37,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | Select the next or the previous shape or line |
 | <kbd>Page Down</kbd>, <kbd>Page Up</kbd> | Choose a part of the selected line |
 | Arrow keys | Move the selection. With <kbd>Shift</kbd>, by a larger step |
+| <kbd>Enter</kbd>, <kbd>Esc</kbd> | While cropping a picture, apply or cancel. Arrow keys move the part, with <kbd>Shift</kbd> they change its size |
 | Any letter, or <kbd>Enter</kbd> | Write the label of the selected connector |
 | <kbd>R</kbd> | Insert rectangle |
 | <kbd>O</kbd> | Insert ellipse |
@@ -56,6 +57,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | Mouse wheel | Zoom towards the pointer |
 | Middle or right button drag | Pan the view |
 | <kbd>Alt</kbd> + drag | Move a copy |
+| <kbd>Shift</kbd> + drag a handle | Resize with the proportions kept, or freed when they are locked |
 | <kbd>Shift</kbd> + click | Add a shape to the selection, or take it out |
 
 ## In the File menu

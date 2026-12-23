@@ -30,6 +30,7 @@ Under **Geometry**, type a number and press <kbd>Enter</kbd>:
 - **X** and **Y** place the shape on the page.
 - **W** and **H** set its width and height.
 - **Rotation °** turns it.
+- **Lock proportions**, beside **Geometry**, keeps the width and the height in step whenever the size changes. It is on for new pictures and works for several shapes at once.
 
 When several shapes are selected, **X** and **Y** move them together, and **W** and **H** only show the size.
 

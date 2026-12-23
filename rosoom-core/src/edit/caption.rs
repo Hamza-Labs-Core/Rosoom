@@ -121,7 +121,7 @@ pub(super) fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
         .next_back()
 }
 
-pub(super) fn set_style(style: &mut String, key: &str, value: Option<&str>) {
+pub(crate) fn set_style(style: &mut String, key: &str, value: Option<&str>) {
     if style_value(style, key) == value {
         return;
     }

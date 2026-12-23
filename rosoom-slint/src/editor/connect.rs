@@ -417,6 +417,10 @@ impl Editor {
     fn marks(&mut self, ui: &EditorWindow, scale: f32) -> Marks {
         let reach = GRAB / scale;
         let mut marks = Marks::default();
+        if let Some(pointer) = self.crop_shape(scale) {
+            marks.pointer = pointer;
+            return marks;
+        }
         let shape = |n: &DiagramNode| {
             let turn = if n.is_official_logo() {
                 0.
@@ -1104,6 +1108,9 @@ impl Editor {
                 .into()
             })
         };
+        if let Some(text) = self.describe_crop(rtl) {
+            return text;
+        }
         let source = self.cursor.link.map(|link| link.fixed);
         if let Some(pick) = self.cursor.pick {
             let to = name(pick);
