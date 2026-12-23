@@ -30,6 +30,7 @@ mod dark;
 mod label;
 mod letters;
 mod look;
+mod picture;
 mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
@@ -61,6 +62,8 @@ struct Drag {
     bounds: Box2,
     angle: f32,
     handle: Point,
+    /// Keep the proportions while resizing.
+    even: bool,
 }
 
 fn rotate((x, y): Point, angle: f32) -> Point {
@@ -70,12 +73,16 @@ fn rotate((x, y): Point, angle: f32) -> Point {
 
 impl Drag {
     fn begin(n: &DiagramNode, origin: Point, tolerance: f32) -> Self {
-        let bounds = n.bounds;
         let angle = if n.is_official_logo() {
             0.
         } else {
             n.rotation_deg
         };
+        Self::on(n.bounds, angle, origin, tolerance)
+    }
+
+    /// A press on a box: on one of its eight handles, or anywhere else.
+    fn on(bounds: Box2, angle: f32, origin: Point, tolerance: f32) -> Self {
         let (cx, cy) = bounds.center();
         let (x, y) = rotate((origin.0 - cx, origin.1 - cy), -angle);
         let axis = |p: f32, size: f32| {
@@ -94,6 +101,7 @@ impl Drag {
             bounds,
             angle,
             handle,
+            even: false,
         }
     }
 
@@ -148,6 +156,18 @@ impl Drag {
             let (dx, dy) = rotate((snap(x + delta.0) - x, snap(y + delta.1) - y), -self.angle);
             ((b.w + hx * dx).max(8.), (b.h + hy * dy).max(8.))
         };
+        let (w, h) = if self.even && b.w > 0. && b.h > 0. {
+            // The side that was pulled further decides.
+            let scale = match (hx == 0., hy == 0.) {
+                (false, true) => w / b.w,
+                (true, false) => h / b.h,
+                _ => (w / b.w).max(h / b.h),
+            };
+            let scale = scale.max((8. / b.w.min(b.h)).min(1.));
+            (b.w * scale, b.h * scale)
+        } else {
+            (w, h)
+        };
         let (sx, sy) = rotate(((w - b.w) * hx / 2., (h - b.h) * hy / 2.), self.angle);
         Box2::new(b.x + sx + (b.w - w) / 2., b.y + sy + (b.h - h) / 2., w, h)
     }
@@ -174,6 +194,8 @@ struct Cursor {
     /// The shape the keyboard points at while connecting.
     pick: Option<u64>,
     drag: Option<Drag>,
+    /// The picture being cropped.
+    crop: Option<picture::Cropping>,
     marquee: Option<Point>,
     duplicate: bool,
 }
@@ -663,6 +685,10 @@ impl Editor {
         let mut selection = self.selection();
         self.look_selection(ui, &mut selection);
         self.letter_selection(&mut selection);
+        self.picture_selection(&mut selection);
+        if selection.picture {
+            selection.resource_type = if ui.get_rtl() { "صورة" } else { "Picture" }.into();
+        }
         if let Some(n) = self.node()
             && !n.source_style.is_empty()
             && selection.resource_type.is_empty()
@@ -725,6 +751,7 @@ impl Editor {
                     )
                 }),
         ));
+        self.show_crop(ui);
         self.show_marks(ui);
         self.show_offer(ui);
         self.show_typing(ui);
@@ -1100,7 +1127,7 @@ impl Editor {
     /// Commits every pending draft. Drafts that fail validation stay pending so
     /// they keep the editor dirty; the first failure is returned.
     fn flush(&mut self) -> Result<()> {
-        let mut result = self.finish_typing();
+        let mut result = self.finish_typing().and(self.finish_crop());
         for edit in std::mem::take(&mut self.pending) {
             if Some(edit.origin) != self.origin() {
                 continue;
@@ -1199,8 +1226,18 @@ impl Editor {
             Field::Radius => return self.session.set_radius(page, id, num),
             Field::X => b.x = num,
             Field::Y => b.y = num,
-            Field::Width => b.w = num,
-            Field::Height => b.h = num,
+            Field::Width => {
+                if n.keeps_ratio() && b.w > 0. {
+                    b.h *= num / b.w;
+                }
+                b.w = num;
+            }
+            Field::Height => {
+                if n.keeps_ratio() && b.h > 0. {
+                    b.w *= num / b.h;
+                }
+                b.h = num;
+            }
             Field::Rotation => {
                 ensure!(
                     !self
@@ -1358,14 +1395,15 @@ impl Editor {
         let hit = hit
             .filter(|_| line.is_none())
             .map(|id| self.active().group_root(id));
-        if !shift
-            && !self.cursor.duplicate
+        if !self.cursor.duplicate
             && self.cursor.nodes.len() == 1
             && let Some(n) = self.node()
             && !n.group
         {
-            let drag = Drag::begin(n, p, tolerance);
+            let mut drag = Drag::begin(n, p, tolerance);
             if drag.handle != (0., 0.) {
+                // Shift turns the lock around for once.
+                drag.even = n.keeps_ratio() != shift;
                 self.cursor.drag = Some(drag);
                 return Ok(());
             }
@@ -1404,6 +1442,7 @@ impl Editor {
                         bounds,
                         handle: (0., 0.),
                         angle: 0.,
+                        even: false,
                     });
                 }
             }
@@ -1535,6 +1574,7 @@ impl Editor {
             || self.cursor.bend.is_some()
             || self.cursor.held.is_some()
             || self.cursor.typing.is_some()
+            || self.cursor.crop.is_some()
     }
 
     fn write(&mut self, ui: &EditorWindow, path: &Path, export: bool) -> Result<()> {
@@ -1950,6 +1990,12 @@ fn wire_open(
     let state = state.clone();
     ui.on_pick_file(move || {
         let Some(w) = weak.upgrade() else { return };
+        let dropped = w.get_dropped_file();
+        if !dropped.is_empty() {
+            w.set_dropped_file(Default::default());
+            open(Path::new(dropped.as_str()), false);
+            return;
+        }
         let folder = state.borrow().current_file.clone();
         let mut dialog = rfd::FileDialog::new()
             .set_parent(&w.window().window_handle())
@@ -2065,7 +2111,10 @@ fn editor_internal(
             current_file: Box::new(move || file.borrow().current_file.clone()),
             has_unsaved_changes: Box::new(move || {
                 let s = unsaved.borrow();
-                s.session.is_dirty() || !s.pending.is_empty() || s.cursor.typing.is_some()
+                s.session.is_dirty()
+                    || !s.pending.is_empty()
+                    || s.cursor.typing.is_some()
+                    || s.crop_is_new()
             }),
             is_dragging: Box::new(move || dragging.borrow().cursor.drag.is_some()),
         }
@@ -2392,9 +2441,17 @@ fn editor_internal(
                 }
                 let s = &mut *state.borrow_mut();
                 w.set_error(Default::default());
-                let result = s
-                    .flush()
-                    .and_then(|()| s.execute_command_with(&w, cmd, DiagramPage::lower));
+                let cropping = s.cursor.crop.is_some();
+                let result = if cropping && cmd == Command::Cancel {
+                    // Leave the picture as it was.
+                    s.cursor.crop = None;
+                    s.sync(&w)
+                } else if cropping && cmd == Command::Crop {
+                    s.flush().and_then(|()| s.sync(&w))
+                } else {
+                    s.flush()
+                        .and_then(|()| s.execute_command_with(&w, cmd, DiagramPage::lower))
+                };
                 if result.is_err() {
                     let _ = s.sync(&w);
                     w.set_dirty(s.session.is_dirty());
@@ -2429,6 +2486,7 @@ fn editor_internal(
         });
     }
     wire_open(&ui, &state, &installing, &catalog, &update_handle);
+    picture::wire(&ui, &state, &installing);
     wire_links(&ui, &state);
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(
@@ -2605,7 +2663,15 @@ fn editor_internal(
             }
             let s = &mut *state.borrow_mut();
             let before = s.cursor.clone();
-            let result = s.flush().and_then(|()| s.navigate(&w, key, large));
+            if key != Nav::Accept
+                && let Some(done) = s.crop_key(&w, key, large)
+            {
+                return done;
+            }
+            let cropping = s.cursor.crop.is_some();
+            let result = s
+                .flush()
+                .and_then(|()| Ok(cropping || s.navigate(&w, key, large)?));
             if let Ok(false) = result {
                 return false;
             }
@@ -2649,6 +2715,10 @@ fn editor_internal(
             s.at = (phase != Gesture::Leave).then_some((x, y));
             s.shift = shift;
             if matches!(phase, Gesture::Hover | Gesture::Leave) {
+                s.show_marks(&w);
+                return;
+            }
+            if s.crop_pointer(&w, phase, (x, y), shift) {
                 s.show_marks(&w);
                 return;
             }
@@ -2925,6 +2995,7 @@ mod tests {
             angle,
             origin: (100.0, 100.0),
             handle: (1.0, 0.0),
+            even: false,
         };
         let next = drag.preview((160.0, 140.0), 20.0);
         let (ncx, ncy) = next.center();

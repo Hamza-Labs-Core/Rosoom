@@ -20,7 +20,7 @@ Right-click the canvas to open the menu, or press <kbd>Shift+F10</kbd>.
 - **Copy** (<kbd>Ctrl+C</kbd>), **Cut** (<kbd>Ctrl+X</kbd>) and **Paste** (<kbd>Ctrl+V</kbd>).
 - **Paste** puts the copy where the pointer last was on the canvas.
 - You can paste shapes and their connectors into another page, another window or another drawing.
-- You can also paste a picture or text from another program. Text becomes a text box.
+- You can also paste a picture or text from another program, or picture files that you copied in a folder. Text becomes a text box.
 
 ## Other commands in the menu
 

@@ -783,6 +783,94 @@ fn letter_states() {
     }
 }
 
+/// A photo to insert: hills under an evening sky.
+fn view_photo(path: &Path) {
+    use rosoom_render::sk;
+    let (w, h) = (1200u32, 800u32);
+    let mut pix = sk::Pixmap::new(w, h).unwrap();
+    for (i, dot) in pix.pixels_mut().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32, (i as u32 / w) as f32);
+        // Each range of hills is nearer and darker than the last.
+        let mut color = {
+            let t = y / h as f32;
+            [40. + 190. * t, 84. + 110. * t, 140. + 40. * t]
+        };
+        let sun = ((x - 820.).powi(2) + (y - 300.).powi(2)).sqrt();
+        if sun < 62. {
+            color = [255., 226., 170.];
+        }
+        for (n, (base, tall, wide)) in [(430., 70., 210.), (530., 60., 150.), (650., 50., 260.)]
+            .into_iter()
+            .enumerate()
+        {
+            let phase = n as f32 * 1.9;
+            let ridge = base
+                - tall * (x / wide + phase).sin()
+                - tall * 0.4 * (x / (wide * 0.37) + phase * 2.).sin();
+            if y > ridge {
+                color = [[88., 112., 146.], [52., 78., 112.], [26., 46., 72.]][n];
+            }
+        }
+        let [r, g, b] = color.map(|c| c as u8);
+        *dot = sk::PremultipliedColorU8::from_rgba(r, g, b, 255).unwrap();
+    }
+    pix.save_png(path).unwrap();
+}
+
+/// Every state of a picture, at 2x.
+#[test]
+#[ignore = "writes picture previews; set ROSOOM_SHOTS"]
+fn picture_states() {
+    use rosoom_slint::Command;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    let temp = tempfile::tempdir().unwrap();
+    let photo = temp.path().join("view.png");
+    view_photo(&photo);
+    for (locale, rtl, caption) in [("en", false, "Site north"), ("ar", true, "الموقع الشمالي")]
+    {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-picture-{state}-{theme}.png")),
+                );
+            };
+            let files = slint::VecModel::from(vec![photo.to_str().unwrap().into()]);
+            ui.invoke_drop_files(slint::ModelRc::new(files), -1., -1.);
+            assert!(ui.get_error().is_empty() && ui.get_selection().picture);
+            ui.invoke_edit(Field::Label, caption.into());
+            shot("inserted");
+            ui.invoke_command(Command::Crop);
+            let b = ui.get_crop_part();
+            let (right, bottom) = (b.left + b.w, b.top + b.h);
+            ui.invoke_pointer(Gesture::Down, b.left, b.top, false);
+            ui.invoke_pointer(Gesture::Up, b.left + 130., b.top + 40., false);
+            ui.invoke_pointer(Gesture::Down, right, bottom, false);
+            ui.invoke_pointer(Gesture::Up, right - 60., bottom - 70., false);
+            shot("cropping");
+            ui.invoke_command(Command::Crop);
+            assert!(ui.get_selection().cropped);
+            shot("cropped");
+            ui.invoke_edit(Field::Rotation, "20".into());
+            ui.invoke_command(Command::Crop);
+            shot("turned-cropping");
+            ui.hide().unwrap();
+        }
+    }
+}
+
 /// Every state of drawing and attaching a connector, at 2x.
 #[test]
 #[ignore = "writes connector previews; set ROSOOM_SHOTS"]

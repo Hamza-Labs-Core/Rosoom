@@ -4178,9 +4178,11 @@ mod tests {
 mod caption;
 mod connect;
 mod look;
+mod photo;
 mod route;
 mod selection;
 mod typeface;
+pub(crate) use caption::set_style;
 pub use caption::{EdgeLabel, LabelSpot, Place};
 pub(crate) use caption::{label_line, letters};
 pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends, ways};
