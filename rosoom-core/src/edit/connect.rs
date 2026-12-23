@@ -396,6 +396,17 @@ pub(crate) fn ends<'a>(
     met_on(edge, sites.each_ref().map(Option::as_ref)).ends
 }
 
+/// The way a connector leaves each of its resolved ends.
+pub(crate) fn ways<'a>(
+    met: [Option<End>; 2],
+    node: impl Fn(u64) -> Option<&'a DiagramNode>,
+) -> [Way; 2] {
+    met.map(|end| {
+        end.and_then(|e| Some(way(e.port, node(e.id)?.rotation_deg)))
+            .unwrap_or_default()
+    })
+}
+
 /// A connector where its shapes are now: both ends, and the corners between
 /// them that its bends make.
 pub(crate) struct Met {

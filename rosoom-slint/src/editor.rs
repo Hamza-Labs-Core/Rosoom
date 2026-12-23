@@ -19,6 +19,7 @@ use std::{
 
 // src/editor.slint, compiled by build.rs with the Maktab-Kit library.
 slint::include_modules!();
+mod bend;
 mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
@@ -162,6 +163,10 @@ struct Cursor {
     connecting: bool,
     link: Option<connect::Link>,
     offer: Option<connect::Offer>,
+    /// The connector whose line is being dragged.
+    bend: Option<bend::Bending>,
+    /// The bend or leg of the selected connector that keys work on.
+    grip: Option<rosoom_core::edit::Grip>,
     /// The shape the keyboard points at while connecting.
     pick: Option<u64>,
     drag: Option<Drag>,
@@ -346,6 +351,10 @@ struct Editor {
     /// The drawn connectors of one revision of one page, for picking.
     lines: Option<((u64, usize), Vec<rosoom_core::edit::Route>)>,
     shown: Option<connect::Marks>,
+    /// The kind of the next connector: the one chosen last.
+    kind: rosoom_core::edit::RouteKind,
+    /// Not before then are the lines of dragged shapes worked out again.
+    next_follow: Option<std::time::Instant>,
     install_dir: Option<PathBuf>,
     current_file: Option<PathBuf>,
 }
@@ -445,6 +454,8 @@ impl Editor {
             shift: false,
             lines: None,
             shown: None,
+            kind: Default::default(),
+            next_follow: None,
             install_dir,
             current_file,
         }
@@ -535,7 +546,14 @@ impl Editor {
         {
             Selection {
                 edge: true,
-                curved: edge.curved,
+                route: match edge.route_kind() {
+                    rosoom_core::edit::RouteKind::Straight => 0,
+                    rosoom_core::edit::RouteKind::RightAngled => 1,
+                    rosoom_core::edit::RouteKind::Curved => 2,
+                },
+                rounded: edge.rounded.unwrap_or(true),
+                jumps: edge.stroke.jump.is_some(),
+                bent: !edge.waypoints.is_empty() && !edge.auto_route,
                 dashed: !edge.stroke.dash.is_empty(),
                 outline: outline(edge.stroke.color),
                 label: edge.label.as_str().into(),
@@ -613,6 +631,8 @@ impl Editor {
                 .iter()
                 .any(|e| e.id == *id && page.layers[e.layer].editable())
         });
+        self.check_grip();
+        let page = &self.session.pages()[self.page];
         if ui.get_page() != self.page as i32 || ui.get_layer() as usize >= page.layers.len() {
             ui.set_layer(0);
         }
@@ -987,6 +1007,7 @@ impl Editor {
                 self.page = self.page.min(self.session.pages().len() - 1);
                 self.cursor.link = None;
                 self.cursor.offer = None;
+                self.cursor.bend = None;
                 self.cursor.pick = None;
                 if count != self.session.pages().len() {
                     self.cursor = Cursor::default();
@@ -1010,6 +1031,9 @@ impl Editor {
                 self.cursor = Cursor::default();
             }
             Remove => {
+                if self.drop_grip()? {
+                    return Ok(());
+                }
                 if let Some(id) = self.cursor.edge {
                     self.session.delete_edge(page, id)?;
                 } else {
@@ -1134,9 +1158,6 @@ impl Editor {
         let num = value.trim().parse::<f32>()?;
         ensure!(num.is_finite(), "finite number required");
         if let Some(id) = self.cursor.edge {
-            if field == Field::Curve {
-                return self.session.set_curve(page, id, num != 0.);
-            }
             if field == Field::Dash {
                 return self.session.toggle_dash(page, id);
             }
@@ -1380,8 +1401,13 @@ impl Editor {
             Gesture::Down => {
                 if !self.link_down(ui, p, shift)? {
                     self.select_down(ui, p, shift)?;
+                    // A line can be shaped with the press that selects it.
+                    if !shift && !self.cursor.duplicate {
+                        self.bend_down(ui, p);
+                    }
                 }
             }
+            Gesture::Double => self.bend_double(ui, p)?,
             // Answered before the drawing is synced.
             Gesture::Drag | Gesture::Hover | Gesture::Leave => {}
             Gesture::Cancel => {
@@ -1452,7 +1478,10 @@ impl Editor {
     }
 
     fn has_active_edit(&self) -> bool {
-        !self.pending.is_empty() || self.cursor.drag.is_some() || self.cursor.link.is_some()
+        !self.pending.is_empty()
+            || self.cursor.drag.is_some()
+            || self.cursor.link.is_some()
+            || self.cursor.bend.is_some()
     }
 
     fn write(&mut self, ui: &EditorWindow, path: &Path, export: bool) -> Result<()> {
@@ -2527,6 +2556,7 @@ fn editor_internal(
                     } else {
                         w.set_boxes(model(std::iter::once(box_view(b, d.angle))));
                     }
+                    s.follow(&w, &d, b);
                 } else if let Some((ax, ay)) = s.cursor.marquee {
                     w.set_marquee(box_view(
                         Box2::new(ax.min(x), ay.min(y), (x - ax).abs(), (y - ay).abs()),

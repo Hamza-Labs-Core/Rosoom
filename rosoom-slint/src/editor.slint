@@ -17,10 +17,10 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse }
-export enum Gesture { down, drag, up, cancel, hover, leave }
-export enum Nav { left, right, up, down, next, previous, accept }
-export enum Field { outline, subtitle, title, radius, curve, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset }
+export enum Gesture { down, drag, up, cancel, hover, leave, double }
+export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
+export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink }
 export struct RasterTile { left:int, top:int, art:image }
 export struct Crop { left:int, top:int, w:int, h:int }
 export struct BoxView { left: float, top: float, w: float, h: float, angle: float }
@@ -28,7 +28,9 @@ export struct PointView { x: float, y: float, length: float, angle: float }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
     multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
-    dark-preview:bool, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float, curved:bool, dashed:bool,
+    dark-preview:bool, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float, dashed:bool,
+    // 0 straight, 1 right-angled, 2 curved.
+    route:int, rounded:bool, jumps:bool, bent:bool,
     node: bool, edge: bool, text-box: bool, official-logo: bool, resource-type:string, left: float, top: float, w: float, h: float, angle: float,
     label: string, rtl: bool, fill: color, stroke: color, ink: color, weight: float,
     start-arrow: bool, end-arrow: bool, start-kind: int, end-kind: int
@@ -140,8 +142,23 @@ component Inspector inherits Rectangle {
                     commit => { return !root.frozen ? root.commit() : false; }
                 }
                 radius-entry := Entry { visible: root.item.node && root.item.kind == 1; height:self.visible ? 32px : 0px; label: Tokens.rtl ? "الاستدارة" : "Corner radius"; value:"" + root.item.radius; enabled: self.visible && !root.frozen; read-only:root.frozen; submit(v) => { root.stage-edit(Field.radius,v); } commit => { return root.commit(); } }
+                if root.item.edge: Rectangle {
+                    height: 28px;
+                    // The three kinds, then what changes the corners and crossings.
+                    for kind[i] in [Command.route-straight,Command.route-angled,Command.route-curved]: IconButton {
+                        x: (Tokens.rtl ? 5 - i : i) * 32px; size: 28px; checked: root.item.route == i; enabled: !root.frozen;
+                        icon: [DiagramIcons.route-straight,DiagramIcons.route-angled,DiagramIcons.route-curved][i];
+                        text: Tokens.rtl ? ["مستقيم","بزوايا قائمة","منحنٍ"][i] : ["Straight","Right-angled","Curved"][i];
+                        clicked => { root.command(kind); }
+                    }
+                    IconButton { x: (Tokens.rtl ? 2 : 3) * 32px; size: 28px; checked: root.item.rounded && root.item.route != 2; enabled: !root.frozen && root.item.route != 2;
+                        icon: DiagramIcons.route-rounded; text: Tokens.rtl ? "زوايا مستديرة" : "Rounded corners"; clicked => { root.command(Command.route-rounded); } }
+                    IconButton { x: (Tokens.rtl ? 1 : 4) * 32px; size: 28px; checked: root.item.jumps; enabled: !root.frozen;
+                        icon: DiagramIcons.route-jumps; text: Tokens.rtl ? "قفز فوق الخطوط" : "Line jumps"; clicked => { root.command(Command.route-jumps); } }
+                    IconButton { x: (Tokens.rtl ? 0 : 5) * 32px; size: 28px; enabled: !root.frozen && root.item.bent;
+                        icon: DiagramIcons.route-reset; text: Tokens.rtl ? "إعادة ضبط المسار" : "Reset route"; clicked => { root.command(Command.route-reset); } }
+                }
                 if root.item.edge: HorizontalLayout {
-                    Tool { label:Tokens.rtl ? "منحني" : "Curved"; active:root.item.curved; clicked => {root.edit(Field.curve,root.item.curved ? "0" : "1");} }
                     Tool { label:Tokens.rtl ? "متقطع" : "Dashed"; active:root.item.dashed; clicked => {root.edit(Field.dash,"1");} }
                 }
                 if !root.item.multiple: PropertyRow { caption:Tokens.rtl ? "الاتجاه" : "Direction"; value:root.item.rtl ? (Tokens.rtl ? "من اليمين" : "Right to left") : (Tokens.rtl ? "من اليسار" : "Left to right"); }
@@ -597,6 +614,10 @@ export component EditorWindow inherits Window {
     // Both ends of the shown connector. A length of 1 marks an attached end.
     in property <[PointView]> link-ends;
     in property <[PointView]> side-arrows;
+    // Where the selected connector bends. The length is the kind of handle:
+    // 0 a leg, 1 a bend, 2 a level part, 3 an upright part.
+    in property <[PointView]> bends;
+    in property <int> hot-bend: -1;
     in property <BoxView> link-target;
     // 1 crosshair, 2 move, 3 hand, 4 up-down, 5 sideways, 6 and 7 diagonal.
     in property <int> pointer-shape;
@@ -821,6 +842,12 @@ export component EditorWindow inherits Window {
         { id: 31, ar: "رأس سهم النهاية", en: "End arrowhead", keys: "" },
         { id: 48, ar: "عكس اتجاه الموصل", en: "Reverse connector", keys: "" },
         { id: 49, ar: "توصيل الأشكال المحددة", en: "Connect selected shapes", keys: "C" },
+        { id: 50, ar: "موصل مستقيم", en: "Straight connector", keys: "" },
+        { id: 51, ar: "موصل بزوايا قائمة", en: "Right-angled connector", keys: "" },
+        { id: 52, ar: "موصل منحنٍ", en: "Curved connector", keys: "" },
+        { id: 53, ar: "زوايا الموصل المستديرة", en: "Rounded connector corners", keys: "" },
+        { id: 54, ar: "قفز الموصل فوق الخطوط", en: "Connector line jumps", keys: "" },
+        { id: 55, ar: "إعادة ضبط مسار الموصل", en: "Reset connector route", keys: "" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
         { id: 36, ar: "الحجم الفعلي", en: "Actual size", keys: "Ctrl+0" },
@@ -873,6 +900,9 @@ export component EditorWindow inherits Window {
         else if id == 31 { if root.selection.edge { root.command(Command.end-arrow); } }
         else if id == 48 { if root.selection.edge { root.command(Command.reverse); } }
         else if id == 49 { root.command(Command.link); }
+        else if id >= 50 && id <= 55 {
+            if root.selection.edge { root.command([Command.route-straight,Command.route-angled,Command.route-curved,Command.route-rounded,Command.route-jumps,Command.route-reset][id - 50]); }
+        }
         else if id == 32 { root.toggle-theme(); }
         else if id == 33 { root.toggle-language(); }
         else if id >= 41 && id <= 47 { root.command(root.actions[id - 41]); }
@@ -1177,6 +1207,8 @@ export component EditorWindow inherits Window {
                         if e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) { return root.navigate(Nav.previous,false) ? accept : reject; }
                         if e.text == Key.Tab { return root.navigate(Nav.next,false) ? accept : reject; }
                         if e.text == Key.Return { return root.navigate(Nav.accept,false) ? accept : reject; }
+                        if e.text == Key.PageDown { return root.navigate(Nav.later,false) ? accept : reject; }
+                        if e.text == Key.PageUp { return root.navigate(Nav.earlier,false) ? accept : reject; }
                     }
                     if e.text == Key.Delete { root.command(Command.remove); return accept; }
                     if e.modifiers.alt && !root.has-inline-focus {
@@ -1223,7 +1255,7 @@ export component EditorWindow inherits Window {
                             Tool { label:root.rtl ? "تحديد" : "Select"; hint:root.rtl ? "تحديد (V)" : "Select (V)"; tip:self.hint; active:!root.connecting; clicked => {root.command(Command.select);} }
                             Tool { label:root.rtl ? "شكل" : "Shape"; hint:root.rtl ? "إضافة شكل (R)" : "Add shape (R)"; tip:self.hint; clicked => {root.insert(1);} }
                             Tool { label:root.rtl ? "قرار" : "Decision"; clicked => {root.insert(3);} }
-                            Tool { label:root.rtl ? "موصل منحنٍ" : "Curved connector"; hint:root.rtl ? "توصيل (C)" : "Connect (C)"; tip:self.hint; active:root.connecting; clicked => {root.command(Command.connect);} }
+                            Tool { label:root.rtl ? "موصل" : "Connector"; hint:root.rtl ? "توصيل (C)" : "Connect (C)"; tip:self.hint; active:root.connecting; clicked => {root.command(Command.connect);} }
                             Divider {}
                             IconButton { icon: EditIcons.undo; directional: true; text: root.rtl ? "تراجع" : "Undo"; shortcut: "Ctrl+Z"; enabled: !root.update-installing && root.can-undo; clicked => { root.command(Command.undo); } }
                             IconButton { icon: EditIcons.redo; directional: true; text: root.rtl ? "إعادة" : "Redo"; shortcut: "Ctrl+Y"; enabled: !root.update-installing && root.can-redo; clicked => { root.command(Command.redo); } }
@@ -1526,6 +1558,14 @@ export component EditorWindow inherits Window {
                                 width: self.size; height: self.size; border-radius: self.size / 2; border-width: i == root.hot-port ? 2px : 1.5px;
                                 background: i == root.hot-port ? Tokens.accent : white; border-color: i == root.hot-port ? white : Tokens.accent;
                             }
+                            for pt[i] in root.bends: Rectangle {
+                                property <bool> hot: i == root.hot-bend;
+                                property <length> w: pt.length == 2 ? 16px : pt.length == 3 ? 6px : pt.length == 1 ? 10px : 8px;
+                                property <length> h: pt.length == 2 ? 6px : pt.length == 3 ? 16px : pt.length == 1 ? 10px : 8px;
+                                x: sheet.x + pt.x * root.scale * 1px - self.w / 2; y: sheet.y + pt.y * root.scale * 1px - self.h / 2;
+                                width: self.w; height: self.h; border-radius: pt.length == 1 ? 2px : min(self.w,self.h) / 2; border-width: 1.5px;
+                                background: self.hot ? Tokens.accent : white; border-color: self.hot ? white : Tokens.accent;
+                            }
                             // A filled end is attached to a shape. A hollow one is free.
                             for pt in root.link-ends: Rectangle {
                                 x: sheet.x + pt.x * root.scale * 1px - 5px; y: sheet.y + pt.y * root.scale * 1px - 5px;
@@ -1637,6 +1677,7 @@ export component EditorWindow inherits Window {
                                         root.pointer(Gesture.cancel,0,0,false);
                                     }
                                 }
+                                double-clicked => { if !root.view-only && !root.update-installing { root.pointer(Gesture.double,self.px,self.py,false); } }
                                 moved => {
                                     if root.update-installing { return; }
                                     self.remember();

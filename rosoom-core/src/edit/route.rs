@@ -945,6 +945,15 @@ impl DiagramPage {
                 })
                 .collect();
         }
+        if edge.elbow() {
+            // One part moves: the leg that both ends share.
+            let shared = (path.len().max(2) - 2) / 2;
+            return path
+                .get(shared..shared + 2)
+                .map(|w| (Grip::Bend(0), middle(w)))
+                .into_iter()
+                .collect();
+        }
         if edge.curved && edge.waypoints.is_empty() {
             let route = self.route(id).map(|r| r.points).unwrap_or_default();
             return route
@@ -978,6 +987,9 @@ impl DiagramPage {
             .map(|(grip, _)| *grip);
         if near.is_some() {
             return near;
+        }
+        if edge.elbow() {
+            return Some(Grip::Bend(0));
         }
         if edge.curved && edge.waypoints.is_empty() {
             return Some(Grip::Leg(0));
@@ -1030,6 +1042,10 @@ impl DiagramPage {
         };
         edge.local_waypoints = None;
         edge.auto_route = false;
+        if edge.elbow() {
+            edge.waypoints = vec![to];
+            return Some(edge);
+        }
         if let Grip::Segment(i, upright) = grip {
             let path = corners(&path);
             let (a, b) = (*path.get(i)?, *path.get(i + 1)?);
@@ -1042,6 +1058,9 @@ impl DiagramPage {
                 .map(|(_, p)| across(p))
                 .chain([old]);
             let v = near(across(&to), &mut others.collect::<Vec<_>>().into_iter());
+            if (v - old).abs() < 0.01 {
+                return self.edges.iter().find(|e| e.id == id).cloned();
+            }
             let put = |p: Point| if upright { (v, p.1) } else { (p.0, v) };
             let mut mid = Vec::with_capacity(path.len() + 2);
             let last = path.len() - 1;
@@ -1051,7 +1070,7 @@ impl DiagramPage {
                     mid.push(if moves { put(*p) } else { *p });
                     continue;
                 }
-                if !moves || (v - old).abs() < 0.01 {
+                if !moves {
                     continue;
                 }
                 // An end leg. A free or fixed end stays: step aside from it.
@@ -1148,6 +1167,11 @@ fn tidy(bends: &[Point]) -> Vec<Point> {
 impl DiagramEdge {
     pub(crate) fn right_angled(&self) -> bool {
         self.orthogonal && !self.curved && self.elbow_vertical.is_none()
+    }
+
+    /// draw.io's simple elbow, which has at most one bend.
+    fn elbow(&self) -> bool {
+        self.elbow_vertical.is_some() && !self.curved && self.waypoints.len() <= 1
     }
 
     pub fn route_kind(&self) -> RouteKind {

@@ -3195,9 +3195,9 @@ fn resolve_connectors(
             drawio_elbow(a.bounds, b.bounds, vertical, &edge.waypoints)
         } else if edge.curved {
             if edge.waypoints.is_empty() {
-                let vs = start_node.is_some_and(|(_, p, _)| p.is_vertical());
-                let ve = end_node.is_some_and(|(_, p, _)| p.is_vertical());
-                let [c1, c2] = curve_controls(start_pt, end_pt, vs, ve);
+                let ways = [start_node, end_node]
+                    .map(|end| end.map_or(Way::default(), |(n, p, _)| way(p, n.rotation_deg)));
+                let [c1, c2] = curve_controls(start_pt, end_pt, ways);
                 stroke.curve = ConnectorCurve::SmoothCubic;
                 vec![start_pt, c1, c2, end_pt]
             } else {
@@ -3418,7 +3418,12 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
             rotated_aabb(n.bounds, n.rotation_deg),
         ))
     });
-    let [vertical_start, vertical_end] = met.map(|e| e.is_some_and(|e| e.port.is_vertical()));
+    let ways = [0, 1].map(|i| {
+        (
+            [start_info, end_info][i].and_then(|(_, d, _)| d),
+            met[i].is_some_and(|e| e.port.is_vertical()),
+        )
+    });
     if let (Some(vertical), Some((_, _, a)), Some((_, _, b))) =
         (edge.elbow_vertical, start_info, end_info)
         && !edge.curved
@@ -3435,7 +3440,7 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     if edge.curved
         && let (Some(a), Some(b)) = (start, end)
     {
-        return curve(a, b, &bends, vertical_start, vertical_end);
+        return curve(a, b, &bends, ways);
     }
     if edge.orthogonal && bends.is_empty() {
         if let (Some(s), Some(e)) = (start, end) {
@@ -3474,13 +3479,66 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
     pts
 }
 
-pub(crate) fn curve_controls(
+/// The way a connector leaves one end, and whether it does so upright.
+pub(crate) type Way = (Option<PortDir>, bool);
+
+pub(crate) fn way(port: Port, turn: f32) -> Way {
+    let (x, y) = port.drawio_ratio();
+    (port_exit_dir(x, y, turn), port.is_vertical())
+}
+
+/// The two points that shape an automatic curve.
+pub(crate) fn curve_controls(a: (f32, f32), b: (f32, f32), ways: [Way; 2]) -> [(f32, f32); 2] {
+    let [(from, upright_start), (to, upright_end)] = ways;
+    if let Some(d) = from.filter(|_| from == to) {
+        // Both sides face the same way: bow out past the farther one instead
+        // of running flat along the shapes.
+        let (upright, sign) = match d {
+            PortDir::East => (false, 1.),
+            PortDir::West => (false, -1.),
+            PortDir::South => (true, 1.),
+            PortDir::North => (true, -1.),
+        };
+        let (along, across) = if upright {
+            ([a.1, b.1], (a.0 - b.0).abs())
+        } else {
+            ([a.0, b.0], (a.1 - b.1).abs())
+        };
+        let far = (along[0] * sign).max(along[1] * sign) + (across * 0.25).clamp(24., 80.);
+        return if upright {
+            [(a.0, far * sign), (b.0, far * sign)]
+        } else {
+            [(far * sign, a.1), (far * sign, b.1)]
+        };
+    }
+    crate::arrow::curve_controls(a, b, upright_start, upright_end)
+}
+
+/// Did Rosoom write these bends for a curve that it shapes itself? The two
+/// points are there for diagrams.net.
+pub(crate) fn own_curve(
+    bends: &[(f32, f32)],
     a: (f32, f32),
     b: (f32, f32),
-    vertical_start: bool,
-    vertical_end: bool,
-) -> [(f32, f32); 2] {
-    crate::arrow::curve_controls(a, b, vertical_start, vertical_end)
+    ways: [Way; 2],
+) -> bool {
+    let [p, q] = *bends else {
+        return false;
+    };
+    let near = |[c1, c2]: [(f32, f32); 2]| {
+        let close =
+            |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() <= 0.6 && (p.1 - q.1).abs() <= 0.6;
+        close(p, c1) && close(q, c2)
+    };
+    let [vs, ve] = ways.map(|w| w.1);
+    let (dx, dy) = ((b.0 - a.0) * 0.5, (b.1 - a.1) * 0.5);
+    // The forms it had in earlier versions come after the one it has now.
+    near(curve_controls(a, b, ways))
+        || near(crate::arrow::curve_controls(a, b, vs, ve))
+        || near([
+            if vs { (a.0, a.1 + dy) } else { (a.0 + dx, a.1) },
+            if ve { (b.0, b.1 - dy) } else { (b.0 - dx, b.1) },
+        ])
 }
 
 // Bound tessellation independently of page dimensions and waypoint count.
@@ -3490,11 +3548,10 @@ pub(crate) fn curve(
     a: (f32, f32),
     b: (f32, f32),
     via: &[(f32, f32)],
-    vertical_start: bool,
-    vertical_end: bool,
+    ways: [Way; 2],
 ) -> Vec<(f32, f32)> {
     if via.is_empty() {
-        let [c1, c2] = curve_controls(a, b, vertical_start, vertical_end);
+        let [c1, c2] = curve_controls(a, b, ways);
         let steps = 48usize;
         let mut out = Vec::with_capacity(steps + 1);
         for j in 0..=steps {
@@ -3936,7 +3993,7 @@ mod tests {
 mod connect;
 mod route;
 mod selection;
-pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends};
+pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends, ways};
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 use route::Scene;

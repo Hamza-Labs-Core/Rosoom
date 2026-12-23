@@ -957,12 +957,12 @@ pub(crate) fn canonical_page(
             if controls.is_empty() {
                 // diagrams.net needs explicit control points even for automatic curves.
                 let met = crate::edit::ends(edge, |id| page.nodes.iter().find(|n| n.id == id));
-                let [vs, ve] = met.map(|end| end.is_some_and(|e| e.port.is_vertical()));
+                let ways = crate::edit::ways(met, |id| page.nodes.iter().find(|n| n.id == id));
                 if let (Some(a), Some(b)) = (
                     met[0].map(|e| e.at).or(edge.from_point),
                     met[1].map(|e| e.at).or(edge.to_point),
                 ) {
-                    controls.extend(crate::edit::curve_controls(a, b, vs, ve));
+                    controls.extend(crate::edit::curve_controls(a, b, ways));
                     edge_style.push_str("rosoomAutoCurve=1;");
                 }
             }

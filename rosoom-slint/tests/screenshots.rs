@@ -754,6 +754,38 @@ fn connector_states() {
             ui.invoke_command(Command::Link);
             assert!(ui.invoke_navigate(rosoom_slint::Nav::Next, false));
             shot("keyboard");
+            // Bending: a straight, a right-angled and a curved connector.
+            ui.invoke_command(Command::Cancel);
+            ui.invoke_command(Command::Select);
+            ui.invoke_pointer(Gesture::Hover, x(194.), 100., false);
+            let from = point(2);
+            ui.invoke_pointer(Gesture::Down, from.0, from.1, false);
+            ui.invoke_pointer(Gesture::Drag, x(560.), 110., false);
+            let to = point(2);
+            ui.invoke_pointer(Gesture::Up, to.0, to.1, false);
+            for (state, kind, look) in [
+                ("angled", Command::RouteAngled, 2.),
+                ("curved", Command::RouteCurved, 0.),
+                ("straight", Command::RouteStraight, 0.),
+            ] {
+                ui.invoke_command(kind);
+                ui.invoke_pointer(Gesture::Leave, 0., 0., false);
+                shot(&format!("route-{state}"));
+                let handle = ui
+                    .get_bends()
+                    .iter()
+                    .filter(|b| b.length == look)
+                    .max_by(|a, b| a.y.total_cmp(&b.y));
+                let Some(handle) = handle else {
+                    panic!("no handle on the {state} connector");
+                };
+                ui.invoke_pointer(Gesture::Down, handle.x, handle.y, false);
+                ui.invoke_pointer(Gesture::Drag, handle.x + 30., handle.y + 50., false);
+                shot(&format!("bend-{state}"));
+                ui.invoke_pointer(Gesture::Up, handle.x + 30., handle.y + 50., false);
+                shot(&format!("bent-{state}"));
+                ui.invoke_command(Command::RouteReset);
+            }
             ui.hide().unwrap();
         }
     }

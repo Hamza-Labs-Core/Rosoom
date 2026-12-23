@@ -834,7 +834,7 @@ fn model(
         }
         let mut stroke = edge_stroke(&st);
         let is_sleek = st.get("rosoomAutoCurve") == Some(&"1");
-        let is_auto_curve = is_sleek && st.get("curved") == Some(&"1");
+        let mut is_auto_curve = is_sleek && st.get("curved") == Some(&"1");
         stroke.sleek = is_sleek;
         if is_sleek {
             if let Some(sz) = stroke.end_size {
@@ -950,7 +950,7 @@ fn model(
             };
             waypoints = crate::edit::right_angled(&waypoints, [end(0), end(1)]);
         }
-        let met = std::array::from_fn(|i| {
+        let meet = |auto: bool, i: usize| {
             let (end, other) = [(&src, &dst), (&dst, &src)][i];
             let Some(site) = &sites[i] else {
                 return (end.0, end.3, false);
@@ -973,7 +973,7 @@ fn model(
                 waypoints.last()
             };
             // The bends of an automatic curve are where Rosoom put them.
-            let bend = bend.filter(|_| !is_auto_curve);
+            let bend = bend.filter(|_| !auto);
             let (port, at) = site.floating(look, bend.copied(), Some(far));
             let (x, y) = port.drawio_ratio();
             (
@@ -981,7 +981,16 @@ fn model(
                 crate::edit::port_exit_dir(x, y, site.turn),
                 port.is_vertical(),
             )
-        });
+        };
+        let mut met = [0, 1].map(|i| meet(is_auto_curve, i));
+        if is_auto_curve && !waypoints.is_empty() {
+            let ways = met.map(|end| (end.1, end.2));
+            if !crate::edit::own_curve(&waypoints, met[0].0, met[1].0, ways) {
+                // Bent by hand.
+                is_auto_curve = false;
+                met = [0, 1].map(|i| meet(false, i));
+            }
+        }
         raw_edges.push(RawEdge {
             cell: c,
             met,
@@ -1031,7 +1040,7 @@ fn model(
         }
         let start_pt = start_ov.map_or(met[0].0, |o| o.0);
         let end_pt = end_ov.map_or(met[1].0, |o| o.0);
-        let [vs, ve] = met.map(|end| end.2);
+        let ways = met.map(|end| (end.1, end.2));
         let mut points = Vec::new();
         if st.get("edgeStyle") == Some(&"elbowEdgeStyle")
             && waypoints.len() <= 1
@@ -1059,12 +1068,12 @@ fn model(
         if is_auto_curve && points.len() >= 2 {
             let a = points[0];
             let b = points[points.len() - 1];
-            let [c1, c2] = crate::arrow::curve_controls(a, b, vs, ve);
+            let [c1, c2] = crate::edit::curve_controls(a, b, ways);
             points = vec![a, c1, c2, b];
             stroke.curve = crate::ConnectorCurve::SmoothCubic;
             stroke.sleek = true;
         } else if st.get("curved") == Some(&"1") {
-            points = crate::edit::curve(points[0], points[points.len() - 1], &waypoints, vs, ve);
+            points = crate::edit::curve(points[0], points[points.len() - 1], &waypoints, ways);
         } else if st.get("rounded") != Some(&"0") && points.len() >= 3 {
             let radius = st
                 .get("arcSize")
@@ -1075,7 +1084,7 @@ fn model(
         }
         let id = field(c, "id").unwrap_or("");
         let label_pts = if stroke.curve == crate::ConnectorCurve::SmoothCubic && points.len() == 4 {
-            crate::edit::curve(points[0], points[3], &[], vs, ve)
+            crate::edit::curve(points[0], points[3], &[], ways)
         } else {
             points.clone()
         };
@@ -1897,29 +1906,12 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 let mut free = edge.clone();
                 free.waypoints.clear();
                 let met = crate::edit::ends(&free, |id| page.nodes.iter().find(|n| n.id == id));
-                let [vs, ve] = met.map(|end| end.is_some_and(|e| e.port.is_vertical()));
+                let ways = crate::edit::ways(met, |id| page.nodes.iter().find(|n| n.id == id));
                 if let (Some(a), Some(b)) = (
                     met[0].map(|e| e.at).or(free.from_point),
                     met[1].map(|e| e.at).or(free.to_point),
                 ) {
-                    let cur = crate::edit::curve_controls(a, b, vs, ve);
-                    let legacy_c1 = if vs {
-                        (a.0, a.1 + (b.1 - a.1) * 0.5)
-                    } else {
-                        (a.0 + (b.0 - a.0) * 0.5, a.1)
-                    };
-                    let legacy_c2 = if ve {
-                        (b.0, b.1 - (b.1 - a.1) * 0.5)
-                    } else {
-                        (b.0 - (b.0 - a.0) * 0.5, b.1)
-                    };
-                    let near = |p: (f32, f32), q: (f32, f32)| {
-                        (p.0 - q.0).abs() <= 0.6 && (p.1 - q.1).abs() <= 0.6
-                    };
-                    let bends = &edge.waypoints;
-                    if (near(bends[0], cur[0]) && near(bends[1], cur[1]))
-                        || (near(bends[0], legacy_c1) && near(bends[1], legacy_c2))
-                    {
+                    if crate::edit::own_curve(&edge.waypoints, a, b, ways) {
                         edge = free;
                     }
                 }
