@@ -5,11 +5,11 @@ Each file contains four 1440 × 900 pages. The first two pages use a light backg
 | File | What to inspect |
 | --- | --- |
 | [Company structure](organization.drawio) | Three departments, shared branch lines and two-line role labels |
-| [Online shopping](uml.drawio) | An actor, three use cases and three classes with separate attributes and methods |
+| [Online shopping](uml.drawio) | Six classes with attributes, operations, multiplicities and order-line composition |
 | [Order management](database.drawio) | Primary and foreign keys and five one-to-many relationships |
 | [Issue resolution](swimlanes.drawio) | Eight steps across three teams with mirrored lane headers |
 | [Request review](flowchart.drawio) | Approval decision and revision loop |
-| [Appointment booking](sequence.drawio) | Four participants and ten ordered messages |
+| [Appointment booking](sequence.drawio) | Four participants, five calls and five dashed replies |
 | [Workshop planning](mind-map.drawio) | Four topics and eight supporting ideas |
 | [Shared workspace](floor-plan.drawio) | Office layout with movable furniture and open doorways |
 | [Product launch](timeline.drawio) | Six milestones in reading order |

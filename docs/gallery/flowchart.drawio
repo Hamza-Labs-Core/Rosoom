@@ -11,31 +11,31 @@
         <mxCell id="title" value="Review a request" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="104" y="46" width="910" height="82" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Approval workflow" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#53657C;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="Approval workflow" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#53657C;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="964" y="60" width="400" height="54" as="geometry" />
         </mxCell>
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="in" value="&lt;b&gt;New request&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:16px&quot;&gt;Attach documents&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="in" value="&lt;b&gt;New request&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;Attach documents&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="256" width="250" height="96" />
         </mxCell>
-        <mxCell id="review" value="&lt;b&gt;Review file&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:16px&quot;&gt;Check details&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="review" value="&lt;b&gt;Review file&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Check details&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="410" y="256" width="250" height="96" />
         </mxCell>
         <mxCell id="decision" value="Complete?" style="rhombus;html=0;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="744" y="204" width="246" height="200" />
         </mxCell>
-        <mxCell id="finish" value="&lt;b&gt;Approve request&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:16px&quot;&gt;Record decision&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="finish" value="&lt;b&gt;Approve request&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Record decision&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1074" y="256" width="290" height="96" />
         </mxCell>
-        <mxCell id="fix" value="&lt;b&gt;Ask for details&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:16px&quot;&gt;List missing items&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="fix" value="&lt;b&gt;Ask for details&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;List missing items&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="744" y="546" width="246" height="96" />
         </mxCell>
-        <mxCell id="update" value="&lt;b&gt;Update file&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:16px&quot;&gt;Add documents&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="update" value="&lt;b&gt;Update file&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Add documents&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="410" y="546" width="250" height="96" />
         </mxCell>
-        <mxCell id="out" value="&lt;b&gt;Notify applicant&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:16px&quot;&gt;Send confirmation&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="out" value="&lt;b&gt;Notify applicant&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;Send confirmation&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1074" y="546" width="290" height="96" />
         </mxCell>
         <mxCell id="edge13" edge="1" parent="1" source="in" target="review" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -59,16 +59,16 @@
         <mxCell id="edge19" edge="1" parent="1" source="update" target="review" style="exitX=0.5;exitY=0;entryX=0.5;entryY=1;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
-        <mxCell id="yes" value="Yes" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="yes" value="Yes" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="990" y="253" width="84" height="36" />
         </mxCell>
-        <mxCell id="no" value="No" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="no" value="No" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="877" y="452" width="80" height="36" />
         </mxCell>
         <mxCell id="bar22" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="752" width="1288" height="1" />
         </mxCell>
-        <mxCell id="note" value="Review each updated file before approval." style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=18;fontColor=#53657C;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="note" value="Review each updated file before approval." style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#53657C;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="764" width="1288" height="55" />
         </mxCell>
       </root>
@@ -85,31 +85,31 @@
         <mxCell id="title" value="مراجعة الطلبات" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="426" y="46" width="910" height="82" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="دورة الاعتماد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#53657C;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="دورة الاعتماد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#53657C;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="60" width="400" height="54" as="geometry" />
         </mxCell>
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="in" value="&lt;b&gt;تقديم الطلب&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:16px&quot;&gt;إرفاق المستندات&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="in" value="&lt;b&gt;تقديم الطلب&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;إرفاق المستندات&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1114" y="256" width="250" height="96" />
         </mxCell>
-        <mxCell id="review" value="&lt;b&gt;مراجعة الملف&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:16px&quot;&gt;تدقيق البيانات&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="review" value="&lt;b&gt;مراجعة الملف&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;تدقيق البيانات&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="780" y="256" width="250" height="96" />
         </mxCell>
         <mxCell id="decision" value="مكتمل؟" style="rhombus;html=0;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="450" y="204" width="246" height="200" />
         </mxCell>
-        <mxCell id="finish" value="&lt;b&gt;اعتماد الطلب&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:16px&quot;&gt;تسجيل القرار&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="finish" value="&lt;b&gt;اعتماد الطلب&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;تسجيل القرار&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="256" width="290" height="96" />
         </mxCell>
-        <mxCell id="fix" value="&lt;b&gt;طلب الاستكمال&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:16px&quot;&gt;تحديد النواقص&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="fix" value="&lt;b&gt;طلب الاستكمال&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;تحديد النواقص&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="450" y="546" width="246" height="96" />
         </mxCell>
-        <mxCell id="update" value="&lt;b&gt;تحديث الملف&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:16px&quot;&gt;إضافة المستندات&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="update" value="&lt;b&gt;تحديث الملف&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;إضافة المستندات&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="780" y="546" width="250" height="96" />
         </mxCell>
-        <mxCell id="out" value="&lt;b&gt;إشعار المستفيد&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:16px&quot;&gt;إرسال التأكيد&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="out" value="&lt;b&gt;إشعار المستفيد&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;إرسال التأكيد&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="546" width="290" height="96" />
         </mxCell>
         <mxCell id="edge13" edge="1" parent="1" source="in" target="review" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -133,16 +133,16 @@
         <mxCell id="edge19" edge="1" parent="1" source="update" target="review" style="exitX=0.5;exitY=0;entryX=0.5;entryY=1;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
-        <mxCell id="yes" value="نعم" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="yes" value="نعم" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="366" y="253" width="84" height="36" />
         </mxCell>
-        <mxCell id="no" value="لا" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="no" value="لا" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="483" y="452" width="80" height="36" />
         </mxCell>
         <mxCell id="bar22" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="752" width="1288" height="1" />
         </mxCell>
-        <mxCell id="note" value="تُراجع المستندات مجددًا بعد استكمال النواقص وقبل الاعتماد." style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=18;fontColor=#53657C;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="note" value="تُراجع المستندات مجددًا بعد استكمال النواقص وقبل الاعتماد." style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#53657C;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="764" width="1288" height="55" />
         </mxCell>
       </root>
@@ -159,31 +159,31 @@
         <mxCell id="title" value="Review a request" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#F0F5FB;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="104" y="46" width="910" height="82" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Approval workflow" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#B1BECE;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="Approval workflow" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#B1BECE;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="964" y="60" width="400" height="54" as="geometry" />
         </mxCell>
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#526070;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="in" value="&lt;b&gt;New request&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#2AD6EF;font-size:16px&quot;&gt;Attach documents&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#173944;strokeColor=#2AD6EF;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="in" value="&lt;b&gt;New request&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#2AD6EF;font-size:18.5px&quot;&gt;Attach documents&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#173944;strokeColor=#2AD6EF;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="256" width="250" height="96" />
         </mxCell>
-        <mxCell id="review" value="&lt;b&gt;Review file&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:16px&quot;&gt;Check details&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="review" value="&lt;b&gt;Review file&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:18.5px&quot;&gt;Check details&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="410" y="256" width="250" height="96" />
         </mxCell>
         <mxCell id="decision" value="Complete?" style="rhombus;html=0;whiteSpace=wrap;fillColor=#173944;strokeColor=#2AD6EF;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="744" y="204" width="246" height="200" />
         </mxCell>
-        <mxCell id="finish" value="&lt;b&gt;Approve request&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:16px&quot;&gt;Record decision&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="finish" value="&lt;b&gt;Approve request&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:18.5px&quot;&gt;Record decision&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1074" y="256" width="290" height="96" />
         </mxCell>
-        <mxCell id="fix" value="&lt;b&gt;Ask for details&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:16px&quot;&gt;List missing items&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="fix" value="&lt;b&gt;Ask for details&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:18.5px&quot;&gt;List missing items&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="744" y="546" width="246" height="96" />
         </mxCell>
-        <mxCell id="update" value="&lt;b&gt;Update file&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:16px&quot;&gt;Add documents&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="update" value="&lt;b&gt;Update file&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:18.5px&quot;&gt;Add documents&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="410" y="546" width="250" height="96" />
         </mxCell>
-        <mxCell id="out" value="&lt;b&gt;Notify applicant&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#2AD6EF;font-size:16px&quot;&gt;Send confirmation&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#173944;strokeColor=#2AD6EF;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="out" value="&lt;b&gt;Notify applicant&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#2AD6EF;font-size:18.5px&quot;&gt;Send confirmation&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#173944;strokeColor=#2AD6EF;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1074" y="546" width="290" height="96" />
         </mxCell>
         <mxCell id="edge13" edge="1" parent="1" source="in" target="review" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -207,16 +207,16 @@
         <mxCell id="edge19" edge="1" parent="1" source="update" target="review" style="exitX=0.5;exitY=0;entryX=0.5;entryY=1;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
-        <mxCell id="yes" value="Yes" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#2AD6EF;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="yes" value="Yes" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#2AD6EF;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="990" y="253" width="84" height="36" />
         </mxCell>
-        <mxCell id="no" value="No" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#2AD6EF;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="no" value="No" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#2AD6EF;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="877" y="452" width="80" height="36" />
         </mxCell>
         <mxCell id="bar22" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#4D6076;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="752" width="1288" height="1" />
         </mxCell>
-        <mxCell id="note" value="Review each updated file before approval." style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=18;fontColor=#AFBED2;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="note" value="Review each updated file before approval." style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#AFBED2;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="764" width="1288" height="55" />
         </mxCell>
       </root>
@@ -233,31 +233,31 @@
         <mxCell id="title" value="مراجعة الطلبات" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#F0F5FB;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="426" y="46" width="910" height="82" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="دورة الاعتماد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#B1BECE;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="دورة الاعتماد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#B1BECE;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="60" width="400" height="54" as="geometry" />
         </mxCell>
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#526070;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="in" value="&lt;b&gt;تقديم الطلب&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#2AD6EF;font-size:16px&quot;&gt;إرفاق المستندات&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#173944;strokeColor=#2AD6EF;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="in" value="&lt;b&gt;تقديم الطلب&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#2AD6EF;font-size:18.5px&quot;&gt;إرفاق المستندات&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#173944;strokeColor=#2AD6EF;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1114" y="256" width="250" height="96" />
         </mxCell>
-        <mxCell id="review" value="&lt;b&gt;مراجعة الملف&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:16px&quot;&gt;تدقيق البيانات&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="review" value="&lt;b&gt;مراجعة الملف&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:18.5px&quot;&gt;تدقيق البيانات&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="780" y="256" width="250" height="96" />
         </mxCell>
         <mxCell id="decision" value="مكتمل؟" style="rhombus;html=0;whiteSpace=wrap;fillColor=#173944;strokeColor=#2AD6EF;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="450" y="204" width="246" height="200" />
         </mxCell>
-        <mxCell id="finish" value="&lt;b&gt;اعتماد الطلب&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:16px&quot;&gt;تسجيل القرار&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="finish" value="&lt;b&gt;اعتماد الطلب&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:18.5px&quot;&gt;تسجيل القرار&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="256" width="290" height="96" />
         </mxCell>
-        <mxCell id="fix" value="&lt;b&gt;طلب الاستكمال&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:16px&quot;&gt;تحديد النواقص&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="fix" value="&lt;b&gt;طلب الاستكمال&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:18.5px&quot;&gt;تحديد النواقص&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="450" y="546" width="246" height="96" />
         </mxCell>
-        <mxCell id="update" value="&lt;b&gt;تحديث الملف&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:16px&quot;&gt;إضافة المستندات&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="update" value="&lt;b&gt;تحديث الملف&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#AFBED2;font-size:18.5px&quot;&gt;إضافة المستندات&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#4D6076;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="780" y="546" width="250" height="96" />
         </mxCell>
-        <mxCell id="out" value="&lt;b&gt;إشعار المستفيد&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#2AD6EF;font-size:16px&quot;&gt;إرسال التأكيد&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#173944;strokeColor=#2AD6EF;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="out" value="&lt;b&gt;إشعار المستفيد&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#2AD6EF;font-size:18.5px&quot;&gt;إرسال التأكيد&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#173944;strokeColor=#2AD6EF;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="546" width="290" height="96" />
         </mxCell>
         <mxCell id="edge13" edge="1" parent="1" source="in" target="review" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -281,16 +281,16 @@
         <mxCell id="edge19" edge="1" parent="1" source="update" target="review" style="exitX=0.5;exitY=0;entryX=0.5;entryY=1;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
-        <mxCell id="yes" value="نعم" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#2AD6EF;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="yes" value="نعم" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#2AD6EF;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="366" y="253" width="84" height="36" />
         </mxCell>
-        <mxCell id="no" value="لا" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#2AD6EF;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="no" value="لا" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#2AD6EF;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="483" y="452" width="80" height="36" />
         </mxCell>
         <mxCell id="bar22" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#4D6076;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="752" width="1288" height="1" />
         </mxCell>
-        <mxCell id="note" value="تُراجع المستندات مجددًا بعد استكمال النواقص وقبل الاعتماد." style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=18;fontColor=#AFBED2;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="note" value="تُراجع المستندات مجددًا بعد استكمال النواقص وقبل الاعتماد." style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#AFBED2;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="764" width="1288" height="55" />
         </mxCell>
       </root>

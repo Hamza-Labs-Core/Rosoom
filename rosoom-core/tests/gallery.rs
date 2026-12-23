@@ -52,6 +52,21 @@ fn gallery_round_trip_and_clearance() -> anyhow::Result<()> {
             }
             if name == "sequence" {
                 assert_eq!(page.edges.len(), 10);
+                for (i, e) in again.edges.iter().enumerate() {
+                    let reply = matches!(i + 1, 3 | 4 | 8 | 9 | 10);
+                    assert!(e.stroke.end_arrow && (reply || e.stroke.end_fill));
+                    assert_eq!(!e.stroke.dash.is_empty(), reply);
+                    assert_eq!(
+                        e.stroke.end_kind,
+                        if reply { Arrow::Open } else { Arrow::Triangle }
+                    );
+                }
+            }
+            if name == "uml" {
+                assert_eq!(again.edges.len(), 5);
+                assert_eq!(again.edges[1].stroke.start_kind, Arrow::Diamond);
+                assert!(again.edges[1].stroke.start_arrow && again.edges[1].stroke.start_fill);
+                assert!(again.edges.iter().all(|e| !e.stroke.end_arrow));
             }
             let mut horizontal = Vec::new();
             let mut vertical = Vec::new();

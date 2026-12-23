@@ -11,7 +11,7 @@
         <mxCell id="title" value="Book an appointment" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="104" y="46" width="910" height="82" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Message sequence" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#53657C;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="Message sequence" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#53657C;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="964" y="60" width="400" height="54" as="geometry" />
         </mxCell>
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -59,7 +59,7 @@
         <mxCell id="b0" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="315" width="12" height="20" />
         </mxCell>
-        <mxCell id="m0" value="1   Choose date" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m0" value="1   Choose date" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="285" width="313" height="35" />
         </mxCell>
         <mxCell id="edge21" edge="1" parent="1" source="a0" target="b0" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -71,7 +71,7 @@
         <mxCell id="b1" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="366" width="12" height="20" />
         </mxCell>
-        <mxCell id="m1" value="2   Check availability" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m1" value="2   Check availability" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="563" y="336" width="313" height="35" />
         </mxCell>
         <mxCell id="edge25" edge="1" parent="1" source="a1" target="b1" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -83,10 +83,10 @@
         <mxCell id="b2" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="417" width="12" height="20" />
         </mxCell>
-        <mxCell id="m2" value="3   Available slots" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m2" value="3   Available slots" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="563" y="387" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge29" edge="1" parent="1" source="a2" target="b2" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
+        <mxCell id="edge29" edge="1" parent="1" source="a2" target="b2" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a3" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -95,10 +95,10 @@
         <mxCell id="b3" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="196" y="468" width="12" height="20" />
         </mxCell>
-        <mxCell id="m3" value="4   Show options" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m3" value="4   Show options" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="438" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge33" edge="1" parent="1" source="a3" target="b3" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
+        <mxCell id="edge33" edge="1" parent="1" source="a3" target="b3" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a4" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -107,7 +107,7 @@
         <mxCell id="b4" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="519" width="12" height="20" />
         </mxCell>
-        <mxCell id="m4" value="5   Confirm time" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m4" value="5   Confirm time" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="489" width="313" height="35" />
         </mxCell>
         <mxCell id="edge37" edge="1" parent="1" source="a4" target="b4" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -119,7 +119,7 @@
         <mxCell id="b5" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="570" width="12" height="20" />
         </mxCell>
-        <mxCell id="m5" value="6   Reserve slot" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m5" value="6   Reserve slot" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="563" y="540" width="313" height="35" />
         </mxCell>
         <mxCell id="edge41" edge="1" parent="1" source="a5" target="b5" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -131,7 +131,7 @@
         <mxCell id="b6" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1232" y="621" width="12" height="20" />
         </mxCell>
-        <mxCell id="m6" value="7   Schedule reminder" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m6" value="7   Schedule reminder" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="591" width="313" height="35" />
         </mxCell>
         <mxCell id="edge45" edge="1" parent="1" source="a6" target="b6" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -143,10 +143,10 @@
         <mxCell id="b7" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="672" width="12" height="20" />
         </mxCell>
-        <mxCell id="m7" value="8   Reminder scheduled" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m7" value="8   Reminder scheduled" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="642" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge49" edge="1" parent="1" source="a7" target="b7" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
+        <mxCell id="edge49" edge="1" parent="1" source="a7" target="b7" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a8" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -155,10 +155,10 @@
         <mxCell id="b8" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="723" width="12" height="20" />
         </mxCell>
-        <mxCell id="m8" value="9   Booking confirmed" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m8" value="9   Booking confirmed" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="563" y="693" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge8" edge="1" parent="1" source="a8" target="b8" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
+        <mxCell id="edge8" edge="1" parent="1" source="a8" target="b8" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a9" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -167,10 +167,10 @@
         <mxCell id="b9" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="196" y="774" width="12" height="20" />
         </mxCell>
-        <mxCell id="m9" value="10   Show confirmation" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m9" value="10   Show confirmation" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="744" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge9" edge="1" parent="1" source="a9" target="b9" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
+        <mxCell id="edge9" edge="1" parent="1" source="a9" target="b9" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
       </root>
@@ -187,7 +187,7 @@
         <mxCell id="title" value="حجز موعد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="426" y="46" width="910" height="82" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="تسلسل الرسائل" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#53657C;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="تسلسل الرسائل" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#53657C;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="60" width="400" height="54" as="geometry" />
         </mxCell>
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -235,7 +235,7 @@
         <mxCell id="b0" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="315" width="12" height="20" />
         </mxCell>
-        <mxCell id="m0" value="1   اختيار التاريخ" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m0" value="1   اختيار التاريخ" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="285" width="313" height="35" />
         </mxCell>
         <mxCell id="edge21" edge="1" parent="1" source="a0" target="b0" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -247,7 +247,7 @@
         <mxCell id="b1" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="366" width="12" height="20" />
         </mxCell>
-        <mxCell id="m1" value="2   التحقق من المواعيد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m1" value="2   التحقق من المواعيد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="564" y="336" width="313" height="35" />
         </mxCell>
         <mxCell id="edge25" edge="1" parent="1" source="a1" target="b1" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -259,10 +259,10 @@
         <mxCell id="b2" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="417" width="12" height="20" />
         </mxCell>
-        <mxCell id="m2" value="3   الأوقات المتاحة" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m2" value="3   الأوقات المتاحة" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="564" y="387" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge29" edge="1" parent="1" source="a2" target="b2" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
+        <mxCell id="edge29" edge="1" parent="1" source="a2" target="b2" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a3" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -271,10 +271,10 @@
         <mxCell id="b3" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1232" y="468" width="12" height="20" />
         </mxCell>
-        <mxCell id="m3" value="4   عرض الخيارات" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m3" value="4   عرض الخيارات" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="438" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge33" edge="1" parent="1" source="a3" target="b3" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
+        <mxCell id="edge33" edge="1" parent="1" source="a3" target="b3" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a4" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -283,7 +283,7 @@
         <mxCell id="b4" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="519" width="12" height="20" />
         </mxCell>
-        <mxCell id="m4" value="5   تأكيد الموعد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m4" value="5   تأكيد الموعد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="489" width="313" height="35" />
         </mxCell>
         <mxCell id="edge37" edge="1" parent="1" source="a4" target="b4" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -295,7 +295,7 @@
         <mxCell id="b5" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="570" width="12" height="20" />
         </mxCell>
-        <mxCell id="m5" value="6   تثبيت الحجز" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m5" value="6   تثبيت الحجز" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="564" y="540" width="313" height="35" />
         </mxCell>
         <mxCell id="edge41" edge="1" parent="1" source="a5" target="b5" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -307,7 +307,7 @@
         <mxCell id="b6" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="196" y="621" width="12" height="20" />
         </mxCell>
-        <mxCell id="m6" value="7   جدولة التذكير" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m6" value="7   جدولة التذكير" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="591" width="313" height="35" />
         </mxCell>
         <mxCell id="edge45" edge="1" parent="1" source="a6" target="b6" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
@@ -319,10 +319,10 @@
         <mxCell id="b7" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="672" width="12" height="20" />
         </mxCell>
-        <mxCell id="m7" value="8   تمت جدولة التذكير" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m7" value="8   تمت جدولة التذكير" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="642" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge49" edge="1" parent="1" source="a7" target="b7" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
+        <mxCell id="edge49" edge="1" parent="1" source="a7" target="b7" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a8" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -331,10 +331,10 @@
         <mxCell id="b8" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="723" width="12" height="20" />
         </mxCell>
-        <mxCell id="m8" value="9   تم تأكيد الحجز" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m8" value="9   تم تأكيد الحجز" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="564" y="693" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge8" edge="1" parent="1" source="a8" target="b8" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
+        <mxCell id="edge8" edge="1" parent="1" source="a8" target="b8" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a9" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -343,10 +343,10 @@
         <mxCell id="b9" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1232" y="774" width="12" height="20" />
         </mxCell>
-        <mxCell id="m9" value="10   عرض تأكيد الموعد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m9" value="10   عرض تأكيد الموعد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="744" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge9" edge="1" parent="1" source="a9" target="b9" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;">
+        <mxCell id="edge9" edge="1" parent="1" source="a9" target="b9" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
       </root>
@@ -363,7 +363,7 @@
         <mxCell id="title" value="Book an appointment" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#F0F5FB;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="104" y="46" width="910" height="82" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Message sequence" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#B1BECE;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="Message sequence" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#B1BECE;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="964" y="60" width="400" height="54" as="geometry" />
         </mxCell>
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#526070;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -411,7 +411,7 @@
         <mxCell id="b0" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="315" width="12" height="20" />
         </mxCell>
-        <mxCell id="m0" value="1   Choose date" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m0" value="1   Choose date" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="285" width="313" height="35" />
         </mxCell>
         <mxCell id="edge21" edge="1" parent="1" source="a0" target="b0" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -423,7 +423,7 @@
         <mxCell id="b1" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="366" width="12" height="20" />
         </mxCell>
-        <mxCell id="m1" value="2   Check availability" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m1" value="2   Check availability" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="563" y="336" width="313" height="35" />
         </mxCell>
         <mxCell id="edge25" edge="1" parent="1" source="a1" target="b1" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -435,10 +435,10 @@
         <mxCell id="b2" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="417" width="12" height="20" />
         </mxCell>
-        <mxCell id="m2" value="3   Available slots" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m2" value="3   Available slots" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="563" y="387" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge29" edge="1" parent="1" source="a2" target="b2" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
+        <mxCell id="edge29" edge="1" parent="1" source="a2" target="b2" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a3" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -447,10 +447,10 @@
         <mxCell id="b3" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="196" y="468" width="12" height="20" />
         </mxCell>
-        <mxCell id="m3" value="4   Show options" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m3" value="4   Show options" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="438" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge33" edge="1" parent="1" source="a3" target="b3" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
+        <mxCell id="edge33" edge="1" parent="1" source="a3" target="b3" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a4" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -459,7 +459,7 @@
         <mxCell id="b4" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="519" width="12" height="20" />
         </mxCell>
-        <mxCell id="m4" value="5   Confirm time" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m4" value="5   Confirm time" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="489" width="313" height="35" />
         </mxCell>
         <mxCell id="edge37" edge="1" parent="1" source="a4" target="b4" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -471,7 +471,7 @@
         <mxCell id="b5" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="570" width="12" height="20" />
         </mxCell>
-        <mxCell id="m5" value="6   Reserve slot" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m5" value="6   Reserve slot" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="563" y="540" width="313" height="35" />
         </mxCell>
         <mxCell id="edge41" edge="1" parent="1" source="a5" target="b5" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -483,7 +483,7 @@
         <mxCell id="b6" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1232" y="621" width="12" height="20" />
         </mxCell>
-        <mxCell id="m6" value="7   Schedule reminder" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m6" value="7   Schedule reminder" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="591" width="313" height="35" />
         </mxCell>
         <mxCell id="edge45" edge="1" parent="1" source="a6" target="b6" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -495,10 +495,10 @@
         <mxCell id="b7" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="672" width="12" height="20" />
         </mxCell>
-        <mxCell id="m7" value="8   Reminder scheduled" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m7" value="8   Reminder scheduled" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="642" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge49" edge="1" parent="1" source="a7" target="b7" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
+        <mxCell id="edge49" edge="1" parent="1" source="a7" target="b7" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a8" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -507,10 +507,10 @@
         <mxCell id="b8" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="723" width="12" height="20" />
         </mxCell>
-        <mxCell id="m8" value="9   Booking confirmed" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m8" value="9   Booking confirmed" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="563" y="693" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge8" edge="1" parent="1" source="a8" target="b8" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
+        <mxCell id="edge8" edge="1" parent="1" source="a8" target="b8" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a9" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -519,10 +519,10 @@
         <mxCell id="b9" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="196" y="774" width="12" height="20" />
         </mxCell>
-        <mxCell id="m9" value="10   Show confirmation" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m9" value="10   Show confirmation" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="744" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge9" edge="1" parent="1" source="a9" target="b9" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
+        <mxCell id="edge9" edge="1" parent="1" source="a9" target="b9" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
       </root>
@@ -539,7 +539,7 @@
         <mxCell id="title" value="حجز موعد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#F0F5FB;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="426" y="46" width="910" height="82" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="تسلسل الرسائل" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#B1BECE;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="تسلسل الرسائل" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#B1BECE;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="60" width="400" height="54" as="geometry" />
         </mxCell>
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#526070;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -587,7 +587,7 @@
         <mxCell id="b0" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="315" width="12" height="20" />
         </mxCell>
-        <mxCell id="m0" value="1   اختيار التاريخ" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m0" value="1   اختيار التاريخ" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="285" width="313" height="35" />
         </mxCell>
         <mxCell id="edge21" edge="1" parent="1" source="a0" target="b0" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -599,7 +599,7 @@
         <mxCell id="b1" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="366" width="12" height="20" />
         </mxCell>
-        <mxCell id="m1" value="2   التحقق من المواعيد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m1" value="2   التحقق من المواعيد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="564" y="336" width="313" height="35" />
         </mxCell>
         <mxCell id="edge25" edge="1" parent="1" source="a1" target="b1" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -611,10 +611,10 @@
         <mxCell id="b2" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="417" width="12" height="20" />
         </mxCell>
-        <mxCell id="m2" value="3   الأوقات المتاحة" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m2" value="3   الأوقات المتاحة" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="564" y="387" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge29" edge="1" parent="1" source="a2" target="b2" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
+        <mxCell id="edge29" edge="1" parent="1" source="a2" target="b2" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a3" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -623,10 +623,10 @@
         <mxCell id="b3" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1232" y="468" width="12" height="20" />
         </mxCell>
-        <mxCell id="m3" value="4   عرض الخيارات" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m3" value="4   عرض الخيارات" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="438" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge33" edge="1" parent="1" source="a3" target="b3" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
+        <mxCell id="edge33" edge="1" parent="1" source="a3" target="b3" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a4" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -635,7 +635,7 @@
         <mxCell id="b4" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="519" width="12" height="20" />
         </mxCell>
-        <mxCell id="m4" value="5   تأكيد الموعد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m4" value="5   تأكيد الموعد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="489" width="313" height="35" />
         </mxCell>
         <mxCell id="edge37" edge="1" parent="1" source="a4" target="b4" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -647,7 +647,7 @@
         <mxCell id="b5" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="570" width="12" height="20" />
         </mxCell>
-        <mxCell id="m5" value="6   تثبيت الحجز" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m5" value="6   تثبيت الحجز" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="564" y="540" width="313" height="35" />
         </mxCell>
         <mxCell id="edge41" edge="1" parent="1" source="a5" target="b5" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -659,7 +659,7 @@
         <mxCell id="b6" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="196" y="621" width="12" height="20" />
         </mxCell>
-        <mxCell id="m6" value="7   جدولة التذكير" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m6" value="7   جدولة التذكير" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="591" width="313" height="35" />
         </mxCell>
         <mxCell id="edge45" edge="1" parent="1" source="a6" target="b6" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
@@ -671,10 +671,10 @@
         <mxCell id="b7" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="541" y="672" width="12" height="20" />
         </mxCell>
-        <mxCell id="m7" value="8   تمت جدولة التذكير" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m7" value="8   تمت جدولة التذكير" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="218" y="642" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge49" edge="1" parent="1" source="a7" target="b7" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
+        <mxCell id="edge49" edge="1" parent="1" source="a7" target="b7" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a8" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -683,10 +683,10 @@
         <mxCell id="b8" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="887" y="723" width="12" height="20" />
         </mxCell>
-        <mxCell id="m8" value="9   تم تأكيد الحجز" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m8" value="9   تم تأكيد الحجز" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="564" y="693" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge8" edge="1" parent="1" source="a8" target="b8" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
+        <mxCell id="edge8" edge="1" parent="1" source="a8" target="b8" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="a9" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -695,10 +695,10 @@
         <mxCell id="b9" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#2AD6EF;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1232" y="774" width="12" height="20" />
         </mxCell>
-        <mxCell id="m9" value="10   عرض تأكيد الموعد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="m9" value="10   عرض تأكيد الموعد" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="909" y="744" width="313" height="35" />
         </mxCell>
-        <mxCell id="edge9" edge="1" parent="1" source="a9" target="b9" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=block;strokeColor=#2AD6EF;strokeWidth=2;">
+        <mxCell id="edge9" edge="1" parent="1" source="a9" target="b9" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=open;dashed=1;dashPattern=5 4;strokeColor=#2AD6EF;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
       </root>
