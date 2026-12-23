@@ -380,7 +380,7 @@ impl Source for Paper {
             cancel.check()?;
             let sheets = cut(self.drawings[index].area, index, setup);
             if sheets.is_empty() || leaves.len() + sheets.len() > SHEETS {
-                return Err(Error::Document("too many sheets".into()));
+                return Err(Error::TooManyPages);
             }
             leaves.extend(sheets);
         }
