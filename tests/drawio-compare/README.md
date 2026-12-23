@@ -14,7 +14,7 @@ This directory defines the fixed `.drawio` benchmark suite used by the Linux CI 
 Each diagram is rendered at 1:1 scale with a 16 px border by both Rosoom (`rosoom-render` example `render_drawio`) and official draw.io Desktop (`drawio --export --format png`), aligned by bounded integer translation without rescaling, and scored on four dimensions:
 
 1. **Shape edges (`shape_edges`)**: Boundary F1 (1 px and 2 px tolerance) on non-text, non-connector shape edges.
-2. **Line paths (`line_paths`)**: Boundary F1 (2 px and 4 px tolerance) on isolated connector strokes, curves, jumps, and arrowheads.
+2. **Line paths (`line_paths`)**: Boundary F1 (2 px and 4 px tolerance) on isolated connector strokes, curves, jumps, and arrowheads. The draw.io picture for it keeps the gap that a line has at its label (unless the file says `labelBackgroundColor=none`), without the letters.
 3. **Text position (`text_position`)**: Spatial occupancy F1 of horizontally closed text-line bands (6 px and 12 px tolerance). Glyphs are never compared pixel-by-pixel because fonts differ across renderers.
 4. **Colour (`colour`)**: Per-pixel colour accuracy in non-edge foreground interiors blended with quantized 3D RGB palette histogram intersection.
 
