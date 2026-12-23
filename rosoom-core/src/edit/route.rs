@@ -1174,6 +1174,11 @@ impl DiagramEdge {
         self.elbow_vertical.is_some() && !self.curved && self.waypoints.len() <= 1
     }
 
+    /// Does Rosoom find a way around the shapes for it?
+    pub fn finds_its_way(&self) -> bool {
+        self.auto_route
+    }
+
     /// Does it have bends that no automatic route made?
     pub fn bent_by_hand(&self) -> bool {
         !self.auto_route && !self.waypoints.is_empty()

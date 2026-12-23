@@ -130,7 +130,7 @@ fn bends_settle_in_line_and_level() {
 fn a_leg_of_a_right_angled_line_slides() {
     let (mut s, [a, _], e) = pair(RouteKind::RightAngled);
     let page = &s.pages()[0];
-    assert!(page.edges[0].auto_route && square(&corners(page, e)));
+    assert!(page.edges[0].finds_its_way() && square(&corners(page, e)));
     let upright = page
         .grips(e)
         .into_iter()
@@ -143,7 +143,7 @@ fn a_leg_of_a_right_angled_line_slides() {
     assert!(s.bend(0, e, part, (at.0 + 60., 777.), 6., false).unwrap());
     let page = &s.pages()[0];
     let path = corners(page, e);
-    assert!(square(&path) && !page.edges[0].auto_route, "{path:?}");
+    assert!(square(&path) && !page.edges[0].finds_its_way(), "{path:?}");
     assert!(path.iter().any(|p| (p.0 - at.0 - 60.).abs() < 0.02));
     // The shape moves, the leg stays where it was put.
     s.move_node(0, a, -40., 20.).unwrap();
@@ -151,7 +151,7 @@ fn a_leg_of_a_right_angled_line_slides() {
     assert!(square(&path), "{path:?}");
     assert!(path.iter().any(|p| (p.0 - at.0 - 60.).abs() < 0.02));
     s.reset_route(0, e).unwrap();
-    assert!(s.pages()[0].edges[0].auto_route);
+    assert!(s.pages()[0].edges[0].finds_its_way());
 }
 
 #[test]
@@ -287,7 +287,8 @@ fn the_kind_and_the_looks_of_a_route_are_kept() {
     assert!(s.set_rounded(0, e, false).unwrap());
     let xml = write_drawio(&s).unwrap();
     assert!(xml.contains("jumpStyle=arc") && xml.contains("rounded=0"));
-    let edge = &reopen(&s).pages()[0].edges[0];
+    let opened = reopen(&s);
+    let edge = &opened.pages()[0].edges[0];
     assert_eq!((edge.stroke.jump, edge.rounded), (Some(arc), Some(false)));
 }
 
