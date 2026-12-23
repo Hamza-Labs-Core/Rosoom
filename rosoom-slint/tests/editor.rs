@@ -1037,3 +1037,31 @@ fn arrange_and_theme_commands_preview_cancel_and_undo() {
     key(Key::Escape);
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn template_picker_preserves_unsaved_changes_until_confirmed() {
+    let ui = window();
+    ui.set_rtl(false);
+    ui.invoke_insert(0);
+    ui.invoke_open_templates();
+    assert!(ui.get_templates_open());
+    assert!(ui.get_template_cards().row_count() >= 6);
+    assert_eq!(ui.get_template_cards().row_data(0).unwrap().index, 0);
+    ui.invoke_search_templates("شبكة هجينة".into(), 0);
+    let cards = ui.get_template_cards();
+    assert_eq!(cards.row_count(), 1);
+    let hybrid = cards.row_data(0).unwrap();
+    assert!(hybrid.art.size().width > 0);
+    ui.invoke_choose_template(hybrid.index, false);
+    assert!(ui.get_templates_open() && ui.get_can_undo());
+    ui.invoke_choose_template(hybrid.index, true);
+    assert!(!ui.get_templates_open() && ui.get_dirty() && !ui.get_can_undo());
+    assert!(ui.get_doc_name().is_empty());
+    ui.set_rtl(true);
+    ui.invoke_open_templates();
+    ui.invoke_search_templates("pipeline".into(), 1);
+    let c = ui.get_template_cards().row_data(0).unwrap();
+    assert_eq!(c.title, "مسار البيانات");
+    ui.invoke_search_templates("pipeline".into(), 2);
+    assert_eq!(ui.get_template_cards().row_count(), 0);
+}

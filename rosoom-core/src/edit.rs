@@ -947,6 +947,11 @@ impl DiagramSession {
         self.revision != self.saved_revision
     }
 
+    /// A new document made from a template has no saved revision.
+    pub fn mark_unsaved(&mut self) {
+        self.saved_revision = u64::MAX;
+    }
+
     pub fn mark_saved(&mut self) {
         self.saved_revision = self.revision;
     }

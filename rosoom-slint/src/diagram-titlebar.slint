@@ -226,14 +226,13 @@ export component TitleBar inherits Rectangle {
         if root.show-save && root.wide: IconLabelButton {
             icon: AppIcons.save;
             label: Tokens.rtl ? "ملف" : "File";
-            tooltip: KitText.save; shortcut: "Ctrl+S";
+            tooltip: Tokens.rtl ? "ملف" : "File";
             accessible-label: self.tooltip-text;
             clicked => { root.save(); }
         }
         if root.show-save && !root.wide: IconButton {
             icon: AppIcons.save;
-            text: KitText.save;
-            shortcut: "Ctrl+S";
+            text: Tokens.rtl ? "ملف" : "File";
             clicked => { root.save(); }
         }
         title := Rectangle {
