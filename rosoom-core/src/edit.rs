@@ -1219,7 +1219,7 @@ impl DiagramSession {
             let node = self.pages[page].nodes.last_mut().unwrap();
             node.art = Some(art);
             node.headline = false;
-            node.cloud_style = Some(icon.style.clone());
+            node.cloud_style = Some(crate::cloud::portable_style(&icon.style, Some(&icon.light)));
             return Ok(id);
         }
         let style = row
@@ -3134,46 +3134,50 @@ impl DiagramEdge {
 impl DiagramNode {
     pub(crate) fn service_text(&self) -> Option<TextBox> {
         let name = self.service_name()?;
-                let bounds = self.service_bounds();
-                Some(TextBox {
-                    bounds,
-                    text: name,
-                    font: self.font_family.into(),
-                    color: self.text_color,
-                    size: self.font_size,
-                    rtl: Some(false),
-                    ..Default::default()
-                })
-            }
-    pub(crate) fn caption_text(&self, label_bounds: Box2, label: &str) -> (TextBox, f32, Option<TextBox>) {
-                let mut subtitle = None;
-                let mut bounds = label_bounds;
-                let mut title = label;
-                if self.headline
-                    && self.html_label.is_none()
-                    && let Some((first, rest)) = title.split_once('\n')
-                {
-                    title = first;
-                    bounds.y -= self.font_size * 0.62;
-                    let mut sub = label_bounds;
-                    sub.y += self.font_size * 0.75;
-                    subtitle = Some(TextBox {
-                        align: Align::Center,
-                        anchor: Anchor::Middle,
-                        bounds: sub,
-                        text: rest.into(),
-                        font: "Alexandria".into(),
-                        size: (self.font_size * 0.72).max(1.),
-                        color: match (self.fill, self.text_color) {
-                            (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
-                            (Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
-                            _ => self.text_color,
-                        },
-                        rtl: self.rtl,
-                        eastern_digits: false,
-                        ..Default::default()
-                    });
-                }
+        let bounds = self.service_bounds();
+        Some(TextBox {
+            bounds,
+            text: name,
+            font: self.font_family.into(),
+            color: self.text_color,
+            size: self.font_size,
+            rtl: Some(false),
+            ..Default::default()
+        })
+    }
+    pub(crate) fn caption_text(
+        &self,
+        label_bounds: Box2,
+        label: &str,
+    ) -> (TextBox, f32, Option<TextBox>) {
+        let mut subtitle = None;
+        let mut bounds = label_bounds;
+        let mut title = label;
+        if self.headline
+            && self.html_label.is_none()
+            && let Some((first, rest)) = title.split_once('\n')
+        {
+            title = first;
+            bounds.y -= self.font_size * 0.62;
+            let mut sub = label_bounds;
+            sub.y += self.font_size * 0.75;
+            subtitle = Some(TextBox {
+                align: Align::Center,
+                anchor: Anchor::Middle,
+                bounds: sub,
+                text: rest.into(),
+                font: "Alexandria".into(),
+                size: (self.font_size * 0.72).max(1.),
+                color: match (self.fill, self.text_color) {
+                    (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
+                    (Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
+                    _ => self.text_color,
+                },
+                rtl: self.rtl,
+                eastern_digits: false,
+                ..Default::default()
+            });
+        }
         let rtl = label_rtl(self.rtl, &self.label);
         let style = if self.source_style.is_empty() {
             self.kind.drawio_style()

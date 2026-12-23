@@ -130,17 +130,29 @@ fn svg_preserves_shape_and_connector_lines_in_both_themes() -> anyhow::Result<()
             .filter(|n| n.has_tag_name("text"))
             .collect();
         assert_eq!(lines.len(), 4, "{svg}");
-        for (pair, dir, anchor) in [
-            (&lines[..2], "rtl", "start"),
-            (&lines[2..], "ltr", "middle"),
-        ] {
-            assert_eq!(pair[0].attribute("x"), pair[1].attribute("x"));
+        for (pair, dir) in [(&lines[..2], "rtl"), (&lines[2..], "ltr")] {
+            let anchor_x = |line: roxmltree::Node<'_, '_>| {
+                let x = line.attribute("x").unwrap().parse::<f32>().unwrap();
+                if dir == "rtl"
+                    && let Some(width) = line.attribute("textLength")
+                {
+                    x + width.parse::<f32>().unwrap() / 2.
+                } else {
+                    x
+                }
+            };
+            assert!((anchor_x(pair[0]) - anchor_x(pair[1])).abs() < 0.001);
             assert!(
                 pair[0].attribute("y").unwrap().parse::<f32>()?
                     < pair[1].attribute("y").unwrap().parse::<f32>()?
             );
             for line in pair {
                 assert_eq!(line.attribute("direction"), Some(dir));
+                let anchor = if dir == "rtl" && !line.has_attribute("textLength") {
+                    "start"
+                } else {
+                    "middle"
+                };
                 assert_eq!(line.attribute("text-anchor"), Some(anchor));
             }
         }

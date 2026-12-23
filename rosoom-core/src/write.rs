@@ -200,14 +200,28 @@ pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2)
         .context("page index out of bounds")?;
     svg_view(page, region, Default::default())
 }
+// Readers without the requested family need an explicit fallback, including
+// headless SVG engines that have only the application's bundled faces.
+fn svg_font(out: &mut String, family: &str) {
+    out.push_str(" font-family=\"");
+    if !family.is_empty() {
+        escape_xml_attr(family, out);
+        out.push_str(", ");
+    }
+    out.push_str("Carlito, Calibri, Arial, sans-serif\"");
+}
+
 fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
     use crate::Align;
     use std::fmt::Write;
     let b = t.content_box();
     let lines = t.shaped_lines().unwrap_or_default();
-    // Core-only callers may have no registered fonts. Keep every explicit
-    // line in that case, or when the viewport would truncate editable text.
-    let fallback = lines.is_empty() || lines.iter().any(|l| l.truncated);
+    // A truncated line still contains exactly the visible range painted by PNG.
+    // Only fall back to explicit breaks when no fonts are available.
+    if b.w <= 0. || b.h <= 0. {
+        return Ok(());
+    }
+    let fallback = lines.is_empty();
     let (ranges, sizes) = if fallback {
         let mut start = 0;
         let ranges: Vec<_> = t
@@ -243,6 +257,19 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
         let (cx, cy) = t.bounds.center();
         write!(out, r#"<g transform="rotate({angle} {cx} {cy})">"#)?;
     }
+    // The raster renderer clips overflowing outlines to the label box.
+    // Use local coordinates so rotated labels carry their clip with them.
+    let clip = lines
+        .iter()
+        .any(|line| line.truncated || line.width > t.bounds.w);
+    if clip {
+        let Box2 { x, y, w, h } = t.bounds;
+        let id = out.len();
+        write!(
+            out,
+            r#"<defs><clipPath id="caption{id}"><rect x="{x}" y="{y}" width="{w}" height="{h}"/></clipPath></defs><g clip-path="url(#caption{id})">"#
+        )?;
+    }
     for (i, range) in ranges.into_iter().enumerate() {
         if i > 0 {
             y += sizes[i] * 1.3;
@@ -273,7 +300,11 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
         };
         let rtl = crate::edit::label_rtl(t.rtl, line);
         let dir = if rtl { "rtl" } else { "ltr" };
+        // Some SVG readers interpret "start" as physical left even in RTL.
+        // Anchor a measured RTL line at its physical midpoint in both readers.
         let (x, anchor) = match t.align {
+            Align::Right if rtl && !fallback => (b.x + b.w - lines[i].width / 2., "middle"),
+            Align::Left if rtl && !fallback => (b.x + lines[i].width / 2., "middle"),
             Align::Left => (b.x, if rtl { "end" } else { "start" }),
             Align::Right => (b.x + b.w, if rtl { "start" } else { "end" }),
             Align::Center => (b.center().0, "middle"),
@@ -283,11 +314,14 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
             r#"<text x="{x}" y="{y}" direction="{dir}" text-anchor="{anchor}" xml:space="preserve" font-size="{}" fill="{ink}" fill-opacity="{alpha:.3}""#,
             base_size
         )?;
-        optional_attr(
-            "font-family",
-            (!t.font.is_empty()).then_some(t.font.as_str()),
-            out,
-        );
+        svg_font(out, &t.font);
+        if !fallback && lines[i].width > 0. {
+            write!(
+                out,
+                r#" textLength="{}" lengthAdjust="spacingAndGlyphs""#,
+                lines[i].width
+            )?;
+        }
         optional_attr("font-weight", t.bold.then_some("700"), out);
         optional_attr("font-style", t.italic.then_some("italic"), out);
         optional_attr("text-decoration", t.underline.then_some("underline"), out);
@@ -302,7 +336,9 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
             }
             escape_xml_text(&t.text[pos..lo], out);
             out.push_str("<tspan");
-            optional_attr("font-family", run.font.as_deref(), out);
+            if let Some(font) = &run.font {
+                svg_font(out, font);
+            }
             optional_attr("font-weight", run.bold.then_some("700"), out);
             optional_attr("font-style", run.italic.then_some("italic"), out);
             let size = font_size(Some(index), run.size.unwrap_or(t.size));
@@ -320,6 +356,9 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
         escape_xml_text(&t.text[pos..end], out);
         out.push_str("</text>\n");
         ensure!(out.len() <= crate::MAX_DOCUMENT_BYTES, "SVG export budget");
+    }
+    if clip {
+        out.push_str("</g>");
     }
     if angle != 0. {
         out.push_str("</g>");
@@ -368,6 +407,11 @@ fn svg_view(
             ""
         };
         out.push_str(&format!("<g{tf}{family}>"));
+        if !node.label.is_empty() {
+            out.push_str("<title>");
+            escape_xml_text(&node.label, &mut out);
+            out.push_str("</title>");
+        }
         let mut caption = node.caption_bounds();
         if let Some(tree) = node.logo()? {
             svg_logo(&mut out, &mut logos, &tree, b)?;
@@ -512,7 +556,11 @@ fn svg_view(
             svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa)?;
         }
         if let Some(lbl) = conn.label {
+            out.push_str("<g><title>");
+            escape_xml_text(&lbl.text, &mut out);
+            out.push_str("</title>");
             svg_label(&mut out, &lbl, 0.)?;
+            out.push_str("</g>");
         }
     }
 
