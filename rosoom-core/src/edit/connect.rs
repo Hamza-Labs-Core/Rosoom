@@ -681,6 +681,7 @@ impl DiagramPage {
             waypoints: Vec::new(),
             label: String::new(),
             place: Default::default(),
+            hang: String::new(),
             labels: Vec::new(),
             along_curve: false,
             rtl: None,
