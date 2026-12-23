@@ -5,11 +5,13 @@ pub use resvg::tiny_skia as sk;
 use rosoom_core::*;
 use sk::{FillRule, Mask, Paint, Pixmap, Point, SpreadMode};
 mod ink;
+mod pdf;
 pub use ink::{drawio_bounds, ink_bounds};
 mod picture;
 mod sharp;
 mod text;
 pub use nosos_text::FontRegistry;
+pub use pdf::export_pdf;
 pub use picture::{picture, picture_region};
 pub use text::LocalText;
 const PIXELS: u64 = 8_388_608;
@@ -855,7 +857,20 @@ impl Painter<'_> {
                 }
                 Ok(())
             }
-            usvg::Node::Image(_) => anyhow::bail!("SVG image"),
+            usvg::Node::Image(image) => {
+                if !image.is_visible() {
+                    return Ok(());
+                }
+                let usvg::ImageKind::PNG(data) = image.kind() else {
+                    anyhow::bail!("SVG image")
+                };
+                let size = image.size();
+                self.charge(f64::from(size.width()) * f64::from(size.height()))?;
+                let raster = rosoom_core::cloud::Raster::decode(data)?;
+                let item =
+                    raster.item(rosoom_core::Box2::new(0., 0., size.width(), size.height()))?;
+                self.draw(&[item], tr, mask, 0)
+            }
         }
     }
     fn children(

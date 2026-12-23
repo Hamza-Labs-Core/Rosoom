@@ -25,19 +25,38 @@ impl Artwork {
             #[cfg(not(target_arch = "wasm32"))]
             Self::File(path) => {
                 use std::io::Read;
-                let meta = std::fs::symlink_metadata(path)?;
-                ensure!(
-                    meta.is_file() && meta.len() <= MAX_ART_BYTES as u64,
-                    "invalid icon file"
-                );
                 let mut bytes = Vec::new();
-                std::fs::File::open(path)?
+                open_regular(path)?
                     .take(MAX_ART_BYTES as u64 + 1)
                     .read_to_end(&mut bytes)?;
                 read_svg(&bytes)
             }
         }
     }
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn open_regular(path: &std::path::Path) -> Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let f = opts.open(path)?;
+    let metadata = f.metadata()?;
+    ensure!(metadata.is_file(), "expected regular file");
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        ensure!(metadata.file_attributes() & 0x400 == 0, "reparse point");
+    }
+    Ok(f)
 }
 pub fn read_svg(bytes: &[u8]) -> Result<SvgTree> {
     ensure!(bytes.len() <= MAX_ART_BYTES, "icon size limit");
@@ -185,7 +204,16 @@ pub use kubernetes::RESOURCES;
 mod library;
 mod panel;
 mod products;
+mod starters;
+pub use starters::Starter;
+mod raster;
+mod stencil;
+pub use raster::Raster;
+#[cfg(not(target_arch = "wasm32"))]
+mod personal;
 pub use library::*;
+#[cfg(not(target_arch = "wasm32"))]
+pub use personal::*;
 pub use products::*;
 mod signs;
 use crate::{Box2, Transform};

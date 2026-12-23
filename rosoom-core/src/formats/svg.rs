@@ -155,7 +155,12 @@ fn validate(g: &usvg::Group, budget: &mut usize) -> Result<()> {
                     )
                 }
             }
-            usvg::Node::Image(_) => bail!("SVG image disabled"),
+            usvg::Node::Image(image) => {
+                ensure!(
+                    matches!(image.kind(), usvg::ImageKind::PNG(_)),
+                    "unsupported image"
+                );
+            }
         }
     }
     Ok(())
@@ -323,6 +328,8 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
         }
     }
     let mut p = Page::new("SVG", 1., 1.);
+    let embedded = root.attribute("data-rosoom-export") == Some("1");
+    let mut raster_budget = 32 * 1024 * 1024usize;
     let effect = |n: Node| matches!(tag(n), "clipPath" | "mask" | "pattern" | "marker");
     // Check and report the original tree: the effects removed below can hold
     // scripts and external references too.
@@ -432,6 +439,24 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
                     reference(d, page, Box2::new(0., 0., 24., 24.), url, false)?
                 }
             }
+            if a.name() == "href" && embedded && tag(n) == "image" {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                let payload = a
+                    .value()
+                    .strip_prefix("data:image/png;base64,")
+                    .context("only embedded PNG images")?;
+                // A vector definition elsewhere on the page may be reused,
+                // but the PNG itself must never be a use target or inside one.
+                ensure!(
+                    !inside && (!references || !n.ancestors().any(|a| field(a, "id").is_some())),
+                    "image references"
+                );
+                let png = crate::cloud::Raster::decode(&STANDARD.decode(payload)?)?;
+                raster_budget = raster_budget
+                    .checked_sub(png.memory())
+                    .context("image memory budget")?;
+                continue;
+            }
             if a.name() == "href" {
                 if matches!(tag(n), "use" | "linearGradient" | "radialGradient") {
                     continue;
@@ -531,10 +556,14 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
     } else {
         root.document()
     };
-    let opts = match fonts {
+    let mut opts = match fonts {
         Some(SvgFonts(db)) => svg_options(db, db.family_name(&Family::Serif)),
         None => options(),
     };
+    if embedded {
+        opts.image_href_resolver.resolve_data =
+            Box::new(|mime, bytes, _| (mime == "image/png").then_some(usvg::ImageKind::PNG(bytes)));
+    }
     let t = usvg::Tree::from_xmltree(source, &opts)?;
     ensure!(
         t.size().width() <= 10000.

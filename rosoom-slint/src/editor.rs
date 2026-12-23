@@ -23,6 +23,8 @@ slint::include_modules!();
 mod cloud_window;
 #[path = "shape_window.rs"]
 mod shape_window;
+#[path = "templates.rs"]
+mod templates;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
@@ -1701,6 +1703,7 @@ fn editor_internal(
             }
         });
     }
+    templates::wire(&ui, state.clone());
     shape_window::wire(&ui);
     bind!(on_place_shape, |s, w, key, drag, x, y| s.place_shape(
         &w,

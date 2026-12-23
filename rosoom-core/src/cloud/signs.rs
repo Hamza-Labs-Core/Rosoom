@@ -79,6 +79,10 @@ pub static SIGNS: &[(&str, &str)] = &[
         "Event",
         "M6 16V10A6 6 0 0 1 18 10V16L20 18H4ZM10 21H14M12 2V4",
     ),
+    (
+        "Clock",
+        "M12 3A9 9 0 1 1 12 21A9 9 0 1 1 12 3ZM12 7V12L16 14",
+    ),
     ("Message", "M3 5H21V17H10L5 21V17H3ZM7 9H17M7 13H13"),
     ("Mail", "M3 5H21V19H3ZM3 6L12 13L21 6"),
     ("Browser", "M3 4H21V20H3ZM3 9H21M6 6.5H7M10 6.5H11"),
@@ -87,6 +91,10 @@ pub static SIGNS: &[(&str, &str)] = &[
     (
         "Region",
         "M3 12A9 9 0 1 0 21 12A9 9 0 1 0 3 12M3 12H21M12 3Q4 12 12 21Q20 12 12 3",
+    ),
+    (
+        "DNS",
+        "M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12M3 12H21M12 3C6 8 6 16 12 21C18 16 18 8 12 3",
     ),
     (
         "Location",

@@ -578,9 +578,14 @@ fn title_bar_reaches_existing_commands() {
         click(&ui, 300., 300., false);
         take();
 
-        // Quick save opens Save As.
-        press(&ui, t("حفظ (Ctrl+S)", "Save (Ctrl+S)"));
-        assert!(ui.get_dialog_open(), "quick save, rtl={rtl}");
+        // File exposes both the template picker and Save As.
+        press(&ui, t("ملف", "File"));
+        assert!(present(
+            &ui,
+            t("جديد من قالب   Ctrl+N", "New from template   Ctrl+N")
+        ));
+        press(&ui, t("حفظ باسم   Ctrl+S", "Save as   Ctrl+S"));
+        assert!(ui.get_dialog_open(), "File → Save as, rtl={rtl}");
         ui.set_dialog_open(false);
 
         let nodes = ui.get_nodes();
@@ -1039,6 +1044,34 @@ fn arrange_and_theme_commands_preview_cancel_and_undo() {
 }
 
 #[test]
+fn template_picker_preserves_unsaved_changes_until_confirmed() {
+    let ui = window();
+    ui.set_rtl(false);
+    ui.invoke_insert(0);
+    ui.invoke_open_templates();
+    assert!(ui.get_templates_open());
+    assert!(ui.get_template_cards().row_count() >= 6);
+    assert_eq!(ui.get_template_cards().row_data(0).unwrap().index, 0);
+    ui.invoke_search_templates("شبكة هجينة".into(), 0);
+    let cards = ui.get_template_cards();
+    assert_eq!(cards.row_count(), 1);
+    let hybrid = cards.row_data(0).unwrap();
+    assert!(hybrid.art.size().width > 0);
+    ui.invoke_choose_template(hybrid.index, false);
+    assert!(ui.get_templates_open() && ui.get_can_undo());
+    ui.invoke_choose_template(hybrid.index, true);
+    assert!(!ui.get_templates_open() && ui.get_dirty() && !ui.get_can_undo());
+    assert!(ui.get_doc_name().is_empty());
+    ui.set_rtl(true);
+    ui.invoke_open_templates();
+    ui.invoke_search_templates("pipeline".into(), 1);
+    let c = ui.get_template_cards().row_data(0).unwrap();
+    assert_eq!(c.title, "مسار البيانات");
+    ui.invoke_search_templates("pipeline".into(), 2);
+    assert_eq!(ui.get_template_cards().row_count(), 0);
+}
+
+#[test]
 fn shape_library_search_insert_drop_and_recent() {
     use slint::{
         LogicalPosition, LogicalSize,
@@ -1106,4 +1139,29 @@ fn shape_library_search_insert_drop_and_recent() {
     ui.invoke_place_shape("triangle".into(), false, 0., 0.);
     assert!(!ui.get_error().is_empty());
     assert_eq!(ui.get_nodes(), 2);
+}
+
+#[test]
+fn open_template_from_shape_catalog_then_return_to_cloud() {
+    let ui = window();
+    ui.set_rtl(false);
+    ui.window().set_size(slint::LogicalSize::new(1440., 900.));
+    press(&ui, "All shapes");
+    assert!(ui.get_library_open() && ui.get_cloud_open());
+    press(&ui, "File");
+    press(&ui, "New from template   Ctrl+N");
+    assert!(ui.get_templates_open());
+    assert!(!ui.get_library_open() && !ui.get_cloud_open());
+    ui.invoke_search_templates("Hybrid network".into(), 0);
+    let card = ui.get_template_cards().row_data(0).unwrap();
+    ui.invoke_choose_template(card.index, false);
+    assert!(!ui.get_templates_open());
+    assert!(ui.get_dirty() && ui.get_doc_name().is_empty());
+    let nodes = ui.get_nodes();
+    assert!(nodes > 0);
+    press(&ui, "Cloud");
+    assert!(ui.get_cloud_open() && !ui.get_library_open());
+    ui.invoke_search_cloud("kubernetes pod".into());
+    assert!(ui.get_cloud_tiles().row_count() > 0);
+    assert_eq!(ui.get_nodes(), nodes);
 }

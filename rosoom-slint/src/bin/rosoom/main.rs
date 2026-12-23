@@ -130,6 +130,9 @@ fn run() -> Result<()> {
         let input = args.next().map(PathBuf::from);
         let ui = rosoom_slint::editor(input.as_deref())
             .context("Unable to open editable diagram / تعذّر فتح الرسم للتحرير")?;
+        if input.is_none() {
+            ui.invoke_open_templates();
+        }
         // The window outlives the terminal the app was started from.
         console::detach();
         ui.run()?;
