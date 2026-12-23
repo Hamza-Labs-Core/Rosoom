@@ -1833,7 +1833,12 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 .get("fontSize")
                 .and_then(|v| num(v).ok())
                 .filter(|v| v.is_finite() && *v > 0.0 && *v <= 256.0);
+            let raw = field(c, "style").unwrap_or_default();
+            let fixes = ["Dx=", "Dy=", "Perimeter="].iter().any(|k| raw.contains(k));
             let fixing = |dx: &str, dy: &str, perimeter: &str| {
+                if !fixes {
+                    return crate::edit::Fixing::default();
+                }
                 let offset = |key: &str| {
                     st.get(key)
                         .and_then(|v| num(v).ok())
