@@ -966,7 +966,17 @@ pub(crate) fn canonical_page(
         if edge.font_style != 0 {
             edge_style.push_str(&format!("fontStyle={};", edge.font_style));
         }
-        if let Some(lc) = edge.label_color {
+        // draw.io writes an unnamed ink in black, so name the one shown here.
+        let ink = edge
+            .label_color
+            .or(
+                (!edge.label.trim().is_empty()).then_some(if edge.stroke.width == 0. {
+                    edge.stroke.color
+                } else {
+                    crate::INK
+                }),
+            );
+        if let Some(lc) = ink {
             let (lh, _) = hex_rgba(lc);
             edge_style.push_str(&format!("fontColor={lh};"));
         }
@@ -976,7 +986,8 @@ pub(crate) fn canonical_page(
             None => {}
         }
         if edge.auto_route {
-            edge_style.push_str("rosoomRoute=1;");
+            let mark = crate::edit::route_mark(&edge.waypoints);
+            edge_style.push_str(&format!("rosoomRoute={mark};"));
         }
         if let Some(jump) = edge.stroke.jump {
             let kind = match jump.kind {
@@ -990,6 +1001,9 @@ pub(crate) fn canonical_page(
         let mut controls = edge.waypoints.clone();
         if edge.curved {
             edge_style.push_str("curved=1;");
+            if edge.along_curve {
+                edge_style.push_str("curveGeometry=1;");
+            }
             if edge.sleek && !controls.is_empty() {
                 edge_style.push_str("rosoomAutoCurve=1;");
             }

@@ -397,3 +397,93 @@ fn a_bent_curve_opens_bent() {
         );
     }
 }
+
+/// A connector as draw.io writes it, between the two shapes of `pair`.
+fn drawn_elsewhere(style: &str, bends: &[Point]) -> String {
+    let points: String = bends
+        .iter()
+        .map(|(x, y)| format!(r#"<mxPoint x="{x}" y="{y}"/>"#))
+        .collect();
+    let shape = |id: &str, x: f32, y: f32| {
+        format!(
+            r#"<mxCell id="{id}" style="html=0;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="120" height="80" as="geometry"/></mxCell>"#
+        )
+    };
+    format!(
+        r#"<mxfile><diagram id="p" name="P"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}<mxCell id="e" style="{style}" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"><Array as="points">{points}</Array></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#,
+        shape("a", 100., 100.),
+        shape("b", 500., 300.)
+    )
+}
+
+const DETOUR: [Point; 4] = [(160., 40.), (400., 40.), (400., 500.), (560., 500.)];
+
+#[test]
+fn bends_drawn_in_another_program_are_kept() {
+    // Rosoom made the route, and draw.io bent it later: it leaves the key.
+    let (s, ..) = pair(RouteKind::RightAngled);
+    let xml = write_drawio(&s).unwrap();
+    let key = xml.split("rosoomRoute=").nth(1).unwrap();
+    let key = key.split(';').next().unwrap();
+    assert!(reopen(&s).pages()[0].edges[0].finds_its_way());
+    let style = format!("edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute={key};");
+    let xml = drawn_elsewhere(&style, &DETOUR);
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert!(!s.pages()[0].edges[0].finds_its_way());
+    for i in 0..2 {
+        let id = s.pages()[0].nodes[i].id;
+        s.move_node(0, id, 10., 0.).unwrap();
+        assert_eq!(s.pages()[0].edges[0].waypoints, DETOUR);
+    }
+    let again = reopen(&s);
+    assert_eq!(again.pages()[0].edges[0].waypoints, DETOUR);
+    // Reset, Rosoom finds the way again, also after the file is opened.
+    let e = s.pages()[0].edges[0].id;
+    assert!(s.reset_route(0, e).unwrap());
+    assert!(reopen(&s).pages()[0].edges[0].finds_its_way());
+}
+
+#[test]
+fn a_line_without_an_edge_style_runs_straight_from_bend_to_bend() {
+    let bends = [(300., 60.), (420., 420.)];
+    let style = "edgeStyle=orthogonalEdgeStyle;noEdgeStyle=1;orthogonal=1;html=0;";
+    let xml = drawn_elsewhere(style, &bends);
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let e = s.pages()[0].edges[0].id;
+    assert_eq!(s.pages()[0].edges[0].route_kind(), RouteKind::Straight);
+    assert_eq!(corners(&s.pages()[0], e)[1..3], bends);
+    // Moved, it is still what it was, in both programs.
+    let a = s.pages()[0].nodes[0].id;
+    s.move_node(0, a, 10., 0.).unwrap();
+    assert!(write_drawio(&s).unwrap().contains("noEdgeStyle=1"));
+    assert_eq!(corners(&reopen(&s).pages()[0], e)[1..3], bends);
+    // Made right-angled, the key has to go, or draw.io would not follow.
+    s.set_route_kind(0, e, RouteKind::RightAngled).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert!(!saved.contains("noEdgeStyle") && saved.contains("edgeStyle=orthogonalEdgeStyle"));
+    assert!(square(&corners(&reopen(&s).pages()[0], e)));
+}
+
+#[test]
+fn a_route_goes_along_with_both_of_its_shapes() {
+    let (mut s, [a, b], e) = pair(RouteKind::RightAngled);
+    let before = corners(&s.pages()[0], e);
+    s.move_selection(0, &[a, b], 30., 40.).unwrap();
+    let moved: Vec<Point> = before.iter().map(|p| (p.0 + 30., p.1 + 40.)).collect();
+    assert!(same_line(&corners(&s.pages()[0], e), &moved));
+    assert!(s.pages()[0].edges[0].finds_its_way());
+    // A shape that stayed is in the way of it now.
+    s.add_node(0, NodeKind::Rectangle, Box2::new(360., 420., 80., 80.), "")
+        .unwrap();
+    s.move_selection(0, &[a, b], 0., 200.).unwrap();
+    let path = corners(&s.pages()[0], e);
+    assert!(square(&path), "{path:?}");
+    for w in path.windows(2) {
+        let (x0, x1) = (w[0].0.min(w[1].0), w[0].0.max(w[1].0));
+        let (y0, y1) = (w[0].1.min(w[1].1), w[0].1.max(w[1].1));
+        assert!(
+            x1 <= 360. || x0 >= 440. || y1 <= 420. || y0 >= 500.,
+            "{path:?}"
+        );
+    }
+}

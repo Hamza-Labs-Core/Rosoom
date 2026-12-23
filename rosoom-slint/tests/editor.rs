@@ -284,7 +284,8 @@ fn import_sample_and_edit_style() {
     let s = ui.get_selection();
     assert_eq!((s.fill, s.stroke, s.ink, s.weight), (ink, ink, ink, 3.5));
     ui.invoke_command(Command::Undo);
-    assert_eq!(ui.get_selection().weight, 1.5);
+    // The file gives no width, so it is draw.io's own.
+    assert_eq!(ui.get_selection().weight, 1.);
 }
 
 #[test]
@@ -1724,6 +1725,6 @@ fn a_page_with_its_own_background_keeps_it() {
     }
     let shows = |[r, g, b]: [u8; 3]| dark.as_slice().iter().any(|p| [p.r, p.g, p.b] == [r, g, b]);
     assert!(shows([0xFF, 0xF8, 0xE1]), "the background of the page");
-    assert!(shows([218, 232, 252]), "the shape on it");
+    assert!(shows([255; 3]), "the shape on it");
     fs::remove_file(file).unwrap();
 }

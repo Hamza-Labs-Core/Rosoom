@@ -184,7 +184,7 @@ impl Budget {
             LIMIT
         );
         ensure!(
-            self.bytes + payload.len() <= 64 * MIB && self.count < 1024,
+            self.bytes + payload.len() <= crate::MAX_DOCUMENT_BYTES && self.count < 1024,
             LIMIT
         );
         self.bytes += payload.len();
@@ -538,7 +538,7 @@ mod tests {
     #[test]
     fn cumulative_payload_limit_is_local() {
         let mut budget = Budget {
-            bytes: 64 * MIB - 1,
+            bytes: crate::MAX_DOCUMENT_BYTES - 1,
             ..Default::default()
         };
         let picture = budget

@@ -107,6 +107,8 @@ component Inspector inherits Rectangle {
         || (!root.item.edge && (x-entry.input-has-focus || y-entry.input-has-focus || w-entry.input-has-focus || h-entry.input-has-focus || rot-entry.input-has-focus))
         || outline-entry.input-has-focus || radius-entry.input-has-focus || (!root.item.text-box && weight-entry.input-has-focus)
         || opacity-entry.input-has-focus || start-size-entry.input-has-focus || end-size-entry.input-has-focus || size-entry.input-has-focus;
+    /// A measure as it is worth reading: 12.35, not 12.345679.
+    pure function short(v: float) -> float { return round(v * 100) / 100; }
     public function clear-all-focus() {
         label-entry.clear-input-focus();subtitle-entry.clear-input-focus();
         x-entry.clear-input-focus();
@@ -252,14 +254,14 @@ component Inspector inherits Rectangle {
                     }
                     FlexboxLayout {
                         flex-direction:Tokens.rtl ? row-reverse : row; spacing:8px;
-                        x-entry := Entry { width: 94px; label: Tokens.rtl ? "س" : "X"; value: "" + root.item.left; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.x,v); } } commit => { return !root.frozen ? root.commit() : false; } }
-                        y-entry := Entry { width: 94px; label: Tokens.rtl ? "ص" : "Y"; value: "" + root.item.top; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.y,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        x-entry := Entry { width: 94px; label: Tokens.rtl ? "س" : "X"; value: "" + root.short(root.item.left); enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.x,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        y-entry := Entry { width: 94px; label: Tokens.rtl ? "ص" : "Y"; value: "" + root.short(root.item.top); enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.y,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
                     if root.item.multiple: Caption { text: Tokens.rtl ? "الأبعاد المشتركة" : "Shared dimensions"; }
                     FlexboxLayout {
                         flex-direction:Tokens.rtl ? row-reverse : row; spacing:8px;
-                        w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: root.item.mixed-width ? "" : "" + root.item.w; enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
-                        h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: root.item.mixed-height ? "" : "" + root.item.h; enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: root.item.mixed-width ? "" : "" + root.short(root.item.w); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: root.item.mixed-height ? "" : "" + root.short(root.item.h); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
                     rot-entry := Entry { disabled-reason: root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.official-logo ? root.commit() : false; } }
                     // Left and right are the page's, in both languages.
@@ -859,6 +861,7 @@ export component EditorWindow inherits Window {
     in property <[PointView]> ports;
     in property <[PointView]> route;
     in property <LineView> route-line;
+    in property <bool> route-shaded;
     // The point a connector would be fixed to, or -1.
     in property <int> hot-port: -1;
     // Both ends of the shown connector. A length of 1 marks an attached end.
@@ -1920,7 +1923,11 @@ export component EditorWindow inherits Window {
                             stage-edit(f,v) => { root.stage-edit(f,v); }
                             commit => { return root.flush(); }
                             paint(f,c) => { root.paint(f,c); }
-                            command(c) => { root.command(c); }
+                            command(c) => {
+                                root.command(c);
+                                // The keys go on with the picture, not with the button.
+                                if c == Command.crop { root.focus-editor(); }
+                            }
                         }
                         stage := Rectangle {
                             x: root.rtl ? root.end-size : root.start-size;
@@ -2039,6 +2046,8 @@ export component EditorWindow inherits Window {
                             if root.route.length > 1: PageLine {
                                 line: root.route-line; zoom: root.scale; page-x: sheet.x; page-y: sheet.y;
                                 room-width: stage.width; room-height: stage.height;
+                                stroke: root.route-shaded ? Tokens.accent.with-alpha(0.3) : Tokens.accent;
+                                stroke-width: root.route-shaded ? 10px : 2px;
                             }
                             for b in root.label-boxes: Rectangle {
                                 x: sheet.x + b.left * root.scale * 1px - 4px; y: sheet.y + b.top * root.scale * 1px - 3px;
@@ -2058,10 +2067,10 @@ export component EditorWindow inherits Window {
                             }
                             for pt[i] in root.bends: Rectangle {
                                 property <bool> hot: i == root.hot-bend;
-                                property <length> w: pt.length == 2 ? 16px : pt.length == 3 ? 6px : pt.length == 1 ? 10px : 8px;
-                                property <length> h: pt.length == 2 ? 6px : pt.length == 3 ? 16px : pt.length == 1 ? 10px : 8px;
+                                property <length> w: pt.length == 2 ? 18px : pt.length == 3 ? 8px : pt.length == 1 ? 11px : 9px;
+                                property <length> h: pt.length == 2 ? 8px : pt.length == 3 ? 18px : pt.length == 1 ? 11px : 9px;
                                 x: sheet.x + pt.x * root.scale * 1px - self.w / 2; y: sheet.y + pt.y * root.scale * 1px - self.h / 2;
-                                width: self.w; height: self.h; border-radius: pt.length == 1 ? 2px : min(self.w,self.h) / 2; border-width: 1.5px;
+                                width: self.w; height: self.h; border-radius: pt.length == 1 ? 2px : min(self.w,self.h) / 2; border-width: 2px;
                                 background: self.hot ? Tokens.accent : white; border-color: self.hot ? white : Tokens.accent;
                             }
                             // A filled end is attached to a shape. A hollow one is free.
