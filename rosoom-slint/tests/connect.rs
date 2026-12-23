@@ -884,26 +884,33 @@ fn one_escape_leaves_the_connector_tool() {
     assert_eq!(h.0.get_edges(), 0);
 }
 
+/// A shape added at a side where the page has no room for it.
+fn added_at_the_border(x: &str, y: &str, side: usize) {
+    let h = Hand::with_two();
+    h.click(220., 290.);
+    h.0.invoke_edit(Field::X, x.into());
+    h.0.invoke_edit(Field::Y, y.into());
+    let s = h.0.get_selection();
+    h.hover(s.left + s.w / 2., s.top + s.h / 2.);
+    let arrow = h.0.get_side_arrows().row_data(side).unwrap();
+    h.click(arrow.x, arrow.y);
+    assert!(h.0.get_offer_open());
+    h.key(Key::Return);
+    let n = h.0.get_selection();
+    let apart = n.left >= s.left + s.w
+        || s.left >= n.left + n.w
+        || n.top >= s.top + s.h
+        || s.top >= n.top + n.h;
+    assert!(apart, "{n:?} is on {s:?}");
+    assert!(n.left >= 0. && n.top >= 0.);
+}
+
 #[test]
-fn a_shape_added_at_the_border_of_the_page_is_not_on_the_other() {
-    // Against the left border, then in the corner at the top.
-    for (x, y, side) in [("0", "250", 3), ("0", "0", 0)] {
-        let h = Hand::with_two();
-        h.click(220., 290.);
-        h.0.invoke_edit(Field::X, x.into());
-        h.0.invoke_edit(Field::Y, y.into());
-        let s = h.0.get_selection();
-        h.hover(s.left + s.w / 2., s.top + s.h / 2.);
-        let arrow = h.0.get_side_arrows().row_data(side).unwrap();
-        h.click(arrow.x, arrow.y);
-        assert!(h.0.get_offer_open());
-        h.key(Key::Return);
-        let n = h.0.get_selection();
-        let apart = n.left >= s.left + s.w
-            || s.left >= n.left + n.w
-            || n.top >= s.top + s.h
-            || s.top >= n.top + n.h;
-        assert!(apart, "{n:?} is on {s:?}");
-        assert!(n.left >= 0. && n.top >= 0.);
-    }
+fn a_shape_added_at_the_left_border_is_not_on_the_other() {
+    added_at_the_border("0", "250", 3);
+}
+
+#[test]
+fn a_shape_added_in_the_corner_is_not_on_the_other() {
+    added_at_the_border("0", "0", 0);
 }
