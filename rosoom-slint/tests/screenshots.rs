@@ -347,3 +347,85 @@ fn cloud_panel() {
     }
     std::fs::remove_dir(work).unwrap();
 }
+
+#[test]
+#[ignore = "writes bilingual layout and theme previews"]
+fn design45() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("ar", true, "اعتماد_العقود.drawio"),
+        ("en", false, "Contract_approval.drawio"),
+    ] {
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(if dark { "../docs" } else { "../docs/light" })
+                .join(name);
+            let ui = editor(Some(&path)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1110, 609));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            for (theme, tools) in [
+                (false, &["ltr", "rtl", "top", "tree", "org"][..]),
+                (true, &["cyan", "indigo", "emerald"][..]),
+            ] {
+                ui.invoke_open_design(theme);
+                for (i, tool) in tools.iter().enumerate() {
+                    ui.invoke_preview_design(i as i32, dark);
+                    assert!(
+                        ui.get_design_message().is_empty(),
+                        "{}",
+                        ui.get_design_message()
+                    );
+                    capture(&ui, &dir.join(format!("{locale}-{mode}-{tool}.png")));
+                }
+                ui.invoke_close_design();
+            }
+            capture(&ui, &dir.join(format!("{locale}-{mode}-editor.png")));
+            ui.hide().unwrap();
+        }
+    }
+}
+
+#[test]
+fn design_layout_labels_clear_ink() {
+    use rosoom_core::{edit::DiagramSession, layout::Layout::*};
+    let mut errors = vec![];
+    for bytes in [
+        include_bytes!("../../docs/Contract_approval.drawio").as_slice(),
+        include_bytes!("../../docs/اعتماد_العقود.drawio").as_slice(),
+    ] {
+        for layout in [LeftToRight, RightToLeft, TopDown, Tree, Organization] {
+            let mut doc = DiagramSession::from_drawio(bytes).unwrap();
+            doc.auto_layout(0, layout).unwrap();
+            if matches!(layout, LeftToRight | RightToLeft) {
+                use rosoom_core::Item;
+                let mut layer = doc.pages()[0].lower().unwrap();
+                layer.background = None;
+                let items = std::mem::take(&mut layer.items);
+                for pair in items.windows(2) {
+                    if let [Item::Connector { stroke, .. }, Item::Text(t)] = pair
+                        && t.text == "نعم"
+                    {
+                        layer.items = vec![pair[1].clone()];
+                        let ink =
+                            rosoom_render::ink_bounds(&layer, &rosoom_render::LocalText).unwrap();
+                        let gap = stroke.label_gap.unwrap();
+                        assert!(
+                            ink.left() - gap.x >= 4. && gap.x + gap.w - ink.right() >= 4.,
+                            "{ink:?} {gap:?}"
+                        );
+                    }
+                }
+            }
+            for issue in labels::label_issues(&doc) {
+                errors.push(format!("{layout:?} {issue}"));
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+}

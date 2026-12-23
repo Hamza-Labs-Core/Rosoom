@@ -1230,6 +1230,233 @@ impl DiagramSession {
         self.pages[page].nodes.last_mut().unwrap().source_style = style.into();
         Ok(id)
     }
+    pub fn apply_theme(
+        &mut self,
+        page: usize,
+        theme: crate::layout::Theme,
+        dark: bool,
+    ) -> Result<()> {
+        ensure!(page < self.pages.len(), "missing page");
+        ensure!(
+            approx_pages_bytes(&self.pages) <= MAX_HISTORY_BYTES,
+            "theme exceeds undo budget"
+        );
+        let palette = theme.palette(dark);
+        let paintable = |n: &DiagramNode| !n.locked && n.picture.is_none() && !n.is_official_logo();
+        // Replacing named or short CSS colors can grow the original markup.
+        // Validate all edits before recording the single theme undo step.
+        let original = &self.pages[page];
+        let background = if dark { "#101820" } else { "#ffffff" };
+        let paper = if dark { [16, 24, 32, 255] } else { [255; 4] };
+        let bytes = session_text_bytes(&self.pages)
+            - original.background.as_ref().map_or(0, String::len)
+            + background.len();
+        ensure!(
+            bytes <= MAX_SESSION_TEXT_BYTES,
+            "session text budget exceeded"
+        );
+        let mut edits = Vec::new();
+        let mut recolor = |i, edge, label: &str, surface| -> Result<()> {
+            if let Some(html) = crate::label::recolor(label, |c| {
+                if c[3] > 0 && crate::picture::contrast(c, surface) < 3. {
+                    palette.text
+                } else {
+                    c
+                }
+            }) {
+                ensure!(html.len() <= 16384, "html label limit");
+                edits.push((i, edge, html));
+            }
+            Ok(())
+        };
+        for (i, node) in original.nodes.iter().enumerate() {
+            if paintable(node)
+                && original.layers[node.layer].editable()
+                && let Some(label) = node.html_label.as_deref()
+            {
+                recolor(
+                    i,
+                    false,
+                    label,
+                    if node.fill.is_some() {
+                        palette.fill
+                    } else {
+                        paper
+                    },
+                )?;
+            }
+        }
+        for (i, edge) in original.edges.iter().enumerate() {
+            if original.layers[edge.layer].editable()
+                && let Some(label) = edge.html_label.as_deref()
+            {
+                recolor(i, true, label, paper)?;
+            }
+        }
+        self.checkpoint();
+        let p = &mut self.pages[page];
+        for (i, edge, html) in edits {
+            let mut parsed = TextBox::default();
+            crate::label::rich(&mut parsed, &html);
+            if edge {
+                p.edges[i].runs = parsed.runs.into();
+                p.edges[i].html_label = Some(html);
+            } else {
+                p.nodes[i].runs = parsed.runs.into();
+                p.nodes[i].html_edited = true;
+                p.nodes[i].html_label = Some(html);
+            }
+        }
+        p.background = Some(background.into());
+        for n in p
+            .nodes
+            .iter_mut()
+            .filter(|n| paintable(n) && p.layers[n.layer].editable())
+        {
+            if n.fill.is_some() {
+                n.fill = Some(palette.fill);
+            }
+            n.stroke = palette.border;
+            n.text_color = palette.text;
+        }
+        for edge in &mut p.edges {
+            if p.layers[edge.layer].editable() {
+                edge.stroke.color = palette.border;
+                edge.label_color = Some(palette.text);
+                edge.label_color_explicit = true;
+            }
+        }
+        Ok(())
+    }
+    /// Relayout connected nodes atomically. Explicit waypoints are user data
+    /// and are left untouched, as are detached connector terminals.
+    pub fn auto_layout(&mut self, page: usize, layout: crate::layout::Layout) -> Result<()> {
+        self.arrange_nodes(page, layout, &[]).map(|_| ())
+    }
+    /// Arrange selected top-level shapes, or the page for an empty selection.
+    /// A no-op consumes no history and leaves the document clean.
+    pub fn arrange_nodes(
+        &mut self,
+        page: usize,
+        layout: crate::layout::Layout,
+        selection: &[u64],
+    ) -> Result<bool> {
+        let p = self
+            .pages
+            .get(page)
+            .ok_or_else(|| anyhow::anyhow!("missing page"))?;
+        let mut flow = HashMap::new();
+        let boxes = crate::layout::arrange(p, layout, selection, &mut flow);
+        let (mut width, mut height) = (p.width, p.height);
+        for (&b, node) in boxes.iter().zip(&p.nodes) {
+            if b == node.bounds || node.locked || !p.layers[node.layer].editable() {
+                continue;
+            }
+            validate_box(b)?;
+            width = width.max(b.x + b.w + 40.);
+            height = height.max(b.y + b.h + 40.);
+        }
+        validate_size(width, height)?;
+        let proposed: Vec<_> = boxes
+            .into_iter()
+            .enumerate()
+            .filter(|(i, b)| p.nodes[*i].bounds != *b)
+            .collect();
+        if proposed.is_empty() {
+            return Ok(false);
+        }
+        ensure!(
+            approx_pages_bytes(&self.pages) <= MAX_HISTORY_BYTES,
+            "layout exceeds undo budget"
+        );
+        let mut updated = p.translated(&proposed)?;
+        // Point automatic curves along the new flow. Leave imported anchors,
+        // manual bends and connectors to shapes outside the move untouched.
+        let bounds: HashMap<_, _> = updated
+            .nodes
+            .iter()
+            .filter(|n| flow.contains_key(&n.id))
+            .map(|n| (n.id, n.bounds))
+            .collect();
+        let left = bounds.values().map(|b| b.x).fold(f32::INFINITY, f32::min) - 32.;
+        let top = bounds.values().map(|b| b.y).fold(f32::INFINITY, f32::min) - 32.;
+        let right = bounds
+            .values()
+            .map(|b| b.x + b.w)
+            .fold(f32::NEG_INFINITY, f32::max)
+            + 32.;
+        let mut band_top = HashMap::new();
+        let mut rank_top = HashMap::new();
+        for (&id, b) in &bounds {
+            let t = rank_top.entry(flow[&id].0).or_insert(b.y);
+            *t = t.min(b.y);
+            let y = band_top.entry(flow[&id].1).or_insert(b.y);
+            *y = y.min(b.y);
+        }
+        for edge in &mut updated.edges {
+            if !edge.sleek
+                || !edge.curved
+                || !edge.waypoints.is_empty()
+                || !updated.layers[edge.layer].editable()
+            {
+                continue;
+            }
+            let (Some((a, from)), Some((b, to))) = (&mut edge.from_node, &mut edge.to_node) else {
+                continue;
+            };
+            let (Some(&(r, u)), Some(&(s, v))) = (flow.get(a), flow.get(b)) else {
+                continue;
+            };
+            if a == b {
+                continue;
+            }
+            let start = bounds[a].center();
+            let end = bounds[b].center();
+            let ports = layout.ports();
+            (*from, *to) = if s <= r {
+                // A return leaves through a free gutter, outside the ranks.
+                if ports.0 == Port::South {
+                    edge.waypoints = vec![
+                        (left, start.1),
+                        (left, start.1 - 24.),
+                        (left, end.1 + 24.),
+                        (left, end.1),
+                    ];
+                    (Port::West, Port::West)
+                } else if u == v + 1 {
+                    let y = band_top[&u] - 44.;
+                    edge.waypoints = vec![(start.0, y), (end.0, y)];
+                    (Port::North, Port::South)
+                } else {
+                    let y = if u == 0 { top } else { band_top[&u] - 32. };
+                    edge.waypoints = vec![(start.0, y), (left, y), (left, end.1)];
+                    (Port::North, Port::West)
+                }
+            } else if u != v && bounds[b].y > rank_top[&s] {
+                // Reach lower siblings around the outside of the turn,
+                // keeping the arrow out of the first sibling's label.
+                let west = (ports.0 == Port::West) != (u % 2 == 1);
+                let (x, side) = if west {
+                    (left, Port::West)
+                } else {
+                    (right, Port::East)
+                };
+                edge.waypoints = vec![(x, start.1), (x, end.1)];
+                (side, side)
+            } else if u != v {
+                (Port::South, Port::North)
+            } else if u % 2 == 1 {
+                (ports.1, ports.0)
+            } else {
+                ports
+            };
+        }
+        updated.width = width;
+        updated.height = height;
+        self.checkpoint();
+        self.pages[page] = updated;
+        Ok(true)
+    }
     /// Add a new shape or text node onto `page_idx`, returning its stable node ID.
     pub fn add_node(
         &mut self,
@@ -2817,7 +3044,18 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
                 spatial.as_ref(),
                 Some(idx),
             );
-            label_gaps.push(placed.gap);
+            let mut gap = placed.gap;
+            if edge.sleek
+                && let Some(g) = gap.as_mut()
+            {
+                if label_rtl(edge.rtl, &edge.label) {
+                    g.x -= 5.;
+                    g.w += 10.;
+                }
+                g.y -= 3.;
+                g.h += 6.;
+            }
+            label_gaps.push(gap);
             let (mx, my) = placed.center;
             let text_color = edge.label_color.unwrap_or(if stroke.width == 0.0 {
                 edge.stroke.color
@@ -3178,6 +3416,10 @@ impl DiagramNode {
             bounds.y -= self.font_size * 0.62;
             let mut sub = label_bounds;
             sub.y += self.font_size * 0.75;
+            // Arabic marks above the subtitle need extra leading.
+            if label_rtl(self.rtl, rest) || label_rtl(None, rest) {
+                sub.y += 2.;
+            }
             subtitle = Some(TextBox {
                 align: Align::Center,
                 anchor: Anchor::Middle,

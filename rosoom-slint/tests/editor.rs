@@ -983,3 +983,57 @@ fn only_official_logos_ignore_rotation_in_a_mixed_selection() {
     click(&ui, a, b, false);
     assert_eq!(ui.get_selection().angle, 0.);
 }
+
+#[test]
+fn arrange_and_theme_commands_preview_cancel_and_undo() {
+    use slint::platform::Key;
+    let ui = window();
+    ui.set_rtl(false);
+    let key = |k: Key| keys(&ui, &String::from(char::from(k)));
+    run_command(&ui, "arrange", true);
+    assert!(ui.get_design_open() && ui.get_design_message().contains("Nothing to arrange"));
+    key(Key::Escape);
+    assert!(!ui.get_design_open() && !ui.get_dirty());
+    ui.invoke_insert(0);
+    ui.invoke_insert(1);
+    ui.invoke_command(Command::Select);
+    let dir = std::env::temp_dir().join(format!("rosoom-design-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let save = |name: &str| {
+        let file = dir.join(name);
+        ui.invoke_write_file(file.to_str().unwrap().into(), true);
+        let data = fs::read(&file).unwrap();
+        fs::remove_file(file).unwrap();
+        data
+    };
+    let initial = save("before.drawio");
+    for (theme, query) in [(false, "arrange"), (true, "diagram theme")] {
+        run_command(&ui, query, true);
+        assert!(
+            ui.get_design_open() && ui.get_design_message().is_empty(),
+            "{}",
+            ui.get_design_message()
+        );
+        assert_eq!(ui.get_design_theme(), theme);
+        key(Key::DownArrow);
+        assert_eq!(ui.get_design_index(), 1);
+        key(Key::Escape);
+        assert!(!ui.get_design_open());
+        assert_eq!(initial, save(&format!("cancel-{theme}.drawio")));
+        ui.invoke_open_design(theme);
+        key(Key::Return);
+        assert!(!ui.get_design_open(), "{}", ui.get_design_message());
+        assert_ne!(initial, save(&format!("after-{theme}.drawio")));
+        ui.invoke_command(Command::Undo);
+        assert_eq!(initial, save(&format!("undo-{theme}.drawio")));
+    }
+    ui.set_rtl(true);
+    run_command(&ui, "ترتيب الأشكال", true);
+    assert!(ui.get_design_open());
+    assert_eq!(ui.get_design_index(), 1);
+    key(Key::Escape);
+    run_command(&ui, "ألوان المخطط", true);
+    assert!(ui.get_design_theme() && ui.get_design_open());
+    key(Key::Escape);
+    fs::remove_dir(dir).unwrap();
+}

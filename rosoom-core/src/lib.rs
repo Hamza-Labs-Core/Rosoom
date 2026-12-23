@@ -6,6 +6,7 @@ pub mod edit;
 mod embedded;
 mod formats;
 pub mod label;
+pub mod layout;
 pub mod panel;
 pub mod picture;
 mod preserve;
