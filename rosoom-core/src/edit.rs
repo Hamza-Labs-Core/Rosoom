@@ -903,6 +903,7 @@ impl DiagramSession {
     fn of_page(page: DiagramPage) -> Self {
         Self {
             pages: vec![page],
+            around: Default::default(),
             next_id: u64::MAX / 2,
             revision: 0,
             next_revision: 1,
