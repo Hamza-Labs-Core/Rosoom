@@ -1525,8 +1525,12 @@ export component EditorWindow inherits Window {
                                 width: 18px; height: 18px; border-radius: 9px; background: Tokens.accent; border-width: 1px; border-color: white;
                                 Path {
                                     x: 4px; y: 4px; width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10;
-                                    transform-rotation: pt.angle * 1deg;
-                                    commands: "M1.5 5 H8.5 M5.5 2 L8.5 5 L5.5 8"; fill: transparent; stroke: white; stroke-width: 1.5px;
+                                    // The software renderer does not turn paths.
+                                    commands: pt.angle < 0 ? "M5 8.5 V1.5 M2 4.5 L5 1.5 L8 4.5"
+                                        : pt.angle > 135 ? "M8.5 5 H1.5 M4.5 2 L1.5 5 L4.5 8"
+                                        : pt.angle > 45 ? "M5 1.5 V8.5 M2 5.5 L5 8.5 L8 5.5"
+                                        : "M1.5 5 H8.5 M5.5 2 L8.5 5 L5.5 8";
+                                    fill: transparent; stroke: white; stroke-width: 1.5px;
                                 }
                             }
                             if root.marquee.w > 0 && root.marquee.h > 0: Rectangle {

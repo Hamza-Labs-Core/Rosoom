@@ -451,13 +451,13 @@ pub(crate) fn orthogonal_elbows(
     // 1. Fast path: try clean direct 1-elbow (L) and 2-elbow (Z) candidates first.
     let mid_x = (s.0 + e.0) * 0.5;
     let mid_y = (s.1 + e.1) * 0.5;
-    let direct_candidates: [Vec<(f32, f32)>; 4] = [
-        vec![(e.0, s.1)],
-        vec![(s.0, e.1)],
-        vec![(mid_x, s.1), (mid_x, e.1)],
-        vec![(s.0, mid_y), (e.0, mid_y)],
-    ];
-    for cand in direct_candidates {
+    for i in 0..4 {
+        let cand = match i {
+            0 => vec![(e.0, s.1)],
+            1 => vec![(s.0, e.1)],
+            2 => vec![(mid_x, s.1), (mid_x, e.1)],
+            _ => vec![(s.0, mid_y), (e.0, mid_y)],
+        };
         let simp = simplify_orthogonal(s, e, cand);
         if route_is_clean(s, e, &simp, start_dir, end_dir, start_box, end_box) {
             return simp;
@@ -2980,6 +2980,24 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
     resolve_connectors(dp, None, true)
 }
 
+/// Ids are Rosoom's own numbers, so a quick hash is enough for them.
+type ById = std::hash::BuildHasherDefault<IdHasher>;
+#[derive(Default)]
+struct IdHasher(u64);
+impl std::hash::Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_u64(u64::from(*b));
+        }
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
 /// Resolve the connectors in `only`, or all of them, with or without labels.
 fn resolve_connectors(
     dp: &DiagramPage,
@@ -2999,7 +3017,7 @@ fn resolve_connectors(
     }
 
     // Look each shape up once per end, and read its border once.
-    let places: std::collections::HashMap<u64, usize> = dp
+    let places: HashMap<u64, usize, ById> = dp
         .nodes
         .iter()
         .enumerate()
