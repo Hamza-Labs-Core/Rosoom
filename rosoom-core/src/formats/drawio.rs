@@ -127,6 +127,15 @@ fn style(s: &str) -> Style<'_> {
         .filter_map(|pair| pair.split_once('='))
         .collect()
 }
+/// The style of a connector. `noEdgeStyle` puts its edge style out of use: the
+/// line runs straight from bend to bend.
+fn edge_style(s: &str) -> Style<'_> {
+    let mut st = style(s);
+    if st.get("noEdgeStyle") == Some(&"1") {
+        st.remove("edgeStyle");
+    }
+    st
+}
 fn content(raw: &str, html: bool) -> (String, Vec<crate::label::Run>) {
     if !html || (raw.len() <= 4096 && !raw.contains(['<', '&', '\n'])) {
         return (raw.to_owned(), Vec::new());
@@ -787,7 +796,7 @@ fn model(
     let mut multi_inputs: Vec<crate::arrow::MultiEdgeInput> = Vec::new();
 
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
-        let st = style(field(c, "style").unwrap_or(""));
+        let st = edge_style(field(c, "style").unwrap_or(""));
         let resolve_end = |key: &str, x_key: &str, y_key: &str| -> Result<Endpoint> {
             if let Some(id) = field(c, key)
                 && let Some(&b) = boxes.get(id)
@@ -1705,7 +1714,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             }
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
-            let st = style(field(c, "style").unwrap_or_default());
+            let st = edge_style(field(c, "style").unwrap_or_default());
             let (dx, dy, layer) = parent_offset(c)?;
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
@@ -1867,6 +1876,12 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 }
             };
             keys.insert(key_offset(c), format!("e{next_id}"));
+            // Another program can bend the line and leave the key as it was.
+            let auto_route = st
+                .get("rosoomRoute")
+                .is_some_and(|mark| crate::edit::is_route(mark, &waypoints))
+                && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
+                && st.get("curved") != Some(&"1");
             let mut edge = DiagramEdge {
                 runs: runs.into(),
                 lost_formatting: false,
@@ -1903,9 +1918,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 layer,
                 curved: st.get("curved") == Some(&"1"),
                 rounded,
-                auto_route: st.get("rosoomRoute") == Some(&"1")
-                    && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
-                    && st.get("curved") != Some(&"1"),
+                auto_route,
             };
             if is_sleek && edge.curved && edge.waypoints.len() == 2 {
                 // Rosoom wrote these two points for a curve it shapes itself.

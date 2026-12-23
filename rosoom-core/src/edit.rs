@@ -2755,7 +2755,7 @@ impl DiagramPage {
             }
             let mut updated = e.clone();
             Self::translate_edge(&mut updated, moves, positions)?;
-            if let Some(scene) = scene {
+            if let Some(scene) = scene.filter(|s| !s.carried(&updated)) {
                 let bends = scene.bends(&updated);
                 if bends != updated.waypoints {
                     updated.waypoints = bends;
@@ -4012,5 +4012,5 @@ pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends, ways};
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 use route::Scene;
-pub(crate) use route::right_angled;
 pub use route::{Grip, RouteKind};
+pub(crate) use route::{is_route, right_angled, route_mark};

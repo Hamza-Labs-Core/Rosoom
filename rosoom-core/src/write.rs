@@ -937,7 +937,8 @@ pub(crate) fn canonical_page(
             None => {}
         }
         if edge.auto_route {
-            edge_style.push_str("rosoomRoute=1;");
+            let mark = crate::edit::route_mark(&edge.waypoints);
+            edge_style.push_str(&format!("rosoomRoute={mark};"));
         }
         if let Some(jump) = edge.stroke.jump {
             let kind = match jump.kind {

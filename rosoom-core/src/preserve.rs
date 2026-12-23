@@ -206,6 +206,10 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
     if delta.is_empty() {
         return;
     }
+    if delta.get("edgeStyle").is_some_and(Option::is_some) {
+        // It would keep the new way of the connector out of use.
+        delta.insert("noEdgeStyle", None);
+    }
     let mut result = String::new();
     for part in input.split_inclusive(';') {
         let key = part.split_once('=').map(|(k, _)| k);
