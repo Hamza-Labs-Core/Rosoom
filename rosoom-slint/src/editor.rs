@@ -237,6 +237,7 @@ fn raster_tiles(
     Ok((tiles, partial))
 }
 
+#[derive(Clone)]
 struct Rendered {
     key: (u64, usize, bool, bool),
     page: Arc<rosoom_core::Page>,
@@ -252,6 +253,58 @@ impl Rendered {
             && area.top <= view.top
             && area.left + area.w >= view.left + view.w
             && area.top + area.h >= view.top + view.h
+    }
+}
+
+type Painted = (Rendered, Result<(Vec<Pixels>, bool)>);
+
+/// Draws away from the UI thread, one picture at a time per window.
+struct Painter {
+    ui: slint::Weak<EditorWindow>,
+    send: std::sync::mpsc::SyncSender<Painted>,
+    busy: RefCell<Option<(Arc<AtomicBool>, Rendered)>>,
+}
+
+impl Painter {
+    /// False when no thread could be started. A picture that is under way is
+    /// given up when another page or scale is wanted; `zoom_ready` then asks
+    /// for the latest one.
+    fn start(&self, paint: Rendered, allow_partial: bool) -> bool {
+        if let Some((cancel, active)) = self.busy.borrow().as_ref() {
+            if active.scale != paint.scale || !Arc::ptr_eq(&active.page, &paint.page) {
+                cancel.store(true, Ordering::Release);
+            }
+            return true;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *self.busy.borrow_mut() = Some((cancel.clone(), paint.clone()));
+        let (send, ui) = (self.send.clone(), self.ui.clone());
+        let started = std::thread::Builder::new().spawn(move || {
+            let stop = || cancel.load(Ordering::Acquire);
+            let pixels = raster_tiles(&paint.page, paint.scale, &paint.area, allow_partial, &stop);
+            if send.send((paint, pixels)).is_ok() {
+                let _ = ui.upgrade_in_event_loop(|ui| ui.invoke_zoom_ready());
+            }
+        });
+        if started.is_err() {
+            self.busy.take();
+        }
+        started.is_ok()
+    }
+}
+
+/// Wait for the picture of a view-only drawing, which is drawn in the
+/// background. For snapshots and tests, where no event loop delivers it.
+#[doc(hidden)]
+pub fn finish_painting(ui: &EditorWindow) {
+    if !ui.get_view_only() {
+        return;
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    ui.invoke_refresh_view();
+    while ui.get_zoom_preview() && std::time::Instant::now() < end {
+        ui.invoke_zoom_ready();
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
 
@@ -279,6 +332,8 @@ struct Editor {
     page: usize,
     cursor: Cursor,
     rendered: Option<Rendered>,
+    /// Absent only in unit tests, which then draw at once.
+    painter: Option<Rc<Painter>>,
     /// Uncommitted inspector drafts, at most one per field, oldest first.
     pending: Vec<PendingEdit>,
     install_dir: Option<PathBuf>,
@@ -374,6 +429,7 @@ impl Editor {
             page: 0,
             cursor: Cursor::default(),
             rendered: None,
+            painter: None,
             pending: Vec::new(),
             install_dir,
             current_file,
@@ -664,8 +720,8 @@ impl Editor {
         Ok(())
     }
 
-    /// Draw the current page of a view-only drawing. When it cannot be drawn,
-    /// the page on screen stays; a drawing that shows nothing yet says so.
+    /// Show the current page of a view-only drawing. It is drawn in the
+    /// background; until then the last picture stays, scaled to the new page.
     fn sync_view(&mut self, ui: &EditorWindow) -> Result<()> {
         let pages = self.view.as_ref().context("nothing to view")?;
         let target = self.page.min(pages.len() - 1);
@@ -675,33 +731,32 @@ impl Editor {
         let crop = ui.invoke_page_crop(size.0, size.1, scale);
         let key = self.paint_key(ui, target);
         let shown = self.rendered.as_ref();
-        if !shown.is_some_and(|r| r.key == key && r.covers(scale, &crop)) {
-            let area = with_margin(crop, size, scale);
-            let painted = if size.0 > 0. && size.1 > 0. {
-                raster_tiles(&page, scale, &area, true, &|| false)
-            } else {
-                Err(anyhow::anyhow!("empty page"))
+        if shown.is_some_and(|r| r.key == key && r.covers(scale, &crop)) {
+            ui.set_zoom_preview(false);
+        } else {
+            let paint = Rendered {
+                key,
+                page,
+                scale,
+                area: with_margin(crop, size, scale),
             };
-            match painted {
-                Ok((tiles, partial)) => {
-                    ui.set_zoom_preview(false);
-                    ui.set_painted_scale(scale);
-                    ui.set_tiles(images(tiles));
-                    ui.set_partial_preview(partial);
-                    self.rendered = Some(Rendered {
-                        key,
-                        page,
-                        scale,
-                        area,
-                    });
+            let drawable = size.0 > 0. && size.1 > 0.;
+            if !drawable {
+                self.show_painted(ui, paint, Err(anyhow::anyhow!("empty page")))?;
+            } else if self
+                .painter
+                .as_ref()
+                .is_some_and(|p| p.start(paint.clone(), true))
+            {
+                ui.set_zoom_preview(true);
+                let (w, h) = (ui.get_doc_width(), ui.get_doc_height());
+                if (w, h) != size {
+                    let fit = (w / size.0).max(h / size.1);
+                    ui.set_painted_scale(ui.get_painted_scale() * fit);
                 }
-                Err(error) if shown.is_some() => return Err(error),
-                Err(error) => {
-                    tracing::warn!(%error, page = target, "cannot draw this page");
-                    ui.set_zoom_preview(false);
-                    ui.set_tiles(Default::default());
-                    ui.set_error(page_error(ui.get_rtl()).into());
-                }
+            } else {
+                let pixels = raster_tiles(&paint.page, scale, &paint.area, true, &|| false);
+                self.show_painted(ui, paint, pixels)?;
             }
         }
         self.page = target;
@@ -723,6 +778,68 @@ impl Editor {
         ui.set_ports(Default::default());
         ui.set_route(Default::default());
         Ok(())
+    }
+
+    /// Put a picture of a viewed page on screen. When it could not be drawn,
+    /// what is shown stays; a drawing that shows nothing yet says so.
+    fn show_painted(
+        &mut self,
+        ui: &EditorWindow,
+        paint: Rendered,
+        pixels: Result<(Vec<Pixels>, bool)>,
+    ) -> Result<()> {
+        match pixels {
+            Ok((tiles, partial)) => {
+                ui.set_partial_preview(partial);
+                ui.set_painted_scale(paint.scale);
+                ui.set_tiles(images(tiles));
+                self.rendered = Some(paint);
+            }
+            Err(error) if self.rendered.is_some() => return Err(error),
+            Err(error) => {
+                tracing::warn!(%error, page = paint.key.1, "cannot draw this page");
+                ui.set_tiles(Default::default());
+                ui.set_error(page_error(ui.get_rtl()).into());
+            }
+        }
+        ui.set_zoom_preview(false);
+        Ok(())
+    }
+
+    /// Take a picture of a view-only drawing from the painter. True when
+    /// another one is needed.
+    fn view_painted(
+        &mut self,
+        ui: &EditorWindow,
+        (paint, pixels): Painted,
+        cancelled: bool,
+    ) -> bool {
+        let wanted = self
+            .view
+            .as_ref()
+            .and_then(|pages| pages.get(self.page))
+            .is_some_and(|page| Arc::ptr_eq(page, &paint.page));
+        if !wanted || (cancelled && pixels.is_err()) {
+            return true;
+        }
+        let covers = paint.covers(ui.get_raster_scale(), &ui.get_crop());
+        let before = self.rendered.as_ref().map(|r| (r.key.1, r.scale));
+        if !covers && before.is_some_and(|(page, _)| page == self.page) {
+            return true;
+        }
+        if self.show_painted(ui, paint, pixels).is_ok() {
+            return !covers;
+        }
+        // Go back to the page that is on screen, and do not try again.
+        if let Some((page, scale)) = before.filter(|(page, _)| *page != self.page) {
+            self.page = page;
+            let _ = self.sync_view(ui);
+            ui.set_painted_scale(scale);
+        } else {
+            ui.set_zoom_preview(false);
+        }
+        ui.set_error(page_error(ui.get_rtl()).into());
+        false
     }
 
     #[cfg(test)]
@@ -1600,6 +1717,7 @@ fn replace_document(
         editor.install_dir.clone(),
         file.map(crate::update::resolve_against_cwd),
     );
+    next.painter = editor.painter.clone();
     ui.set_error(Default::default());
     next.show_mode(ui);
     ui.set_layer(0);
@@ -1722,6 +1840,9 @@ pub(crate) fn splice_preedit(base: &str, preedit: &str, anchor: i32, cursor: i32
     out
 }
 
+/// The files the picker offers. A flat .fodg drawing cannot be read.
+const OPEN_TYPES: &[&str] = &["drawio", "dio", "xml", "svg", "png", "vsdx", "odg"];
+
 /// The system's file picker and the file it returns.
 fn wire_open(
     ui: &EditorWindow,
@@ -1769,7 +1890,7 @@ fn wire_open(
                 } else {
                     "Diagrams"
                 },
-                &["drawio", "dio", "xml", "svg", "png", "vsdx", "odg", "fodg"],
+                OPEN_TYPES,
             );
         if let Some(folder) = folder.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(folder);
@@ -1851,6 +1972,13 @@ fn editor_internal(
         install_dir,
         None,
     );
+    let (send, painted) = std::sync::mpsc::sync_channel(1);
+    let painter = Rc::new(Painter {
+        ui: ui.as_weak(),
+        send,
+        busy: RefCell::new(None),
+    });
+    first.painter = Some(painter.clone());
     if let Some(file) = input {
         show_file(&ui, &mut first, file)?;
     } else {
@@ -2054,22 +2182,27 @@ fn editor_internal(
     {
         // One worker and one completion per window. Coalesce wheel events and
         // discard obsolete pixels before touching the current page.
-        let (send, recv) =
-            std::sync::mpsc::sync_channel::<(Rendered, Result<(Vec<Pixels>, bool)>)>(1);
-        let busy = Rc::new(RefCell::new(None::<(Arc<AtomicBool>, f32)>));
-        let pending = busy.clone();
+        let pending = painter.clone();
         let weak = ui.as_weak();
         let finish_state = state.clone();
         ui.on_zoom_ready(move || {
-            let Ok((paint, result)) = recv.try_recv() else {
+            let Ok((paint, result)) = painted.try_recv() else {
                 return;
             };
             let cancelled = pending
-                .borrow_mut()
+                .busy
                 .take()
                 .is_some_and(|(c, _)| c.load(Ordering::Acquire));
             let Some(w) = weak.upgrade() else { return };
             let mut s = finish_state.borrow_mut();
+            if s.view.is_some() {
+                let again = s.view_painted(&w, (paint, result), cancelled);
+                drop(s);
+                if again {
+                    w.invoke_refresh_view();
+                }
+                return;
+            }
             if !w.get_zoom_preview() {
                 return;
             }
@@ -2101,6 +2234,10 @@ fn editor_internal(
             if let Some(w) = weak.upgrade()
                 && let Ok(mut s) = state.try_borrow_mut()
             {
+                if s.view.is_some() {
+                    let _ = s.sync(&w);
+                    return;
+                }
                 let scale = w.get_raster_scale();
                 let view = w.get_crop();
                 if let Some(r) = s
@@ -2113,41 +2250,15 @@ fn editor_internal(
                         return;
                     }
                     if w.get_zoom_preview() {
-                        if let Some((cancel, active_scale)) = busy.borrow().as_ref() {
-                            if *active_scale != scale {
-                                cancel.store(true, Ordering::Release);
-                            }
-                            return;
-                        }
                         let paint = Rendered {
                             key: r.key,
                             page: r.page.clone(),
                             scale,
                             area: with_margin(view, (r.page.width, r.page.height), scale),
                         };
-                        let view_only = s.view.is_some();
-                        let cancel = Arc::new(AtomicBool::new(false));
-                        *busy.borrow_mut() = Some((cancel.clone(), scale));
-                        let tx = send.clone();
-                        let weak = weak.clone();
-                        if std::thread::Builder::new()
-                            .spawn(move || {
-                                let pixels = raster_tiles(
-                                    &paint.page,
-                                    paint.scale,
-                                    &paint.area,
-                                    view_only,
-                                    &|| cancel.load(Ordering::Acquire),
-                                );
-                                if tx.send((paint, pixels)).is_ok() {
-                                    let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_zoom_ready());
-                                }
-                            })
-                            .is_ok()
-                        {
+                        if painter.start(paint, false) {
                             return;
                         }
-                        busy.borrow_mut().take();
                     }
                 }
                 let _ = s.sync(&w);
@@ -2444,6 +2555,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_picker_offers_only_files_that_open() {
+        let samples = [
+            (
+                "drawio",
+                "<mxfile><diagram><mxGraphModel><root/></mxGraphModel></diagram></mxfile>",
+            ),
+            (
+                "svg",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>"#,
+            ),
+            (
+                "fodg",
+                r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:drawing/></office:body></office:document>"#,
+            ),
+        ];
+        for (extension, sample) in samples {
+            let opens = rosoom_core::parse(sample.as_bytes()).is_ok();
+            assert_eq!(OPEN_TYPES.contains(&extension), opens, "{extension}");
+        }
+    }
+
+    #[test]
     fn a_viewed_page_that_cannot_be_drawn_keeps_the_last_one() {
         use rosoom_core::Page;
         i_slint_backend_testing::init_no_event_loop();
@@ -2504,6 +2637,7 @@ mod tests {
         let mut session = DiagramSession::new_blank(800., 600.).unwrap();
         session.add_page("active", 200., 150.).unwrap();
         let mut editor = Editor {
+            painter: None,
             session,
             view: None,
             page: 1,
@@ -2538,6 +2672,7 @@ mod tests {
         let mut session = DiagramSession::new_blank(800., 600.).unwrap();
         session.add_page("broken", 300., 200.).unwrap();
         let mut editor = Editor {
+            painter: None,
             session,
             view: None,
             page: 0,
@@ -2715,6 +2850,7 @@ mod tests {
             page: 2,
             cursor: Cursor::default(),
             rendered: None,
+            painter: None,
             pending: Vec::new(),
             install_dir: None,
             current_file: None,

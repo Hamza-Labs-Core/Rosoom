@@ -6,16 +6,16 @@
 //!
 //! Arabic and English, dark and light, and a tooltip on a toolbar button.
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
-use rosoom_slint::{Gesture, editor};
+use rosoom_slint::{EditorWindow, Gesture, editor, finish_painting};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
 use std::{path::Path, time::Duration};
 
-fn save(ui: &impl ComponentHandle, path: &Path) {
+fn save(ui: &EditorWindow, path: &Path) {
     save_checked(ui, path, || {});
 }
 
-fn save_checked(ui: &impl ComponentHandle, path: &Path, check: impl FnOnce()) {
+fn save_checked(ui: &EditorWindow, path: &Path, check: impl FnOnce()) {
     capture(ui, path);
     let name = path.file_stem().unwrap().to_str().unwrap();
     if name.starts_with("editor-") {
@@ -36,8 +36,9 @@ fn save_checked(ui: &impl ComponentHandle, path: &Path, check: impl FnOnce()) {
     }
 }
 
-fn capture(ui: &impl ComponentHandle, path: &Path) {
+fn capture(ui: &EditorWindow, path: &Path) {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    finish_painting(ui);
     let shot = ui.window().take_snapshot().expect("snapshot");
     assert_eq!(
         PhysicalSize::new(shot.width(), shot.height()),

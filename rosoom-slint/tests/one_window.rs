@@ -2,7 +2,7 @@
 //! The one window of the app: drawings it can only show, and Open. Every file
 //! goes in as a start with a file or the Open command does it.
 use i_slint_backend_testing::ElementHandle;
-use rosoom_slint::{Command, EditorWindow, Field, Gesture, PaletteItem, editor};
+use rosoom_slint::{Command, EditorWindow, Field, Gesture, PaletteItem, editor, finish_painting};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
 use std::{
@@ -53,6 +53,7 @@ fn start(file: Option<&Path>) -> EditorWindow {
     ui.show().unwrap();
     ui.set_rtl(false);
     wait();
+    finish_painting(&ui);
     ui
 }
 
@@ -168,6 +169,60 @@ fn a_plain_svg_opens_view_only() {
     // One page needs no list of pages, and no button for one.
     assert!(!ui.get_rail_shown());
     assert!(shown(&ui, "Pages").is_empty());
+}
+
+#[test]
+fn a_small_drawing_can_be_enlarged_and_reduced() {
+    let dir = Folder::new("zoom");
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect x="2" y="2" width="20" height="20" fill="#0891b2"/></svg>"##;
+    let ui = start(Some(&dir.file("icon.svg", svg)));
+    let fit = ui.get_scale();
+    assert!(fit > 8.);
+    for _ in 0..10 {
+        press(&ui, "Zoom in");
+    }
+    assert!((ui.get_scale() / fit - 1.25f32.powi(10)).abs() < 0.01);
+    finish_painting(&ui);
+    assert!(ui.get_error().is_empty() && ui.get_painted_scale() == ui.get_raster_scale());
+    for _ in 0..10 {
+        press(&ui, "Zoom in");
+    }
+    assert!((ui.get_scale() / fit - 10.).abs() < 0.01);
+    press(&ui, "Fit to window");
+    for _ in 0..10 {
+        press(&ui, "Zoom out");
+    }
+    assert!((ui.get_scale() / fit - 0.8f32.powi(10)).abs() < 0.01);
+}
+
+#[test]
+fn the_wheel_zooms_towards_the_pointer() {
+    let dir = Folder::new("wheel");
+    let viewed = dir.file("orders.drawio", drawing(false, ""));
+    for file in [viewed, example()] {
+        let ui = start(Some(&file));
+        let position = LogicalPosition::new(ui.get_sheet_x() + 90., ui.get_sheet_y() + 70.);
+        let under = || {
+            let scale = ui.get_scale();
+            (
+                (position.x - ui.get_sheet_x()) / scale,
+                (position.y - ui.get_sheet_y()) / scale,
+            )
+        };
+        let (before, fit) = (under(), ui.get_scale());
+        for (delta_y, factor) in [(60., 1.25f32), (60., 1.5625), (-60., 1.25), (0., 1.25)] {
+            ui.window().dispatch_event(WindowEvent::PointerScrolled {
+                position,
+                delta_x: 0.,
+                delta_y,
+            });
+            wait();
+            assert!((ui.get_scale() / fit - factor).abs() < 0.001);
+            let now = under();
+            // The page is placed on whole pixels.
+            assert!((now.0 - before.0).abs() < 1.5 && (now.1 - before.1).abs() < 1.5);
+        }
+    }
 }
 
 #[test]

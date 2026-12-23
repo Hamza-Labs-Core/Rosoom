@@ -794,7 +794,7 @@ fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
         assert_eq!(ui.get_zoom_percent(), percent);
         assert_eq!(ui.get_frame().size().width, raster_width);
         ui.invoke_step_zoom(0.1);
-        assert_eq!(ui.get_zoom_percent(), percent + 10);
+        assert!((ui.get_zoom_percent() as f32 - percent as f32 * 1.25).abs() < 2.);
         ui.invoke_step_zoom(-0.1);
         assert_eq!(ui.get_zoom_percent(), percent);
         send(
