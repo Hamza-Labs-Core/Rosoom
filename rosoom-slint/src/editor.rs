@@ -23,6 +23,7 @@ slint::include_modules!();
 mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
+mod connect;
 #[path = "dark.rs"]
 mod dark;
 mod saving;
@@ -163,7 +164,10 @@ struct Cursor {
     nodes: Vec<u64>,
     edge: Option<u64>,
     connecting: bool,
-    source: Option<(u64, Port)>,
+    link: Option<connect::Link>,
+    offer: Option<connect::Offer>,
+    /// The shape the keyboard points at while connecting.
+    pick: Option<u64>,
     drag: Option<Drag>,
     marquee: Option<Point>,
     duplicate: bool,
@@ -340,6 +344,12 @@ struct Editor {
     painter: Option<Rc<Painter>>,
     /// Uncommitted inspector drafts, at most one per field, oldest first.
     pending: Vec<PendingEdit>,
+    /// The pointer on the page, while it is over the drawing.
+    at: Option<Point>,
+    shift: bool,
+    /// The drawn connectors of one revision of one page, for picking.
+    lines: Option<((u64, usize), Vec<rosoom_core::edit::Route>)>,
+    shown: Option<connect::Marks>,
     install_dir: Option<PathBuf>,
     current_file: Option<PathBuf>,
     saving: saving::Saving,
@@ -422,6 +432,10 @@ impl Editor {
             rendered: None,
             painter: None,
             pending: Vec::new(),
+            at: None,
+            shift: false,
+            lines: None,
+            shown: None,
             install_dir,
             current_file,
             saving: Default::default(),
@@ -620,7 +634,7 @@ impl Editor {
         ui.set_can_redo(self.session.can_redo());
         ui.set_dirty(self.session.is_dirty());
         ui.set_connecting(self.cursor.connecting);
-        ui.set_awaiting_target(self.cursor.source.is_some());
+        ui.set_awaiting_target(self.cursor.link.is_some());
         let mut selection = self.selection();
         if let Some(n) = self.node()
             && !n.source_style.is_empty()
@@ -684,35 +698,9 @@ impl Editor {
                     )
                 }),
         ));
-        ui.set_ports(model(
-            page.nodes
-                .iter()
-                .filter(|n| self.cursor.connecting && page.layers[n.layer].editable())
-                .flat_map(|n| {
-                    PORTS.map(|port| {
-                        let (x, y) = port.anchor_on_node(n);
-                        PointView {
-                            x,
-                            y,
-                            ..Default::default()
-                        }
-                    })
-                }),
-        ));
-        let route = self
-            .cursor
-            .edge
-            .and_then(|id| self.session.resolve_edge_points(self.page, id))
-            .unwrap_or_default();
-        ui.set_route(model(route.iter().enumerate().map(|(i, &(x, y))| {
-            let &(u, v) = route.get(i + 1).unwrap_or(&(x, y));
-            PointView {
-                x,
-                y,
-                length: (u - x).hypot(v - y),
-                angle: (v - y).atan2(u - x).to_degrees(),
-            }
-        })));
+        self.show_marks(ui);
+        self.show_offer(ui);
+        ui.set_selection_text(self.describe(ui.get_rtl()).into());
         if let Some((frame, rendered)) = new_frame {
             ui.set_pages(model(
                 self.session.pages().iter().map(|p| p.name.as_str().into()),
@@ -1011,7 +999,9 @@ impl Editor {
                     self.session.redo();
                 }
                 self.page = self.page.min(self.session.pages().len() - 1);
-                self.cursor.source = None;
+                self.cursor.link = None;
+                self.cursor.offer = None;
+                self.cursor.pick = None;
                 if count != self.session.pages().len() {
                     self.cursor = Cursor::default();
                 }
@@ -1336,124 +1326,95 @@ impl Editor {
         b
     }
 
-    fn pointer(&mut self, ui: &EditorWindow, phase: Gesture, p: Point, shift: bool) -> Result<()> {
+    /// A press on the drawing that selects, moves or resizes.
+    fn select_down(&mut self, ui: &EditorWindow, p: Point, shift: bool) -> Result<()> {
         let page = self.page;
-        let tolerance = 6. / ui.get_scale().max(0.05);
-        match phase {
-            Gesture::Down => {
-                let hit = self.session.hit_test_node(page, p.0, p.1);
-                if self.cursor.connecting {
-                    let anchor = self
+        let scale = ui.get_scale().max(0.05);
+        let tolerance = 6. / scale;
+        self.cursor.marquee = None;
+        self.cursor.duplicate = ui.get_duplicate_drag();
+        let hit = self.session.hit_test_node(page, p.0, p.1);
+        // A line drawn across a shape or inside a container can be picked there.
+        // Where it only meets its own shape, the shape is meant.
+        let line = self
+            .line_at(p, 3. / scale)
+            .filter(|_| !shift && hit.is_some())
+            .map(|(id, _)| id)
+            .filter(|id| {
+                self.active().edges.iter().any(|e| {
+                    e.id == *id
+                        && ![e.from_node, e.to_node]
+                            .iter()
+                            .any(|t| t.is_some_and(|(id, _)| Some(id) == hit))
+                })
+            });
+        let hit = hit
+            .filter(|_| line.is_none())
+            .map(|id| self.active().group_root(id));
+        if !shift
+            && !self.cursor.duplicate
+            && self.cursor.nodes.len() == 1
+            && let Some(n) = self.node()
+            && !n.group
+        {
+            let drag = Drag::begin(n, p, tolerance);
+            if drag.handle != (0., 0.) {
+                self.cursor.drag = Some(drag);
+                return Ok(());
+            }
+        }
+        if !shift && !hit.is_some_and(|id| self.cursor.nodes.contains(&id)) {
+            self.cursor.nodes.clear();
+        }
+        self.cursor.edge = None;
+        if let Some(id) = hit {
+            if shift && self.cursor.nodes.contains(&id) {
+                self.cursor.nodes.retain(|v| *v != id);
+            } else {
+                if !self.cursor.nodes.contains(&id) {
+                    self.cursor.nodes.push(id);
+                }
+                if !shift {
+                    let bounds = self
                         .active()
-                        .nodes
-                        .iter()
-                        .rev()
-                        .filter(|n| self.active().layers[n.layer].editable())
-                        .find_map(|n| {
-                            let (distance, port) = PORTS
-                                .into_iter()
-                                .map(|port| {
-                                    let (x, y) = port.anchor_on_node(n);
-                                    ((x - p.0).hypot(y - p.1), port)
-                                })
-                                .min_by(|a, b| a.0.total_cmp(&b.0))?;
-                            (distance <= tolerance || hit == Some(n.id)).then_some((n.id, port))
-                        });
-                    if let Some(to) = anchor {
-                        if let Some(from) = self.cursor.source {
-                            if from.0 != to.0 {
-                                let edge = self.session.insert_edge(
-                                    page,
-                                    ui.get_layer() as usize,
-                                    from,
-                                    to,
-                                    (false, true),
-                                    "",
-                                )?;
-                                self.cursor = Cursor {
-                                    edge: Some(edge),
-                                    ..Default::default()
-                                };
-                            }
-                        } else {
-                            self.cursor.source = Some(to);
-                            self.cursor.nodes = vec![to.0];
-                        }
-                    }
-                    return Ok(());
-                }
-                self.cursor.marquee = None;
-                self.cursor.duplicate = ui.get_duplicate_drag();
-                let hit = hit.map(|id| self.active().group_root(id));
-                if !shift
-                    && !self.cursor.duplicate
-                    && self.cursor.nodes.len() == 1
-                    && let Some(n) = self.node()
-                    && !n.group
-                {
-                    let drag = Drag::begin(n, p, tolerance);
-                    if drag.handle != (0., 0.) {
-                        self.cursor.drag = Some(drag);
-                        return Ok(());
-                    }
-                }
-                if !shift && !hit.is_some_and(|id| self.cursor.nodes.contains(&id)) {
-                    self.cursor.nodes.clear();
-                }
-                self.cursor.edge = None;
-                if let Some(id) = hit {
-                    if shift && self.cursor.nodes.contains(&id) {
-                        self.cursor.nodes.retain(|v| *v != id);
-                    } else {
-                        if !self.cursor.nodes.contains(&id) {
-                            self.cursor.nodes.push(id);
-                        }
-                        if !shift {
-                            let bounds = self
-                                .active()
-                                .visible_selection_bounds(&self.cursor.nodes)
-                                .context("selection")?;
-                            self.cursor.drag = Some(Drag {
-                                origin: p,
-                                bounds,
-                                handle: (0., 0.),
-                                angle: 0.,
-                            });
-                        }
-                    }
-                } else if !shift {
-                    self.cursor.edge = self
-                        .active()
-                        .edges
-                        .iter()
-                        .rev()
-                        .filter(|e| self.active().layers[e.layer].editable())
-                        .find(|edge| {
-                            self.session
-                                .resolve_edge_points(page, edge.id)
-                                .is_some_and(|route| {
-                                    route.windows(2).any(|w| {
-                                        let (x, y) = w[0];
-                                        let (dx, dy) = (w[1].0 - x, w[1].1 - y);
-                                        let t = (((p.0 - x) * dx + (p.1 - y) * dy)
-                                            / (dx * dx + dy * dy).max(0.001))
-                                        .clamp(0., 1.);
-                                        (p.0 - x - dx * t).hypot(p.1 - y - dy * t) <= tolerance
-                                    })
-                                })
-                        })
-                        .map(|e| e.id);
-                }
-                if hit.is_none() && self.cursor.edge.is_none() {
-                    self.cursor.marquee = Some(p);
+                        .visible_selection_bounds(&self.cursor.nodes)
+                        .context("selection")?;
+                    self.cursor.drag = Some(Drag {
+                        origin: p,
+                        bounds,
+                        handle: (0., 0.),
+                        angle: 0.,
+                    });
                 }
             }
-            Gesture::Drag => {}
+        } else if !shift {
+            self.cursor.edge = self.line_at(p, 8. / scale).map(|(id, _)| id);
+        }
+        if hit.is_none() && self.cursor.edge.is_none() {
+            self.cursor.marquee = Some(p);
+        }
+        Ok(())
+    }
+
+    fn pointer(&mut self, ui: &EditorWindow, phase: Gesture, p: Point, shift: bool) -> Result<()> {
+        let page = self.page;
+        match phase {
+            Gesture::Down => {
+                if !self.link_down(ui, p, shift)? {
+                    self.select_down(ui, p, shift)?;
+                }
+            }
+            // Answered before the drawing is synced.
+            Gesture::Drag | Gesture::Hover | Gesture::Leave => {}
             Gesture::Cancel => {
+                self.link_cancel(ui)?;
                 self.cursor.drag = None;
                 self.cursor.marquee = None;
             }
             Gesture::Up => {
+                if self.link_up(ui, p, shift)? {
+                    return Ok(());
+                }
                 if let Some((x, y)) = self.cursor.marquee.take() {
                     let rect = Box2::new(x.min(p.0), y.min(p.1), (p.0 - x).abs(), (p.1 - y).abs());
                     let page = self.active();
@@ -1513,7 +1474,7 @@ impl Editor {
     }
 
     fn has_active_edit(&self) -> bool {
-        !self.pending.is_empty() || self.cursor.drag.is_some()
+        !self.pending.is_empty() || self.cursor.drag.is_some() || self.cursor.link.is_some()
     }
 
     fn write(&mut self, ui: &EditorWindow, path: &Path, export: bool) -> Result<()> {
@@ -1621,14 +1582,6 @@ fn file_name(path: &Path) -> &str {
 fn rgba(c: slint::Color) -> Color {
     [c.red(), c.green(), c.blue(), c.alpha()]
 }
-const PORTS: [Port; 5] = [
-    Port::North,
-    Port::East,
-    Port::South,
-    Port::West,
-    Port::Center,
-];
-
 /// Wire the Maktab-Kit title bar: window actions, suite switcher, command
 /// field and Windows 11 Snap Layouts on the maximize button.
 fn install_chrome(ui: &EditorWindow) {
@@ -2537,6 +2490,40 @@ fn editor_internal(
             }
         });
     }
+    bind!(on_choose_offer, |s, w, choice| s.take_offer(&w, choice));
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
+        ui.on_navigate(move |key, large| {
+            let Some(w) = weak.upgrade() else {
+                return false;
+            };
+            if is_frozen(&installing, &w) {
+                return false;
+            }
+            let s = &mut *state.borrow_mut();
+            let before = s.cursor.clone();
+            let result = s.flush().and_then(|()| s.navigate(&w, key, large));
+            if let Ok(false) = result {
+                return false;
+            }
+            w.set_error(Default::default());
+            if s.sync(&w).is_err() || result.is_err() {
+                s.cursor = before;
+                let _ = s.sync(&w);
+                w.set_error(
+                    if w.get_rtl() {
+                        "تعذّر تعديل الرسم"
+                    } else {
+                        "Unable to edit diagram"
+                    }
+                    .into(),
+                );
+            }
+            true
+        });
+    }
     saving::install(&ui, &state, &installing);
     saving::offer(&ui, &state);
     let weak = ui.as_weak();
@@ -2558,7 +2545,16 @@ fn editor_internal(
                 return;
             }
             let mut s = state.borrow_mut();
+            s.at = (phase != Gesture::Leave).then_some((x, y));
+            s.shift = shift;
+            if matches!(phase, Gesture::Hover | Gesture::Leave) {
+                s.show_marks(&w);
+                return;
+            }
             if phase == Gesture::Drag {
+                if s.link_drag(&w, (x, y)) {
+                    return;
+                }
                 if let Some(d) = s.cursor.drag {
                     let b = s.guided(&w, d, (x, y));
                     let mut selection = w.get_selection();
@@ -2734,6 +2730,10 @@ mod tests {
             page: 1,
             cursor: Cursor::default(),
             pending: Vec::new(),
+            at: None,
+            shift: false,
+            lines: None,
+            shown: None,
             rendered: None,
             install_dir: None,
             current_file: None,
@@ -2770,6 +2770,10 @@ mod tests {
             page: 0,
             cursor: Cursor::default(),
             pending: Vec::new(),
+            at: None,
+            shift: false,
+            lines: None,
+            shown: None,
             rendered: None,
             install_dir: None,
             current_file: None,
@@ -2945,6 +2949,10 @@ mod tests {
             rendered: None,
             painter: None,
             pending: Vec::new(),
+            at: None,
+            shift: false,
+            lines: None,
+            shown: None,
             install_dir: None,
             current_file: None,
             saving: Default::default(),

@@ -727,6 +727,80 @@ fn gallery_window() {
     }
 }
 
+/// Every state of drawing and attaching a connector, at 2x.
+#[test]
+#[ignore = "writes connector previews; set ROSOOM_SHOTS"]
+fn connector_states() {
+    use rosoom_slint::Command;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            if !dark {
+                file.push("light");
+            }
+            let ui = editor(Some(&file.join(name))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let x = |x: f32| if rtl { 1010. - x } else { x };
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-connect-{state}-{theme}.png")),
+                );
+            };
+            let point = |i: usize| {
+                let p = ui.get_ports().row_data(i).unwrap();
+                (p.x, p.y)
+            };
+            // The points of the shape under the pointer: up, right, down, left.
+            ui.invoke_pointer(Gesture::Hover, x(194.), 100., false);
+            assert!(ui.get_ports().row_count() >= 4);
+            shot("points");
+            let from = point(2);
+            ui.invoke_pointer(Gesture::Down, from.0, from.1, false);
+            ui.invoke_pointer(Gesture::Drag, x(560.), 110., false);
+            assert!(ui.get_link_target().w > 0.);
+            shot("floating");
+            let to = point(2);
+            ui.invoke_pointer(Gesture::Drag, to.0, to.1, false);
+            assert!(ui.get_hot_port() >= 0);
+            shot("fixed");
+            ui.invoke_pointer(Gesture::Up, to.0, to.1, false);
+            assert!(ui.get_selection().edge);
+            shot("ends");
+            ui.invoke_command(Command::Undo);
+            ui.invoke_pointer(Gesture::Hover, x(194.), 100., false);
+            let from = point(2);
+            ui.invoke_pointer(Gesture::Down, from.0, from.1, false);
+            ui.invoke_pointer(Gesture::Up, x(420.), 330., false);
+            assert!(ui.get_offer_open());
+            shot("offer");
+            ui.invoke_command(Command::Undo);
+            ui.invoke_pointer(Gesture::Down, x(194.), 100., false);
+            ui.invoke_pointer(Gesture::Up, x(194.), 100., false);
+            assert_eq!(ui.get_side_arrows().row_count(), 4);
+            shot("arrows");
+            ui.invoke_command(Command::Link);
+            assert!(ui.invoke_navigate(rosoom_slint::Nav::Next, false));
+            shot("keyboard");
+            ui.hide().unwrap();
+        }
+    }
+}
+
 /// What "Update now" shows with several windows open: the question about
 /// unsaved changes, what it waits for, and why it stopped.
 #[test]

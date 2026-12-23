@@ -106,17 +106,21 @@ impl DiagramPage {
         });
         for e in &mut p.edges {
             e.reparent_selection(e.group_id.filter(|id| keep.contains(id)));
-            for (terminal, point) in [
-                (&mut e.from_node, &mut e.from_point),
-                (&mut e.to_node, &mut e.to_point),
-            ] {
-                if let Some((id, port)) = *terminal
-                    && !keep.contains(&id)
-                {
-                    *point = Some(port.anchor_on_node(
-                        self.nodes.iter().find(|n| n.id == id).context("terminal")?,
-                    ));
+            if [e.from_node, e.to_node]
+                .iter()
+                .all(|t| t.is_none_or(|(id, _)| keep.contains(&id)))
+            {
+                continue;
+            }
+            let met = ends(e, |id| self.nodes.iter().find(|n| n.id == id));
+            for (end, (terminal, point, fixing)) in met.into_iter().zip([
+                (&mut e.from_node, &mut e.from_point, &mut e.from_fixing),
+                (&mut e.to_node, &mut e.to_point, &mut e.to_fixing),
+            ]) {
+                if terminal.is_some_and(|(id, _)| !keep.contains(&id)) {
+                    *point = Some(end.context("terminal")?.at);
                     *terminal = None;
+                    *fixing = Fixing::default();
                 }
             }
         }

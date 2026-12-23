@@ -85,12 +85,15 @@ pub fn border_inset(
         let miter = match port {
             crate::edit::Port::East | crate::edit::Port::West => half * (hyp / h),
             crate::edit::Port::North | crate::edit::Port::South => half * (hyp / w),
-            crate::edit::Port::Center => 0.0,
+            crate::edit::Port::Center | crate::edit::Port::Floating => 0.0,
             crate::edit::Port::Fraction(..) => half,
         };
         return miter.min(half * 4.0);
     }
-    if port == crate::edit::Port::Center {
+    if matches!(
+        port,
+        crate::edit::Port::Center | crate::edit::Port::Floating
+    ) {
         0.0
     } else {
         half
@@ -494,7 +497,9 @@ fn port_basis(port: crate::edit::Port, rot_deg: f32) -> ((f32, f32), (f32, f32))
         crate::edit::Port::West => (-1.0, 0.0),
         crate::edit::Port::South => (0.0, 1.0),
         crate::edit::Port::North => (0.0, -1.0),
-        crate::edit::Port::Center | crate::edit::Port::Fraction(..) => (1.0, 0.0),
+        crate::edit::Port::Center
+        | crate::edit::Port::Floating
+        | crate::edit::Port::Fraction(..) => (1.0, 0.0),
     };
     let (s, c) = rot_deg.to_radians().sin_cos();
     let rn = (nx * c - ny * s, nx * s + ny * c);
@@ -517,7 +522,9 @@ pub fn resolve_shared_endpoints(edges: &[MultiEdgeInput]) -> MultiEdgeResolution
         if let Some(att) = edge.from
             && !matches!(
                 att.port,
-                crate::edit::Port::Center | crate::edit::Port::Fraction(..)
+                crate::edit::Port::Center
+                    | crate::edit::Port::Floating
+                    | crate::edit::Port::Fraction(..)
             )
         {
             leave_groups
@@ -528,7 +535,9 @@ pub fn resolve_shared_endpoints(edges: &[MultiEdgeInput]) -> MultiEdgeResolution
         if let Some(att) = edge.to
             && !matches!(
                 att.port,
-                crate::edit::Port::Center | crate::edit::Port::Fraction(..)
+                crate::edit::Port::Center
+                    | crate::edit::Port::Floating
+                    | crate::edit::Port::Fraction(..)
             )
         {
             arrive_groups
@@ -1111,6 +1120,11 @@ impl ArcCurve {
         }
         out
     }
+}
+
+/// The line as it is drawn, with curves and rounded corners as short segments.
+pub(crate) fn drawn_points(points: &[(f32, f32)], curve: ConnectorCurve) -> Vec<(f32, f32)> {
+    flatten_connector(points, curve).pts
 }
 
 fn flatten_connector(points: &[(f32, f32)], curve: ConnectorCurve) -> ArcCurve {

@@ -26,13 +26,32 @@ A draw.io file can fill in parts of a label. Where the label has `%project%`, fo
 
 ## Connect two shapes
 
-1. Choose **Curved connector** on the toolbar, or press <kbd>C</kbd>. A bar at the top of the canvas says *Choose a source port*.
-2. Click a source port on the first shape. The bar says *Choose a target port*.
-3. Click a target port on the second shape.
+1. Point at a shape. Its connection points show.
+2. Drag from a point to the other shape.
+3. Let go on a point to fix the line there, or anywhere else on the shape to let the line find the best side.
 
-A line joins the two shapes. It ends at the edge of a shape, not in the middle.
+The line stays attached when you move or resize a shape. The shape that the line will attach to is marked while you drag.
 
-Press <kbd>Esc</kbd> to leave the connect tool.
+- **From the selected shape.** Four arrows show around it when the pointer is close. Drag one to another shape, or click it to add a new shape on that side.
+- **On an empty place.** Let go there and a row of shapes shows. Choose one to add it, or press <kbd>Esc</kbd> to leave the end free.
+- **A level line.** Hold <kbd>Shift</kbd> while you drag to keep it level, upright or diagonal.
+- **With two shapes selected.** Press <kbd>C</kbd> to connect them.
+
+Choose **Curved connector** on the toolbar, or press <kbd>C</kbd>, to draw with two clicks: one on each shape. Press <kbd>Esc</kbd> to stop.
+
+### With the keyboard
+
+1. Press <kbd>Tab</kbd> or an arrow key until the first shape is selected.
+2. Press <kbd>C</kbd>.
+3. Choose the other shape with the arrow keys or <kbd>Tab</kbd>.
+4. Press <kbd>Enter</kbd>.
+
+## Attach, detach and reverse
+
+Click a line to select it. A filled end is attached to a shape. A hollow end is free.
+
+- Drag an end to another shape or point to attach it there, or to an empty place to detach it.
+- Beside **Arrowheads**, choose **Reverse** to swap the two ends.
 
 ## Change a connector
 

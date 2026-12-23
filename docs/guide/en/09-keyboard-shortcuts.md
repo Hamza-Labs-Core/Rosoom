@@ -31,7 +31,9 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | Keys | What it does |
 | --- | --- |
 | <kbd>V</kbd> | Select tool |
-| <kbd>C</kbd> | Connect tool |
+| <kbd>C</kbd> | Connect tool. With two shapes selected, connect them |
+| <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | Select the next or the previous shape or line |
+| Arrow keys | Move the selection. With <kbd>Shift</kbd>, by a larger step |
 | <kbd>R</kbd> | Insert rectangle |
 | <kbd>O</kbd> | Insert ellipse |
 | <kbd>D</kbd> | Insert diamond |
