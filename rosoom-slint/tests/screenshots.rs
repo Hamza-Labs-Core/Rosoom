@@ -773,3 +773,32 @@ fn dark_page() {
         ui.hide().unwrap();
     }
 }
+
+/// About Rosoom, with the version and its copy button.
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn about_window() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    for (locale, rtl) in [("en", false), ("ar", true)] {
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.show().unwrap();
+            let window = ui.window();
+            let size = PhysicalSize::new(2880, 1800);
+            window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+            window.set_size(size);
+            window.dispatch_event(WindowEvent::Resized {
+                size: size.to_logical(2.),
+            });
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            ui.invoke_open_about();
+            capture(&ui, &dir.join(format!("about-{locale}-{mode}@2x.png")));
+            ui.hide().unwrap();
+        }
+    }
+}
