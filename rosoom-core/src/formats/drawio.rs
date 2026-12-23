@@ -144,6 +144,11 @@ mod sheet {
     pub const LINE_WIDTH: f32 = 1.;
     pub const SHAPE_TEXT: f32 = 12.;
     pub const LINE_TEXT: f32 = 11.;
+    /// Around every text (`mxText`), and what the app adds above text at the
+    /// top and below text at the bottom (`Graph.js`).
+    pub const SPACING: f32 = 2.;
+    pub const SPACE_ABOVE: f32 = 5.;
+    pub const SPACE_BELOW: f32 = 1.;
 
     /// The styles that a cell names without a value, such as `blue;`. Alignment
     /// is not here: Rosoom's own files count on `text;` being centred.
@@ -331,6 +336,25 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         Some("bottom") => b.h,
         _ => 0.,
     };
+    // Move the text instead of shrinking its box, so a small label keeps its lines.
+    // Rosoom's own frames place their title themselves.
+    if !st.contains_key("rosoomFrame") && !matches!(st.get("overflow"), Some(&("fill" | "width"))) {
+        let spacing = if st.contains_key("spacing") {
+            0.
+        } else {
+            sheet::SPACING
+        };
+        t.bounds.x += match t.align {
+            Align::Left => spacing,
+            Align::Right => -spacing,
+            _ => 0.,
+        };
+        t.bounds.y += match t.anchor {
+            Anchor::Top => spacing + sheet::SPACE_ABOVE,
+            Anchor::Bottom => -spacing - sheet::SPACE_BELOW,
+            _ => 0.,
+        };
+    }
     if st.get("horizontal") == Some(&"0") {
         // Lay out in the title's local axes before rotating its glyphs.
         let (cx, cy) = t.bounds.center();
@@ -431,10 +455,12 @@ fn edge_label(
         val(g, "width", 120.)?.max(1.),
         val(g, "height", 28.)?.max(1.),
     );
+    let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
     if centered_on_line && stroke.sleek {
-        let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
         w = w.max(tw + 12.0);
         h = h.max(th + 8.0);
+    } else {
+        h = h.max(th);
     }
     let before_len = p.items.len();
     caption_with_default_size(
@@ -444,9 +470,12 @@ fn edge_label(
         &st,
         default_fs,
     )?;
-    if stroke.sleek {
-        for item in &mut p.items[before_len..] {
-            if let Item::Text(t) = item {
+    // draw.io breaks a line's label only where the file says so.
+    let wrap = stroke.sleek || st.get("whiteSpace") == Some(&"wrap");
+    for item in &mut p.items[before_len..] {
+        if let Item::Text(t) = item {
+            t.no_wrap |= !wrap;
+            if stroke.sleek {
                 if t.font.is_empty() {
                     t.font = "Alexandria".into();
                 }

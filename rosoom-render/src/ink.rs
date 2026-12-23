@@ -102,9 +102,20 @@ fn items_bounds(
                     .as_ref()
                     .filter(|st| st.width > 0. && st.color[3] > 0)
                 {
-                    // draw.io's pictures leave at least this much for a thin border.
-                    let half = st.width * 0.5;
-                    pad_rect(r, if marker_margin { half.max(0.75) } else { half } + 1.)
+                    let pad = st.width * 0.5 + 1.;
+                    // draw.io's pictures leave more after a thin border than before
+                    // it, so a 1 px border still falls on whole pixels.
+                    let after = if marker_margin {
+                        pad.max(3.5 - pad)
+                    } else {
+                        pad
+                    };
+                    sk::Rect::from_ltrb(
+                        r.left() - pad,
+                        r.top() - pad,
+                        r.right() + after,
+                        r.bottom() + after,
+                    )
                 } else {
                     (!matches!(s.fill, None | Some(Fill::Solid([_, _, _, 0])))).then_some(r)
                 }

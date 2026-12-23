@@ -154,3 +154,40 @@ fn a_recoloured_line_keeps_its_label_ink() {
         .unwrap();
     assert_eq!(s.pages()[0].edges[0].label_color, Some(BLACK));
 }
+
+#[test]
+fn text_keeps_the_distance_drawio_gives_it() {
+    // Centred text has the same space on both sides, so it stays in the middle.
+    for (style, x, y) in [
+        ("ellipse;align=center;verticalAlign=middle;", 0., 0.),
+        ("ellipse;align=left;verticalAlign=top;", 2., 7.),
+        ("ellipse;align=right;verticalAlign=bottom;", -2., -3.),
+        ("ellipse;align=left;verticalAlign=top;spacing=0;", 0., 5.),
+        (
+            "ellipse;align=left;verticalAlign=top;overflow=fill;",
+            0.,
+            0.,
+        ),
+    ] {
+        for look in looks(&file(&format!(r#" style="{style}""#), "")) {
+            let b = look.shape_text.bounds;
+            assert_eq!((b.x, b.y), (40. + x, 40. + y), "{style}");
+            assert_eq!((b.w, b.h), (120., 60.), "a small label keeps its lines");
+        }
+    }
+}
+
+#[test]
+fn a_line_label_breaks_only_where_the_file_says_so() {
+    let long = "A much longer label than one hundred and twenty pixels";
+    for (style, wraps) in [("html=1;", false), ("html=1;whiteSpace=wrap;", true)] {
+        let xml = file("", &format!(r#" style="{style}""#))
+            .replace("value=\"Line\"", &format!("value=\"{long}\""));
+        let page = rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0);
+        let text = page.items.iter().find_map(|i| match i {
+            Item::Text(t) if t.text == long => Some(t),
+            _ => None,
+        });
+        assert_eq!(text.unwrap().no_wrap, !wraps, "{style}");
+    }
+}
