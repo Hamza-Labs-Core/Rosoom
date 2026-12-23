@@ -254,6 +254,33 @@ fn view_only_and_open(locale: &str, rtl: bool, file: &str, name: &str) {
         ui.invoke_open_file(bad.to_str().unwrap().into());
         std::fs::remove_file(bad).unwrap();
         shot(&ui, "open-failed");
+        // The two questions of a save.
+        ui.set_error("".into());
+        ui.set_save_warning(
+            if rtl {
+                "سيفقد النص الذي عدّلته تنسيقه."
+            } else {
+                "The text you edited will lose its formatting."
+            }
+            .into(),
+        );
+        ui.invoke_focus_editor();
+        shot(&ui, "save-replace");
+        ui.set_save_warning("".into());
+        ui.hide().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(file);
+        let now = std::fs::read(edited.join(file)).unwrap();
+        maktab_kit::store::simulate_interrupted(&path, &now, b"before").unwrap();
+        let ui = window(&path);
+        // The window opens in Arabic. Ask again in the language of the picture.
+        let document = maktab_kit::store::Document::from_input(&path, now.clone());
+        std::fs::remove_dir_all(folder.path()).unwrap();
+        std::fs::create_dir(folder.path()).unwrap();
+        maktab_kit::store::simulate_interrupted(&path, &now, b"before").unwrap();
+        let found = document.take_recovery(rtl).unwrap();
+        ui.invoke_offer_recovered(found.message(rtl).into());
+        shot(&ui, "save-recovered");
         ui.hide().unwrap();
     }
     std::fs::remove_file(viewed).unwrap();

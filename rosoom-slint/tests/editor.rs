@@ -4,7 +4,9 @@ use slint::{ComponentHandle, Model};
 use std::fs;
 
 fn window() -> EditorWindow {
-    i_slint_backend_testing::init_no_event_loop();
+    // Once per thread, so that one test can open several windows.
+    thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+    BACKEND.with(|()| ());
     let ui = editor(None).unwrap();
     ui.show().unwrap();
     ui
@@ -188,6 +190,19 @@ fn save_reopen_and_protect_input() {
     ui.invoke_write_file(recovered.to_str().unwrap().into(), false);
     assert!(!ui.get_dirty() && recovered.exists());
     assert_eq!(fs::read(&next).unwrap(), b"external change");
+    ui.invoke_insert(0);
+    ui.invoke_quick_save(false);
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    ui.invoke_command(Command::Undo);
+    assert!(ui.get_dirty());
+    ui.invoke_command(Command::Redo);
+    assert!(!ui.get_dirty());
+    reopened.invoke_quick_save(false);
+    assert!(!reopened.get_save_warning().is_empty());
+    assert_eq!(fs::read(&next).unwrap(), b"external change");
+    reopened.invoke_quick_save(true);
+    assert!(!reopened.get_dirty());
+    rosoom_core::edit::DiagramSession::from_drawio(&fs::read(&next).unwrap()).unwrap();
     fs::remove_file(recovered).unwrap();
     fs::remove_file(next).unwrap();
     fs::remove_file(file).unwrap();
@@ -225,6 +240,12 @@ fn keyboard_shortcuts_and_tools() {
     assert_eq!(ui.get_selection().left, 135.);
     chord(&[Key::Escape.into()]);
     assert!(!ui.get_dialog_open());
+    chord(&[Key::F12.into()]);
+    assert!(ui.get_dialog_open());
+    chord(&[Key::Escape.into()]);
+    chord(&[Key::Control.into(), Key::Shift.into(), "S".into()]);
+    assert!(ui.get_dialog_open());
+    chord(&[Key::Escape.into()]);
     ui.window().dispatch_event(WindowEvent::CloseRequested);
     assert!(ui.get_confirm_close());
 }
@@ -235,6 +256,19 @@ fn import_sample_and_edit_style() {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/example.drawio");
     let ui = editor(Some(&file)).unwrap();
     assert!(ui.get_simplified());
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("رسم.drawio");
+    fs::copy(&file, &copy).unwrap();
+    let imported = editor(Some(&copy)).unwrap();
+    imported.set_rtl(false);
+    imported.invoke_quick_save(false);
+    assert!(imported.get_save_warning().is_empty());
+    assert!(imported.get_error().is_empty());
+    assert!(
+        fs::read_to_string(&copy)
+            .unwrap()
+            .contains("gradientColor=#B5E7DA")
+    );
     assert_eq!(ui.get_pages().row_count(), 2);
     assert_eq!((ui.get_nodes(), ui.get_edges()), (8, 5));
     assert!(!ui.get_dirty() && !ui.get_can_undo());
@@ -589,7 +623,8 @@ fn title_bar_reaches_existing_commands() {
             &ui,
             t("جديد من قالب Ctrl+N", "New from template Ctrl+N")
         ));
-        press(&ui, t("حفظ باسم Ctrl+S", "Save as Ctrl+S"));
+        assert!(present(&ui, t("حفظ Ctrl+S", "Save Ctrl+S")));
+        press(&ui, t("حفظ باسم Ctrl+Shift+S", "Save as Ctrl+Shift+S"));
         assert!(ui.get_dialog_open(), "File → Save as, rtl={rtl}");
         ui.set_dialog_open(false);
 
@@ -722,6 +757,139 @@ fn title_bar_reaches_existing_commands() {
     }
 }
 
+/// The optional directory adds external samples without redistributing them.
+#[test]
+fn save_corpus_round_trip_or_warning() {
+    i_slint_backend_testing::init_no_event_loop();
+    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs")];
+    if let Some(dir) = std::env::var_os("MAKTAB_SAVE_SAMPLES") {
+        dirs.push(dir.into());
+    }
+    for dir in dirs {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let src = entry.path();
+            let name = src.file_name().unwrap().to_str().unwrap();
+            if name.ends_with(".drawio.svg") || name.ends_with(".drawio.png") {
+                let bytes = fs::read(&src).unwrap();
+                assert!(rosoom_core::edit::DiagramSession::from_drawio(&bytes).is_err());
+                println!("refused {name}");
+                continue;
+            }
+            if name.starts_with("out-") || !name.ends_with(".drawio") {
+                continue;
+            }
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join(name);
+            let bytes = std::fs::read(&src).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let Ok(ui) = editor(Some(&path)) else {
+                println!("refused {name}");
+                continue;
+            };
+            ui.set_rtl(false);
+            ui.invoke_quick_save(false);
+            let warning = ui.get_save_warning();
+            if matches!(
+                name,
+                "risk.drawio" | "compressed.drawio" | "tooltips.drawio"
+            ) {
+                assert!(warning.is_empty(), "{name}: {warning}");
+            }
+            let output = std::fs::read(&path).unwrap();
+            if warning.is_empty() {
+                assert!(ui.get_error().is_empty(), "{name}: {}", ui.get_error());
+                let before = rosoom_core::edit::DiagramSession::from_drawio(&bytes).unwrap();
+                let after = rosoom_core::edit::DiagramSession::from_drawio(&output).unwrap();
+                assert_eq!(before.pages(), after.pages(), "{name}");
+                println!("retained {name}");
+            } else {
+                assert_eq!(output, bytes, "{name}");
+                println!("warned {name}: {warning}");
+                ui.invoke_quick_save(true);
+                assert!(ui.get_error().is_empty(), "{name}: {}", ui.get_error());
+                assert!(ui.get_save_warning().is_empty(), "{name}");
+                if name == "compressed.drawio" {
+                    assert!(std::fs::read_to_string(&path).unwrap().contains("#123456"));
+                }
+                ui.invoke_quick_save(false);
+                assert!(ui.get_save_warning().is_empty(), "{name}");
+            }
+            // Reopen the writer's output as a new document and make a real edit.
+            let second = editor(Some(&path)).unwrap();
+            second.invoke_insert(0);
+            assert!(second.get_dirty(), "{name}");
+            second.invoke_quick_save(false);
+            assert!(
+                second.get_save_warning().is_empty(),
+                "{name}: {}",
+                second.get_save_warning()
+            );
+            assert!(!second.get_dirty(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn save_keeps_background_tooltip_and_unknown_styles() {
+    i_slint_backend_testing::init_no_event_loop();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("test.drawio");
+    let bytes=br##"<mxfile><diagram name="Plan"><mxGraphModel background="#123456"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="Risk" tooltip="A &amp; B" style="opacity=30;unknownFeature=1;"><mxGeometry x="1" y="1" width="90" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"##;
+    let plain = std::str::from_utf8(bytes)
+        .unwrap()
+        .replace("unknownFeature=1;", "");
+    fs::write(&path, &plain).unwrap();
+    let simple = editor(Some(&path)).unwrap();
+    simple.invoke_quick_save(false);
+    assert!(simple.get_save_warning().is_empty() && simple.get_error().is_empty());
+    let read = |data: &[u8]| rosoom_core::edit::DiagramSession::from_drawio(data).unwrap();
+    assert_eq!(
+        read(plain.as_bytes()).pages(),
+        read(&fs::read(&path).unwrap()).pages()
+    );
+    fs::write(&path, bytes).unwrap();
+    let ui = editor(Some(&path)).unwrap();
+    ui.invoke_insert(0);
+    ui.invoke_quick_save(false);
+    assert!(ui.get_save_warning().is_empty() && ui.get_error().is_empty());
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("unknownFeature=1;"));
+    assert!(saved.contains(r#"tooltip="A &amp; B""#));
+    assert_eq!(
+        read(saved.as_bytes()).pages()[0].background.as_deref(),
+        Some("#123456")
+    );
+}
+
+#[test]
+fn only_warn_when_edited_formatting_would_be_lost() {
+    i_slint_backend_testing::init_no_event_loop();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("formatted.drawio");
+    let bytes = br#"<mxfile custom="data"><diagram name="Plan"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="&lt;b&gt;Risk&lt;/b&gt; tail" style="html=1;"><mxGeometry x="100" y="100" width="90" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+    fs::write(&path, bytes).unwrap();
+    let ui = editor(Some(&path)).unwrap();
+    ui.set_rtl(false);
+    ui.invoke_quick_save(false);
+    assert!(ui.get_save_warning().is_empty() && ui.get_error().is_empty());
+    let baseline = fs::read_to_string(&path).unwrap();
+    assert!(baseline.contains(r#"<mxfile host="Rosoom" custom="data">"#));
+    assert!(baseline.contains("&lt;b&gt;Risk"));
+    click(&ui, 140., 130., false);
+    ui.invoke_edit(Field::Label, "Changed".into());
+    ui.invoke_quick_save(false);
+    assert!(ui.get_save_warning().contains("formatting"));
+    assert!(ui.get_dirty());
+    ui.set_rtl(true);
+    ui.invoke_quick_save(false);
+    assert!(ui.get_save_warning().contains("تنسيقه"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), baseline);
+    ui.invoke_quick_save(true);
+    assert!(!ui.get_dirty() && ui.get_can_undo());
+    ui.invoke_quick_save(false);
+    assert!(ui.get_save_warning().is_empty() && ui.get_error().is_empty());
+}
+
 #[test]
 fn guides_snap_preview_and_commit_and_can_be_disabled() {
     let ui = window();
@@ -814,6 +982,36 @@ fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
         assert_eq!(ui.get_zoom_percent(), 100);
         assert_eq!(ui.get_scale(), 1.);
     }
+}
+
+#[test]
+fn same_file_keeps_layer_names_visibility_locks_and_membership() {
+    use rosoom_core::edit::DiagramSession;
+    let ui = window();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("layers.drawio");
+    ui.invoke_insert(0);
+    ui.invoke_layer_action(1, 0, "Review".into());
+    ui.invoke_insert(1);
+    ui.invoke_layer_action(1, 2, "".into());
+    ui.invoke_layer_action(1, 1, "".into());
+    ui.invoke_write_file(path.to_str().unwrap().into(), false);
+    let read = || DiagramSession::from_drawio(&fs::read(&path).unwrap()).unwrap();
+    let before = read();
+    assert_eq!(before.pages()[0].layers[1].name, "Review");
+    assert!(before.pages()[0].layers[1].hidden && before.pages()[0].layers[1].locked);
+    let reopened = editor(Some(&path)).unwrap();
+    reopened.invoke_command(Command::AddPage);
+    reopened.invoke_quick_save(false);
+    assert!(
+        reopened.get_save_warning().is_empty(),
+        "{}",
+        reopened.get_save_warning()
+    );
+    assert!(!reopened.get_dirty(), "{}", reopened.get_error());
+    let after = read();
+    assert_eq!(after.pages().len(), 2);
+    assert_eq!(before.pages()[0], after.pages()[0]);
 }
 
 #[test]
@@ -1346,6 +1544,104 @@ fn planning_starters_are_searchable_in_both_languages() {
     assert!(!ui.get_templates_open() && ui.get_dirty() && !ui.get_can_undo());
     assert_eq!(ui.get_pages().row_count(), 1);
     assert!(ui.get_nodes() > 0);
+}
+
+#[test]
+fn ctrl_s_saves_in_place_and_the_question_keeps_the_keyboard() {
+    use slint::platform::{Key, WindowEvent};
+    let key = |ui: &EditorWindow, key: Key| keys(ui, &String::from(char::from(key)));
+    let ctrl = |ui: &EditorWindow, letter: &str| {
+        let control: slint::SharedString = Key::Control.into();
+        send(
+            ui,
+            WindowEvent::KeyPressed {
+                text: control.clone(),
+            },
+        );
+        keys(ui, letter);
+        send(ui, WindowEvent::KeyReleased { text: control });
+    };
+    let ui = window();
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("plan.drawio");
+    ui.invoke_insert(0);
+    ui.invoke_write_file(first.to_str().unwrap().into(), false);
+    // The names diagrams.net gives the same file.
+    for name in ["plan.dio", "plan.xml", "plan.drawio"] {
+        let path = dir.path().join(name);
+        if path != first {
+            fs::copy(&first, &path).unwrap();
+        }
+        let ui = editor(Some(&path)).unwrap();
+        ui.set_rtl(false);
+        ui.show().unwrap();
+        ui.invoke_insert(1);
+        // The same key on an Arabic keyboard.
+        ctrl(&ui, "س");
+        assert!(!ui.get_dirty() && !ui.get_dialog_open(), "{name}");
+        assert_eq!(ui.get_save_warning(), "", "{name}");
+        assert_eq!(editor(Some(&path)).unwrap().get_nodes(), 2, "{name}");
+        fs::write(&path, b"another program").unwrap();
+        ui.invoke_insert(2);
+        ctrl(&ui, "s");
+        assert!(ui.get_save_warning().contains("changed on disk"), "{name}");
+        // Neither Delete nor the command field reaches the diagram.
+        key(&ui, Key::Delete);
+        assert_eq!(ui.get_nodes(), 3);
+        // Return is the first answer: a copy, with the file left alone.
+        key(&ui, Key::Return);
+        assert!(ui.get_dialog_open() && ui.get_save_warning().is_empty());
+        key(&ui, Key::Escape);
+        assert_eq!(fs::read(&path).unwrap(), b"another program");
+        ctrl(&ui, "s");
+        key(&ui, Key::Tab);
+        key(&ui, Key::Return);
+        assert!(!ui.get_dirty(), "{name}: {}", ui.get_save_warning());
+        assert_eq!(editor(Some(&path)).unwrap().get_nodes(), 3, "{name}");
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+}
+
+#[test]
+fn an_interrupted_save_is_offered_once_and_opens_here() {
+    use slint::platform::Key;
+    let file = |shapes: i32| {
+        let ui = window();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.drawio");
+        (0..shapes).for_each(|i| ui.invoke_insert(i));
+        ui.invoke_write_file(path.to_str().unwrap().into(), false);
+        fs::read(path).unwrap()
+    };
+    let (now, before) = (file(1), file(2));
+    for (tabs, nodes, stays) in [(0, 2, true), (1, 1, false), (2, 1, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plan.drawio");
+        maktab_kit::store::simulate_interrupted(&path, &now, &before).unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        ui.show().unwrap();
+        ui.invoke_focus_editor();
+        assert!(!ui.get_save_warning().is_empty());
+        let other = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|file| *file != path)
+            .unwrap();
+        for _ in 0..tabs {
+            keys(&ui, &String::from(char::from(Key::Tab)));
+        }
+        keys(&ui, &String::from(char::from(Key::Return)));
+        assert!(ui.get_save_warning().is_empty() && ui.get_error().is_empty());
+        assert_eq!(ui.get_nodes(), nodes);
+        assert_eq!(other.exists(), stays);
+        assert_eq!(fs::read(&path).unwrap(), now);
+        // Opened again, with the Open command: nothing more is asked.
+        ui.invoke_open_file(path.to_str().unwrap().into());
+        assert!(ui.get_save_warning().is_empty() && ui.get_nodes() == 1);
+        ui.invoke_insert(0);
+        ui.invoke_quick_save(false);
+        assert!(!ui.get_dirty(), "{}", ui.get_save_warning());
+    }
 }
 
 #[test]
