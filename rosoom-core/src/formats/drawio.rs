@@ -764,6 +764,7 @@ fn model(
     let mut viewer_outlines = HashMap::new();
     let mut rotations: HashMap<&str, f32> = HashMap::new();
     let mut vertex_meta: HashMap<&str, (f32, bool)> = HashMap::new();
+    let mut poses: HashMap<&str, crate::edit::Pose> = HashMap::new();
     let mut borders: HashMap<&str, (crate::edit::Border, Option<crate::Path>)> = HashMap::new();
     let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
     // Resolve ancestors before painting. A parent may be later in z-order.
@@ -859,6 +860,15 @@ fn model(
             .filter(|r| r.is_finite() && r.abs() > 0.01);
         if let (Some(id), Some(r)) = (field(c, "id").or_else(|| field(wrapper, "id")), rot) {
             rotations.insert(id, r);
+        }
+        let pose = crate::edit::Pose::of(raw);
+        if pose != Default::default()
+            && icon.is_none()
+            && sign.is_none()
+            && !crate::cloud::embedded_logo(raw)
+            && let Some(id) = field(c, "id").or_else(|| field(wrapper, "id"))
+        {
+            poses.insert(id, pose);
         }
         let apply_opacity = |mut col: Color, key: &str| -> Color {
             if let Some(pct) = st
@@ -1090,6 +1100,20 @@ fn model(
         }
     };
 
+    // Where a fixed point is in the box of a mirrored shape.
+    let seen = |id: &str, st: &Style, x_key: &str, at: (f32, f32)| {
+        let Some(pose) = poses.get(id) else {
+            return at;
+        };
+        let off = if x_key == "exitX" {
+            "exitPerimeter"
+        } else {
+            "entryPerimeter"
+        };
+        pose.port(crate::edit::Port::at(at.0, at.1), st.get(off) == Some(&"0"))
+            .drawio_ratio()
+    };
+
     struct RawEdge<'a, 'b> {
         cell: Node<'a, 'b>,
         st: Style<'a>,
@@ -1118,6 +1142,7 @@ fn model(
                 ) && (0.0..=1.0).contains(&rx)
                     && (0.0..=1.0).contains(&ry)
                 {
+                    let (rx, ry) = seen(id, &st, x_key, (rx, ry));
                     let local = (b.x + b.w * rx, b.y + b.h * ry);
                     let pt = if rot.abs() > 0.01 {
                         crate::edit::rotate_point(local, b.center(), rot)
@@ -1207,7 +1232,10 @@ fn model(
             let &nid = vertex_num_ids.get(id)?;
             let &(sw, is_diamond) = vertex_meta.get(id)?;
             let (b, rot) = ep.1?;
-            let port = parse_port(&st, x_key, y_key)?;
+            parse_port(&st, x_key, y_key)?;
+            let ratio = |key: &str| st.get(key).and_then(|v| num(v).ok());
+            let (x, y) = seen(id, &st, x_key, (ratio(x_key)?, ratio(y_key)?));
+            let port = crate::edit::Port::at(x, y);
             Some(crate::arrow::PortAttachment {
                 node_id: nid,
                 is_diamond,
@@ -1233,6 +1261,10 @@ fn model(
                 .cloned()
                 .unwrap_or((crate::edit::Border::Box, None));
             Some(crate::edit::Site {
+                pose: field(c, key)
+                    .and_then(|id| poses.get(id))
+                    .copied()
+                    .unwrap_or_default(),
                 b,
                 turn,
                 border,
@@ -1253,7 +1285,10 @@ fn model(
                 off_border: st.get(off) == Some(&"0"),
                 ..Default::default()
             };
-            (site.fixed(port, fixing), port.is_vertical())
+            (
+                site.fixed(port, fixing),
+                site.seen(port, fixing).is_vertical(),
+            )
         };
         if st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
             && !waypoints.is_empty()

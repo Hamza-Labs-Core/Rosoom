@@ -4,7 +4,10 @@ use anyhow::{Context, Result, bail, ensure};
 use dark::dark_page;
 use rosoom_core::{
     Arrow, Box2, Color,
-    edit::{AlignOp, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port, label_rtl},
+    edit::{
+        AlignOp, DiagramNode, DiagramPage, DiagramSession, Motion, NodeKind, Order, Port, Spread,
+        label_rtl,
+    },
     write,
 };
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedPixelBuffer, VecModel};
@@ -27,6 +30,7 @@ mod cloud_window;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
+mod guides;
 mod label;
 mod letters;
 mod look;
@@ -194,6 +198,9 @@ struct Cursor {
     /// The shape the keyboard points at while connecting.
     pick: Option<u64>,
     drag: Option<Drag>,
+    /// The shapes that the dragged one can line up with. They stay where they
+    /// are during a drag, so they are looked up once.
+    others: std::cell::OnceCell<Vec<Box2>>,
     /// The picture being cropped.
     crop: Option<picture::Cropping>,
     marquee: Option<Point>,
@@ -403,6 +410,9 @@ fn box_view(b: Box2, angle: f32) -> BoxView {
         angle,
     }
 }
+
+/// No guide is shown: a place that no page has.
+const NO_GUIDE: f32 = -1_000_000.;
 
 fn grid_step(ui: &EditorWindow) -> f32 {
     if ui.get_grid() {
@@ -712,6 +722,11 @@ impl Editor {
             .filter(|n| selected.contains(&n.id))
             .collect();
         selection.has_group = members.iter().any(|n| n.group);
+        let [loose, sized, flips, turns] = page.arrangeable(&self.cursor.nodes);
+        selection.can_spread = loose > 2;
+        selection.can_match = sized > 1;
+        selection.can_flip = flips > 0;
+        selection.can_turn = turns > 0;
         if members.len() > 1 {
             let first = members[0];
             selection.multiple = true;
@@ -1092,14 +1107,36 @@ impl Editor {
                 }
                 self.cursor = Cursor::default();
             }
-            Front | Back => {
-                if let Some(&id) = self.cursor.nodes.last() {
-                    if cmd == Front {
-                        self.session.bring_to_front(page, id)?;
-                    } else {
-                        self.session.send_to_back(page, id)?;
-                    }
-                }
+            Front | Forward | Backward | Back => {
+                let order = match cmd {
+                    Front => Order::Front,
+                    Forward => Order::Forward,
+                    Backward => Order::Backward,
+                    _ => Order::Back,
+                };
+                self.session.order_nodes(page, &self.cursor.nodes, order)?;
+            }
+            GapsAcross | GapsDown | CentresAcross | CentresDown => {
+                let how = match cmd {
+                    GapsAcross => Spread::GapsAcross,
+                    GapsDown => Spread::GapsDown,
+                    CentresAcross => Spread::CentresAcross,
+                    _ => Spread::CentresDown,
+                };
+                self.session.spread_nodes(page, &self.cursor.nodes, how)?;
+            }
+            SameWidth | SameHeight | SameSize => {
+                let sides = (cmd != SameHeight, cmd != SameWidth);
+                self.session.match_size(page, &self.cursor.nodes, sides)?;
+            }
+            FlipAcross | FlipDown | TurnLeft | TurnRight => {
+                let motion = match cmd {
+                    FlipAcross => Motion::FlipAcross,
+                    FlipDown => Motion::FlipDown,
+                    TurnLeft => Motion::TurnLeft,
+                    _ => Motion::TurnRight,
+                };
+                self.session.stir_nodes(page, &self.cursor.nodes, motion)?;
             }
             _ => {
                 let op = match cmd {
@@ -1320,62 +1357,13 @@ impl Editor {
         ))
     }
 
-    fn guided(&self, ui: &EditorWindow, d: Drag, p: Point) -> Box2 {
-        let mut b = d.preview(p, grid_step(ui));
-        if !ui.get_guides() || d.handle != (0., 0.) || d.origin == p {
-            return b;
-        }
-        let tolerance = 5. / ui.get_scale().max(0.05);
-        let mut best = [tolerance; 2];
-        let mut delta = [0.; 2];
-        let mut line = [-1.; 2];
-        let mut targets = [b; 2];
-        for n in &self.active().nodes {
-            if self.cursor.nodes.contains(&n.id) || self.active().layers[n.layer].hidden {
-                continue;
-            }
-            let t = rosoom_core::edit::rotated_aabb(n.bounds, n.rotation_deg);
-            for (i, (v, len, w, size)) in [(b.x, b.w, t.x, t.w), (b.y, b.h, t.y, t.h)]
-                .into_iter()
-                .enumerate()
-            {
-                for src in [v, v + len / 2., v + len] {
-                    for dst in [w, w + size / 2., w + size] {
-                        if (dst - src).abs() < best[i] {
-                            best[i] = (dst - src).abs();
-                            delta[i] = dst - src;
-                            line[i] = dst;
-                            targets[i] = t;
-                        }
-                    }
-                }
-            }
-        }
-        b.x += delta[0];
-        b.y += delta[1];
-        let (v, h) = (targets[0], targets[1]);
-        let left = b.x.min(h.x);
-        let top = b.y.min(v.y);
-        ui.set_guide_span(box_view(
-            Box2::new(
-                left,
-                top,
-                (b.x + b.w).max(h.x + h.w) - left,
-                (b.y + b.h).max(v.y + v.h) - top,
-            ),
-            0.,
-        ));
-        ui.set_guide_x(line[0]);
-        ui.set_guide_y(line[1]);
-        b
-    }
-
     /// A press on the drawing that selects, moves or resizes.
     fn select_down(&mut self, ui: &EditorWindow, p: Point, shift: bool) -> Result<()> {
         let page = self.page;
         let scale = ui.get_scale().max(0.05);
         let tolerance = 6. / scale;
         self.cursor.marquee = None;
+        self.cursor.others.take();
         self.cursor.duplicate = ui.get_duplicate_drag();
         let hit = self.session.hit_test_node(page, p.0, p.1);
         // A line drawn across a shape or inside a container can be picked there.
@@ -1832,8 +1820,9 @@ fn clear_drag(ui: &EditorWindow) {
     ui.set_drag_box(Default::default());
     ui.set_drag_art(Default::default());
     ui.set_marquee(Default::default());
-    ui.set_guide_x(-1.);
-    ui.set_guide_y(-1.);
+    ui.set_guide_x(NO_GUIDE);
+    ui.set_guide_y(NO_GUIDE);
+    ui.set_measures(Default::default());
 }
 
 fn set_default_paths(ui: &EditorWindow, editor: &Editor) {

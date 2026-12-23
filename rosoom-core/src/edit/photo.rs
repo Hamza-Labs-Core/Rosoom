@@ -53,7 +53,8 @@ impl DiagramPage {
     pub fn crop_boxes(&self, id: u64) -> Option<(Box2, Box2)> {
         let node = self.nodes.iter().find(|n| n.id == id)?;
         let pic = node.photo()?;
-        Some((pic.whole(node.bounds), pic.rect(node.bounds)))
+        let b = node.bounds;
+        Some((pic.mirrored(pic.whole(b), b), pic.mirrored(pic.rect(b), b)))
     }
 
     /// A page with all of the picture and nothing else.
@@ -61,8 +62,18 @@ impl DiagramPage {
         let (all, _) = self.crop_boxes(id)?;
         let pic = self.nodes.iter().find(|n| n.id == id)?.photo()?;
         let mut page = Page::new("", all.w, all.h);
-        pic.with_style("clipPath", None)
-            .fill(&mut page.items, Box2::new(0., 0., all.w, all.h));
+        let b = Box2::new(0., 0., all.w, all.h);
+        let mut items = Vec::new();
+        pic.with_style("clipPath", None).fill(&mut items, b);
+        page.items = match pic.mirror(b) {
+            Some(transform) => vec![Item::Group {
+                opacity: 1.,
+                transform,
+                clip: None,
+                items,
+            }],
+            None => items,
+        };
         Some(page)
     }
 }
@@ -105,12 +116,14 @@ impl DiagramSession {
         {
             return Ok(false);
         }
+        // The style counts from the picture's own left and top.
+        let own = pic.mirrored(part, all);
         let crop = Crop {
             part: Box2::new(
-                (part.x - all.x) / all.w,
-                (part.y - all.y) / all.h,
-                part.w / all.w,
-                part.h / all.h,
+                (own.x - all.x) / all.w,
+                (own.y - all.y) / all.h,
+                own.w / all.w,
+                own.h / all.h,
             ),
             corners: pic.crop.map_or(Corners::Round(0.), |c| c.corners),
         };

@@ -871,6 +871,94 @@ fn picture_states() {
     }
 }
 
+/// Even gaps, equal sizes, flips and turned selections, at 2x.
+#[test]
+#[ignore = "writes arranging previews; set ROSOOM_SHOTS"]
+fn arrange_states() {
+    use rosoom_slint::Command;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, names) in [
+        ("en", false, ["Orders", "Payments", "Delivery", "Archive"]),
+        ("ar", true, ["الطلبات", "المدفوعات", "التوصيل", "الأرشيف"]),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-arrange-{state}-{theme}.png")),
+                );
+            };
+            for (name, [x, y, w, h]) in names.iter().zip([
+                [80, 100, 130, 70],
+                [310, 100, 130, 70],
+                [600, 240, 130, 70],
+                [120, 320, 170, 90],
+            ]) {
+                ui.invoke_insert(0);
+                for (field, value) in [
+                    (Field::Width, w),
+                    (Field::Height, h),
+                    (Field::X, x),
+                    (Field::Y, y),
+                ] {
+                    ui.invoke_edit(field, value.to_string().into());
+                }
+                ui.invoke_edit(Field::Label, (*name).into());
+            }
+            let click = |x: f32, y: f32, more: bool| {
+                ui.invoke_pointer(Gesture::Down, x, y, more);
+                ui.invoke_pointer(Gesture::Up, x, y, more);
+            };
+            // Beside two others: the gaps are equal, and the tops are level.
+            click(665., 275., false);
+            ui.invoke_pointer(Gesture::Down, 665., 275., false);
+            ui.invoke_pointer(Gesture::Drag, 608., 137., false);
+            assert_eq!(ui.get_measures().row_count(), 2);
+            shot("equal-gaps");
+            ui.invoke_pointer(Gesture::Up, 608., 137., false);
+            // Pulled to the size of another shape.
+            click(165., 365., false);
+            ui.invoke_pointer(Gesture::Down, 290., 410., false);
+            ui.invoke_pointer(Gesture::Drag, 253., 410., false);
+            shot("equal-size");
+            ui.invoke_pointer(Gesture::Up, 253., 410., false);
+            click(145., 135., false);
+            click(375., 135., true);
+            click(605., 135., true);
+            assert!(ui.get_selection().can_spread && ui.get_selection().can_match);
+            shot("several");
+            click(375., 135., false);
+            ui.invoke_edit(Field::Rotation, "30".into());
+            shot("turned");
+            ui.invoke_command(Command::Cancel);
+            // A triangle that points right, and its mirror image below it.
+            for (y, flipped) in [(460, false), (570, true)] {
+                ui.invoke_place_shape("triangle".into(), false, 0., 0.);
+                ui.invoke_edit(Field::X, "340".into());
+                ui.invoke_edit(Field::Y, y.to_string().into());
+                if flipped {
+                    ui.invoke_command(Command::FlipAcross);
+                }
+            }
+            assert!(ui.get_error().is_empty(), "{}", ui.get_error());
+            shot("flipped");
+            ui.hide().unwrap();
+        }
+    }
+}
+
 /// Every state of drawing and attaching a connector, at 2x.
 #[test]
 #[ignore = "writes connector previews; set ROSOOM_SHOTS"]
