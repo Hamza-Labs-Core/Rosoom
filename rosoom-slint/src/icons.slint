@@ -61,6 +61,10 @@ export global DiagramIcons {
     out property <IconShape> decision: { path: "M10 3 L17 10 L10 17 L3 10 Z" };
     /// The curved connector, with its arrowhead.
     out property <IconShape> curve: { path: "M3 15 C10 15 8 5 16 5 M13 2.5 L16.5 5 L13 7.5", mirrored: "M17 15 C10 15 12 5 4 5 M7 2.5 L3.5 5 L7 7.5" };
+    /// The text at the top, in the middle or at the bottom of its shape.
+    out property <IconShape> text-top: { path: "M3 3 H17 M5.5 7.5 H14.5 M5.5 11.5 H11.5" };
+    out property <IconShape> text-middle: { path: "M3 3 H17 M3 17 H17 M5.5 8 H14.5 M5.5 12 H11.5" };
+    out property <IconShape> text-bottom: { path: "M3 17 H17 M5.5 8.5 H14.5 M5.5 12.5 H11.5" };
     /// Smart guides: two shapes on one line.
     out property <IconShape> guides: { path: "M10 2 V4 M10 6 V8 M10 10 V12 M10 14 V16 M10 18 V18.5 M3 5 H7 V9 H3 Z M13 11 H17 V15 H13 Z" };
 }

@@ -91,7 +91,12 @@ fn many_labels_change_in_one_step_and_survive_a_file() {
 fn a_title_keeps_its_second_line_and_a_bold_label_gets_none() {
     let mut s = DiagramSession::new_blank(1200., 900.).unwrap();
     let id = s
-        .add_node(0, NodeKind::RoundedRect, Box2::new(0., 0., 200., 90.), "A\nB")
+        .add_node(
+            0,
+            NodeKind::RoundedRect,
+            Box2::new(0., 0., 200., 90.),
+            "A\nB",
+        )
         .unwrap();
     assert!(s.pages()[0].nodes[0].headline);
     let texts = |s: &DiagramSession| {

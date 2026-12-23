@@ -115,6 +115,49 @@ export component HeadButton inherits Rectangle {
     Tooltip { width: 100%; height: 100%; text: root.text; hovered: hit.has-hover; }
 }
 
+/// A field that opens a list to choose from.
+export component PickButton inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> enabled: true;
+    in property <bool> open;
+    callback clicked;
+    height: 32px; border-radius: 6px;
+    opacity: root.enabled ? 1 : 0.4;
+    background: root.open ? Tokens.accent-soft : Look.field;
+    border-width: 1px; border-color: key.has-focus ? Tokens.focus : root.open ? Tokens.accent : hit.has-hover ? Tokens.border-control : Look.field-border;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-enabled: root.enabled;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-expand => { if root.enabled { root.clicked(); } }
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    name := Text {
+        x: Tokens.rtl ? parent.width - self.width - 8px : 8px;
+        width: self.preferred-width; text: root.label; color: Tokens.ink-body; font-size: 11.5px;
+        vertical-alignment: center; accessible-role: none;
+    }
+    Text {
+        x: Tokens.rtl ? 26px : name.width + 13px; width: parent.width - name.width - 39px;
+        text: root.value; color: Tokens.ink; font-size: 12px; overflow: elide;
+        horizontal-alignment: Tokens.rtl ? left : right; vertical-alignment: center; accessible-role: none;
+    }
+    Path {
+        x: Tokens.rtl ? 9px : parent.width - 18px; y: 13px; width: 9px; height: 6px;
+        viewbox-width: 9; viewbox-height: 6; commands: "M1 1 L4.5 4.5 L8 1"; stroke: Tokens.ink-body; stroke-width: 1.5px; fill: transparent;
+    }
+    key := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " || e.text == Key.DownArrow { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 /// One line of a menu: the name at the start, the shortcut at the end.
 export component MenuRow inherits Rectangle {
     in property <string> label;

@@ -261,36 +261,61 @@ impl DiagramEdge {
 }
 
 impl DiagramPage {
+    /// How these labels look. Those that [`Self::typeface`] has nothing for
+    /// are left out.
+    pub fn typefaces(&self, labels: &[Lettering]) -> Vec<Typeface> {
+        if let [one] = labels {
+            return self.typeface(*one).into_iter().collect();
+        }
+        // Look each one up only once, as there may be thousands.
+        let nodes: std::collections::HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n)).collect();
+        let edges: std::collections::HashMap<_, _> = self.edges.iter().map(|e| (e.id, e)).collect();
+        let faces = labels.iter().filter_map(|whose| match whose {
+            Lettering::Shape(id) => nodes.get(id).and_then(|n| n.typeface()),
+            Lettering::Line(id, label) => edges.get(id).and_then(|e| e.typeface(*label)),
+        });
+        faces.collect()
+    }
+
     /// How a label looks. None when there is no such label, or it cannot have
     /// one: a group.
     pub fn typeface(&self, whose: Lettering) -> Option<Typeface> {
         match whose {
-            Lettering::Shape(id) => {
-                let n = self.nodes.iter().find(|n| n.id == id && !n.group)?;
-                let (text, ..) = n.caption_text(n.bounds, &n.label);
-                Some(Typeface::of(&text, n.aligns()))
-            }
-            Lettering::Line(id, label) => {
-                let e = self.edges.iter().find(|e| e.id == id)?;
-                let text = match label {
-                    None => TextBox {
-                        runs: e.runs.to_vec(),
-                        size: e.label_size(),
-                        font: e.label_font(),
-                        bold: e.font_style & BOLD != 0,
-                        italic: e.font_style & ITALIC != 0,
-                        underline: e.font_style & UNDERLINE != 0,
-                        color: e.label_color.unwrap_or(INK),
-                        ..TextBox::default()
-                    },
-                    Some(id) => {
-                        let l = e.labels.iter().find(|l| l.id == id)?;
-                        l.text_box(e, (0., 0.)).0
-                    }
-                };
-                Some(Typeface::of(&text, false))
-            }
+            Lettering::Shape(id) => self.nodes.iter().find(|n| n.id == id)?.typeface(),
+            Lettering::Line(id, label) => self.edges.iter().find(|e| e.id == id)?.typeface(label),
         }
+    }
+}
+
+impl DiagramNode {
+    fn typeface(&self) -> Option<Typeface> {
+        if self.group {
+            return None;
+        }
+        let (text, ..) = self.caption_text(self.bounds, &self.label);
+        Some(Typeface::of(&text, self.aligns()))
+    }
+}
+
+impl DiagramEdge {
+    fn typeface(&self, label: Option<u64>) -> Option<Typeface> {
+        let text = match label {
+            None => TextBox {
+                runs: self.runs.to_vec(),
+                size: self.label_size(),
+                font: self.label_font(),
+                bold: self.font_style & BOLD != 0,
+                italic: self.font_style & ITALIC != 0,
+                underline: self.font_style & UNDERLINE != 0,
+                color: self.label_color.unwrap_or(INK),
+                ..TextBox::default()
+            },
+            Some(id) => {
+                let l = self.labels.iter().find(|l| l.id == id)?;
+                l.text_box(self, (0., 0.)).0
+            }
+        };
+        Some(Typeface::of(&text, false))
     }
 }
 

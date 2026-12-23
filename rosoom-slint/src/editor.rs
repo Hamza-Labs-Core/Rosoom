@@ -28,6 +28,7 @@ mod connect;
 #[path = "dark.rs"]
 mod dark;
 mod label;
+mod letters;
 mod look;
 mod saving;
 #[path = "shape_window.rs"]
@@ -661,6 +662,7 @@ impl Editor {
         ui.set_awaiting_target(self.cursor.link.is_some());
         let mut selection = self.selection();
         self.look_selection(ui, &mut selection);
+        self.letter_selection(&mut selection);
         if let Some(n) = self.node()
             && !n.source_style.is_empty()
             && selection.resource_type.is_empty()
@@ -1163,6 +1165,12 @@ impl Editor {
                 rtl,
             );
         }
+        if matches!(
+            field,
+            Field::Font | Field::TextSize | Field::TextAlign | Field::TextAnchor
+        ) {
+            return self.edit_letters(field, value);
+        }
         ensure!(!s.text_box || field != Field::Weight, "text has no stroke");
         if self.cursor.edge.is_some() {
             return self.edit_look(field, value);
@@ -1211,6 +1219,9 @@ impl Editor {
 
     fn paint(&mut self, field: Field, c: Color) -> Result<()> {
         let page = self.page;
+        if field == Field::Ink {
+            return self.retype(rosoom_core::edit::Retype::Color(c));
+        }
         if self.cursor.edge.is_some() {
             return self.wear(&[rosoom_core::edit::Restyle::Color(c)]);
         }
@@ -1220,10 +1231,7 @@ impl Editor {
                 .set_selection_stroke(page, &self.cursor.nodes, c);
         }
         let node = self.node().context("select node")?;
-        ensure!(
-            node.kind != NodeKind::TextBox || field == Field::Ink,
-            "text only supports ink"
-        );
+        ensure!(node.kind != NodeKind::TextBox, "text only supports ink");
         let id = node.id;
         match field {
             Field::Fill => {
@@ -1231,7 +1239,6 @@ impl Editor {
                     .set_node_style(page, id, Some((c[3] > 0).then_some(c)), None, None)
             }
             Field::Stroke => self.session.set_node_style(page, id, None, Some(c), None),
-            Field::Ink => self.session.set_node_ink(page, id, c),
             _ => bail!("unknown swatch"),
         }
     }
