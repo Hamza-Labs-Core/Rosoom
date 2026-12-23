@@ -51,11 +51,11 @@ The status bar says **Partial preview: this drawing is very complex.** Rosoom sh
 
 The message is: *Could not complete the action. Check the values or choose a new filename.*
 
-- If a file with that name is already there, choose another name. Rosoom never replaces a file.
+- If a file with that name is already there, choose another name. **Save as** and **Export** never replace a file.
 - Rosoom does not save inside its own program folder. Choose a folder such as Documents.
 - An SVG or PNG path works in **Export** only, not in **Save as**.
 - Check that the folder exists and that you may write in it.
 
 ## Nothing helps
 
-When you report a problem, add the version of Rosoom and the file type. On Windows, the version is shown next to Rosoom in **Installed apps**.
+When you report a problem, add the version of Rosoom and the file type. To copy the version, open **About Rosoom** from the command field and choose **Copy version**.

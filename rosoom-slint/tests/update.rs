@@ -460,6 +460,26 @@ fn editor_about_opens_from_the_command_field_and_checks_for_updates() {
             );
             key(ui.window(), Key::Return);
             pump();
+            // The version is shown, and copying it leaves the dialog open. The
+            // test answers for the clipboard, which belongs to the computer.
+            let (version, copy, copied, failed) = if rtl {
+                ("الإصدار ", "نسخ رقم الإصدار", "تم النسخ", "تعذّر النسخ")
+            } else {
+                ("Version ", "Copy version", "Copied", "Could not copy")
+            };
+            let version = format!("{version}{}", env!("CARGO_PKG_VERSION"));
+            assert!(find(ui.window(), &version).is_some(), "{version}");
+            // The licence has room to be read, above the buttons.
+            let licence = find(ui.window(), "Kubernetes · Apache 2.0").unwrap();
+            let check = find(ui.window(), &t.get_check_for_updates()).unwrap();
+            assert!(check.1 - licence.1 > 70., "{licence:?} {check:?}");
+            for (works, answer) in [(true, copied), (false, failed)] {
+                ui.on_copy_version(move || works);
+                assert!(find(ui.window(), answer).is_none(), "{answer}");
+                click(ui.window(), copy);
+                pump();
+                assert!(find(ui.window(), answer).is_some(), "{answer}");
+            }
             // The dialog's own button starts the check and closes the dialog.
             click(ui.window(), &t.get_check_for_updates());
             wait_until(Duration::from_secs(5), || {
@@ -735,6 +755,75 @@ fn unsaved_changes_are_asked_about_and_saving_goes_on_with_the_update() {
         wait_until(Duration::from_secs(5), || !ui.window().is_visible());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
         assert_eq!(brought_back(ui, &saved_cfg, "0.2.0").unwrap().0, safe_doc);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+/// "Save" in the question of an update writes to the open file, and the update
+/// waits while the user decides about a file that another program changed.
+#[test]
+fn saving_for_an_update_replaces_the_open_file_and_asks_first_if_it_changed() {
+    run_on_ui_thread(|| {
+        let dir = unique_test_dir("save-open-file");
+        let cfg = test_config(&dir);
+        let saved_cfg = cfg.clone();
+        let file = dir.join("plan.drawio");
+        std::fs::write(&file, sample_drawio_xml()).unwrap();
+
+        let backend = ScriptedBackend::new(
+            move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
+            move |_staged, _lang| Ok(()),
+        );
+        let ui = editor_with_updater(Some(&file), cfg, false, backend.clone()).unwrap();
+        ui.show().unwrap();
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        ui.set_rtl(false);
+        ui.invoke_check_updates();
+        wait_until(Duration::from_secs(5), || {
+            ui.get_update_phase() == UpdatePhase::Available
+        });
+        ui.invoke_insert(0);
+        assert!(ui.get_dirty());
+        let elsewhere = sample_drawio_xml().replace("Box", "Changed elsewhere");
+        std::fs::write(&file, &elsewhere).unwrap();
+
+        // Leaving the question about the changed file cancels the update.
+        let t = ui.global::<KitText>();
+        click(ui.window(), &t.get_update_now());
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
+        pump();
+        click(ui.window(), "Save");
+        assert!(!ui.get_save_warning().is_empty() && !ui.get_dialog_open());
+        for _ in 0..50 {
+            pump();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(ui.get_asking_update(), "the update waits for the answer");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), elsewhere);
+        pump();
+        key(ui.window(), Key::Escape);
+        assert!(ui.get_save_warning().is_empty());
+        wait_until(Duration::from_secs(5), || {
+            ui.get_update_phase() == UpdatePhase::Blocked
+        });
+        assert!(ui.get_dirty() && !ui.get_asking_update());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), elsewhere);
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+
+        // Replacing it saves to the same file, and the update goes on.
+        click(ui.window(), &t.get_update_retry());
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
+        pump();
+        click(ui.window(), "Save");
+        pump();
+        click(ui.window(), "Replace anyway");
+        assert!(!ui.get_dirty() && ui.get_save_warning().is_empty());
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.contains("Box") && saved != sample_drawio_xml());
+        wait_until(Duration::from_secs(5), || !ui.window().is_visible());
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(brought_back(ui, &saved_cfg, "0.2.0").unwrap().0, file);
 
         let _ = std::fs::remove_dir_all(&dir);
     });

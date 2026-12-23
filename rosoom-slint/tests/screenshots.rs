@@ -254,6 +254,33 @@ fn view_only_and_open(locale: &str, rtl: bool, file: &str, name: &str) {
         ui.invoke_open_file(bad.to_str().unwrap().into());
         std::fs::remove_file(bad).unwrap();
         shot(&ui, "open-failed");
+        // The two questions of a save.
+        ui.set_error("".into());
+        ui.set_save_warning(
+            if rtl {
+                "سيفقد النص الذي عدّلته تنسيقه."
+            } else {
+                "The text you edited will lose its formatting."
+            }
+            .into(),
+        );
+        ui.invoke_focus_editor();
+        shot(&ui, "save-replace");
+        ui.set_save_warning("".into());
+        ui.hide().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(file);
+        let now = std::fs::read(edited.join(file)).unwrap();
+        maktab_kit::store::simulate_interrupted(&path, &now, b"before").unwrap();
+        let ui = window(&path);
+        // The window opens in Arabic. Ask again in the language of the picture.
+        let document = maktab_kit::store::Document::from_input(&path, now.clone());
+        std::fs::remove_dir_all(folder.path()).unwrap();
+        std::fs::create_dir(folder.path()).unwrap();
+        maktab_kit::store::simulate_interrupted(&path, &now, b"before").unwrap();
+        let found = document.take_recovery(rtl).unwrap();
+        ui.invoke_offer_recovered(found.message(rtl).into());
+        shot(&ui, "save-recovered");
         ui.hide().unwrap();
     }
     std::fs::remove_file(viewed).unwrap();
@@ -845,5 +872,34 @@ fn dark_page() {
         ui.invoke_toggle_page_color();
         capture(&ui, &dir.join(format!("dark-page-{locale}-white@2x.png")));
         ui.hide().unwrap();
+    }
+}
+
+/// About Rosoom, with the version and its copy button.
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn about_window() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    for (locale, rtl) in [("en", false), ("ar", true)] {
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.show().unwrap();
+            let window = ui.window();
+            let size = PhysicalSize::new(2880, 1800);
+            window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+            window.set_size(size);
+            window.dispatch_event(WindowEvent::Resized {
+                size: size.to_logical(2.),
+            });
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            ui.invoke_open_about();
+            capture(&ui, &dir.join(format!("about-{locale}-{mode}@2x.png")));
+            ui.hide().unwrap();
+        }
     }
 }
