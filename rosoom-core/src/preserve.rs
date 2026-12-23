@@ -190,8 +190,11 @@ fn style_parts(style: &str) -> BTreeMap<&str, &str> {
         .collect()
 }
 fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
+    let moved = |end: &str| old.attribute(end) != new.attribute(end);
     if old.attribute("style") == new.attribute("style")
         && old.attribute("value") == new.attribute("value")
+        && !moved("source")
+        && !moved("target")
     {
         return;
     }
@@ -214,6 +217,16 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
         && b.get("html") != Some(&"1")
     {
         delta.insert("html", Some("0"));
+    }
+    // An end that was moved drops all that the file said about its old place,
+    // also what had no meaning while that end was free.
+    for (end, prefix) in [("source", "exit"), ("target", "entry")] {
+        if moved(end) || delta.keys().any(|k| k.starts_with(prefix)) {
+            let old = style_parts(input).into_keys();
+            for key in old.filter(|k| k.starts_with(prefix)) {
+                delta.entry(key).or_insert(b.get(key).copied());
+            }
+        }
     }
     if delta.is_empty() {
         return;
