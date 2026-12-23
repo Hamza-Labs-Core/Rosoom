@@ -305,7 +305,7 @@ pub(crate) fn has_rule(html: &str) -> bool {
     })
 }
 
-fn css<'a>(attrs: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+fn css(attrs: &str) -> impl Iterator<Item = (&str, &str)> {
     attr(attrs, "style")
         .unwrap_or_default()
         .split(';')
@@ -684,14 +684,14 @@ pub(crate) fn replace_text(
     }
     // Several rows changed: one after the other.
     let mut rows: Vec<&str> = old.split('\n').collect();
-    let mut last = None;
+    let mut last: Option<(std::sync::Arc<str>, Vec<Run>)> = None;
     for (i, row) in new.split('\n').enumerate() {
         if rows[i] == row {
             continue;
         }
         let from = rows.join("\n");
         rows[i] = row;
-        let raw = last.as_ref().map_or(raw, |(html, _): &(_, _)| html);
+        let raw = last.as_ref().map_or(raw, |(html, _)| html);
         last = Some(replace_part(raw, &from, &rows.join("\n"))?);
     }
     last

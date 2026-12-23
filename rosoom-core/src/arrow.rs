@@ -183,7 +183,10 @@ fn drawio_head(kind: Arrow, filled: bool, size: f32, w: f32) -> Option<(f32, f32
     // The length, the width and the distance of a hollow head, and how much its
     // border adds at the back and at both sides together.
     let (long, wide, back, behind, beside) = match kind {
-        Arrow::Diamond => (side, side, 0.7071, 0.7071, 1.4142),
+        Arrow::Diamond => {
+            let corner = std::f32::consts::FRAC_1_SQRT_2;
+            (side, side, corner, corner, 2. * corner)
+        }
         Arrow::DiamondThin => (side, side * 0.588, 0.9862, 0.9862, 1.042),
         Arrow::Triangle | Arrow::Block | Arrow::Classic | Arrow::Open => {
             (side, side, 1.118, 0.5, 1.618)
