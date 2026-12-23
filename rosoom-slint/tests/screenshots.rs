@@ -851,6 +851,36 @@ fn connector_states() {
                 shot(&format!("bent-{state}"));
                 ui.invoke_command(Command::RouteReset);
             }
+            // Labels and looks: typing, dragging, arrowheads, several lines.
+            ui.invoke_command(Command::RouteCurved);
+            let key = |text: slint::SharedString| {
+                let window = ui.window();
+                window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+                window.dispatch_event(WindowEvent::KeyReleased { text });
+            };
+            for letter in (if rtl { "نسخة 2" } else { "Copy 2" }).chars() {
+                key(letter.into());
+            }
+            assert!(ui.get_typing_open());
+            shot("label-typing");
+            key(slint::platform::Key::Return.into());
+            shot("label");
+            let held = ui.get_label_boxes().row_data(0).unwrap();
+            let (hx, hy) = (held.left + held.w / 2., held.top + held.h / 2.);
+            ui.invoke_pointer(Gesture::Down, hx, hy, false);
+            ui.invoke_pointer(Gesture::Drag, hx + 60., hy + 24., false);
+            assert!(!ui.get_held_label().is_empty());
+            shot("label-held");
+            ui.invoke_pointer(Gesture::Up, hx + 60., hy + 24., false);
+            shot("label-moved");
+            ui.invoke_command(Command::EndArrow);
+            assert_eq!(ui.get_heads_open(), 2);
+            shot("heads");
+            ui.invoke_choose_head(false, 11);
+            shot("head");
+            ui.invoke_command(Command::SelectLines);
+            assert!(ui.get_selection().lines > 2);
+            shot("several");
             ui.hide().unwrap();
         }
     }
