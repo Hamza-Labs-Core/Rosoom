@@ -3022,8 +3022,8 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.9.15"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=78ce4d939aeb57d721583f263ec637a97b3ad8ce#78ce4d939aeb57d721583f263ec637a97b3ad8ce"
+version = "0.9.21"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=023ad2fe5c6d041a49a8c7a1a804f7f8191b46cc#023ad2fe5c6d041a49a8c7a1a804f7f8191b46cc"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -3047,7 +3047,7 @@ dependencies = [
 [[package]]
 name = "maktab-print"
 version = "0.9.13"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=78ce4d939aeb57d721583f263ec637a97b3ad8ce#78ce4d939aeb57d721583f263ec637a97b3ad8ce"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=023ad2fe5c6d041a49a8c7a1a804f7f8191b46cc#023ad2fe5c6d041a49a8c7a1a804f7f8191b46cc"
 dependencies = [
  "hayro",
  "image",
@@ -3234,8 +3234,8 @@ dependencies = [
 
 [[package]]
 name = "nosos-text"
-version = "0.1.9"
-source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=dd99505fecb474f29cdb7685ac7dfb56e2e451c0#dd99505fecb474f29cdb7685ac7dfb56e2e451c0"
+version = "0.1.31"
+source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=27655c7f6f542e208345f7a178364813c0578929#27655c7f6f542e208345f7a178364813c0578929"
 dependencies = [
  "fontdb",
  "hyphenation",
@@ -4338,7 +4338,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.32"
+version = "0.1.37"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4346,6 +4346,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "html-escape",
+ "image",
  "libc",
  "nosos-text",
  "percent-encoding",
@@ -4361,7 +4362,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.32"
+version = "0.1.37"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4374,7 +4375,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-sets"
-version = "0.1.32"
+version = "0.1.37"
 dependencies = [
  "anyhow",
  "rosoom-core",
@@ -4386,11 +4387,10 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.32"
+version = "0.1.37"
 dependencies = [
  "anyhow",
  "arboard",
- "base64 0.22.1",
  "i-slint-backend-testing",
  "i-slint-core",
  "maktab-kit",

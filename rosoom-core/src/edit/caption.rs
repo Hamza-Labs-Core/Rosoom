@@ -113,7 +113,7 @@ pub struct EdgeLabel {
     pub(crate) size: (Option<f32>, Option<f32>),
 }
 
-fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
     style
         .split(';')
         .filter_map(|part| part.split_once('='))
@@ -122,7 +122,10 @@ fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
         .next_back()
 }
 
-fn set_style(style: &mut String, key: &str, value: Option<&str>) {
+pub(crate) fn set_style(style: &mut String, key: &str, value: Option<&str>) {
+    if style_value(style, key) == value {
+        return;
+    }
     let mut kept: Vec<String> = style
         .split(';')
         .filter(|part| !part.is_empty() && part.split_once('=').is_none_or(|(k, _)| k != key))
@@ -202,6 +205,9 @@ impl EdgeLabel {
             color: ink,
             ..TextBox::default()
         };
+        let mut look = text.clone();
+        crate::formats::drawio::label_style(&mut look, &self.style, None);
+        let tw = look.natural_width().max(tw);
         let (w, h) = ((tw + 12.).max(120.), (th + 8.).max(28.));
         text.bounds = Box2::new(at.0 - w / 2., at.1 - h / 2., w, h);
         let turn = style_value(&self.style, "rotation")
@@ -213,12 +219,14 @@ impl EdgeLabel {
             _ => None,
         };
         let from = sized.is_none().then_some(at);
-        let turn = turn + crate::formats::drawio::label_style(&mut text, &self.style, from);
         if let Some((w, h)) = sized {
             // draw.io puts the corner of a label with a size there.
-            text.bounds.x += at.0 - (text.bounds.x + text.bounds.w / 2.) + w / 2.;
-            text.bounds.y += at.1 - (text.bounds.y + text.bounds.h / 2.) + h / 2.;
+            text.bounds = Box2::new(at.0, at.1, w, h.max(th));
         }
+        let turn = turn + crate::formats::drawio::label_style(&mut text, &self.style, from);
+        // It is broken into lines only where the file says so.
+        let wrap = edge.sleek || style_value(&self.style, "whiteSpace") == Some("wrap");
+        text.no_wrap |= sized.is_some() && !wrap;
         (text, turn)
     }
 
@@ -230,8 +238,43 @@ impl EdgeLabel {
 
 /// The part of the page that the letters of a label take, without the empty
 /// room around them.
-pub(crate) fn letters(text: &TextBox) -> Box2 {
-    let (w, h) = crate::arrow::estimate_label_size(&text.text, text.size);
+pub(crate) fn ink(text: &TextBox) -> Box2 {
+    let (_, h) = crate::arrow::estimate_label_size(&text.text, text.size);
+    let mut w = text.drawn().width;
+    if !text.no_wrap {
+        w = w.min(text.bounds.w);
+    }
+    reaching(placed(text, w, h), text, 0.)
+}
+
+/// The box of a text made as tall as its letters and this room around them.
+/// Arabic ones can go further down than the usual height of a line.
+fn reaching(mut b: Box2, text: &TextBox, room: f32) -> Box2 {
+    let (top, end) = text.letters_reach();
+    let bottom = (b.y + b.h).max(end + room);
+    b.y = b.y.min(top - room);
+    b.h = bottom - b.y;
+    b
+}
+
+/// The part of a line that its label hides. draw.io's own letters are often
+/// wider than the ones of the font that stands in for theirs, so its lines
+/// keep the usual room, or more if these letters need it.
+pub(crate) fn letters(text: &TextBox, sleek: bool) -> Box2 {
+    let b = ink(text);
+    if sleek {
+        return b;
+    }
+    let (mut usual, h) = crate::arrow::estimate_label_size(&text.text, text.size);
+    if !text.no_wrap {
+        // Broken into lines, it is never wider than its box.
+        usual = usual.min(text.bounds.w);
+    }
+    reaching(placed(text, usual.max(b.w + 1.), h), text, 0.75)
+}
+
+/// Where text of this size stands in its box.
+fn placed(text: &TextBox, w: f32, h: f32) -> Box2 {
     let b = text.bounds;
     let x = match text.align {
         Align::Left => b.x,
@@ -279,21 +322,35 @@ impl DiagramEdge {
         }
     }
 
+    /// The file wants the line drawn behind the label too.
+    pub(crate) fn uncut(&self) -> bool {
+        style_value(&self.hang, "labelBackgroundColor") == Some("none")
+    }
+
     /// The connector's own label with its place on the line at `at`.
     pub(crate) fn own_box(&self, at: Point) -> TextBox {
         let size = self.label_size();
         let (tw, th) = crate::arrow::estimate_label_size(&self.label, size);
-        let (w, h) = ((tw + 12.).max(120.), (th + 8.).max(28.));
+        let bits = |bit: u8| self.font_style & bit != 0;
         let mut text = TextBox {
             align: Align::Center,
             anchor: Anchor::Middle,
-            bounds: Box2::new(at.0 - w * 0.5, at.1 - h * 0.5, w, h),
             text: self.label.clone(),
+            runs: self.runs.to_vec(),
             size,
+            font: self.label_font(),
+            bold: bits(1),
+            italic: bits(2),
+            underline: bits(4),
+            rtl: self.rtl,
             ..TextBox::default()
         };
+        let tw = text.natural_width().max(tw);
+        let (w, h) = ((tw + 12.).max(120.), (th + 8.).max(28.));
+        text.bounds = Box2::new(at.0 - w * 0.5, at.1 - h * 0.5, w, h);
         if !self.hang.is_empty() {
             crate::formats::drawio::label_style(&mut text, &self.hang, Some(at));
+            (text.italic, text.underline) = (bits(2), bits(4));
         }
         text
     }
@@ -366,7 +423,7 @@ impl DiagramPage {
         Some(LabelSpot {
             edge,
             label,
-            bounds: rotated_aabb(letters(&text), turn),
+            bounds: rotated_aabb(ink(&text), turn),
         })
     }
 
@@ -417,7 +474,7 @@ impl ResolvedConnector {
             .map(|c| LabelSpot {
                 edge,
                 label: c.label,
-                bounds: rotated_aabb(letters(&c.text), c.angle),
+                bounds: rotated_aabb(ink(&c.text), c.angle),
             })
             .collect()
     }

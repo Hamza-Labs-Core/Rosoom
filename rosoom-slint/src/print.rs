@@ -464,10 +464,10 @@ impl Surface for OnCanvas<'_, '_> {
         line: &rosoom_render::Line,
         x: f32,
         y: f32,
-        color: &dyn Fn(&rosoom_render::Glyph) -> Color,
+        look: &dyn Fn(&rosoom_render::Glyph) -> (Color, f32),
     ) {
         let clusters = Clusters::new(line.glyphs.iter().map(|g| g.byte), line.range.end);
-        for run in line.glyphs.chunk_by(|a, b| color(a) == color(b)) {
+        for run in line.glyphs.chunk_by(|a, b| look(a) == look(b)) {
             let glyphs: Vec<Glyph> = run
                 .iter()
                 .filter_map(|g| {
@@ -482,8 +482,15 @@ impl Surface for OnCanvas<'_, '_> {
                     })
                 })
                 .collect();
-            let ink = Paint::Solid(color(&run[0]));
-            self.0.text(text, &glyphs, &clusters, &ink);
+            let (color, lean) = look(&run[0]);
+            if lean != 0. {
+                // Leaned over about the baseline.
+                self.0.push_transform([1., 0., -lean, 1., lean * y, 0.]);
+            }
+            self.0.text(text, &glyphs, &clusters, &Paint::Solid(color));
+            if lean != 0. {
+                self.0.pop();
+            }
         }
     }
     fn pixels(&mut self, rgba: &Arc<[u8]>, size: (u32, u32), b: Box2) {

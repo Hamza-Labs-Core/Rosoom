@@ -27,11 +27,11 @@ permissions:
 jobs:
   release:
     # kit-ref must name the same Maktab-Kit ref as `uses:`.
-    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@v0.9.15
+    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@v0.9.19
     permissions:
       contents: write
     with:
-      kit-ref: v0.9.15
+      kit-ref: v0.9.19
       app-name: Rosoom
       app-name-ar: رسوم
       package: rosoom-slint
@@ -42,6 +42,8 @@ jobs:
       icon: assets/rosoom.ico
       logo: assets/logo.png
       accent: '#06b6d4'
+      # All the app keeps is in `%LOCALAPPDATA%\Rosoom`, and no drawing is.
+      delete-data: true
       publish-feed: true
       feed-public-key: packaging/release.pub
       publish: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish) }}

@@ -6,37 +6,51 @@ use nosos_text::ttf_parser::{GlyphId, OutlineBuilder};
 /// bytes with [`FontRegistry::register`] before laying out labels.
 pub struct LocalText;
 
+/// How far a letter leans, for its height: a font without letters of its own
+/// for italic text is slanted.
+pub(crate) fn slant(t: &TextBox, glyph: &Glyph) -> f32 {
+    let run = glyph.span.and_then(|i| t.runs.get(i));
+    let italic = t.italic || run.is_some_and(|r| r.italic);
+    let own = || glyph.font.try_face().is_none_or(|f| f.is_italic());
+    if italic && !own() { 0.2 } else { 0. }
+}
+
 // Font outlines are y-up in font units. Map them directly to the page baseline.
 struct Outline<'a> {
     path: &'a mut PathBuilder,
     x: f32,
     y: f32,
     scale: f32,
+    /// For a font without letters of its own for italic text.
+    slant: f32,
+}
+impl Outline<'_> {
+    fn x(&self, x: f32, y: f32) -> f32 {
+        self.x + (x + y * self.slant) * self.scale
+    }
 }
 impl OutlineBuilder for Outline<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
-        self.path
-            .move_to(self.x + x * self.scale, self.y - y * self.scale)
+        self.path.move_to(self.x(x, y), self.y - y * self.scale)
     }
     fn line_to(&mut self, x: f32, y: f32) {
-        self.path
-            .line_to(self.x + x * self.scale, self.y - y * self.scale)
+        self.path.line_to(self.x(x, y), self.y - y * self.scale)
     }
     fn quad_to(&mut self, a: f32, b: f32, x: f32, y: f32) {
         self.path.quad_to(
-            self.x + a * self.scale,
+            self.x(a, b),
             self.y - b * self.scale,
-            self.x + x * self.scale,
+            self.x(x, y),
             self.y - y * self.scale,
         )
     }
     fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
         self.path.cubic_to(
-            self.x + a * self.scale,
+            self.x(a, b),
             self.y - b * self.scale,
-            self.x + c * self.scale,
+            self.x(c, d),
             self.y - d * self.scale,
-            self.x + x * self.scale,
+            self.x(x, y),
             self.y - y * self.scale,
         )
     }
@@ -75,11 +89,8 @@ impl TextEngine for LocalText {
                 }
             };
             for glyph in line.glyphs {
-                let mut color = glyph
-                    .span
-                    .and_then(|i| t.runs.get(i))
-                    .and_then(|r| r.color)
-                    .unwrap_or(t.color);
+                let run = glyph.span.and_then(|i| t.runs.get(i));
+                let mut color = run.and_then(|r| r.color).unwrap_or(t.color);
                 color[3] = t.color[3];
                 if color != ink {
                     flush(&mut path, ink);
@@ -87,6 +98,7 @@ impl TextEngine for LocalText {
                 }
                 let face = glyph.font.try_face().context("no fonts registered")?;
                 let mut outline = Outline {
+                    slant: slant(t, &glyph),
                     path: &mut path,
                     x: left + glyph.x,
                     y: baseline + glyph.y,

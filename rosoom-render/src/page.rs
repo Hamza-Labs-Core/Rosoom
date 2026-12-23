@@ -64,7 +64,15 @@ pub trait Surface {
     fn fill(&mut self, path: &Path, ink: &Ink, even_odd: bool);
     fn stroke(&mut self, path: &Path, ink: &Ink, pen: &Pen);
     /// One line of `text`. The glyphs lie from `x`, on the baseline `y`.
-    fn text(&mut self, text: &str, line: &Line, x: f32, y: f32, color: &dyn Fn(&Glyph) -> Color);
+    /// `look` has the colour of a glyph and how far it leans, for its height.
+    fn text(
+        &mut self,
+        text: &str,
+        line: &Line,
+        x: f32,
+        y: f32,
+        look: &dyn Fn(&Glyph) -> (Color, f32),
+    );
     /// Rows of premultiplied red, green, blue and opacity over a rectangle.
     fn pixels(&mut self, rgba: &Arc<[u8]>, size: (u32, u32), bounds: Box2);
 }
@@ -195,13 +203,14 @@ impl Walker<'_> {
             color[3] = t.color[3];
             color
         };
+        let look = |g: &Glyph| (color(g), text::slant(t, g));
         for (i, line) in lines.iter().enumerate() {
             let left = match t.align {
                 Align::Left => b.x,
                 Align::Center => b.center().0 - line.width / 2.,
                 Align::Right => b.x + b.w - line.width,
             };
-            self.on.text(&t.text, line, left, baseline, &color);
+            self.on.text(&t.text, line, left, baseline, &look);
             if t.underline
                 && line.width > 0.
                 && let Some(rect) =

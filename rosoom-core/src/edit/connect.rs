@@ -40,6 +40,46 @@ pub struct Route {
 }
 
 impl Route {
+    /// The pieces of the line outside these boxes.
+    pub fn outside(&self, boxes: &[Box2]) -> Vec<Vec<Point>> {
+        let (mut runs, mut run) = (Vec::new(), Vec::new());
+        for w in self.points.windows(2) {
+            let on = |t: f32| {
+                (
+                    w[0].0 + (w[1].0 - w[0].0) * t,
+                    w[0].1 + (w[1].1 - w[0].1) * t,
+                )
+            };
+            let mut hidden: Vec<_> = boxes
+                .iter()
+                .filter_map(|b| crate::arrow::segment_clip_aabb(w[0], w[1], *b))
+                .collect();
+            hidden.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut at = 0.;
+            for (from, to) in hidden {
+                if from > at {
+                    if run.is_empty() {
+                        run.push(on(at));
+                    }
+                    run.push(on(from));
+                }
+                if !run.is_empty() {
+                    runs.push(std::mem::take(&mut run));
+                }
+                at = to.max(at);
+            }
+            if at < 1. {
+                if run.is_empty() {
+                    run.push(on(at));
+                }
+                run.push(w[1]);
+            }
+        }
+        runs.push(run);
+        runs.retain(|run| run.len() > 1);
+        runs
+    }
+
     /// How far a place is from the line.
     pub fn distance(&self, p: Point) -> f32 {
         self.points
@@ -79,6 +119,17 @@ pub(crate) enum Border {
 
 impl Border {
     pub fn of(style: &str) -> Self {
+        // A border that the style names, or that a style it names brings. Most
+        // name none, and this runs for every shape of a file.
+        if style.contains("perimeter=") || style.contains("ellipse") {
+            match super::caption::style_value(style, "perimeter") {
+                Some("ellipsePerimeter") => return Self::Ellipse,
+                Some("rhombusPerimeter") => return Self::Diamond,
+                Some("rectanglePerimeter") => return Self::Box,
+                None if style.split(';').any(|name| name == "ellipse") => return Self::Ellipse,
+                _ => {}
+            }
+        }
         match crate::shapes::key(style) {
             // A cloud meets its connectors on the ellipse around it, there too.
             "ellipse" | "cloud" => Self::Ellipse,
@@ -121,8 +172,60 @@ impl Border {
     }
 }
 
+/// How a shape stands in its own box: draw.io's `direction`, then its flips.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Pose {
+    /// Left and right change places, and top and bottom.
+    pub flip: (bool, bool),
+    /// Quarter turns to the right that fixed points take with the shape.
+    turns: u8,
+    /// Fixed points on the border are mirrored with the shape as well.
+    carried: bool,
+}
+
+impl Pose {
+    pub fn of(style: &str) -> Self {
+        if !style.contains("flip") && !style.contains("direction=") {
+            return Self::default();
+        }
+        let is = |key: &str, value: &str| super::caption::style_value(style, key) == Some(value);
+        Self {
+            flip: (is("flipH", "1"), is("flipV", "1")),
+            turns: match super::caption::style_value(style, "direction") {
+                _ if is("anchorPointDirection", "0") => 0,
+                Some("south") => 1,
+                Some("west") => 2,
+                Some("north") => 3,
+                _ => 0,
+            },
+            carried: is("legacyAnchorPoints", "0"),
+        }
+    }
+
+    /// The place in the box that a fixed point of the style means.
+    pub fn port(self, port: Port, off_border: bool) -> Port {
+        if self == Self::default() || matches!(port, Port::Center | Port::Floating) {
+            return port;
+        }
+        let (mut x, mut y) = port.drawio_ratio();
+        for _ in 0..self.turns {
+            (x, y) = (1. - y, x);
+        }
+        if self.carried || off_border {
+            if self.flip.0 {
+                x = 1. - x;
+            }
+            if self.flip.1 {
+                y = 1. - y;
+            }
+        }
+        Port::at(x, y)
+    }
+}
+
 /// A shape as its connectors see it.
 pub(crate) struct Site {
+    pub pose: Pose,
     pub b: Box2,
     pub turn: f32,
     pub border: Border,
@@ -150,7 +253,14 @@ impl Site {
             .flatten()
             .and_then(|g| g.layers.into_iter().next())
             .map(|layer| layer.path);
+        let pose = match &n.picture {
+            // Logos and signs always stand as they were drawn.
+            _ if n.cloud_style.is_some() => Pose::default(),
+            Some(pic) => pic.pose,
+            None => n.source_style.pose(),
+        };
         Self {
+            pose,
             b: n.bounds,
             turn: n.rotation_deg,
             border,
@@ -177,8 +287,18 @@ impl Site {
         }
     }
 
-    /// Where a fixed point is on the page.
+    /// The place in the box that a fixed end is on.
+    pub fn seen(&self, port: Port, fixing: Fixing) -> Port {
+        self.pose.port(port, fixing.off_border)
+    }
+
+    /// Where a fixed end is on the page.
     pub fn fixed(&self, port: Port, fixing: Fixing) -> Point {
+        self.placed(self.seen(port, fixing), fixing)
+    }
+
+    /// Where a place in the box is on the page.
+    fn placed(&self, port: Port, fixing: Fixing) -> Point {
         let mut at = self.anchor(port);
         let (x, y) = port.drawio_ratio();
         if !fixing.off_border
@@ -192,6 +312,11 @@ impl Site {
             at = self.meet(at);
         }
         (at.0 + fixing.dx, at.1 + fixing.dy)
+    }
+
+    /// The middle of a side of the box.
+    pub fn side(&self, port: Port) -> Point {
+        self.placed(port, Fixing::default())
     }
 
     /// The side that faces a direction on the page.
@@ -228,7 +353,7 @@ impl Site {
         let b = self.b;
         let side = |d: Point| {
             let port = self.facing(d);
-            (port, self.fixed(port, Fixing::default()))
+            (port, self.side(port))
         };
         let on_border = |to: Point| {
             let at = self.meet(to);
@@ -434,6 +559,7 @@ pub(crate) fn met_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> Met {
         let site = sites[i]?;
         if port != Port::Floating {
             let at = site.fixed(port, fixings[i]);
+            let port = site.seen(port, fixings[i]);
             return Some(End { id, port, at });
         }
         let j = 1 - i;

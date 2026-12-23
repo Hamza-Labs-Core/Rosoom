@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Offline draw.io pictures. No file, URL or nested image resolver.
-use crate::{Box2, Item, SvgTree, TextBox};
+use crate::{Box2, Item, SvgTree, TextBox, crop::Crop};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use image::{ImageDecoder, metadata::Orientation};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,11 +32,19 @@ pub(crate) struct Picture {
     pad: f32,
     preserve: bool,
     position: i8,
+    /// draw.io's `clipPath`, as it is written.
+    pub clip: Option<Arc<str>>,
+    pub crop: Option<Crop>,
+    /// Its proportions stay when it is resized.
+    pub fixed: bool,
+    pub pose: crate::edit::Pose,
 }
 #[derive(Default)]
 pub(crate) struct Budget {
     bytes: usize,
+    /// Pixels kept for the screen, and those that were read for them.
     pixels: u64,
+    decoded: u64,
     count: usize,
 }
 pub(crate) fn source(raw: &str) -> Option<(&str, &str)> {
@@ -49,6 +58,12 @@ pub(crate) fn source(raw: &str) -> Option<(&str, &str)> {
 const MIB: usize = 1024 * 1024;
 const LIMIT: &str = "Image limit exceeded / تجاوزت الصورة الحد المسموح";
 const INVALID: &str = "Damaged image / بيانات الصورة تالفة";
+/// All pictures of a file together, for the screen: 128 MB.
+const SHOWN_PIXELS: u64 = 32 * 1024 * 1024;
+/// Every picture gets this much, however many there are before it.
+const LEAST_PIXELS: u64 = 64 * 64;
+/// A small file can hold huge empty pictures, which take long to read.
+const READ_PIXELS: u64 = 256 * 1024 * 1024;
 const UNSUPPORTED: &str = "Unsupported format / تنسيق غير مدعوم";
 const UNSAFE: &str = "SVG refused / تعذّرت قراءة الصورة المتجهة";
 
@@ -73,6 +88,9 @@ fn raster(mime: &str, bytes: &[u8]) -> Result<tiny_skia::Pixmap> {
         )?;
         return tiny_skia::Pixmap::decode_png(bytes).context(INVALID);
     }
+    if !matches!(mime, "data:image/jpeg" | "data:image/jpg") {
+        return other(mime, bytes);
+    }
     use zune_jpeg::{
         JpegDecoder,
         zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
@@ -88,11 +106,46 @@ fn raster(mime: &str, bytes: &[u8]) -> Result<tiny_skia::Pixmap> {
     let (w, h) = decoder.dimensions().context(INVALID)?;
     dimensions(w as u32, h as u32)?;
     let rgba = decoder.decode().map_err(|_| anyhow::anyhow!(INVALID))?;
-    tiny_skia::Pixmap::from_vec(
-        rgba,
-        tiny_skia::IntSize::from_wh(w as u32, h as u32).context(INVALID)?,
+    // Phones write a photo as the sensor saw it, and say how to turn it.
+    let turn = decoder
+        .exif()
+        .and_then(|exif| Orientation::from_exif_chunk(exif))
+        .unwrap_or(Orientation::NoTransforms);
+    pixmap(
+        image::RgbaImage::from_raw(w as u32, h as u32, rgba).context(INVALID)?,
+        turn,
     )
-    .context(INVALID)
+}
+
+/// The first picture of a GIF, a WebP or a BMP file.
+fn other(mime: &str, bytes: &[u8]) -> Result<tiny_skia::Pixmap> {
+    let format = match mime {
+        "data:image/gif" => image::ImageFormat::Gif,
+        "data:image/webp" => image::ImageFormat::WebP,
+        _ => image::ImageFormat::Bmp,
+    };
+    let reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    let mut decoder = reader.into_decoder().context(INVALID)?;
+    let (w, h) = decoder.dimensions();
+    dimensions(w, h)?;
+    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let picture = image::DynamicImage::from_decoder(decoder).context(INVALID)?;
+    pixmap(picture.into_rgba8(), turn)
+}
+
+fn pixmap(picture: image::RgbaImage, turn: Orientation) -> Result<tiny_skia::Pixmap> {
+    let mut picture = image::DynamicImage::from(picture);
+    picture.apply_orientation(turn);
+    let (w, h) = (picture.width(), picture.height());
+    let mut rgba = picture.into_rgba8().into_raw();
+    for p in rgba.as_chunks_mut::<4>().0 {
+        if p[3] < 255 {
+            let c = tiny_skia::ColorU8::from_rgba(p[0], p[1], p[2], p[3]).premultiply();
+            *p = [c.red(), c.green(), c.blue(), c.alpha()];
+        }
+    }
+    tiny_skia::Pixmap::from_vec(rgba, tiny_skia::IntSize::from_wh(w, h).context(INVALID)?)
+        .context(INVALID)
 }
 
 impl Budget {
@@ -110,7 +163,13 @@ impl Budget {
         ensure!(
             matches!(
                 mime,
-                "data:image/svg+xml" | "data:image/png" | "data:image/jpeg" | "data:image/jpg"
+                "data:image/svg+xml"
+                    | "data:image/png"
+                    | "data:image/jpeg"
+                    | "data:image/jpg"
+                    | "data:image/gif"
+                    | "data:image/webp"
+                    | "data:image/bmp"
             ),
             UNSUPPORTED
         );
@@ -125,7 +184,7 @@ impl Budget {
             LIMIT
         );
         ensure!(
-            self.bytes + payload.len() <= 64 * MIB && self.count < 1024,
+            self.bytes + payload.len() <= crate::MAX_DOCUMENT_BYTES && self.count < 1024,
             LIMIT
         );
         self.bytes += payload.len();
@@ -140,16 +199,22 @@ impl Budget {
                 crate::cloud::read_svg(&bytes).context(UNSAFE)?,
             ));
         }
-        ensure!(self.pixels < 32 * 1024 * 1024, LIMIT);
+        ensure!(self.decoded < READ_PIXELS, LIMIT);
         let original = raster(mime, &bytes)?;
         let (w, h) = (original.width(), original.height());
+        self.decoded += u64::from(w) * u64::from(h);
+        // With many pictures, the later ones are shown with fewer pixels.
+        let most = if self.pixels < SHOWN_PIXELS / 2 {
+            4_194_304
+        } else {
+            (SHOWN_PIXELS.saturating_sub(self.pixels) / 16).max(LEAST_PIXELS)
+        } as f32;
         let scale = (4096. / w.max(h) as f32)
-            .min((4194304. / (w * h) as f32).sqrt())
+            .min((most / (w * h) as f32).sqrt())
             .min(1.);
         let width = ((w as f32 * scale).floor() as u32).max(1);
         let height = ((h as f32 * scale).floor() as u32).max(1);
         self.pixels += u64::from(width) * u64::from(height);
-        ensure!(self.pixels <= 32 * 1024 * 1024, LIMIT);
         let reduced = if scale < 1. {
             let mut out = tiny_skia::Pixmap::new(width, height).context(LIMIT)?;
             let paint = tiny_skia::PixmapPaint {
@@ -174,10 +239,12 @@ impl Budget {
             rgba: reduced.take().into(),
             ratio: w as f32 / h as f32,
             original: bytes.into(),
-            mime: if mime == "data:image/png" {
-                "image/png"
-            } else {
-                "image/jpeg"
+            mime: match mime {
+                "data:image/png" => "image/png",
+                "data:image/gif" => "image/gif",
+                "data:image/webp" => "image/webp",
+                "data:image/bmp" => "image/bmp",
+                _ => "image/jpeg",
             },
         })
     }
@@ -239,10 +306,76 @@ impl Budget {
                 Some("bottom") => 1,
                 _ => 0,
             },
+            clip: get("clipPath").map(Into::into),
+            crop: get("clipPath").and_then(Crop::read),
+            fixed: get("aspect") == Some("fixed"),
+            pose: crate::edit::Pose::of(raw),
         }))
     }
 }
 impl Picture {
+    /// The same picture with another value in its style.
+    pub fn with_style(&self, key: &str, value: Option<&str>) -> Self {
+        let mut style = self.style.to_string();
+        crate::edit::set_style(&mut style, key, value);
+        let mut new = self.clone();
+        new.style = style.into();
+        match key {
+            "clipPath" => {
+                new.clip = value.map(Into::into);
+                new.crop = value.and_then(Crop::read);
+            }
+            "aspect" => new.fixed = value == Some("fixed"),
+            "flipH" | "flipV" | "legacyAnchorPoints" => {
+                new.pose = crate::edit::Pose::of(&new.style)
+            }
+            _ => {}
+        }
+        new
+    }
+    /// What mirrors the picture in its box. A message is never mirrored.
+    pub fn mirror(&self, b: Box2) -> Option<crate::Transform> {
+        let (across, down) = self.pose.flip;
+        let (x, y) = b.center();
+        (self.is_shown() && (across || down)).then(|| {
+            crate::Transform::from_row(
+                if across { -1. } else { 1. },
+                0.,
+                0.,
+                if down { -1. } else { 1. },
+                if across { 2. * x } else { 0. },
+                if down { 2. * y } else { 0. },
+            )
+        })
+    }
+    /// Where a part of the picture is in a box that mirrors it, or the other
+    /// way around.
+    pub fn mirrored(&self, part: Box2, b: Box2) -> Box2 {
+        let mut out = part;
+        if self.is_shown() {
+            if self.pose.flip.0 {
+                out.x = 2. * b.x + b.w - part.x - part.w;
+            }
+            if self.pose.flip.1 {
+                out.y = 2. * b.y + b.h - part.y - part.h;
+            }
+        }
+        out
+    }
+    /// Its pixels are here, not only a link or a message.
+    pub fn is_shown(&self) -> bool {
+        matches!(self.content, Content::Svg(_) | Content::Raster { .. })
+    }
+    /// Where all of it is drawn, also what a crop hides.
+    pub fn whole(&self, b: Box2) -> Box2 {
+        let shown = self.rect(b);
+        match self.crop {
+            Some(crop) if self.label => crop.whole(shown),
+            Some(crop) => self.fit(crop.whole(shown)),
+            None => shown,
+        }
+    }
+    /// The part of the page that it takes.
     pub fn rect(&self, b: Box2) -> Box2 {
         if self.label {
             let w = self.size.0.min(b.w).max(0.01);
@@ -259,6 +392,12 @@ impl Picture {
                 h,
             );
         }
+        if self.crop.is_some() && self.is_shown() {
+            return b;
+        }
+        self.fit(b)
+    }
+    fn fit(&self, b: Box2) -> Box2 {
         if !self.preserve {
             return b;
         }
@@ -298,7 +437,38 @@ impl Picture {
         Box2::new(b.x, b.y + (area - height) / 2., b.w, height)
     }
     pub fn place(&self, items: &mut Vec<Item>, bounds: Box2) {
-        let b = self.rect(bounds);
+        let Some(transform) = self.mirror(bounds) else {
+            return self.place_upright(items, bounds);
+        };
+        let mut inner = Vec::new();
+        self.place_upright(&mut inner, bounds);
+        items.push(Item::Group {
+            opacity: 1.,
+            transform,
+            clip: None,
+            items: inner,
+        });
+    }
+    fn place_upright(&self, items: &mut Vec<Item>, bounds: Box2) {
+        let shown = self.rect(bounds);
+        let clip = self
+            .crop
+            .filter(|_| self.is_shown())
+            .and_then(|crop| crop.outline(shown));
+        if clip.is_none() {
+            return self.fill(items, shown);
+        }
+        let mut inner = Vec::new();
+        self.fill(&mut inner, self.whole(bounds));
+        items.push(Item::Group {
+            opacity: 1.,
+            transform: crate::Transform::identity(),
+            clip,
+            items: inner,
+        });
+    }
+    /// Draw all of it into a box.
+    pub fn fill(&self, items: &mut Vec<Item>, b: Box2) {
         match &self.content {
             Content::Svg(tree) => items.push(Item::Group {
                 opacity: 1.,
@@ -368,7 +538,7 @@ mod tests {
     #[test]
     fn cumulative_payload_limit_is_local() {
         let mut budget = Budget {
-            bytes: 64 * MIB - 1,
+            bytes: crate::MAX_DOCUMENT_BYTES - 1,
             ..Default::default()
         };
         let picture = budget
@@ -377,6 +547,56 @@ mod tests {
         assert!(
             matches!(&picture.content,Content::Unavailable(message) if message.contains(LIMIT))
         );
+    }
+    #[test]
+    fn many_pictures_are_all_shown() {
+        let png = tiny_skia::Pixmap::new(2048, 2048)
+            .unwrap()
+            .encode_png()
+            .unwrap();
+        let raw = format!(
+            "shape=image;image=data:image/png,{};",
+            STANDARD.encode(&png)
+        );
+        let mut budget = Budget::default();
+        let widths: Vec<u32> = (0..40)
+            .map(|_| match budget.read(&raw).unwrap().content {
+                Content::Raster { width, .. } => width,
+                _ => 0,
+            })
+            .collect();
+        assert_eq!(widths[..4], [2048; 4]);
+        assert!(widths.iter().all(|w| *w >= 256), "{widths:?}");
+        assert!(budget.pixels <= SHOWN_PIXELS);
+        for _ in 0..20 {
+            budget.read(&raw).unwrap();
+        }
+        assert!(budget.pixels <= SHOWN_PIXELS);
+    }
+    #[test]
+    fn a_crop_shows_only_its_part() {
+        let png = tiny_skia::Pixmap::new(40, 20)
+            .unwrap()
+            .encode_png()
+            .unwrap();
+        let raw = format!(
+            "shape=image;aspect=fixed;clipPath=inset(0% 50% 0% 0%);image=data:image/png,{};",
+            STANDARD.encode(&png)
+        );
+        let picture = Budget::default().read(&raw).unwrap();
+        assert!(picture.fixed);
+        let b = Box2::new(10., 10., 20., 20.);
+        assert_eq!(picture.rect(b), b);
+        assert_eq!(picture.whole(b), Box2::new(10., 10., 40., 20.));
+        let mut items = Vec::new();
+        picture.place(&mut items, b);
+        let [Item::Group { clip, .. }] = items.as_slice() else {
+            panic!()
+        };
+        assert_eq!(clip.as_ref().unwrap().bounds().width(), 20.);
+        let plain = picture.with_style("clipPath", None);
+        assert!(plain.crop.is_none() && !plain.style.contains("clipPath"));
+        assert!(plain.style.contains("image=data:image/png,"));
     }
     #[test]
     fn large_picture_has_smaller_display_pixels_and_keeps_original_bytes() {

@@ -33,6 +33,20 @@ fn session(name: &str) -> DiagramSession {
     DiagramSession::from_drawio(&std::fs::read(sample(name)).unwrap()).unwrap()
 }
 
+/// Large slanted labels, whose font has no letters of its own for them.
+fn slanted() -> DiagramSession {
+    let cell = |id: u8, y: u32, text: &str| {
+        format!(
+            r#"<mxCell id="{id}" value="{text}" style="rounded=0;fontFamily=Alexandria;fontSize=90;fontStyle=2" vertex="1" parent="1"><mxGeometry x="20" y="{y}" width="620" height="160" as="geometry"/></mxCell>"#
+        )
+    };
+    let cells = cell(2, 20, "Hillside") + &cell(3, 220, "الطلبات");
+    let xml = format!(
+        r#"<mxfile><diagram id="a" name="A"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+    );
+    DiagramSession::from_drawio(xml.as_bytes()).unwrap()
+}
+
 fn build(paper: &Paper, setup: &Setup) -> Printout {
     paper.build(setup, &Cancel::default()).unwrap()
 }
@@ -59,8 +73,12 @@ fn a_page_is_the_drawing_on_screen() {
         ("orders-ar", &["عنقود الطلبات", "موازن الحمل"][..]),
         ("web-ar", &[][..]),
         ("example", &[][..]),
+        ("slanted", &["Hillside", "الطلبات"][..]),
     ] {
-        let drawing = session(&format!("{name}.drawio"));
+        let drawing = match name {
+            "slanted" => slanted(),
+            _ => session(&format!("{name}.drawio")),
+        };
         let page = &drawing.pages()[0];
         let paper = Paper::new(&drawing, 0, name).unwrap();
         // One sheet, as large as the drawing.

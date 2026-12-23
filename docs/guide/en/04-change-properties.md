@@ -9,7 +9,19 @@ Select a shape or a connector. The inspector shows its properties. If nothing is
 - Choose **Label left to right** or **Label right to left** under **Direction** to set the reading direction of the text.
 - Some shapes have a second line. Type it under **Subtitle**.
 
-Labels update as you type. You cannot choose the font, size or alignment of a label.
+Labels update as you type.
+
+## Text
+
+Under **Text**, choose how the letters look. It works for one shape or connector, and for all that are selected:
+
+- **Font** opens a list where each name is written in its own font. Fonts that only the file uses come last.
+- **Size** takes a number from 1 to 256. Press <kbd>Enter</kbd>.
+- **Bold**, **Italic** and **Underline**, or <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd> and <kbd>Ctrl+U</kbd>.
+- **Text left**, **Text centre** and **Text right**, and **Text at the top**, **in the middle** and **at the bottom**, place the text in its shape. They are not shown for text that has its own place, such as the name under an icon or the label of a connector.
+- A swatch colours the text.
+
+A change is for the whole label. Where the selected labels differ, the field is empty. With one connector selected, it changes the label you clicked. With several, it changes all their labels.
 
 ## Size and position
 
@@ -17,17 +29,18 @@ Under **Geometry**, type a number and press <kbd>Enter</kbd>:
 
 - **X** and **Y** place the shape on the page.
 - **W** and **H** set its width and height.
-- **Rotation °** turns it.
+- **Rotation °** turns it. The buttons below it flip the shape, turn it by 90° and move it forward or backward. See [Flip and turn](05-select-copy-and-align.md#flip-and-turn).
+- **Lock proportions**, beside **Geometry**, keeps the width and the height in step whenever the size changes. It is on for new pictures and works for several shapes at once.
 
 When several shapes are selected, **X** and **Y** move them together, and **W** and **H** only show the size.
 
-A group cannot be turned. The field says: *Ungroup shapes to rotate them.* An official logo always stays upright.
+A group turns by 90° with the buttons, not by any angle. The field says: *Ungroup shapes to rotate them.* An official logo always stays upright.
 
 ## Colours
 
 - **Outline** takes a colour as six hex digits, such as `1F4E79`.
 - Under **Fill**, choose a swatch for the inside of the shape. A text box has no fill or line.
-- Under **Ink**, choose a swatch for the text.
+- Under **Text**, choose a swatch for the text.
 - Under **Stroke**, choose a swatch for the line, and type a **Width**.
 
 The swatches are **Black**, **Grey**, **Blue**, **Purple**, **Green**, **Orange**, **White** and **No fill**.
@@ -38,7 +51,7 @@ A rounded rectangle has **Corner radius**. Type a number and press <kbd>Enter</k
 
 ## Several shapes selected
 
-With two or more shapes selected, the inspector shows **N shapes selected**, **Selection position** and **Shared dimensions**. You can set the line colour for all of them at once, but not the fill or the text colour.
+With two or more shapes selected, the inspector shows **N shapes selected**, **Selection position** and **Shared dimensions**. You can set the line colour and everything under **Text** for all of them at once, but not the fill.
 
 ## When a value is refused
 
