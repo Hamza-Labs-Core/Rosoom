@@ -11,6 +11,7 @@ pub mod layout;
 pub mod panel;
 pub mod photo;
 pub mod picture;
+mod placeholders;
 mod preserve;
 pub mod shapes;
 pub mod templates;

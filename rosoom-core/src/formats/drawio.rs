@@ -46,7 +46,14 @@ pub fn load(d: &mut Document, root: Node) -> Result<()> {
 }
 pub(super) fn load_cached(d: &mut Document, root: Node, cache: &HashMap<&str, &str>) -> Result<()> {
     let mut images = crate::embedded::Budget::default();
-    visit_models(root, |m, name| model(d, m, name, &mut images, cache))
+    let vars = crate::placeholders::file_vars(root);
+    let count = root.children().filter(|n| tag(*n) == "diagram").count();
+    let mut number = 0;
+    visit_models(root, |m, name| {
+        number += 1;
+        let page = crate::placeholders::Page::new(name, number, count.max(1), &vars);
+        model(d, m, &page, &mut images, cache)
+    })
 }
 
 fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> Result<()> {
@@ -127,7 +134,7 @@ fn style(s: &str) -> Style<'_> {
         .filter_map(|pair| pair.split_once('='))
         .collect()
 }
-fn content(raw: &str, html: bool) -> (String, Vec<crate::label::Run>) {
+pub(crate) fn content(raw: &str, html: bool) -> (String, Vec<crate::label::Run>) {
     if !html || (raw.len() <= 4096 && !raw.contains(['<', '&', '\n'])) {
         return (raw.to_owned(), Vec::new());
     }
@@ -302,18 +309,18 @@ pub(crate) fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (
     }
     pts[pts.len() - 1]
 }
+#[allow(clippy::too_many_arguments)]
 fn edge_label(
     p: &mut Page,
     c: Node,
+    filled: Option<String>,
     points: &[(f32, f32)],
     stroke: &mut Stroke,
     spatial: Option<&crate::arrow::SpatialIndex<'_>>,
     self_edge_idx: Option<usize>,
     cache: &HashMap<&str, &str>,
 ) -> Result<()> {
-    let Some(raw) = field(c, "value") else {
-        return Ok(());
-    };
+    let raw = filled.as_deref().unwrap_or_else(|| cell_label(c));
     let st = style(field(c, "style").unwrap_or(""));
     let (text, runs) = display_label(raw, &st, cache);
     if text.trim().is_empty() {
@@ -486,13 +493,19 @@ fn artwork(raw: &str, key: &str) -> (Option<&'static crate::cloud::Icon>, Option
 fn model(
     d: &mut Document,
     m: Node,
-    name: &str,
+    place: &crate::placeholders::Page,
     images: &mut crate::embedded::Budget,
     cache: &HashMap<&str, &str>,
 ) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
+    let fields = crate::placeholders::Fields::capture(m, |_, id| Some(id.into()));
+    let shown = |cell: Node| -> Option<String> {
+        fields
+            .as_ref()?
+            .fill(cell_id(cell)?, cell_label(cell), place)
+    };
     let mut p = Page::new(
-        name,
+        place.name,
         val(m, "pageWidth", 850.)?,
         val(m, "pageHeight", 1100.)?,
     );
@@ -749,7 +762,8 @@ fn model(
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
         }
-        let value = cell_label(c);
+        let filled = shown(c);
+        let value = filled.as_deref().unwrap_or_else(|| cell_label(c));
         if icon.is_some() || sign.is_some() || product.is_some() || picture.is_some() {
             // Picture::caption reserves the image-side spacing already.
             if picture.as_ref().is_some_and(|image| image.label) {
@@ -1168,7 +1182,7 @@ fn model(
 
     let need_spatial = staged.iter().any(|e| {
         e.stroke.sleek
-            && (field(e.cell, "value").is_some_and(|v| !v.trim().is_empty())
+            && (!cell_label(e.cell).trim().is_empty()
                 || field(e.cell, "id").is_some_and(|id| labels.contains_key(id)))
     });
     let node_boxes: Vec<Box2> = if need_spatial {
@@ -1202,6 +1216,7 @@ fn model(
         let _ = edge_label(
             &mut captions,
             e.cell,
+            shown(e.cell),
             &e.points,
             &mut st_tmp,
             spatial.as_ref(),
@@ -1217,6 +1232,7 @@ fn model(
                 let _ = edge_label(
                     &mut captions,
                     child,
+                    shown(child),
                     &e.label_pts,
                     &mut st_tmp,
                     spatial.as_ref(),
