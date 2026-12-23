@@ -8,6 +8,7 @@ import base64
 import sys
 import unittest
 import urllib.parse
+import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
 
@@ -122,6 +123,31 @@ class CompareTests(unittest.TestCase):
         lines_xml, has_edges2 = compare._transform_drawio_xml(mxfile, "lines")
         self.assertTrue(has_edges2)
         self.assertIn(b"fillColor=none", lines_xml)
+
+    def test_the_gap_at_a_line_label_is_kept(self) -> None:
+        model = (
+            '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+            '<mxCell id="n" value="Shape" style="rounded=1;" vertex="1" parent="1"/>'
+            '<mxCell id="e" value="&lt;font color=&quot;red&quot; style=&quot;color: rgb(1, 2, 3)&quot;&gt;Yes&lt;/font&gt;"'
+            ' style="html=1;fontColor=#ff0000;labelBackgroundColor=#ffff00;" edge="1" parent="1"/>'
+            '<mxCell id="f" value="part" style="edgeLabel;html=1;" vertex="1" parent="e"/>'
+            '<mxCell id="b" value="bare" style="labelBackgroundColor=none;" edge="1" parent="1"/>'
+            "</root></mxGraphModel>"
+        ).encode()
+        for mode in ("notext", "lines"):
+            xml, _ = compare._transform_drawio_xml(model, mode)
+            cells = {c.attrib["id"]: c.attrib for c in ET.fromstring(xml).iter("mxCell")}
+            for cell in ("e", "f"):
+                style = cells[cell]["style"]
+                self.assertIn("labelBackgroundColor=#ffffff;", style)
+                self.assertIn("fontColor=#ffffff;", style)
+                self.assertNotIn("pacity=0", style)
+            self.assertEqual(
+                cells["e"]["value"],
+                '<font color="#ffffff" style="color: #ffffff">Yes</font>',
+            )
+            for cell in ("n", "b"):
+                self.assertIn("textOpacity=0;labelBackgroundColor=none;", cells[cell]["style"])
 
 
 if __name__ == "__main__":

@@ -26,7 +26,8 @@ fn ink(page: &Page, item: &Item) -> Rect {
     ink_bounds(&layer, &LocalText).expect("letters")
 }
 
-/// The labels that a line of the page runs through.
+/// The labels that a line of the page runs through, and all there is to know
+/// about the place where it does.
 fn struck(page: &Page) -> Vec<String> {
     let mut lines = page.clone();
     lines.background = None;
@@ -46,19 +47,45 @@ fn struck(page: &Page) -> Vec<String> {
     for item in &page.items {
         let Item::Text(t) = item else { continue };
         let b = ink(page, item);
-        let mut ys = b.top().floor() as u32..(b.bottom().ceil() as u32).min(h);
-        if ys.any(|y| {
-            (b.left().floor() as u32..(b.right().ceil() as u32).min(w))
-                .any(|x| mask.pixmap.pixel(x, y).unwrap().alpha() > 12)
-        }) {
-            found.push(t.text.clone());
+        let xs = b.left().floor() as u32..(b.right().ceil() as u32).min(w);
+        let ys = b.top().floor() as u32..(b.bottom().ceil() as u32).min(h);
+        let hits: Vec<_> = ys
+            .flat_map(|y| xs.clone().map(move |x| (x, y)))
+            .map(|(x, y)| (x, y, mask.pixmap.pixel(x, y).unwrap().alpha()))
+            .filter(|hit| hit.2 > 12)
+            .collect();
+        if hits.is_empty() {
+            continue;
         }
+        let mut told = format!(
+            "\n{:?}: {} pixels of a line (x, y, alpha), first {:?}, last {:?}\n  ink {b:?}\n  box {:?}, font {:?} {}, rtl {:?}, no_wrap {}, {} lines",
+            t.text,
+            hits.len(),
+            &hits[..hits.len().min(6)],
+            hits.last(),
+            t.bounds,
+            t.font,
+            t.size,
+            t.rtl,
+            t.no_wrap,
+            t.shaped_lines().map_or(0, |l| l.len()),
+        );
+        for line in &lines.items {
+            if let Item::Connector { points, stroke } = line {
+                told += &format!(
+                    "\n  line {points:?}, width {}, sleek {}, {:?}\n  gap {:?}, more {:?}",
+                    stroke.width, stroke.sleek, stroke.curve, stroke.label_gap, stroke.gaps,
+                );
+            }
+        }
+        found.push(told);
     }
     found
 }
 
 #[test]
 fn a_line_never_runs_through_its_own_label() {
+    let mut found = vec![];
     for kind in [
         RouteKind::Straight,
         RouteKind::RightAngled,
@@ -80,22 +107,26 @@ fn a_line_never_runs_through_its_own_label() {
             for along in [-0.5, 0.5] {
                 s.add_label(0, edge, on(along), text).unwrap();
             }
-            let check = |s: &DiagramSession| {
+            let mut check = |s: &DiagramSession, moved: bool| {
                 let editor = s.pages()[0].lower().unwrap();
                 let viewer = rosoom_core::parse(write_drawio(s).unwrap().as_bytes())
                     .unwrap()
                     .pages
                     .remove(0);
                 for (name, page) in [("editor", editor), ("viewer", viewer)] {
-                    assert_eq!(struck(&page), [""; 0], "{kind:?} {text} in the {name}");
+                    for hit in struck(&page) {
+                        found.push(format!("{kind:?} in the {name}, moved {moved}: {hit}"));
+                    }
                 }
             };
-            check(&s);
+            check(&s, false);
             // Its own label moved along the line.
             s.move_label(0, edge, None, on(0.2)).unwrap();
-            check(&s);
+            check(&s, true);
         }
     }
+    // Every case at once, so that one run tells all of them.
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 #[test]

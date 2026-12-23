@@ -243,12 +243,17 @@ pub(crate) fn ink(text: &TextBox) -> Box2 {
     if !text.no_wrap {
         w = w.min(text.bounds.w);
     }
-    let mut b = placed(text, w, h);
-    // Arabic letters can go further down than the usual height of a line.
+    reaching(placed(text, w, h), text, 0.)
+}
+
+/// The box of a text made as tall as its letters and this room around them.
+/// Arabic ones can go further down than the usual height of a line.
+fn reaching(mut b: Box2, text: &TextBox, room: f32) -> Box2 {
+    let natural = text.natural();
     let first = text.first_baseline(&vec![text.size; natural.lines]);
     let last = first + (natural.lines - 1) as f32 * text.size * 1.3;
-    let bottom = (b.y + b.h).max(last + natural.down);
-    b.y = b.y.min(first - natural.up);
+    let bottom = (b.y + b.h).max(last + natural.down + room);
+    b.y = b.y.min(first - natural.up - room);
     b.h = bottom - b.y;
     b
 }
@@ -262,7 +267,7 @@ pub(crate) fn letters(text: &TextBox, sleek: bool) -> Box2 {
         return b;
     }
     let (usual, h) = crate::arrow::estimate_label_size(&text.text, text.size);
-    placed(text, usual.max(b.w - 1.), h)
+    reaching(placed(text, usual.max(b.w + 1.), h), text, 0.75)
 }
 
 /// Where text of this size stands in its box.
