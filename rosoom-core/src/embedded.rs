@@ -37,6 +37,7 @@ pub(crate) struct Picture {
     pub crop: Option<Crop>,
     /// Its proportions stay when it is resized.
     pub fixed: bool,
+    pub pose: crate::edit::Pose,
 }
 #[derive(Default)]
 pub(crate) struct Budget {
@@ -308,6 +309,7 @@ impl Budget {
             clip: get("clipPath").map(Into::into),
             crop: get("clipPath").and_then(Crop::read),
             fixed: get("aspect") == Some("fixed"),
+            pose: crate::edit::Pose::of(raw),
         }))
     }
 }
@@ -324,9 +326,41 @@ impl Picture {
                 new.crop = value.and_then(Crop::read);
             }
             "aspect" => new.fixed = value == Some("fixed"),
+            "flipH" | "flipV" | "legacyAnchorPoints" => {
+                new.pose = crate::edit::Pose::of(&new.style)
+            }
             _ => {}
         }
         new
+    }
+    /// What mirrors the picture in its box. A message is never mirrored.
+    pub fn mirror(&self, b: Box2) -> Option<crate::Transform> {
+        let (across, down) = self.pose.flip;
+        let (x, y) = b.center();
+        (self.is_shown() && (across || down)).then(|| {
+            crate::Transform::from_row(
+                if across { -1. } else { 1. },
+                0.,
+                0.,
+                if down { -1. } else { 1. },
+                if across { 2. * x } else { 0. },
+                if down { 2. * y } else { 0. },
+            )
+        })
+    }
+    /// Where a part of the picture is in a box that mirrors it, or the other
+    /// way around.
+    pub fn mirrored(&self, part: Box2, b: Box2) -> Box2 {
+        let mut out = part;
+        if self.is_shown() {
+            if self.pose.flip.0 {
+                out.x = 2. * b.x + b.w - part.x - part.w;
+            }
+            if self.pose.flip.1 {
+                out.y = 2. * b.y + b.h - part.y - part.h;
+            }
+        }
+        out
     }
     /// Its pixels are here, not only a link or a message.
     pub fn is_shown(&self) -> bool {
@@ -403,6 +437,19 @@ impl Picture {
         Box2::new(b.x, b.y + (area - height) / 2., b.w, height)
     }
     pub fn place(&self, items: &mut Vec<Item>, bounds: Box2) {
+        let Some(transform) = self.mirror(bounds) else {
+            return self.place_upright(items, bounds);
+        };
+        let mut inner = Vec::new();
+        self.place_upright(&mut inner, bounds);
+        items.push(Item::Group {
+            opacity: 1.,
+            transform,
+            clip: None,
+            items: inner,
+        });
+    }
+    fn place_upright(&self, items: &mut Vec<Item>, bounds: Box2) {
         let shown = self.rect(bounds);
         let clip = self
             .crop

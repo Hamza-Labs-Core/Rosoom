@@ -487,6 +487,13 @@ fn svg_view(
                     .crop
                     .filter(|_| pic.is_shown())
                     .and_then(|crop| crop.outline(pic.rect(b)));
+                let mirror = pic.mirror(b);
+                if let Some(t) = mirror {
+                    out.push_str(&format!(
+                        r#"<g transform="translate({} {}) scale({} {})">"#,
+                        t.tx, t.ty, t.sx, t.sy
+                    ));
+                }
                 if let Some(path) = &clip {
                     let id = node.id;
                     out.push_str(&format!(r#"<defs><clipPath id="crop{id}"><path d=""#));
@@ -542,6 +549,9 @@ fn svg_view(
                     }
                 }
                 if clip.is_some() {
+                    out.push_str("</g>");
+                }
+                if mirror.is_some() {
                     out.push_str("</g>");
                 }
             }
@@ -833,6 +843,11 @@ pub(crate) fn canonical_page(
             }
             if pic.fixed {
                 style.push_str("aspect=fixed;");
+            }
+            for key in ["flipH", "flipV", "legacyAnchorPoints"] {
+                if let Some(v) = crate::edit::style_value(&pic.style, key) {
+                    style.push_str(&format!("{key}={v};"));
+                }
             }
         }
         if let Some(raw) = node.cloud_style.as_deref() {

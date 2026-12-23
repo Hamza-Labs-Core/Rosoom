@@ -226,6 +226,7 @@ struct StyleData {
     spacing: bool,
     opacity: bool,
     border: edit::Border,
+    pose: edit::Pose,
 }
 #[derive(Debug)]
 struct Cached {
@@ -240,6 +241,7 @@ impl From<String> for ShapeStyle {
             spacing: raw.split(';').any(|v| v.starts_with("spacing=")),
             opacity: raw.split(';').any(|v| v.starts_with("opacity=")),
             border: edit::Border::of(&raw),
+            pose: edit::Pose::of(&raw),
             raw,
             ..Default::default()
         }))
@@ -268,6 +270,9 @@ impl ShapeStyle {
     /// The border its connectors meet.
     pub(crate) fn border(&self) -> edit::Border {
         self.0.border
+    }
+    pub(crate) fn pose(&self) -> edit::Pose {
+        self.0.pose
     }
     pub(crate) fn has_opacity(&self) -> bool {
         self.0.opacity
@@ -727,14 +732,15 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         let map = |x: f32, y: f32| {
             let mut u = (x - b.x) / b.w;
             let mut v = (y - b.y) / b.h;
+            // Left and right are the page's, also when the shape is turned.
+            for _ in 0..turns {
+                (u, v) = (1. - v, u);
+            }
             if flip_x {
                 u = 1. - u;
             }
             if flip_y {
                 v = 1. - v;
-            }
-            for _ in 0..turns {
-                (u, v) = (1. - v, u);
             }
             (b.x + u * b.w, b.y + v * b.h)
         };
@@ -763,13 +769,14 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         g.text_rect = Box2::new(x.min(u), y.min(v), (x - u).abs(), (y - v).abs());
         for site in &mut g.sites {
             (site.x, site.y) = map(site.x, site.y);
+            site.degrees += 90. * turns as f32;
             if flip_x {
                 site.degrees = 180. - site.degrees;
             }
             if flip_y {
                 site.degrees = -site.degrees;
             }
-            site.degrees = (site.degrees + 90. * turns as f32).rem_euclid(360.);
+            site.degrees = site.degrees.rem_euclid(360.);
         }
     }
     Ok(g)

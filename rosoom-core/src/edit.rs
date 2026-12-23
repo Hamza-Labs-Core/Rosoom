@@ -125,6 +125,18 @@ impl Port {
         }
     }
 
+    /// The port at a place in the box, given in parts of it.
+    pub(crate) fn at(x: f32, y: f32) -> Self {
+        match (x, y) {
+            (0.5, 0.) => Self::North,
+            (0.5, 1.) => Self::South,
+            (0., 0.5) => Self::West,
+            (1., 0.5) => Self::East,
+            (0.5, 0.5) => Self::Center,
+            _ => Self::Fraction(x.to_bits(), y.to_bits()),
+        }
+    }
+
     pub fn is_vertical(self) -> bool {
         match self {
             Self::North | Self::South => true,
@@ -2393,26 +2405,28 @@ impl DiagramSession {
             return Ok(());
         }
         let nodes = &self.pages[page_idx].nodes;
+        // A turned shape is lined up as it is seen.
+        let seen = |i: usize| nodes[i].seen_bounds();
         let min_x = targets
             .iter()
-            .map(|&i| nodes[i].bounds.x)
+            .map(|&i| seen(i).x)
             .fold(f32::INFINITY, f32::min);
         let max_x = targets
             .iter()
-            .map(|&i| nodes[i].bounds.x + nodes[i].bounds.w)
+            .map(|&i| seen(i).x + seen(i).w)
             .fold(f32::NEG_INFINITY, f32::max);
         let min_y = targets
             .iter()
-            .map(|&i| nodes[i].bounds.y)
+            .map(|&i| seen(i).y)
             .fold(f32::INFINITY, f32::min);
         let max_y = targets
             .iter()
-            .map(|&i| nodes[i].bounds.y + nodes[i].bounds.h)
+            .map(|&i| seen(i).y + seen(i).h)
             .fold(f32::NEG_INFINITY, f32::max);
 
         let mut proposed: Vec<(usize, Box2)> = Vec::with_capacity(targets.len());
         for &i in &targets {
-            let mut b = nodes[i].bounds;
+            let mut b = seen(i);
             match op {
                 AlignOp::Left => b.x = min_x,
                 AlignOp::CenterH => b.x = (min_x + max_x) * 0.5 - b.w * 0.5,
@@ -2420,6 +2434,12 @@ impl DiagramSession {
                 AlignOp::Top => b.y = min_y,
                 AlignOp::MiddleV => b.y = (min_y + max_y) * 0.5 - b.h * 0.5,
                 AlignOp::Bottom => b.y = max_y - b.h,
+            }
+            if nodes[i].rotation_deg.abs() > 0.01 {
+                let (old, mut own) = (seen(i), nodes[i].bounds);
+                own.x += b.x - old.x;
+                own.y += b.y - old.y;
+                b = own;
             }
             validate_box(b)?;
             proposed.push((i, b));
@@ -3850,6 +3870,15 @@ impl DiagramEdge {
     }
 }
 impl DiagramNode {
+    /// The box around the shape as it is turned.
+    pub fn seen_bounds(&self) -> Box2 {
+        let turn = if self.is_official_logo() {
+            0.
+        } else {
+            self.rotation_deg
+        };
+        rotated_aabb(self.bounds, turn)
+    }
     pub(crate) fn service_text(&self) -> Option<TextBox> {
         let name = self.service_name()?;
         let bounds = self.service_bounds();
@@ -4185,6 +4214,7 @@ mod tests {
     }
 }
 
+mod arrange;
 mod caption;
 mod connect;
 mod look;
@@ -4192,10 +4222,11 @@ mod photo;
 mod route;
 mod selection;
 mod typeface;
-pub(crate) use caption::set_style;
+pub use arrange::{Motion, Order, Spread};
 pub use caption::{EdgeLabel, LabelSpot, Place};
 pub(crate) use caption::{label_line, letters};
-pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends, ways};
+pub(crate) use caption::{set_style, style_value};
+pub(crate) use connect::{Border, Fixing, Pose, Site, drop_repeats, ends, ways};
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 pub use look::{Look, Restyle};

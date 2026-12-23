@@ -112,7 +112,7 @@ pub struct EdgeLabel {
     pub(crate) size: (Option<f32>, Option<f32>),
 }
 
-pub(super) fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
     style
         .split(';')
         .filter_map(|part| part.split_once('='))
