@@ -1910,10 +1910,9 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 if let (Some(a), Some(b)) = (
                     met[0].map(|e| e.at).or(free.from_point),
                     met[1].map(|e| e.at).or(free.to_point),
-                ) {
-                    if crate::edit::own_curve(&edge.waypoints, a, b, ways) {
-                        edge = free;
-                    }
+                ) && crate::edit::own_curve(&edge.waypoints, a, b, ways)
+                {
+                    edge = free;
                 }
             }
             page.edges.push(edge);
