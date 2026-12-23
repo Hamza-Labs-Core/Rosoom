@@ -21,7 +21,7 @@ fn final_check_pr44() {
         let reopened = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
         assert!(
             has_svg
-                && (svg.contains("logo-") || svg.contains("<path "))
+                && (svg.contains("xlink:href=\"#logo") || svg.contains("<path "))
                 && reopened.pages()[0].nodes[0].cloud_style.is_some()
         );
     }

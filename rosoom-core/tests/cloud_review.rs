@@ -18,13 +18,13 @@ fn portable_and_editable() {
     s.set_node_style(0, d, None, Some([17, 34, 51, 255]), None)
         .unwrap();
     let xml = write_drawio(&s).unwrap();
-    assert!(xml.contains("shape=image;image=data:image/svg+xml,"));
+    assert!(xml.contains("shape=image;aspect=fixed;image=data:image/svg+xml,"));
     assert!(xml.contains("rosoomSign=Database;"));
     assert!(!xml.contains("shape=mxgraph.rosoom."));
     let mut r = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
     let nodes = &r.pages()[0].nodes;
-    assert_eq!(nodes[0].rotation_deg, 45.);
-    assert_eq!(nodes[0].rtl, Some(true));
+    assert_eq!(nodes[0].rotation_deg, 0.);
+    assert_eq!(nodes[0].rtl, Some(false));
     assert_eq!(nodes[0].text_color, [200, 10, 10, 255]);
     assert_eq!(nodes[0].font_size, 15.);
     assert_eq!(nodes[1].rotation_deg, 30.);
@@ -295,7 +295,7 @@ fn source_cells_keep_markup_colours_and_unedited_styles() {
     assert!(write_drawio(&s).unwrap().contains(raw));
     s.rotate_node(0, id, 45.).unwrap();
     let saved = write_drawio(&s).unwrap();
-    assert!(saved.contains(&raw.replace("prIcon=pod;", "prIcon=pod;rotation=45;")));
+    assert!(saved.contains(raw));
     assert_eq!(
         DiagramSession::from_drawio(saved.as_bytes())
             .unwrap()
@@ -339,10 +339,7 @@ fn portable_styles_and_runtime_art() {
     use rosoom_core::cloud::Artwork;
     let get = |code: &str| RESOURCES.iter().find(|i| i.id.as_ref() == code).unwrap();
     let role = get("kubernetes.c-role");
-    assert!(
-        role.style
-            .contains("prIcon=c_role;fillColor=#326ce5;strokeColor=#ffffff;")
-    );
+    assert!(role.style.contains("rosoomKube=c-role;"));
     let vpa = get("kubernetes.vpa");
     assert!(vpa.style.contains("rosoomKube=vpa;"));
     let mut s = DiagramSession::new_blank(400., 200.).unwrap();

@@ -60,6 +60,8 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
 
         let name = field(n, "name").unwrap_or("Diagram");
         if let Some(m) = n.first_element_child() {
+            total += m.range().len();
+            ensure!(total <= crate::MAX_DOCUMENT_BYTES, "page expansion limit");
             visit(m, name)?
         } else {
             let text = n.text().context("empty diagram")?.trim();
@@ -89,12 +91,35 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
     Ok(())
 }
 fn bounds(n: Node) -> Result<Box2> {
-    Ok(Box2::new(
+    let mut b = Box2::new(
         val(n, "x", 0.)?,
         val(n, "y", 0.)?,
         val(n, "width", 80.)?,
         val(n, "height", 40.)?,
-    ))
+    );
+    if let Some(raw) = n.parent().and_then(|p| field(p, "style"))
+        && raw.contains("rosoomPad")
+        && raw.contains("image=data:image/")
+    {
+        let st = style(raw);
+        // Padding is optional metadata. Invalid hints must not hide the
+        // underlying picture or move otherwise valid geometry out of bounds.
+        let pad = |key, pos: f32, size: f32| {
+            st.get(key)
+                .and_then(|v| num(v).ok())
+                .filter(|v| {
+                    v.is_finite()
+                        && *v >= 0.
+                        && size + 2. * *v <= 100000.
+                        && (pos - *v).abs() <= 100000.
+                })
+                .unwrap_or(0.)
+        };
+        let dx = pad("rosoomPadX", b.x, b.w);
+        let dy = pad("rosoomPadY", b.y, b.h);
+        b = Box2::new(b.x - dx, b.y - dy, b.w + 2. * dx, b.h + 2. * dy);
+    }
+    Ok(b)
 }
 fn border(b: Box2, to: (f32, f32)) -> (f32, f32) {
     let (x, y) = b.center();
@@ -375,9 +400,17 @@ fn cell_id<'a>(cell: Node<'a, '_>) -> Option<&'a str> {
 }
 
 fn cell_label<'a>(cell: Node<'a, '_>) -> &'a str {
-    field(cell, "value")
+    let label = field(cell, "value")
         .or_else(|| field(wrapper(cell), "label"))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if let Some(raw) = field(cell, "style")
+        && raw.contains("rosoomServiceLabel=1;")
+        && let Some((title, caption)) = label.rsplit_once('\n')
+        && crate::cloud::display_name(raw).as_deref() == Some(caption)
+    {
+        return title;
+    }
+    label
 }
 
 type Endpoint = (
@@ -501,8 +534,15 @@ fn model(
         }
         let raw = field(c, "style").unwrap_or("");
         let mut st: HashMap<_, _> = raw.split(';').filter_map(|s| s.split_once('=')).collect();
+        let key = st
+            .get("shape")
+            .copied()
+            .unwrap_or(raw.split(';').next().unwrap_or(""));
+        let (icon, sign) = artwork(raw, key);
+        let product = crate::cloud::display_name(raw);
         let rot = st
             .get("rotation")
+            .filter(|_| icon.is_none() && !crate::cloud::embedded_logo(raw))
             .and_then(|v| num(v).ok())
             .filter(|r| r.is_finite() && r.abs() > 0.01);
         if let (Some(id), Some(r)) = (field(c, "id").or_else(|| field(wrapper, "id")), rot) {
@@ -519,15 +559,13 @@ fn model(
             }
             col
         };
-        let key = st
-            .get("shape")
-            .copied()
-            .unwrap_or(raw.split(';').next().unwrap_or(""));
         let mut label_bounds = b;
         let mut fallback = None;
         let item_start = p.items.len();
-        let (icon, sign) = artwork(raw, key);
-        let picture = if sign.is_none() && icon.is_none() {
+        let picture = if sign.is_none()
+            && icon.is_none()
+            && (product.is_none() || crate::cloud::has_product_picture(raw))
+        {
             images.read(raw)
         } else {
             None
@@ -549,6 +587,9 @@ fn model(
             p.items.push(crate::cloud::place(icon.light.load()?, b));
         } else if picture.as_ref().is_some_and(|p| !p.label) {
             // Placed below, after the optional label background.
+        } else if product.is_some() {
+            p.items
+                .push(crate::cloud::placeholder(raw, b, crate::cloud::SIGN_INK)?);
         } else if key != "text" && key != "group" {
             // Image data belongs to Picture. Only the label's background needs an outline.
             let raw = if picture.is_some() {
@@ -647,7 +688,7 @@ fn model(
             reference(d, &mut p, b, url, true)?
         }
         let value = cell_label(c);
-        if icon.is_some() || sign.is_some() || picture.is_some() {
+        if icon.is_some() || sign.is_some() || product.is_some() || picture.is_some() {
             // Picture::caption reserves the image-side spacing already.
             if picture.as_ref().is_some_and(|image| image.label) {
                 match st.get("imageAlign").copied() {
@@ -664,23 +705,36 @@ fn model(
             st.remove("verticalLabelPosition");
             st.remove("labelPosition");
         }
-        caption(
-            &mut p,
-            if icon.is_some() || sign.is_some() {
-                crate::cloud::caption(b, raw)
-            } else if let Some(image) = &picture {
-                image.caption(b)
+        let value = if value.is_empty() {
+            fallback.unwrap_or("")
+        } else {
+            value
+        };
+        let label = display_label(value, &st, cache);
+        let name = crate::cloud::service_name(raw, &label.0);
+        let mut bounds = if icon.is_some() || sign.is_some() || product.is_some() {
+            crate::cloud::caption(b, raw)
+        } else if let Some(image) = &picture {
+            image.caption(b)
+        } else {
+            label_bounds
+        };
+        let mut service_bounds = bounds;
+        if name.is_some() && !label.0.trim().is_empty() {
+            let gap = st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.) * 1.28;
+            if bounds.y < b.y {
+                bounds.y -= gap;
             } else {
-                label_bounds
-            },
-            if value.is_empty() {
-                fallback.unwrap_or("")
-            } else {
-                value
-            },
-            &st,
-            cache,
-        )?;
+                service_bounds.y += gap;
+            }
+        }
+        caption_with_default_size(&mut p, bounds, label, &st, 16.)?;
+        if let Some(service) = name {
+            let mut service_style = st.clone();
+            service_style.insert("html", "0");
+            service_style.insert("textDirection", "ltr");
+            caption(&mut p, service_bounds, &service, &service_style, cache)?;
+        }
         if let Some(rot) = rot {
             let items = p.items.split_off(item_start);
             if !items.is_empty() {
@@ -1352,7 +1406,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 simplified = true;
                 continue;
             }
-            let picture = if icon.is_none() && sign.is_none() {
+            let product = crate::cloud::display_name(raw);
+            let mut picture = if icon.is_none()
+                && sign.is_none()
+                && (product.is_none() || crate::cloud::has_product_picture(raw))
+            {
                 images.read(raw)
             } else {
                 None
@@ -1416,6 +1474,16 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             };
             let number = |key: &str, default: f32| st.get(key).map_or(Ok(default), |v| num(v));
             keys.insert(key_offset(c), format!("n{next_id}"));
+            let art = if product.is_some()
+                && let Some(crate::embedded::Content::Svg(tree)) =
+                    picture.as_ref().map(|p| &p.content)
+            {
+                let tree = tree.clone();
+                picture = None;
+                Some(tree)
+            } else {
+                None
+            };
             let (label, runs) = content(cell_label(c), st.get("html") == Some(&"1"));
             page.nodes.push(DiagramNode {
                 html_edited: false,
@@ -1424,7 +1492,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 local_position: None,
                 id: next_id,
                 kind,
-                source_style: if icon.is_some() || sign.is_some() || picture.is_some() {
+                source_style: if icon.is_some()
+                    || sign.is_some()
+                    || product.is_some()
+                    || picture.is_some()
+                {
                     Default::default()
                 } else {
                     let key = (raw, b.w.to_bits(), b.h.to_bits());
@@ -1447,7 +1519,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     None
                 },
                 bounds: b,
-                rotation_deg: number("rotation", 0.)?,
+                rotation_deg: if icon.is_some() || crate::cloud::embedded_logo(raw) {
+                    0.
+                } else {
+                    number("rotation", 0.)?
+                },
                 label,
                 rtl: direction(st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
@@ -1472,11 +1548,17 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     number("strokeWidth", 1.5)?
                 },
                 font_size: number("fontSize", 16.)?,
+                font_family: if st.get("fontFamily") == Some(&"Alexandria") {
+                    "Alexandria"
+                } else {
+                    ""
+                },
                 text_color: paint("fontColor", "textOpacity", INK),
                 locked: false,
                 group_id: None,
-                cloud_style: (icon.is_some() || sign.is_some()).then(|| raw.into()),
-                art: None,
+                cloud_style: (icon.is_some() || sign.is_some() || product.is_some())
+                    .then(|| raw.into()),
+                art,
                 picture,
                 frame: st
                     .get("rosoomFrame")
