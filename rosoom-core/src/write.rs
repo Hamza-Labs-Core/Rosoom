@@ -729,10 +729,7 @@ pub(crate) fn canonical_page(
             style.push_str(&node.source_style)
         }
         if node.headline && !node.source_style.contains("fontStyle=") {
-            style.push_str("fontFamily=Alexandria;fontStyle=1;");
-        }
-        if !node.headline && node.font_family == "Alexandria" {
-            style.push_str("fontFamily=Alexandria;");
+            style.push_str("fontStyle=1;");
         }
         if let Some(radius) = node.radius {
             style = style
@@ -844,9 +841,9 @@ pub(crate) fn canonical_page(
                     b = crate::Box2::new(b.x + dx, b.y + dy, w * scale, h * scale);
                 }
             }
-            if node.font_family == "Alexandria" && !style.contains("fontFamily=") {
-                style.push_str("fontFamily=Alexandria;");
-            }
+        }
+        if !node.font_family.is_empty() && !style.contains("fontFamily=") {
+            style.push_str(&format!("fontFamily={};", node.font_family));
         }
         ensure!(
             out.len() + style.len() <= crate::MAX_DOCUMENT_BYTES,
@@ -925,6 +922,9 @@ pub(crate) fn canonical_page(
                 edge.stroke.width
             )
         };
+        if !edge.font_family.is_empty() {
+            edge_style.push_str(&format!("fontFamily={};", edge.font_family));
+        }
         if let Some(lc) = edge.label_color {
             let (lh, _) = hex_rgba(lc);
             edge_style.push_str(&format!("fontColor={lh};"));

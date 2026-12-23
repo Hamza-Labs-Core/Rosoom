@@ -14,16 +14,18 @@ fn main() -> Result<()> {
         .unwrap_or("1")
         .parse::<u32>()?;
     ensure!((1..=2).contains(&scale));
-    for name in ["organization", "uml", "database", "swimlanes"] {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../docs/gallery")
-            .join(format!("{name}.drawio"));
-        let bytes = fs::read(path)?;
-        let session = DiagramSession::from_drawio(&bytes)?;
+    let only = std::env::args().nth(3);
+    for template in rosoom_core::templates::BUILTINS {
+        if only.as_deref().is_some_and(|id| id != template.id) {
+            continue;
+        }
+        let name = template.id;
+        let bytes = template.source.as_bytes();
+        let session = DiagramSession::from_drawio(bytes)?;
         let saved = rosoom_core::write::write_drawio(&session)?;
         let reopened = DiagramSession::from_drawio(saved.as_bytes())?;
         ensure!(reopened.pages().len() == 4);
-        let doc = parse(&bytes)?;
+        let doc = parse(bytes)?;
         ensure!(doc.pages.len() == 4);
         for (page, variant) in doc
             .pages
