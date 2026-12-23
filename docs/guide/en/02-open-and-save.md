@@ -1,0 +1,73 @@
+# Open and save
+
+## New from a template
+
+1. Press <kbd>Ctrl+N</kbd>, or choose **File** > **New from template**.
+2. Type to search in English or Arabic. Or choose a group: **All**, **Business**, **Technology** or **Planning**.
+3. Each card shows a preview. Choose a card to open it, or move to it with the arrow keys and press <kbd>Enter</kbd>.
+
+The templates include a blank diagram, a three-tier web app, Kubernetes orders, event processing, a hybrid network, a data pipeline, an organisation chart, a UML diagram, a database, a swimlane diagram, a flowchart, a message sequence, a mind map, a floor plan and a timeline.
+
+If you have unsaved changes, Rosoom asks: *Discard unsaved changes and open template?* Choose **Discard changes** to open the template, or **Keep editing** to go back to your diagram.
+
+## Open a file
+
+1. Press <kbd>Ctrl+O</kbd>, choose **File** > **Open**, or run **Open file** from the command field.
+2. If you have unsaved changes, Rosoom asks: *Discard unsaved changes and open another file?* Choose **Discard changes** to continue, or **Keep editing**.
+3. Choose the file.
+
+If Rosoom cannot read the file, your diagram stays as it was. A message says: *Could not open “name”. The current diagram is unchanged.* A file larger than 80 MB is not opened.
+
+## Save
+
+Press <kbd>Ctrl+S</kbd>, or choose **File** > **Save**. Rosoom writes the whole diagram, with all its pages, to the open file. It writes the new version beside the file, checks it, and only then puts it in place of the old one.
+
+A new diagram has no file yet, so the **Save as · .drawio** dialog opens.
+
+Rosoom asks before it saves in two cases:
+
+- **The file would lose something.** The question names it. See [What can be lost](#what-can-be-lost).
+- **Another program changed the file after you opened it.** Replacing the file discards those changes.
+
+**Save a copy** keeps the file and asks for a new name. **Replace anyway** writes over the file. **Cancel** goes back.
+
+If the file cannot be replaced, a message says why. It can be read-only, open in another program or have more than one name on the disk. Save a copy instead.
+
+### After an interrupted save
+
+If the computer stops during a save, Rosoom tells you the next time you open the file. It asks once. **Open it** opens the other version, **Delete it** removes it, and **Keep it** leaves it beside your file.
+
+## Save as
+
+1. Press <kbd>Ctrl+Shift+S</kbd> or <kbd>F12</kbd>, or choose **File** > **Save as**.
+2. The **Save as · .drawio** dialog shows a path that ends in `diagram.drawio`. Keep it if no file has that name, or type a new one.
+3. Choose **Save**.
+
+**Save as** never replaces a file. Rosoom does not save inside its own program folder.
+
+### What can be lost
+
+Rosoom writes your changes into the draw.io file you opened, and keeps everything else, also the parts it does not show.
+
+Only **the formatting of a label** can be lost, when you change its words. Bold parts, colours, lists and links then become plain text. <kbd>Ctrl+S</kbd> asks first: *The text you edited will lose its formatting.*
+
+## Export a copy
+
+1. Choose **Export** on the toolbar, or run **Export a copy (.drawio / .svg / .png)** from the command field.
+2. Type a path. The last part chooses what you get:
+   - `.drawio` writes the whole diagram. What a save can lose, this can lose too.
+   - `.svg` or `.png` writes the current page as a picture.
+3. For a picture, choose the background: **Any background**, **Light**, **Dark** or **White**.
+4. Choose **Export**.
+
+Exporting is not saving. If your diagram had unsaved changes, they are still unsaved.
+
+## Close with unsaved changes
+
+When you close the window with changes that are not saved, Rosoom asks: *Discard unsaved changes?* Choose **Discard changes** to close, or **Keep editing** to go back.
+
+## View-only drawings
+
+A drawing that opens view only cannot be saved or exported. To edit it, open it in draw.io, if draw.io can open it, and save it as `.drawio`.
+
+A draw.io file can also be marked as locked. The line at the top then says: *This file is locked for reading.* Choose **Edit** on the toolbar and confirm to edit it. The file stays locked after you save.
