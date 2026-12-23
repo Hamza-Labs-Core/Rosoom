@@ -5,15 +5,57 @@ use anyhow::{Result, ensure};
 use nosos_text::{Line, Options, Span, Style};
 
 thread_local! {
-    /// Widths of short texts: the same labels are measured for every frame.
-    static WIDTHS: std::cell::RefCell<std::collections::HashMap<Key, f32>> =
+    /// Sizes of short texts: the same labels are measured for every frame.
+    static SIZES: std::cell::RefCell<std::collections::HashMap<Key, Natural>> =
         std::cell::RefCell::default();
 }
 type Key = (String, String, u32, bool, bool, Option<bool>);
 
+/// The size of a text without wrapping, as it is drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct Natural {
+    /// The width of its longest line.
+    pub width: f32,
+    pub lines: usize,
+    /// How far its letters go above the first baseline and below the last.
+    pub up: f32,
+    pub down: f32,
+}
+
+impl Natural {
+    fn of(lines: &[Line]) -> Option<Self> {
+        // The highest and the lowest place of the letters of a line.
+        let reach = |line: &Line| {
+            let mut reach = (0f32, 0f32);
+            for g in &line.glyphs {
+                let Some(face) = g.font.try_face() else {
+                    continue;
+                };
+                let id = nosos_text::ttf_parser::GlyphId(g.id);
+                if let Some(b) = face.glyph_bounding_box(id) {
+                    let scale = g.size / f32::from(face.units_per_em());
+                    reach.0 = reach.0.max(f32::from(b.y_max) * scale - g.y);
+                    reach.1 = reach.1.max(g.y - f32::from(b.y_min) * scale);
+                }
+            }
+            reach
+        };
+        let width = lines.iter().map(|l| l.width).reduce(f32::max)?;
+        (width.is_finite() && width > 0.).then_some(Self {
+            width,
+            lines: lines.len(),
+            up: reach(lines.first()?).0,
+            down: reach(lines.last()?).1,
+        })
+    }
+}
+
 impl TextBox {
-    /// The width of its longest line without wrapping, as it is drawn.
     pub(crate) fn natural_width(&self) -> f32 {
+        self.natural().width
+    }
+
+    pub(crate) fn natural(&self) -> Natural {
         let measure = || {
             let free = TextBox {
                 bounds: Box2::new(0., 0., 100000., 100000.),
@@ -24,9 +66,13 @@ impl TextBox {
             };
             free.shaped_lines()
                 .ok()
-                .and_then(|lines| lines.iter().map(|l| l.width).reduce(f32::max))
-                .filter(|w| w.is_finite() && *w > 0.)
-                .unwrap_or_else(|| crate::arrow::estimate_label_size(&self.text, self.size).0)
+                .and_then(|lines| Natural::of(&lines))
+                .unwrap_or_else(|| Natural {
+                    width: crate::arrow::estimate_label_size(&self.text, self.size).0,
+                    lines: 1,
+                    up: 0.,
+                    down: 0.,
+                })
         };
         if !self.runs.is_empty() || self.text.len() > 256 {
             return measure();
@@ -39,11 +85,11 @@ impl TextBox {
             self.italic,
             self.rtl,
         );
-        WIDTHS.with_borrow_mut(|widths| {
-            if widths.len() > 4096 {
-                widths.clear();
+        SIZES.with_borrow_mut(|sizes| {
+            if sizes.len() > 4096 {
+                sizes.clear();
             }
-            *widths.entry(key).or_insert_with(measure)
+            *sizes.entry(key).or_insert_with(measure)
         })
     }
 

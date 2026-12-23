@@ -238,11 +238,19 @@ impl EdgeLabel {
 /// room around them.
 pub(crate) fn ink(text: &TextBox) -> Box2 {
     let (_, h) = crate::arrow::estimate_label_size(&text.text, text.size);
-    let mut w = text.natural_width();
+    let natural = text.natural();
+    let mut w = natural.width;
     if !text.no_wrap {
         w = w.min(text.bounds.w);
     }
-    placed(text, w, h)
+    let mut b = placed(text, w, h);
+    // Arabic letters can go further down than the usual height of a line.
+    let first = text.first_baseline(&vec![text.size; natural.lines]);
+    let last = first + (natural.lines - 1) as f32 * text.size * 1.3;
+    let bottom = (b.y + b.h).max(last + natural.down);
+    b.y = b.y.min(first - natural.up);
+    b.h = bottom - b.y;
+    b
 }
 
 /// The part of a line that its label hides. draw.io's own letters are often
