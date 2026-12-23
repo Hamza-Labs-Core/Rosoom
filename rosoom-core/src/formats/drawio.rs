@@ -334,7 +334,7 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
     };
     // Move the text down or up instead of shrinking its box, so a small label
     // keeps its lines.
-    // Rosoom's own frames and the captions of pictures place themselves.
+    // Rosoom's own frames and the captions of cloud icons place themselves.
     if !st.contains_key("rosoomFrame")
         && !st.contains_key(PLACED)
         && !matches!(st.get("overflow"), Some(&("fill" | "width")))
@@ -808,7 +808,10 @@ fn model(
             // The picture or cloud caption already positioned this label.
             st.remove("verticalLabelPosition");
             st.remove("labelPosition");
-            st.insert(PLACED, "1");
+            if icon.is_some() || sign.is_some() || product.is_some() {
+                // These leave their own gap below the picture.
+                st.insert(PLACED, "1");
+            }
         }
         let value = if value.is_empty() {
             fallback.unwrap_or("")
