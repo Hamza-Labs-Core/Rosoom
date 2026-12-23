@@ -1,0 +1,1220 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Drawing connectors by hand: from a shape's points and side arrows, by moving
+//! either end, with the connector tool, and from the keyboard.
+use super::*;
+use rosoom_core::edit::{DiagramEdge, RouteKind, Terminal, rotated_aabb};
+
+/// How near the pointer must be, in screen pixels.
+const GRAB: f32 = 10.;
+pub(super) const LINE: f32 = 8.;
+pub(super) const CLICK: f32 = 4.;
+/// How far the side arrows stand from the selected shape, in screen pixels.
+const ARROW_GAP: f32 = 24.;
+
+/// A connector being drawn, or one whose end is being moved.
+#[derive(Clone, Copy)]
+pub(super) struct Link {
+    /// The end that stays.
+    fixed: Terminal,
+    edge: Option<u64>,
+    /// The start of `edge` is the end that moves.
+    start: bool,
+    pressed: Point,
+    moved: bool,
+    /// The side arrow this began on: a click there adds a shape.
+    side: Option<Point>,
+}
+
+/// Lines of the page as one path for the stage.
+fn page_line(lines: &[&[Point]]) -> LineView {
+    use std::fmt::Write;
+    let mut commands = String::new();
+    let (mut a, mut b) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+    for line in lines.iter().filter(|l| l.len() > 1) {
+        for (i, &(x, y)) in line.iter().enumerate() {
+            let step = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(commands, "{step}{x:.2} {y:.2} ");
+            a = (a.0.min(x), a.1.min(y));
+            b = (b.0.max(x), b.1.max(y));
+        }
+    }
+    if commands.is_empty() {
+        return LineView::default();
+    }
+    LineView {
+        commands: commands.into(),
+        r#box: box_view(
+            Box2 {
+                x: a.0,
+                y: a.1,
+                w: b.0 - a.0,
+                h: b.1 - a.1,
+            },
+            0.,
+        ),
+    }
+}
+
+/// Show connectors while they are being drawn or changed.
+pub(super) fn show_route(ui: &EditorWindow, routes: &[&[Point]]) {
+    let points = routes.iter().flat_map(|r| r.iter());
+    ui.set_route(model(points.map(|&(x, y)| PointView {
+        x,
+        y,
+        ..Default::default()
+    })));
+    ui.set_route_line(page_line(routes));
+    ui.set_route_shaded(false);
+}
+
+/// A place where a shape can be added at the end of a connector.
+#[derive(Clone, Copy)]
+pub(super) struct Offer {
+    from: Terminal,
+    dir: Point,
+    at: Point,
+    /// The connector already drawn to that place, and the revision it made.
+    drawn: Option<(u64, u64)>,
+}
+
+/// Everything the stage shows about connectors, set only when it changes.
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Marks {
+    /// The lines, one after the other.
+    route: Vec<Vec<Point>>,
+    /// Several lines are only shaded, so their colours and labels show.
+    shaded: bool,
+    labels: Vec<Box2>,
+    /// The text of the label being dragged.
+    text: String,
+    ends: Vec<(Point, bool)>,
+    ports: Vec<Point>,
+    hot: Option<usize>,
+    arrows: Vec<(Point, f32)>,
+    target: Option<(Box2, f32)>,
+    bends: Vec<bend::Handle>,
+    hot_bend: Option<usize>,
+    pointer: i32,
+}
+
+const SIDES: [(Point, f32); 4] = [
+    ((0., -1.), -90.),
+    ((1., 0.), 0.),
+    ((0., 1.), 90.),
+    ((-1., 0.), 180.),
+];
+
+pub(super) fn distance(a: Point, b: Point) -> f32 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// The shapes that can be added at the end of a connector.
+const OFFERS: [NodeKind; 6] = [
+    NodeKind::RoundedRect,
+    NodeKind::Rectangle,
+    NodeKind::Ellipse,
+    NodeKind::Diamond,
+    NodeKind::Cylinder,
+    NodeKind::TextBox,
+];
+
+impl Editor {
+    fn shape(&self, id: u64) -> Option<&DiagramNode> {
+        self.active().nodes.iter().find(|n| n.id == id)
+    }
+
+    /// The selected connector, when it is the only one.
+    pub(super) fn drawn_edge(&self) -> Option<&DiagramEdge> {
+        let id = self.cursor.edge.filter(|_| self.cursor.more.is_empty())?;
+        self.active().edges.iter().find(|e| e.id == id)
+    }
+
+    /// The shape under the pointer, or the one whose border is within reach.
+    fn over(&self, p: Point, reach: f32) -> Option<&DiagramNode> {
+        if let Some(id) = self.session.hit_test_node(self.page, p.0, p.1) {
+            return self.shape(id);
+        }
+        let near = self.active().nodes.iter().rev().filter_map(|n| {
+            let b = rotated_aabb(n.bounds, n.rotation_deg);
+            let inside = (
+                p.0.clamp(b.x + b.w * 0.01, b.x + b.w * 0.99),
+                p.1.clamp(b.y + b.h * 0.01, b.y + b.h * 0.99),
+            );
+            let gap = distance(p, inside);
+            (gap <= reach + 0.01 * (b.w + b.h)).then_some((gap, n, inside))
+        });
+        near.min_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|(_, n, (x, y))| self.session.hit_test_node(self.page, *x, *y) == Some(n.id))
+            .map(|(_, n, _)| n)
+    }
+
+    /// The points a connector can be fixed to, as many as fit on the screen.
+    fn points(n: &DiagramNode, scale: f32) -> Vec<(Port, Point)> {
+        let size = n.bounds.w.min(n.bounds.h) * scale;
+        let mut points = n.connection_points();
+        points.truncate(if size < 24. {
+            0
+        } else if size < 56. {
+            4
+        } else {
+            points.len()
+        });
+        points
+    }
+
+    fn nearest(points: &[(Port, Point)], p: Point, reach: f32) -> Option<usize> {
+        points
+            .iter()
+            .enumerate()
+            .map(|(i, (_, at))| (distance(*at, p), i))
+            .filter(|(gap, _)| *gap <= reach)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, i)| i)
+    }
+
+    /// A line from one point of a shape to another goes around the shape.
+    fn kind_between(&self, from: Terminal, to: Terminal) -> RouteKind {
+        match (from, to) {
+            (Terminal::Node(a, _), Terminal::Node(b, _)) if a == b => RouteKind::RightAngled,
+            _ => self.kind,
+        }
+    }
+
+    /// Where a connector let go here would end. On the shape at its other end
+    /// that is only another of its points.
+    fn terminal_at(
+        &self,
+        ui: &EditorWindow,
+        p: Point,
+        other: Option<Terminal>,
+    ) -> Option<Terminal> {
+        let scale = ui.get_scale().max(0.05);
+        let reach = GRAB / scale;
+        let Some(n) = self.over(p, reach) else {
+            let step = grid_step(ui);
+            let snap = |v: f32| {
+                if step > 0. {
+                    (v / step).round() * step
+                } else {
+                    v
+                }
+            };
+            return Some(Terminal::Point(snap(p.0), snap(p.1)));
+        };
+        let points = Self::points(n, scale);
+        let port = Self::nearest(&points, p, reach).map_or(Port::Floating, |i| points[i].0);
+        if let Some(Terminal::Node(id, from)) = other
+            && id == n.id
+        {
+            let new = self.cursor.link.is_some_and(|link| link.edge.is_none());
+            let loops = new && port != from && port != Port::Floating && from != Port::Floating;
+            return loops.then_some(Terminal::Node(id, port));
+        }
+        Some(Terminal::Node(n.id, port))
+    }
+
+    fn place_of(&self, t: Terminal) -> Option<Point> {
+        match t {
+            Terminal::Point(x, y) => Some((x, y)),
+            Terminal::Node(id, port) => {
+                let n = self.shape(id)?;
+                Some(
+                    n.connection_points()
+                        .into_iter()
+                        .find(|(p, _)| *p == port)
+                        .map_or_else(|| n.bounds.center(), |(_, at)| at),
+                )
+            }
+        }
+    }
+
+    /// With Shift, only level, upright and diagonal lines.
+    fn aligned(&self, link: &Link, p: Point, shift: bool) -> Point {
+        let Some(from) = self.place_of(link.fixed).filter(|_| shift) else {
+            return p;
+        };
+        let (dx, dy) = (p.0 - from.0, p.1 - from.1);
+        let turn =
+            (dy.atan2(dx) / std::f32::consts::FRAC_PI_4).round() * std::f32::consts::FRAC_PI_4;
+        let (s, c) = turn.sin_cos();
+        let along = dx * c + dy * s;
+        (from.0 + c * along, from.1 + s * along)
+    }
+
+    /// The side arrows of the selected shape, once the pointer is close to it.
+    fn side_arrows(&self, scale: f32) -> Vec<(Point, f32)> {
+        let Some((n, p)) = self.node().zip(self.at).filter(|(n, _)| {
+            self.cursor.nodes.len() == 1
+                && !n.group
+                && !self.cursor.connecting
+                && self.cursor.link.is_none()
+                && self.cursor.offer.is_none()
+                && self.cursor.drag.is_none()
+        }) else {
+            return Vec::new();
+        };
+        let b = rotated_aabb(n.bounds, n.rotation_deg);
+        let reach = (ARROW_GAP + 14.) / scale;
+        if !Box2::new(b.x - reach, b.y - reach, b.w + 2. * reach, b.h + 2. * reach)
+            .contains(p.0, p.1)
+        {
+            return Vec::new();
+        }
+        let (cx, cy) = b.center();
+        let gap = ARROW_GAP / scale;
+        SIDES
+            .map(|((x, y), angle)| {
+                (
+                    (cx + x * (b.w / 2. + gap), cy + y * (b.h / 2. + gap)),
+                    angle,
+                )
+            })
+            .to_vec()
+    }
+
+    pub(super) fn end_places(&self) -> Vec<(Point, bool)> {
+        let Some(edge) = self.drawn_edge() else {
+            return Vec::new();
+        };
+        let Some(route) = self.active().route(edge.id) else {
+            return Vec::new();
+        };
+        [
+            (route.points.first(), edge.from_node.is_some()),
+            (route.points.last(), edge.to_node.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(at, attached)| Some((*at?, attached)))
+        .collect()
+    }
+
+    /// Work out where the connectors and their labels are drawn.
+    pub(super) fn trace(&mut self) {
+        let key = (self.session.revision(), self.page);
+        if self.lines.as_ref().is_none_or(|(k, ..)| *k != key) {
+            let page = self.active();
+            self.lines = Some((key, page.routes(), page.label_spots()));
+        }
+    }
+
+    pub(super) fn routes(&mut self) -> &[rosoom_core::edit::Route] {
+        self.trace();
+        self.lines.as_ref().map_or(&[], |(_, routes, _)| routes)
+    }
+
+    /// The topmost connector within `reach` of a place, and the distance.
+    pub(super) fn line_at(&mut self, p: Point, reach: f32) -> Option<(u64, f32)> {
+        self.trace();
+        let page = &self.session.pages()[self.page];
+        let near: std::collections::HashMap<u64, f32> = self
+            .lines
+            .as_ref()?
+            .1
+            .iter()
+            .filter(|r| {
+                // Skip the far ones before measuring every short segment.
+                let (mut l, mut t, mut rr, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for (x, y) in &r.points {
+                    (l, t, rr, b) = (l.min(*x), t.min(*y), rr.max(*x), b.max(*y));
+                }
+                p.0 >= l - reach && p.0 <= rr + reach && p.1 >= t - reach && p.1 <= b + reach
+            })
+            .map(|r| (r.id, r.distance(p)))
+            .filter(|(_, gap)| *gap <= reach)
+            .collect();
+        page.edges
+            .iter()
+            .rev()
+            .filter(|e| page.layers[e.layer].editable())
+            .filter_map(|e| Some((e.id, *near.get(&e.id)?)))
+            // The nearest wins. Of two that cross, the one on top.
+            .min_by(|a, b| {
+                if (a.1 - b.1).abs() > 1. {
+                    a.1.total_cmp(&b.1)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+    }
+
+    fn draft(&self, ui: &EditorWindow, link: &Link, to: Terminal) -> Option<DiagramEdge> {
+        let page = self.active();
+        match link.edge {
+            Some(id) => page
+                .edges
+                .iter()
+                .find(|e| e.id == id)
+                .map(|e| e.with_terminal(link.start, to)),
+            None => {
+                let layer = (ui.get_layer() as usize).min(page.layers.len() - 1);
+                let kind = self.kind_between(link.fixed, to);
+                self.session.draft(self.page, layer, link.fixed, to, kind)
+            }
+        }
+    }
+
+    /// Show the connector being drawn, where it would attach and what can be
+    /// grabbed under the pointer.
+    pub(super) fn show_marks(&mut self, ui: &EditorWindow) {
+        let scale = ui.get_scale().max(0.05);
+        let marks = self.marks(ui, scale);
+        if self.shown.as_ref() == Some(&marks) {
+            return;
+        }
+        let points = |v: &[Point]| {
+            model(v.iter().map(|&(x, y)| PointView {
+                x,
+                y,
+                ..Default::default()
+            }))
+        };
+        let lines: Vec<_> = marks.route.iter().map(Vec::as_slice).collect();
+        show_route(ui, &lines);
+        ui.set_route_shaded(marks.shaded);
+        ui.set_label_boxes(model(marks.labels.iter().map(|b| box_view(*b, 0.))));
+        ui.set_held_label(marks.text.as_str().into());
+        ui.set_bends(model(marks.bends.iter().map(|&((x, y), look)| PointView {
+            x,
+            y,
+            length: look as f32,
+            angle: 0.,
+        })));
+        ui.set_hot_bend(marks.hot_bend.map_or(-1, |i| i as i32));
+        ui.set_link_ends(model(marks.ends.iter().map(|&((x, y), attached)| {
+            PointView {
+                x,
+                y,
+                length: f32::from(attached),
+                angle: 0.,
+            }
+        })));
+        ui.set_ports(points(&marks.ports));
+        ui.set_hot_port(marks.hot.map_or(-1, |i| i as i32));
+        ui.set_side_arrows(model(marks.arrows.iter().map(|&((x, y), angle)| {
+            PointView {
+                x,
+                y,
+                length: 0.,
+                angle,
+            }
+        })));
+        ui.set_link_target(
+            marks
+                .target
+                .map_or_else(BoxView::default, |(b, angle)| box_view(b, angle)),
+        );
+        ui.set_target_line(marks.target.map_or_else(LineView::default, |(b, angle)| {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            let (w, h) = (b.w / 2. + 4. / scale, b.h / 2. + 4. / scale);
+            let corners = [(-w, -h), (w, -h), (w, h), (-w, h), (-w, -h)].map(|(x, y)| {
+                (
+                    b.x + b.w / 2. + x * cos - y * sin,
+                    b.y + b.h / 2. + x * sin + y * cos,
+                )
+            });
+            page_line(&[&corners])
+        }));
+        ui.set_pointer_shape(marks.pointer);
+        self.shown = Some(marks);
+    }
+
+    fn marks(&mut self, ui: &EditorWindow, scale: f32) -> Marks {
+        let reach = GRAB / scale;
+        let mut marks = Marks::default();
+        let shape = |n: &DiagramNode| {
+            let turn = if n.is_official_logo() {
+                0.
+            } else {
+                n.rotation_deg
+            };
+            (n.bounds, turn)
+        };
+        if let Some(link) = self.cursor.link {
+            let to = if let Some(id) = self.cursor.pick {
+                Some(Terminal::Node(id, Port::Floating))
+            } else if link.moved {
+                self.at.and_then(|p| {
+                    self.terminal_at(ui, self.aligned(&link, p, self.shift), Some(link.fixed))
+                })
+            } else {
+                None
+            };
+            if let Some(Terminal::Node(id, port)) = to
+                && let Some(n) = self.shape(id)
+            {
+                let points = Self::points(n, scale);
+                marks.target = Some(shape(n));
+                marks.hot = points.iter().position(|(p, _)| *p == port);
+                marks.ports = points.into_iter().map(|(_, at)| at).collect();
+            }
+            let draft = to.and_then(|to| self.draft(ui, &link, to));
+            if let Some(route) = draft.as_ref().and_then(|e| self.active().preview(e)) {
+                marks.ends = [
+                    (
+                        route.points.first(),
+                        draft.as_ref().is_some_and(|e| e.from_node.is_some()),
+                    ),
+                    (
+                        route.points.last(),
+                        draft.as_ref().is_some_and(|e| e.to_node.is_some()),
+                    ),
+                ]
+                .into_iter()
+                .filter_map(|(at, on)| Some((*at?, on)))
+                .collect();
+                marks.route = vec![route.points];
+            } else if let Some(at) = self.place_of(link.fixed) {
+                marks.ends = vec![(at, matches!(link.fixed, Terminal::Node(..)))];
+                if let Some(p) = self.at.filter(|_| self.cursor.connecting) {
+                    self.hover_points(p, reach, scale, &mut marks);
+                }
+            }
+            marks.pointer = 1;
+            return marks;
+        }
+        if let Some(bend) = self.cursor.bend.filter(|bend| bend.moved)
+            && let Some(p) = self.at
+        {
+            if let Some((route, held)) = self.bend_preview(ui, &bend, p) {
+                marks.route = vec![route.points];
+                marks.bends = held.into_iter().collect();
+                marks.hot_bend = held.map(|_| 0);
+            }
+            marks.pointer = Self::bend_pointer(&bend);
+            return marks;
+        }
+        if let Some(held) = self.cursor.held.filter(|held| held.moved)
+            && let Some(p) = self.at
+        {
+            let route = self.cursor.edge.and_then(|id| self.active().route(id));
+            marks.route = route.map(|r| r.points).into_iter().collect();
+            if let Some((b, text)) = self.label_preview(&held, p, scale) {
+                marks.labels = vec![b];
+                marks.text = text.to_owned();
+            }
+            marks.pointer = 2;
+            return marks;
+        }
+        let mut on_line = None;
+        if self.cursor.edge.is_some() {
+            self.trace();
+        }
+        if let Some(edge) = self.drawn_edge().map(|e| e.id) {
+            (marks.bends, marks.hot_bend, on_line) = self.handle_marks(scale);
+            marks.route = self
+                .active()
+                .route(edge)
+                .map(|r| r.points)
+                .into_iter()
+                .collect();
+            marks.ends = self.end_places();
+            if let Some(label) = self.cursor.label {
+                let mut spots = self.spots().iter();
+                let spot = spots.find(|s| s.edge == edge && s.label == label);
+                marks.labels = spot.map(|s| s.bounds).into_iter().collect();
+            }
+        } else if self.cursor.edge.is_some() {
+            marks.route = self.chosen_lines();
+            marks.shaded = true;
+        }
+        if self.cursor.connecting {
+            marks.pointer = 1;
+            if let Some(n) = self.cursor.pick.and_then(|id| self.shape(id)) {
+                marks.target = Some(shape(n));
+            } else if let Some(p) = self.at {
+                self.hover_points(p, reach, scale, &mut marks);
+            }
+            return marks;
+        }
+        let Some(p) = self
+            .at
+            .filter(|_| self.cursor.drag.is_none() && self.cursor.marquee.is_none())
+        else {
+            return marks;
+        };
+        if marks.ends.iter().any(|(at, _)| distance(*at, p) <= reach) {
+            marks.pointer = 2;
+            return marks;
+        }
+        let label = if self.handle_at(p, scale).is_some() {
+            None
+        } else {
+            self.label_at(p, scale)
+        };
+        if label.is_some() && label.map(|(edge, _)| edge) == self.drawn_edge().map(|e| e.id) {
+            marks.pointer = 2;
+            return marks;
+        }
+        if let Some(pointer) = on_line {
+            marks.pointer = pointer;
+            return marks;
+        }
+        if let Some(handle) = self.resize_direction(p, 6. / scale) {
+            marks.pointer = handle;
+            marks.arrows = self.side_arrows(scale);
+            return marks;
+        }
+        marks.arrows = self.side_arrows(scale);
+        if marks.arrows.iter().any(|(at, _)| distance(*at, p) <= reach) {
+            marks.pointer = 1;
+            return marks;
+        }
+        if label.is_some() {
+            marks.pointer = 2;
+            return marks;
+        }
+        self.hover_points(p, reach, scale, &mut marks);
+        if marks.hot.is_some() {
+            marks.pointer = 1;
+        } else if self.session.hit_test_node(self.page, p.0, p.1).is_some() {
+            marks.pointer = 2;
+        } else if self.line_at(p, LINE / scale).is_some() {
+            marks.pointer = 3;
+        }
+        marks
+    }
+
+    /// The lines of several selected connectors.
+    fn chosen_lines(&self) -> Vec<Vec<Point>> {
+        let chosen: std::collections::HashSet<_> = self.chosen().into_iter().collect();
+        let routes = self.lines.iter().flat_map(|(_, routes, _)| routes);
+        let mut lines: Vec<Vec<Point>> = routes
+            .filter(|r| chosen.contains(&r.id))
+            .map(|r| r.points.clone())
+            .collect();
+        // The stage draws every piece by itself. A very long selection is
+        // shown with fewer.
+        if lines.iter().map(Vec::len).sum::<usize>() > 4000 {
+            for line in &mut lines {
+                let step = line.len().div_ceil(3).max(1);
+                let end = line.last().copied();
+                let mut few: Vec<_> = line.iter().step_by(step).copied().collect();
+                few.extend(end);
+                *line = few;
+            }
+        }
+        lines
+    }
+
+    /// The points of the shape under the pointer. The one selected shape has
+    /// its size handles there, and arrows beside it instead.
+    fn hover_points(&self, p: Point, reach: f32, scale: f32, marks: &mut Marks) {
+        let Some(n) = self.over(p, reach).filter(|n| {
+            self.cursor.connecting
+                || !(self.cursor.nodes.len() == 1 && self.cursor.nodes[0] == n.id)
+        }) else {
+            return;
+        };
+        let points = Self::points(n, scale);
+        marks.hot = Self::nearest(&points, p, reach);
+        marks.ports = points.into_iter().map(|(_, at)| at).collect();
+    }
+
+    /// The pointer for the size handle here: 4 up-down, 5 sideways, 6 and 7 diagonal.
+    fn resize_direction(&self, p: Point, tolerance: f32) -> Option<i32> {
+        let n = self
+            .node()
+            .filter(|n| self.cursor.nodes.len() == 1 && !n.group)?;
+        let drag = Drag::begin(n, p, tolerance);
+        if drag.handle == (0., 0.) {
+            return None;
+        }
+        let (x, y) = rotate(drag.handle, drag.angle);
+        let eighth = (y.atan2(x) / std::f32::consts::FRAC_PI_4).round() as i32;
+        Some([5, 6, 4, 7][eighth.rem_euclid(4) as usize])
+    }
+
+    /// A press that starts or moves a connector. False leaves it to selecting.
+    pub(super) fn link_down(&mut self, ui: &EditorWindow, p: Point, shift: bool) -> Result<bool> {
+        let scale = ui.get_scale().max(0.05);
+        let reach = GRAB / scale;
+        let begin = |fixed| Link {
+            fixed,
+            edge: None,
+            start: false,
+            pressed: p,
+            moved: false,
+            side: None,
+        };
+        self.cursor.offer = None;
+        self.cursor.pick = None;
+        if self.cursor.connecting {
+            if let Some(link) = self.cursor.link {
+                // The second click of two.
+                self.finish(ui, link, self.aligned(&link, p, shift))?;
+            } else if let Some(from) = self.terminal_at(ui, p, None) {
+                self.cursor.link = Some(begin(from));
+                self.cursor.nodes = match from {
+                    Terminal::Node(id, _) => vec![id],
+                    Terminal::Point(..) => Vec::new(),
+                };
+            }
+            return Ok(true);
+        }
+        self.cursor.link = None;
+        self.cursor.bend = None;
+        self.cursor.held = None;
+        if ui.get_duplicate_drag() {
+            return Ok(false);
+        }
+        if let Some(edge) = self.drawn_edge() {
+            let ends = self.end_places();
+            let hit = ends
+                .iter()
+                .enumerate()
+                .map(|(i, (at, _))| (distance(*at, p), i))
+                .filter(|(gap, _)| *gap <= reach)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, i)) = hit
+                && let Some(fixed) = edge.terminal(i == 1)
+            {
+                self.cursor.link = Some(Link {
+                    edge: Some(edge.id),
+                    start: i == 0,
+                    ..begin(fixed)
+                });
+                return Ok(true);
+            }
+            let id = edge.id;
+            if self.handle_at(p, scale).is_none()
+                && let Some(label) = self.label_at(p, scale).filter(|(edge, _)| *edge == id)
+                && self.label_down(label, p, shift)
+            {
+                return Ok(true);
+            }
+            if self.bend_down(ui, p) {
+                return Ok(true);
+            }
+        }
+        if shift {
+            // A label stands for its line, when no shapes are selected.
+            return Ok(self.cursor.nodes.is_empty()
+                && self
+                    .label_at(p, scale)
+                    .is_some_and(|label| self.label_down(label, p, true)));
+        }
+        if self.resize_direction(p, 6. / scale).is_some() {
+            return Ok(false);
+        }
+        if let Some(n) = self.node().map(|n| n.id)
+            && let Some(i) = self
+                .side_arrows(scale)
+                .iter()
+                .position(|(at, _)| distance(*at, p) <= reach)
+        {
+            self.cursor.link = Some(Link {
+                side: Some(SIDES[i].0),
+                ..begin(Terminal::Node(n, Port::Floating))
+            });
+            return Ok(true);
+        }
+        if let Some(label) = self.label_at(p, scale)
+            && self.label_down(label, p, false)
+        {
+            return Ok(true);
+        }
+        let mut marks = Marks::default();
+        self.hover_points(p, reach, scale, &mut marks);
+        if marks.hot.is_some()
+            && let Some(from) = self.terminal_at(ui, p, None)
+        {
+            self.cursor.link = Some(begin(from));
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Follow the pointer. False when no connector is being drawn.
+    pub(super) fn link_drag(&mut self, ui: &EditorWindow, p: Point) -> bool {
+        if self.bend_drag(ui, p) || self.label_drag(ui, p) {
+            return true;
+        }
+        let far = CLICK / ui.get_scale().max(0.05);
+        let connecting = self.cursor.connecting;
+        let Some(link) = &mut self.cursor.link else {
+            return false;
+        };
+        link.moved |= connecting || distance(link.pressed, p) > far;
+        if link.moved {
+            self.cursor.pick = None;
+        }
+        self.show_marks(ui);
+        true
+    }
+
+    /// Let go. False when no connector was being drawn.
+    pub(super) fn link_up(&mut self, ui: &EditorWindow, p: Point, shift: bool) -> Result<bool> {
+        if self.bend_up(ui, p, shift)? || self.label_up(ui, p, shift)? {
+            return Ok(true);
+        }
+        let Some(link) = self.cursor.link else {
+            return Ok(self.cursor.connecting);
+        };
+        let far = CLICK / ui.get_scale().max(0.05);
+        if distance(link.pressed, p) > far {
+            self.finish(ui, link, self.aligned(&link, p, shift))?;
+        } else if self.cursor.connecting {
+            // The first click of two. The connector follows the pointer now.
+            // On the empty page only a drag starts one.
+            if matches!(link.fixed, Terminal::Point(..)) {
+                self.cursor.link = None;
+            }
+        } else if let Some(dir) = link.side {
+            self.cursor.link = None;
+            let b = self
+                .node()
+                .map(|n| rotated_aabb(n.bounds, n.rotation_deg))
+                .context("select a shape")?;
+            let (cx, cy) = b.center();
+            self.cursor.offer = Some(Offer {
+                from: link.fixed,
+                dir,
+                at: (cx + dir.0 * (b.w / 2. + 80.), cy + dir.1 * (b.h / 2. + 80.)),
+                drawn: None,
+            });
+        } else {
+            self.cursor.link = None;
+            if link.edge.is_none() {
+                // Just a click: it selects the shape, as anywhere else on it.
+                self.select_down(ui, p, false)?;
+                self.cursor.drag = None;
+            }
+        }
+        Ok(true)
+    }
+
+    /// The press became something else, such as a right click.
+    pub(super) fn link_cancel(&mut self, ui: &EditorWindow) -> Result<()> {
+        self.cursor.bend = None;
+        self.cursor.held = None;
+        if self.cursor.connecting {
+            return Ok(());
+        }
+        if let Some(link) = self.cursor.link.take()
+            && !link.moved
+            && link.edge.is_none()
+            && link.side.is_none()
+        {
+            self.select_down(ui, link.pressed, false)?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, ui: &EditorWindow, link: Link, p: Point) -> Result<()> {
+        let to = self.terminal_at(ui, p, Some(link.fixed));
+        self.cursor.link = None;
+        let Some(to) = to else {
+            // Back on the shape it came from.
+            return Ok(());
+        };
+        self.join(ui, link, to)
+    }
+
+    fn join(&mut self, ui: &EditorWindow, link: Link, to: Terminal) -> Result<()> {
+        if let Some(id) = link.edge {
+            self.session.set_terminal(self.page, id, link.start, to)?;
+            return Ok(());
+        }
+        if link.fixed == to {
+            return Ok(());
+        }
+        let layer = ui.get_layer() as usize;
+        let kind = self.kind_between(link.fixed, to);
+        let id = self
+            .session
+            .connect(self.page, layer, link.fixed, to, kind, "")?;
+        let offer = match to {
+            Terminal::Point(x, y) => {
+                let from = self.place_of(link.fixed).unwrap_or((x, y));
+                let (dx, dy) = (x - from.0, y - from.1);
+                let dir = if dx.abs() >= dy.abs() {
+                    (1f32.copysign(dx), 0.)
+                } else {
+                    (0., 1f32.copysign(dy))
+                };
+                Some(Offer {
+                    from: link.fixed,
+                    dir,
+                    at: (x, y),
+                    drawn: Some((id, self.session.revision())),
+                })
+            }
+            Terminal::Node(..) => None,
+        };
+        self.cursor = Cursor {
+            edge: Some(id),
+            offer,
+            ..Default::default()
+        };
+        Ok(())
+    }
+
+    /// Add the chosen shape at the end of the connector, or leave it as it is.
+    pub(super) fn take_offer(&mut self, ui: &EditorWindow, choice: i32) -> Result<()> {
+        let Some(offer) = self.cursor.offer.take() else {
+            return Ok(());
+        };
+        let Some(&kind) = usize::try_from(choice).ok().and_then(|i| OFFERS.get(i)) else {
+            return Ok(());
+        };
+        let source = match offer.from {
+            Terminal::Node(id, _) => self.shape(id),
+            Terminal::Point(..) => None,
+        };
+        let plain = source.filter(|n| {
+            n.frame.is_none() && !n.group && n.cloud_style.is_none() && n.kind != NodeKind::TextBox
+        });
+        let (w, h) = if kind == NodeKind::TextBox {
+            (120., 36.)
+        } else {
+            plain.map_or((140., 80.), |n| {
+                (n.bounds.w.clamp(24., 400.), n.bounds.h.clamp(24., 400.))
+            })
+        };
+        let (dx, dy) = offer.dir;
+        let page = self.active();
+        let around = source.map(|n| rotated_aabb(n.bounds, n.rotation_deg));
+        let clear = |b: &Box2| {
+            around.is_none_or(|o| {
+                b.x >= o.x + o.w || o.x >= b.x + b.w || b.y >= o.y + o.h || o.y >= b.y + b.h
+            })
+        };
+        let place = |(x, y): Point, (dx, dy): Point| {
+            Box2::new(x + (dx - 1.) * w / 2., y + (dy - 1.) * h / 2., w, h)
+        };
+        let on_page = |b: Box2| {
+            Box2::new(
+                b.x.min(page.width - w).max(0.),
+                b.y.min(page.height - h).max(0.),
+                w,
+                h,
+            )
+        };
+        let asked = place(offer.at, (dx, dy));
+        // At the border of the page there may be no room on that side of the
+        // shape it comes from. Then it goes to another side, not on top.
+        let others = around.into_iter().flat_map(|o| {
+            let (cx, cy) = o.center();
+            SIDES.map(|((dx, dy), _)| {
+                let at = (cx + dx * (o.w / 2. + 80.), cy + dy * (o.h / 2. + 80.));
+                place(at, (dx, dy))
+            })
+        });
+        let b = std::iter::once(asked)
+            .chain(others)
+            .map(on_page)
+            .find(clear)
+            .unwrap_or(asked);
+        let like = source.map(|n| n.id);
+        if let Some((_, revision)) = offer.drawn
+            && self.session.revision() == revision
+        {
+            // The connector and its shape become one step to undo.
+            self.session.undo();
+        }
+        let layer = ui.get_layer() as usize;
+        let (_, node) =
+            self.session
+                .connect_new(self.page, layer, offer.from, (kind, b), like, self.kind)?;
+        self.cursor = Cursor {
+            nodes: vec![node],
+            ..Default::default()
+        };
+        Ok(())
+    }
+
+    /// The Escape key. False when nothing was under way, so the selection goes.
+    pub(super) fn give_up(&mut self) -> bool {
+        let c = &mut self.cursor;
+        c.pick = None;
+        // One press leaves the connector tool, also after the first shape.
+        std::mem::take(&mut c.connecting)
+            | c.link.take().is_some()
+            | c.bend.take().is_some()
+            | c.held.take().is_some()
+            | c.typing.take().is_some()
+            | c.grip.take().is_some()
+            | c.label.take().is_some()
+            | c.offer.take().is_some()
+            | c.drag.take().is_some()
+            | c.marquee.take().is_some()
+    }
+
+    /// Connect the two selected shapes, or start at the selected one.
+    pub(super) fn link_selection(&mut self, ui: &EditorWindow) -> Result<()> {
+        let nodes = std::mem::take(&mut self.cursor.nodes);
+        self.cursor = Cursor {
+            connecting: true,
+            ..Default::default()
+        };
+        let link = |id| Link {
+            fixed: Terminal::Node(id, Port::Floating),
+            edge: None,
+            start: false,
+            pressed: (0., 0.),
+            moved: true,
+            side: None,
+        };
+        match nodes[..] {
+            [from, to] => self.join(ui, link(from), Terminal::Node(to, Port::Floating))?,
+            [from] => {
+                self.cursor.nodes = nodes;
+                self.cursor.link = Some(link(from));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Shapes in reading order.
+    fn in_order(&self, rtl: bool) -> Vec<u64> {
+        let page = self.active();
+        let open: std::collections::HashSet<_> = page.selectable().into_iter().collect();
+        let mut shapes: Vec<_> = page.nodes.iter().filter(|n| open.contains(&n.id)).collect();
+        shapes.sort_by(|a, b| {
+            let ((ax, ay), (bx, by)) = (a.bounds.center(), b.bounds.center());
+            let side = if rtl {
+                bx.total_cmp(&ax)
+            } else {
+                ax.total_cmp(&bx)
+            };
+            ay.total_cmp(&by).then(side)
+        });
+        shapes.into_iter().map(|n| n.id).collect()
+    }
+
+    fn neighbour(&self, from: Point, (dx, dy): Point, among: &[u64]) -> Option<u64> {
+        among
+            .iter()
+            .filter_map(|id| {
+                let (x, y) = self.shape(*id)?.bounds.center();
+                let (x, y) = (x - from.0, y - from.1);
+                let along = x * dx + y * dy;
+                let across = (x * dy - y * dx).abs();
+                (along > 1. && across <= along * 2.).then_some((along + across * 2., *id))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
+    /// A key on the drawing. False when the key has nothing to do there.
+    pub(super) fn navigate(&mut self, ui: &EditorWindow, key: Nav, large: bool) -> Result<bool> {
+        let rtl = ui.get_rtl();
+        let dir = match key {
+            Nav::Left => Some((-1., 0.)),
+            Nav::Right => Some((1., 0.)),
+            Nav::Up => Some((0., -1.)),
+            Nav::Down => Some((0., 1.)),
+            _ => None,
+        };
+        let cycle = |list: &[u64], now: Option<u64>| -> Option<u64> {
+            let len = list.len();
+            let now = now.and_then(|id| list.iter().position(|v| *v == id));
+            let next = match (now, key == Nav::Previous) {
+                (None, false) => 0,
+                (None, true) => len.checked_sub(1)?,
+                (Some(i), false) => (i + 1) % len,
+                (Some(i), true) => (i + len - 1) % len,
+            };
+            list.get(next).copied()
+        };
+        if self.cursor.connecting {
+            if matches!(key, Nav::Later | Nav::Earlier) {
+                return Ok(false);
+            }
+            let source = match self.cursor.link.map(|l| l.fixed) {
+                Some(Terminal::Node(id, _)) => Some(id),
+                _ => None,
+            };
+            let mut open = self.in_order(rtl);
+            if key == Nav::Accept {
+                let Some(pick) = self.cursor.pick else {
+                    return Ok(true);
+                };
+                let to = Terminal::Node(pick, Port::Floating);
+                if let Some(link) = self.cursor.link {
+                    self.join(ui, link, to)?;
+                } else {
+                    self.cursor.link = Some(Link {
+                        fixed: to,
+                        edge: None,
+                        start: false,
+                        pressed: (0., 0.),
+                        moved: true,
+                        side: None,
+                    });
+                    self.cursor.nodes = vec![pick];
+                    self.cursor.pick = None;
+                    self.at = None;
+                }
+                return Ok(true);
+            }
+            self.at = None;
+            let now = self.cursor.pick.or(source);
+            if let (Some(dir), Some(from)) = (dir, now.and_then(|id| self.shape(id))) {
+                let from = from.bounds.center();
+                open.retain(|id| Some(*id) != source);
+                self.cursor.pick = self.neighbour(from, dir, &open).or(self.cursor.pick);
+            } else {
+                let mut next = cycle(&open, now);
+                if next == source {
+                    next = cycle(&open, next).filter(|id| Some(*id) != source);
+                }
+                self.cursor.pick = next;
+            }
+            return Ok(true);
+        }
+        let Some((dx, dy)) = dir else {
+            if matches!(key, Nav::Later | Nav::Earlier) {
+                return Ok(self.walk_grips(key == Nav::Earlier));
+            }
+            if key == Nav::Accept {
+                return Ok(false);
+            }
+            // Tab walks the drawing once something is selected. Before that,
+            // and after Escape, it moves on through the window.
+            let now = self.cursor.edge.or(self.cursor.nodes.last().copied());
+            if now.is_none() {
+                return Ok(false);
+            }
+            let page = self.active();
+            let mut list = self.in_order(rtl);
+            let lines = page
+                .edges
+                .iter()
+                .filter(|e| page.layers[e.layer].editable())
+                .map(|e| e.id);
+            let shapes = list.len();
+            list.extend(lines);
+            let next = cycle(&list, now);
+            let is_shape = next.is_some_and(|id| list[..shapes].contains(&id));
+            self.cursor = Cursor {
+                nodes: next.filter(|_| is_shape).into_iter().collect(),
+                edge: next.filter(|_| !is_shape),
+                ..Default::default()
+            };
+            return Ok(true);
+        };
+        let step = match (grid_step(ui), large) {
+            (0., false) => 1.,
+            (0., true) => 10.,
+            (grid, false) => grid,
+            (grid, true) => grid * 5.,
+        };
+        self.cursor.offer = None;
+        if self.nudge_grip(dx * step, dy * step)? || self.nudge_label(dx * step, dy * step)? {
+            return Ok(true);
+        }
+        if self.cursor.edge.is_some() {
+            self.session
+                .move_edges(self.page, &self.chosen(), dx * step, dy * step)?;
+        } else if self.cursor.nodes.is_empty() {
+            self.cursor.nodes = self.in_order(rtl).first().copied().into_iter().collect();
+        } else {
+            self.session
+                .move_selection(self.page, &self.cursor.nodes, dx * step, dy * step)?;
+        }
+        Ok(true)
+    }
+
+    /// What the selection is, for a screen reader.
+    pub(super) fn describe(&self, rtl: bool) -> String {
+        let name = |id: u64| {
+            self.shape(id).map_or_else(String::new, |n| {
+                let label = n.label.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !label.is_empty() {
+                    return format!("«\u{2068}{label}\u{2069}»");
+                }
+                (if rtl {
+                    "شكل بلا تسمية"
+                } else {
+                    "unlabelled shape"
+                })
+                .into()
+            })
+        };
+        let source = self.cursor.link.map(|link| link.fixed);
+        if let Some(pick) = self.cursor.pick {
+            let to = name(pick);
+            return match (source, rtl) {
+                (Some(Terminal::Node(id, _)), true) => format!("توصيل {} إلى {to}", name(id)),
+                (Some(Terminal::Node(id, _)), false) => format!("Connect {} to {to}", name(id)),
+                (_, true) => format!("توصيل من {to}"),
+                (_, false) => format!("Connect from {to}"),
+            };
+        }
+        if let Some(part) = self.describe_grip(rtl) {
+            return part;
+        }
+        if !self.cursor.more.is_empty() {
+            let count = self.cursor.more.len() + 1;
+            return if rtl {
+                format!("الموصلات المحددة: {count}")
+            } else {
+                format!("{count} connectors selected")
+            };
+        }
+        if let Some(text) = self
+            .drawn_edge()
+            .zip(self.cursor.label)
+            .and_then(|(e, label)| e.label_text(label))
+        {
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            return if rtl {
+                format!("تسمية الموصل «\u{2068}{text}\u{2069}»")
+            } else {
+                format!("Connector label «\u{2068}{text}\u{2069}»")
+            };
+        }
+        if let Some(edge) = self.drawn_edge() {
+            let end = |t: Option<(u64, Port)>| {
+                t.map_or_else(
+                    || {
+                        (if rtl {
+                            "نهاية حرة"
+                        } else {
+                            "a free end"
+                        })
+                        .to_owned()
+                    },
+                    |(id, _)| name(id),
+                )
+            };
+            let (from, to) = (end(edge.from_node), end(edge.to_node));
+            return if rtl {
+                format!("موصل من {from} إلى {to}")
+            } else {
+                format!("Connector from {from} to {to}")
+            };
+        }
+        match self.cursor.nodes[..] {
+            [] => (if rtl { "الرسم" } else { "Drawing" }).into(),
+            [id] => {
+                if rtl {
+                    format!("شكل {}", name(id))
+                } else {
+                    format!("Shape {}", name(id))
+                }
+            }
+            _ => {
+                let count = self.cursor.nodes.len();
+                if rtl {
+                    format!("الأشكال المحددة: {count}")
+                } else {
+                    format!("{count} shapes selected")
+                }
+            }
+        }
+    }
+
+    pub(super) fn show_offer(&self, ui: &EditorWindow) {
+        if let Some(offer) = self.cursor.offer {
+            if !ui.get_offer_open() {
+                ui.set_offer_row(0);
+            }
+            ui.set_offer_x(offer.at.0);
+            ui.set_offer_y(offer.at.1);
+        }
+        ui.set_offer_open(self.cursor.offer.is_some());
+    }
+}

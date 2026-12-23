@@ -77,7 +77,10 @@ impl DiagramPage {
             })
     }
 
-    pub fn fragment(&self, ids: &[u64], edge: Option<u64>) -> Result<Self> {
+    /// A page of its own with these shapes, these connectors, and the connectors
+    /// between the shapes.
+    pub fn fragment(&self, ids: &[u64], edges: impl IntoIterator<Item = u64>) -> Result<Self> {
+        let edges: HashSet<u64> = edges.into_iter().collect();
         let mut keep = self.below(ids.to_vec());
         keep.extend(ids);
         let mut p = self.clone();
@@ -99,24 +102,30 @@ impl DiagramPage {
         }
         p.edges.retain(|e| {
             self.layers[e.layer].editable()
-                && (Some(e.id) == edge
+                && (edges.contains(&e.id)
                     || (e.from_node.is_some_and(|(id, _)| keep.contains(&id))
                         && e.to_node.is_some_and(|(id, _)| keep.contains(&id)))
                     || e.group_id.is_some_and(|id| keep.contains(&id)))
         });
         for e in &mut p.edges {
             e.reparent_selection(e.group_id.filter(|id| keep.contains(id)));
-            for (terminal, point) in [
-                (&mut e.from_node, &mut e.from_point),
-                (&mut e.to_node, &mut e.to_point),
-            ] {
-                if let Some((id, port)) = *terminal
-                    && !keep.contains(&id)
-                {
-                    *point = Some(port.anchor_on_node(
-                        self.nodes.iter().find(|n| n.id == id).context("terminal")?,
-                    ));
+            if [e.from_node, e.to_node]
+                .iter()
+                .all(|t| t.is_none_or(|(id, _)| keep.contains(&id)))
+            {
+                continue;
+            }
+            let met = ends(e, |id| self.nodes.iter().find(|n| n.id == id));
+            // A copy of a piece keeps the bends it was drawn with.
+            e.auto_route = false;
+            for (end, (terminal, point, fixing)) in met.into_iter().zip([
+                (&mut e.from_node, &mut e.from_point, &mut e.from_fixing),
+                (&mut e.to_node, &mut e.to_point, &mut e.to_fixing),
+            ]) {
+                if terminal.is_some_and(|(id, _)| !keep.contains(&id)) {
+                    *point = Some(end.context("terminal")?.at);
                     *terminal = None;
+                    *fixing = Fixing::default();
                 }
             }
         }
@@ -127,8 +136,12 @@ impl DiagramPage {
         Ok(p)
     }
 
-    pub fn clipboard_xml(&self, ids: &[u64], edge: Option<u64>) -> Result<String> {
-        self.fragment(ids, edge)?.fragment_xml()
+    pub fn clipboard_xml(
+        &self,
+        ids: &[u64],
+        edges: impl IntoIterator<Item = u64>,
+    ) -> Result<String> {
+        self.fragment(ids, edges)?.fragment_xml()
     }
 
     fn fragment_xml(&self) -> Result<String> {
@@ -174,10 +187,10 @@ impl DiagramSession {
         page: usize,
         layer: usize,
         ids: &[u64],
-        edge: Option<u64>,
+        edges: impl IntoIterator<Item = u64>,
         delta: (f32, f32),
     ) -> Result<Vec<u64>> {
-        let fragment = self.pages.get(page).context("page")?.fragment(ids, edge)?;
+        let fragment = self.pages.get(page).context("page")?.fragment(ids, edges)?;
         self.paste_page(page, layer, &fragment, delta.0, delta.1)
     }
 
@@ -186,13 +199,14 @@ impl DiagramSession {
         &mut self,
         page: usize,
         ids: &[u64],
-        edge: Option<u64>,
+        edges: impl IntoIterator<Item = u64>,
         copy: impl FnOnce(String) -> Result<()>,
     ) -> Result<()> {
-        let fragment = self.pages.get(page).context("page")?.fragment(ids, edge)?;
+        let fragment = self.pages.get(page).context("page")?.fragment(ids, edges)?;
         copy(fragment.fragment_xml()?)?;
         if fragment.nodes.is_empty() {
-            return self.delete_edge(page, edge.context("missing edge")?);
+            let edges: Vec<u64> = fragment.edges.iter().map(|e| e.id).collect();
+            return self.delete_edges(page, &edges);
         }
         let nodes = fragment.nodes.iter().map(|n| n.id).collect::<Vec<_>>();
         let edges: HashSet<_> = fragment.edges.iter().map(|e| e.id).collect();

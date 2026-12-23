@@ -80,7 +80,7 @@ fn editor_buttons_are_named_in_both_languages() {
             "Undo",
             "Redo",
             "Select",
-            "Curved connector",
+            "Connector",
             "Shape",
             "Decision",
             "Smart guides",
@@ -119,7 +119,7 @@ fn editor_buttons_are_named_in_both_languages() {
             "تراجع",
             "إعادة",
             "تحديد",
-            "موصل منحنٍ",
+            "موصل",
             "شكل",
             "قرار",
             "محاذاة ذكية",
@@ -137,12 +137,12 @@ fn editor_tooltip_follows_the_pointer_and_clicks_still_act() {
     let ui = editor_window();
     ui.set_rtl(false);
     wait(1);
-    let connect = shown(&ui, "Curved connector").remove(0);
+    let connect = shown(&ui, "Connector").remove(0);
     point_at(&ui, &connect);
     wait(100);
     assert!(!tip(&ui).0, "not before the delay");
     wait(700);
-    assert_eq!(tip(&ui), (true, "Curved connector".into()));
+    assert_eq!(tip(&ui), (true, "Connector".into()));
     ui.window().dispatch_event(WindowEvent::PointerExited);
     wait(1);
     assert!(!tip(&ui).0, "hidden when the pointer leaves");
@@ -171,7 +171,7 @@ fn toolbar_buttons_show_no_words_and_only_their_name_as_a_tooltip() {
                 "Select",
                 "Shape",
                 "Decision",
-                "Curved connector",
+                "Connector",
                 "Undo",
                 "Smart guides",
                 "Export",
@@ -184,7 +184,7 @@ fn toolbar_buttons_show_no_words_and_only_their_name_as_a_tooltip() {
                 "تحديد",
                 "شكل",
                 "قرار",
-                "موصل منحنٍ",
+                "موصل",
                 "تراجع",
                 "محاذاة ذكية",
                 "تصدير",

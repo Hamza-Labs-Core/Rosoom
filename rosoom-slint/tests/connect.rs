@@ -1,0 +1,916 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Connectors drawn with real pointer and key events.
+use rosoom_core::edit::{DiagramSession, Port};
+use rosoom_slint::{Command, EditorWindow, Field, editor};
+use slint::{
+    ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString,
+    platform::{Key, PointerEventButton, WindowEvent},
+};
+
+const LEFT: PointerEventButton = PointerEventButton::Left;
+
+struct Hand(EditorWindow);
+
+impl Hand {
+    fn new() -> Self {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = editor(None).unwrap();
+        ui.show().unwrap();
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        ui.set_rtl(false);
+        Self(ui)
+    }
+    /// Two shapes with room around them: A at 150, 250 and B at 600, 250.
+    fn with_two() -> Self {
+        let hand = Self::new();
+        for (kind, x, label) in [(0, "150", "A"), (0, "600", "B")] {
+            hand.0.invoke_insert(kind);
+            hand.0.invoke_edit(Field::X, x.into());
+            hand.0.invoke_edit(Field::Y, "250".into());
+            hand.0.invoke_edit(Field::Label, label.into());
+        }
+        hand.key(Key::Escape);
+        assert!(!hand.0.get_selection().node);
+        hand
+    }
+    fn at(&self, x: f32, y: f32) -> LogicalPosition {
+        let ui = &self.0;
+        LogicalPosition::new(
+            ui.get_sheet_x() + x * ui.get_scale(),
+            ui.get_sheet_y() + y * ui.get_scale(),
+        )
+    }
+    fn hover(&self, x: f32, y: f32) {
+        let position = self.at(x, y);
+        self.0
+            .window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+    }
+    fn press(&self, x: f32, y: f32) {
+        self.hover(x, y);
+        let position = self.at(x, y);
+        self.0.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: LEFT,
+        });
+    }
+    fn release(&self, x: f32, y: f32) {
+        self.hover(x, y);
+        let position = self.at(x, y);
+        self.0
+            .window()
+            .dispatch_event(WindowEvent::PointerReleased {
+                position,
+                button: LEFT,
+            });
+    }
+    fn click(&self, x: f32, y: f32) {
+        self.press(x, y);
+        self.release(x, y);
+    }
+    fn drag(&self, from: (f32, f32), to: (f32, f32)) {
+        self.press(from.0, from.1);
+        self.hover((from.0 + to.0) / 2., (from.1 + to.1) / 2.);
+        self.release(to.0, to.1);
+    }
+    fn down(&self, text: impl Into<SharedString>) {
+        let text = text.into();
+        self.0
+            .window()
+            .dispatch_event(WindowEvent::KeyPressed { text });
+    }
+    fn up(&self, text: impl Into<SharedString>) {
+        let text = text.into();
+        self.0
+            .window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    fn key(&self, text: impl Into<SharedString>) {
+        let text = text.into();
+        self.down(text.clone());
+        self.up(text);
+    }
+    /// What a file saved now holds.
+    fn saved(&self) -> DiagramSession {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("rosoom-link-{}-{n}.drawio", std::process::id()));
+        self.0
+            .invoke_write_file(path.to_str().unwrap().into(), true);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        DiagramSession::from_drawio(&bytes).unwrap()
+    }
+    /// The labels and points at both ends of the only connector.
+    fn ends(&self) -> [Option<(String, Port)>; 2] {
+        let doc = self.saved();
+        let page = &doc.pages()[0];
+        assert_eq!(page.edges.len(), 1);
+        [page.edges[0].from_node, page.edges[0].to_node].map(|end| {
+            end.map(|(id, port)| {
+                let node = page.nodes.iter().find(|n| n.id == id).unwrap();
+                (node.label.clone(), port)
+            })
+        })
+    }
+    fn route(&self) -> Vec<(f32, f32)> {
+        self.0.get_route().iter().map(|p| (p.x, p.y)).collect()
+    }
+}
+
+fn end(label: &str, port: Port) -> Option<(String, Port)> {
+    Some((label.into(), port))
+}
+
+// The default shape is 140 by 80, so A spans 150..290 and B 600..740, both 250..330.
+const A_EAST: (f32, f32) = (290., 290.);
+const B_WEST: (f32, f32) = (600., 290.);
+
+#[test]
+fn drag_from_a_point_to_a_shape_or_a_point() {
+    let h = Hand::with_two();
+    h.hover(220., 280.);
+    assert!(h.0.get_ports().row_count() >= 4, "the points show on hover");
+    h.press(A_EAST.0, A_EAST.1);
+    h.hover(650., 300.);
+    // The target is marked, and what shows now is what will be drawn.
+    assert_eq!(h.0.get_link_target().left, 600.);
+    assert_eq!(h.0.get_hot_port(), -1);
+    let shown = h.route();
+    assert!(shown.len() >= 2);
+    h.release(650., 300.);
+    assert!(h.0.get_selection().edge);
+    assert_eq!(h.route(), shown);
+    assert_eq!(h.ends(), [end("A", Port::East), end("B", Port::Floating)]);
+    h.0.invoke_command(Command::Undo);
+    assert_eq!(h.0.get_edges(), 0);
+    assert_eq!(h.0.get_nodes(), 2);
+
+    h.press(A_EAST.0, A_EAST.1);
+    h.hover(B_WEST.0 + 3., B_WEST.1 - 3.);
+    assert!(h.0.get_hot_port() >= 0);
+    h.release(B_WEST.0 + 3., B_WEST.1 - 3.);
+    assert_eq!(h.ends(), [end("A", Port::East), end("B", Port::West)]);
+    // It stays attached when a shape moves.
+    h.drag((650., 310.), (650., 410.));
+    assert_eq!(h.ends(), [end("A", Port::East), end("B", Port::West)]);
+}
+
+#[test]
+fn a_click_on_a_point_still_selects_the_shape() {
+    let h = Hand::with_two();
+    h.click(A_EAST.0, A_EAST.1);
+    assert_eq!(h.0.get_selection().label.as_str(), "A");
+    assert_eq!(h.0.get_edges(), 0);
+    // Back where it came from, a connector is not wanted either.
+    h.click(450., 500.);
+    h.drag(A_EAST, (220., 290.));
+    assert_eq!(h.0.get_edges(), 0);
+}
+
+#[test]
+fn both_ends_can_be_moved_detached_and_attached() {
+    let h = Hand::with_two();
+    h.drag(A_EAST, B_WEST);
+    assert_eq!(h.0.get_link_ends().row_count(), 2);
+    h.drag(B_WEST, (480., 480.));
+    assert_eq!(h.ends(), [end("A", Port::East), None]);
+    assert!(!h.0.get_offer_open(), "moving an end offers no shape");
+    let free = h.0.get_link_ends().row_data(1).unwrap();
+    assert_eq!((free.x, free.y, free.length), (480., 480., 0.));
+    h.drag((480., 480.), (670., 250.));
+    assert_eq!(h.ends(), [end("A", Port::East), end("B", Port::North)]);
+    h.drag(A_EAST, (220., 250.));
+    assert_eq!(h.ends(), [end("A", Port::North), end("B", Port::North)]);
+    // Each was one step.
+    for back in [
+        [end("A", Port::East), end("B", Port::North)],
+        [end("A", Port::East), None],
+        [end("A", Port::East), end("B", Port::West)],
+    ] {
+        h.0.invoke_command(Command::Undo);
+        assert_eq!(h.ends(), back);
+    }
+}
+
+#[test]
+fn an_empty_place_offers_a_shape() {
+    let h = Hand::with_two();
+    h.drag(A_EAST, (450., 500.));
+    assert!(h.0.get_offer_open());
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (2, 1));
+    // Diamond is the fourth.
+    for _ in 0..3 {
+        h.key(Key::RightArrow);
+    }
+    h.key(Key::Return);
+    assert!(!h.0.get_offer_open());
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (3, 1));
+    let doc = h.saved();
+    let page = &doc.pages()[0];
+    let added = page.nodes.last().unwrap();
+    assert_eq!(added.kind, rosoom_core::edit::NodeKind::Diamond);
+    assert_eq!(page.edges[0].to_node, Some((added.id, Port::Floating)));
+    // The connector and the shape are one step.
+    h.0.invoke_command(Command::Undo);
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (2, 0));
+
+    // Declined, the connector stays with a free end.
+    h.drag(A_EAST, (450., 500.));
+    h.key(Key::Escape);
+    assert!(!h.0.get_offer_open());
+    assert_eq!(h.ends(), [end("A", Port::East), None]);
+}
+
+#[test]
+fn side_arrows_add_and_connect() {
+    let h = Hand::with_two();
+    h.click(220., 290.);
+    let arrows = h.0.get_side_arrows();
+    assert_eq!(arrows.row_count(), 4);
+    let down = arrows.row_data(2).unwrap();
+    assert!(down.y > 330.);
+    h.click(down.x, down.y);
+    assert!(h.0.get_offer_open());
+    h.key(Key::Return);
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (3, 1));
+    assert!(h.0.get_selection().top > 330.);
+    h.0.invoke_command(Command::Undo);
+
+    h.click(220., 290.);
+    let right = h.0.get_side_arrows().row_data(1).unwrap();
+    h.drag((right.x, right.y), (670., 300.));
+    assert_eq!(
+        h.ends(),
+        [end("A", Port::Floating), end("B", Port::Floating)]
+    );
+}
+
+#[test]
+fn escape_stops_only_what_is_under_way() {
+    let h = Hand::with_two();
+    h.drag(A_EAST, B_WEST);
+    let before = h.route();
+    h.press(B_WEST.0, B_WEST.1);
+    h.hover(480., 480.);
+    assert_ne!(h.route(), before);
+    h.key(Key::Escape);
+    assert_eq!(h.route(), before, "the line is back, and still selected");
+    h.release(480., 480.);
+    assert_eq!(h.ends(), [end("A", Port::East), end("B", Port::West)]);
+    h.key(Key::Escape);
+    assert!(!h.0.get_selection().edge);
+
+    // The same for a shape on its way.
+    h.press(670., 310.);
+    h.hover(700., 410.);
+    h.key(Key::Escape);
+    h.release(700., 410.);
+    assert_eq!(h.0.get_selection().top, 250.);
+    assert!(h.0.get_selection().node);
+}
+
+#[test]
+fn shift_keeps_the_line_level() {
+    let h = Hand::with_two();
+    h.press(A_EAST.0, A_EAST.1);
+    h.down(Key::Shift);
+    h.hover(450., 300.);
+    h.release(450., 300.);
+    h.up(Key::Shift);
+    let doc = h.saved();
+    let (_, y) = doc.pages()[0].edges[0].to_point.unwrap();
+    assert!((y - A_EAST.1).abs() < 0.01, "{y}");
+}
+
+#[test]
+fn a_thin_line_is_easy_to_hit() {
+    let h = Hand::with_two();
+    h.drag(A_EAST, B_WEST);
+    for zoom in [0.4, 1., 2.] {
+        h.0.set_zoom(zoom);
+        for (gap, hit) in [(7., true), (12., false)] {
+            h.key(Key::Escape);
+            h.click(445., 290. + gap / zoom);
+            assert_eq!(h.0.get_selection().edge, hit, "{gap}px at {zoom}");
+        }
+    }
+}
+
+#[test]
+fn connect_with_the_keyboard_alone() {
+    let h = Hand::with_two();
+    // An arrow selects the first shape, Tab the next, C starts there.
+    h.key(Key::RightArrow);
+    assert_eq!(h.0.get_selection().label.as_str(), "A");
+    assert!(h.0.get_selection_text().contains('A'));
+    h.key("c");
+    assert!(h.0.get_connecting());
+    h.key(Key::RightArrow);
+    assert_eq!(h.0.get_link_target().left, 600.);
+    assert!(h.0.get_selection_text().contains('B'));
+    let shown = h.route();
+    h.key(Key::Return);
+    assert_eq!(h.route(), shown);
+    assert_eq!(
+        h.ends(),
+        [end("A", Port::Floating), end("B", Port::Floating)]
+    );
+    h.0.invoke_command(Command::Undo);
+
+    // From nothing: choose both.
+    h.key(Key::Escape);
+    h.key("c");
+    h.key(Key::Tab);
+    h.key(Key::Return);
+    h.key(Key::Tab);
+    h.key(Key::Return);
+    assert_eq!(
+        h.ends(),
+        [end("A", Port::Floating), end("B", Port::Floating)]
+    );
+    h.0.invoke_command(Command::Undo);
+
+    // Two selected shapes connect at once.
+    h.0.invoke_command(Command::SelectAll);
+    h.key("c");
+    assert_eq!(
+        h.ends(),
+        [end("A", Port::Floating), end("B", Port::Floating)]
+    );
+}
+
+#[test]
+fn arrow_keys_move_the_selection() {
+    let h = Hand::with_two();
+    h.click(220., 290.);
+    h.key(Key::RightArrow);
+    h.key(Key::DownArrow);
+    let s = h.0.get_selection();
+    assert_eq!((s.left, s.top), (151., 251.));
+    h.down(Key::Shift);
+    h.key(Key::LeftArrow);
+    h.up(Key::Shift);
+    assert_eq!(h.0.get_selection().left, 141.);
+    h.key(Key::Tab);
+    assert_eq!(h.0.get_selection().label.as_str(), "B");
+    h.0.set_grid(true);
+    h.key(Key::UpArrow);
+    assert_eq!(h.0.get_selection().top, 230.);
+}
+
+#[test]
+fn reverse_from_the_command_and_undo() {
+    let h = Hand::with_two();
+    h.drag(A_EAST, B_WEST);
+    h.0.invoke_command(Command::Reverse);
+    assert_eq!(h.ends(), [end("B", Port::West), end("A", Port::East)]);
+    h.0.invoke_command(Command::Undo);
+    assert_eq!(h.ends(), [end("A", Port::East), end("B", Port::West)]);
+}
+
+#[test]
+fn the_connector_tool_works_by_clicks_and_by_dragging() {
+    let h = Hand::with_two();
+    h.0.invoke_command(Command::Connect);
+    h.click(220., 290.);
+    assert!(h.0.get_awaiting_target());
+    h.click(670., 300.);
+    assert_eq!(
+        h.ends(),
+        [end("A", Port::Floating), end("B", Port::Floating)]
+    );
+    assert!(!h.0.get_connecting());
+    h.0.invoke_command(Command::Undo);
+
+    h.0.invoke_command(Command::Connect);
+    h.drag((220., 290.), (670., 300.));
+    assert_eq!(
+        h.ends(),
+        [end("A", Port::Floating), end("B", Port::Floating)]
+    );
+    h.0.invoke_command(Command::Undo);
+
+    // An arrow of its own, attached to nothing.
+    h.0.invoke_command(Command::Connect);
+    h.drag((350., 450.), (500., 520.));
+    assert_eq!(h.ends(), [None, None]);
+}
+
+impl Hand {
+    /// A connector from A to B with this command's kind, still selected.
+    fn joined(kind: Command) -> Self {
+        let h = Self::with_two();
+        h.drag(A_EAST, B_WEST);
+        h.0.invoke_command(kind);
+        assert!(h.0.get_selection().edge);
+        h
+    }
+    fn bends(&self) -> Vec<(f32, f32)> {
+        self.saved().pages()[0].edges[0].waypoints.clone()
+    }
+    /// The handles on the line: a leg, a bend, a level or an upright part.
+    fn handles(&self, kind: f32) -> Vec<(f32, f32)> {
+        let all = self.0.get_bends();
+        all.iter()
+            .filter(|b| b.length == kind)
+            .map(|b| (b.x, b.y))
+            .collect()
+    }
+}
+
+#[test]
+fn drag_a_line_to_bend_it_and_double_click_the_bend_away() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.0.set_grid(true);
+    let middle = h.handles(0.)[0];
+    h.press(middle.0, middle.1);
+    h.hover(440., 380.);
+    h.hover(440., 400.);
+    let shown = h.route();
+    // The corner is drawn rounded, so the line passes close to the pointer.
+    let near = shown
+        .iter()
+        .any(|p| (p.0 - 440.).abs() < 1. && (p.1 - 400.).abs() < 4.);
+    assert!(near, "{shown:?}");
+    h.release(440., 400.);
+    assert_eq!(h.route(), shown, "the line shown is the line drawn");
+    assert_eq!(h.bends(), [(440., 400.)]);
+    h.0.invoke_command(Command::Undo);
+    assert!(h.bends().is_empty(), "one step");
+    h.0.invoke_command(Command::Redo);
+
+    // It moves again, and a click alone does not move it.
+    h.click(440., 400.);
+    h.drag((440., 400.), (400., 460.));
+    assert_eq!(h.bends(), [(400., 460.)], "a quick drag is no double click");
+    h.click(402., 459.);
+    assert_eq!(h.bends(), [(400., 460.)]);
+    h.click(402., 459.);
+    assert!(h.bends().is_empty(), "a double click takes it out");
+    assert_eq!(h.0.get_edges(), 1);
+}
+
+#[test]
+fn delete_takes_the_selected_bend_before_the_line() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.drag(h.handles(0.)[0], (450., 400.));
+    let bend = h.handles(1.)[0];
+    h.click(bend.0, bend.1);
+    assert!(h.0.get_selection_text().contains("Bend 1"));
+    h.key(Key::Delete);
+    assert!(h.bends().is_empty());
+    assert!(h.0.get_selection().edge, "the line is still selected");
+    h.key(Key::Delete);
+    assert_eq!(h.0.get_edges(), 0);
+}
+
+#[test]
+fn escape_and_a_right_click_leave_the_line_alone() {
+    let h = Hand::joined(Command::RouteStraight);
+    let before = h.route();
+    let middle = h.handles(0.)[0];
+    h.press(middle.0, middle.1);
+    h.hover(450., 400.);
+    assert_ne!(h.route(), before);
+    h.key(Key::Escape);
+    assert_eq!(h.route(), before);
+    h.release(450., 400.);
+    assert!(h.bends().is_empty());
+    assert!(h.0.get_selection().edge);
+}
+
+#[test]
+fn a_press_on_an_unselected_line_can_bend_it() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.key(Key::Escape);
+    assert!(!h.0.get_selection().edge);
+    h.drag((445., 293.), (445., 400.));
+    assert!(h.0.get_selection().edge);
+    assert_eq!(h.bends().len(), 1);
+}
+
+#[test]
+fn slide_a_part_of_a_right_angled_line() {
+    let h = Hand::with_two();
+    // B goes lower, so that the line needs an upright part.
+    h.drag((670., 310.), (670., 510.));
+    h.drag(A_EAST, (600., 490.));
+    h.0.invoke_command(Command::RouteAngled);
+    assert!(h.bends().len() <= 2);
+    let (x, y) = h.handles(3.)[0];
+    h.hover(x, y);
+    assert_eq!(h.0.get_pointer_shape(), 5, "it moves sideways");
+    h.press(x, y);
+    h.hover(x + 40., y + 30.);
+    h.hover(x + 60., y + 30.);
+    let shown = h.route();
+    h.release(x + 60., y + 30.);
+    assert_eq!(h.route(), shown);
+    let bends = h.bends();
+    assert_eq!(bends.len(), 2, "{bends:?}");
+    assert_eq!(bends[0].0, bends[1].0);
+    assert!((bends[0].0 - x - 60.).abs() <= 10., "{bends:?} from {x}");
+    assert!(h.0.get_selection().bent);
+    h.0.invoke_command(Command::RouteReset);
+    assert!(!h.0.get_selection().bent);
+}
+
+#[test]
+fn bend_with_the_keyboard_alone() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.key(Key::PageDown);
+    assert!(h.0.get_selection_text().contains("part 1"));
+    h.key(Key::DownArrow);
+    h.key(Key::DownArrow);
+    assert_eq!(h.bends().len(), 1);
+    assert!(h.0.get_selection_text().contains("Bend 1"));
+    let before = h.bends()[0];
+    h.key(Key::RightArrow);
+    let after = h.bends()[0];
+    assert!(after.0 > before.0 && after.1 == before.1);
+    h.key(Key::Delete);
+    assert!(h.bends().is_empty());
+    assert_eq!(h.0.get_edges(), 1);
+    h.key(Key::PageUp);
+    h.key(Key::Escape);
+    assert!(h.0.get_selection().edge, "Escape leaves the part first");
+    h.key(Key::Escape);
+    assert!(!h.0.get_selection().edge);
+}
+
+#[test]
+fn a_free_line_moves_as_a_whole() {
+    let h = Hand::new();
+    h.0.set_grid(true);
+    h.0.invoke_command(Command::Connect);
+    h.drag((200., 200.), (400., 300.));
+    h.key(Key::Escape);
+    h.0.invoke_command(Command::RouteStraight);
+    // Away from the handle in the middle.
+    h.drag((240., 220.), (300., 320.));
+    let doc = h.saved();
+    let edge = &doc.pages()[0].edges[0];
+    assert!(edge.waypoints.is_empty());
+    assert_eq!(edge.from_point, Some((260., 300.)));
+    assert_eq!(edge.to_point, Some((460., 400.)));
+}
+
+#[test]
+fn lines_follow_a_shape_while_it_is_dragged() {
+    let h = Hand::joined(Command::RouteAngled);
+    h.click(670., 310.);
+    assert!(h.route().is_empty());
+    h.press(670., 310.);
+    h.hover(670., 400.);
+    h.hover(670., 510.);
+    let shown = h.route();
+    assert!(shown.len() >= 2, "the line shows on the way");
+    h.release(670., 510.);
+    assert!(h.route().is_empty());
+    h.click(445., 290.);
+    if !h.0.get_selection().edge {
+        let doc = h.saved();
+        let page = &doc.pages()[0];
+        let drawn = page.route(page.edges[0].id).unwrap().points;
+        let middle = drawn[drawn.len() / 2];
+        h.click(middle.0, middle.1);
+    }
+    assert_eq!(h.route(), shown, "and is the line drawn");
+}
+
+#[test]
+fn the_route_buttons_change_the_line_and_the_next_one() {
+    let h = Hand::joined(Command::RouteStraight);
+    assert_eq!(h.0.get_selection().route, 0);
+    h.0.invoke_command(Command::RouteAngled);
+    assert_eq!(h.0.get_selection().route, 1);
+    let rounded = h.0.get_selection().rounded;
+    h.0.invoke_command(Command::RouteRounded);
+    assert_eq!(h.0.get_selection().rounded, !rounded);
+    h.0.invoke_command(Command::RouteJumps);
+    assert!(h.0.get_selection().jumps);
+    h.0.invoke_command(Command::RouteJumps);
+    assert!(!h.0.get_selection().jumps);
+    h.key(Key::Delete);
+    h.drag(A_EAST, B_WEST);
+    assert_eq!(h.0.get_selection().route, 1, "the kind chosen last");
+}
+
+#[test]
+fn a_shape_connects_to_another_point_of_itself() {
+    let h = Hand::with_two();
+    h.drag(A_EAST, (220., 330.));
+    assert_eq!(h.ends(), [end("A", Port::East), end("A", Port::South)]);
+    assert_eq!(h.0.get_selection().route, 1);
+}
+
+impl Hand {
+    fn keys(&self, text: &str) {
+        for c in text.chars() {
+            self.key(c.to_string());
+        }
+    }
+    fn double(&self, x: f32, y: f32) {
+        self.click(x, y);
+        self.click(x, y);
+    }
+    /// The text and the place of every label of the only connector, its own first.
+    fn labels(&self) -> Vec<(String, f32, (f32, f32))> {
+        let doc = self.saved();
+        let edge = &doc.pages()[0].edges[0];
+        let page = &doc.pages()[0];
+        std::iter::once(None)
+            .chain(edge.labels.iter().map(|l| Some(l.id)))
+            .filter_map(|l| {
+                let text = edge.label_text(l)?.to_owned();
+                let place = edge.label_place(l)?;
+                let at = page.label_point(edge.id, place)?;
+                (!text.is_empty()).then_some((text, place.along, at))
+            })
+            .collect()
+    }
+    fn stroke(&self) -> rosoom_core::Stroke {
+        self.saved().pages()[0].edges[0].stroke.clone()
+    }
+    /// A second and a third line under the two shapes, with free ends.
+    fn with_lines() -> Self {
+        let h = Self::joined(Command::RouteStraight);
+        for y in [420., 520.] {
+            h.0.invoke_command(Command::Connect);
+            h.drag((200., y), (500., y));
+            h.key(Key::Escape);
+            h.key(Key::Escape);
+        }
+        assert_eq!(h.0.get_edges(), 3);
+        h
+    }
+}
+
+#[test]
+fn a_label_is_typed_dragged_and_nudged() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.keys("Yes");
+    assert!(h.0.get_typing_open());
+    h.key(Key::Return);
+    assert!(!h.0.get_typing_open());
+    assert_eq!(h.0.get_selection().label, "Yes");
+    assert!(h.0.get_selection_text().contains("Yes"));
+    let drawn = h.0.get_label_boxes().row_data(0).unwrap();
+    let grab = (drawn.left + drawn.w / 2., drawn.top + drawn.h / 2.);
+    // Along the line, and off it.
+    h.press(grab.0, grab.1);
+    h.hover(360., 270.);
+    h.hover(360., 250.);
+    assert_eq!(h.0.get_held_label(), "Yes");
+    let shown = h.0.get_label_boxes().row_data(0).unwrap();
+    h.release(360., 250.);
+    let after = h.0.get_label_boxes().row_data(0).unwrap();
+    assert!((shown.left - after.left).abs() < 1. && (shown.top - after.top).abs() < 1.);
+    let [(_, along, at)] = &h.labels()[..] else {
+        panic!("one label")
+    };
+    assert!(*along < -0.3, "{along}");
+    assert!(
+        (at.0 - 360.).abs() <= 1. && (at.1 - 250.).abs() <= 1.,
+        "{at:?}"
+    );
+    // One step each, and the keys move it on.
+    h.key(Key::UpArrow);
+    assert_eq!(h.labels()[0].2.1, at.1 - 1.);
+    h.0.invoke_command(Command::Undo);
+    h.0.invoke_command(Command::Undo);
+    assert_eq!(h.labels()[0].1, 0.);
+    h.0.invoke_command(Command::Undo);
+    assert!(h.labels().is_empty());
+    assert_eq!(h.0.get_edges(), 1);
+}
+
+#[test]
+fn double_clicks_edit_a_label_or_add_another() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.double(340., 290.);
+    assert!(
+        h.0.get_typing_open(),
+        "a new label where the line was clicked"
+    );
+    h.keys("1");
+    h.key(Key::Return);
+    h.double(560., 290.);
+    h.keys("*");
+    // A click elsewhere keeps what was written.
+    h.click(450., 600.);
+    let labels = h.labels();
+    assert_eq!(labels.len(), 2);
+    assert_eq!((&*labels[0].0, &*labels[1].0), ("1", "*"));
+    assert!(labels[0].1 < 0. && labels[1].1 > 0.);
+    // On a label it edits that one. Escape leaves it as it was.
+    let (x, y) = labels[1].2;
+    h.double(x, y);
+    assert_eq!(h.0.get_typing_text(), "*");
+    h.keys("n");
+    h.key(Key::Escape);
+    assert!(!h.0.get_typing_open());
+    assert_eq!(h.labels(), labels);
+    assert!(h.0.get_selection().edge);
+    // Delete takes the label first, then the line.
+    h.click(x, y);
+    assert_eq!(h.0.get_selection().label, "*");
+    h.key(Key::Delete);
+    assert_eq!(h.labels().len(), 1);
+    h.key(Key::Delete);
+    assert_eq!(h.0.get_edges(), 0);
+}
+
+#[test]
+fn labels_keep_their_place_when_the_line_changes() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.double(340., 290.);
+    h.keys("near A");
+    h.key(Key::Return);
+    let along = h.labels()[0].1;
+    h.0.invoke_command(Command::RouteAngled);
+    h.key(Key::Escape);
+    h.drag((670., 260.), (670., 460.));
+    let (_, now, at) = h.labels()[0].clone();
+    assert_eq!(now, along);
+    assert!(at.0 < 445., "still near A: {at:?}");
+}
+
+#[test]
+fn shift_keeps_a_label_on_the_line_and_escape_lets_go() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.double(340., 290.);
+    h.keys("x");
+    h.key(Key::Return);
+    let before = h.labels();
+    // It may stand beside the line, so take it where it is drawn.
+    let drawn = h.0.get_label_boxes().row_data(0).unwrap();
+    let (x, y) = (drawn.left + drawn.w / 2., drawn.top + drawn.h / 2.);
+    h.press(x, y);
+    h.hover(x + 60., y + 40.);
+    assert_eq!(h.0.get_held_label(), "x");
+    h.key(Key::Escape);
+    h.release(x + 60., y + 40.);
+    assert_eq!(h.labels(), before);
+    h.down(Key::Shift);
+    h.drag((x, y), (x + 100., y + 40.));
+    h.up(Key::Shift);
+    let at = h.labels()[0].2;
+    assert!(
+        (at.0 - x - 100.).abs() < 1.5 && (at.1 - 290.).abs() < 0.5,
+        "{at:?}"
+    );
+}
+
+#[test]
+fn an_arabic_label_reads_from_the_right() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.keys("نعم 2");
+    h.key(Key::Return);
+    assert_eq!(h.labels()[0].0, "نعم 2");
+    assert!(h.0.get_selection().rtl);
+}
+
+#[test]
+fn letters_are_shortcuts_again_without_a_connector() {
+    let h = Hand::with_two();
+    h.key("r");
+    assert_eq!(h.0.get_nodes(), 3);
+    assert!(!h.0.get_typing_open());
+}
+
+#[test]
+fn several_connectors_change_their_look_in_one_step() {
+    let h = Hand::with_lines();
+    h.0.invoke_command(Command::SelectLines);
+    assert_eq!(h.0.get_selection().lines, 3);
+    assert!(h.0.get_selection_text().contains('3'));
+    h.0.invoke_edit(Field::Weight, "4".into());
+    h.0.invoke_edit(Field::Opacity, "50".into());
+    h.0.invoke_edit(Field::Dash, "2".into());
+    h.0.invoke_paint(Field::Stroke, slint::Color::from_rgb_u8(200, 10, 20));
+    h.0.invoke_command(Command::EndArrow);
+    assert_eq!(h.0.get_heads_open(), 2);
+    assert_eq!(h.0.get_heads().row_count(), 35);
+    h.key(Key::Home);
+    h.key(Key::RightArrow);
+    h.key(Key::RightArrow);
+    h.key(Key::Return);
+    assert_eq!(h.0.get_heads_open(), 0);
+    let doc = h.saved();
+    for e in &doc.pages()[0].edges {
+        assert_eq!(e.stroke.width, 4.);
+        assert_eq!(e.stroke.color, [200, 10, 20, 128]);
+        assert_eq!(e.stroke.dash, [4., 8.]);
+        assert_eq!(e.stroke.end_kind, rosoom_core::Arrow::ClassicThin);
+    }
+    h.0.invoke_command(Command::Undo);
+    let doc = h.saved();
+    let kinds = doc.pages()[0].edges.iter().map(|e| e.stroke.end_kind);
+    assert!(
+        kinds
+            .into_iter()
+            .all(|k| k != rosoom_core::Arrow::ClassicThin)
+    );
+    // One of them gets another width: the panel leaves it blank.
+    h.key(Key::Escape);
+    h.click(300., 420.);
+    h.0.invoke_edit(Field::Weight, "1".into());
+    h.0.invoke_command(Command::SelectLines);
+    assert!(h.0.get_selection().mixed_weight);
+    h.key(Key::Delete);
+    assert_eq!(h.0.get_edges(), 0);
+    h.0.invoke_command(Command::Undo);
+    assert_eq!(h.0.get_edges(), 3);
+}
+
+#[test]
+fn shift_clicks_and_a_box_select_connectors() {
+    let h = Hand::with_lines();
+    h.click(300., 420.);
+    assert_eq!(h.0.get_selection().lines, 1);
+    h.down(Key::Shift);
+    h.click(300., 520.);
+    assert_eq!(h.0.get_selection().lines, 2);
+    h.click(300., 520.);
+    h.up(Key::Shift);
+    assert_eq!(h.0.get_selection().lines, 1);
+    h.key(Key::Escape);
+    h.drag((180., 400.), (560., 560.));
+    assert_eq!(h.0.get_selection().lines, 2);
+    assert_eq!(h.0.get_boxes().row_count(), 0);
+}
+
+#[test]
+fn the_next_connector_looks_like_the_last_one() {
+    let h = Hand::joined(Command::RouteStraight);
+    h.0.invoke_edit(Field::Weight, "3".into());
+    h.0.invoke_edit(Field::Dash, "1".into());
+    h.0.invoke_command(Command::StartArrow);
+    h.0.invoke_choose_head(true, 11);
+    h.key(Key::Escape);
+    h.key(Key::Delete);
+    assert_eq!(h.0.get_edges(), 0);
+    h.key(Key::Escape);
+    h.drag(A_EAST, B_WEST);
+    let stroke = h.stroke();
+    assert_eq!(stroke.width, 3.);
+    assert_eq!(stroke.dash, [9., 9.]);
+    assert!(stroke.start_arrow);
+    assert_eq!(stroke.start_kind, rosoom_core::Arrow::Diamond);
+}
+
+#[test]
+fn one_escape_leaves_the_connector_tool() {
+    let h = Hand::with_two();
+    h.click(220., 290.);
+    for chosen in [false, true] {
+        h.0.invoke_command(Command::Connect);
+        if chosen {
+            h.click(220., 290.);
+            assert!(h.0.get_awaiting_target());
+        }
+        h.key(Key::Escape);
+        assert!(!h.0.get_connecting() && !h.0.get_awaiting_target());
+    }
+    // From the keyboard too, and the shape is still selected.
+    h.click(220., 290.);
+    h.key("c");
+    h.key(Key::Escape);
+    assert!(!h.0.get_connecting() && h.0.get_selection().node);
+    h.click(670., 290.);
+    assert_eq!(h.0.get_edges(), 0);
+}
+
+/// A shape added at a side where the page has no room for it.
+fn added_at_the_border(x: &str, y: &str, side: usize) {
+    let h = Hand::with_two();
+    h.click(220., 290.);
+    h.0.invoke_edit(Field::X, x.into());
+    h.0.invoke_edit(Field::Y, y.into());
+    let s = h.0.get_selection();
+    h.hover(s.left + s.w / 2., s.top + s.h / 2.);
+    let arrow = h.0.get_side_arrows().row_data(side).unwrap();
+    h.click(arrow.x, arrow.y);
+    assert!(h.0.get_offer_open());
+    h.key(Key::Return);
+    let n = h.0.get_selection();
+    let apart = n.left >= s.left + s.w
+        || s.left >= n.left + n.w
+        || n.top >= s.top + s.h
+        || s.top >= n.top + n.h;
+    assert!(apart, "{n:?} is on {s:?}");
+    assert!(n.left >= 0. && n.top >= 0.);
+}
+
+#[test]
+fn a_shape_added_at_the_left_border_is_not_on_the_other() {
+    added_at_the_border("0", "250", 3);
+}
+
+#[test]
+fn a_shape_added_in_the_corner_is_not_on_the_other() {
+    added_at_the_border("0", "0", 0);
+}

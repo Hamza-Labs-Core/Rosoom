@@ -210,7 +210,12 @@ fn later_parent_and_reroute() {
         .unwrap();
     let edge = s.pages()[0].edges[i].clone();
     s.move_node(0, edge.from_node.unwrap().0, 10., 10.).unwrap();
-    assert!(s.pages()[0].edges[i].waypoints.is_empty() && s.pages()[0].edges[i].orthogonal);
+    // Bends drawn by hand stay when a shape moves, and so does the kind of line.
+    let moved = &s.pages()[0].edges[i];
+    assert_eq!(
+        (&moved.waypoints, moved.orthogonal),
+        (&edge.waypoints, edge.orthogonal)
+    );
     assert!(s.undo());
     assert_eq!(edge, s.pages()[0].edges[i]);
 }
