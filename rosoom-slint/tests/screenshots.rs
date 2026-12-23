@@ -231,6 +231,21 @@ fn view_only_and_open(locale: &str, rtl: bool, file: &str, name: &str) {
         shot(&ui, "link");
         ui.hide().unwrap();
 
+        let source = std::fs::read_to_string(docs.join(file)).unwrap();
+        let locked = dir.join(format!("locked-{name}"));
+        std::fs::write(
+            &locked,
+            source.replacen("<mxfile", "<mxfile locked=\"1\"", 1),
+        )
+        .unwrap();
+        let ui = window(&locked);
+        assert!(ui.get_file_locked());
+        shot(&ui, "locked");
+        ui.invoke_ask_to_edit();
+        shot(&ui, "locked-question");
+        ui.hide().unwrap();
+        std::fs::remove_file(locked).unwrap();
+
         let edited = if dark {
             docs.clone()
         } else {
