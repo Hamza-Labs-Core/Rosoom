@@ -83,7 +83,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-dejavu-core fonts-noto-core xvfb xauth libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev
       - run: cargo build --release --locked -j 4
-      - run: cargo test --release --locked -j 4
+      - run: cargo test --release --locked -j 4 --no-fail-fast
       - name: Render website samples at 1x and 2x
         if: runner.os == 'Linux'
         env:
@@ -101,6 +101,7 @@ jobs:
             ${{ runner.temp }}/website/editor-??-cloud-*.png
             ${{ runner.temp }}/website/editor-??-detail-*.png
             ${{ runner.temp }}/website/editor-??-compact-*.png
+            ${{ runner.temp }}/website/update-*.png
           if-no-files-found: error
 
       - name: Capture editor in Arabic and English

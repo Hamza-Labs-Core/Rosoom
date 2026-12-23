@@ -1490,14 +1490,6 @@ impl Editor {
         Ok(())
     }
 
-    fn current_file_in_install_dir(&self) -> bool {
-        match (&self.install_dir, &self.current_file) {
-            (Some(dir), Some(file)) => crate::update::path_is_inside_dir(file, dir),
-            (None, Some(_)) => true,
-            (_, None) => false,
-        }
-    }
-
     fn has_active_edit(&self) -> bool {
         !self.pending.is_empty() || self.cursor.drag.is_some()
     }
@@ -1853,7 +1845,9 @@ fn wire_open(
     state: &Rc<RefCell<Editor>>,
     installing: &Arc<AtomicBool>,
     catalog: &cloud_window::SharedCatalog,
+    updates: &Rc<Option<crate::update::UpdateHandle>>,
 ) {
+    let updates = updates.clone();
     let open: Rc<dyn Fn(&Path)> = {
         let weak = ui.as_weak();
         let (state, installing, catalog) = (state.clone(), installing.clone(), catalog.clone());
@@ -1871,6 +1865,9 @@ fn wire_open(
                 );
                 w.set_error(open_error(&error, path, w.get_rtl()).into());
                 return;
+            }
+            if let Some(updates) = updates.as_ref() {
+                updates.opened(path);
             }
             let has_sets = catalog.lock().unwrap().has_sets();
             if has_sets {
@@ -1993,20 +1990,14 @@ fn editor_internal(
 
     let installing = Arc::new(AtomicBool::new(false));
     let guards = {
-        let state_dir = state.clone();
-        let state_edit = state.clone();
-        let state_dirty = state.clone();
+        let (file, unsaved, dragging) = (state.clone(), state.clone(), state.clone());
         crate::update::HostGuards {
-            open_file_in_install_dir: Rc::new(move || {
-                let state = state_dir.borrow();
-                if state.current_file_in_install_dir() {
-                    state.current_file.clone()
-                } else {
-                    None
-                }
+            current_file: Box::new(move || file.borrow().current_file.clone()),
+            has_unsaved_changes: Box::new(move || {
+                let s = unsaved.borrow();
+                s.session.is_dirty() || !s.pending.is_empty()
             }),
-            has_pending_edit: Rc::new(move || state_edit.borrow().has_active_edit()),
-            session_is_dirty: Rc::new(move || state_dirty.borrow().session.is_dirty()),
+            is_dragging: Box::new(move || dragging.borrow().cursor.drag.is_some()),
         }
     };
     let update_handle = match custom_updater {
@@ -2042,13 +2033,19 @@ fn editor_internal(
         let handle_close = update_handle.clone();
         ui.window().on_close_requested(move || {
             if let Some(w) = weak.upgrade() {
-                if is_update_installing(&installing_close, &w) {
+                if handle_close
+                    .as_ref()
+                    .as_ref()
+                    .is_some_and(|h| !h.may_close())
+                {
                     tracing::debug!(
                         "blocking window close while update installation is in progress"
                     );
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
-                if !w.invoke_flush() || w.get_dirty() || state_close.borrow().session.is_dirty() {
+                // A window that agreed to an update has nothing left to save.
+                let saved = is_update_installing(&installing_close, &w) || w.invoke_flush();
+                if !saved || w.get_dirty() || state_close.borrow().session.is_dirty() {
                     w.set_dialog_open(false);
                     w.set_link_prompt(Default::default());
                     w.set_opening(false);
@@ -2072,6 +2069,12 @@ fn editor_internal(
                     tracing::debug!(
                         "blocking discard close while update installation is in progress"
                     );
+                    return;
+                }
+                if w.get_asking_update() {
+                    if let Some(h) = handle_discard.as_ref() {
+                        h.discard_for_update();
+                    }
                     return;
                 }
                 if w.get_opening() {
@@ -2353,7 +2356,7 @@ fn editor_internal(
             Ok(())
         });
     }
-    wire_open(&ui, &state, &installing, &catalog);
+    wire_open(&ui, &state, &installing, &catalog, &update_handle);
     wire_links(&ui, &state);
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(

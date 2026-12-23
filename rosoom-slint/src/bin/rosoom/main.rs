@@ -3,7 +3,7 @@
 // window. `console` keeps the errors from being lost.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 use anyhow::{Context, Result};
-use maktab_kit::console;
+use maktab_kit::{console, update::reopen};
 use slint::ComponentHandle;
 use std::{
     cell::RefCell,
@@ -164,17 +164,23 @@ fn snapshot(file: &Path, output: PathBuf, dark: bool) -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    let mut args = std::env::args_os().skip(1).peekable();
-    if args.peek().is_some_and(|a| a == "--kubernetes-license") {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--kubernetes-license") {
         println!(
             "Kubernetes resource icons (kubernetes/community)\n{}",
             include_str!("../../../../assets/kubernetes/LICENSE")
         );
         return Ok(());
     }
-    match start(args) {
+    // Only a start without arguments brings back what an update closed.
+    let (window, failed) = reopen::plain_start(&args, rosoom_slint::update::default_update_config);
+    match start(args.into_iter()) {
         Start::Edit(file) => {
-            let ui = open(file.as_deref())?;
+            let ui = match file {
+                None => rosoom_slint::update::start_window(window, failed)
+                    .context("Unable to open Rosoom / تعذّر فتح رسوم")?,
+                file => open(file.as_deref())?,
+            };
             // The window outlives the terminal the app was started from. A
             // snapshot is a command of the terminal, and stays with it.
             console::detach();
