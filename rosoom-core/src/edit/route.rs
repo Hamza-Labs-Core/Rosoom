@@ -568,19 +568,15 @@ impl<'a> Scene<'a> {
                 (n.id, b)
             })
             .collect();
-        let labelled = |e: &&DiagramEdge| !e.label.trim().is_empty() && !e.hidden(&hidden);
+        let labelled = |e: &&DiagramEdge| e.has_labels() && !e.hidden(&hidden);
         let named: HashSet<u64> = page.edges.iter().filter(labelled).map(|e| e.id).collect();
         let labels = if named.is_empty() || named.len() > 400 {
             Vec::new()
         } else {
             resolve_connectors(page, Some(&named), true)
                 .into_iter()
-                .filter_map(|c| {
-                    let size = c.label.as_ref()?;
-                    let (x, y) = size.bounds.center();
-                    let (w, h) = crate::arrow::estimate_label_size(&size.text, size.size);
-                    Some((c.edge?, Box2::new(x - w / 2., y - h / 2., w, h)))
-                })
+                .flat_map(ResolvedConnector::spots)
+                .map(|spot| (spot.edge, spot.bounds))
                 .collect()
         };
         Self {

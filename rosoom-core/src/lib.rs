@@ -50,6 +50,7 @@ pub enum Arrow {
     HalfCircle,
     Box,
     BaseDash,
+    Circle,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -192,6 +193,8 @@ pub struct Stroke {
     pub curve: ConnectorCurve,
     /// Transparent cutout rectangle along the shaft behind a centered edge label.
     pub label_gap: Option<Box2>,
+    /// The same behind labels that have a place of their own.
+    pub gaps: Vec<Box2>,
     /// How this connector passes over the ones below it, and where it meets them.
     pub jump: Option<Jump>,
     pub crossings: Vec<(f32, f32)>,
@@ -223,6 +226,7 @@ impl Default for Stroke {
             end_arrow: false,
             curve: ConnectorCurve::Straight,
             label_gap: None,
+            gaps: vec![],
             jump: None,
             crossings: vec![],
             sleek: false,

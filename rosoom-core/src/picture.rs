@@ -410,7 +410,7 @@ impl DiagramPage {
                 };
                 include(pt, d, d);
             }
-            if let Some(lbl) = conn.label {
+            for lbl in conn.labels.into_iter().map(|c| c.text) {
                 let (tw, th) = crate::arrow::estimate_label_size(&lbl.text, lbl.size);
                 let char_w = lbl
                     .text

@@ -754,6 +754,10 @@ pub struct DiagramEdge {
     /// Intermediate control waypoints between start and end terminals.
     pub waypoints: Vec<(f32, f32)>,
     pub label: String,
+    /// Where the connector's own label is on it.
+    pub place: Place,
+    /// More labels, each with a place of its own.
+    pub labels: Vec<EdgeLabel>,
     pub rtl: Option<bool>,
     pub stroke: Stroke,
     pub orthogonal: bool,
@@ -836,7 +840,7 @@ impl Movement {
         for (i, e) in &mut self.edges {
             std::mem::swap(e, &mut page.edges[*i]);
             size += std::mem::size_of::<DiagramEdge>()
-                + e.label.len()
+                + e.text_len()
                 + e.waypoints.len() * 8
                 + e.stroke.dash.len() * 4;
         }
@@ -865,6 +869,8 @@ pub struct DiagramSession {
     undo_stack: VecDeque<Snapshot>,
     redo_stack: VecDeque<Snapshot>,
     history_bytes: usize,
+    /// What new connectors look like. None for Rosoom's own look.
+    look: Option<Look>,
 }
 
 impl DiagramSession {
@@ -894,6 +900,7 @@ impl DiagramSession {
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             history_bytes: 0,
+            look: None,
         })
     }
 
@@ -909,6 +916,7 @@ impl DiagramSession {
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             history_bytes: 0,
+            look: None,
         }
     }
 
@@ -947,7 +955,8 @@ impl DiagramSession {
                     "invalid edge"
                 );
             }
-            session.next_id += (page.nodes.len() + page.edges.len()) as u64;
+            let captions: usize = page.edges.iter().map(|e| e.labels.len()).sum();
+            session.next_id += (page.nodes.len() + page.edges.len() + captions) as u64;
         }
         session.import_simplified = simplified;
         session.pages = pages;
@@ -1157,7 +1166,7 @@ impl DiagramSession {
         );
         let add = index == p.layers.len();
         ensure!(
-            !add || p.layers.len() + p.nodes.len() + p.edges.len() <= MAX_CELLS_PER_PAGE,
+            !add || p.layers.len() + p.cells() <= MAX_CELLS_PER_PAGE,
             "cell limit"
         );
         self.checkpoint();
@@ -1667,8 +1676,7 @@ impl DiagramSession {
             "layer unavailable"
         );
         ensure!(
-            dest.nodes.len() + dest.edges.len() + dest.layers.len() - 1 + count
-                <= MAX_CELLS_PER_PAGE,
+            dest.cells() + dest.layers.len() - 1 + count <= MAX_CELLS_PER_PAGE,
             "page cell limit exceeded"
         );
         ensure!(
@@ -1717,6 +1725,11 @@ impl DiagramSession {
         let labels = edges
             .iter()
             .fold(labels, |sum, e| sum.saturating_add(e.label.len()));
+        ensure!(
+            caption_bytes(self.pages.iter().flat_map(|p| &p.edges).chain(edges))
+                <= MAX_SESSION_TEXT_BYTES,
+            "text limit"
+        );
         self.check_insert(page, layer, nodes.len() + edges.len(), labels)?;
         let markup = self
             .pages
@@ -1729,7 +1742,10 @@ impl DiagramSession {
                     .iter()
                     .flat_map(|p| &p.edges)
                     .chain(edges)
-                    .filter_map(|e| e.html_label.as_deref()),
+                    .flat_map(|e| {
+                        let more = e.labels.iter().filter_map(|l| l.html.as_deref());
+                        e.html_label.as_deref().into_iter().chain(more)
+                    }),
             )
             .map(str::len)
             .fold(0usize, usize::saturating_add);
@@ -1814,6 +1830,10 @@ impl DiagramSession {
             let mut e = source.clone();
             e.id = next;
             next = next.checked_add(1).context("id overflow")?;
+            for l in &mut e.labels {
+                l.id = next;
+                next = next.checked_add(1).context("id overflow")?;
+            }
             e.layer = *layer_map.get(&source.layer).unwrap_or(&layer);
             e.group_id = e.group_id.and_then(|i| ids.get(&i).copied());
             e.local_from = None;
@@ -2572,6 +2592,12 @@ impl DiagramSession {
 }
 
 impl DiagramPage {
+    /// Shapes, connectors and their further labels.
+    pub(crate) fn cells(&self) -> usize {
+        let labels: usize = self.edges.iter().map(|e| e.labels.len()).sum();
+        self.nodes.len() + self.edges.len() + labels
+    }
+
     fn container(&self, b: Box2, layer: usize) -> Option<u64> {
         self.container_except(b, layer, &HashSet::new())
     }
@@ -3010,22 +3036,40 @@ impl DiagramPage {
                     stroke: conn.stroke,
                 });
             }
-            if let Some(lbl) = conn.label {
-                page.items.push(Item::Text(lbl));
+            for caption in conn.labels {
+                let (x, y) = caption.text.bounds.center();
+                let item = Item::Text(caption.text);
+                page.items.push(if caption.angle == 0. {
+                    item
+                } else {
+                    Item::Group {
+                        opacity: 1.,
+                        transform: Transform::from_rotate_at(caption.angle, x, y),
+                        clip: None,
+                        items: vec![item],
+                    }
+                });
             }
         }
         Ok(page)
     }
 }
 
-/// Resolved connector geometry + optional centered label shared by screen/PNG/PDF (`lower`),
+/// One label of a connector as it is drawn: its own one, or one with a number.
+pub(crate) struct Caption {
+    pub label: Option<u64>,
+    pub text: TextBox,
+    pub angle: f32,
+}
+
+/// Resolved connector geometry and its labels, shared by screen/PNG/PDF (`lower`),
 /// SVG export (`write_svg`), and transparent picture bounds (`picture_bounds`).
 pub(crate) struct ResolvedConnector {
     /// None for the shared stem where several connectors meet a shape.
     pub edge: Option<u64>,
     pub points: Vec<(f32, f32)>,
     pub stroke: Stroke,
-    pub label: Option<TextBox>,
+    pub labels: Vec<Caption>,
 }
 
 pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector> {
@@ -3242,9 +3286,9 @@ fn resolve_connectors(
     }
 
     let need_spatial = with_labels
-        && staged
-            .iter()
-            .any(|(edge, _, _)| edge.sleek && !edge.label.trim().is_empty());
+        && staged.iter().any(|(edge, _, _)| {
+            edge.sleek && edge.place.is_middle() && !edge.label.trim().is_empty()
+        });
 
     let node_boxes: Vec<Box2> = if need_spatial {
         dp.nodes
@@ -3267,21 +3311,50 @@ fn resolve_connectors(
     };
     let spatial = need_spatial.then(|| crate::arrow::SpatialIndex::new(&node_boxes, &edge_slices));
 
-    let mut labels: Vec<Option<TextBox>> = Vec::with_capacity(staged.len());
-    let mut label_gaps: Vec<Option<Box2>> = Vec::with_capacity(staged.len());
+    let mut labels: Vec<Vec<Caption>> = Vec::with_capacity(staged.len());
+    let mut label_gaps: Vec<(Option<Box2>, Vec<Box2>)> = Vec::with_capacity(staged.len());
     for (idx, &(edge, ref points, ref stroke)) in staged.iter().enumerate() {
+        let mut captions = Vec::new();
+        let (mut own_gap, mut gaps) = (None, Vec::new());
+        // Room for a label that has a place of its own.
+        let pad = if edge.sleek {
+            4.0 + stroke.width * 0.5
+        } else {
+            1.0
+        };
+        let line = if with_labels
+            && (!edge.labels.is_empty() || !edge.place.is_middle() && !edge.label.trim().is_empty())
+        {
+            label_line(points, stroke)
+        } else {
+            Vec::new()
+        };
         if with_labels && !edge.label.trim().is_empty() {
-            let font_size = edge
-                .font_size
-                .unwrap_or(if edge.sleek { 14.0 } else { 12.0 });
-            let placed = crate::arrow::place_edge_label_indexed(
-                points,
-                stroke,
-                &edge.label,
-                font_size,
-                spatial.as_ref(),
-                Some(idx),
-            );
+            let font_size = edge.label_size();
+            let placed = if edge.place.is_middle() {
+                crate::arrow::place_edge_label_indexed(
+                    points,
+                    stroke,
+                    &edge.label,
+                    font_size,
+                    spatial.as_ref(),
+                    Some(idx),
+                )
+            } else {
+                let center = edge.place.on(&line);
+                let text_size = crate::arrow::estimate_label_size(&edge.label, font_size);
+                gaps.push(Box2::new(
+                    center.0 - text_size.0 / 2. - pad,
+                    center.1 - text_size.1 / 2. - pad,
+                    text_size.0 + 2. * pad,
+                    text_size.1 + 2. * pad,
+                ));
+                crate::arrow::PlacedLabel {
+                    center,
+                    gap: None,
+                    text_size,
+                }
+            };
             let mut gap = placed.gap;
             if edge.sleek
                 && let Some(g) = gap.as_mut()
@@ -3293,7 +3366,7 @@ fn resolve_connectors(
                 g.y -= 3.;
                 g.h += 6.;
             }
-            label_gaps.push(gap);
+            own_gap = gap;
             let (mx, my) = placed.center;
             let text_color = edge.label_color.unwrap_or(if stroke.width == 0.0 {
                 edge.stroke.color
@@ -3302,42 +3375,63 @@ fn resolve_connectors(
             });
             let bw = (placed.text_size.0 + 12.0).max(120.0);
             let bh = (placed.text_size.1 + 8.0).max(28.0);
-            labels.push(Some(TextBox {
+            let text = TextBox {
                 align: Align::Center,
                 anchor: Anchor::Middle,
                 bounds: Box2::new(mx - bw * 0.5, my - bh * 0.5, bw, bh),
                 text: edge.label.clone(),
                 runs: edge.runs.to_vec(),
                 size: font_size,
-                font: if edge.sleek && edge.font_family.is_empty() {
-                    "Alexandria".into()
-                } else {
-                    edge.font_family.clone()
-                },
+                font: edge.label_font(),
                 bold: edge.font_style & 1 != 0,
                 italic: edge.font_style & 2 != 0,
                 underline: edge.font_style & 4 != 0,
                 color: text_color,
                 rtl: edge.rtl,
                 ..TextBox::default()
-            }));
-        } else {
-            label_gaps.push(None);
-            labels.push(None);
+            };
+            captions.push(Caption {
+                label: None,
+                text,
+                angle: 0.,
+            });
         }
+        if with_labels {
+            for l in edge.labels.iter().filter(|l| !l.text.trim().is_empty()) {
+                let (text, angle) = l.text_box(edge, l.place.on(&line));
+                if l.covers_line() {
+                    let b = rotated_aabb(letters(&text), angle);
+                    gaps.push(Box2::new(
+                        b.x - pad,
+                        b.y - pad,
+                        b.w + 2. * pad,
+                        b.h + 2. * pad,
+                    ));
+                }
+                captions.push(Caption {
+                    label: Some(l.id),
+                    text,
+                    angle,
+                });
+            }
+        }
+        label_gaps.push((own_gap, gaps));
+        labels.push(captions);
     }
     drop(spatial);
     drop(edge_slices);
 
     let mut out = Vec::with_capacity(staged.len() + resolved.trunks.len());
-    for (((edge, points, mut stroke), gap), label) in staged.into_iter().zip(label_gaps).zip(labels)
+    for (((edge, points, mut stroke), (gap, gaps)), labels) in
+        staged.into_iter().zip(label_gaps).zip(labels)
     {
         stroke.label_gap = gap;
+        stroke.gaps = gaps;
         out.push(ResolvedConnector {
             edge: Some(edge.id),
             points,
             stroke,
-            label,
+            labels,
         });
     }
     for (points, stroke) in resolved.trunks {
@@ -3345,7 +3439,7 @@ fn resolve_connectors(
             edge: None,
             points,
             stroke,
-            label: None,
+            labels: Vec::new(),
         });
     }
     if out.iter().any(|c| c.stroke.jump.is_some()) {
@@ -3627,6 +3721,14 @@ fn session_text_bytes(pages: &[DiagramPage]) -> usize {
         .fold(0usize, usize::saturating_add)
 }
 
+/// The same for the further labels of connectors.
+pub(crate) fn caption_bytes<'a>(edges: impl IntoIterator<Item = &'a DiagramEdge>) -> usize {
+    edges
+        .into_iter()
+        .flat_map(|e| &e.labels)
+        .fold(0usize, |sum, l| sum.saturating_add(l.text.len()))
+}
+
 fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
     pages
         .iter()
@@ -3641,7 +3743,12 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
                     .fold(0usize, usize::saturating_add)
                 + p.edges
                     .iter()
-                    .map(|e| 160 + e.font_family.len() + e.label.len() + e.waypoints.len() * 8)
+                    .map(|e| {
+                        160 + e.font_family.len()
+                            + e.text_len()
+                            + e.labels.len() * 160
+                            + e.waypoints.len() * 8
+                    })
                     .fold(0usize, usize::saturating_add)
         })
         .fold(256usize, usize::saturating_add)
@@ -3990,12 +4097,17 @@ mod tests {
     }
 }
 
+mod caption;
 mod connect;
+mod look;
 mod route;
 mod selection;
+pub use caption::{EdgeLabel, LabelSpot, Place};
+pub(crate) use caption::{label_line, letters};
 pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends, ways};
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
+pub use look::{Look, Restyle};
 use route::Scene;
 pub(crate) use route::right_angled;
 pub use route::{Grip, RouteKind};

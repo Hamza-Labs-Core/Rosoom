@@ -177,8 +177,11 @@ fn update_geometry(
     let Some(g) = geometry(cell) else {
         return append_children(changes, cell, &local_points(b, offset)?);
     };
+    // A place along a connector does not depend on where its parent is.
+    let relative = b.attribute("relative") == Some("1");
     for k in ["x", "y", "width", "height"] {
         let shift = match k {
+            _ if relative => 0.,
             "x" => offset.0,
             "y" => offset.1,
             _ => 0.,
@@ -188,7 +191,7 @@ fn update_geometry(
         }
     }
     let mut added = String::new();
-    for role in ["sourcePoint", "targetPoint", "points"] {
+    for role in ["sourcePoint", "targetPoint", "points", "offset"] {
         fn child<'a, 'b>(n: Node<'a, 'b>, role: &str) -> Option<Node<'a, 'b>> {
             n.children().find(|v| v.attribute("as") == Some(role))
         }
@@ -197,7 +200,8 @@ fn update_geometry(
         if previous == next.map(raw) && !reparented {
             continue;
         }
-        let local = next.map(|v| local_points(v, offset)).transpose()?;
+        let shift = if role == "offset" { (0., 0.) } else { offset };
+        let local = next.map(|v| local_points(v, shift)).transpose()?;
         let current = local.as_deref();
         if let Some(existing) = child(g, role) {
             changes.push((existing.range(), current.unwrap_or("").to_owned()));
@@ -446,6 +450,8 @@ impl Source {
             doc.descendants()
                 .filter(|n| n.has_tag_name("mxCell") && n.attribute("vertex") == Some("1"))
                 .filter_map(|n| n.attribute("id").map(str::to_owned))
+                // Labels go with their connector, not with the order of shapes.
+                .filter(|id| !id.starts_with('l'))
                 .collect::<Vec<_>>()
         };
         if vertex_keys(&before) == vertex_keys(current) {
@@ -454,7 +460,8 @@ impl Source {
         let ordered: Vec<_> = current
             .descendants()
             .filter(|n| n.has_tag_name("mxCell") && n.attribute("vertex") == Some("1"))
-            .filter_map(|c| ids.get(c.attribute("id")?).map(String::as_str))
+            .filter_map(|c| ids.get(c.attribute("id").filter(|id| !id.starts_with('l'))?))
+            .map(String::as_str)
             .collect();
         reorder(&xml, &ordered)
     }

@@ -478,7 +478,7 @@ impl DiagramNode {
 }
 
 impl DiagramPage {
-    fn touching(&self, ids: [Option<(u64, Port)>; 2]) -> HashSet<u64> {
+    pub(super) fn touching(&self, ids: [Option<(u64, Port)>; 2]) -> HashSet<u64> {
         let ids: Vec<u64> = ids.into_iter().flatten().map(|(id, _)| id).collect();
         self.edges
             .iter()
@@ -605,6 +605,8 @@ impl DiagramPage {
             to_point,
             waypoints: Vec::new(),
             label: String::new(),
+            place: Default::default(),
+            labels: Vec::new(),
             rtl: None,
             label_color: curved.then_some(stroke.color),
             label_color_explicit: false,
@@ -700,7 +702,7 @@ impl DiagramSession {
             "edge label exceeds size limit"
         );
         ensure!(
-            p.nodes.len() + p.edges.len() + p.layers.len() - 1 < MAX_CELLS_PER_PAGE,
+            p.cells() + p.layers.len() - 1 < MAX_CELLS_PER_PAGE,
             "page cell limit exceeded"
         );
         ensure!(
@@ -709,7 +711,10 @@ impl DiagramSession {
         );
         p.check_terminal(from)?;
         p.check_terminal(to)?;
-        let mut edge = p.routed(p.draft(layer, from, to, kind));
+        let edge = self
+            .draft(page, layer, from, to, kind)
+            .context("page index out of bounds")?;
+        let mut edge = p.routed(edge);
         edge.label = label;
         self.checkpoint();
         edge.id = self.alloc_id();
@@ -732,7 +737,7 @@ impl DiagramSession {
         let p = self.pages.get(page).context("page index out of bounds")?;
         p.check_terminal(from)?;
         ensure!(
-            p.nodes.len() + p.edges.len() + p.layers.len() < MAX_CELLS_PER_PAGE,
+            p.cells() + p.layers.len() < MAX_CELLS_PER_PAGE,
             "page cell limit exceeded"
         );
         let model = like
@@ -814,6 +819,11 @@ impl DiagramSession {
         e.waypoints.reverse();
         if let Some(local) = &e.local_waypoints {
             e.local_waypoints = Some(local.iter().rev().copied().collect());
+        }
+        // The labels stay where they are drawn.
+        e.place = e.place.reversed();
+        for l in &mut e.labels {
+            l.place = l.place.reversed();
         }
         Ok(())
     }

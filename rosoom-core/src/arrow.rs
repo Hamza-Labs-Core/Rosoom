@@ -972,7 +972,7 @@ pub fn shaft_trim(kind: Arrow, filled: bool, length: f32, width: f32) -> f32 {
                 length * 1.30
             }
         }
-        Arrow::Oval | Arrow::Box | Arrow::CirclePlus => {
+        Arrow::Oval | Arrow::Circle | Arrow::Box | Arrow::CirclePlus => {
             if filled {
                 length * 0.50
             } else {
@@ -1853,7 +1853,7 @@ fn build_head_paths(tip: ArrowTip) -> (Option<Path>, Option<Path>) {
             ];
             poly(&pts, &[r_tip, r_back, r_tip, r_back])
         }
-        Arrow::Oval => {
+        Arrow::Oval | Arrow::Circle => {
             let (cx, cy) = at_l(-0.5, 0.0);
             let p = PathBuilder::from_circle(cx, cy, (hw * 0.95).min(l * 0.5));
             if tip.filled { (p, None) } else { (None, p) }
@@ -2246,14 +2246,24 @@ pub(crate) fn build_geometry(
     let shaft_s0 = s_tip_pos + (trim_s + dash_pad_s) * trim_scale;
     let shaft_s1 = (e_tip_pos - (trim_e + dash_pad_e) * trim_scale).max(shaft_s0);
 
-    let intervals = subtract_label_gap(&arc, shaft_s0, shaft_s1, stroke.label_gap);
+    let mut intervals = subtract_label_gap(&arc, shaft_s0, shaft_s1, stroke.label_gap);
+    for gap in &stroke.gaps {
+        let left: Vec<_> = intervals
+            .iter()
+            .flat_map(|&(a, b)| subtract_label_gap(&arc, a, b, Some(*gap)))
+            .collect();
+        // A label never hides nearly the whole line.
+        if left.iter().map(|(a, b)| b - a).sum::<f32>() >= (shaft_s1 - shaft_s0) * 0.2 {
+            intervals = left;
+        }
+    }
     let jumps = jump_spans(&arc, stroke, &intervals);
     let intervals = cut_spans(intervals, &jumps);
     let mut shaft_paths = Vec::with_capacity(intervals.len().max(1));
 
     // SVG can express an unfitted, uninterrupted pattern directly. Use the
     // same full-length budget as raster output, including the solid fallback.
-    let whole = stroke.label_gap.is_none() && jumps.is_empty();
+    let whole = stroke.label_gap.is_none() && stroke.gaps.is_empty() && jumps.is_empty();
     let native = native_dash && is_dashed && !stroke.sleek && whole;
     let mut pre_dashed = is_dashed;
     if native {

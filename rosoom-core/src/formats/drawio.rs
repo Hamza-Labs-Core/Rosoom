@@ -189,6 +189,10 @@ fn caption_with_default_size(
     }
     Ok(())
 }
+/// Give a label of a connector the look its style asks for. Gives its turn.
+pub(crate) fn label_style(t: &mut TextBox, source: &str) -> f32 {
+    apply_style(t, &style(source))
+}
 pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
     // Shape-only styles have no label properties. Avoid allocating a style
     // table on every frame for the common unformatted shapes.
@@ -282,7 +286,7 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
             0.
         }
 }
-fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
+pub(crate) fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
     let length = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
     let mut left = pts.windows(2).map(length).sum::<f32>() * fraction.clamp(0., 1.);
     for w in pts.windows(2) {
@@ -405,6 +409,63 @@ fn cell_label<'a>(cell: Node<'a, '_>) -> &'a str {
         return title;
     }
     label
+}
+
+/// Where the label of an edge, or a label that is a child of one, is on it.
+fn label_place(cell: Node) -> Option<crate::edit::Place> {
+    let g = cell.children().find(|n| tag(*n) == "mxGeometry")?;
+    if field(g, "relative") != Some("1") {
+        return None;
+    }
+    let offset = g.children().find(|n| field(*n, "as") == Some("offset"));
+    let part = |n: Option<Node>, key| n.map_or(Some(0.), |n| val(n, key, 0.).ok());
+    let place = crate::edit::Place {
+        along: part(Some(g), "x")?,
+        away: part(Some(g), "y")?,
+        offset: (part(offset, "x")?, part(offset, "y")?),
+    };
+    place.valid().then_some(place)
+}
+
+/// A child of an edge that is nothing but text at a place on it.
+fn edge_caption(cell: Node, raw: &str, st: &Style) -> Option<crate::edit::EdgeLabel> {
+    let named = matches!(raw.split(';').next(), Some("edgeLabel" | "text"));
+    let bare = |key| match st.get(key) {
+        Some(v) => *v == "none",
+        None => named,
+    };
+    let html = st.get("html") == Some(&"1");
+    let value = cell_label(cell);
+    let g = cell.children().find(|n| tag(*n) == "mxGeometry")?;
+    let size = |key| match field(g, key) {
+        Some(v) => num(v).ok().filter(|v| (0.0..=10000.).contains(v)).map(Some),
+        None => Some(None),
+    };
+    if !bare("fillColor")
+        || !bare("strokeColor")
+        || st.contains_key("image")
+        || st
+            .get("shape")
+            .is_some_and(|s| !matches!(*s, "text" | "label"))
+        || field(cell, "visible") == Some("0")
+        || value.trim().is_empty()
+        || value.len() > crate::edit::MAX_LABEL_BYTES
+    {
+        return None;
+    }
+    let (text, runs) = content(value, html);
+    (text.len() <= crate::edit::MAX_LABEL_BYTES && !text.trim().is_empty()).then_some(
+        crate::edit::EdgeLabel {
+            id: 0,
+            text,
+            place: label_place(cell)?,
+            html: html.then(|| value.into()),
+            runs: runs.into(),
+            lost_formatting: false,
+            style: raw.into(),
+            size: (size("width")?, size("height")?),
+        },
+    )
 }
 
 type Endpoint = (
@@ -1268,6 +1329,7 @@ fn edge_stroke(st: &Style) -> Stroke {
         Some("diamond") => Arrow::Diamond,
         Some("diamondThin") => Arrow::DiamondThin,
         Some("oval") => Arrow::Oval,
+        Some("circle") => Arrow::Circle,
         None if k == "endArrow" && st.get("edgeStyle") == Some(&"elbowEdgeStyle") => Arrow::Classic,
         Some("classic") => Arrow::Classic,
         Some("classicThin") => Arrow::ClassicThin,
@@ -1330,6 +1392,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
     let mut images = crate::embedded::Budget::default();
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
+    let mut spare_text = crate::edit::MAX_SESSION_TEXT_BYTES;
     let doc = document_xml(std::str::from_utf8(bytes)?)?;
     let mut diagrams = doc
         .root_element()
@@ -1341,7 +1404,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
         ensure!(tag(m) == "mxGraphModel", "expected graph");
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
         ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
-        let mut keys = HashMap::new();
+        let mut keys: HashMap<usize, String> = HashMap::new();
         let key_offset = |cell: Node| cell.range().start - m.range().start;
         let mut page = DiagramPage {
             origin: Default::default(),
@@ -1456,6 +1519,9 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             bail!("cyclic or deeply nested parents")
         };
         let mut ids = HashMap::new();
+        let mut captions: HashMap<&str, Vec<(Node, crate::edit::EdgeLabel)>> = HashMap::new();
+        let parents: std::collections::HashSet<&str> =
+            cells.clone().filter_map(|c| field(c, "parent")).collect();
         let mut last_style = None;
         let mut outlines: HashMap<_, crate::shapes::ShapeStyle> = HashMap::new();
 
@@ -1477,8 +1543,21 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "edge") == Some("1"))
             {
-                // The edge label remains a child in the original XML.
-                simplified = true;
+                let label = edge_caption(c, raw, st)
+                    .filter(|l| {
+                        let id = cell_id(c);
+                        spare_text >= l.text.len()
+                            && id.is_some()
+                            && !id.is_some_and(|id| parents.contains(id))
+                    })
+                    .zip(field(c, "parent"));
+                if let Some((label, edge)) = label {
+                    spare_text -= label.text.len();
+                    captions.entry(edge).or_default().push((c, label));
+                } else {
+                    // Anything else on a connector stays in the original XML.
+                    simplified = true;
+                }
                 continue;
             }
             if key == "group" {
@@ -1749,11 +1828,8 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     || c.children()
                         .find(|n| tag(*n) == "mxGeometry")
                         .is_some_and(|g| {
-                            field(g, "x").is_some_and(|v| num(v).ok() != Some(0.0))
-                                || field(g, "y").is_some_and(|v| num(v).ok() != Some(0.0))
-                                || field(g, "width").is_some_and(|v| num(v).ok() != Some(120.0))
+                            field(g, "width").is_some_and(|v| num(v).ok() != Some(120.0))
                                 || field(g, "height").is_some_and(|v| num(v).ok() != Some(28.0))
-                                || g.children().any(|n| field(n, "as") == Some("offset"))
                         });
                 simplified |= has_label_overrides;
             }
@@ -1878,6 +1954,8 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 to_point,
                 waypoints,
                 label: edge_label_text,
+                place: label_place(c).unwrap_or_default(),
+                labels: Vec::new(),
                 rtl: direction(&st),
                 label_color,
                 label_color_explicit: label_color.is_some(),
@@ -1915,13 +1993,31 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     edge = free;
                 }
             }
-            page.edges.push(edge);
             next_id += 1;
+            for (cell, mut label) in cell_id(c)
+                .and_then(|id| captions.remove(id))
+                .unwrap_or_default()
+            {
+                label.id = next_id;
+                keys.insert(key_offset(cell), format!("l{next_id}"));
+                next_id += 1;
+                edge.labels.push(label);
+            }
+            page.edges.push(edge);
         }
         // Charge expanded geometry before retaining the page or decompressing
         // another. Drop the temporary scene immediately.
+        simplified |= !captions.is_empty();
+        let mut cost = scene_cost(&page.lower()?.items);
+        if cost > remaining && page.edges.iter().any(|e| !e.labels.is_empty()) {
+            // Too much to show. The labels stay in the file, out of sight.
+            page.edges.iter_mut().for_each(|e| e.labels.clear());
+            keys.retain(|_, key| !key.starts_with('l'));
+            simplified = true;
+            cost = scene_cost(&page.lower()?.items);
+        }
         remaining = remaining
-            .checked_sub(scene_cost(&page.lower()?.items))
+            .checked_sub(cost)
             .context("expanded scene limit")?;
         page.origin = crate::preserve::Origin::capture(
             m,
