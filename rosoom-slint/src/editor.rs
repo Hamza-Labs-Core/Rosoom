@@ -1469,7 +1469,11 @@ impl Editor {
                         return Ok(());
                     }
                     if !add.is_empty() {
-                        self.choose([]);
+                        // Shapes and lines are not selected together.
+                        self.cursor.edge = None;
+                        self.cursor.more.clear();
+                        self.cursor.label = None;
+                        self.cursor.grip = None;
                     }
                     self.cursor.nodes.extend(add);
                 }
