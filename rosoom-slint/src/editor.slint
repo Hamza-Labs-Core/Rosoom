@@ -12,6 +12,9 @@ import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
 export { ViewerWindow } from "viewer-window.slint";
 
+export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
+export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
+export struct CloudSource { maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
 export enum Gesture { down, drag, up, cancel }
 export enum Field { outline, subtitle, title, radius, curve, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink }
@@ -345,9 +348,32 @@ export component EditorWindow inherits Window {
         let next = clamp(root.scale + delta, min(0.01,root.fit-scale),max(8,root.fit-scale));
         if next != root.scale { root.zoom-preview = true; root.zoom = next; }
     }
-    private property <length> start-size: rail-open ? 186px : 0px;
+    private property <length> start-size: rail-open ? (cloud-open ? 320px : 186px) : 0px;
     private property <length> end-size: inspector-open ? 220px : 0px;
     private property <bool> page-tab;
+    in-out property <int> picture-background;
+    in-out property <bool> cloud-open;
+    private property <bool> has-cloud-focus;
+    in-out property <string> cloud-query;
+    in-out property <int> cloud-filter;
+    in property <[CloudGroup]> cloud-groups;
+    in property <int> cloud-height;
+    in-out property <int> provider: -1;
+    in property <[CloudTile]> cloud-tiles;
+    in property <[CloudSource]> providers;
+    in property <bool> cloud-busy;
+    in property <string> cloud-status;
+    callback search-cloud(string);
+    callback place-cloud(int);
+    callback apply-cloud-art();
+    callback set-action(int);
+    callback cancel-set();
+    function close-cloud() {
+        root.cancel-set();
+        if root.provider < 0 {root.cloud-open = false;}
+        root.provider = -1;
+        root.focus-editor();
+    }
     private property <bool> exporting;
     in-out property <length> pan-x;
     out property <length> pan-y;
@@ -360,7 +386,7 @@ export component EditorWindow inherits Window {
     callback write-file(string,bool);
     public function toggle-language() { root.rtl = !root.rtl; root.refresh-language(); }
     callback refresh-theme;
-    public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); }
+    public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); if root.cloud-open {root.search-cloud(root.cloud-query);} }
     public function toggle-rail() { root.rail-open = !root.rail-open; }
     public function toggle-inspector() { if !root.update-installing && root.flush() { root.inspector-open = !root.inspector-open; } }
     public function focus-editor() {
@@ -377,7 +403,7 @@ export component EditorWindow inherits Window {
         if !root.flush() { return false; }
         return !root.has-composition;
     }
-    changed rtl => { root.refresh-language(); }
+    changed rtl => { root.refresh-language(); if root.cloud-open {root.search-cloud(root.cloud-query);} }
     changed dialog-open => {
         if !self.dialog-open {
             root.dialog-composing = false;
@@ -499,6 +525,10 @@ export component EditorWindow inherits Window {
                 if root.update-installing {
                     return reject;
                 }
+                if root.cloud-open {
+                    if e.text == Key.Escape { root.close-cloud(); return accept; }
+                    return reject;
+                }
                 if e.text == Key.Escape && (root.confirm-close || root.dialog-open) {
                     root.confirm-close = false;
                     root.dialog-open = false;
@@ -508,7 +538,7 @@ export component EditorWindow inherits Window {
                 return reject;
             }
             key-pressed(e) => {
-                if root.update-installing || root.confirm-close || root.dialog-open || root.has-inline-focus || root.has-composition {
+                if root.cloud-open || root.update-installing || root.confirm-close || root.dialog-open || root.has-inline-focus || root.has-composition {
                     return reject;
                 }
                 if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt {
@@ -622,6 +652,7 @@ export component EditorWindow inherits Window {
                 height: parent.height - Tokens.titlebar-height - update-banner.height;
                 enabled: !root.update-installing;
                 capture-key-pressed(e) => {
+                    if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
                     if !root.confirm-close && !root.dialog-open && !root.has-inline-focus && !root.has-composition {
                         if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt && root.focus-update-banner() { return accept; }
@@ -636,6 +667,7 @@ export component EditorWindow inherits Window {
                     return reject;
                 }
                 key-pressed(e) => {
+                    if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
                     if root.confirm-close || root.dialog-open || e.modifiers.control { return reject; }
                     if e.text == Key.Delete { root.command(Command.remove); return accept; }
@@ -669,9 +701,9 @@ export component EditorWindow inherits Window {
                             flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap;
                             padding-left: 14px; padding-right: 14px; spacing: 4px; cross-axis-alignment: center; alignment: stretch;
                             Tool { label:root.rtl ? "تحديد" : "Select"; hint:root.rtl ? "تحديد (V)" : "Select (V)"; tip:self.hint; active:!root.connecting; clicked => {root.command(Command.select);} }
-                            Tool { label:root.rtl ? "عقدة" : "Shape"; hint:root.rtl ? "إضافة شكل (R)" : "Add shape (R)"; tip:self.hint; clicked => {root.insert(1);} }
+                            Tool { label:root.rtl ? "شكل" : "Shape"; hint:root.rtl ? "إضافة شكل (R)" : "Add shape (R)"; tip:self.hint; clicked => {root.insert(1);} }
                             Tool { label:root.rtl ? "قرار" : "Decision"; clicked => {root.insert(3);} }
-                            Tool { label:root.rtl ? "موصل بيزييه" : "Curved connector"; hint:root.rtl ? "توصيل (C)" : "Connect (C)"; tip:self.hint; active:root.connecting; clicked => {root.command(Command.connect);} }
+                            Tool { label:root.rtl ? "موصل منحنٍ" : "Curved connector"; hint:root.rtl ? "توصيل (C)" : "Connect (C)"; tip:self.hint; active:root.connecting; clicked => {root.command(Command.connect);} }
                             Divider {}
                             IconButton { icon: EditIcons.undo; directional: true; text: root.rtl ? "تراجع" : "Undo"; shortcut: "Ctrl+Z"; enabled: !root.update-installing && root.can-undo; clicked => { root.command(Command.undo); } }
                             IconButton { icon: EditIcons.redo; directional: true; text: root.rtl ? "إعادة" : "Redo"; shortcut: "Ctrl+Y"; enabled: !root.update-installing && root.can-redo; clicked => { root.command(Command.redo); } }
@@ -707,18 +739,18 @@ export component EditorWindow inherits Window {
                     workspace := Rectangle {
                         y: root.compact-tools && root.more-tools && root.boxes.length > 1 ? 78px : 40px; height: parent.height - self.y - 32px;
                         if root.rail-open: Rectangle {
-                            x: root.rtl ? parent.width - self.width : 0px; width: 186px; background: Tokens.panel;
+                            x: root.rtl ? parent.width - self.width : 0px; width: root.start-size; background: Tokens.panel;
                             Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Tokens.border-stage; }
-                            Caption {
+                            if !root.cloud-open: Caption {
                                 x:root.rtl ? 48px : 12px; y:10px; width:126px; height:30px;
                                 text:root.rtl ? "الأشكال الهندسية" : "Shapes";
                                 accessible-role:button; accessible-label:root.rtl ? "مكتبة الأشكال" : "Shape library";
                                 accessible-action-default => {root.page-tab = false;}
                                 TouchArea { mouse-cursor:MouseCursor.pointer; clicked => {root.page-tab = false;} }
                             }
-                            IconButton { x:root.rtl ? 12px : 144px; y:10px; checked:root.page-tab; icon:NavIcons.thumbnails; text:root.rtl ? "الصفحات" : "Pages"; clicked => {root.page-tab = !root.page-tab;} }
-                            if !root.page-tab: Flickable {
-                                y:44px; height:parent.height - 44px; content-width:self.width; content-height:max(self.height,300px + root.layers.length * 40px);
+                            if !root.cloud-open: IconButton { x:root.rtl ? 12px : 144px; y:10px; checked:root.page-tab; icon:NavIcons.thumbnails; text:root.rtl ? "الصفحات" : "Pages"; clicked => {root.page-tab = !root.page-tab;} }
+                            if !root.page-tab && !root.cloud-open: Flickable {
+                                y:44px; height:parent.height - 44px; content-width:self.width; content-height:max(self.height,334px + root.layers.length * 40px);
                                 for kind[i] in [1,3,2,0,4,5,6]: Preset {
                                     x:12px + (root.rtl ? 1 - mod(i,2) : mod(i,2)) * 85px; width:77px; y:floor(i/2) * 60px;
                                     index:kind; selected:root.selection.node && root.selection.kind == kind; enabled:!root.update-installing;
@@ -726,10 +758,16 @@ export component EditorWindow inherits Window {
                                     clicked => {keys.focus();root.insert(kind);}
                                 }
                                 Preset { x:root.rtl ? 12px : 97px; y:180px; width:77px; index:7; label:root.rtl ? "رابط" : "Link"; selected:root.connecting; clicked => {root.command(Command.connect);} }
-                                Caption { x:12px; y:250px; width:162px; text:root.rtl ? "الطبقات" : "Layers"; }
-                                IconButton { x:root.rtl ? 12px : 144px; y:242px; size:30px; icon:DiagramIcons.add-layer; text:root.rtl ? "إضافة طبقة" : "Add layer"; clicked => {root.layer-action(root.layers.length,0,"");} }
+                                Caption { x:12px; y:286px; width:162px; text:root.rtl ? "الطبقات" : "Layers"; }
+                                IconButton { x:root.rtl ? 12px : 144px; y:278px; size:30px; icon:DiagramIcons.add-layer; text:root.rtl ? "إضافة طبقة" : "Add layer"; clicked => {root.layer-action(root.layers.length,0,"");} }
+                                Tool {
+                                    x:12px; width:162px; y:240px;
+                                    label:root.rtl ? "رموز السحابة" : "Cloud signs"; ghost:true;
+                                    enabled:!root.update-installing;
+                                    clicked => { root.cloud-open = true; root.search-cloud(root.cloud-query); }
+                                }
                                 for l[i] in root.layers: Rectangle {
-                                    x:12px; y:280px + i * 40px; width:162px; height:32px;
+                                    x:12px; y:316px + i * 40px; width:162px; height:32px;
                                     background:i == root.layer ? Look.field : transparent;
                                     border-radius:5px;
                                     if root.renaming != i: Tool {
@@ -758,6 +796,67 @@ export component EditorWindow inherits Window {
                                         icon:l.locked ? DiagramIcons.locked : DiagramIcons.unlocked; checked:l.locked;
                                         text:l.locked ? (root.rtl ? "فتح الطبقة" : "Unlock layer") : (root.rtl ? "قفل الطبقة" : "Lock layer");
                                         clicked => {root.layer-action(i,2,"");}
+                                    }
+                                }
+                            }
+                            if root.cloud-open: Rectangle {
+                                x:12px; width:parent.width - 24px;
+                                for tab-name[i] in [root.rtl ? "الأشكال" : "Shapes",root.rtl ? "السحابة" : "Cloud"]: Tool {
+                                    y:10px;x:(root.rtl ? 1 - i : i)*148px;width:144px;tab:true;active:i==1;
+                                    label:tab-name;clicked => {if i==0 {root.close-cloud();}}
+                                    if i==1: Rectangle {height:2px;y:parent.height - 2px;background:Tokens.accent;}
+                                }
+                                Rectangle {
+                                    y:50px;height:34px;background:Look.field;border-width:1px;border-radius:6px;border-color:query.has-focus ? Tokens.focus : Look.field-border;
+                                    query := TextInput {
+                                        init => {self.focus();}
+                                        x:8px; width:parent.width - 16px; color:Tokens.ink; font-size:13px; vertical-alignment:center;
+                                        text <=> root.cloud-query; horizontal-alignment:root.rtl ? right : left;
+                                        accessible-label:root.rtl ? "البحث في الرموز" : "Search signs";
+                                        edited => {root.search-cloud(self.text);}
+                                        changed has-focus => {root.has-cloud-focus = self.has-focus;}
+                                    }
+                                    if query.text == "": Text { x:8px; width:parent.width - 16px; text:query.accessible-label; color:Tokens.ink-body;
+                                        horizontal-alignment:root.rtl ? right : left; vertical-alignment:center; font-size:12px; }
+                                }
+                                FlexboxLayout {
+                                    y:92px; height:96px; spacing:4px; flex-wrap:wrap; flex-direction:root.rtl ? row-reverse : row;
+                                    for name[i] in [root.rtl ? "الكل" : "All","Kubernetes","AWS","Azure","Google Cloud","Microsoft","Oracle","Cisco",root.rtl ? "أخرى" : "Other"]: Tool {
+                                        label:name; height:28px;quiet:true; active:root.cloud-filter == i;
+                                        clicked => {root.cloud-filter = i;root.search-cloud(root.cloud-query);}
+                                    }
+                                }
+                                Flickable {
+                                    y:194px; height:parent.height - self.y - 8px;content-width:self.width;content-height:max(self.height,root.cloud-height * 1px);
+                                    if root.cloud-tiles.length == 0: Caption {text:root.rtl ? "لا توجد نتائج" : "No matches";}
+                                    for group in root.cloud-groups: Rectangle {
+                                        y:group.top * 1px; height:34px;
+                                        if group.provider < 0: Caption {x:0px; width:parent.width; text:group.label;}
+                                        if group.provider >= 0: Tool {
+                                            y:0px; width:parent.width; quiet:true; ghost:true; border-color:Tokens.accent-ink;
+                                            label:group.loaded ? group.label + (root.rtl ? " · إدارة" : " · Manage") :
+                                                root.providers[group.provider].installed ? group.label + (root.rtl ? " · فتح" : " · Load saved") :
+                                                root.rtl ? "احصل على مجموعة " + group.label + " الرسمية" : "Get the official " + group.label + " set";
+                                            clicked => {root.provider = group.provider;}
+                                        }
+                                    }
+                                    for tile[i] in root.cloud-tiles: Rectangle {
+                                        width:94px; height:90px;
+                                        x:(root.rtl ? 2 - tile.col : tile.col) * 100px; y:tile.top * 1px;
+                                        background:Look.field; border-color:Look.field-border; border-width:1px; border-radius:6px;
+                                        sign := Image {
+                                            x:(parent.width - self.width)/2;
+                                            y:(parent.height - self.height - 6px - service.height)/2;
+                                            width:38px; height:38px; source:tile.art; image-fit:contain;
+                                        }
+                                        service := Text {
+                                            x:2px; y:sign.y + sign.height + 6px;
+                                            width:parent.width - 4px; height:min(40px,self.preferred-height);
+                                            text:tile.label; color:Tokens.ink; font-size:10px;
+                                            wrap:word-wrap; horizontal-alignment:center;
+                                        }
+                                        Tool {width:parent.width;height:parent.height;label:"";hint:tile.hint;tip:tile.hint;
+                                            background:transparent; enabled:!root.update-installing;clicked => {root.place-cloud(i);} }
                                     }
                                 }
                             }
@@ -900,7 +999,7 @@ export component EditorWindow inherits Window {
                         FlexboxLayout {
                             flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap; alignment: stretch; cross-axis-alignment: center;
                             padding-left: 14px; padding-right: 14px; spacing: 8px;
-                            Text { color: Tokens.ink-body; font-size: 11.5px; text: root.rtl ? "الصفحة " + (root.page + 1) + " من " + root.pages.length + " · الأشكال: " + root.nodes + " · الموصلات: " + root.edges : "Page " + (root.page + 1) + " of " + root.pages.length + " · Shapes: " + root.nodes + " · Connectors: " + root.edges; }
+                            Text { color: Tokens.ink-body; font-size: 11.5px; text: root.rtl ? "الصفحة " + (root.page + 1) + " من " + max(1,root.pages.length) + " · الأشكال: " + root.nodes + " · الموصلات: " + root.edges : "Page " + (root.page + 1) + " of " + max(1,root.pages.length) + " · Shapes: " + root.nodes + " · Connectors: " + root.edges; }
                             HorizontalLayout {
                                 height: 28px; width: 116px; alignment: center;
                                 IconButton { icon: AppIcons.zoom-out; text: root.rtl ? "تصغير العرض" : "Zoom out"; clicked => { root.step-zoom(-0.1); } }
@@ -934,11 +1033,51 @@ export component EditorWindow inherits Window {
                     }
                 }
             }
+            if root.provider >= 0: Rectangle {
+                background:Tokens.scrim;
+                TouchArea {}
+                Rectangle {
+                    width:min(560px,parent.width - 24px); height:320px;
+                    x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    background:Tokens.popover; border-radius:10px; border-width:1px; border-color:Look.field-border;
+                    VerticalLayout {
+                        padding:20px; spacing:12px;
+                        Rectangle {
+                            height:32px;
+                            Caption {x:root.rtl ? 40px : 0px; width:parent.width - 40px; text:root.providers[root.provider].maker; font-size:16px; }
+                            IconButton {x:root.rtl ? 0px : parent.width - self.width; icon:AppIcons.close; text:root.rtl ? "إغلاق" : "Close"; clicked => {root.close-cloud();} }
+                        }
+                        Rule {}
+                        Caption {text:root.providers[root.provider].attribution;}
+                        Text {text:"“" + root.providers[root.provider].quote + "”"; color:Tokens.ink; wrap:word-wrap;font-size:14px;}
+                        TextInput { read-only:true; text:root.providers[root.provider].url; color:Tokens.ink; font-size:12px; accessible-label:root.rtl ? "رابط الشروط" : "Terms URL"; }
+                        Text {text:root.cloud-status; color:Tokens.ink-body; font-size:12px; wrap:word-wrap;}
+                        FlexboxLayout {
+                            height:34px;spacing:8px;flex-direction:root.rtl ? row-reverse : row; cross-axis-alignment:center;
+                            if root.cloud-busy: Tool {label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.cancel-set();} }
+                            if !root.cloud-busy && !root.providers[root.provider].installed && root.providers[root.provider].download: Tool {
+                                label:root.rtl ? "أوافق، حمّل" : "I agree, download";primary:true; clicked => {root.set-action(0);}
+                            }
+                            Caption {text:root.providers[root.provider].size;font-size:11px;}
+                            if !root.cloud-busy && !root.providers[root.provider].installed: Tool {
+                                label:root.providers[root.provider].download ? (root.rtl ? "استخدام ملف محمّل" : "Use a downloaded file") : (root.rtl ? "اختيار ملف…" : "Choose a file…");
+                                ghost:true;clicked => {root.set-action(1);}
+                            }
+                            if !root.cloud-busy && root.providers[root.provider].installed: Tool {
+                                label:root.rtl ? "فتح المحفوظة" : "Load saved"; clicked => {root.set-action(3);}
+                            }
+                            if !root.cloud-busy && root.providers[root.provider].installed: Tool {
+                                label:root.rtl ? "إزالة المجموعة" : "Remove set"; clicked => {root.set-action(2);}
+                            }
+                        }
+                    }
+                }
+            }
             if root.dialog-open: Rectangle {
                 background: Tokens.scrim;
                 TouchArea {}
                 Rectangle {
-                    width: 480px; height: 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+                    width: 480px; height: root.exporting ? 242px : 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
                     background: Tokens.popover; border-color: Tokens.border-control; border-width: 1px; border-radius: 10px;
                     VerticalLayout {
                         padding: 16px; spacing: 10px;
@@ -953,6 +1092,14 @@ export component EditorWindow inherits Window {
                                 read-only: root.update-installing;
                                 changed preedit-text => { root.dialog-composing = self.preedit-text != ""; }
                                 accepted => { if !root.update-installing { root.write-file(self.text,root.exporting); } }
+                            }
+                        }
+                        if root.exporting: FlexboxLayout {
+                            height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            for title[i] in root.rtl ? ["أي خلفية","فاتحة","داكنة","بيضاء"] : ["Any background","Light","Dark","White"]: Tool {
+                                label:title; active:root.picture-background == i; ghost:!self.active;
+                                hint:(root.rtl ? "خلفية الصورة · " : "Picture background · ") + title;
+                                clicked => {root.picture-background = i;}
                             }
                         }
                         Text {

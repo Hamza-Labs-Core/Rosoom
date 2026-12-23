@@ -19,6 +19,8 @@ use std::{
 
 // src/editor.slint, compiled by build.rs with the Maktab-Kit library.
 slint::include_modules!();
+#[path = "cloud_window.rs"]
+mod cloud_window;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
@@ -303,7 +305,12 @@ fn dark_page(source: &DiagramPage) -> DiagramPage {
     let neutral = |c| c == rosoom_core::INK || c == [0, 0, 0, 255];
     let neutral_border =
         |c| neutral(c) || c == [0x78, 0x87, 0x9A, 255] || c == [0x94, 0xA3, 0xB8, 255];
+    rosoom_core::cloud::brighten_signs(&mut page);
     for n in &mut page.nodes {
+        // Cloud captions sit outside the artwork, directly on the canvas.
+        if n.cloud_style.is_some() && neutral(n.text_color) {
+            n.text_color = ink;
+        }
         if n.fill == Some([255; 4]) {
             n.fill = Some([28, 31, 36, 255]);
         }
@@ -977,36 +984,22 @@ impl Editor {
             bail!("refusing to write inside managed installation directory");
         }
         let extension = output_extension(path);
+        let options = cloud_window::options(ui.get_picture_background());
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
-            "svg" | "png" if export => {
-                let p = self.active().lower()?;
-                let region = rosoom_render::ink_bounds(&p, &rosoom_render::LocalText)
-                    .map(|r| {
-                        rosoom_core::Box2::new(
-                            r.left().floor(),
-                            r.top().floor(),
-                            (r.right().ceil() - r.left().floor()).max(1.),
-                            (r.bottom().ceil() - r.top().floor()).max(1.),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        rosoom_core::Box2::new(0., 0., p.width.ceil(), p.height.ceil())
-                    });
-                if extension == "svg" {
-                    write::write_svg_region(&self.session, self.page, region)?.into_bytes()
-                } else {
-                    let preview = rosoom_render::viewport_report(
-                        &p,
-                        region.w as u32,
-                        region.h as u32,
-                        rosoom_core::Transform::from_translate(-region.x, -region.y),
-                        &rosoom_render::LocalText,
-                        &|| false,
-                    )?;
-                    ensure!(!preview.partial, "partial render");
-                    preview.pixmap.encode_png()?
-                }
+            "svg" if export => {
+                write::write_svg_with_options(&self.session, self.page, options)?.into_bytes()
+            }
+            "png" if export => {
+                let p = self.active();
+                rosoom_render::picture(
+                    p,
+                    options,
+                    p.width.ceil() as u32,
+                    p.height.ceil() as u32,
+                    &rosoom_render::LocalText,
+                )?
+                .encode_png()?
             }
             _ => bail!("unsupported extension"),
         };
@@ -1540,6 +1533,34 @@ fn editor_internal(
             }
         });
     }
+    let catalog = cloud_window::wire(&ui);
+    {
+        let catalog = catalog.clone();
+        bind!(on_apply_cloud_art, |s, _w| {
+            catalog.lock().unwrap().apply(&mut s.session);
+            s.rendered = None;
+            Ok(())
+        });
+    }
+    bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
+        ensure!(
+            s.active()
+                .layers
+                .get(w.get_layer() as usize)
+                .is_some_and(|layer| layer.editable()),
+            "layer is locked"
+        );
+        let id =
+            catalog
+                .lock()
+                .unwrap()
+                .place(&mut s.session, s.page, w.get_layer() as usize, index)?;
+        s.cursor = Cursor {
+            nodes: vec![id],
+            ..Default::default()
+        };
+        Ok(())
+    })());
     bind!(on_insert, |s, w, index| s.place(
         index,
         w.get_rtl(),
@@ -1691,6 +1712,19 @@ fn editor_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dark_cloud_captions_follow_the_canvas_after_reopening() {
+        let mut doc = DiagramSession::new_blank(640., 480.).unwrap();
+        doc.drop_icon(0, 0, &rosoom_core::cloud::RESOURCES[0], 100., 100., false)
+            .unwrap();
+        let bytes = write::write_drawio(&doc).unwrap();
+        let reopened = DiagramSession::from_drawio(bytes.as_bytes()).unwrap();
+        let page = &reopened.pages()[0];
+        let preview = dark_page(page);
+        assert_eq!(preview.nodes[0].text_color, [236, 241, 249, 255]);
+        assert_eq!(page.nodes[0].text_color, rosoom_core::INK);
+    }
 
     #[test]
     fn active_preview_survives_failed_revision_and_undo() {
