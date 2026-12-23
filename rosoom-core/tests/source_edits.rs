@@ -599,3 +599,64 @@ fn everything_around_the_pages_is_written_back() {
             .contains("<mxfile host=\"Rosoom\">\n")
     );
 }
+
+const MIXED: &str = r#"<mxfile host="app.diagrams.net" vars='{"مشروع":"ألف"}'><!-- أعلى --><diagram name="المخطط الأول" id="one"><mxGraphModel dx="1" dy="2" grid="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="hid" value="مخفية" parent="0" visible="0"/><mxCell id="lock" value="Locked" parent="0" locked="1"/><UserObject id="a" label="مرحبا &amp; أهلًا" tooltip="تلميح" owner="س"><mxCell style="rounded=0;html=0;align=right;textDirection=rtl;future=1;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell></UserObject><mxCell id="b" value="Hidden shape" style="rounded=0;html=0;" vertex="1" visible="0" parent="1"><mxGeometry x="200" y="40" width="120" height="60" as="geometry"/></mxCell><mxCell id="c" value="خلف" style="ellipse;html=0;" vertex="1" parent="hid"><mxGeometry x="40" y="200" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram><diagram name="Second" id="two"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="d" value="Only here" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="80" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+
+/// Hidden layers, hidden shapes and right-to-left text stay as they were
+/// through an edit, undo and redo. Undo gives back the same file.
+#[test]
+fn hidden_and_arabic_content_survives_edits_and_undo() {
+    let mut s = DiagramSession::from_drawio(MIXED.as_bytes()).unwrap();
+    let untouched = write_drawio(&s).unwrap();
+    let id = s.pages()[0]
+        .nodes
+        .iter()
+        .find(|n| n.label.starts_with("مرحبا"))
+        .unwrap()
+        .id;
+    s.move_node(0, id, 30., 0.).unwrap();
+    let moved = write_drawio(&s).unwrap();
+    assert_eq!(moved.replacen(r#"x="70""#, r#"x="40""#, 1), untouched);
+    for kept in [
+        r#"<mxCell id="hid" value="مخفية" parent="0" visible="0"/>"#,
+        r#"<mxCell id="lock" value="Locked" parent="0" locked="1"/>"#,
+        r#"label="مرحبا &amp; أهلًا" tooltip="تلميح" owner="س""#,
+        "align=right;textDirection=rtl;future=1;",
+        r#"vertex="1" visible="0" parent="1""#,
+        "<!-- أعلى -->",
+    ] {
+        assert_eq!(moved.matches(kept).count(), 1, "{kept}\n{moved}");
+    }
+    assert!(s.undo());
+    assert_eq!(write_drawio(&s).unwrap(), untouched);
+    assert!(s.redo());
+    assert_eq!(write_drawio(&s).unwrap(), moved);
+    let again = DiagramSession::from_drawio(moved.as_bytes()).unwrap();
+    assert_eq!(write_drawio(&again).unwrap(), moved);
+}
+
+/// A damaged file is refused, or it opens and can be saved and opened again.
+#[test]
+fn a_damaged_file_never_breaks_a_save() {
+    let check = |bytes: &[u8], what: &str| {
+        let Ok(s) = DiagramSession::from_drawio(bytes) else {
+            return false;
+        };
+        let saved = write_drawio(&s).unwrap_or_else(|e| panic!("{what}: {e:#}"));
+        let again = DiagramSession::from_drawio(saved.as_bytes())
+            .unwrap_or_else(|e| panic!("{what}: {e:#}\n{saved}"));
+        assert_eq!(again.pages().len(), s.pages().len(), "{what}");
+        true
+    };
+    let bytes = MIXED.as_bytes();
+    assert!(check(bytes, "whole"));
+    for at in (0..bytes.len()).step_by(7) {
+        assert!(!check(&bytes[..at], "cut"), "half a file opened: {at}");
+        let mut without = bytes.to_vec();
+        without.remove(at);
+        check(&without, &format!("without byte {at}"));
+        let mut changed = bytes.to_vec();
+        changed[at] = b'x';
+        check(&changed, &format!("x at {at}"));
+    }
+}
