@@ -709,8 +709,13 @@ impl<'a> Scene<'a> {
             path[1..n - 1].to_vec()
         } else if let [p, q] = path[..]
             && (from.slides || to.slides)
+            && ![from.middle(), to.middle()].iter().all(|c| {
+                (c.0 - p.0).abs().max((c.0 - q.0).abs()) < 0.01
+                    || (c.1 - p.1).abs().max((c.1 - q.1).abs()) < 0.01
+            })
         {
-            // One place on a straight line says where it runs.
+            // One place on a straight line says where it runs, unless it
+            // runs from one middle to the other.
             vec![((p.0 + q.0) / 2., (p.1 + q.1) / 2.)]
         } else {
             Vec::new()
