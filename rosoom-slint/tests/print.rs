@@ -62,7 +62,7 @@ fn a_page_is_the_drawing_on_screen() {
     ] {
         let drawing = session(&format!("{name}.drawio"));
         let page = &drawing.pages()[0];
-        let paper = Paper::new(drawing.pages(), 0, name).unwrap();
+        let paper = Paper::new(&drawing, 0, name).unwrap();
         // One sheet, as large as the drawing.
         let mut setup = paper.config(false).setup;
         setup.paper = Sized::Document;
@@ -108,10 +108,32 @@ fn a_page_is_the_drawing_on_screen() {
     }
 }
 
+/// `%name%` in a label is printed as the value it stands for.
+#[test]
+fn placeholders_are_printed_as_their_values() {
+    let file = |label: &str| {
+        let shape = format!(
+            r#"<object id="a" label="{label}" placeholders="1"><mxCell style="rounded=0;" vertex="1" parent="1"><mxGeometry x="20" y="20" width="260" height="60" as="geometry"/></mxCell></object>"#
+        );
+        let xml = format!(
+            r#"<mxfile vars='{{"team":"Harbour"}}'><diagram id="p" name="Plan"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{shape}</root></mxGraphModel></diagram></mxfile>"#
+        );
+        let drawing = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let paper = Paper::new(&drawing, 0, "Plan").unwrap();
+        build(&paper, &paper.config(false).setup)
+    };
+    let job = file("%team% %page%");
+    assert!(
+        job.pdf == file("Harbour Plan").pdf,
+        "the names were printed"
+    );
+    keep("placeholders", &job, &[&["Harbour Plan"]]);
+}
+
 #[test]
 fn sheets_follow_the_choices() {
     let drawing = session("orders-ar.drawio");
-    let paper = Paper::new(drawing.pages(), 0, "الطلبات").unwrap();
+    let paper = Paper::new(&drawing, 0, "الطلبات").unwrap();
     let mut setup = paper.config(true).setup;
     setup.paper = Sized::A4;
     assert_eq!(build(&paper, &setup).sheets.len(), 1);
@@ -237,7 +259,7 @@ fn ctrl_p_prints_and_saves() {
             printers: || Arc::new(Notes),
         };
         let drawing = session("orders-en.drawio");
-        let paper = Paper::new(drawing.pages(), 0, "Orders").unwrap();
+        let paper = Paper::new(&drawing, 0, "Orders").unwrap();
         print::open(&weak.unwrap(), paper, "Orders.pdf".into(), desktop);
     });
     ctrl_p(&ui);
@@ -299,7 +321,7 @@ fn print_window_captures() {
         let weak = ui.as_weak();
         ui.on_print(move || {
             let drawing = session(&format!("{name}.drawio"));
-            let paper = Paper::new(drawing.pages(), 0, name).unwrap();
+            let paper = Paper::new(&drawing, 0, name).unwrap();
             print::open(&weak.unwrap(), paper, "Orders.pdf".into(), desktop());
         });
         ui.show().unwrap();

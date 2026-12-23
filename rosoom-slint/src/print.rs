@@ -12,7 +12,7 @@ use maktab_kit::print::{
 };
 use rosoom_core::{
     Box2, Color, Item, Page, Path as Shape, Transform,
-    edit::{DiagramPage, label_rtl},
+    edit::{DiagramSession, label_rtl},
     picture::{Background, PictureOptions},
 };
 use rosoom_render::{Ink, Pen, Surface, draw_page};
@@ -62,18 +62,19 @@ pub struct Paper {
 }
 
 impl Paper {
-    /// The pages of a drawing in the editor, of which `current` is on screen.
+    /// The pages of a drawing in the editor as people see them, of which
+    /// `current` is on screen.
     pub fn new(
-        pages: &[DiagramPage],
+        session: &DiagramSession,
         current: usize,
         title: impl Into<String>,
     ) -> anyhow::Result<Self> {
         let options = PictureOptions {
             target: Background::White,
         };
-        let drawings = pages
-            .iter()
-            .map(|p| {
+        let drawings = (0..session.pages().len())
+            .map(|index| {
+                let p = &*session.shown_page(index);
                 Ok(Drawing {
                     page: Arc::new(p.lower_with_frame_ink(Some(options.frame_ink(p)))?),
                     area: p.picture_bounds(),
