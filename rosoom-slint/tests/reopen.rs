@@ -130,13 +130,15 @@ fn window() {
     };
     let mut lines = part.split('\n');
     let mut next = || lines.next().unwrap().to_owned();
-    let (mut part, mut name, root, file) = (next(), next(), PathBuf::from(next()), next());
+    let (mut part, mut name, root, mut file) = (next(), next(), PathBuf::from(next()), next());
     if std::env::var_os(AGAIN).is_some() {
         // The Kit opened this one, without arguments, for a waiting diagram.
         if part != "new" {
             part = "old".into();
         }
         name = format!("again-{}", std::process::id());
+        // The file is that of the window which opened this one.
+        file.clear();
     }
     let version = if part == "new" { NEW } else { OLD };
     let config = config(&root, version);
