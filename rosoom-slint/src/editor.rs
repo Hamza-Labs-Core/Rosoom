@@ -21,10 +21,10 @@ use std::{
 slint::include_modules!();
 #[path = "cloud_window.rs"]
 mod cloud_window;
-#[path = "templates.rs"]
-mod templates;
 #[path = "shape_window.rs"]
 mod shape_window;
+#[path = "templates.rs"]
+mod templates;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
