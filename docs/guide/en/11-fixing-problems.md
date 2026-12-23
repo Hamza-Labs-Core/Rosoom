@@ -13,7 +13,7 @@ If the update fails, the bar says **Update failed.** Choose **Try again**.
 
 ## Remove Rosoom
 
-- **Windows.** Open **Settings** > **Apps** > **Installed apps**, choose Rosoom and uninstall it. Your drawings are not touched.
+On Windows, open **Settings** > **Apps** > **Installed apps**, choose Rosoom and uninstall it. Your drawings stay where you saved them.
 
 ## The app warns before it opens
 
@@ -29,11 +29,19 @@ Rosoom says: *Could not open “name”. The current diagram is unchanged.*
 
 ## A file opens view only
 
-The line at the top says: *View only: this diagram has parts Rosoom cannot edit.* You can look, zoom and change page. To edit, use a `.drawio` diagram, or open the file in the program that made it and save it as `.drawio`.
+The line at the top says: *View only: this diagram has parts Rosoom cannot edit.* You can look, zoom and change page.
+
+This also happens with a `.drawio` file, when it has:
+
+- a locked, hidden or folded shape,
+- a shape tied to a connector,
+- more than about 5,000 shapes and connectors on one page.
+
+To edit such a file, unlock, show or unfold the shapes in draw.io, and save the file again. For another file type, open it in draw.io, if draw.io can open it, and save it as `.drawio`.
 
 ## A page does not show
 
-The message **Could not display the selected page.** means that the page could not be drawn. Another page stays on screen. Open the file again.
+The message **Could not display the selected page.** means that the page could not be drawn. The page you were on stays on screen.
 
 ## A drawing looks unfinished
 
@@ -41,10 +49,13 @@ The status bar says **Partial preview: this drawing is very complex.** Rosoom sh
 
 ## A save or export is refused
 
-- The message **Enter a new file path. Existing files are protected.** means that the file is already there. Choose another name.
+The message is: *Could not complete the action. Check the values or choose a new filename.*
+
+- If a file with that name is already there, choose another name. Rosoom never replaces a file.
 - Rosoom does not save inside its own program folder. Choose a folder such as Documents.
 - An SVG or PNG path works in **Export** only, not in **Save as**.
+- Check that the folder exists and that you may write in it.
 
 ## Nothing helps
 
-When you report a problem, add the version of Rosoom and the file type.
+When you report a problem, add the version of Rosoom and the file type. On Windows, the version is shown next to Rosoom in **Installed apps**.

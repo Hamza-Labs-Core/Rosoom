@@ -1,5 +1,7 @@
 # Keyboard shortcuts
 
+On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawing, only <kbd>Ctrl+K</kbd>, <kbd>Ctrl+N</kbd>, <kbd>Ctrl+O</kbd> and <kbd>Ctrl+0</kbd> work.
+
 ## Anywhere in the window
 
 | Keys | What it does |
@@ -19,6 +21,7 @@
 | <kbd>Ctrl+Shift+G</kbd> | Ungroup |
 | <kbd>Ctrl+A</kbd> | Select all |
 | <kbd>Shift+F10</kbd> | Open the menu for the selection |
+| <kbd>F6</kbd> or <kbd>Alt+U</kbd> | Go to the update bar, when it is shown |
 | <kbd>Esc</kbd> | Close a menu or a dialog, and return to **Select** |
 
 ## On the canvas
@@ -45,12 +48,13 @@
 | Mouse wheel | Zoom towards the pointer |
 | Middle or right button drag | Pan the view |
 | <kbd>Alt</kbd> + drag | Move a copy |
+| <kbd>Shift</kbd> + click | Add a shape to the selection, or take it out |
 
 ## In the File menu
 
 | Keys | What it does |
 | --- | --- |
-| Arrow keys | Move through the menu |
+| <kbd>↑</kbd>, <kbd>↓</kbd> | Move through the menu |
 | <kbd>Enter</kbd> | Choose |
 | <kbd>N</kbd>, <kbd>O</kbd>, <kbd>S</kbd> | New from template, Open, Save as |
 | <kbd>Esc</kbd> | Close the menu |
@@ -62,14 +66,15 @@
 | Arrow keys, <kbd>Tab</kbd> | Move through the cards |
 | <kbd>Enter</kbd> | Open the card |
 | <kbd>Ctrl+Tab</kbd> | Change the group |
-| <kbd>Ctrl+Enter</kbd> | Discard unsaved changes and open the template |
+| <kbd>Ctrl+Enter</kbd> | Discard unsaved changes and open the template, when Rosoom asks |
+| <kbd>Esc</kbd> | Close the templates |
 
 ## In Arrange or Diagram theme
 
 | Keys | What it does |
 | --- | --- |
-| Arrow keys, <kbd>Tab</kbd> | Choose a layout or a colour |
-| <kbd>Space</kbd> | Switch the background, in Diagram theme |
+| <kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Tab</kbd> | Choose a layout or a colour |
+| <kbd>Space</kbd>, <kbd>←</kbd>, <kbd>→</kbd> | Switch the background, in Diagram theme |
 | <kbd>Enter</kbd> | Apply |
 | <kbd>Esc</kbd> | Cancel |
 
@@ -77,5 +82,6 @@
 
 | Keys | What it does |
 | --- | --- |
-| Arrow keys | Move through the results |
+| <kbd>↑</kbd>, <kbd>↓</kbd> | Move through the results |
 | <kbd>Enter</kbd> | Add the result to the page |
+| <kbd>Esc</kbd> | Close the shape library |

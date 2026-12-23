@@ -2,11 +2,11 @@
 
 ## All shapes
 
-1. Choose **All shapes** in the library pane, or **Shapes** on the toolbar.
+1. Choose **All shapes** in the library pane.
 2. Type in **Search shapes**. Search works in English and Arabic.
 3. Click a shape to add it to the active layer, or drag it onto the canvas.
 
-With the keyboard, use the arrow keys in the search field and press <kbd>Enter</kbd> to add the result. The six shapes you used most recently are listed first under **Recent**. When nothing matches, choose **Clear search**.
+With the keyboard, use <kbd>↑</kbd> and <kbd>↓</kbd> in the search field and press <kbd>Enter</kbd> to add the result. The six shapes you used most recently are listed first under **Recent**. When nothing matches, choose **Clear search**. To go back, press <kbd>Esc</kbd> or choose **Close library**.
 
 ## Cloud icons
 
@@ -17,7 +17,7 @@ With the keyboard, use the arrow keys in the search field and press <kbd>Enter</
 To get a provider's official icon set, choose **Get the official … set**. A window shows the provider's terms.
 
 - Choose **I agree, download** to download the set to this computer.
-- Choose **Use a downloaded file** or **Choose a file…** to use a file you already have.
+- Choose **Use a downloaded file** or **Choose a file…** to use a `.zip` file you already have.
 - **Read the full terms** opens the provider's page in your browser.
 - Later, the same window offers **Load saved** and **Remove set**.
 
@@ -35,9 +35,9 @@ Under **Layers** in the library pane:
 
 1. Choose **Pages** in the library pane. The list shows every page.
 2. Click a page to open it.
-3. Choose **New page** to add a page after it, or **Delete page** to remove it.
+3. Choose **New page** to add a page at the end, or **Delete page** to remove the open page. Rosoom does not ask first. Press <kbd>Ctrl+Z</kbd> to bring the page back.
 
-A diagram must keep at least one page.
+A diagram has at least one page and at most 64.
 
 ## Run a command by name
 

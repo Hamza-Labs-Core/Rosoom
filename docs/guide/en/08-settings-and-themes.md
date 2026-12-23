@@ -4,7 +4,7 @@ Rosoom has no settings page. Change the appearance, the language, the panes and 
 
 ## Appearance
 
-Choose **Appearance** in the title bar. The window changes between light and dark.
+Choose **Appearance** in the title bar. The window changes between light and dark. In dark, the button is an icon only.
 
 - In dark, the canvas is a soft grey.
 - The colours of your shapes stay the same, and exported files do not change.
@@ -12,6 +12,8 @@ Choose **Appearance** in the title bar. The window changes between light and dar
 ## Language
 
 Choose the language button in the title bar. In English it reads **English**, and in Arabic it reads **عربي**.
+
+Rosoom does not remember the appearance or the language. The next time, it opens in Arabic and light again.
 
 ## Show or hide parts of the window
 
@@ -31,7 +33,7 @@ Choose the language button in the title bar. In English it reads **English**, an
 - Click the percentage to fit the page in the window.
 - Press <kbd>Ctrl+0</kbd> for the actual size.
 
-Zoom runs from 1% to 800%.
+Zoom runs from 1% to 800%. For a very small or a very large page, it goes further.
 
 ## Pan
 
