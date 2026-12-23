@@ -384,6 +384,8 @@ export component EditorWindow inherits Window {
     in-out property <bool> confirm-close;
     /// The question about unsaved changes was asked by Open, not by closing.
     in-out property <bool> opening;
+    /// It was asked by an update, which closes this window and opens it again.
+    in-out property <bool> asking-update;
     callback pick-file();
     callback open-file(string);
     in-out property <string> link-prompt;
@@ -737,8 +739,10 @@ export component EditorWindow inherits Window {
             inspector.clear-all-focus();
             keys.clear-focus();
             banner-scope.clear-focus();
+            // Escape still cancels while the other windows are asked.
+            if root.update-phase == UpdatePhase.waiting { banner-scope.focus(); }
         } else if !root.dialog-open && !root.confirm-close {
-            keys.focus();
+            root.focus-editor();
         }
     }
     pure callback writes-drawio(string) -> bool;
@@ -857,7 +861,13 @@ export component EditorWindow inherits Window {
         else if id == 39 { root.open-about(); }
         else if id == 40 { root.open-document(); }
     }
-    changed page => { root.fit(); }
+    // This runs after the switch itself, so a zoom set together with the page
+    // would be lost. The page named here keeps it, once.
+    in-out property <int> page-keeps-view: -1;
+    changed page => {
+        if root.page != root.page-keeps-view { root.fit(); }
+        root.page-keeps-view = -1;
+    }
     forward-focus: keys;
     // Credits and licences.
     about := PopupWindow {
@@ -1017,7 +1027,7 @@ export component EditorWindow inherits Window {
                 y: Tokens.titlebar-height;
                 width: parent.width;
                 height: update-banner.height;
-                enabled: update-banner.shown && !root.update-installing;
+                enabled: update-banner.shown && (!root.update-installing || root.update-phase == UpdatePhase.waiting);
                 focus-on-click: false;
                 accessible-role: groupbox;
                 accessible-label: update-banner.display-message;
@@ -1029,7 +1039,7 @@ export component EditorWindow inherits Window {
                     }
                     if e.text == Key.Escape {
                         TooltipState.hide();
-                        if (root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading) && !root.update-installing {
+                        if ((root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading) && !root.update-installing) || root.update-phase == UpdatePhase.waiting {
                             root.dismiss-update();
                         }
                         root.focus-editor();
@@ -1073,11 +1083,13 @@ export component EditorWindow inherits Window {
                     install-update => { root.install-update(); }
                     dismiss => { root.dismiss-update(); root.focus-editor(); }
                 }
-                if (root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading) && !root.update-installing: IconButton {
+                // The question about unsaved changes covers it and cancels too.
+                if ((root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading) && !root.update-installing) || (root.update-phase == UpdatePhase.waiting && !root.asking-update): IconButton {
                     x: Tokens.rtl ? 12px : parent.width - self.width - 12px;
                     y: (parent.height - self.height) / 2;
                     icon: AppIcons.close;
-                    text: Tokens.rtl ? "إلغاء التحقق من التحديثات" : "Cancel update check";
+                    text: root.update-phase == UpdatePhase.waiting ? (Tokens.rtl ? "إلغاء التحديث" : "Cancel update")
+                        : Tokens.rtl ? "إلغاء التحقق من التحديثات" : "Cancel update check";
                     clicked => { root.dismiss-update(); root.focus-editor(); }
                 }
                 if self.has-focus && update-banner.shown: Rectangle {
@@ -1771,13 +1783,15 @@ export component EditorWindow inherits Window {
                         Text {
                             font-size: 13.5px; font-weight: 600; color: Tokens.ink;
                             horizontal-alignment: root.rtl ? right : left;
-                            text: !root.opening ? (root.rtl ? "إغلاق الرسم دون حفظ التغييرات؟" : "Discard unsaved changes?")
+                            text: root.asking-update ? (root.rtl ? "هل تريد حفظ التغييرات قبل تحديث «رسوم»؟" : "Save your changes before Rosoom updates?")
+                                : !root.opening ? (root.rtl ? "إغلاق الرسم دون حفظ التغييرات؟" : "Discard unsaved changes?")
                                 : root.rtl ? "فتح ملف آخر دون حفظ التغييرات؟" : "Discard unsaved changes and open another file?";
                         }
                         HorizontalLayout {
                             alignment: end; spacing: 8px;
                             IconButton { icon: EditIcons.delete; destructive: true; enabled: !root.update-installing; text: root.rtl ? "تجاهل التغييرات" : "Discard changes"; clicked => { root.discard(); } }
-                            Tool { primary: true; label: root.rtl ? "متابعة التحرير" : "Keep editing"; clicked => { root.confirm-close = false; root.focus-editor(); } }
+                            Tool { primary: !root.asking-update; label: root.asking-update ? (root.rtl ? "إلغاء التحديث" : "Cancel update") : root.rtl ? "متابعة التحرير" : "Keep editing"; clicked => { root.confirm-close = false; root.focus-editor(); } }
+                            if root.asking-update: Tool { primary: true; label: root.rtl ? "حفظ" : "Save"; clicked => { root.confirm-close = false; root.quick-save(false); } }
                         }
                     }
                 }
