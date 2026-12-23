@@ -7,7 +7,7 @@ import {
     KitText, UpdateBanner, UpdatePhase,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, TextEdit } from "std-widgets.slint";
-import { Tokens, Look, Tool, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
+import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
@@ -426,6 +426,15 @@ export component EditorWindow inherits Window {
     in property <[TemplateCard]> template-cards;
     out property <bool> templates-open;
     private property <bool> file-menu;
+    private property <int> file-row;
+    private property <[string]> file-names: root.rtl ? ["جديد من قالب","فتح","حفظ باسم"] : ["New from template","Open","Save as"];
+    private property <int> file-rows: root.view-only ? 2 : 3;
+    changed file-menu => { root.file-row = 0; }
+    function choose-file(i:int) {
+        if i == 0 { root.open-templates(); }
+        else if i == 1 { root.open-document(); }
+        else { root.file-menu = false; root.save-as(); }
+    }
     private property <int> template-group;
     private property <int> template-pending: -1;
     private property <int> template-index;
@@ -895,9 +904,12 @@ export component EditorWindow inherits Window {
                 }
                 if root.file-menu {
                     if e.text == Key.Escape {root.file-menu = false;}
-                    else if e.text == "n" || e.text == Key.Return {root.open-templates();}
+                    else if e.text == Key.DownArrow {root.file-row = mod(root.file-row + 1,root.file-rows);}
+                    else if e.text == Key.UpArrow {root.file-row = mod(root.file-row + root.file-rows - 1,root.file-rows);}
+                    else if e.text == Key.Return {root.choose-file(root.file-row);}
+                    else if e.text == "n" {root.choose-file(0);}
                     else if e.text == "o" || e.text == "O" {root.open-document();}
-                    else if e.text == "s" && !root.view-only {root.file-menu = false; root.save-as();}
+                    else if e.text == "s" && !root.view-only {root.choose-file(2);}
                     return accept;
                 }
                 if root.templates-open {
@@ -1455,16 +1467,10 @@ export component EditorWindow inherits Window {
                                         if e.text == Key.Return || e.text == " " { root.choose-action(root.menu-row);return accept; }
                                         return reject;
                                     }
-                                    for caption[i] in root.captions: Rectangle {
-                                        x:6px; y:8px + i * 32px; width:206px; height:32px; border-radius:5px;
-                                        opacity:root.action-enabled(i) ? 1 : 0.55;
-                                        accessible-enabled:root.action-enabled(i);
-                                        background:root.menu-row == i && root.action-enabled(i) ? Tokens.accent-soft : transparent;
-                                        accessible-role:button; accessible-label:caption + " " + root.shortcuts[i];
-                                        accessible-action-default => {root.choose-action(i);}
-                                        Caption {x:10px;width:parent.width - 20px;text:caption;}
-                                        Text {x:10px;width:parent.width - 20px;horizontal-alignment:root.rtl ? left : right;vertical-alignment:center;font-size:11px;color:Tokens.ink-body;text:root.shortcuts[i];}
-                                        TouchArea { enabled:root.action-enabled(i); moved => {root.menu-row=i;} clicked => {root.choose-action(i);} }
+                                    for caption[i] in root.captions: MenuRow {
+                                        x:6px; y:8px + i * 32px; width:206px;
+                                        label:caption; shortcut:root.shortcuts[i]; active:root.menu-row == i; enabled:root.action-enabled(i);
+                                        pointed => {root.menu-row=i;} clicked => {root.choose-action(i);}
                                     }
                                 }
                             }
@@ -1582,13 +1588,12 @@ export component EditorWindow inherits Window {
             if root.file-menu: Rectangle {
                 TouchArea { clicked => {root.file-menu = false;} }
                 Rectangle {
-                    x:root.rtl ? parent.width - self.width - 16px : 16px; y:titlebar.height; width:244px; height:root.view-only ? 80px : 114px;
+                    x:root.rtl ? parent.width - self.width - 16px : 16px; y:titlebar.height; width:244px; height:root.file-rows * 32px + 16px;
                     background:Tokens.popover; border-width:1px; border-color:Tokens.border-control; border-radius:10px;
-                    VerticalLayout {
-                        spacing:4px; padding:8px;
-                        Tool { ghost:true; label:root.rtl ? "جديد من قالب   Ctrl+N" : "New from template   Ctrl+N"; clicked => {root.open-templates();} }
-                        Tool { ghost:true; label:root.rtl ? "فتح   Ctrl+O" : "Open   Ctrl+O"; clicked => {root.open-document();} }
-                        if !root.view-only: Tool { ghost:true; label:root.rtl ? "حفظ باسم   Ctrl+S" : "Save as   Ctrl+S"; clicked => {root.file-menu = false;root.save-as();} }
+                    for i in root.file-rows: MenuRow {
+                        x:8px; y:8px + i * 32px; width:parent.width - 16px;
+                        label:root.file-names[i]; shortcut:["Ctrl+N","Ctrl+O","Ctrl+S"][i]; active:root.file-row == i;
+                        pointed => {root.file-row=i;} clicked => {root.choose-file(i);}
                     }
                 }
             }

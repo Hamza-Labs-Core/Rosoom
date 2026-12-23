@@ -586,9 +586,9 @@ fn title_bar_reaches_existing_commands() {
         press(&ui, t("ملف", "File"));
         assert!(present(
             &ui,
-            t("جديد من قالب   Ctrl+N", "New from template   Ctrl+N")
+            t("جديد من قالب Ctrl+N", "New from template Ctrl+N")
         ));
-        press(&ui, t("حفظ باسم   Ctrl+S", "Save as   Ctrl+S"));
+        press(&ui, t("حفظ باسم Ctrl+S", "Save as Ctrl+S"));
         assert!(ui.get_dialog_open(), "File → Save as, rtl={rtl}");
         ui.set_dialog_open(false);
 
@@ -1285,7 +1285,7 @@ fn open_template_from_shape_catalog_then_return_to_cloud() {
     press(&ui, "All shapes");
     assert!(ui.get_library_open() && ui.get_cloud_open());
     press(&ui, "File");
-    press(&ui, "New from template   Ctrl+N");
+    press(&ui, "New from template Ctrl+N");
     assert!(ui.get_templates_open());
     assert!(!ui.get_library_open() && !ui.get_cloud_open());
     ui.invoke_search_templates("Hybrid network".into(), 0);

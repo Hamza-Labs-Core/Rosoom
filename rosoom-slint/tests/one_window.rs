@@ -493,18 +493,56 @@ fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
     ctrl(&ui, "o");
     assert_eq!(*count.borrow(), 1);
     press(&ui, "File");
-    press(&ui, "Open   Ctrl+O");
+    press(&ui, "Open Ctrl+O");
     assert_eq!(*count.borrow(), 2);
     press(&ui, "File");
     keys(&ui, &["o".into()]);
     assert_eq!(*count.borrow(), 3);
     assert_eq!(ui.get_nodes(), 0, "o alone in the menu adds no shape");
+    press(&ui, "File");
+    keys(&ui, &[Key::UpArrow.into()]);
+    keys(&ui, &[Key::UpArrow.into()]);
+    keys(&ui, &[Key::Return.into()]);
+    assert_eq!(*count.borrow(), 4, "the arrow keys choose a line");
     ctrl(&ui, "k");
     for letter in "open file".chars() {
         keys(&ui, &[letter.to_string().into()]);
     }
     keys(&ui, &[Key::Return.into()]);
-    assert_eq!(*count.borrow(), 4);
+    assert_eq!(*count.borrow(), 5);
+}
+
+#[test]
+fn the_file_menu_is_a_list_of_full_width_lines() {
+    let dir = Folder::new("menu");
+    let ui = start(None);
+    let names = ["New from template Ctrl+N", "Open Ctrl+O", "Save as Ctrl+S"];
+    let lines = |ui: &EditorWindow, names: &[&str]| -> Vec<_> {
+        let line = |name: &&str| {
+            let line = shown(ui, name).remove(0);
+            let (at, size) = (line.absolute_position(), line.size());
+            (at.x, size.width, at.y, size.height)
+        };
+        names.iter().map(line).collect()
+    };
+    let arabic = ["جديد من قالب Ctrl+N", "فتح Ctrl+O", "حفظ باسم Ctrl+S"];
+    for (rtl, file, names) in [(false, "File", names), (true, "ملف", arabic)] {
+        ui.set_rtl(rtl);
+        press(&ui, file);
+        let found = lines(&ui, &names);
+        for pair in found.windows(2) {
+            assert_eq!((pair[0].0, pair[0].1), (pair[1].0, pair[1].1));
+            assert_eq!(pair[0].2 + pair[0].3, pair[1].2);
+        }
+        assert!(found[0].1 > 200.);
+        keys(&ui, &[Key::Escape.into()]);
+    }
+    // Nothing can be saved in a view-only drawing.
+    ui.set_rtl(false);
+    open(&ui, &dir.file("orders.drawio", drawing(false, "")));
+    press(&ui, "File");
+    assert_eq!(lines(&ui, &names[..2]).len(), 2);
+    assert!(shown(&ui, names[2]).is_empty());
 }
 
 #[test]
