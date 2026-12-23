@@ -25,6 +25,7 @@ mod clipboard;
 mod cloud_window;
 #[path = "dark.rs"]
 mod dark;
+mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
 #[path = "templates.rs"]
@@ -341,6 +342,7 @@ struct Editor {
     pending: Vec<PendingEdit>,
     install_dir: Option<PathBuf>,
     current_file: Option<PathBuf>,
+    saving: saving::Saving,
 }
 
 fn model<T: Clone + 'static>(items: impl Iterator<Item = T>) -> ModelRc<T> {
@@ -422,6 +424,7 @@ impl Editor {
             pending: Vec::new(),
             install_dir,
             current_file,
+            saving: Default::default(),
         }
     }
     fn page_count(&self) -> usize {
@@ -1560,6 +1563,8 @@ impl Editor {
         if !export {
             let resolved = crate::update::resolve_against_cwd(path);
             self.session.mark_saved();
+            self.saving.saved(resolved.clone(), bytes, &self.session);
+            ui.set_can_replace(true);
             self.current_file = Some(resolved.clone());
             ui.set_doc_name(file_name(path).into());
             let save_default = crate::update::default_document_path(
@@ -1660,7 +1665,10 @@ fn install_chrome(ui: &EditorWindow) {
             toggle: |ui: &EditorWindow| ui.invoke_chrome("maximize".into()),
             // The save, export and discard dialogs cover the whole window.
             covered: |ui: &EditorWindow| {
-                ui.get_dialog_open() || ui.get_confirm_close() || !ui.get_link_prompt().is_empty()
+                ui.get_dialog_open()
+                    || ui.get_confirm_close()
+                    || !ui.get_link_prompt().is_empty()
+                    || !ui.get_save_warning().is_empty()
             },
         },
     );
@@ -1746,6 +1754,7 @@ fn replace_document(
         return Err(err);
     }
     *editor = next;
+    ui.set_can_replace(false);
     clear_drag(ui);
     ui.set_doc_name(file.map(file_name).unwrap_or_default().into());
     ui.set_simplified(editor.session.import_simplified());
@@ -1778,10 +1787,13 @@ fn set_default_paths(ui: &EditorWindow, editor: &Editor) {
 /// Open a file, for a start with a file and for the Open command. A drawing
 /// the editor cannot take is shown view only.
 fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path) -> Result<()> {
+    crate::store::restore_missing(file);
     let bytes = read_file(file)?;
     let edited = DiagramSession::from_drawio(&bytes)
         .and_then(|session| replace_document(ui, editor, session, None, Some(file)));
     let Err(error) = edited else {
+        editor.saving = saving::Saving::opened(file, bytes, ui.get_rtl());
+        ui.set_can_replace(saving::replaceable(file));
         return Ok(());
     };
     let pages = match rosoom_core::parse(&bytes) {
@@ -1794,7 +1806,7 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path) -> Result<()> 
     replace_document(ui, editor, stand_in, Some(pages.collect()), Some(file))
 }
 
-/// Open a blank editor or a file. The input stays protected.
+/// Open a blank editor or a file, with Ctrl+S saving in place.
 pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
     editor_internal(input, None)
 }
@@ -1885,6 +1897,7 @@ fn wire_open(
                 w.invoke_apply_cloud_art();
             }
             w.invoke_opened();
+            saving::offer(&w, &state);
         })
     };
     let chosen = open.clone();
@@ -2062,6 +2075,8 @@ fn editor_internal(
                     w.set_dialog_open(false);
                     w.set_link_prompt(Default::default());
                     w.set_opening(false);
+                    w.set_save_warning(Default::default());
+                    w.invoke_focus_editor();
                     w.set_confirm_close(true);
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
@@ -2491,6 +2506,8 @@ fn editor_internal(
             }
         });
     }
+    saving::install(&ui, &state, &installing);
+    saving::offer(&ui, &state);
     let weak = ui.as_weak();
     let installing_ptr = installing.clone();
     let (can_paste_ui, can_paste_installing) = (ui.as_weak(), installing.clone());
@@ -2689,6 +2706,7 @@ mod tests {
             rendered: None,
             install_dir: None,
             current_file: None,
+            saving: Default::default(),
         };
         editor
             .sync_with(&ui, |p| {
@@ -2724,6 +2742,7 @@ mod tests {
             rendered: None,
             install_dir: None,
             current_file: None,
+            saving: Default::default(),
         };
         editor.sync(&ui).unwrap();
         let before_frame = ui.get_frame().size();
@@ -2897,6 +2916,7 @@ mod tests {
             pending: Vec::new(),
             install_dir: None,
             current_file: None,
+            saving: Default::default(),
         };
         editor.sync(&ui).unwrap();
         assert_eq!(editor.page, 2);

@@ -3,6 +3,7 @@
 //! of its own imports RosoomViewer from src/viewer.slint and paints its pages
 //! with [`frame`].
 mod editor;
+use maktab_kit::store;
 pub mod update;
 use anyhow::Result;
 pub use editor::{
