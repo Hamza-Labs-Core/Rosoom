@@ -117,33 +117,7 @@ fn thumbnail(t: &Template, ar: bool, dark: bool) -> Result<Image> {
 
 fn replace(ui: &EditorWindow, editor: &mut Editor, mut session: DiagramSession) -> Result<()> {
     session.mark_unsaved();
-    let mut next = Editor {
-        session,
-        page: 0,
-        cursor: Cursor::default(),
-        rendered: None,
-        pending: Vec::new(),
-        install_dir: editor.install_dir.clone(),
-        current_file: None,
-    };
-    if let Err(err) = next.sync(ui) {
-        editor.sync(ui)?;
-        return Err(err);
-    }
-    *editor = next;
-    ui.set_doc_name(Default::default());
-    ui.set_simplified(editor.session.import_simplified());
-    let path = |export| {
-        crate::update::default_document_path(export, None, editor.install_dir.as_deref())
-            .to_string_lossy()
-            .into_owned()
-            .into()
-    };
-    ui.set_default_save_path(path(false));
-    ui.set_default_export_path(path(true));
-
-    ui.set_error(Default::default());
-    Ok(())
+    replace_document(ui, editor, session, None, None)
 }
 
 pub(super) fn wire(ui: &EditorWindow, state: Rc<RefCell<Editor>>) {

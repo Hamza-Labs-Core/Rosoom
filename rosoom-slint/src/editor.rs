@@ -6,7 +6,7 @@ use rosoom_core::{
     edit::{AlignOp, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port, label_rtl},
     write,
 };
-use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedPixelBuffer, VecModel};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -189,13 +189,15 @@ fn raster_tiles(
     page: &rosoom_core::Page,
     scale: f32,
     crop: &Crop,
+    allow_partial: bool,
     cancel: &dyn Fn() -> bool,
-) -> Result<Vec<Pixels>> {
+) -> Result<(Vec<Pixels>, bool)> {
     ensure!(
         crop.w > 0 && crop.h > 0 && i64::from(crop.w) * i64::from(crop.h) <= MAX_VIEW_PIXELS,
         "viewport too large"
     );
     let mut tiles = Vec::new();
+    let mut partial = false;
     let width = crop.w.min(8192);
     let height = (8 * 1024 * 1024 / width).min(8192);
     for y in (0..crop.h).step_by(height as usize) {
@@ -220,7 +222,8 @@ fn raster_tiles(
                 cancel,
                 true,
             )?;
-            ensure!(!frame.partial, "incomplete preview");
+            ensure!(allow_partial || !frame.partial, "incomplete preview");
+            partial |= frame.partial;
             tiles.push(Pixels {
                 left,
                 top,
@@ -228,7 +231,7 @@ fn raster_tiles(
             });
         }
     }
-    Ok(tiles)
+    Ok((tiles, partial))
 }
 
 struct Rendered {
@@ -249,13 +252,13 @@ impl Rendered {
     }
 }
 
-fn with_margin(view: Crop, page: &DiagramPage, scale: f32) -> Crop {
+fn with_margin(view: Crop, (width, height): (f32, f32), scale: f32) -> Crop {
     let dx = view.w / 4;
     let dy = view.h / 4;
     let left = (view.left - dx).max(0);
     let top = (view.top - dy).max(0);
-    let right = (view.left + view.w + dx).min((page.width * scale).round().max(1.) as i32);
-    let bottom = (view.top + view.h + dy).min((page.height * scale).round().max(1.) as i32);
+    let right = (view.left + view.w + dx).min((width * scale).round().max(1.) as i32);
+    let bottom = (view.top + view.h + dy).min((height * scale).round().max(1.) as i32);
     let w = right - left;
     let h = bottom - top;
     if i64::from(w) * i64::from(h) > MAX_VIEW_PIXELS {
@@ -267,6 +270,9 @@ fn with_margin(view: Crop, page: &DiagramPage, scale: f32) -> Crop {
 
 struct Editor {
     session: DiagramSession,
+    /// The pages of a drawing that can be shown but not edited. The session is
+    /// then an empty stand-in, which nothing may change or write to a file.
+    view: Option<Vec<Arc<rosoom_core::Page>>>,
     page: usize,
     cursor: Cursor,
     rendered: Option<Rendered>,
@@ -353,6 +359,52 @@ fn output_extension(path: &Path) -> String {
 }
 
 impl Editor {
+    fn new(
+        session: DiagramSession,
+        view: Option<Vec<Arc<rosoom_core::Page>>>,
+        install_dir: Option<PathBuf>,
+        current_file: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            session,
+            view,
+            page: 0,
+            cursor: Cursor::default(),
+            rendered: None,
+            pending: Vec::new(),
+            install_dir,
+            current_file,
+        }
+    }
+    fn page_count(&self) -> usize {
+        self.view
+            .as_ref()
+            .map_or(self.session.pages().len(), Vec::len)
+    }
+    /// What the painted pixels depend on. A viewed page is drawn as it is in
+    /// the file, whatever the appearance and the language.
+    fn paint_key(&self, ui: &EditorWindow, page: usize) -> (u64, usize, bool, bool) {
+        let edit = self.view.is_none();
+        (
+            self.session.revision(),
+            page,
+            edit && ui.get_dark(),
+            edit && ui.get_rtl(),
+        )
+    }
+    /// The layout of the window depends on these, so set them before drawing.
+    fn show_mode(&self, ui: &EditorWindow) {
+        ui.set_view_only(self.view.is_some());
+        ui.set_partial_preview(false);
+        let names: Vec<_> = match &self.view {
+            Some(pages) => pages.iter().map(|p| p.name.as_str().into()).collect(),
+            None => {
+                let pages = self.session.pages().iter();
+                pages.map(|p| p.name.as_str().into()).collect()
+            }
+        };
+        ui.set_pages(model(names.into_iter()));
+    }
     fn active(&self) -> &DiagramPage {
         &self.session.pages()[self.page]
     }
@@ -438,6 +490,9 @@ impl Editor {
         ui: &EditorWindow,
         lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
     ) -> Result<()> {
+        if self.view.is_some() {
+            return self.sync_view(ui);
+        }
         ui.set_label_formatting_lost(self.session.lost_label_formatting());
         let target_page = self.page.min(self.session.pages().len() - 1);
         let page = &self.session.pages()[target_page];
@@ -448,12 +503,7 @@ impl Editor {
             ui.get_page() != target_page as i32,
         );
         let crop = ui.invoke_page_crop(page.width, page.height, raster_scale);
-        let key = (
-            self.session.revision(),
-            target_page,
-            ui.get_dark(),
-            ui.get_rtl(),
-        );
+        let key = self.paint_key(ui, target_page);
         let cached = self.rendered.as_ref().filter(|r| r.key == key);
         let new_frame = if cached.is_some_and(|r| r.covers(raster_scale, &crop)) {
             None
@@ -466,8 +516,9 @@ impl Editor {
             } else {
                 Arc::new(lower(page)?)
             };
-            let area = with_margin(crop, page, raster_scale);
-            let tiles = images(raster_tiles(&lowered, raster_scale, &area, &|| false)?);
+            let area = with_margin(crop, (page.width, page.height), raster_scale);
+            let (tiles, _) = raster_tiles(&lowered, raster_scale, &area, false, &|| false)?;
+            let tiles = images(tiles);
             Some((
                 tiles,
                 Rendered {
@@ -578,6 +629,67 @@ impl Editor {
             ui.set_tiles(frame);
             self.rendered = Some(rendered);
         }
+        Ok(())
+    }
+
+    /// Draw the current page of a view-only drawing. When it cannot be drawn,
+    /// the page on screen stays; a drawing that shows nothing yet says so.
+    fn sync_view(&mut self, ui: &EditorWindow) -> Result<()> {
+        let pages = self.view.as_ref().context("nothing to view")?;
+        let target = self.page.min(pages.len() - 1);
+        let page = pages[target].clone();
+        let size = (page.width, page.height);
+        let scale = ui.invoke_page_raster_scale(size.0, size.1, ui.get_page() != target as i32);
+        let crop = ui.invoke_page_crop(size.0, size.1, scale);
+        let key = self.paint_key(ui, target);
+        let shown = self.rendered.as_ref();
+        if !shown.is_some_and(|r| r.key == key && r.covers(scale, &crop)) {
+            let area = with_margin(crop, size, scale);
+            let painted = if size.0 > 0. && size.1 > 0. {
+                raster_tiles(&page, scale, &area, true, &|| false)
+            } else {
+                Err(anyhow::anyhow!("empty page"))
+            };
+            match painted {
+                Ok((tiles, partial)) => {
+                    ui.set_zoom_preview(false);
+                    ui.set_painted_scale(scale);
+                    ui.set_tiles(images(tiles));
+                    ui.set_partial_preview(partial);
+                    self.rendered = Some(Rendered {
+                        key,
+                        page,
+                        scale,
+                        area,
+                    });
+                }
+                Err(error) if shown.is_some() => return Err(error),
+                Err(error) => {
+                    tracing::warn!(%error, page = target, "cannot draw this page");
+                    ui.set_zoom_preview(false);
+                    ui.set_tiles(Default::default());
+                    ui.set_error(page_error(ui.get_rtl()).into());
+                }
+            }
+        }
+        self.page = target;
+        ui.set_page(target as i32);
+        ui.set_doc_width(size.0.max(1.));
+        ui.set_doc_height(size.1.max(1.));
+        ui.set_layer(0);
+        ui.set_layers(Default::default());
+        ui.set_nodes(0);
+        ui.set_edges(0);
+        ui.set_label_formatting_lost(false);
+        ui.set_can_undo(false);
+        ui.set_can_redo(false);
+        ui.set_dirty(false);
+        ui.set_connecting(false);
+        ui.set_awaiting_target(false);
+        ui.set_selection(Selection::default());
+        ui.set_boxes(Default::default());
+        ui.set_ports(Default::default());
+        ui.set_route(Default::default());
         Ok(())
     }
 
@@ -1104,6 +1216,8 @@ impl Editor {
     }
 
     fn write(&mut self, ui: &EditorWindow, path: &Path, export: bool) -> Result<()> {
+        // The session holds none of a viewed drawing, so no file may come from it.
+        ensure!(self.view.is_none(), "view only");
         if self
             .install_dir
             .as_deref()
@@ -1223,7 +1337,15 @@ fn install_chrome(ui: &EditorWindow) {
         }
     });
     ui.on_launch(|index| suite::launch(APP, index));
-    ui.on_filter_commands(|items, query| {
+    let weak = ui.as_weak();
+    ui.on_filter_commands(move |items, query| {
+        let items = match weak.upgrade() {
+            Some(ui) if ui.get_view_only() => {
+                let pages = ui.get_pages().row_count();
+                model(items.iter().filter(|c| view_command(c.id, pages)))
+            }
+            _ => items,
+        };
         commands::filter(&items, &query, |c: &PaletteItem| {
             [c.ar.clone(), c.en.clone(), c.keys.clone()]
         })
@@ -1243,12 +1365,135 @@ fn install_chrome(ui: &EditorWindow) {
             },
             toggle: |ui: &EditorWindow| ui.invoke_chrome("maximize".into()),
             // The save, export and discard dialogs cover the whole window.
-            covered: |ui: &EditorWindow| ui.get_dialog_open() || ui.get_confirm_close(),
+            covered: |ui: &EditorWindow| {
+                ui.get_dialog_open() || ui.get_confirm_close() || !ui.get_link_prompt().is_empty()
+            },
         },
     );
 }
 
-/// Open a blank editor or import a diagrams.net file. The input stays protected.
+/// The entries of the command field that do something for a view-only drawing:
+/// the pages panel, zoom, appearance, language, updates, About and Open.
+fn view_command(id: i32, pages: usize) -> bool {
+    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40) || (id == 24 && pages > 1)
+}
+
+fn page_error(rtl: bool) -> &'static str {
+    if rtl {
+        "تعذّر عرض الصفحة المحددة."
+    } else {
+        "Could not display the selected page."
+    }
+}
+
+/// Why a file was not opened, for the person who chose it.
+fn open_error(error: &anyhow::Error, path: &Path, rtl: bool) -> String {
+    if error.to_string() == rosoom_core::FILE_TOO_LARGE
+        && let Some((en, ar)) = rosoom_core::FILE_TOO_LARGE.split_once(" / ")
+    {
+        return if rtl { ar } else { en }.into();
+    }
+    // Isolate the name so its own direction cannot reorder the sentence.
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if rtl {
+        format!("تعذّر فتح «\u{2068}{name}\u{2069}». بقي المخطط الحالي كما هو.")
+    } else {
+        format!("Could not open “\u{2068}{name}\u{2069}”. The current diagram is unchanged.")
+    }
+}
+
+/// A link of a drawing that a browser can open. Anything else, such as a
+/// script, a local file or an address that hides its real host, is no link.
+fn web_link(url: &str) -> Option<&str> {
+    let url = url.trim();
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    let plain = |c: char| {
+        c.is_alphanumeric()
+            || (c.is_ascii_graphic() && !matches!(c, '"' | '<' | '>' | '\\' | '^' | '`'))
+    };
+    let web = scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http");
+    (web && !host.is_empty() && !host.contains('@') && url.len() <= 2048 && url.chars().all(plain))
+        .then_some(url)
+}
+
+/// Put another document in the window, or leave everything as it was when it
+/// cannot be drawn. A viewed drawing passes its pages and an empty session.
+fn replace_document(
+    ui: &EditorWindow,
+    editor: &mut Editor,
+    session: DiagramSession,
+    view: Option<Vec<Arc<rosoom_core::Page>>>,
+    file: Option<&Path>,
+) -> Result<()> {
+    let (zoom, pan_x, pan_y) = (ui.get_zoom(), ui.get_pan_x(), ui.get_pan_y());
+    let layer = ui.get_layer();
+    let mut next = Editor::new(
+        session,
+        view,
+        editor.install_dir.clone(),
+        file.map(crate::update::resolve_against_cwd),
+    );
+    ui.set_error(Default::default());
+    next.show_mode(ui);
+    ui.set_layer(0);
+    ui.invoke_fit();
+    if let Err(err) = next.sync(ui) {
+        editor.show_mode(ui);
+        ui.set_layer(layer);
+        ui.set_zoom(zoom);
+        ui.invoke_pan_view(pan_x, pan_y);
+        editor.sync(ui)?;
+        if !editor.pending.is_empty() {
+            ui.set_dirty(true);
+            ui.set_can_undo(true);
+        }
+        return Err(err);
+    }
+    *editor = next;
+    ui.set_doc_name(file.map(file_name).unwrap_or_default().into());
+    ui.set_simplified(editor.session.import_simplified());
+    set_default_paths(ui, editor);
+    Ok(())
+}
+
+fn set_default_paths(ui: &EditorWindow, editor: &Editor) {
+    let path = |export| -> slint::SharedString {
+        let (file, dir) = (
+            editor.current_file.as_deref(),
+            editor.install_dir.as_deref(),
+        );
+        let path = crate::update::default_document_path(export, file, dir);
+        path.to_string_lossy().as_ref().into()
+    };
+    ui.set_default_save_path(path(false));
+    ui.set_default_export_path(path(true));
+}
+
+/// Open a file, for a start with a file and for the Open command. A drawing
+/// the editor cannot take is shown view only.
+fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path) -> Result<()> {
+    let bytes = read_file(file)?;
+    let edited = DiagramSession::from_drawio(&bytes)
+        .and_then(|session| replace_document(ui, editor, session, None, Some(file)));
+    let Err(error) = edited else {
+        return Ok(());
+    };
+    let pages = match rosoom_core::parse(&bytes) {
+        Ok(doc) if !doc.pages.is_empty() => doc.pages,
+        _ => return Err(error),
+    };
+    tracing::warn!(%error, "the editor cannot take this drawing; showing it");
+    let pages = pages.into_iter().map(|mut page| {
+        // These drawings expect paper under them, also in the dark appearance.
+        page.background.get_or_insert([255; 4]);
+        Arc::new(page)
+    });
+    let stand_in = DiagramSession::new_blank(1., 1.)?;
+    replace_document(ui, editor, stand_in, Some(pages.collect()), Some(file))
+}
+
+/// Open a blank editor or a file. The input stays protected.
 pub fn editor(input: Option<&Path>) -> Result<EditorWindow> {
     editor_internal(input, None)
 }
@@ -1274,6 +1519,12 @@ fn is_update_installing(flag: &AtomicBool, ui: &EditorWindow) -> bool {
     flag.load(Ordering::SeqCst) || ui.get_update_installing()
 }
 
+/// Nothing may change the document: an update is being installed, or the
+/// drawing is view only. Every callback that edits or writes asks this first.
+fn is_frozen(flag: &AtomicBool, ui: &EditorWindow) -> bool {
+    ui.get_view_only() || is_update_installing(flag, ui)
+}
+
 pub(crate) fn splice_preedit(base: &str, preedit: &str, anchor: i32, cursor: i32) -> String {
     fn clamp_char_boundary(s: &str, offset: i32) -> usize {
         if offset <= 0 {
@@ -1293,6 +1544,96 @@ pub(crate) fn splice_preedit(base: &str, preedit: &str, anchor: i32, cursor: i32
     out.push_str(preedit);
     out.push_str(&base[end..]);
     out
+}
+
+/// The system's file picker and the file it returns.
+fn wire_open(
+    ui: &EditorWindow,
+    state: &Rc<RefCell<Editor>>,
+    installing: &Arc<AtomicBool>,
+    catalog: &cloud_window::SharedCatalog,
+) {
+    let open: Rc<dyn Fn(&Path)> = {
+        let weak = ui.as_weak();
+        let (state, installing, catalog) = (state.clone(), installing.clone(), catalog.clone());
+        Rc::new(move |path| {
+            let Some(w) = weak.upgrade() else { return };
+            if is_update_installing(&installing, &w) {
+                tracing::debug!("blocked open while update installation is in progress");
+                return;
+            }
+            let opened = show_file(&w, &mut state.borrow_mut(), path);
+            if let Err(error) = opened {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "could not open the chosen file"
+                );
+                w.set_error(open_error(&error, path, w.get_rtl()).into());
+                return;
+            }
+            let has_sets = catalog.lock().unwrap().has_sets();
+            if has_sets {
+                w.invoke_apply_cloud_art();
+            }
+            w.invoke_opened();
+        })
+    };
+    let chosen = open.clone();
+    ui.on_open_file(move |path| chosen(Path::new(path.as_str())));
+    let weak = ui.as_weak();
+    let state = state.clone();
+    ui.on_pick_file(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let folder = state.borrow().current_file.clone();
+        let mut dialog = rfd::FileDialog::new()
+            .set_parent(&w.window().window_handle())
+            .add_filter(
+                if w.get_rtl() {
+                    "المخططات"
+                } else {
+                    "Diagrams"
+                },
+                &["drawio", "dio", "xml", "svg", "png", "vsdx", "odg", "fodg"],
+            );
+        if let Some(folder) = folder.as_deref().and_then(Path::parent) {
+            dialog = dialog.set_directory(folder);
+        }
+        if let Some(path) = dialog.pick_file() {
+            open(&path);
+        }
+    });
+}
+
+/// Links of a viewed drawing. A click shows the whole address and asks; only
+/// the answer opens it, in the browser. Rosoom itself fetches nothing.
+fn wire_links(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
+    let state = state.clone();
+    ui.on_link_at(move |x, y| {
+        // The pointer shape asks too, sometimes while the page is being drawn.
+        let Ok(s) = state.try_borrow() else {
+            return Default::default();
+        };
+        s.view
+            .as_ref()
+            .and_then(|pages| pages.get(s.page)?.hit(x, y))
+            .and_then(web_link)
+            .unwrap_or_default()
+            .into()
+    });
+    let weak = ui.as_weak();
+    ui.on_open_link(move |url| {
+        let opened = web_link(&url).is_some_and(|url| webbrowser::open(url).is_ok());
+        if !opened && let Some(w) = weak.upgrade() {
+            w.set_error(
+                if w.get_rtl() {
+                    "تعذّر فتح الرابط في المتصفح."
+                } else {
+                    "Could not open the link in your browser."
+                }
+                .into(),
+            );
+        }
+    });
 }
 
 fn editor_internal(
@@ -1328,34 +1669,19 @@ fn editor_internal(
             .map(|cfg| cfg.install_dir)
             .or_else(|| maktab_kit::update::default_install_dir("Rosoom").ok()),
     };
-    let current_file = input.map(crate::update::resolve_against_cwd);
-    let default_save = crate::update::default_document_path(
-        false,
-        current_file.as_deref(),
-        install_dir.as_deref(),
-    );
-    let default_export =
-        crate::update::default_document_path(true, current_file.as_deref(), install_dir.as_deref());
-    ui.set_default_save_path(default_save.to_string_lossy().as_ref().into());
-    ui.set_default_export_path(default_export.to_string_lossy().as_ref().into());
-
-    let session = if let Some(file) = input {
-        ui.set_doc_name(file_name(file).into());
-        DiagramSession::from_drawio(&read_file(file)?)?
-    } else {
-        DiagramSession::new_blank(960., 640.)?
-    };
-    ui.set_simplified(session.import_simplified());
-    let state = Rc::new(RefCell::new(Editor {
-        session,
-        page: 0,
-        cursor: Cursor::default(),
-        rendered: None,
-        pending: Vec::new(),
+    let mut first = Editor::new(
+        DiagramSession::new_blank(960., 640.)?,
+        None,
         install_dir,
-        current_file,
-    }));
-    state.borrow_mut().sync(&ui)?;
+        None,
+    );
+    if let Some(file) = input {
+        show_file(&ui, &mut first, file)?;
+    } else {
+        set_default_paths(&ui, &first);
+        first.sync(&ui)?;
+    }
+    let state = Rc::new(RefCell::new(first));
 
     let installing = Arc::new(AtomicBool::new(false));
     let guards = {
@@ -1416,6 +1742,8 @@ fn editor_internal(
                 }
                 if !w.invoke_flush() || w.get_dirty() || state_close.borrow().session.is_dirty() {
                     w.set_dialog_open(false);
+                    w.set_link_prompt(Default::default());
+                    w.set_opening(false);
                     w.set_confirm_close(true);
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
@@ -1438,6 +1766,14 @@ fn editor_internal(
                     );
                     return;
                 }
+                if w.get_opening() {
+                    // The changes go only when another file has opened.
+                    w.set_opening(false);
+                    w.set_confirm_close(false);
+                    w.invoke_focus_editor();
+                    w.invoke_pick_file();
+                    return;
+                }
                 if let Some(h) = handle_discard.as_ref() {
                     h.shutdown();
                 }
@@ -1455,8 +1791,8 @@ fn editor_internal(
         let Some(w) = weak.upgrade() else {
             return;
         };
-        if is_update_installing(&installing_stage, &w) {
-            tracing::debug!("blocked stage_edit while update installation is in progress");
+        if is_frozen(&installing_stage, &w) {
+            tracing::debug!("blocked stage_edit: installing an update or view only");
             return;
         }
         let mut s = drafts.borrow_mut();
@@ -1524,8 +1860,8 @@ fn editor_internal(
                 let installing=installing.clone();
                 ui.$callback(move |$($arg),*|{
                     if let Some($window)=weak.upgrade(){
-                        if is_update_installing(&installing, &$window) {
-                            tracing::debug!(callback = stringify!($callback), "blocked editor mutation while update installation is in progress");
+                        if is_frozen(&installing, &$window) {
+                            tracing::debug!(callback = stringify!($callback), "blocked editor mutation: installing an update or view only");
                             return;
                         }
                         let $state=&mut *state.borrow_mut();
@@ -1542,7 +1878,8 @@ fn editor_internal(
     {
         // One worker and one completion per window. Coalesce wheel events and
         // discard obsolete pixels before touching the current page.
-        let (send, recv) = std::sync::mpsc::sync_channel::<(Rendered, Result<Vec<Pixels>>)>(1);
+        let (send, recv) =
+            std::sync::mpsc::sync_channel::<(Rendered, Result<(Vec<Pixels>, bool)>)>(1);
         let busy = Rc::new(RefCell::new(None::<(Arc<AtomicBool>, f32)>));
         let pending = busy.clone();
         let weak = ui.as_weak();
@@ -1565,7 +1902,8 @@ fn editor_internal(
                 .as_ref()
                 .is_some_and(|old| Arc::ptr_eq(&old.page, &paint.page))
                 && paint.covers(w.get_raster_scale(), &w.get_crop());
-            if current && let Ok(tiles) = result {
+            if current && let Ok((tiles, partial)) = result {
+                w.set_partial_preview(partial);
                 w.set_tiles(images(tiles));
                 w.set_painted_scale(paint.scale);
                 s.rendered = Some(paint);
@@ -1592,7 +1930,7 @@ fn editor_internal(
                 if let Some(r) = s
                     .rendered
                     .as_ref()
-                    .filter(|r| r.key == (s.session.revision(), s.page, w.get_dark(), w.get_rtl()))
+                    .filter(|r| r.key == s.paint_key(&w, s.page))
                 {
                     if r.covers(scale, &view) {
                         w.set_zoom_preview(false);
@@ -1609,18 +1947,22 @@ fn editor_internal(
                             key: r.key,
                             page: r.page.clone(),
                             scale,
-                            area: with_margin(view, s.active(), scale),
+                            area: with_margin(view, (r.page.width, r.page.height), scale),
                         };
+                        let view_only = s.view.is_some();
                         let cancel = Arc::new(AtomicBool::new(false));
                         *busy.borrow_mut() = Some((cancel.clone(), scale));
                         let tx = send.clone();
                         let weak = weak.clone();
                         if std::thread::Builder::new()
                             .spawn(move || {
-                                let pixels =
-                                    raster_tiles(&paint.page, paint.scale, &paint.area, &|| {
-                                        cancel.load(Ordering::Acquire)
-                                    });
+                                let pixels = raster_tiles(
+                                    &paint.page,
+                                    paint.scale,
+                                    &paint.area,
+                                    view_only,
+                                    &|| cancel.load(Ordering::Acquire),
+                                );
                                 if tx.send((paint, pixels)).is_ok() {
                                     let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_zoom_ready());
                                 }
@@ -1646,7 +1988,7 @@ fn editor_internal(
         let guard = installing.clone();
         ui.on_page_design(move |theme, index, dark, apply| {
             let Some(w) = weak.upgrade() else {return false;};
-            if is_update_installing(&guard,&w) {return false;}
+            if is_frozen(&guard,&w) {return false;}
             let mut editor = state.borrow_mut();
             w.set_design_message(Default::default());
             match editor.page_design(&w,theme,index,dark,apply) {
@@ -1678,8 +2020,8 @@ fn editor_internal(
         let installing_cmd = installing.clone();
         ui.on_command(move |cmd| {
             if let Some(w) = weak.upgrade() {
-                if is_update_installing(&installing_cmd, &w) {
-                    tracing::debug!(?cmd, "blocked editor command while update installation is in progress");
+                if is_frozen(&installing_cmd, &w) {
+                    tracing::debug!(?cmd, "blocked editor command: installing an update or view only");
                     return;
                 }
                 let s = &mut *state.borrow_mut();
@@ -1720,6 +2062,8 @@ fn editor_internal(
             Ok(())
         });
     }
+    wire_open(&ui, &state, &installing, &catalog);
+    wire_links(&ui, &state);
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(
             s.active()
@@ -1786,7 +2130,7 @@ fn editor_internal(
                 let prev_cursor = s.cursor.clone();
                 let target = index as usize;
                 let result = s.flush().and_then(|()| {
-                    if target < s.session.pages().len() {
+                    if target < s.page_count() {
                         s.page = target;
                         s.cursor = Cursor::default();
                     }
@@ -1799,14 +2143,7 @@ fn editor_internal(
                     w.set_dirty(s.session.is_dirty());
                     w.set_can_undo(s.session.can_undo());
                     w.set_can_redo(s.session.can_redo());
-                    w.set_error(
-                        if w.get_rtl() {
-                            "تعذّر عرض الصفحة المحددة."
-                        } else {
-                            "Could not display the selected page."
-                        }
-                        .into(),
-                    );
+                    w.set_error(page_error(w.get_rtl()).into());
                 }
             }
         });
@@ -1818,8 +2155,8 @@ fn editor_internal(
         ui.on_writes_drawio(|path| output_extension(Path::new(path.as_str())) == "drawio");
         ui.on_write_file(move |path, export| {
             if let Some(w) = weak.upgrade() {
-                if is_update_installing(&installing_write, &w) {
-                    tracing::debug!("blocked write_file while update installation is in progress");
+                if is_frozen(&installing_write, &w) {
+                    tracing::debug!("blocked write_file: installing an update or view only");
                     return;
                 }
                 let s = &mut *state.borrow_mut();
@@ -1851,10 +2188,10 @@ fn editor_internal(
     let installing_ptr = installing.clone();
     ui.on_pointer(move |phase, x, y, shift| {
         if let Some(w) = weak.upgrade() {
-            if is_update_installing(&installing_ptr, &w) {
+            if is_frozen(&installing_ptr, &w) {
                 tracing::debug!(
                     ?phase,
-                    "blocked pointer edit while update installation is in progress"
+                    "blocked pointer edit: installing an update or view only"
                 );
                 return;
             }
@@ -1892,6 +2229,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_viewed_page_that_cannot_be_drawn_keeps_the_last_one() {
+        use rosoom_core::Page;
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        ui.set_rtl(false);
+        let blank = || DiagramSession::new_blank(10., 10.).unwrap();
+        let page = |name: &str, side: f32| {
+            let mut page = Page::new(name, side, side);
+            page.background = Some([255; 4]);
+            Arc::new(page)
+        };
+        let mut s = Editor::new(blank(), None, None, None);
+        s.sync(&ui).unwrap();
+        let pages = vec![page("good", 200.), page("broken", 0.), page("last", 300.)];
+        replace_document(&ui, &mut s, blank(), Some(pages), None).unwrap();
+        assert!(ui.get_view_only());
+        let shown = ui.get_tiles();
+        assert!(shown.row_count() > 0);
+        s.page = 1;
+        assert!(s.sync(&ui).is_err());
+        assert_eq!((ui.get_page(), ui.get_doc_width()), (0, 200.));
+        assert!(shown == ui.get_tiles());
+        s.page = 2;
+        s.sync(&ui).unwrap();
+        assert_eq!((ui.get_page(), ui.get_doc_width()), (2, 300.));
+
+        // When the first page is the broken one, the others can be reached.
+        let pages = vec![page("broken", 0.), page("good", 200.)];
+        replace_document(&ui, &mut s, blank(), Some(pages), None).unwrap();
+        assert_eq!(ui.get_tiles().row_count(), 0);
+        assert_eq!(ui.get_error(), "Could not display the selected page.");
+        s.page = 1;
+        s.sync(&ui).unwrap();
+        assert!(ui.get_tiles().row_count() > 0);
+
+        // Nothing is written from a drawing that is only shown.
+        let file = std::env::temp_dir().join(format!("rosoom-view-{}.png", std::process::id()));
+        assert!(s.write(&ui, &file, true).is_err() && !file.exists());
+    }
+
+    #[test]
     fn dark_cloud_captions_follow_the_canvas_after_reopening() {
         let mut doc = DiagramSession::new_blank(640., 480.).unwrap();
         doc.drop_icon(0, 0, &rosoom_core::cloud::RESOURCES[0], 100., 100., false)
@@ -1912,6 +2290,7 @@ mod tests {
         session.add_page("active", 200., 150.).unwrap();
         let mut editor = Editor {
             session,
+            view: None,
             page: 1,
             cursor: Cursor::default(),
             pending: Vec::new(),
@@ -1945,6 +2324,7 @@ mod tests {
         session.add_page("broken", 300., 200.).unwrap();
         let mut editor = Editor {
             session,
+            view: None,
             page: 0,
             cursor: Cursor::default(),
             pending: Vec::new(),
@@ -2116,6 +2496,7 @@ mod tests {
         session.mark_saved();
         let mut editor = Editor {
             session,
+            view: None,
             page: 2,
             cursor: Cursor::default(),
             rendered: None,
