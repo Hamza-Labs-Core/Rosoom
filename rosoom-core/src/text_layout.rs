@@ -4,7 +4,115 @@ use crate::{Anchor, Box2, TextBox};
 use anyhow::{Result, ensure};
 use nosos_text::{Line, Options, Span, Style};
 
+thread_local! {
+    /// Sizes of short texts: the same labels are measured for every frame.
+    static SIZES: std::cell::RefCell<std::collections::HashMap<Key, Natural>> =
+        std::cell::RefCell::default();
+}
+type Key = (String, String, u32, bool, bool, Option<bool>);
+
+/// The size of a text as it is drawn.
+#[derive(Clone)]
+pub(crate) struct Natural {
+    /// The width of its longest line.
+    pub width: f32,
+    /// The largest letters of each line.
+    sizes: Vec<f32>,
+    /// How far its letters go above the first baseline and below the last.
+    up: f32,
+    down: f32,
+}
+
+impl Natural {
+    fn of(text: &TextBox, lines: &[Line]) -> Option<Self> {
+        // The highest and the lowest place of the letters of a line.
+        let reach = |line: &Line| {
+            let mut reach = (0f32, 0f32);
+            for g in &line.glyphs {
+                let Some(face) = g.font.try_face() else {
+                    continue;
+                };
+                let id = nosos_text::ttf_parser::GlyphId(g.id);
+                if let Some(b) = face.glyph_bounding_box(id) {
+                    let scale = g.size / f32::from(face.units_per_em());
+                    reach.0 = reach.0.max(f32::from(b.y_max) * scale - g.y);
+                    reach.1 = reach.1.max(g.y - f32::from(b.y_min) * scale);
+                }
+            }
+            reach
+        };
+        let width = lines.iter().map(|l| l.width).reduce(f32::max)?;
+        (width.is_finite() && width > 0.).then_some(Self {
+            width,
+            sizes: text.line_sizes(lines),
+            up: reach(lines.first()?).0,
+            down: reach(lines.last()?).1,
+        })
+    }
+}
+
 impl TextBox {
+    pub(crate) fn natural_width(&self) -> f32 {
+        self.natural().width
+    }
+
+    /// Its size with the lines that it is broken into.
+    pub(crate) fn drawn(&self) -> Natural {
+        let natural = self.natural();
+        if self.no_wrap || natural.width <= self.content_box().w {
+            return natural;
+        }
+        let lines = self.shaped_lines().unwrap_or_default();
+        Natural::of(self, &lines).unwrap_or(natural)
+    }
+
+    /// The highest and the lowest place of its letters.
+    pub(crate) fn letters_reach(&self) -> (f32, f32) {
+        let drawn = self.drawn();
+        let first = self.first_baseline(&drawn.sizes);
+        let last = first + drawn.sizes.iter().skip(1).sum::<f32>() * 1.3;
+        (first - drawn.up, last + drawn.down)
+    }
+
+    /// Its size without wrapping.
+    fn natural(&self) -> Natural {
+        let measure = || {
+            let free = TextBox {
+                bounds: Box2::new(0., 0., 100000., 100000.),
+                insets: [0.; 4],
+                no_wrap: true,
+                ellipsize: false,
+                ..self.clone()
+            };
+            free.shaped_lines()
+                .ok()
+                .and_then(|lines| Natural::of(self, &lines))
+                .unwrap_or_else(|| Natural {
+                    width: crate::arrow::estimate_label_size(&self.text, self.size).0,
+                    sizes: vec![self.size],
+                    up: 0.,
+                    down: 0.,
+                })
+        };
+        if !self.runs.is_empty() || self.text.len() > 256 {
+            return measure();
+        }
+        let key = (
+            self.text.clone(),
+            self.font.to_string(),
+            self.size.to_bits(),
+            self.bold,
+            self.italic,
+            self.rtl,
+        );
+        SIZES.with_borrow_mut(|sizes| {
+            if sizes.len() > 4096 {
+                sizes.clear();
+            }
+            sizes.entry(key).or_insert_with(measure).clone()
+        })
+    }
+
     pub fn content_box(&self) -> Box2 {
         let [l, top, r, bottom] = self.insets;
         Box2::new(

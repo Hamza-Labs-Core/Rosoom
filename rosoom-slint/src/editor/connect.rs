@@ -486,8 +486,11 @@ impl Editor {
         if let Some(held) = self.cursor.held.filter(|held| held.moved)
             && let Some(p) = self.at
         {
+            self.trace();
             let route = self.cursor.edge.and_then(|id| self.active().route(id));
-            marks.route = route.map(|r| r.points).into_iter().collect();
+            marks.route = route
+                .map(|r| self.beside_labels(&r, scale))
+                .unwrap_or_default();
             if let Some((b, text)) = self.label_preview(&held, p, scale) {
                 marks.labels = vec![b];
                 marks.text = text.to_owned();
@@ -501,12 +504,10 @@ impl Editor {
         }
         if let Some(edge) = self.drawn_edge().map(|e| e.id) {
             (marks.bends, marks.hot_bend, on_line) = self.handle_marks(scale);
-            marks.route = self
-                .active()
-                .route(edge)
-                .map(|r| r.points)
-                .into_iter()
-                .collect();
+            let route = self.active().route(edge);
+            marks.route = route
+                .map(|r| self.beside_labels(&r, scale))
+                .unwrap_or_default();
             marks.ends = self.end_places();
             if let Some(label) = self.cursor.label {
                 let mut spots = self.spots().iter();
@@ -514,7 +515,7 @@ impl Editor {
                 marks.labels = spot.map(|s| s.bounds).into_iter().collect();
             }
         } else if self.cursor.edge.is_some() {
-            marks.route = self.chosen_lines();
+            marks.route = self.chosen_lines(scale);
             marks.shaded = true;
         }
         if self.cursor.connecting {
@@ -574,13 +575,33 @@ impl Editor {
         marks
     }
 
+    /// A line without the parts behind its own labels, so that they can be
+    /// read while it is selected.
+    fn beside_labels(&self, route: &rosoom_core::edit::Route, scale: f32) -> Vec<Vec<Point>> {
+        // The box that is drawn around a selected label.
+        let pad = 5. / scale;
+        let labels: Vec<_> = self
+            .spots()
+            .iter()
+            .filter(|s| s.edge == route.id)
+            .map(|s| {
+                let b = s.bounds;
+                Box2::new(b.x - pad, b.y - pad, b.w + 2. * pad, b.h + 2. * pad)
+            })
+            .collect();
+        if labels.is_empty() {
+            return vec![route.points.clone()];
+        }
+        route.outside(&labels)
+    }
+
     /// The lines of several selected connectors.
-    fn chosen_lines(&self) -> Vec<Vec<Point>> {
+    fn chosen_lines(&self, scale: f32) -> Vec<Vec<Point>> {
         let chosen: std::collections::HashSet<_> = self.chosen().into_iter().collect();
         let routes = self.lines.iter().flat_map(|(_, routes, _)| routes);
         let mut lines: Vec<Vec<Point>> = routes
             .filter(|r| chosen.contains(&r.id))
-            .map(|r| r.points.clone())
+            .flat_map(|r| self.beside_labels(r, scale))
             .collect();
         // The stage draws every piece by itself. A very long selection is
         // shown with fewer.

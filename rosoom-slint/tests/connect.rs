@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Connectors drawn with real pointer and key events.
-use rosoom_core::edit::{DiagramSession, Port};
+use rosoom_core::{
+    Box2,
+    edit::{DiagramSession, Port},
+};
 use rosoom_slint::{Command, EditorWindow, Field, editor};
 use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString,
@@ -13,7 +16,9 @@ struct Hand(EditorWindow);
 
 impl Hand {
     fn new() -> Self {
-        i_slint_backend_testing::init_no_event_loop();
+        // Once per thread, so that one test can open several windows.
+        thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+        BACKEND.with(|()| ());
         let ui = editor(None).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
@@ -685,6 +690,57 @@ fn a_label_is_typed_dragged_and_nudged() {
     h.0.invoke_command(Command::Undo);
     assert!(h.labels().is_empty());
     assert_eq!(h.0.get_edges(), 1);
+}
+
+/// The mark of the selected lines does not go through the box of a label.
+fn clear_of(h: &Hand, b: Box2, case: &str) {
+    let line = h.0.get_route_line();
+    let words: Vec<&str> = line.commands.split_whitespace().collect();
+    let mut last = (0f32, 0f32);
+    for step in words.chunks(2) {
+        let (kind, x) = step[0].split_at(1);
+        let to: (f32, f32) = (x.parse().unwrap(), step[1].parse().unwrap());
+        for i in 0..=50 {
+            let t = i as f32 / 50.;
+            let (x, y) = (last.0 + (to.0 - last.0) * t, last.1 + (to.1 - last.1) * t);
+            assert!(
+                kind == "M"
+                    || !(x > b.x - 3. && x < b.x + b.w + 3. && y > b.y - 3. && y < b.y + b.h + 3.),
+                "{case}: {x}, {y} is in {b:?}"
+            );
+        }
+        last = to;
+    }
+    assert!(
+        words.len() >= 8,
+        "{case}: both sides of the line are marked"
+    );
+}
+
+#[test]
+fn a_selected_line_is_not_marked_through_its_label() {
+    for kind in [
+        Command::RouteStraight,
+        Command::RouteAngled,
+        Command::RouteCurved,
+    ] {
+        for text in ["Copy 2", "نسخة 2"] {
+            let h = Hand::joined(kind);
+            h.keys(text);
+            h.key(Key::Return);
+            let b = h.0.get_label_boxes().row_data(0).unwrap();
+            let b = Box2::new(b.left, b.top, b.w, b.h);
+            clear_of(&h, b, &format!("one {kind:?} {text}"));
+            h.0.invoke_command(Command::Connect);
+            h.drag((200., 420.), (500., 420.));
+            h.key(Key::Escape);
+            h.key(Key::Escape);
+            h.0.invoke_command(Command::SelectLines);
+            assert_eq!(h.0.get_selection().lines, 2);
+            assert!(h.0.get_route_shaded());
+            clear_of(&h, b, &format!("several {kind:?} {text}"));
+        }
+    }
 }
 
 #[test]

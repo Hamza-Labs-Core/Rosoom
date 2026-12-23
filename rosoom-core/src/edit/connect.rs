@@ -40,6 +40,46 @@ pub struct Route {
 }
 
 impl Route {
+    /// The pieces of the line outside these boxes.
+    pub fn outside(&self, boxes: &[Box2]) -> Vec<Vec<Point>> {
+        let (mut runs, mut run) = (Vec::new(), Vec::new());
+        for w in self.points.windows(2) {
+            let on = |t: f32| {
+                (
+                    w[0].0 + (w[1].0 - w[0].0) * t,
+                    w[0].1 + (w[1].1 - w[0].1) * t,
+                )
+            };
+            let mut hidden: Vec<_> = boxes
+                .iter()
+                .filter_map(|b| crate::arrow::segment_clip_aabb(w[0], w[1], *b))
+                .collect();
+            hidden.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut at = 0.;
+            for (from, to) in hidden {
+                if from > at {
+                    if run.is_empty() {
+                        run.push(on(at));
+                    }
+                    run.push(on(from));
+                }
+                if !run.is_empty() {
+                    runs.push(std::mem::take(&mut run));
+                }
+                at = to.max(at);
+            }
+            if at < 1. {
+                if run.is_empty() {
+                    run.push(on(at));
+                }
+                run.push(w[1]);
+            }
+        }
+        runs.push(run);
+        runs.retain(|run| run.len() > 1);
+        runs
+    }
+
     /// How far a place is from the line.
     pub fn distance(&self, p: Point) -> f32 {
         self.points

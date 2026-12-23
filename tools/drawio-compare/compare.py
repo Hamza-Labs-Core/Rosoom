@@ -17,6 +17,7 @@ import base64
 import hashlib
 import json
 import math
+import re
 import shutil
 import sys
 import urllib.parse
@@ -111,6 +112,28 @@ def _set_style_keys(style: str, overrides: dict[str, str]) -> str:
     return ";".join(out) + ";"
 
 
+def _is_bare(style: str) -> bool:
+    """Whether the file wants the line drawn behind its label too."""
+    keys = dict(p.split("=", 1) for p in style.split(";") if "=" in p)
+    return keys.get("labelBackgroundColor", "").strip().lower() == "none"
+
+
+def _paint_label(value: str, colour: str) -> str:
+    """Give the colours inside a rich label this one colour."""
+    value = re.sub(
+        r"(?<![\w-])(background-color|background|color)\s*:\s*[^;\"'>]+",
+        lambda m: f"{m[1]}: {colour}",
+        value,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(
+        r"(?<![\w-])(bgcolor|color)\s*=\s*([\"']).*?\2",
+        lambda m: f"{m[1]}={m[2]}{colour}{m[2]}",
+        value,
+        flags=re.IGNORECASE,
+    )
+
+
 def _transform_drawio_xml(xml_bytes: bytes, mode: str) -> tuple[bytes, bool]:
     """Return (transformed_xml_bytes, has_edges) for mode in ('notext', 'lines')."""
     root = ET.fromstring(xml_bytes)
@@ -127,49 +150,64 @@ def _transform_drawio_xml(xml_bytes: bytes, mode: str) -> tuple[bytes, bool]:
 
     has_edges = False
     for model in models:
+        # A label can stand on a wrapper with custom data around its cell.
+        owners = {
+            cell: owner
+            for owner in model.iter()
+            if owner.tag.endswith(("UserObject", "object"))
+            for cell in owner
+        }
+        edges = {
+            owners.get(cell, cell).attrib.get("id")
+            for cell in model.iter()
+            if cell.tag.endswith("mxCell") and cell.attrib.get("edge") == "1"
+        }
+        has_edges = has_edges or bool(edges)
+        page = model.attrib.get("background", "")
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", page):
+            page = "#ffffff"
         for elem in model.iter():
             if not elem.tag.endswith("mxCell"):
                 continue
             is_edge = elem.attrib.get("edge") == "1"
             is_vertex = elem.attrib.get("vertex") == "1"
-            if is_edge:
-                has_edges = True
+            if not (is_edge or is_vertex):
+                continue
             style = elem.attrib.get("style", "")
-            if mode == "notext":
-                if is_vertex or is_edge:
-                    elem.attrib["style"] = _set_style_keys(
-                        style,
-                        {
-                            "textOpacity": "0",
-                            "labelBackgroundColor": "none",
-                            "labelBorderColor": "none",
-                        },
-                    )
-            elif mode == "lines":
+            on_line = is_edge or (
+                elem.attrib.get("parent") in edges
+                and re.match(r"\s*edgeLabel\s*(;|$)", style) is not None
+            )
+            if on_line and not _is_bare(style):
+                # draw.io leaves the page free behind this label, so its line
+                # has a gap there. Hide the letters and keep the gap.
+                hidden = {
+                    "labelBackgroundColor": page,
+                    "labelBorderColor": "none",
+                    "fontColor": page,
+                }
                 if is_vertex:
-                    elem.attrib["style"] = _set_style_keys(
-                        style,
-                        {
-                            "fillColor": "none",
-                            "strokeColor": "none",
-                            "gradientColor": "none",
-                            "shadow": "0",
-                            "glass": "0",
-                            "opacity": "0",
-                            "textOpacity": "0",
-                            "labelBackgroundColor": "none",
-                            "labelBorderColor": "none",
-                        },
-                    )
-                elif is_edge:
-                    elem.attrib["style"] = _set_style_keys(
-                        style,
-                        {
-                            "textOpacity": "0",
-                            "labelBackgroundColor": "none",
-                            "labelBorderColor": "none",
-                        },
-                    )
+                    hidden |= {"fillColor": "none", "strokeColor": "none"}
+                owner = owners.get(elem)
+                for holder, key in ((elem, "value"), (owner, "label")):
+                    if holder is not None and key in holder.attrib:
+                        holder.attrib[key] = _paint_label(holder.attrib[key], page)
+            else:
+                hidden = {
+                    "textOpacity": "0",
+                    "labelBackgroundColor": "none",
+                    "labelBorderColor": "none",
+                }
+                if mode == "lines" and is_vertex:
+                    hidden |= {
+                        "fillColor": "none",
+                        "strokeColor": "none",
+                        "gradientColor": "none",
+                        "shadow": "0",
+                        "glass": "0",
+                        "opacity": "0",
+                    }
+            elem.attrib["style"] = _set_style_keys(style, hidden)
     return ET.tostring(root, encoding="utf-8", xml_declaration=False), has_edges
 
 
