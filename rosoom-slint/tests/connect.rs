@@ -16,7 +16,9 @@ struct Hand(EditorWindow);
 
 impl Hand {
     fn new() -> Self {
-        i_slint_backend_testing::init_no_event_loop();
+        // Once per thread, so that one test can open several windows.
+        thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+        BACKEND.with(|()| ());
         let ui = editor(None).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));

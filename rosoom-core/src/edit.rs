@@ -3422,7 +3422,7 @@ fn resolve_connectors(
             };
             let hung = edge.own_box(placed.center);
             // The line is cut where the letters are.
-            let b = letters(&hung);
+            let b = hides(&hung, edge.sleek);
             let room = Box2::new(b.x - pad, b.y - pad, b.w + 2. * pad, b.h + 2. * pad);
             if !edge.place.is_middle() && !edge.uncut() {
                 gaps.push(room);
@@ -3455,7 +3455,7 @@ fn resolve_connectors(
             for l in edge.labels.iter().filter(|l| !l.text.trim().is_empty()) {
                 let (text, angle) = l.text_box(edge, l.place.on(&line));
                 if l.covers_line() {
-                    let b = rotated_aabb(letters(&text), angle);
+                    let b = rotated_aabb(hides(&text, edge.sleek), angle);
                     gaps.push(Box2::new(
                         b.x - pad,
                         b.y - pad,
@@ -4158,7 +4158,7 @@ mod look;
 mod route;
 mod selection;
 pub use caption::{EdgeLabel, LabelSpot, Place};
-pub(crate) use caption::{label_line, letters};
+pub(crate) use caption::{hides, label_line};
 pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends, ways};
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};

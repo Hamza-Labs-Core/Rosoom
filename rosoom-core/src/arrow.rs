@@ -2043,7 +2043,7 @@ pub(crate) fn build_geometry(
 
     // Fast path for the common case: 2-point straight solid connector without label gap.
     // Avoids all ArcCurve Vec allocations on large diagrams (1,000+ connectors).
-    let plain = stroke.label_gap.is_none() && stroke.crossings.is_empty();
+    let plain = stroke.label_gap.is_none() && stroke.gaps.is_empty() && stroke.crossings.is_empty();
     if points.len() == 2 && !is_curved && !is_dashed && plain {
         let (p0, p1) = (points[0], points[1]);
         let dx = p1.0 - p0.0;
@@ -2531,6 +2531,16 @@ mod tests {
         s.width = 6.0;
         let (l6, w6) = head_dimensions(Arrow::Block, None, &s);
         assert!((l6 - 24.0).abs() < 0.05 && (w6 - 19.2).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_moved_label_cuts_a_straight_line_too() {
+        let stroke = Stroke {
+            gaps: vec![Box2::new(80.0, 38.0, 40.0, 24.0)],
+            ..Default::default()
+        };
+        let built = build_connector(&[(0.0, 50.0), (200.0, 50.0)], &stroke).unwrap();
+        assert_eq!(built.shaft_paths.len(), 2);
     }
 
     #[test]
