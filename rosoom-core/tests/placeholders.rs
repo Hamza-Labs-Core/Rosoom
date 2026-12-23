@@ -89,7 +89,8 @@ fn values_show_in_the_editor_the_viewer_and_exports() {
 fn the_file_keeps_its_names_and_values() {
     let mut s = DiagramSession::from_drawio(file().as_bytes()).unwrap();
     let id = s.pages()[0].nodes[0].id;
-    s.set_node_label(0, id, "%project% / %owner%", None).unwrap();
+    s.set_node_label(0, id, "%project% / %owner%", None)
+        .unwrap();
     let shown = "مشروع ألفا / File";
     assert_eq!(s.shown_page(0).nodes[0].label, shown);
     let saved = write_drawio(&s).unwrap();
