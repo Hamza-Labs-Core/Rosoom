@@ -53,7 +53,7 @@
           <mxGeometry x="84" y="730" width="52" height="52" as="geometry" />
         </mxCell>
         <mxCell id="t0" parent="pub" vertex="1" value="HTTPS" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="210" y="238" width="84" height="32" as="geometry" />
+          <mxGeometry x="216" y="238" width="84" height="32" as="geometry" />
         </mxCell>
         <mxCell id="t1" parent="k" vertex="1" value="يدير" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="102" y="202" width="84" height="32" as="geometry" />
