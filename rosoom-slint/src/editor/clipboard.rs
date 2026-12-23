@@ -137,6 +137,19 @@ impl Editor {
             Command::Group => vec![self.session.group_selection(page, ids)?],
             Command::Ungroup => self.session.ungroup_selection(page, ids)?,
             Command::SelectAll => self.active().selectable(),
+            Command::Cancel => {
+                clear_drag(ui);
+                if !self.give_up() {
+                    self.cursor = Cursor::default();
+                }
+                return Ok(());
+            }
+            Command::Link => return self.link_selection(ui),
+            Command::Reverse => {
+                return self
+                    .session
+                    .reverse_edge(page, edge.context("select a connector")?);
+            }
             _ => return self.command(cmd),
         };
         self.cursor = Cursor {

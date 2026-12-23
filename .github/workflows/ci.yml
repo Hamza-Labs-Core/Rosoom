@@ -193,6 +193,22 @@ jobs:
             --drawio-dir "$WORK/drawio" \
             --out-dir "$WORK/report"
           cat "$WORK/report/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Score main on this runner and compare
+        if: github.event_name == 'pull_request'
+        run: |
+          WORK="${{ runner.temp }}/drawio-compare"
+          git fetch --depth 1 origin "${{ github.base_ref }}"
+          git worktree add "${{ runner.temp }}/main" FETCH_HEAD
+          # One build folder, so the dependencies are compiled once.
+          export CARGO_TARGET_DIR="$PWD/target"
+          (cd "${{ runner.temp }}/main" && cargo run --release --locked -j 4 -p rosoom-render --example render_drawio -- \
+            --batch "$WORK/variants/full" "$WORK/rosoom-main" --border 16 --scale 1)
+          python3 tools/drawio-compare/compare.py score \
+            --rosoom-dir "$WORK/rosoom-main" \
+            --drawio-dir "$WORK/drawio" \
+            --out-dir "$WORK/report-main"
+          python3 tools/drawio-compare/against.py \
+            "$WORK/report-main/scores.json" "$WORK/report/scores.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -206,3 +222,27 @@ jobs:
             ${{ runner.temp }}/drawio-compare/drawio/lines/*.png
             ${{ runner.temp }}/drawio-compare/rosoom/full/*.png
           if-no-files-found: warn
+
+  speed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+      - name: Time 2,000 shapes on main and on this branch
+        run: |
+          git fetch --depth 1 origin "${{ github.base_ref }}"
+          git worktree add "$RUNNER_TEMP/main" FETCH_HEAD
+          cp rosoom-core/tests/perf.rs "$RUNNER_TEMP/main/rosoom-core/tests/perf.rs"
+          time_it() { cargo test --release --locked -p rosoom-core --test perf -- --ignored --nocapture --test-threads=1 | grep -E 'SPEED|SAVE'; }
+          # Twice in turns, so a slow moment of the runner shows.
+          for round in 1 2; do
+            for tree in "$RUNNER_TEMP/main" "$PWD"; do
+              echo "== $round $tree"
+              (cd "$tree" && CARGO_TARGET_DIR="$RUNNER_TEMP/target-$(basename "$tree")" time_it)
+            done
+          done | tee "$RUNNER_TEMP/speed.txt"
+          { echo '```'; cat "$RUNNER_TEMP/speed.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

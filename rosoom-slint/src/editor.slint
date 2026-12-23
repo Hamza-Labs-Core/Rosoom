@@ -2,7 +2,7 @@
 // The chrome (title bar, tokens, UI font, window behaviour) comes from
 // Maktab-Kit. Diagram labels are drawn by rosoom-render with their own fonts.
 import {
-    ChromeKeys, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
+    IconShape, ChromeKeys, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase,
 } from "@maktab-kit/kit.slint";
@@ -17,8 +17,9 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all }
-export enum Gesture { down, drag, up, cancel }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse }
+export enum Gesture { down, drag, up, cancel, hover, leave }
+export enum Nav { left, right, up, down, next, previous, accept }
 export enum Field { outline, subtitle, title, radius, curve, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink }
 export struct RasterTile { left:int, top:int, art:image }
 export struct Crop { left:int, top:int, w:int, h:int }
@@ -218,7 +219,11 @@ component Inspector inherits Rectangle {
             }
             if root.item.edge: VerticalLayout {
                 padding: 12px; spacing: 8px;
-                Caption { text: Tokens.rtl ? "رؤوس الأسهم" : "Arrowheads"; accessible-role: none; }
+                Rectangle {
+                    height: 28px;
+                    Caption { x: Tokens.rtl ? 28px : 0px; width: parent.width - 28px; height: parent.height; vertical-alignment: center; text: Tokens.rtl ? "رؤوس الأسهم" : "Arrowheads"; accessible-role: none; }
+                    IconButton { x: Tokens.rtl ? 0px : parent.width - 28px; size: 28px; icon: DiagramIcons.reverse; text: Tokens.rtl ? "عكس الاتجاه" : "Reverse"; enabled: !root.frozen; clicked => { root.command(Command.reverse); } }
+                }
                 HorizontalLayout {
                     spacing: 8px;
                     Tool { width: 92px; enabled: !root.frozen; label: ["—","◀","〈","◆","●"][root.item.start-kind] + (Tokens.rtl ? "  البداية" : "  Start");
@@ -585,6 +590,24 @@ export component EditorWindow inherits Window {
     }
     in property <[PointView]> ports;
     in property <[PointView]> route;
+    // The point a connector would be fixed to, or -1.
+    in property <int> hot-port: -1;
+    // Both ends of the shown connector. A length of 1 marks an attached end.
+    in property <[PointView]> link-ends;
+    in property <[PointView]> side-arrows;
+    in property <BoxView> link-target;
+    // 1 crosshair, 2 move, 3 hand, 4 up-down, 5 sideways, 6 and 7 diagonal.
+    in property <int> pointer-shape;
+    in property <string> selection-text;
+    callback navigate(Nav,bool) -> bool;
+    // The shapes offered at the end of a new connector, by its place on the page.
+    in-out property <bool> offer-open;
+    in property <float> offer-x;
+    in property <float> offer-y;
+    in-out property <int> offer-row;
+    callback choose-offer(int);
+    private property <[IconShape]> offer-icons: [DiagramIcons.shape-rounded,DiagramIcons.shape-rectangle,DiagramIcons.shape-ellipse,DiagramIcons.shape-diamond,DiagramIcons.shape-cylinder,DiagramIcons.shape-text];
+    private property <[string]> offer-names: root.rtl ? ["مستطيل مستدير","مستطيل","شكل بيضاوي","معيّن","أسطوانة","نص"] : ["Rounded rectangle","Rectangle","Ellipse","Diamond","Cylinder","Text"];
     // Zero tracks the available space. Positive values are logical pixels per unit.
     in-out property <float> zoom: 0;
     public pure function fit-for(w:float,h:float) -> float {
@@ -792,6 +815,8 @@ export component EditorWindow inherits Window {
         { id: 29, ar: "ملاءمة الصفحة", en: "Fit page", keys: "" },
         { id: 30, ar: "رأس سهم البداية", en: "Start arrowhead", keys: "" },
         { id: 31, ar: "رأس سهم النهاية", en: "End arrowhead", keys: "" },
+        { id: 48, ar: "عكس اتجاه الموصل", en: "Reverse connector", keys: "" },
+        { id: 49, ar: "توصيل الأشكال المحددة", en: "Connect selected shapes", keys: "C" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
         { id: 36, ar: "الحجم الفعلي", en: "Actual size", keys: "Ctrl+0" },
@@ -842,6 +867,8 @@ export component EditorWindow inherits Window {
         else if id == 29 { root.fit(); }
         else if id == 30 { if root.selection.edge { root.command(Command.start-arrow); } }
         else if id == 31 { if root.selection.edge { root.command(Command.end-arrow); } }
+        else if id == 48 { if root.selection.edge { root.command(Command.reverse); } }
+        else if id == 49 { root.command(Command.link); }
         else if id == 32 { root.toggle-theme(); }
         else if id == 33 { root.toggle-language(); }
         else if id >= 41 && id <= 47 { root.command(root.actions[id - 41]); }
@@ -1088,6 +1115,8 @@ export component EditorWindow inherits Window {
                 width: parent.width;
                 height: parent.height - Tokens.titlebar-height - update-banner.height;
                 enabled: !root.update-installing;
+                accessible-role: groupbox;
+                accessible-label: root.selection-text;
                 capture-key-pressed(e) => {
                     if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
@@ -1106,7 +1135,7 @@ export component EditorWindow inherits Window {
                         if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt && root.focus-update-banner() { return accept; }
                         if e.modifiers.alt && !e.modifiers.control && (e.text == "u" || e.text == "U" || e.text == "ع") && root.focus-update-banner() { return accept; }
                     }
-                    if e.text == Key.Escape { root.renaming = -1; root.confirm-close = false; root.dialog-open = false; root.command(Command.select); self.focus(); return accept; }
+                    if e.text == Key.Escape { root.renaming = -1; root.confirm-close = false; root.dialog-open = false; root.command(Command.cancel); self.focus(); return accept; }
                     if root.confirm-close || root.dialog-open || !e.modifiers.control { return reject; }
                     if e.text == "0" { root.actual-size(); return accept; }
                     if root.view-only { return reject; }
@@ -1120,6 +1149,23 @@ export component EditorWindow inherits Window {
                     if root.update-installing { return accept; }
                     if root.confirm-close || root.dialog-open || e.modifiers.control { return reject; }
                     if root.view-only { return reject; }
+                    if self.has-focus && root.offer-open {
+                        if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.Tab || e.text == Key.Backtab {
+                            let back = e.text == Key.Backtab || (e.text != Key.Tab && (e.text == Key.LeftArrow) != root.rtl);
+                            root.offer-row = mod(root.offer-row + (back ? 5 : 1),6);
+                            return accept;
+                        }
+                        if e.text == Key.Return || e.text == " " { root.choose-offer(root.offer-row); return accept; }
+                    }
+                    if self.has-focus && !e.modifiers.alt && !e.modifiers.meta {
+                        if e.text == Key.LeftArrow { return root.navigate(Nav.left,e.modifiers.shift) ? accept : reject; }
+                        if e.text == Key.RightArrow { return root.navigate(Nav.right,e.modifiers.shift) ? accept : reject; }
+                        if e.text == Key.UpArrow { return root.navigate(Nav.up,e.modifiers.shift) ? accept : reject; }
+                        if e.text == Key.DownArrow { return root.navigate(Nav.down,e.modifiers.shift) ? accept : reject; }
+                        if e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) { return root.navigate(Nav.previous,false) ? accept : reject; }
+                        if e.text == Key.Tab { return root.navigate(Nav.next,false) ? accept : reject; }
+                        if e.text == Key.Return { return root.navigate(Nav.accept,false) ? accept : reject; }
+                    }
                     if e.text == Key.Delete { root.command(Command.remove); return accept; }
                     if e.modifiers.alt && !root.has-inline-focus {
                         if e.text == "f" { root.command(Command.front); return accept; }
@@ -1134,7 +1180,7 @@ export component EditorWindow inherits Window {
                     if e.text == Key.F2 && root.rail-open && !root.page-tab {root.renaming = root.layer; return accept;}
                     if e.text == "g" {root.grid = !root.grid; return accept;}
                     if e.text == "v" { root.command(Command.select); return accept; }
-                    if e.text == "c" { root.command(Command.connect); return accept; }
+                    if e.text == "c" || e.text == "C" || e.text == "ؤ" { root.command(Command.link); return accept; }
                     if e.text == "r" { root.insert(0); return accept; }
                     if e.text == "o" { root.insert(2); return accept; }
                     if e.text == "d" { root.insert(3); return accept; }
@@ -1448,15 +1494,40 @@ export component EditorWindow inherits Window {
                                     }
                                 }
                             }
-                            for pt in root.ports: Rectangle {
-                                x: sheet.x + pt.x * root.scale * 1px - 4px; y: sheet.y + pt.y * root.scale * 1px - 4px;
-                                width: 8px; height: 8px; border-radius: 4px; background: Tokens.accent; border-color: white; border-width: 1px;
+                            // Where the connector being drawn would attach.
+                            if root.link-target.w > 0: Rectangle {
+                                x: sheet.x + root.link-target.left * root.scale * 1px - 4px;
+                                y: sheet.y + root.link-target.top * root.scale * 1px - 4px;
+                                width: root.link-target.w * root.scale * 1px + 8px; height: root.link-target.h * root.scale * 1px + 8px;
+                                transform-rotation: root.link-target.angle * 1deg;
+                                border-width: 2px; border-radius: 6px; border-color: Tokens.accent; background: Tokens.accent.with-alpha(0.1);
                             }
                             for pt[i] in root.route: Rectangle {
+                                visible: i < root.route.length - 1;
                                 x: sheet.x + pt.x * root.scale * 1px; y: sheet.y + pt.y * root.scale * 1px - 1px;
                                 width: pt.length * root.scale * 1px; height: 2px; background: Tokens.accent;
                                 transform-origin: {x: 0px, y: 1px}; transform-rotation: pt.angle * 1deg;
-                                if !root.selection.curved || i == 0 || i == root.route.length - 1: Rectangle { x: -3px; y: -2px; width: 6px; height: 6px; border-radius: 3px; background: Tokens.accent; }
+                            }
+                            for pt[i] in root.ports: Rectangle {
+                                property <length> size: i == root.hot-port ? 14px : 8px;
+                                x: sheet.x + pt.x * root.scale * 1px - self.size / 2; y: sheet.y + pt.y * root.scale * 1px - self.size / 2;
+                                width: self.size; height: self.size; border-radius: self.size / 2; border-width: i == root.hot-port ? 2px : 1.5px;
+                                background: i == root.hot-port ? Tokens.accent : white; border-color: i == root.hot-port ? white : Tokens.accent;
+                            }
+                            // A filled end is attached to a shape. A hollow one is free.
+                            for pt in root.link-ends: Rectangle {
+                                x: sheet.x + pt.x * root.scale * 1px - 5px; y: sheet.y + pt.y * root.scale * 1px - 5px;
+                                width: 10px; height: 10px; border-radius: 5px; border-width: 2px;
+                                background: pt.length > 0 ? Tokens.accent : white; border-color: pt.length > 0 ? white : Tokens.accent;
+                            }
+                            for pt in root.side-arrows: Rectangle {
+                                x: sheet.x + pt.x * root.scale * 1px - 9px; y: sheet.y + pt.y * root.scale * 1px - 9px;
+                                width: 18px; height: 18px; border-radius: 9px; background: Tokens.accent; border-width: 1px; border-color: white;
+                                Path {
+                                    x: 4px; y: 4px; width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10;
+                                    transform-rotation: pt.angle * 1deg;
+                                    commands: "M1.5 5 H8.5 M5.5 2 L8.5 5 L5.5 8"; fill: transparent; stroke: white; stroke-width: 1.5px;
+                                }
                             }
                             if root.marquee.w > 0 && root.marquee.h > 0: Rectangle {
                                 x:sheet.x + root.marquee.left * root.scale * 1px;
@@ -1496,9 +1567,16 @@ export component EditorWindow inherits Window {
                                 property <length> press-x;
                                 property <length> press-y;
                                 property <bool> panned;
-                                mouse-cursor: root.connecting ? MouseCursor.crosshair : !root.view-only ? MouseCursor.default : root.link-at(self.px,self.py) != "" ? MouseCursor.pointer : MouseCursor.grab;
+                                // A drag reports no modifier keys, so remember them from the event before it.
+                                property <bool> shifted;
+                                changed has-hover => { if !self.has-hover && !root.view-only { root.pointer(Gesture.leave,0,0,false); } }
+                                mouse-cursor: !root.view-only ? [MouseCursor.default,MouseCursor.crosshair,MouseCursor.move,MouseCursor.pointer,MouseCursor.ns-resize,MouseCursor.ew-resize,MouseCursor.nwse-resize,MouseCursor.nesw-resize][root.pointer-shape] : root.link-at(self.px,self.py) != "" ? MouseCursor.pointer : MouseCursor.grab;
                                 pointer-event(e) => {
                                     if root.update-installing { return; }
+                                    self.shifted = e.modifiers.shift;
+                                    if e.kind == PointerEventKind.move && self.button == PointerEventButton.other && !root.view-only {
+                                        root.pointer(Gesture.hover,self.px,self.py,e.modifiers.shift);
+                                    }
                                     if e.kind == PointerEventKind.down && self.button == PointerEventButton.other {
                                         keys.focus();
                                         if e.button == PointerEventButton.middle || e.button == PointerEventButton.right {
@@ -1551,7 +1629,7 @@ export component EditorWindow inherits Window {
                                         self.panned = self.panned || abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px;
                                         if self.panned { root.pan-view(self.mouse-x - self.origin-x, self.mouse-y - self.origin-y); }
                                     }
-                                    else if self.button == PointerEventButton.left { root.pointer(Gesture.drag,self.px,self.py,false); }
+                                    else if self.button == PointerEventButton.left { root.pointer(Gesture.drag,self.px,self.py,self.shifted); }
                                     else if self.button == PointerEventButton.middle || self.button == PointerEventButton.right {
                                         self.moved-far=true;
                                         root.pan-view(self.mouse-x - self.origin-x, self.mouse-y - self.origin-y);
@@ -1563,6 +1641,19 @@ export component EditorWindow inherits Window {
                                     return accept;
                                 }
                             }
+                            if root.offer-open: Rectangle {
+                                x: clamp(sheet.x + root.offer-x * root.scale * 1px - self.width / 2,8px,max(8px,parent.width - self.width - 8px));
+                                y: clamp(sheet.y + root.offer-y * root.scale * 1px + 14px,8px,max(8px,parent.height - self.height - 8px));
+                                width: 6 * 34px + 10px; height: 42px;
+                                background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-strong;
+                                accessible-role: groupbox; accessible-label: root.rtl ? "أضف شكلاً في نهاية الموصل" : "Add a shape at the end of the connector";
+                                TouchArea {}
+                                for name[i] in root.offer-names: IconButton {
+                                    x: 5px + (root.rtl ? 5 - i : i) * 34px + 2px; y: 6px; size: 30px;
+                                    icon: root.offer-icons[i]; text: name; checked: i == root.offer-row;
+                                    clicked => { root.choose-offer(i); keys.focus(); }
+                                }
+                            }
                             if root.connecting || root.error != "": Rectangle {
                                 x: 12px; y: 8px; width: parent.width - 24px; height: 30px;
                                 border-radius: 6px; background: Tokens.accent-soft;
@@ -1572,7 +1663,7 @@ export component EditorWindow inherits Window {
                                 Text {
                                     x: 28px; width: parent.width - 56px;
                                     color: Tokens.accent-ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; overflow: elide;
-                                    text: root.error != "" ? root.error : root.awaiting-target ? (root.rtl ? "اختر منفذ الوجهة" : "Choose a target port") : (root.rtl ? "اختر منفذ البداية" : "Choose a source port");
+                                    text: root.error != "" ? root.error : root.awaiting-target ? (root.rtl ? "اختر الشكل الثاني" : "Choose the second shape") : (root.rtl ? "اختر الشكل الأول أو اسحب منه" : "Choose the first shape, or drag from it");
                                     accessible-role: none;
                                 }
                                 TouchArea { clicked => { root.error = ""; } }

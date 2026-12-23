@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Deterministic, injection-safe `.svg` and multi-page `.drawio` (`<mxfile>`) serializers.
 
-use crate::edit::{DiagramSession, NodeKind, compute_edge_points};
+use crate::edit::{DiagramSession, NodeKind};
 use crate::{Box2, Color};
 use anyhow::{Context, Result, ensure};
 #[cfg(not(target_arch = "wasm32"))]
@@ -944,14 +944,13 @@ pub(crate) fn canonical_page(
             }
             if controls.is_empty() {
                 // diagrams.net needs explicit control points even for automatic curves.
-                let points = compute_edge_points(page, edge);
-                if let (Some(&a), Some(&b)) = (points.first(), points.last()) {
-                    controls.extend(crate::edit::curve_controls(
-                        a,
-                        b,
-                        edge.from_node.is_some_and(|(_, p)| p.is_vertical()),
-                        edge.to_node.is_some_and(|(_, p)| p.is_vertical()),
-                    ));
+                let met = crate::edit::ends(edge, |id| page.nodes.iter().find(|n| n.id == id));
+                let [vs, ve] = met.map(|end| end.is_some_and(|e| e.port.is_vertical()));
+                if let (Some(a), Some(b)) = (
+                    met[0].map(|e| e.at).or(edge.from_point),
+                    met[1].map(|e| e.at).or(edge.to_point),
+                ) {
+                    controls.extend(crate::edit::curve_controls(a, b, vs, ve));
                     edge_style.push_str("rosoomAutoCurve=1;");
                 }
             }
@@ -1032,13 +1031,23 @@ pub(crate) fn canonical_page(
                 edge_style.push_str(&format!("strokeOpacity={opacity};textOpacity={opacity};"));
             }
         }
-        if let Some((_, port)) = edge.from_node {
-            let (ex, ey) = port.drawio_ratio();
-            edge_style.push_str(&format!("exitX={ex};exitY={ey};exitDx=0;exitDy=0;"));
-        }
-        if let Some((_, port)) = edge.to_node {
-            let (nx, ny) = port.drawio_ratio();
-            edge_style.push_str(&format!("entryX={nx};entryY={ny};entryDx=0;entryDy=0;"));
+        for (role, terminal, fixing) in [
+            ("exit", edge.from_node, edge.from_fixing),
+            ("entry", edge.to_node, edge.to_fixing),
+        ] {
+            // draw.io places an end without a point wherever the line meets the border.
+            let Some((_, port)) = terminal.filter(|(_, p)| *p != crate::edit::Port::Floating)
+            else {
+                continue;
+            };
+            let (x, y) = port.drawio_ratio();
+            edge_style.push_str(&format!(
+                "{role}X={x};{role}Y={y};{role}Dx={};{role}Dy={};",
+                fixing.dx, fixing.dy
+            ));
+            if fixing.off_border {
+                edge_style.push_str(&format!("{role}Perimeter=0;"));
+            }
         }
         if let Some(rtl) = edge.rtl {
             edge_style.push_str(if rtl {
