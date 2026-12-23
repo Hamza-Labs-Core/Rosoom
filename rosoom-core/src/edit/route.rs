@@ -1,0 +1,1506 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The way a connector takes between its ends: right-angled lines through the
+//! bends of a file, automatic routes around other shapes, and moving, adding
+//! and removing bends by hand.
+use super::connect::{Met, met_on};
+use super::*;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+type Point = (f32, f32);
+
+/// How a connector runs from one end to the other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RouteKind {
+    Straight,
+    RightAngled,
+    #[default]
+    Curved,
+}
+
+/// A part of a selected connector that can be dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grip {
+    /// One of the bends.
+    Bend(usize),
+    /// The middle of a leg: dragging it adds a bend.
+    Leg(usize),
+    /// A leg of a right-angled line, which moves sideways. True when it is upright.
+    Segment(usize, bool),
+}
+
+/// How far an automatic route keeps from other shapes, and from labels.
+const CLEAR: f32 = 12.;
+const LABEL_CLEAR: f32 = 4.;
+/// How far it leaves a shape before the first bend.
+const STUB: f32 = 20.;
+/// What a bend costs, as a length.
+const BEND: f32 = 48.;
+const DIRS: [(PortDir, Point); 4] = [
+    (PortDir::East, (1., 0.)),
+    (PortDir::South, (0., 1.)),
+    (PortDir::West, (-1., 0.)),
+    (PortDir::North, (0., -1.)),
+];
+
+fn vector(d: PortDir) -> Point {
+    DIRS.iter()
+        .find(|(dir, _)| *dir == d)
+        .map_or((1., 0.), |(_, v)| *v)
+}
+
+fn same(a: Point, b: Point) -> bool {
+    (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01
+}
+
+fn length(path: &[Point]) -> f32 {
+    path.windows(2)
+        .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+        .sum()
+}
+
+/// What a file keeps beside an automatic route: the bends that Rosoom gave it.
+/// A line whose bends are others was bent since, in another program.
+pub(crate) fn route_mark(bends: &[Point]) -> String {
+    if bends.is_empty() {
+        return "0".into();
+    }
+    let short = |v: f32| ((v * 10.).round() / 10.).to_string();
+    let numbers: Vec<_> = bends.iter().flat_map(|p| [p.0, p.1]).map(short).collect();
+    numbers.join(",")
+}
+
+pub(crate) fn is_route(mark: &str, bends: &[Point]) -> bool {
+    if bends.is_empty() {
+        return mark == "0";
+    }
+    let mut numbers = mark.split(',').map(str::parse::<f32>);
+    bends.iter().flat_map(|p| [p.0, p.1]).all(|v| {
+        numbers
+            .next()
+            .is_some_and(|n| n.is_ok_and(|n| (n - v).abs() < 0.5))
+    }) && numbers.next().is_none()
+}
+
+/// Remove points that lie on a straight, level or upright run.
+fn corners(path: &[Point]) -> Vec<Point> {
+    let mut out: Vec<Point> = Vec::with_capacity(path.len());
+    for &p in path {
+        if out.last().is_some_and(|q| same(*q, p)) {
+            continue;
+        }
+        if let [.., a, b] = out[..] {
+            let level = (a.1 - b.1).abs() < 0.01 && (b.1 - p.1).abs() < 0.01;
+            let upright = (a.0 - b.0).abs() < 0.01 && (b.0 - p.0).abs() < 0.01;
+            if level || upright {
+                out.pop();
+            }
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// The corners of a right-angled line through the bends of a file, between
+/// two ends that are each a place, or a shape the line may meet anywhere.
+/// This is the rule draw.io follows, so a file looks the same in both.
+pub(crate) fn right_angled(
+    bends: &[Point],
+    ends: [(Option<Point>, Option<Box2>); 2],
+) -> Vec<Point> {
+    let mut hints = bends.to_vec();
+    let [(start, _), (end, _)] = ends;
+    let align = |hint: Option<&mut Point>, to: Option<Point>| {
+        if let (Some(hint), Some(to)) = (hint, to) {
+            if (hint.0 - to.0).abs() < 1. {
+                hint.0 = to.0;
+            }
+            if (hint.1 - to.1).abs() < 1. {
+                hint.1 = to.1;
+            }
+        }
+    };
+    align(hints.first_mut(), start);
+    align(hints.last_mut(), end);
+    let (Some(&first), Some(&last)) = (hints.first(), hints.last()) else {
+        return Vec::new();
+    };
+    let beside = |(at, shape): (Option<Point>, Option<Box2>), p: Point| match (at, shape) {
+        (Some(at), _) => (at.1 == p.1, at.0 == p.0),
+        (None, Some(b)) => (
+            (b.y..=b.y + b.h).contains(&p.1),
+            (b.x..=b.x + b.w).contains(&p.0),
+        ),
+        _ => (false, false),
+    };
+    // Does the first leg run level? Ask the start, and the end if that is unclear.
+    let mut level = true;
+    let mut skip = 0;
+    match beside(ends[0], first) {
+        (across, along) if across == along => {
+            // A bend on the start itself says nothing.
+            skip = usize::from(across && start.is_some());
+            let back = beside(ends[1], last);
+            if back.0 || back.1 {
+                level = if (hints.len() - skip).is_multiple_of(2) {
+                    back.0
+                } else {
+                    back.1
+                };
+            }
+        }
+        (across, _) => level = across,
+    }
+    let middle = |(at, shape): (Option<Point>, Option<Box2>)| at.or(shape.map(|b| b.center()));
+    let mut out = Vec::with_capacity(hints.len() + 2);
+    let Some(mut at) = middle(ends[0]) else {
+        return hints;
+    };
+    let outside = |end: (Option<Point>, Option<Box2>), hint: Point, level: bool| {
+        let (across, along) = beside(end, hint);
+        if level { !across } else { !along }
+    };
+    if outside(ends[0], first, level) {
+        out.push(if level {
+            (at.0, first.1)
+        } else {
+            (first.0, at.1)
+        });
+    }
+    if level {
+        at.1 = first.1;
+    } else {
+        at.0 = first.0;
+    }
+    let mut hint = first;
+    for &next in &hints[skip..] {
+        level = !level;
+        hint = next;
+        if level {
+            at.1 = hint.1;
+        } else {
+            at.0 = hint.0;
+        }
+        out.push(at);
+    }
+    if let Some(to) = middle(ends[1])
+        && outside(ends[1], hint, level)
+    {
+        out.push(if level {
+            (to.0, hint.1)
+        } else {
+            (hint.0, to.1)
+        });
+    }
+    // A floating end leaves its shape after the last bend inside it.
+    let holds = |(at, shape): (Option<Point>, Option<Box2>), p: Point| {
+        at.is_none() && shape.is_some_and(|b| b.contains(p.0, p.1))
+    };
+    let inside = out.iter().take_while(|p| holds(ends[0], **p)).count();
+    out.drain(..inside);
+    while out.last().is_some_and(|p| holds(ends[1], *p)) {
+        out.pop();
+    }
+    out.dedup_by(|b, a| (a.0 - b.0).abs() < 1. && (a.1 - b.1).abs() < 1.);
+    if let Some(end) = end
+        && out
+            .last()
+            .is_some_and(|p| (p.0 - end.0).abs() <= 1. && (p.1 - end.1).abs() <= 1.)
+    {
+        out.pop();
+        align(out.last_mut(), Some(end));
+    }
+    out
+}
+
+/// Where a route can leave a shape, and the shape itself, which it stays out of.
+struct Exit {
+    from: Vec<(Point, Option<PortDir>)>,
+    body: Option<Box2>,
+    /// The line can slide along the sides of this box.
+    slides: bool,
+}
+
+impl Exit {
+    fn of(site: Option<&Site>, port: Port, fixing: Fixing, point: Option<Point>) -> Option<Self> {
+        let Some(site) = site else {
+            return Some(Self {
+                from: vec![(point?, None)],
+                body: None,
+                slides: false,
+            });
+        };
+        let body = Some(site.around());
+        if port == Port::Floating {
+            return Some(Self {
+                from: DIRS
+                    .map(|(dir, d)| {
+                        let at = site.side(site.facing(d));
+                        (at, Some(dir))
+                    })
+                    .to_vec(),
+                body,
+                slides: site.border == Border::Box && site.turn.abs() < 0.01,
+            });
+        }
+        let (x, y) = site.seen(port, fixing).drawio_ratio();
+        let dir = port_exit_dir(x, y, site.turn);
+        Some(Self {
+            from: vec![(site.fixed(port, fixing), dir)],
+            // From the middle of a shape the line has to cross it.
+            body: body.filter(|_| dir.is_some()),
+            slides: false,
+        })
+    }
+
+    /// All the places where a line can leave, and the shape.
+    fn hull(&self) -> Box2 {
+        let dot = |(x, y): Point| Box2::new(x, y, 0., 0.);
+        let first = self.body.unwrap_or(dot(self.from[0].0));
+        self.from.iter().fold(first, |b, (p, _)| union(b, dot(*p)))
+    }
+
+    fn middle(&self) -> Point {
+        self.body.map_or_else(|| self.from[0].0, |b| b.center())
+    }
+}
+
+fn grown(b: Box2, by: f32) -> Box2 {
+    Box2::new(b.x - by, b.y - by, b.w + 2. * by, b.h + 2. * by)
+}
+
+fn union(a: Box2, b: Box2) -> Box2 {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    let (right, bottom) = ((a.x + a.w).max(b.x + b.w), (a.y + a.h).max(b.y + b.h));
+    Box2::new(x, y, right - x, bottom - y)
+}
+
+fn meets(a: Box2, b: Box2) -> bool {
+    a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h
+}
+
+/// Does a level or upright leg pass through the inside of a box?
+fn crosses(a: Point, b: Point, r: Box2) -> bool {
+    a.0.min(b.0) < r.x + r.w - 0.01
+        && a.0.max(b.0) > r.x + 0.01
+        && a.1.min(b.1) < r.y + r.h - 0.01
+        && a.1.max(b.1) > r.y + 0.01
+}
+
+fn blocked(a: Point, b: Point, walls: &[Box2]) -> bool {
+    walls.iter().any(|r| crosses(a, b, *r))
+}
+
+fn blocked_path(path: &[Point], walls: &[Box2]) -> bool {
+    path.windows(2).any(|w| blocked(w[0], w[1], walls))
+}
+
+/// A whole path keeps out of both shapes and of everything in the way.
+fn clean(path: &[Point], ends: [&Exit; 2], walls: &[Box2]) -> bool {
+    let legs = path.len() - 1;
+    let square = path
+        .windows(2)
+        .all(|w| (w[0].0 - w[1].0).abs() < 0.01 || (w[0].1 - w[1].1).abs() < 0.01);
+    let turns_back = path.windows(3).any(|w| {
+        let (a, b) = (
+            (w[1].0 - w[0].0, w[1].1 - w[0].1),
+            (w[2].0 - w[1].0, w[2].1 - w[1].1),
+        );
+        a.0 * b.0 + a.1 * b.1 < -0.01
+    });
+    square
+        && !turns_back
+        && path.windows(2).enumerate().all(|(i, w)| {
+            !blocked(w[0], w[1], walls)
+                && (0..2).all(|k| {
+                    let own = if k == 0 { i == 0 } else { i + 1 == legs };
+                    ends[k]
+                        .body
+                        .is_none_or(|b| !crosses(w[0], w[1], if own { b } else { grown(b, 2.) }))
+                })
+        })
+}
+
+/// A leg that leaves or reaches a shape goes away from its side, far enough
+/// for a bend.
+fn leaves_well(from: Point, to: Point, dir: Option<PortDir>, far: f32) -> bool {
+    dir.is_none_or(|d| {
+        let (x, y) = vector(d);
+        (to.0 - from.0) * x + (to.1 - from.1) * y >= far - 0.01
+    })
+}
+
+fn cost(path: &[Point]) -> f32 {
+    length(path) + BEND * path.len().saturating_sub(2) as f32
+}
+
+/// A route with at most two bends, when nothing is in the way of one.
+fn simple(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
+    let mut best: Option<(f32, Vec<Point>)> = None;
+    let mut offer = |path: Vec<Point>, dirs: [Option<PortDir>; 2]| {
+        let path = corners(&path);
+        if path.len() < 2 {
+            return;
+        }
+        let far = if path.len() == 2 { 0. } else { 8. };
+        let n = path.len();
+        let price = cost(&path);
+        if best.as_ref().is_none_or(|(c, _)| price < c - 0.5)
+            && leaves_well(path[0], path[1], dirs[0], far)
+            && leaves_well(path[n - 1], path[n - 2], dirs[1], far)
+            && clean(&path, ends, walls)
+        {
+            best = Some((price, path));
+        }
+    };
+    // Straight across, where the two sides face each other.
+    if let [Some(a), Some(b)] = ends.map(|e| e.body)
+        && ends.iter().any(|e| e.slides)
+    {
+        let range = |i: usize, level: bool| {
+            let (r, at) = (if i == 0 { a } else { b }, ends[i].from[0].0);
+            if ends[i].slides {
+                let inset = 8f32.min(if level { r.h } else { r.w } / 4.);
+                if level {
+                    (r.y + inset, r.y + r.h - inset)
+                } else {
+                    (r.x + inset, r.x + r.w - inset)
+                }
+            } else if level {
+                (at.1, at.1)
+            } else {
+                (at.0, at.0)
+            }
+        };
+        for level in [true, false] {
+            let ((l0, h0), (l1, h1)) = (range(0, level), range(1, level));
+            let (low, high) = (l0.max(l1), h0.min(h1));
+            if low > high {
+                continue;
+            }
+            let place = |v: f32| v.clamp(low, high);
+            let (ca, cb) = (ends[0].middle(), ends[1].middle());
+            let at = if level {
+                place((ca.1 + cb.1) / 2.)
+            } else {
+                place((ca.0 + cb.0) / 2.)
+            };
+            let side = |i: usize, dir: PortDir| {
+                let r = if i == 0 { a } else { b };
+                let own = ends[i].from.iter().find(|(_, d)| *d == Some(dir))?;
+                Some(match dir {
+                    _ if !ends[i].slides => own.0,
+                    PortDir::East => (r.x + r.w, at),
+                    PortDir::West => (r.x, at),
+                    PortDir::South => (at, r.y + r.h),
+                    PortDir::North => (at, r.y),
+                })
+            };
+            let dirs = match (level, if level { cb.0 >= ca.0 } else { cb.1 >= ca.1 }) {
+                (true, true) => [PortDir::East, PortDir::West],
+                (true, false) => [PortDir::West, PortDir::East],
+                (false, true) => [PortDir::South, PortDir::North],
+                (false, false) => [PortDir::North, PortDir::South],
+            };
+            if let (Some(p), Some(q)) = (side(0, dirs[0]), side(1, dirs[1])) {
+                offer(vec![p, q], dirs.map(Some));
+            }
+        }
+    }
+    for &(p, from) in &ends[0].from {
+        for &(q, to) in &ends[1].from {
+            let (mx, my) = ((p.0 + q.0) / 2., (p.1 + q.1) / 2.);
+            for middle in [
+                vec![],
+                vec![(q.0, p.1)],
+                vec![(p.0, q.1)],
+                vec![(mx, p.1), (mx, q.1)],
+                vec![(p.0, my), (q.0, my)],
+            ] {
+                let path = std::iter::once(p).chain(middle).chain([q]).collect();
+                offer(path, [from, to]);
+            }
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
+/// The shortest route with few bends on the lines beside the shapes in the way.
+fn search(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
+    let stub = |i: usize, (p, dir): (Point, Option<PortDir>)| match dir {
+        Some(d) => outward_stub_point(p, d, ends[i].body, ends[1 - i].body, STUB),
+        None => p,
+    };
+    let (mut xs, mut ys) = (Vec::new(), Vec::new());
+    for (i, end) in ends.iter().enumerate() {
+        for &exit in &end.from {
+            let p = stub(i, exit);
+            xs.push(p.0);
+            ys.push(p.1);
+        }
+        if let Some(b) = end.body {
+            let b = grown(b, STUB);
+            xs.extend([b.x, b.x + b.w]);
+            ys.extend([b.y, b.y + b.h]);
+        }
+    }
+    let (a, b) = (ends[0].middle(), ends[1].middle());
+    xs.push((a.0 + b.0) / 2.);
+    ys.push((a.1 + b.1) / 2.);
+    for r in walls {
+        xs.extend([r.x, r.x + r.w]);
+        ys.extend([r.y, r.y + r.h]);
+    }
+    for v in [&mut xs, &mut ys] {
+        v.sort_by(f32::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+    }
+    let index = |v: &[f32], x: f32| v.partition_point(|a| *a < x - 0.005).min(v.len() - 1);
+    let (nx, ny) = (xs.len(), ys.len());
+    let bodies: Vec<Box2> = ends
+        .iter()
+        .filter_map(|e| e.body)
+        .map(|b| grown(b, 2.))
+        .collect();
+    let state = |x: usize, y: usize, d: usize| (y * nx + x) * 4 + d;
+    let mut price = vec![f32::INFINITY; nx * ny * 4];
+    let mut before = vec![usize::MAX; nx * ny * 4];
+    let mut open = BinaryHeap::new();
+    // Tenths of a pixel keep the order exact and the same on every computer.
+    let key = |v: f32| (v * 10.).round() as u64;
+    let mut starts = HashMap::new();
+    for &exit in &ends[0].from {
+        let p = stub(0, exit);
+        if blocked(exit.0, p, walls) {
+            continue;
+        }
+        let far = length(&[exit.0, p]);
+        for (d, (dir, _)) in DIRS.iter().enumerate() {
+            if exit.1.is_some_and(|e| e != *dir) {
+                continue;
+            }
+            let s = state(index(&xs, p.0), index(&ys, p.1), d);
+            if far < price[s] {
+                price[s] = far;
+                starts.insert(s, exit.0);
+                open.push(Reverse((key(far), s)));
+            }
+        }
+    }
+    let goals: Vec<_> = ends[1]
+        .from
+        .iter()
+        .filter_map(|&exit| {
+            let p = stub(1, exit);
+            (!blocked(p, exit.0, walls)).then(|| {
+                (
+                    index(&xs, p.0),
+                    index(&ys, p.1),
+                    exit.1.map(opposite_dir),
+                    exit.0,
+                    length(&[p, exit.0]),
+                )
+            })
+        })
+        .collect();
+    let mut best: Option<(f32, usize, Point)> = None;
+    while let Some(Reverse((k, s))) = open.pop() {
+        if k > key(price[s]) {
+            continue;
+        }
+        if best.is_some_and(|(c, ..)| price[s] >= c) {
+            break;
+        }
+        let (d, x, y) = (s % 4, s / 4 % nx, s / 4 / nx);
+        for &(gx, gy, arrive, end, far) in &goals {
+            if (gx, gy) != (x, y) || arrive == Some(opposite_dir(DIRS[d].0)) {
+                continue;
+            }
+            let bend = if arrive.is_none_or(|a| a == DIRS[d].0) {
+                0.
+            } else {
+                BEND
+            };
+            let total = price[s] + far + bend;
+            if best.is_none_or(|(c, ..)| total < c) {
+                best = Some((total, s, end));
+            }
+        }
+        for (n, (dir, (dx, dy))) in DIRS.iter().enumerate() {
+            if *dir == opposite_dir(DIRS[d].0) {
+                continue;
+            }
+            let (Some(u), Some(v)) = (
+                x.checked_add_signed(*dx as isize).filter(|u| *u < nx),
+                y.checked_add_signed(*dy as isize).filter(|v| *v < ny),
+            ) else {
+                continue;
+            };
+            let (p, q) = ((xs[x], ys[y]), (xs[u], ys[v]));
+            let next =
+                price[s] + (q.0 - p.0).abs() + (q.1 - p.1).abs() + if n == d { 0. } else { BEND };
+            let t = state(u, v, n);
+            if next < price[t] - 0.01 && !blocked(p, q, walls) && !blocked(p, q, &bodies) {
+                price[t] = next;
+                before[t] = s;
+                open.push(Reverse((key(next), t)));
+            }
+        }
+    }
+    let (_, mut s, end) = best?;
+    let mut path = vec![end];
+    loop {
+        path.push((xs[s / 4 % nx], ys[s / 4 / nx]));
+        if before[s] == usize::MAX {
+            path.push(*starts.get(&s)?);
+            break;
+        }
+        s = before[s];
+    }
+    path.reverse();
+    Some(corners(&path))
+}
+
+/// The best route past `walls`, which are the boxes of everything else.
+fn around_walls(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
+    // A route with few bends stays between the two shapes.
+    let around = union(ends[0].hull(), ends[1].hull());
+    let near: Vec<Box2> = walls
+        .iter()
+        .filter(|b| meets(around, **b))
+        .copied()
+        .collect();
+    if let Some(path) = simple(ends, &near) {
+        return Some(path);
+    }
+    // Only what is met on the way is worth going around.
+    let mut met: Vec<Box2> = Vec::new();
+    for _ in 0..12 {
+        let path = search(ends, &met)?;
+        let found = met.len();
+        for r in walls {
+            if path.windows(2).any(|w| crosses(w[0], w[1], *r)) && !met.contains(r) {
+                met.push(*r);
+            }
+        }
+        if met.len() == found {
+            return Some(path);
+        }
+        if met.len() > 64 {
+            break;
+        }
+    }
+    None
+}
+
+/// A page as automatic routes see it, with some shapes already moved.
+pub(crate) struct Scene<'a> {
+    page: &'a DiagramPage,
+    moved: &'a HashMap<u64, Box2>,
+    index: HashMap<u64, usize>,
+    /// Every shape in the way, and how far it was moved.
+    shapes: Vec<(u64, Box2, Point)>,
+    /// Those of them that were moved.
+    movers: Vec<Box2>,
+    labels: Vec<(u64, Box2)>,
+}
+
+impl<'a> Scene<'a> {
+    pub fn new(page: &'a DiagramPage, moved: &'a HashMap<u64, Box2>) -> Self {
+        let hidden = page.hidden();
+        let place = |n: &DiagramNode| moved.get(&n.id).copied().unwrap_or(n.bounds);
+        let shapes: Vec<_> = page
+            .nodes
+            .iter()
+            .filter(|n| !n.group && !hidden.contains(&n.id) && !page.layers[n.layer].hidden)
+            .map(|n| {
+                let mut b = rotated_aabb(place(n), n.rotation_deg);
+                if (n.cloud_style.is_some() || n.picture.is_some()) && !n.label.trim().is_empty() {
+                    // The caption below a picture.
+                    b.h += n.font_size.max(8.) * 1.4 * n.label.lines().count() as f32 + 4.;
+                }
+                let to = place(n);
+                (n.id, b, (to.x - n.bounds.x, to.y - n.bounds.y))
+            })
+            .collect();
+        let labelled = |e: &&DiagramEdge| e.has_labels() && !e.hidden(&hidden);
+        let named: HashSet<u64> = page.edges.iter().filter(labelled).map(|e| e.id).collect();
+        let labels = if named.is_empty() || named.len() > 400 {
+            Vec::new()
+        } else {
+            resolve_connectors(page, Some(&named), true)
+                .into_iter()
+                .flat_map(ResolvedConnector::spots)
+                .map(|spot| (spot.edge, spot.bounds))
+                .collect()
+        };
+        Self {
+            page,
+            moved,
+            index: page
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (n.id, i))
+                .collect(),
+            movers: shapes
+                .iter()
+                .filter(|(id, ..)| moved.contains_key(id))
+                .map(|(_, b, _)| *b)
+                .collect(),
+            shapes,
+            labels,
+        }
+    }
+
+    fn site(&self, id: u64) -> Option<Site> {
+        let node = &self.page.nodes[*self.index.get(&id)?];
+        Some(match self.moved.get(&id) {
+            Some(b) if *b != node.bounds => {
+                let mut node = node.clone();
+                node.bounds = *b;
+                Site::of(&node)
+            }
+            _ => Site::of(node),
+        })
+    }
+
+    fn walls(&self, edge: &DiagramEdge, ends: [&Exit; 2], labels: bool) -> Vec<Box2> {
+        let own = [edge.from_node, edge.to_node].map(|t| t.map(|(id, _)| id));
+        let clear = |b: Box2, id: u64| {
+            !own.contains(&Some(id))
+                && !ends.iter().any(|e| {
+                    let (x, y) = e.middle();
+                    // What holds an end, and what an end holds, is not in the way.
+                    b.contains(x, y)
+                        || e.from.len() == 1 && b.contains(e.from[0].0.0, e.from[0].0.1)
+                        || e.body.is_some_and(|r| {
+                            r.contains(b.x, b.y) && r.contains(b.x + b.w, b.y + b.h)
+                        })
+                })
+        };
+        // Keep less room where a shape stands close to an end.
+        let room = |b: Box2, wide: f32| {
+            let near = ends
+                .iter()
+                .flat_map(|e| {
+                    let b = grown(b, wide);
+                    e.from.iter().filter(move |(p, _)| b.contains(p.0, p.1))
+                })
+                .next()
+                .is_some();
+            grown(b, if near { 1. } else { wide })
+        };
+        let shapes = self
+            .shapes
+            .iter()
+            .filter(|(id, b, _)| clear(*b, *id))
+            .map(|(_, b, _)| room(*b, CLEAR));
+        let labels = self
+            .labels
+            .iter()
+            .filter(|(id, _)| labels && *id != edge.id)
+            .map(|(_, b)| room(*b, LABEL_CLEAR));
+        shapes.chain(labels).collect()
+    }
+
+    /// The bends of an automatic connector where its shapes are now. A route
+    /// keeps its form until another one is clearly better.
+    pub fn bends(&self, edge: &DiagramEdge) -> Vec<Point> {
+        let sites = [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| self.site(id)));
+        let exits: Vec<Exit> = [
+            (edge.from_node, edge.from_fixing, edge.from_point),
+            (edge.to_node, edge.to_fixing, edge.to_point),
+        ]
+        .into_iter()
+        .zip(&sites)
+        .filter_map(|((node, fixing, point), site)| {
+            Exit::of(
+                site.as_ref(),
+                node.map_or(Port::Center, |(_, port)| port),
+                fixing,
+                point,
+            )
+        })
+        .collect();
+        let [from, to] = &exits[..] else {
+            return edge.waypoints.clone();
+        };
+        if let (Some((a, _)), Some((b, _))) = (edge.from_node, edge.to_node)
+            && a == b
+            && let Some(site) = &sites[0]
+        {
+            return loop_around(site.around(), [from, to]);
+        }
+        let ends = [from, to];
+        let mut found = None;
+        for labels in [true, false] {
+            if labels && self.labels.is_empty() {
+                continue;
+            }
+            let walls = self.walls(edge, ends, labels);
+            if let Some(best) = around_walls(ends, &walls) {
+                found = Some(match kept(&edge.waypoints, ends, &walls) {
+                    Some(old)
+                        if old.len() <= best.len()
+                            && length(&old) <= length(&best) * 1.15 + STUB =>
+                    {
+                        old
+                    }
+                    _ => best,
+                });
+                break;
+            }
+        }
+        let path = found.unwrap_or_else(|| {
+            // Boxed in: at least stay clear of the two shapes themselves.
+            around_walls(ends, &[]).unwrap_or_else(|| {
+                let (p, q) = (from.from[0], to.from[0]);
+                let middle = orthogonal_elbows(p.0, q.0, p.1, q.1, from.body, to.body);
+                std::iter::once(p.0).chain(middle).chain([q.0]).collect()
+            })
+        });
+        let n = path.len();
+        if n > 2 {
+            path[1..n - 1].to_vec()
+        } else if let [p, q] = path[..]
+            && (from.slides || to.slides)
+            && ![from.middle(), to.middle()].iter().all(|c| {
+                (c.0 - p.0).abs().max((c.0 - q.0).abs()) < 0.01
+                    || (c.1 - p.1).abs().max((c.1 - q.1).abs()) < 0.01
+            })
+        {
+            // One place on a straight line says where it runs, unless it
+            // runs from one middle to the other.
+            vec![((p.0 + q.0) / 2., (p.1 + q.1) / 2.)]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Give an automatic connector its route.
+    pub fn route(&self, edge: &mut DiagramEdge) {
+        if !edge.auto_route {
+            return;
+        }
+        let bends = self.bends(edge);
+        if bends != edge.waypoints {
+            edge.waypoints = bends;
+            edge.local_waypoints = None;
+        }
+    }
+
+    /// Does the drawn line of a connector run through a shape that moved here?
+    pub(super) fn disturbed(&self, edge: &DiagramEdge) -> bool {
+        // Most lines are nowhere near. Their course cannot leave this box.
+        let mut reach: Option<Box2> = None;
+        for b in [edge.from_node, edge.to_node]
+            .iter()
+            .flatten()
+            .filter_map(|(id, _)| {
+                let b = self.page.nodes[*self.index.get(id)?].bounds;
+                let b = self.moved.get(id).copied().unwrap_or(b);
+                // Turned, a shape takes more room.
+                Some(grown(b, b.w.max(b.h) / 2.))
+            })
+            .chain(
+                [edge.from_point, edge.to_point]
+                    .into_iter()
+                    .flatten()
+                    .chain(edge.waypoints.iter().copied())
+                    .map(|(x, y)| Box2::new(x, y, 0., 0.)),
+            )
+        {
+            reach = Some(reach.map_or(b, |r| union(r, b)));
+        }
+        let Some(reach) = reach.map(|r| grown(r, STUB + CLEAR)) else {
+            return false;
+        };
+        let near: Vec<Box2> = self
+            .movers
+            .iter()
+            .filter(|b| meets(reach, **b))
+            .map(|b| grown(*b, CLEAR / 2.))
+            .collect();
+        !near.is_empty() && blocked_path(&self.course(edge), &near)
+    }
+
+    /// Did both shapes of a connector go the same way, and its line with them
+    /// without running into a shape that did not?
+    pub(super) fn carried(&self, edge: &DiagramEdge) -> bool {
+        let by = |end: Option<(u64, Port)>| {
+            let (id, _) = end?;
+            let (b, to) = (
+                self.page.nodes[*self.index.get(&id)?].bounds,
+                self.moved.get(&id)?,
+            );
+            (b.w == to.w && b.h == to.h).then_some((to.x - b.x, to.y - b.y))
+        };
+        let (Some(shift), Some(other)) = (by(edge.from_node), by(edge.to_node)) else {
+            return false;
+        };
+        if !same(shift, other) || shift == (0., 0.) {
+            return false;
+        }
+        let walls: Vec<Box2> = self
+            .shapes
+            .iter()
+            .filter(|(.., by)| !same(*by, shift))
+            .map(|(_, b, _)| grown(*b, CLEAR / 2.))
+            .collect();
+        walls.is_empty() || !blocked_path(&self.course(edge), &walls)
+    }
+
+    /// The corners of a connector where its shapes are now.
+    fn course(&self, edge: &DiagramEdge) -> Vec<Point> {
+        let sites = [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| self.site(id)));
+        let Met { ends, bends } = met_on(edge, sites.each_ref().map(Option::as_ref));
+        let first = ends[0].map(|e| e.at).or(edge.from_point);
+        let last = ends[1].map(|e| e.at).or(edge.to_point);
+        first.into_iter().chain(bends).chain(last).collect()
+    }
+}
+
+/// The route it had, fitted to where the shapes are now.
+fn kept(old: &[Point], ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
+    let n = old.len();
+    let exit = |i: usize, level: bool, toward: Point| {
+        let ahead = |(p, d): &(Point, Option<PortDir>)| {
+            let (dx, dy) = (toward.0 - p.0, toward.1 - p.1);
+            match d.map(vector) {
+                Some((x, y)) => (x != 0.) == level && dx * x + dy * y > 0.,
+                None => true,
+            }
+        };
+        ends[i].from.iter().copied().find(ahead)
+    };
+    let path = if n == 1 {
+        // A corner. A straight line is found again as easily.
+        let forms = ends[0].from.iter().flat_map(|a| {
+            ends[1]
+                .from
+                .iter()
+                .flat_map(move |b| [(b.0.0, a.0.1), (a.0.0, b.0.1)].map(|corner| (*a, corner, *b)))
+        });
+        let (a, corner, b) = forms
+            .filter(|(a, corner, b)| {
+                leaves_well(a.0, *corner, a.1, 8.) && leaves_well(b.0, *corner, b.1, 8.)
+            })
+            .min_by(|(_, p, _), (_, q, _)| {
+                let far = |p: &Point| (p.0 - old[0].0).hypot(p.1 - old[0].1);
+                far(p).total_cmp(&far(q))
+            })?;
+        vec![a.0, corner, b.0]
+    } else if n >= 2 {
+        let upright = |a: Point, b: Point| (a.0 - b.0).abs() < (a.1 - b.1).abs();
+        let mut mid = old.to_vec();
+        // The first and last legs stand across the legs next to them.
+        let level = [upright(old[0], old[1]), upright(old[n - 1], old[n - 2])];
+        let a = exit(0, level[0], old[0])?;
+        let b = exit(1, level[1], old[n - 1])?;
+        for (at, i, level) in [(a.0, 0, level[0]), (b.0, n - 1, level[1])] {
+            if level {
+                mid[i].1 = at.1;
+            } else {
+                mid[i].0 = at.0;
+            }
+        }
+        if !leaves_well(a.0, mid[0], a.1, 8.) || !leaves_well(b.0, mid[n - 1], b.1, 8.) {
+            return None;
+        }
+        std::iter::once(a.0).chain(mid).chain([b.0]).collect()
+    } else {
+        return None;
+    };
+    let path = corners(&path);
+    (path.len() > 2 && clean(&path, ends, walls)).then_some(path)
+}
+
+/// A connector from a shape to itself goes around one of its corners.
+fn loop_around(b: Box2, ends: [&Exit; 2]) -> Vec<Point> {
+    let out = grown(b, 24.);
+    let place = |e: &Exit, other: Option<PortDir>, prefer: PortDir| {
+        let fixed = (e.from.len() == 1).then(|| e.from[0]);
+        fixed
+            .and_then(|(p, d)| Some((p, d?)))
+            .or_else(|| {
+                let dir = if other == Some(prefer) {
+                    PortDir::East
+                } else {
+                    prefer
+                };
+                let at = e.from.iter().find(|(_, d)| *d == Some(dir))?;
+                Some((at.0, dir))
+            })
+            .unwrap_or(((b.x + b.w, b.center().1), PortDir::East))
+    };
+    let only = |e: &Exit| if e.from.len() == 1 { e.from[0].1 } else { None };
+    let (p, from) = place(ends[0], only(ends[1]), PortDir::East);
+    let (q, to) = place(ends[1], Some(from), PortDir::North);
+    let edge = |p: Point, d: PortDir| match d {
+        PortDir::East => (out.x + out.w, p.1),
+        PortDir::West => (out.x, p.1),
+        PortDir::South => (p.0, out.y + out.h),
+        PortDir::North => (p.0, out.y),
+    };
+    let (s, t) = (edge(p, from), edge(q, to));
+    let level = |d: PortDir| matches!(d, PortDir::East | PortDir::West);
+    let mut path = vec![s];
+    match (level(from), level(to)) {
+        (true, false) => path.push((s.0, t.1)),
+        (false, true) => path.push((t.0, s.1)),
+        (true, true) if s.0 != t.0 => path.extend([(s.0, out.y), (t.0, out.y)]),
+        (false, false) if s.1 != t.1 => {
+            path.extend([(out.x + out.w, s.1), (out.x + out.w, t.1)]);
+        }
+        // Both ends on one side.
+        _ => {}
+    }
+    path.push(t);
+    corners(&path)
+}
+
+impl DiagramPage {
+    /// Route the automatic connectors again that hang on a moved shape, or
+    /// that one now stands on. Gives those that changed.
+    pub(crate) fn rerouted(&self, moved: &HashMap<u64, Box2>) -> Vec<(usize, Vec<Point>)> {
+        if moved.is_empty() || !self.edges.iter().any(|e| e.auto_route) {
+            return Vec::new();
+        }
+        let scene = Scene::new(self, moved);
+        self.edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.auto_route && self.layers[e.layer].editable())
+            .filter(|(_, e)| {
+                [e.from_node, e.to_node]
+                    .iter()
+                    .flatten()
+                    .any(|(id, _)| moved.contains_key(id))
+                    || scene.disturbed(e)
+            })
+            .map(|(i, e)| (i, scene.bends(e)))
+            .filter(|(i, bends)| *bends != self.edges[*i].waypoints)
+            .collect()
+    }
+
+    /// Route the connectors of shapes that were just changed in place.
+    pub(crate) fn settle(&mut self, changed: &[u64]) {
+        if !self.edges.iter().any(|e| e.auto_route) {
+            return;
+        }
+        let moved = self
+            .nodes
+            .iter()
+            .filter(|n| changed.contains(&n.id))
+            .map(|n| (n.id, n.bounds))
+            .collect();
+        for (i, bends) in self.rerouted(&moved) {
+            self.edges[i].waypoints = bends;
+            self.edges[i].local_waypoints = None;
+        }
+    }
+
+    /// This connector with its automatic route, if it has one.
+    pub(crate) fn routed(&self, mut edge: DiagramEdge) -> DiagramEdge {
+        if edge.auto_route {
+            Scene::new(self, &HashMap::new()).route(&mut edge);
+        }
+        edge
+    }
+
+    /// The corners of a connector from one end to the other, without its curves.
+    pub fn outline(&self, edge: &DiagramEdge) -> Vec<(f32, f32)> {
+        let node = |id: u64| self.nodes.iter().find(|n| n.id == id);
+        let sites =
+            [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| node(id)).map(Site::of));
+        let shapes = [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| node(id)));
+        let Met { ends, bends } = met_on(edge, sites.each_ref().map(Option::as_ref));
+        let start = ends[0].map(|e| e.at).or(edge.from_point);
+        let stop = ends[1].map(|e| e.at).or(edge.to_point);
+        let (Some(start), Some(stop)) = (start, stop) else {
+            return Vec::new();
+        };
+        if let (Some(vertical), [Some(a), Some(b)]) = (edge.elbow_vertical, shapes)
+            && !edge.curved
+            && edge.waypoints.len() <= 1
+        {
+            return drawio_elbow(a.bounds, b.bounds, vertical, &edge.waypoints);
+        }
+        let mut path = vec![start];
+        if edge.orthogonal && bends.is_empty() && !edge.curved {
+            let dir = |i: usize| {
+                let (x, y) = ends[i]?.port.drawio_ratio();
+                port_exit_dir(x, y, shapes[i]?.rotation_deg)
+            };
+            let around = |i: usize| sites[i].as_ref().map(Site::around);
+            path.extend(orthogonal_elbows(
+                start,
+                stop,
+                dir(0),
+                dir(1),
+                around(0),
+                around(1),
+            ));
+        } else {
+            path.extend(bends);
+        }
+        path.push(stop);
+        path
+    }
+
+    /// The places where a selected connector can be bent: each bend and the
+    /// middle of each leg.
+    pub fn grips(&self, id: u64) -> Vec<(Grip, (f32, f32))> {
+        let Some(edge) = self.edges.iter().find(|e| e.id == id) else {
+            return Vec::new();
+        };
+        let path = self.outline(edge);
+        let middle = |w: &[Point]| ((w[0].0 + w[1].0) / 2., (w[0].1 + w[1].1) / 2.);
+        if edge.right_angled() {
+            return corners(&path)
+                .windows(2)
+                .enumerate()
+                .filter(|(_, w)| length(w) >= 4.)
+                .map(|(i, w)| {
+                    let upright = (w[0].0 - w[1].0).abs() < (w[0].1 - w[1].1).abs();
+                    (Grip::Segment(i, upright), middle(w))
+                })
+                .collect();
+        }
+        if edge.elbow() {
+            // One part moves: the leg that both ends share.
+            let shared = (path.len().max(2) - 2) / 2;
+            return path
+                .get(shared..shared + 2)
+                .map(|w| (Grip::Bend(0), middle(w)))
+                .into_iter()
+                .collect();
+        }
+        if edge.curved && edge.waypoints.is_empty() {
+            let route = self.route(id).map(|r| r.points).unwrap_or_default();
+            return route
+                .get(route.len() / 2)
+                .map(|p| (Grip::Leg(0), *p))
+                .into_iter()
+                .collect();
+        }
+        let legs = path
+            .windows(2)
+            .enumerate()
+            .filter(|(_, w)| length(w) >= 4.)
+            .map(|(i, w)| (Grip::Leg(i), middle(w)));
+        let bends = edge
+            .waypoints
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (Grip::Bend(i), *p));
+        bends.chain(legs).collect()
+    }
+
+    /// The part of a connector to drag from a place on its line.
+    pub fn grip_at(&self, id: u64, p: (f32, f32), reach: f32) -> Option<Grip> {
+        let edge = self.edges.iter().find(|e| e.id == id)?;
+        let grips = self.grips(id);
+        let far = |q: Point| (p.0 - q.0).hypot(p.1 - q.1);
+        let near = grips
+            .iter()
+            .filter(|(_, at)| far(*at) <= reach)
+            .min_by(|a, b| far(a.1).total_cmp(&far(b.1)))
+            .map(|(grip, _)| *grip);
+        if near.is_some() {
+            return near;
+        }
+        if edge.elbow() {
+            return Some(Grip::Bend(0));
+        }
+        if edge.curved && edge.waypoints.is_empty() {
+            return Some(Grip::Leg(0));
+        }
+        let path = self.outline(edge);
+        let path = if edge.right_angled() {
+            corners(&path)
+        } else {
+            path
+        };
+        let from = |w: &[Point]| {
+            Route {
+                id,
+                points: w.to_vec(),
+            }
+            .distance(p)
+        };
+        let (i, w) = path
+            .windows(2)
+            .enumerate()
+            .min_by(|a, b| from(a.1).total_cmp(&from(b.1)))?;
+        Some(if edge.right_angled() {
+            Grip::Segment(i, (w[0].0 - w[1].0).abs() < (w[0].1 - w[1].1).abs())
+        } else {
+            Grip::Leg(i)
+        })
+    }
+
+    /// A connector with one part dragged to `to`. It settles on the places
+    /// where the line gets straight within `snap`, and Shift (`level`) keeps
+    /// a leg level or upright.
+    pub fn bent(
+        &self,
+        id: u64,
+        grip: Grip,
+        to: (f32, f32),
+        snap: f32,
+        level: bool,
+    ) -> Option<DiagramEdge> {
+        let mut edge = self.edges.iter().find(|e| e.id == id)?.clone();
+        let path = self.outline(&edge);
+        if path.len() < 2 {
+            return None;
+        }
+        let near = |v: f32, places: &mut dyn Iterator<Item = f32>| {
+            places
+                .filter(|p| (p - v).abs() <= snap)
+                .min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
+                .unwrap_or(v)
+        };
+        edge.local_waypoints = None;
+        edge.auto_route = false;
+        if edge.elbow() {
+            edge.waypoints = vec![to];
+            return Some(edge);
+        }
+        if let Grip::Segment(i, upright) = grip {
+            let path = corners(&path);
+            let (a, b) = (*path.get(i)?, *path.get(i + 1)?);
+            let across = |p: &Point| if upright { p.0 } else { p.1 };
+            let old = across(&a);
+            let others = path
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| *k != i && *k != i + 1)
+                .map(|(_, p)| across(p))
+                .chain([old]);
+            let v = near(across(&to), &mut others.collect::<Vec<_>>().into_iter());
+            if (v - old).abs() < 0.01 {
+                return self.edges.iter().find(|e| e.id == id).cloned();
+            }
+            let put = |p: Point| if upright { (v, p.1) } else { (p.0, v) };
+            let mut mid = Vec::with_capacity(path.len() + 2);
+            let last = path.len() - 1;
+            for (k, p) in path.iter().enumerate() {
+                let moves = k == i || k == i + 1;
+                if k > 0 && k < last {
+                    mid.push(if moves { put(*p) } else { *p });
+                    continue;
+                }
+                if !moves {
+                    continue;
+                }
+                // An end leg. A free or fixed end stays: step aside from it.
+                let site = [edge.from_node, edge.to_node][usize::from(k == last)]
+                    .filter(|(_, port)| *port == Port::Floating)
+                    .and_then(|(id, _)| self.nodes.iter().find(|n| n.id == id))
+                    .map(Site::of);
+                let slides = site.is_some_and(|s| {
+                    let r = s.around();
+                    s.border == Border::Box
+                        && s.turn.abs() < 0.01
+                        && if upright {
+                            (r.x..=r.x + r.w).contains(&v)
+                        } else {
+                            (r.y..=r.y + r.h).contains(&v)
+                        }
+                });
+                if slides {
+                    continue;
+                }
+                let toward = if k == 0 { b } else { a };
+                let far = length(&[*p, toward]);
+                let step = STUB.min(far / 3.);
+                let (dx, dy) = ((toward.0 - p.0) / far, (toward.1 - p.1) / far);
+                let aside = (p.0 + dx * step, p.1 + dy * step);
+                if k == 0 {
+                    mid.extend([aside, put(aside)]);
+                } else {
+                    mid.extend([put(aside), aside]);
+                }
+            }
+            if mid.is_empty() {
+                // A straight line between two shapes that slides along both.
+                mid.push(put(((a.0 + b.0) / 2., (a.1 + b.1) / 2.)));
+            }
+            edge.waypoints = tidy(&mid);
+            return Some(edge);
+        }
+        let mut bends = if edge.curved && edge.waypoints.is_empty() {
+            Vec::new()
+        } else {
+            path[1..path.len() - 1].to_vec()
+        };
+        let i = match grip {
+            Grip::Bend(i) if i < bends.len() => i,
+            Grip::Leg(i) if i <= bends.len() => {
+                bends.insert(i, to);
+                i
+            }
+            _ => return None,
+        };
+        let before = if i == 0 { path[0] } else { bends[i - 1] };
+        let after = bends.get(i + 1).copied().unwrap_or(path[path.len() - 1]);
+        let mut at = to;
+        if level {
+            if (at.0 - before.0).abs() < (at.1 - before.1).abs() {
+                at.0 = before.0;
+            } else {
+                at.1 = before.1;
+            }
+        } else {
+            let (dx, dy) = (after.0 - before.0, after.1 - before.1);
+            let long = dx * dx + dy * dy;
+            let t = ((at.0 - before.0) * dx + (at.1 - before.1) * dy) / long.max(0.01);
+            let on = (before.0 + dx * t, before.1 + dy * t);
+            if !edge.curved && (0. ..=1.).contains(&t) && (at.0 - on.0).hypot(at.1 - on.1) <= snap {
+                // Back in line with its neighbours, a bend is no bend.
+                bends.remove(i);
+                edge.waypoints = bends;
+                return Some(edge);
+            }
+            at.0 = near(at.0, &mut [before.0, after.0].into_iter());
+            at.1 = near(at.1, &mut [before.1, after.1].into_iter());
+        }
+        bends[i] = at;
+        edge.waypoints = bends;
+        Some(edge)
+    }
+}
+
+/// The bends of a right-angled line without the ones on straight runs. One
+/// place stays when all lie on one straight line, to say where it runs.
+fn tidy(bends: &[Point]) -> Vec<Point> {
+    let out = corners(bends);
+    if let [a, b] = out[..]
+        && bends.len() > 2
+        && (same((a.0, 0.), (b.0, 0.)) || same((0., a.1), (0., b.1)))
+    {
+        return vec![((a.0 + b.0) / 2., (a.1 + b.1) / 2.)];
+    }
+    out
+}
+
+impl DiagramEdge {
+    pub(crate) fn right_angled(&self) -> bool {
+        self.orthogonal && !self.curved && self.elbow_vertical.is_none()
+    }
+
+    /// draw.io's simple elbow, which has at most one bend.
+    fn elbow(&self) -> bool {
+        self.elbow_vertical.is_some() && !self.curved && self.waypoints.len() <= 1
+    }
+
+    /// Does Rosoom find a way around the shapes for it?
+    pub fn finds_its_way(&self) -> bool {
+        self.auto_route
+    }
+
+    /// Does it have bends that no automatic route made?
+    pub fn bent_by_hand(&self) -> bool {
+        !self.auto_route && !self.waypoints.is_empty()
+    }
+
+    pub fn route_kind(&self) -> RouteKind {
+        if self.curved {
+            RouteKind::Curved
+        } else if self.orthogonal || self.elbow_vertical.is_some() {
+            RouteKind::RightAngled
+        } else {
+            RouteKind::Straight
+        }
+    }
+
+    pub(crate) fn set_kind(&mut self, kind: RouteKind) {
+        if kind == self.route_kind() {
+            return;
+        }
+        if self.auto_route {
+            // These bends were never drawn by hand.
+            self.waypoints.clear();
+            self.local_waypoints = None;
+        }
+        self.auto_route = false;
+        self.curved = kind == RouteKind::Curved;
+        self.orthogonal = kind == RouteKind::RightAngled && self.elbow_vertical.is_none();
+        match kind {
+            RouteKind::Curved => {
+                self.sleek = true;
+                if self.label_color.is_none() {
+                    self.label_color = Some(self.stroke.color);
+                }
+            }
+            RouteKind::RightAngled => {
+                self.sleek = false;
+                self.auto_route = self.orthogonal && self.waypoints.is_empty();
+            }
+            RouteKind::Straight => {
+                self.sleek = false;
+                self.elbow_vertical = None;
+            }
+        }
+    }
+}
+
+impl DiagramPage {
+    /// Whether a connector may change its course when these shapes move.
+    pub fn has_followers(&self, ids: &[u64]) -> bool {
+        if self.edges.is_empty() {
+            return false;
+        }
+        let mut moving = self.below(ids.to_vec());
+        moving.extend(ids);
+        let on = |id: &u64| moving.contains(id);
+        self.edges.iter().any(|e| {
+            e.auto_route
+                || e.group_id.as_ref().is_some_and(on)
+                || [e.from_node, e.to_node]
+                    .iter()
+                    .flatten()
+                    .any(|(id, _)| on(id))
+        })
+    }
+}
+
+impl DiagramSession {
+    fn change_edge(&mut self, page: usize, id: u64, edge: DiagramEdge) -> Result<bool> {
+        let index = self.edge_index(page, id)?;
+        for (x, y) in &edge.waypoints {
+            ensure!(
+                x.is_finite() && y.is_finite() && x.abs() <= MAX_COORD && y.abs() <= MAX_COORD,
+                "bend outside canvas limits"
+            );
+        }
+        ensure!(edge.waypoints.len() <= 1000, "too many bends");
+        let edge = self.pages[page].routed(edge);
+        if edge == self.pages[page].edges[index] {
+            return Ok(false);
+        }
+        self.checkpoint();
+        self.pages[page].edges[index] = edge;
+        Ok(true)
+    }
+
+    /// Drag one part of a connector. See [`DiagramPage::bent`].
+    pub fn bend(
+        &mut self,
+        page: usize,
+        id: u64,
+        grip: Grip,
+        to: (f32, f32),
+        snap: f32,
+        level: bool,
+    ) -> Result<bool> {
+        self.edge_index(page, id)?;
+        let Some(edge) = self.pages[page].bent(id, grip, to, snap, level) else {
+            return Ok(false);
+        };
+        self.change_edge(page, id, edge)
+    }
+
+    /// Take one bend out. A right-angled line closes up over the leg.
+    pub fn remove_bend(&mut self, page: usize, id: u64, grip: Grip) -> Result<bool> {
+        let index = self.edge_index(page, id)?;
+        let mut edge = self.pages[page].edges[index].clone();
+        match grip {
+            Grip::Bend(i) if i < edge.waypoints.len() => {
+                edge.waypoints.remove(i);
+            }
+            Grip::Segment(i, _) => {
+                let path = corners(&self.pages[page].outline(&edge));
+                let mut mid = path[1..path.len().max(2) - 1].to_vec();
+                if mid.len() <= 2 {
+                    return self.reset_route(page, id);
+                }
+                // A leg and one of its corners go. The rest meets again.
+                let i = i.clamp(1, mid.len() - 1);
+                mid.drain(i - 1..=i);
+                edge.waypoints = mid;
+            }
+            _ => return Ok(false),
+        }
+        edge.local_waypoints = None;
+        edge.auto_route = false;
+        self.change_edge(page, id, edge)
+    }
+
+    /// Forget the bends drawn by hand.
+    pub fn reset_route(&mut self, page: usize, id: u64) -> Result<bool> {
+        let index = self.edge_index(page, id)?;
+        let mut edge = self.pages[page].edges[index].clone();
+        edge.waypoints.clear();
+        edge.local_waypoints = None;
+        edge.auto_route = edge.right_angled();
+        self.change_edge(page, id, edge)
+    }
+
+    /// Straight, right-angled or curved. Bends drawn by hand stay.
+    pub fn set_route_kind(&mut self, page: usize, id: u64, kind: RouteKind) -> Result<bool> {
+        let index = self.edge_index(page, id)?;
+        let mut edge = self.pages[page].edges[index].clone();
+        edge.set_kind(kind);
+        self.change_edge(page, id, edge)
+    }
+
+    pub fn set_rounded(&mut self, page: usize, id: u64, rounded: bool) -> Result<bool> {
+        let index = self.edge_index(page, id)?;
+        let mut edge = self.pages[page].edges[index].clone();
+        edge.rounded = Some(rounded);
+        self.change_edge(page, id, edge)
+    }
+
+    /// How a connector passes over the connectors below it.
+    pub fn set_jump(&mut self, page: usize, id: u64, jump: Option<crate::Jump>) -> Result<bool> {
+        let index = self.edge_index(page, id)?;
+        let mut edge = self.pages[page].edges[index].clone();
+        edge.stroke.jump = jump;
+        self.change_edge(page, id, edge)
+    }
+
+    /// The connectors of a drawing as they will be after an edit that is not
+    /// made yet, for showing them while something is dragged.
+    pub fn trial(
+        &self,
+        page: usize,
+        edit: impl FnOnce(&mut DiagramSession) -> Result<()>,
+    ) -> Vec<Route> {
+        let Some(now) = self.pages.get(page) else {
+            return Vec::new();
+        };
+        let mut session = Self::of_page(now.clone());
+        if edit(&mut session).is_err() {
+            return Vec::new();
+        }
+        let next = &session.pages[0];
+        let before: HashMap<u64, &DiagramNode> = now.nodes.iter().map(|n| (n.id, n)).collect();
+        let moved: HashSet<u64> = next
+            .nodes
+            .iter()
+            .filter(|n| before.get(&n.id).is_none_or(|b| b.bounds != n.bounds))
+            .map(|n| n.id)
+            .collect();
+        let changed: HashSet<u64> = next
+            .edges
+            .iter()
+            .zip(&now.edges)
+            .filter(|(e, old)| {
+                e != old
+                    || [e.from_node, e.to_node]
+                        .iter()
+                        .flatten()
+                        .any(|(id, _)| moved.contains(id))
+            })
+            .map(|(e, _)| e.id)
+            .collect();
+        resolve_connectors(next, Some(&changed), false)
+            .into_iter()
+            .filter_map(ResolvedConnector::route)
+            .collect()
+    }
+}

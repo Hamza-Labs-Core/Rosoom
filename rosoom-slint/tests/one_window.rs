@@ -326,6 +326,7 @@ fn nothing_can_change_or_save_a_view_only_drawing() {
         Command::Front,
         Command::Back,
         Command::StartArrow,
+        Command::SelectLines,
         Command::Left,
         Command::Copy,
         Command::Cut,
@@ -448,7 +449,7 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
     for gone in [
         "Select",
         "Shape",
-        "Curved connector",
+        "Connector",
         "Undo",
         "Delete",
         "Grid",

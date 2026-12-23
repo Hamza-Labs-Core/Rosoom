@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Outlines of draw.io's general, flowchart and basic shapes that depend on
-//! values in the style, or that have no ECMA counterpart.
+//! values in the style, or that have no ECMA counterpart. The proportions and
+//! the meaning of those values follow draw.io (https://github.com/jgraph/drawio),
+//! which is licensed under the Apache License 2.0; see packaging/KUBERNETES-LICENSE.txt.
 use super::*;
 
 type Point = (f32, f32);
@@ -758,7 +760,7 @@ pub(crate) fn draw<'a>(
             p.from(0., h / 2.).to(w, h / 2.).stroke();
         }
         ("waypoint", _) => {
-            let s = num("size", 6.).clamp(0.1, short.max(0.1));
+            let s = (num("size", 6.) - 2.).clamp(0.1, short.max(0.1));
             p.oval((w - s) / 2., (h - s) / 2., s, s).fill();
         }
         (_, "annotation_1") => {
@@ -1455,6 +1457,17 @@ pub(crate) fn tint(raw: &str, index: usize, layer: &mut Shape) {
             }
         }
         _ => {}
+    }
+}
+
+/// A waypoint is a dot in the colour of its line, whatever its fill is. The
+/// line goes around it twice as wide, as in draw.io.
+pub(crate) fn dot(raw: &str, layer: &mut Shape) {
+    if shapes::key(raw) == "waypoint" {
+        layer.fill = layer.stroke.as_ref().map(|s| Fill::Solid(s.color));
+        if let Some(line) = &mut layer.stroke {
+            line.width *= 2.;
+        }
     }
 }
 

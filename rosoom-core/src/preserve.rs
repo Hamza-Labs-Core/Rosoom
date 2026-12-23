@@ -190,8 +190,11 @@ fn style_parts(style: &str) -> BTreeMap<&str, &str> {
         .collect()
 }
 fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
+    let moved = |end: &str| old.attribute(end) != new.attribute(end);
     if old.attribute("style") == new.attribute("style")
         && old.attribute("value") == new.attribute("value")
+        && !moved("source")
+        && !moved("target")
     {
         return;
     }
@@ -215,8 +218,35 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
     {
         delta.insert("html", Some("0"));
     }
+    // One opacity for the whole connector would still count for its line, and
+    // draw.io multiplies the two.
+    let source = style_parts(input);
+    if cell.attribute("edge") == Some("1") && source.contains_key("opacity") {
+        if delta.contains_key("strokeOpacity") {
+            delta.insert("opacity", None);
+            if let Some(v) = b.get("textOpacity") {
+                delta.insert("textOpacity", Some(v));
+            }
+        } else if delta.get("textOpacity") == Some(&None) {
+            delta.insert("textOpacity", Some("100"));
+        }
+    }
+    // An end that was moved drops all that the file said about its old place,
+    // also what had no meaning while that end was free.
+    for (end, prefix) in [("source", "exit"), ("target", "entry")] {
+        if moved(end) || delta.keys().any(|k| k.starts_with(prefix)) {
+            let old = style_parts(input).into_keys();
+            for key in old.filter(|k| k.starts_with(prefix)) {
+                delta.entry(key).or_insert(b.get(key).copied());
+            }
+        }
+    }
     if delta.is_empty() {
         return;
+    }
+    if delta.get("edgeStyle").is_some_and(Option::is_some) {
+        // It would keep the new way of the connector out of use.
+        delta.insert("noEdgeStyle", None);
     }
     let mut result = String::new();
     for part in input.split_inclusive(';') {
@@ -287,8 +317,11 @@ fn update_geometry(
     let Some(g) = geometry(cell) else {
         return append_children(changes, cell, &local_points(b, offset)?);
     };
+    // A place along a connector does not depend on where its parent is.
+    let relative = b.attribute("relative") == Some("1");
     for k in ["x", "y", "width", "height"] {
         let shift = match k {
+            _ if relative => 0.,
             "x" => offset.0,
             "y" => offset.1,
             _ => 0.,
@@ -298,7 +331,7 @@ fn update_geometry(
         }
     }
     let mut added = String::new();
-    for role in ["sourcePoint", "targetPoint", "points"] {
+    for role in ["sourcePoint", "targetPoint", "points", "offset"] {
         fn child<'a, 'b>(n: Node<'a, 'b>, role: &str) -> Option<Node<'a, 'b>> {
             n.children().find(|v| v.attribute("as") == Some(role))
         }
@@ -307,7 +340,8 @@ fn update_geometry(
         if previous == next.map(raw) && !reparented {
             continue;
         }
-        let local = next.map(|v| local_points(v, offset)).transpose()?;
+        let shift = if role == "offset" { (0., 0.) } else { offset };
+        let local = next.map(|v| local_points(v, shift)).transpose()?;
         let current = local.as_deref();
         if let Some(existing) = child(g, role) {
             changes.push((existing.range(), current.unwrap_or("").to_owned()));
@@ -571,6 +605,8 @@ impl Source {
             doc.descendants()
                 .filter(|n| n.has_tag_name("mxCell") && n.attribute("vertex") == Some("1"))
                 .filter_map(|n| n.attribute("id").map(str::to_owned))
+                // Labels go with their connector, not with the order of shapes.
+                .filter(|id| !id.starts_with('l'))
                 .collect::<Vec<_>>()
         };
         if vertex_keys(&before) == vertex_keys(current) {
@@ -579,7 +615,8 @@ impl Source {
         let ordered: Vec<_> = current
             .descendants()
             .filter(|n| n.has_tag_name("mxCell") && n.attribute("vertex") == Some("1"))
-            .filter_map(|c| ids.get(c.attribute("id")?).map(String::as_str))
+            .filter_map(|c| ids.get(c.attribute("id").filter(|id| !id.starts_with('l'))?))
+            .map(String::as_str)
             .collect();
         reorder(&xml, &ordered)
     }

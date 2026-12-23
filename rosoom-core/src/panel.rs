@@ -184,8 +184,14 @@ fn style(key: &str) -> String {
         "doubleEllipse" => return "ellipse;shape=doubleEllipse;whiteSpace=wrap;".into(),
         "lineEllipse" | "mxgraph.flowchart.sequential_data" => "perimeter=ellipsePerimeter;",
         "mxgraph.flowchart.on-page_reference" => "perimeter=ellipsePerimeter;",
+        // Too narrow to break a label at its width.
         "curlyBracket" => {
-            "rounded=1;labelPosition=left;verticalLabelPosition=middle;align=right;verticalAlign=middle;"
+            return "shape=curlyBracket;rounded=1;labelPosition=left;verticalLabelPosition=middle;align=right;verticalAlign=middle;whiteSpace=nowrap;".into();
+        }
+        "orEllipse" | "sumEllipse" => {
+            return format!(
+                "shape={key};perimeter=ellipsePerimeter;verticalLabelPosition=bottom;verticalAlign=top;whiteSpace=nowrap;"
+            );
         }
         "line" => return "line;verticalLabelPosition=bottom;verticalAlign=top;".into(),
         "mxgraph.arrows2.arrow" => "dy=0.6;dx=40;notch=15;",
@@ -195,7 +201,7 @@ fn style(key: &str) -> String {
         "mxgraph.basic.roundRectCallout" => "dx=30;dy=15;size=5;boundedLbl=1;",
         "mxgraph.basic.octagon2" => "dx=15;",
         // Nothing fits inside these, so the label goes below as in draw.io.
-        "orEllipse" | "sumEllipse" | "mxgraph.basic.donut" | "mxgraph.basic.no_symbol" => {
+        "mxgraph.basic.donut" | "mxgraph.basic.no_symbol" => {
             "perimeter=ellipsePerimeter;verticalLabelPosition=bottom;verticalAlign=top;"
         }
         "collate"
@@ -240,7 +246,8 @@ pub fn size(key: &str) -> Option<(f32, f32)> {
         "or" | "xor" | "datastore" => (80., 80.),
         "card" => (100., 80.),
         "mxgraph.flowchart.parallel_mode" => (95., 40.),
-        "mxgraph.flowchart.on-page_reference" | "orEllipse" | "sumEllipse" => (70., 70.),
+        "mxgraph.flowchart.on-page_reference" => (100., 100.),
+        "orEllipse" | "sumEllipse" => (70., 70.),
         "cross"
         | "corner"
         | "tee"

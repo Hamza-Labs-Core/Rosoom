@@ -14,12 +14,12 @@ fn expand_rect(acc: Option<sk::Rect>, r: sk::Rect) -> Option<sk::Rect> {
     })
 }
 
-fn pad_rect(r: sk::Rect, pad: f32) -> Option<sk::Rect> {
+fn pad_rect(r: sk::Rect, before: f32, after: f32) -> Option<sk::Rect> {
     sk::Rect::from_ltrb(
-        r.left() - pad,
-        r.top() - pad,
-        r.right() + pad,
-        r.bottom() + pad,
+        r.left() - before,
+        r.top() - before,
+        r.right() + after,
+        r.bottom() + after,
     )
 }
 
@@ -102,7 +102,15 @@ fn items_bounds(
                     .as_ref()
                     .filter(|st| st.width > 0. && st.color[3] > 0)
                 {
-                    pad_rect(r, st.width * 0.5 + 1.0)
+                    let pad = st.width * 0.5 + 1.;
+                    // draw.io's pictures leave more after a thin border than before
+                    // it, so a 1 px border still falls on whole pixels.
+                    let after = if marker_margin {
+                        pad.max(3.5 - pad)
+                    } else {
+                        pad
+                    };
+                    pad_rect(r, pad, after)
                 } else {
                     (!matches!(s.fill, None | Some(Fill::Solid([_, _, _, 0])))).then_some(r)
                 }

@@ -1,6 +1,10 @@
 Kubernetes resource icons (kubernetes/community, icons)
 https://github.com/kubernetes/community/tree/b7bb7d7c98dbdd362c4c4a631c1c1046ff404617/icons
 
+Proportions of the general, arrow, basic and flowchart shapes (draw.io, jgraph)
+https://github.com/jgraph/drawio
+The shapes were written again for Rosoom and changed.
+
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/

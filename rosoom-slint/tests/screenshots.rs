@@ -6,7 +6,7 @@
 //!
 //! Arabic and English, dark and light, and a tooltip on a toolbar button.
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
-use rosoom_slint::{EditorWindow, Gesture, editor, finish_painting};
+use rosoom_slint::{EditorWindow, Field, Gesture, editor, finish_painting};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
 use std::{path::Path, time::Duration};
@@ -181,7 +181,7 @@ fn screenshots() {
         }
         ui.window().dispatch_event(WindowEvent::PointerExited);
         ui.set_rtl(true);
-        if hover(&ui, &["موصل منحنٍ"]) {
+        if hover(&ui, &["موصل"]) {
             save(&ui, &dir.join("editor-ar-light-tooltip.png"));
         }
         ui.window().dispatch_event(WindowEvent::PointerExited);
@@ -784,6 +784,374 @@ fn gallery_window() {
                 capture(&ui, &dir.join(format!("{locale}-{mode}-{}.png", t.id)));
                 ui.invoke_open_templates();
             }
+            ui.hide().unwrap();
+        }
+    }
+}
+
+/// The Text section of the panel: one shape, the list of fonts, a changed
+/// label and several shapes.
+#[test]
+#[ignore = "writes label previews; set ROSOOM_SHOTS"]
+fn letter_states() {
+    use rosoom_slint::Command;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            if !dark {
+                file.push("light");
+            }
+            let ui = editor(Some(&file.join(name))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-text-{state}-{theme}.png")),
+                );
+            };
+            let x = if rtl { 1010. - 194. } else { 194. };
+            ui.invoke_pointer(Gesture::Down, x, 100., false);
+            ui.invoke_pointer(Gesture::Up, x, 100., false);
+            assert!(ui.get_selection().letters);
+            shot("shape");
+            ui.invoke_command(Command::Fonts);
+            assert!(ui.get_fonts_open());
+            shot("fonts");
+            ui.set_fonts_open(false);
+            ui.invoke_edit(Field::Font, "Times New Roman".into());
+            ui.invoke_edit(Field::TextSize, "20".into());
+            ui.invoke_edit(Field::TextAlign, if rtl { "2" } else { "0" }.into());
+            ui.invoke_command(Command::Italic);
+            ui.invoke_command(Command::Underline);
+            shot("changed");
+            ui.invoke_command(Command::SelectAll);
+            shot("several");
+            ui.hide().unwrap();
+        }
+    }
+}
+
+/// A photo to insert: hills under an evening sky.
+fn view_photo(path: &Path) {
+    use rosoom_render::sk;
+    let (w, h) = (1200u32, 800u32);
+    let mut pix = sk::Pixmap::new(w, h).unwrap();
+    for (i, dot) in pix.pixels_mut().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32, (i as u32 / w) as f32);
+        // Each range of hills is nearer and darker than the last.
+        let mut color = {
+            let t = y / h as f32;
+            [40. + 190. * t, 84. + 110. * t, 140. + 40. * t]
+        };
+        let sun = ((x - 820.).powi(2) + (y - 300.).powi(2)).sqrt();
+        if sun < 62. {
+            color = [255., 226., 170.];
+        }
+        for (n, (base, tall, wide)) in [(430., 70., 210.), (530., 60., 150.), (650., 50., 260.)]
+            .into_iter()
+            .enumerate()
+        {
+            let phase = n as f32 * 1.9;
+            let ridge = base
+                - tall * (x / wide + phase).sin()
+                - tall * 0.4 * (x / (wide * 0.37) + phase * 2.).sin();
+            if y > ridge {
+                color = [[88., 112., 146.], [52., 78., 112.], [26., 46., 72.]][n];
+            }
+        }
+        let [r, g, b] = color.map(|c| c as u8);
+        *dot = sk::PremultipliedColorU8::from_rgba(r, g, b, 255).unwrap();
+    }
+    pix.save_png(path).unwrap();
+}
+
+/// Every state of a picture, at 2x.
+#[test]
+#[ignore = "writes picture previews; set ROSOOM_SHOTS"]
+fn picture_states() {
+    use rosoom_slint::Command;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    let temp = tempfile::tempdir().unwrap();
+    let photo = temp.path().join("view.png");
+    view_photo(&photo);
+    for (locale, rtl, caption) in [("en", false, "Site north"), ("ar", true, "الموقع الشمالي")]
+    {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-picture-{state}-{theme}.png")),
+                );
+            };
+            let files = slint::VecModel::from(vec![photo.to_str().unwrap().into()]);
+            ui.invoke_drop_files(slint::ModelRc::new(files), -1., -1.);
+            assert!(ui.get_error().is_empty() && ui.get_selection().picture);
+            ui.invoke_edit(Field::Label, caption.into());
+            shot("inserted");
+            ui.invoke_command(Command::Crop);
+            let b = ui.get_crop_part();
+            let (right, bottom) = (b.left + b.w, b.top + b.h);
+            ui.invoke_pointer(Gesture::Down, b.left, b.top, false);
+            ui.invoke_pointer(Gesture::Up, b.left + 130., b.top + 40., false);
+            ui.invoke_pointer(Gesture::Down, right, bottom, false);
+            ui.invoke_pointer(Gesture::Up, right - 60., bottom - 70., false);
+            shot("cropping");
+            ui.invoke_command(Command::Crop);
+            assert!(ui.get_selection().cropped);
+            shot("cropped");
+            ui.invoke_edit(Field::Rotation, "20".into());
+            ui.invoke_command(Command::Crop);
+            shot("turned-cropping");
+            ui.hide().unwrap();
+        }
+    }
+}
+
+/// Even gaps, equal sizes, flips and turned selections, at 2x.
+#[test]
+#[ignore = "writes arranging previews; set ROSOOM_SHOTS"]
+fn arrange_states() {
+    use rosoom_slint::Command;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, names) in [
+        ("en", false, ["Orders", "Payments", "Delivery", "Archive"]),
+        ("ar", true, ["الطلبات", "المدفوعات", "التوصيل", "الأرشيف"]),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-arrange-{state}-{theme}.png")),
+                );
+            };
+            for (name, [x, y, w, h]) in names.iter().zip([
+                [80, 100, 130, 70],
+                [310, 100, 130, 70],
+                [600, 240, 130, 70],
+                [120, 320, 170, 90],
+            ]) {
+                ui.invoke_insert(0);
+                for (field, value) in [
+                    (Field::Width, w),
+                    (Field::Height, h),
+                    (Field::X, x),
+                    (Field::Y, y),
+                ] {
+                    ui.invoke_edit(field, value.to_string().into());
+                }
+                ui.invoke_edit(Field::Label, (*name).into());
+            }
+            let click = |x: f32, y: f32, more: bool| {
+                ui.invoke_pointer(Gesture::Down, x, y, more);
+                ui.invoke_pointer(Gesture::Up, x, y, more);
+            };
+            // Beside two others: the gaps are equal, and the tops are level.
+            click(665., 275., false);
+            ui.invoke_pointer(Gesture::Down, 665., 275., false);
+            ui.invoke_pointer(Gesture::Drag, 608., 137., false);
+            assert_eq!(ui.get_measures().row_count(), 2);
+            shot("equal-gaps");
+            ui.invoke_pointer(Gesture::Up, 608., 137., false);
+            // Pulled to the size of another shape.
+            click(165., 365., false);
+            ui.invoke_pointer(Gesture::Down, 290., 410., false);
+            ui.invoke_pointer(Gesture::Drag, 253., 410., false);
+            shot("equal-size");
+            ui.invoke_pointer(Gesture::Up, 253., 410., false);
+            click(145., 135., false);
+            click(375., 135., true);
+            click(605., 135., true);
+            assert!(ui.get_selection().can_spread && ui.get_selection().can_match);
+            shot("several");
+            click(375., 135., false);
+            ui.invoke_edit(Field::Rotation, "30".into());
+            shot("turned");
+            ui.invoke_command(Command::Cancel);
+            // A triangle that points right, and its mirror image below it.
+            for (y, flipped) in [(460, false), (570, true)] {
+                ui.invoke_place_shape("triangle".into(), false, 0., 0.);
+                ui.invoke_edit(Field::X, "340".into());
+                ui.invoke_edit(Field::Y, y.to_string().into());
+                if flipped {
+                    ui.invoke_command(Command::FlipAcross);
+                }
+            }
+            assert!(ui.get_error().is_empty(), "{}", ui.get_error());
+            shot("flipped");
+            ui.hide().unwrap();
+        }
+    }
+}
+
+/// Every state of drawing and attaching a connector, at 2x.
+#[test]
+#[ignore = "writes connector previews; set ROSOOM_SHOTS"]
+fn connector_states() {
+    use rosoom_slint::Command;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            if !dark {
+                file.push("light");
+            }
+            let ui = editor(Some(&file.join(name))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let x = |x: f32| if rtl { 1010. - x } else { x };
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-connect-{state}-{theme}.png")),
+                );
+            };
+            let point = |i: usize| {
+                let p = ui.get_ports().row_data(i).unwrap();
+                (p.x, p.y)
+            };
+            // The points of the shape under the pointer: up, right, down, left.
+            ui.invoke_pointer(Gesture::Hover, x(194.), 100., false);
+            assert!(ui.get_ports().row_count() >= 4);
+            shot("points");
+            let from = point(2);
+            ui.invoke_pointer(Gesture::Down, from.0, from.1, false);
+            ui.invoke_pointer(Gesture::Drag, x(560.), 110., false);
+            assert!(ui.get_link_target().w > 0.);
+            shot("floating");
+            let to = point(2);
+            ui.invoke_pointer(Gesture::Drag, to.0, to.1, false);
+            assert!(ui.get_hot_port() >= 0);
+            shot("fixed");
+            ui.invoke_pointer(Gesture::Up, to.0, to.1, false);
+            assert!(ui.get_selection().edge);
+            shot("ends");
+            ui.invoke_command(Command::Undo);
+            ui.invoke_pointer(Gesture::Hover, x(194.), 100., false);
+            let from = point(2);
+            ui.invoke_pointer(Gesture::Down, from.0, from.1, false);
+            ui.invoke_pointer(Gesture::Up, x(420.), 330., false);
+            assert!(ui.get_offer_open());
+            shot("offer");
+            ui.invoke_command(Command::Undo);
+            ui.invoke_pointer(Gesture::Down, x(194.), 100., false);
+            ui.invoke_pointer(Gesture::Up, x(194.), 100., false);
+            assert_eq!(ui.get_side_arrows().row_count(), 4);
+            shot("arrows");
+            ui.invoke_command(Command::Link);
+            assert!(ui.invoke_navigate(rosoom_slint::Nav::Next, false));
+            shot("keyboard");
+            // Bending: a straight, a right-angled and a curved connector.
+            ui.invoke_command(Command::Cancel);
+            ui.invoke_command(Command::Select);
+            ui.invoke_pointer(Gesture::Hover, x(194.), 100., false);
+            let from = point(2);
+            ui.invoke_pointer(Gesture::Down, from.0, from.1, false);
+            ui.invoke_pointer(Gesture::Drag, x(560.), 110., false);
+            let to = point(2);
+            ui.invoke_pointer(Gesture::Up, to.0, to.1, false);
+            for (state, kind, look) in [
+                ("angled", Command::RouteAngled, 2.),
+                ("curved", Command::RouteCurved, 0.),
+                ("straight", Command::RouteStraight, 0.),
+            ] {
+                ui.invoke_command(kind);
+                ui.invoke_pointer(Gesture::Leave, 0., 0., false);
+                shot(&format!("route-{state}"));
+                let handle = ui
+                    .get_bends()
+                    .iter()
+                    .filter(|b| b.length == look)
+                    .max_by(|a, b| a.y.total_cmp(&b.y));
+                let Some(handle) = handle else {
+                    panic!("no handle on the {state} connector");
+                };
+                ui.invoke_pointer(Gesture::Down, handle.x, handle.y, false);
+                ui.invoke_pointer(Gesture::Drag, handle.x + 30., handle.y + 50., false);
+                shot(&format!("bend-{state}"));
+                ui.invoke_pointer(Gesture::Up, handle.x + 30., handle.y + 50., false);
+                shot(&format!("bent-{state}"));
+                ui.invoke_command(Command::RouteReset);
+            }
+            // Labels and looks: typing, dragging, arrowheads, several lines.
+            ui.invoke_command(Command::RouteCurved);
+            let key = |text: slint::SharedString| {
+                let window = ui.window();
+                window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+                window.dispatch_event(WindowEvent::KeyReleased { text });
+            };
+            for letter in (if rtl { "نسخة 2" } else { "Copy 2" }).chars() {
+                key(letter.into());
+            }
+            assert!(ui.get_typing_open());
+            shot("label-typing");
+            key(slint::platform::Key::Return.into());
+            shot("label");
+            let held = ui.get_label_boxes().row_data(0).unwrap();
+            let (hx, hy) = (held.left + held.w / 2., held.top + held.h / 2.);
+            ui.invoke_pointer(Gesture::Down, hx, hy, false);
+            ui.invoke_pointer(Gesture::Drag, hx + 60., hy + 24., false);
+            assert!(!ui.get_held_label().is_empty());
+            shot("label-held");
+            ui.invoke_pointer(Gesture::Up, hx + 60., hy + 24., false);
+            shot("label-moved");
+            ui.invoke_command(Command::EndArrow);
+            assert_eq!(ui.get_heads_open(), 2);
+            shot("heads");
+            ui.invoke_choose_head(false, 11);
+            shot("head");
+            ui.invoke_command(Command::SelectLines);
+            assert!(ui.get_selection().lines > 2);
+            shot("several");
             ui.hide().unwrap();
         }
     }
