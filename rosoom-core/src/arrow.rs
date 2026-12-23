@@ -190,6 +190,8 @@ pub struct PlacedLabel {
     pub gap: Option<Box2>,
     /// Estimated tight text dimensions `(width, height)` in CSS px.
     pub text_size: (f32, f32),
+    /// The label covers nearly the whole line, and is on it all the same.
+    pub short: bool,
 }
 
 /// Estimate tight visual text width & height for single- or multi-line Arabic/English labels.
@@ -244,7 +246,7 @@ fn rect_overlap_area(a: Box2, b: Box2) -> f32 {
 /// Exact analytical Liang-Barsky clip of line segment `a -> b` against axis-aligned box `r`.
 /// Returns `Some((t_enter, t_exit))` with `0.0 <= t_enter <= t_exit <= 1.0` if the segment
 /// intersects `r`, or `None` otherwise.
-fn segment_clip_aabb(a: (f32, f32), b: (f32, f32), r: Box2) -> Option<(f32, f32)> {
+pub(crate) fn segment_clip_aabb(a: (f32, f32), b: (f32, f32), r: Box2) -> Option<(f32, f32)> {
     let dx = b.0 - a.0;
     let dy = b.1 - a.1;
     let mut t0 = 0.0f32;
@@ -699,6 +701,7 @@ pub fn place_edge_label_indexed(
             center: p,
             gap: None,
             text_size: (tw, th),
+            short: false,
         };
     }
     let arc = flatten_connector(points, stroke.curve);
@@ -708,6 +711,7 @@ pub fn place_edge_label_indexed(
             center: points[0],
             gap: None,
             text_size: (tw, th),
+            short: false,
         };
     }
 
@@ -766,9 +770,9 @@ pub fn place_edge_label_indexed(
     if !stroke.sleek {
         return PlacedLabel {
             center: mid,
-            gap: (stroke.width > 0.0 && shaft_len > 1.0 && visible_len >= shaft_len * 0.20)
-                .then_some(gap_box),
+            gap: (stroke.width > 0.0 && shaft_len > 1.0).then_some(gap_box),
             text_size: (tw, th),
+            short: visible_len < shaft_len * 0.20,
         };
     }
 
@@ -829,6 +833,7 @@ pub fn place_edge_label_indexed(
             center: mid,
             gap: Some(gap_box),
             text_size: (tw, th),
+            short: false,
         };
     }
 
@@ -935,6 +940,7 @@ pub fn place_edge_label_indexed(
         center: best_center,
         gap: best_gap,
         text_size: (tw, th),
+        short: false,
     }
 }
 
@@ -2273,14 +2279,10 @@ pub(crate) fn build_geometry(
 
     let mut intervals = subtract_label_gap(&arc, shaft_s0, shaft_s1, stroke.label_gap);
     for gap in &stroke.gaps {
-        let left: Vec<_> = intervals
+        intervals = intervals
             .iter()
             .flat_map(|&(a, b)| subtract_label_gap(&arc, a, b, Some(*gap)))
             .collect();
-        // A label never hides nearly the whole line.
-        if left.iter().map(|(a, b)| b - a).sum::<f32>() >= (shaft_s1 - shaft_s0) * 0.2 {
-            intervals = left;
-        }
     }
     let jumps = jump_spans(&arc, stroke, &intervals);
     let intervals = cut_spans(intervals, &jumps);
@@ -2529,6 +2531,19 @@ mod tests {
         s.width = 6.0;
         let (l6, w6) = head_dimensions(Arrow::Block, None, &s);
         assert!((l6 - 24.0).abs() < 0.05 && (w6 - 19.2).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_label_as_long_as_its_line_is_not_struck_through() {
+        let placed = place_edge_label(
+            &[(0.0, 50.0), (60.0, 50.0)],
+            &Stroke::default(),
+            "Copy 2",
+            14.0,
+            &[],
+            &[],
+        );
+        assert!(placed.short && placed.gap.is_some(), "{placed:?}");
     }
 
     #[test]

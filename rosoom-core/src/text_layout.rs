@@ -4,7 +4,49 @@ use crate::{Anchor, Box2, TextBox};
 use anyhow::{Result, ensure};
 use nosos_text::{Line, Options, Span, Style};
 
+thread_local! {
+    /// Widths of short texts: the same labels are measured for every frame.
+    static WIDTHS: std::cell::RefCell<std::collections::HashMap<Key, f32>> =
+        std::cell::RefCell::default();
+}
+type Key = (String, String, u32, bool, bool, Option<bool>);
+
 impl TextBox {
+    /// The width of its longest line without wrapping, as it is drawn.
+    pub(crate) fn natural_width(&self) -> f32 {
+        let measure = || {
+            let free = TextBox {
+                bounds: Box2::new(0., 0., 100000., 100000.),
+                insets: [0.; 4],
+                no_wrap: true,
+                ellipsize: false,
+                ..self.clone()
+            };
+            free.shaped_lines()
+                .ok()
+                .and_then(|lines| lines.iter().map(|l| l.width).reduce(f32::max))
+                .filter(|w| w.is_finite() && *w > 0.)
+                .unwrap_or_else(|| crate::arrow::estimate_label_size(&self.text, self.size).0)
+        };
+        if !self.runs.is_empty() || self.text.len() > 256 {
+            return measure();
+        }
+        let key = (
+            self.text.clone(),
+            self.font.to_string(),
+            self.size.to_bits(),
+            self.bold,
+            self.italic,
+            self.rtl,
+        );
+        WIDTHS.with_borrow_mut(|widths| {
+            if widths.len() > 4096 {
+                widths.clear();
+            }
+            *widths.entry(key).or_insert_with(measure)
+        })
+    }
+
     pub fn content_box(&self) -> Box2 {
         let [l, top, r, bottom] = self.insets;
         Box2::new(

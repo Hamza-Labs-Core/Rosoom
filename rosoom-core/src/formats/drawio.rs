@@ -326,10 +326,15 @@ fn alignment(st: &Style) -> (Align, Anchor) {
 /// The part of a connector's style that says how its own label hangs. Empty
 /// for one with its middle on the line.
 fn hang_style(st: &Style) -> String {
+    let bare = if st.get("labelBackgroundColor") == Some(&"none") {
+        "labelBackgroundColor=none;"
+    } else {
+        ""
+    };
     if turned(st) || alignment(st) == Default::default() {
-        return String::new();
+        return bare.into();
     }
-    [
+    let hang: String = [
         "align",
         "verticalAlign",
         "spacing",
@@ -340,7 +345,8 @@ fn hang_style(st: &Style) -> String {
     ]
     .iter()
     .filter_map(|k| Some(format!("{k}={};", st.get(k)?)))
-    .collect()
+    .collect();
+    hang + bare
 }
 /// The size and ink of a further label of a connector that names none.
 pub(crate) fn label_defaults(source: &str, sleek: bool) -> (f32, Color) {
@@ -536,7 +542,8 @@ fn edge_label(
             self_edge_idx,
         );
         if label_visible && stroke.label_gap.is_none() {
-            stroke.label_gap = placed.gap;
+            let whole = placed.short && st.get("labelBackgroundColor") == Some(&"none");
+            stroke.label_gap = placed.gap.filter(|_| !whole);
             cuts = true;
         }
         placed.center
@@ -553,7 +560,18 @@ fn edge_label(
     );
     let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
     if centered_on_line && stroke.sleek {
-        w = w.max(tw + 12.0);
+        let look = TextBox {
+            text: text.clone(),
+            runs: runs.clone(),
+            size: font_size,
+            font: (*st.get("fontFamily").unwrap_or(&"Alexandria")).into(),
+            bold: st
+                .get("fontStyle")
+                .and_then(|v| v.parse::<u8>().ok())
+                .is_some_and(|v| v & 1 != 0),
+            ..Default::default()
+        };
+        w = w.max(look.natural_width().max(tw) + 12.0);
         h = h.max(th + 8.0);
     } else {
         h = h.max(th);
@@ -570,16 +588,6 @@ fn edge_label(
     };
     let before_len = p.items.len();
     caption_with_default_size(p, bounds, (text, runs), &st, default_fs)?;
-    // The line is cut where the letters are.
-    if cuts
-        && let Some(Item::Text(t)) = p.items[before_len..].last()
-        && (t.align, t.anchor) != Default::default()
-        && let Some(gap) = &mut stroke.label_gap
-    {
-        let (x, y) = crate::edit::letters(t).center();
-        gap.x += x - a;
-        gap.y += y - b;
-    }
     // draw.io breaks a line's label only where the file says so.
     let wrap = stroke.sleek || st.get("whiteSpace") == Some(&"wrap");
     for item in &mut p.items[before_len..] {
@@ -594,6 +602,21 @@ fn edge_label(
                     t.color[..3].copy_from_slice(&INK[..3]);
                 }
             }
+        }
+    }
+    // The line is cut where the letters are.
+    if label_visible && let Some(Item::Text(t)) = p.items[before_len..].last() {
+        let pad = if stroke.sleek {
+            4.0 + stroke.width * 0.5
+        } else {
+            1.0
+        };
+        let b = crate::edit::letters(t);
+        let room = Box2::new(b.x - pad, b.y - pad, b.w + 2. * pad, b.h + 2. * pad);
+        if cuts {
+            stroke.label_gap = stroke.label_gap.map(|_| room);
+        } else if st.get("labelBackgroundColor") != Some(&"none") {
+            stroke.gaps.push(room);
         }
     }
     Ok(())
@@ -1427,7 +1450,8 @@ fn model(
     };
     let spatial = need_spatial.then(|| crate::arrow::SpatialIndex::new(&node_boxes, &edge_slices));
 
-    let mut staged_captions: Vec<(Option<Box2>, Vec<Item>)> = Vec::with_capacity(staged.len());
+    let mut staged_captions: Vec<(Option<Box2>, Vec<Box2>, Vec<Item>)> =
+        Vec::with_capacity(staged.len());
     for (idx, e) in staged.iter().enumerate() {
         let id = field(e.cell, "id").unwrap_or("");
         let mut captions = Page::new("", 1., 1.);
@@ -1460,13 +1484,14 @@ fn model(
                 );
             }
         }
-        staged_captions.push((st_tmp.label_gap, captions.items));
+        staged_captions.push((st_tmp.label_gap, st_tmp.gaps, captions.items));
     }
     drop(spatial);
     drop(edge_slices);
 
-    for (mut e, (gap, caption_items)) in staged.into_iter().zip(staged_captions) {
+    for (mut e, (gap, gaps, caption_items)) in staged.into_iter().zip(staged_captions) {
         e.stroke.label_gap = gap;
+        e.stroke.gaps = gaps;
         if e.stroke.width > 0.0 {
             p.items.push(Item::Connector {
                 points: e.points,
