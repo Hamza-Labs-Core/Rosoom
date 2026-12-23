@@ -59,19 +59,31 @@ fn everyday_actions_in_a_large_drawing() {
         });
         assert_eq!(ui.get_dark(), dark);
         println!("speed frame-{name} {frame:.3}");
-        let (mut x, mut y) = (40., 30.);
+        // Another shape each time, far from the last one: a selected shape is
+        // so small here that its resize handles cover it. It goes half a
+        // column on, or the guides would pull it back into its place.
+        let mut column = 0;
         let moved = best(6, || {
-            let left = ui.get_selection().left;
+            column += 7;
+            let (left, top) = (column as f32 * 98. + 10., 990.);
+            let (x, y) = (left + 35., top + 25.);
             ui.invoke_pointer(Gesture::Down, x, y, false);
+            let before = ui.get_selection();
+            assert!(
+                before.node && (before.left - left).abs() < 1. && (before.top - top).abs() < 1.,
+                "pressed the shape at {left}, {top}, not {before:?}"
+            );
             let start = Instant::now();
             for i in 1..=20 {
-                ui.invoke_pointer(Gesture::Drag, x + i as f32, y, false);
+                ui.invoke_pointer(Gesture::Drag, x + i as f32 * 2.45, y, false);
             }
-            ui.invoke_pointer(Gesture::Up, x + 20., y + 20., false);
+            ui.invoke_pointer(Gesture::Up, x + 49., y + 49., false);
             let time = ms(start);
-            assert!(ui.get_selection().left != left, "the shape moved");
-            x += 20.;
-            y += 20.;
+            let after = ui.get_selection();
+            assert!(
+                (after.left - left).abs() > 5. && after.w == before.w && after.h == before.h,
+                "moved from {before:?} to {after:?}"
+            );
             time
         });
         println!("speed move-{name} {moved:.3}");
