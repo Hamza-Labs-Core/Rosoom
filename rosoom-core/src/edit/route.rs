@@ -1226,6 +1226,26 @@ impl DiagramEdge {
     }
 }
 
+impl DiagramPage {
+    /// Whether a connector may change its course when these shapes move.
+    pub fn has_followers(&self, ids: &[u64]) -> bool {
+        if self.edges.is_empty() {
+            return false;
+        }
+        let mut moving = self.below(ids.to_vec());
+        moving.extend(ids);
+        let on = |id: &u64| moving.contains(id);
+        self.edges.iter().any(|e| {
+            e.auto_route
+                || e.group_id.as_ref().is_some_and(on)
+                || [e.from_node, e.to_node]
+                    .iter()
+                    .flatten()
+                    .any(|(id, _)| on(id))
+        })
+    }
+}
+
 impl DiagramSession {
     fn change_edge(&mut self, page: usize, id: u64, edge: DiagramEdge) -> Result<bool> {
         let index = self.edge_index(page, id)?;
