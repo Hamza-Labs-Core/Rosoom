@@ -99,3 +99,50 @@ fn layers_and_attached_edges_survive_cross_file_transfer() {
     assert_eq!(dest.pages()[1].layers.len(), 1);
     assert!(dest.pages()[1].nodes.is_empty());
 }
+
+#[test]
+fn regrouping_inside_a_frame_keeps_coordinates_after_save() {
+    let mut doc = DiagramSession::new_blank(900., 700.).unwrap();
+    doc.add_frame(0, Box2::new(40., 70., 700., 500.), "Network")
+        .unwrap();
+    for x in [150., 350.] {
+        doc.add_node(
+            0,
+            NodeKind::Rectangle,
+            Box2::new(x, 180., 120., 65.),
+            "Node",
+        )
+        .unwrap();
+    }
+    let reopen = |doc: &DiagramSession| {
+        DiagramSession::from_drawio(write_drawio(doc).unwrap().as_bytes()).unwrap()
+    };
+    let mut doc = reopen(&doc);
+    let children = |doc: &DiagramSession| {
+        doc.pages()[0]
+            .nodes
+            .iter()
+            .filter(|n| n.label == "Node")
+            .map(|n| n.id)
+            .collect::<Vec<_>>()
+    };
+    let ids = children(&doc);
+    doc.group_selection(0, &ids).unwrap();
+    let mut grouped = reopen(&doc);
+    let group = grouped.pages()[0]
+        .nodes
+        .iter()
+        .find(|n| n.group)
+        .unwrap()
+        .id;
+    grouped.ungroup_selection(0, &[group]).unwrap();
+    for doc in [reopen(&doc), reopen(&grouped)] {
+        let boxes: Vec<_> = doc.pages()[0]
+            .nodes
+            .iter()
+            .filter(|n| n.label == "Node")
+            .map(|n| (n.bounds.x, n.bounds.y))
+            .collect();
+        assert_eq!(boxes, [(150., 180.), (350., 180.)]);
+    }
+}

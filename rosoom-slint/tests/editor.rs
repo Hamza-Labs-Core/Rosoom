@@ -1155,3 +1155,42 @@ fn selection_rectangle_multimove_alt_drag_and_groups() {
     ui.invoke_command(Command::Undo);
     assert_eq!(ui.get_nodes(), 3);
 }
+
+#[test]
+fn right_click_preserves_selection_and_menu_availability() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.on_can_paste(|| false);
+    for x in ["100", "350"] {
+        ui.invoke_insert(0);
+        ui.invoke_edit(Field::X, x.into());
+        ui.invoke_edit(Field::Y, "100".into());
+    }
+    ui.invoke_edit(Field::Outline, "#312345".into());
+    ui.invoke_command(Command::SelectAll);
+    assert!(ui.get_selection().multiple);
+    assert!(ui.get_selection().outline.is_empty());
+    ui.invoke_edit(Field::Outline, "#123456".into());
+    assert_eq!(ui.get_selection().outline.as_str(), "#123456");
+    ui.invoke_command(Command::Undo);
+    assert!(ui.get_selection().outline.is_empty());
+    ui.invoke_edit(Field::X, "110".into());
+    assert_eq!(ui.get_boxes().row_data(1).unwrap().left, 360.);
+    let position = slint::LogicalPosition::new(
+        ui.get_sheet_x() + 145. * ui.get_scale(),
+        ui.get_sheet_y() + 120. * ui.get_scale(),
+    );
+    let button = PointerEventButton::Right;
+    send(&ui, WindowEvent::PointerMoved { position });
+    send(&ui, WindowEvent::PointerPressed { position, button });
+    send(&ui, WindowEvent::PointerReleased { position, button });
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    assert!(!ui.invoke_action_enabled(2));
+    assert!(ui.invoke_action_enabled(4));
+    assert!(!ui.invoke_action_enabled(5));
+    keys(&ui, &String::from(char::from(slint::platform::Key::Escape)));
+    ui.invoke_command(Command::Group);
+    assert!(!ui.invoke_action_enabled(4));
+    assert!(ui.invoke_action_enabled(5));
+}

@@ -532,9 +532,16 @@ fn selection_tools() {
             );
             ui.invoke_pointer(Gesture::Up, reflect(642.), 166., false);
             assert_eq!(ui.get_boxes().row_count(), 2);
+            ui.on_can_paste(|| false);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-multiple-{theme}.png")),
+            );
             ui.invoke_pointer(Gesture::Down, reflect(194.), 100., false);
-            ui.invoke_pointer(Gesture::Drag, reflect(194.), 268., false);
+            ui.invoke_pointer(Gesture::Drag, reflect(194.), 191., false);
             assert!(ui.get_guide_y() >= 0.);
+            assert!(ui.get_drag_art().size().width > 0);
+            assert!(ui.get_selection().top > 140.);
             save(
                 &ui,
                 &dir.join(format!("editor-{locale}-guides-{theme}.png")),

@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 
+impl DiagramEdge {
+    // A new parent means a new local coordinate space. Keep world coordinates
+    // and let the writer derive offsets from the new frame or group.
+    fn reparent_selection(&mut self, parent: Option<u64>) {
+        if self.group_id != parent {
+            self.local_from = None;
+            self.local_to = None;
+            self.local_waypoints = None;
+            self.group_id = parent;
+        }
+    }
+}
+
 impl DiagramPage {
     pub fn selectable(&self) -> Vec<u64> {
         let hidden = self.hidden();
@@ -58,7 +71,7 @@ impl DiagramPage {
             })
     }
 
-    fn fragment(&self, ids: &[u64], edge: Option<u64>) -> Result<Self> {
+    pub fn fragment(&self, ids: &[u64], edge: Option<u64>) -> Result<Self> {
         let mut keep = self.below(ids.to_vec());
         keep.extend(ids);
         let mut p = self.clone();
@@ -71,7 +84,10 @@ impl DiagramPage {
             "locked selection"
         );
         for n in &mut p.nodes {
-            n.group_id = n.group_id.filter(|id| keep.contains(id));
+            if n.group_id.is_some_and(|id| !keep.contains(&id)) {
+                n.group_id = None;
+                n.local_position = None;
+            }
         }
         p.edges.retain(|e| {
             self.layers[e.layer].editable()
@@ -81,7 +97,7 @@ impl DiagramPage {
                     || e.group_id.is_some_and(|id| keep.contains(&id)))
         });
         for e in &mut p.edges {
-            e.group_id = e.group_id.filter(|id| keep.contains(id));
+            e.reparent_selection(e.group_id.filter(|id| keep.contains(id)));
             for (terminal, point) in [
                 (&mut e.from_node, &mut e.from_point),
                 (&mut e.to_node, &mut e.to_point),
@@ -168,6 +184,32 @@ impl DiagramSession {
         Ok(())
     }
 
+    pub fn set_selection_stroke(&mut self, page: usize, ids: &[u64], stroke: Color) -> Result<()> {
+        let ids: HashSet<_> = ids.iter().copied().collect();
+        let nodes = &self.pages.get(page).context("page")?.nodes;
+        ensure!(
+            !ids.is_empty()
+                && nodes
+                    .iter()
+                    .filter(|n| ids.contains(&n.id)
+                        && !n.locked
+                        && !n.group
+                        && n.kind != NodeKind::TextBox
+                        && !n.is_official_logo()
+                        && self.pages[page].layers[n.layer].editable())
+                    .count()
+                    == ids.len(),
+            "invalid stroke selection"
+        );
+        self.checkpoint();
+        for n in &mut self.pages[page].nodes {
+            if ids.contains(&n.id) {
+                n.stroke = stroke;
+            }
+        }
+        Ok(())
+    }
+
     pub fn move_selection(&mut self, page: usize, ids: &[u64], dx: f32, dy: f32) -> Result<()> {
         let p = self.pages.get(page).context("page")?;
         let wanted: HashSet<_> = ids.iter().copied().collect();
@@ -231,6 +273,7 @@ impl DiagramSession {
         for n in &mut p.nodes {
             if chosen.contains(&n.id) {
                 n.group_id = Some(id);
+                n.local_position = None;
             }
         }
         for e in &mut p.edges {
@@ -239,7 +282,7 @@ impl DiagramSession {
                     .iter()
                     .all(|end| end.is_some_and(|(id, _)| chosen.contains(&id)))
             {
-                e.group_id = Some(id);
+                e.reparent_selection(Some(id));
             }
         }
         Ok(id)
@@ -267,12 +310,13 @@ impl DiagramSession {
         for n in &mut p.nodes {
             if let Some(&parent) = n.group_id.and_then(|i| groups.get(&i)) {
                 n.group_id = parent;
+                n.local_position = None;
                 children.push(n.id);
             }
         }
         for e in &mut p.edges {
             if let Some(&parent) = e.group_id.and_then(|i| groups.get(&i)) {
-                e.group_id = parent;
+                e.reparent_selection(parent);
             }
         }
         Ok(children)

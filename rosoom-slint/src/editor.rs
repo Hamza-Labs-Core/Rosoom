@@ -525,6 +525,36 @@ impl Editor {
         selection.dark_preview = ui.get_dark()
             && page.background_color().is_none()
             && self.node().is_some_and(|n| n.fill == Some([255; 4]));
+        let selected: std::collections::HashSet<_> = self.cursor.nodes.iter().copied().collect();
+        let members: Vec<_> = page
+            .nodes
+            .iter()
+            .filter(|n| selected.contains(&n.id))
+            .collect();
+        selection.has_group = members.iter().any(|n| n.group);
+        if members.len() > 1 {
+            let first = members[0];
+            selection.multiple = true;
+            selection.kind = 0;
+            selection.can_group = members
+                .iter()
+                .all(|n| n.layer == first.layer && n.group_id == first.group_id);
+            selection.text_box = members
+                .iter()
+                .any(|n| n.group || n.kind == NodeKind::TextBox || n.is_official_logo());
+            if members.iter().any(|n| n.stroke != first.stroke) {
+                selection.outline = Default::default();
+            }
+            selection.mixed_angle = members
+                .iter()
+                .any(|n| !n.is_official_logo() && n.rotation_deg != selection.angle);
+            selection.mixed_width = members.iter().any(|n| n.bounds.w != first.bounds.w);
+            selection.mixed_height = members.iter().any(|n| n.bounds.h != first.bounds.h);
+            if let Some(b) = page.selection_bounds(&self.cursor.nodes) {
+                selection.left = b.x;
+                selection.top = b.y;
+            }
+        }
         ui.set_selection(selection);
         ui.set_boxes(model(
             page.nodes
@@ -898,6 +928,20 @@ impl Editor {
         let n = self.node().context("select node")?;
         let id = n.id;
         let mut b = n.bounds;
+        if self.cursor.nodes.len() > 1 && matches!(field, Field::X | Field::Y) {
+            let b = self
+                .active()
+                .selection_bounds(&self.cursor.nodes)
+                .context("selection")?;
+            let (dx, dy) = if field == Field::X {
+                (num - b.x, 0.)
+            } else {
+                (0., num - b.y)
+            };
+            return self
+                .session
+                .move_selection(page, &self.cursor.nodes, dx, dy);
+        }
         match field {
             Field::Radius => return self.session.set_radius(page, id, num),
             Field::X => b.x = num,
@@ -923,6 +967,11 @@ impl Editor {
                 (s.start_arrow, s.end_arrow),
             );
         }
+        if self.cursor.nodes.len() > 1 && field == Field::Stroke {
+            return self
+                .session
+                .set_selection_stroke(page, &self.cursor.nodes, c);
+        }
         let node = self.node().context("select node")?;
         ensure!(
             node.kind != NodeKind::TextBox || field == Field::Ink,
@@ -940,6 +989,37 @@ impl Editor {
         }
     }
 
+    // Paint once per drag. Subsequent pointer events translate the cached image.
+    fn drag_image(&self, ui: &EditorWindow, b: Box2) -> Result<Image> {
+        let mut page = self.active().fragment(&self.cursor.nodes, None)?;
+        if ui.get_dark() && page.background_color().is_none() {
+            page = dark_page(&page);
+        }
+        page.background = None;
+        let scale = ui.get_raster_scale().min(2048. / (b.w.max(b.h) + 8.));
+        let width = ((b.w + 8.) * scale).ceil() as u32;
+        let height = ((b.h + 8.) * scale).ceil() as u32;
+        let frame = rosoom_render::render_surface(
+            &page.lower()?,
+            width,
+            height,
+            rosoom_core::Transform::from_row(
+                scale,
+                0.,
+                0.,
+                scale,
+                (4. - b.x) * scale,
+                (4. - b.y) * scale,
+            ),
+            &rosoom_render::LocalText,
+            &|| false,
+            true,
+        )?;
+        Ok(Image::from_rgba8_premultiplied(
+            SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), width, height),
+        ))
+    }
+
     fn guided(&self, ui: &EditorWindow, d: Drag, p: Point) -> Box2 {
         let mut b = d.preview(p, grid_step(ui));
         if !ui.get_guides() || d.handle != (0., 0.) || d.origin == p {
@@ -949,6 +1029,7 @@ impl Editor {
         let mut best = [tolerance; 2];
         let mut delta = [0.; 2];
         let mut line = [-1.; 2];
+        let mut targets = [b; 2];
         for n in &self.active().nodes {
             if self.cursor.nodes.contains(&n.id) || self.active().layers[n.layer].hidden {
                 continue;
@@ -964,6 +1045,7 @@ impl Editor {
                             best[i] = (dst - src).abs();
                             delta[i] = dst - src;
                             line[i] = dst;
+                            targets[i] = t;
                         }
                     }
                 }
@@ -971,6 +1053,18 @@ impl Editor {
         }
         b.x += delta[0];
         b.y += delta[1];
+        let (v, h) = (targets[0], targets[1]);
+        let left = b.x.min(h.x);
+        let top = b.y.min(v.y);
+        ui.set_guide_span(box_view(
+            Box2::new(
+                left,
+                top,
+                (b.x + b.w).max(h.x + h.w) - left,
+                (b.y + b.h).max(v.y + v.h) - top,
+            ),
+            0.,
+        ));
         ui.set_guide_x(line[0]);
         ui.set_guide_y(line[1]);
         b
@@ -1908,6 +2002,7 @@ fn editor_internal(
     }
     let weak = ui.as_weak();
     let installing_ptr = installing.clone();
+    ui.on_can_paste(clipboard::can_paste);
     ui.on_pointer(move |phase, x, y, shift| {
         if let Some(w) = weak.upgrade() {
             if is_update_installing(&installing_ptr, &w) {
@@ -1921,7 +2016,15 @@ fn editor_internal(
             if phase == Gesture::Drag {
                 if let Some(d) = s.cursor.drag {
                     let b = s.guided(&w, d, (x, y));
+                    let mut selection = w.get_selection();
+                    selection.left = b.x;
+                    selection.top = b.y;
+                    w.set_selection(selection);
                     if d.handle == (0., 0.) {
+                        if w.get_drag_box().w == 0. {
+                            w.set_drag_art(s.drag_image(&w, d.bounds).unwrap_or_default());
+                        }
+                        w.set_drag_box(box_view(b, 0.));
                         w.set_boxes(model(
                             s.active()
                                 .nodes
@@ -1947,6 +2050,8 @@ fn editor_internal(
             }
             w.set_error(Default::default());
             let result = s.flush().and_then(|()| s.pointer(&w, phase, (x, y), shift));
+            w.set_drag_box(Default::default());
+            w.set_drag_art(Default::default());
             w.set_marquee(Default::default());
             w.set_guide_x(-1.);
             w.set_guide_y(-1.);

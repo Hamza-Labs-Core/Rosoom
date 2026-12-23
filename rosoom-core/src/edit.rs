@@ -1720,6 +1720,9 @@ impl DiagramSession {
             next = next.checked_add(1).context("id overflow")?;
             e.layer = *layer_map.get(&source.layer).unwrap_or(&layer);
             e.group_id = e.group_id.and_then(|i| ids.get(&i).copied());
+            e.local_from = None;
+            e.local_to = None;
+            e.local_waypoints = None;
             for (id, _) in [&mut e.from_node, &mut e.to_node].into_iter().flatten() {
                 *id = *ids.get(id).context("missing copied terminal")?;
             }

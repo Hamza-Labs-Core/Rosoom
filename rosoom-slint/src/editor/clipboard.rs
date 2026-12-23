@@ -27,6 +27,14 @@ fn copy_text(xml: String) -> Result<()> {
     native(|c| Ok(c.set_text(xml)?))
 }
 
+pub(super) fn can_paste() -> bool {
+    read_clipboard().is_ok_and(|doc| {
+        doc.pages()
+            .first()
+            .is_some_and(|p| !p.nodes.is_empty() || !p.edges.is_empty())
+    })
+}
+
 fn read_clipboard() -> Result<DiagramSession> {
     #[cfg(test)]
     if let Some(source) = TEST_TEXT.with_borrow(|text| text.as_deref().map(text_source)) {
