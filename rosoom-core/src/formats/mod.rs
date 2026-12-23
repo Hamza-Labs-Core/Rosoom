@@ -99,6 +99,12 @@ fn val(n: Node, k: &str, default: f32) -> Result<f32> {
     field(n, k).map(num).unwrap_or(Ok(default))
 }
 pub(crate) fn color(v: &str) -> Option<Color> {
+    // draw.io writes both page colours in one value. Diagrams keep the light one.
+    let v = v
+        .strip_prefix("light-dark(")
+        .and_then(|v| v.split(',').next())
+        .unwrap_or(v)
+        .trim();
     let s = v.trim_start_matches('#');
     if s.len() == 3 && s.is_ascii() {
         let v = u16::from_str_radix(s, 16).ok()?;
