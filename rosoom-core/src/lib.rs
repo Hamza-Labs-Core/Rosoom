@@ -5,6 +5,7 @@ pub mod cloud;
 mod crop;
 pub mod edit;
 mod embedded;
+mod figures;
 mod formats;
 pub mod label;
 pub mod layout;

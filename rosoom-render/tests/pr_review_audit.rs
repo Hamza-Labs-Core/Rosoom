@@ -213,16 +213,16 @@ fn geometry_matches_catalog_controls() {
     ] {
         assert_ne!(draw(key), draw(&format!("{key};{option}")));
     }
+    // As they are inserted: each with its own style and size.
+    let fresh = |e: &'static rosoom_core::shapes::Entry| {
+        let style = rosoom_core::panel::Row::Shape(e).style().unwrap();
+        let (w, h) = rosoom_core::panel::size(e.key).unwrap_or((120., 80.));
+        geometry(&style, Box2::new(0., 0., w, h)).unwrap().layers
+    };
     for (i, a) in LIBRARY.iter().enumerate() {
-        let g = draw(a.key);
+        let layers = fresh(a);
         for other in &LIBRARY[..i] {
-            assert_ne!(
-                g.layers,
-                draw(other.key).layers,
-                "{} duplicates {}",
-                a.key,
-                other.key
-            );
+            assert_ne!(layers, fresh(other), "{} duplicates {}", a.key, other.key);
         }
     }
 }

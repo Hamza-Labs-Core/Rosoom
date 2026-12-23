@@ -245,6 +245,70 @@ fn a_line_label_breaks_only_where_the_file_says_so() {
     }
 }
 
+#[test]
+fn a_label_beside_its_shape_has_room_for_its_text() {
+    let flat = r#"width="160" height="10" as="geometry"/>"#;
+    let named = |style: &str, size: &str, label: &str| {
+        let xml = file(&format!(r#" style="{style}""#), "");
+        let xml = xml.replace("value=\"Shape\"", &format!("value=\"{label}\""));
+        let from = xml.find("width=").unwrap();
+        let to = from + xml[from..].find("/>").unwrap() + 2;
+        let xml = format!("{}{size}{}", &xml[..from], &xml[to..]);
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let pages = [
+            rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0),
+            session.pages()[0].lower().unwrap(),
+        ];
+        pages.map(|page| {
+            let text = page.items.into_iter().find_map(|i| match i {
+                Item::Text(t) if t.text == label => Some(t),
+                _ => None,
+            });
+            text.expect("the label")
+        })
+    };
+    let below = "line;verticalLabelPosition=bottom;verticalAlign=top;";
+    let above = "line;verticalLabelPosition=top;verticalAlign=bottom;";
+    for t in named(below, flat, "Phase") {
+        assert!(t.bounds.h >= t.size * 1.2, "{:?}", t.bounds);
+    }
+    for t in named(above, flat, "Phase") {
+        // It ends at the line, not in it.
+        assert!(t.bounds.h >= t.size * 1.2 && t.bounds.y + t.bounds.h <= 40.);
+    }
+    let long = "A label that needs three lines or more below a line as short as this";
+    for t in named(below, flat, long) {
+        assert!(t.bounds.h >= t.size * 1.3 * 3., "{:?}", t.bounds);
+        assert_eq!(t.bounds.w, 160.);
+    }
+    let bracket = "shape=curlyBracket;labelPosition=left;align=right;whiteSpace=nowrap;";
+    let narrow = r#"width="20" height="120" as="geometry"/>"#;
+    for t in named(bracket, narrow, "Curly bracket") {
+        // As wide as its text (66 to 73, by font), not 20 as the shape.
+        assert!(t.no_wrap && t.bounds.w > 60., "{:?}", t.bounds);
+        assert!(
+            (t.bounds.x + t.bounds.w - 40.).abs() <= 3.,
+            "{:?}",
+            t.bounds
+        );
+    }
+}
+
+#[test]
+fn a_waypoint_is_a_dot_in_the_colour_of_its_line() {
+    let red = [255, 0, 0, 255];
+    for (style, color) in [
+        ("shape=waypoint;fillColor=none;strokeColor=#ff0000;", red),
+        ("shape=waypoint;fillColor=#00ff00;strokeColor=#ff0000;", red),
+        ("shape=waypoint;size=6;", BLACK),
+    ] {
+        for look in looks(&file(&format!(r#" style="{style}""#), "")) {
+            assert_eq!(look.fill, Some(color), "{style}");
+            assert_eq!(look.border.unwrap().color, color, "{style}");
+        }
+    }
+}
+
 /// The line is level at 200, with its middle at 220.
 #[test]
 fn a_line_label_hangs_from_its_point() {

@@ -44,6 +44,60 @@ fn aliases(key: &str) -> &'static str {
         "swimlane" => "pool",
         "table" => "erd entity relationship",
         "process" => "عملية",
+        "cube" => "box 3d server node صندوق",
+        "step" => "chevron process arrow سهم مرحلة",
+        "datastore" => "database storage قاعدة بيانات",
+        "dataStorage" => "database storage",
+        "ext" => "box double border",
+        "doubleEllipse" => "circle double state دائرة",
+        "lineEllipse" => "circle line دائرة",
+        "actor" => "user human مستخدم",
+        "cross" => "plus add medical صليب",
+        "corner" => "l shape",
+        "switch" => "network x",
+        "or" => "logic and منطق",
+        "xor" => "logic or منطق",
+        "curlyBracket" => "brace قوس",
+        "line" => "divider separator rule فاصل",
+        "singleArrow" => "direction right اتجاه يمين",
+        "doubleArrow" => "both directions اتجاهين",
+        "mxgraph.arrows2.arrow" => "transfer نقل",
+        "internalStorage" => "memory ذاكرة",
+        "mxgraph.flowchart.multi-document" => "multi document pages",
+        "tape" => "paper wave flag علم موجة",
+        "display" => "screen monitor شاشة",
+        "loopLimit" => "repeat",
+        "mxgraph.flowchart.manual_operation" => "trapezoid hand شبه منحرف",
+        "mxgraph.flowchart.stored_data" => "storage",
+        "mxgraph.flowchart.direct_data" => "drum disk cylinder قرص أسطوانة",
+        "mxgraph.flowchart.sequential_data" => "tape magnetic شريط مغناطيسي",
+        "mxgraph.flowchart.extract_or_measurement" => "triangle measurement مثلث قياس",
+        "mxgraph.flowchart.merge_or_storage" => "triangle storage مثلث",
+        "collate" => "hourglass ساعة رملية",
+        "orEllipse" => "circle plus junction",
+        "sumEllipse" => "circle cross x",
+        "mxgraph.flowchart.on-page_reference" => "circle reference دائرة مرجع",
+        "mxgraph.flowchart.annotation_1" => "bracket comment note قوس ملاحظة",
+        "mxgraph.flowchart.annotation_2" => "bracket comment note قوس ملاحظة",
+        "wedgeCallout" => "callout chat message pointer رسالة تعليق",
+        "mxgraph.basic.roundRectCallout" => "speech bubble chat message رسالة فقاعة",
+        "mxgraph.basic.oval_callout" => "speech bubble chat message رسالة فقاعة",
+        "mxgraph.basic.cloud_callout" => "callout cloud think سحابة فكرة",
+        "mxgraph.basic.loud_callout" => "speech bubble shout explosion صراخ انفجار",
+        "mxgraph.basic.donut" => "circle ring donut دائرة",
+        "mxgraph.basic.pie" => "chart sector",
+        "mxgraph.basic.partConcEllipse" => "arc progress قوس تقدم",
+        "mxgraph.basic.heart" => "love حب",
+        "mxgraph.basic.moon" => "night ليل",
+        "mxgraph.basic.flash" => "flash bolt electricity power كهرباء صاعقة",
+        "mxgraph.basic.tick" => "tick done yes approve نعم موافقة تم",
+        "mxgraph.basic.x" => "cross no delete wrong لا حذف",
+        "mxgraph.basic.no_symbol" => "forbidden stop prohibited منع قف",
+        "mxgraph.basic.banner" => "ribbon award وشاح",
+        "mxgraph.basic.wave2" => "flag علم",
+        "mxgraph.basic.document" => "document sheet dog ear مستند ورقة",
+        "mxgraph.basic.layered_rect" => "layers copies طبقات نسخ",
+        "mxgraph.basic.drop" => "water liquid ماء",
         _ => "",
     }
 }
@@ -58,6 +112,8 @@ pub fn group_name(group: &str, rtl: bool) -> &str {
         "Network" => "الشبكات",
         "Containers" => "الحاويات",
         "Tables" => "الجداول",
+        "Arrows" => "الأسهم",
+        "Basic" => "أشكال أساسية",
         _ => group,
     }
 }
@@ -121,9 +177,134 @@ fn style(key: &str) -> String {
         "swimlane" => return "swimlane;startSize=23;container=1;whiteSpace=wrap;".into(),
         "star" => return "shape=mxgraph.basic.star;whiteSpace=wrap;".into(),
         "partialRectangle" => "left=0;right=0;",
+        "cube" => "boundedLbl=1;darkOpacity=0.05;darkOpacity2=0.1;",
+        "step" => "perimeter=stepPerimeter;fixedSize=1;",
+        "dataStorage" => "fixedSize=1;",
+        "ext" => "double=1;",
+        "doubleEllipse" => return "ellipse;shape=doubleEllipse;whiteSpace=wrap;".into(),
+        "lineEllipse" | "mxgraph.flowchart.sequential_data" => "perimeter=ellipsePerimeter;",
+        "mxgraph.flowchart.on-page_reference" => "perimeter=ellipsePerimeter;",
+        // Too narrow to break a label at its width.
+        "curlyBracket" => {
+            return "shape=curlyBracket;rounded=1;labelPosition=left;verticalLabelPosition=middle;align=right;verticalAlign=middle;whiteSpace=nowrap;".into();
+        }
+        "orEllipse" | "sumEllipse" => {
+            return format!(
+                "shape={key};perimeter=ellipsePerimeter;verticalLabelPosition=bottom;verticalAlign=top;whiteSpace=nowrap;"
+            );
+        }
+        "line" => return "line;verticalLabelPosition=bottom;verticalAlign=top;".into(),
+        "mxgraph.arrows2.arrow" => "dy=0.6;dx=40;notch=15;",
+        "mxgraph.flowchart.multi-document" => "boundedLbl=1;",
+        "mxgraph.flowchart.annotation_1" => "align=left;",
+        "mxgraph.flowchart.annotation_2" => "align=left;labelPosition=right;",
+        "mxgraph.basic.roundRectCallout" => "dx=30;dy=15;size=5;boundedLbl=1;",
+        "mxgraph.basic.octagon2" => "dx=15;",
+        // Nothing fits inside these, so the label goes below as in draw.io.
+        "mxgraph.basic.donut" | "mxgraph.basic.no_symbol" => {
+            "perimeter=ellipsePerimeter;verticalLabelPosition=bottom;verticalAlign=top;"
+        }
+        "collate"
+        | "sortShape"
+        | "switch"
+        | "mxgraph.flowchart.parallel_mode"
+        | "mxgraph.basic.4_point_star_2"
+        | "mxgraph.basic.6_point_star"
+        | "mxgraph.basic.8_point_star"
+        | "mxgraph.basic.acute_triangle"
+        | "mxgraph.basic.banner"
+        | "mxgraph.basic.cone2"
+        | "mxgraph.basic.diag_stripe"
+        | "mxgraph.basic.drop"
+        | "mxgraph.basic.flash"
+        | "mxgraph.basic.frame_corner"
+        | "mxgraph.basic.half_circle"
+        | "mxgraph.basic.heart"
+        | "mxgraph.basic.isocube"
+        | "mxgraph.basic.moon"
+        | "mxgraph.basic.obtuse_triangle"
+        | "mxgraph.basic.orthogonal_triangle"
+        | "mxgraph.basic.partConcEllipse"
+        | "mxgraph.basic.pie"
+        | "mxgraph.basic.pyramid"
+        | "mxgraph.basic.smiley"
+        | "mxgraph.basic.sun"
+        | "mxgraph.basic.tick"
+        | "mxgraph.basic.wave2"
+        | "mxgraph.basic.x" => "verticalLabelPosition=bottom;verticalAlign=top;",
         _ => "",
     };
-    format!("shape={key};{options}whiteSpace=wrap;")
+    // A label inside these would run across their own lines.
+    let place = match key {
+        "actor"
+        | "corner"
+        | "cross"
+        | "dataStorage"
+        | "doubleArrow"
+        | "internalStorage"
+        | "lineEllipse"
+        | "tape"
+        | "tee"
+        | "xor"
+        | "mxgraph.arrows2.arrow"
+        | "mxgraph.basic.pointed_oval"
+        | "mxgraph.flowchart.extract_or_measurement"
+        | "mxgraph.flowchart.merge_or_storage"
+        | "mxgraph.flowchart.sequential_data" => "verticalLabelPosition=bottom;verticalAlign=top;",
+        _ => "",
+    };
+    format!("shape={key};{options}{place}whiteSpace=wrap;")
+}
+/// The size a new shape gets when its usual one is not that of a box.
+pub fn size(key: &str) -> Option<(f32, f32)> {
+    Some(match key {
+        "line" => (160., 10.),
+        "curlyBracket" => (20., 120.),
+        "actor" => (60., 80.),
+        "mxgraph.flowchart.annotation_1" => (120., 100.),
+        "mxgraph.flowchart.annotation_2" => (50., 100.),
+        "or" | "xor" | "datastore" => (80., 80.),
+        "card" => (100., 80.),
+        "mxgraph.flowchart.parallel_mode" => (95., 40.),
+        "mxgraph.flowchart.on-page_reference" => (100., 100.),
+        "orEllipse" | "sumEllipse" => (70., 70.),
+        "cross"
+        | "corner"
+        | "tee"
+        | "switch"
+        | "lineEllipse"
+        | "collate"
+        | "sortShape"
+        | "internalStorage"
+        | "mxgraph.flowchart.sequential_data" => (80., 80.),
+        "mxgraph.basic.banner" | "mxgraph.basic.half_circle" => (100., 50.),
+        "mxgraph.basic.cloud_rect" => (120., 90.),
+        "mxgraph.basic.6_point_star" | "mxgraph.basic.pentagon" => (100., 90.),
+        "mxgraph.basic.drop" => (70., 100.),
+        "mxgraph.basic.flash" => (60., 100.),
+        "mxgraph.basic.moon" => (75., 100.),
+        "mxgraph.basic.pointed_oval" => (50., 100.),
+        "mxgraph.basic.tick" => (85., 100.),
+        "mxgraph.basic.acute_triangle"
+        | "mxgraph.basic.obtuse_triangle"
+        | "mxgraph.basic.orthogonal_triangle" => (100., 70.),
+        "mxgraph.basic.4_point_star_2"
+        | "mxgraph.basic.8_point_star"
+        | "mxgraph.basic.cone2"
+        | "mxgraph.basic.document"
+        | "mxgraph.basic.donut"
+        | "mxgraph.basic.heart"
+        | "mxgraph.basic.isocube"
+        | "mxgraph.basic.no_symbol"
+        | "mxgraph.basic.octagon2"
+        | "mxgraph.basic.partConcEllipse"
+        | "mxgraph.basic.pie"
+        | "mxgraph.basic.pyramid"
+        | "mxgraph.basic.smiley"
+        | "mxgraph.basic.sun"
+        | "mxgraph.basic.x" => (100., 100.),
+        _ => return None,
+    })
 }
 impl Row<'_> {
     pub fn preview(&self, dark: bool) -> Result<Option<Page>> {
@@ -163,14 +344,39 @@ impl Row<'_> {
         let b = match e.key {
             "umlActor" => Box2::new(22., 5., 20., 38.),
             "mxgraph.bpmn.event" | "mxgraph.bpmn.gateway2" | "star" => Box2::new(14., 6., 36., 36.),
-            _ => Box2::new(7., 8., 50., 32.),
+            // Room for the tail, which leaves the shape.
+            "wedgeCallout" => Box2::new(7., 6., 50., 24.),
+            key => match size(key) {
+                Some((w, h)) => {
+                    let k = (50. / w).min(36. / h);
+                    let (w, h) = (w * k, (h * k).max(4.));
+                    Box2::new(32. - w / 2., 24. - h / 2., w, h)
+                }
+                None => Box2::new(7., 8., 50., 32.),
+            },
         };
         // The thumbnail is only 50 px wide. Preserve the default 30 px fold
         // on full-size notes and the saved size on imported drawings.
         let mut preview = style(e.key);
-        if e.key == "note" {
-            preview.push_str("size=12;");
-        }
+        // The same holds for other sizes that do not grow with the shape.
+        preview.push_str(match e.key {
+            "note" | "card" => "size=12;",
+            "cylinder3" => "size=5;",
+            "cube" | "step" | "dataStorage" | "loopLimit" => "size=9;",
+            "internalStorage" | "corner" | "tee" => "dx=9;dy=9;",
+            "mxgraph.arrows2.arrow" => "dx=18;notch=6;",
+            "wedgeCallout" => "base=9;tipY=0.95;",
+            "mxgraph.basic.roundRectCallout" => "dx=14;dy=8;",
+            "mxgraph.basic.donut" => "dx=9;",
+            "mxgraph.basic.octagon2" => "dx=5;",
+            "mxgraph.basic.layered_rect" => "dx=6;",
+            "mxgraph.basic.frame"
+            | "mxgraph.basic.rounded_frame"
+            | "mxgraph.basic.plaque_frame"
+            | "mxgraph.basic.frame_corner" => "dx=5;",
+            "mxgraph.basic.diag_stripe" => "dx=5;",
+            _ => "",
+        });
         for mut layer in geometry(&preview, b)?.layers {
             layer.fill = None;
             if let Some(s) = &mut layer.stroke {
@@ -245,7 +451,7 @@ mod tests {
             ar: "تخزين",
         }];
         assert!(matches!(
-            search("تخزين", None, &[], &sets).as_slice(),
+            search("تخزين", Some("storage"), &[], &sets).as_slice(),
             [Row::GetOfficialSet(_)]
         ));
     }
@@ -267,12 +473,40 @@ mod tests {
         }
     }
     #[test]
+    fn every_shape_is_saved_and_opened_unchanged() {
+        use crate::edit::DiagramSession;
+        let mut doc = DiagramSession::new_blank(2000., 2000.).unwrap();
+        let mut placed = 0;
+        for (i, row) in search("", None, &[], &[]).iter().enumerate() {
+            let Row::Shape(e) = row else { continue };
+            let (w, h) = size(e.key).unwrap_or((120., 80.));
+            let (x, y) = ((i % 12) as f32 * 160., (i / 12) as f32 * 140.);
+            doc.insert_panel_node(0, 0, row, Box2::new(x, y, w, h), e.en)
+                .unwrap();
+            placed += 1;
+        }
+        let saved = crate::write::write_drawio(&doc).unwrap();
+        let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+        // Only the indentation may differ.
+        let resaved = crate::write::write_drawio(&again).unwrap();
+        let lines = |xml: &str| xml.lines().map(|l| l.trim().to_owned()).collect::<Vec<_>>();
+        assert_eq!(lines(&resaved), lines(&saved));
+        let (before, after) = (&doc.pages()[0].nodes, &again.pages()[0].nodes);
+        assert_eq!((before.len(), after.len()), (placed, placed));
+        for (a, b) in before.iter().zip(after) {
+            let draw = |n: &crate::edit::DiagramNode| geometry(&n.source_style, n.bounds).unwrap();
+            assert_eq!(draw(a), draw(b), "{}", a.label);
+            let name = crate::shapes::entry(&b.source_style).map(|e| e.en);
+            assert_eq!(name, Some(a.label.as_str()));
+        }
+    }
+    #[test]
     fn grouped() {
         assert_eq!(search("إِطَار", Some("UML"), &[], &[]).len(), 1);
         assert!(
             matches!(search("mxgraph.basic.star",None,&[],&[]).as_slice(),[Row::Shape(e)] if e.key == "star")
         );
-        assert_eq!(search("AcTor", None, &[], &[]).len(), 1);
+        assert_eq!(search("AcTor", Some("UML"), &[], &[]).len(), 1);
         for row in search("", None, &[], &[]) {
             for dark in [false, true] {
                 assert!(row.preview(dark).unwrap().is_some())

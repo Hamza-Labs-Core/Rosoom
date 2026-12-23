@@ -443,6 +443,13 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         Some("bottom") => b.h,
         _ => 0.,
     };
+    if !st.contains_key(PLACED)
+        && st.get("horizontal") != Some(&"0")
+        && (matches!(st.get("labelPosition"), Some(&("left" | "right")))
+            || matches!(st.get("verticalLabelPosition"), Some(&("top" | "bottom"))))
+    {
+        fit_beside(t);
+    }
     // Move the text down or up instead of shrinking its box, so a small label
     // keeps its lines.
     // Rosoom's own frames and the captions of cloud icons place themselves.
@@ -483,6 +490,50 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         } else {
             0.
         }
+}
+/// A label beside its shape may need more room than the shape has: a flat line
+/// or a narrow bracket. Its box grows away from the shape, since text is cut at
+/// the box and draw.io does not cut it.
+fn fit_beside(t: &mut TextBox) {
+    let (_, tall) = crate::arrow::estimate_label_size(&t.text, t.size);
+    let edges = t.insets[0] + t.insets[2] + 4.;
+    let natural = t.natural_width() + edges;
+    // A line breaks between words, never inside one.
+    let wide = if t.no_wrap {
+        natural
+    } else {
+        let mut word = t.clone();
+        word.runs = Vec::new();
+        t.text
+            .split_whitespace()
+            .take(200)
+            .map(|w| {
+                word.text = w.into();
+                word.natural_width() + edges
+            })
+            .fold(0., f32::max)
+    };
+    let b = &mut t.bounds;
+    let more = (wide - b.w).max(0.);
+    b.w += more;
+    b.x -= match t.align {
+        Align::Left => 0.,
+        Align::Center => more / 2.,
+        Align::Right => more,
+    };
+    let mut lines = 1.;
+    if !t.no_wrap {
+        // Whole words go to the next line, so lines are not full.
+        lines = (natural * 1.3 / b.w.max(1.)).ceil().clamp(1., 128.);
+    }
+    let tall = tall.max(t.size * 1.3) * lines + t.insets[1] + t.insets[3];
+    let more = (tall - b.h).max(0.);
+    b.h += more;
+    b.y -= match t.anchor {
+        Anchor::Top => 0.,
+        Anchor::Middle => more / 2.,
+        Anchor::Bottom => more,
+    };
 }
 pub(crate) fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
     let length = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
@@ -931,6 +982,7 @@ fn model(
             };
             label_bounds = g.text_rect;
             fallback = crate::shapes::unknown(raw);
+            let form = crate::shapes::key(raw);
             let shapes = g.layers;
             let stroke_w = st
                 .get("strokeWidth")
@@ -943,7 +995,7 @@ fn model(
                 stroke_w
             };
             if let Some(id) = field(c, "id").or_else(|| field(wrapper, "id")) {
-                vertex_meta.insert(id, (effective_sw, crate::shapes::key(raw) == "rhombus"));
+                vertex_meta.insert(id, (effective_sw, form == "rhombus"));
                 let border = crate::edit::Border::of(raw);
                 let drawn = shapes
                     .first()
@@ -951,7 +1003,7 @@ fn model(
                     .map(|layer| layer.path.clone());
                 borders.insert(id, (border, drawn));
             }
-            for mut s in shapes {
+            for (i, mut s) in shapes.into_iter().enumerate() {
                 if st.get("fillColor") == Some(&"none") {
                     s.fill = None
                 } else {
@@ -981,6 +1033,7 @@ fn model(
                         stops: vec![(0., start), (1., end)],
                     })
                 }
+                crate::figures::tint(form, raw, i, &mut s);
                 if s.stroke.is_some() {
                     if stroke_w == 0.0 || st.get("strokeColor") == Some(&"none") {
                         s.stroke = None;
@@ -993,6 +1046,7 @@ fn model(
                         });
                     }
                 }
+                crate::figures::dot(form, &mut s);
                 if let Some(border) = &mut s.stroke {
                     border.preserve_border = st.get("rounded") == Some(&"1");
                 }

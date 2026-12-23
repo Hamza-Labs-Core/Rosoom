@@ -704,9 +704,8 @@ impl Editor {
             && selection.resource_type.is_empty()
         {
             let key = rosoom_core::shapes::key(&n.source_style);
-            if let Some(entry) = rosoom_core::shapes::LIBRARY
-                .iter()
-                .find(|e| e.key == key && (key != "rectangle" || n.kind == NodeKind::Rectangle))
+            if let Some(entry) = rosoom_core::shapes::entry(&n.source_style)
+                .filter(|_| key != "rectangle" || n.kind == NodeKind::Rectangle)
             {
                 selection.resource_type = if ui.get_rtl() { entry.ar } else { entry.en }.into();
             }

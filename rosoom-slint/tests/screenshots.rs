@@ -543,6 +543,118 @@ fn design_layout_labels_clear_ink() {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
+/// Every shape of these groups in rows, as it is inserted, with its name.
+fn sheet(groups: &[&str], rtl: bool) -> rosoom_core::edit::DiagramSession {
+    use rosoom_core::{Box2, panel};
+    let entries: Vec<_> = rosoom_core::shapes::LIBRARY
+        .iter()
+        .filter(|e| groups.contains(&e.group) && !matches!(e.key, "tableRow" | "flexArrow"))
+        .collect();
+    let columns = 8;
+    let (cell_w, cell_h) = (170., 190.);
+    let rows = entries.len().div_ceil(columns);
+    let mut doc =
+        rosoom_core::edit::DiagramSession::new_blank(columns as f32 * cell_w, rows as f32 * cell_h)
+            .unwrap();
+    for (i, e) in entries.into_iter().enumerate() {
+        let (w, h) = panel::size(e.key).unwrap_or((130., 80.));
+        // Room in the cell for a label that stands at the side.
+        let side = match e.key {
+            "curlyBracket" => 50.,
+            "mxgraph.flowchart.annotation_2" => -45.,
+            _ => 0.,
+        };
+        let x = (i % columns) as f32 * cell_w + (cell_w - w) / 2. + side;
+        let y = (i / columns) as f32 * cell_h + (cell_h - 50. - h) / 2.;
+        let row = panel::Row::Shape(e);
+        let label = if rtl { e.ar } else { e.en };
+        doc.insert_panel_node(0, 0, &row, Box2::new(x, y, w, h), label)
+            .unwrap();
+    }
+    doc
+}
+
+#[test]
+fn labels_beside_shapes_are_whole_and_clear_of_them() {
+    use rosoom_core::Item;
+    for rtl in [false, true] {
+        let doc = sheet(
+            &["General", "Arrows", "Basic", "Flowchart", "Callouts"],
+            rtl,
+        );
+        let page = doc.pages()[0].lower().unwrap();
+        let mut seen = 0;
+        for node in &doc.pages()[0].nodes {
+            let texts = page.items.iter().filter_map(|i| match i {
+                Item::Text(t) if t.text == node.label => Some(t),
+                _ => None,
+            });
+            // Several shapes can have the same name: take the nearest label.
+            let (x, y) = node.bounds.center();
+            let far = |t: &&rosoom_core::TextBox| {
+                let c = t.bounds.center();
+                (c.0 - x).hypot(c.1 - y)
+            };
+            let Some(t) = texts.min_by(|a, b| far(a).total_cmp(&far(b))) else {
+                continue;
+            };
+            let below = t.bounds.y >= node.bounds.y + node.bounds.h;
+            let left = t.bounds.x + t.bounds.w <= node.bounds.x;
+            if !below && !left {
+                continue;
+            }
+            seen += 1;
+            let lines = t.shaped_lines().unwrap();
+            for line in &lines {
+                assert!(!line.truncated, "{}", t.text);
+                assert!(line.width <= t.bounds.w + 0.5, "{} is cut", t.text);
+                let end = t.text[line.range.end..].chars().next();
+                let whole = end.is_none_or(char::is_whitespace)
+                    || t.text[..line.range.end].ends_with(char::is_whitespace);
+                assert!(whole, "{} breaks inside a word", t.text);
+            }
+        }
+        assert!(seen > 40, "{seen} labels beside their shapes");
+    }
+}
+
+#[test]
+#[ignore = "writes every shape of the library"]
+fn all_shapes() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (name, groups) in [
+        ("general", &["General", "Arrows"][..]),
+        ("basic", &["Basic"]),
+        ("flowchart", &["Flowchart", "Callouts"]),
+    ] {
+        for (locale, rtl) in [("en", false), ("ar", true)] {
+            let file = std::env::temp_dir().join(format!("rosoom-all-{name}-{locale}.drawio"));
+            let doc = sheet(groups, rtl);
+            std::fs::write(&file, rosoom_core::write::write_drawio(&doc).unwrap()).unwrap();
+            for (theme, dark) in [("dark", true), ("light", false)] {
+                let ui = editor(Some(&file)).unwrap();
+                ui.window().set_size(PhysicalSize::new(1440, 900));
+                ui.show().unwrap();
+                ui.set_rtl(rtl);
+                if ui.get_dark() != dark {
+                    ui.invoke_toggle_theme();
+                }
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-all-{name}-{theme}.png")),
+                );
+                ui.hide().unwrap();
+            }
+            std::fs::remove_file(&file).unwrap();
+        }
+    }
+}
+
 #[test]
 #[ignore = "writes bilingual shape library previews"]
 fn shape_library() {
