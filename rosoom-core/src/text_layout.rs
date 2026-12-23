@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Shared shaping, wrapping and baseline placement for raster and SVG labels.
+use crate::{Anchor, Box2, TextBox};
+use anyhow::{Result, ensure};
+use nosos_text::{Line, Options, Span, Style};
+
+impl TextBox {
+    pub fn content_box(&self) -> Box2 {
+        let [l, top, r, bottom] = self.insets;
+        Box2::new(
+            self.bounds.x + l,
+            self.bounds.y + top,
+            self.bounds.w - l - r,
+            self.bounds.h - top - bottom,
+        )
+    }
+
+    pub fn shaped_lines(&self) -> Result<Vec<Line>> {
+        ensure!(
+            self.size.is_finite() && self.size >= 1.,
+            "invalid text size"
+        );
+        let b = self.content_box();
+        if b.w <= 0. || b.h <= 0. {
+            return Ok(vec![]);
+        }
+        let source = &self.text[..self.text.floor_char_boundary(4096)];
+        let resolve = |font: &str, bold: bool, italic: bool| {
+            if font == "Alexandria" {
+                nosos_text::FontRegistry::default().resolve(
+                    font,
+                    if bold { 700 } else { 400 },
+                    italic,
+                )
+            } else {
+                nosos_text::Font::resolve(font, bold, italic)
+            }
+        };
+
+        let mut spans = Vec::new();
+        for r in self.runs.iter().take(132) {
+            ensure!(source.get(r.range.clone()).is_some(), "invalid run");
+            spans.push(Span {
+                range: r.range.clone(),
+                style: Style {
+                    size: r.size.unwrap_or(self.size),
+                    font: resolve(
+                        r.font.as_deref().unwrap_or(&self.font),
+                        self.bold || r.bold,
+                        self.italic || r.italic,
+                    ),
+                    ..Default::default()
+                },
+            });
+        }
+        if spans.is_empty() {
+            spans.push(Span {
+                range: 0..source.len(),
+                style: Style {
+                    size: self.size,
+                    font: resolve(&self.font, self.bold, self.italic),
+                    ..Default::default()
+                },
+            })
+        }
+        // Measure a single word before wrapping it. Keep genuine long text
+        // readable, but let a short caption fit without a one-letter line.
+        if !self.no_wrap && !source.is_empty() && !source.contains(char::is_whitespace) {
+            let natural = nosos_text::layout(
+                source,
+                &spans,
+                Options {
+                    max_lines: 1,
+                    width: 100000.,
+                    eastern_digits: self.eastern_digits,
+                    rtl: self.rtl,
+                    ..Default::default()
+                },
+            )?;
+            if let Some(line) = natural.first()
+                && line.width > b.w
+                && line.width <= b.w * 1.35
+            {
+                for span in &mut spans {
+                    span.style.size = (span.style.size * (b.w - 0.5).max(1.) / line.width).max(1.);
+                }
+            }
+        }
+        let smallest = spans
+            .iter()
+            .map(|s| s.style.size)
+            .reduce(f32::min)
+            .unwrap_or(self.size);
+        let limit = (b.h / (smallest * 1.3)).ceil().clamp(1., 128.) as usize;
+        let lines = nosos_text::layout(
+            source,
+            &spans,
+            Options {
+                max_lines: limit,
+                width: if self.no_wrap { 100000. } else { b.w },
+                eastern_digits: self.eastern_digits,
+                rtl: self.rtl,
+                ..Default::default()
+            },
+        )?;
+        Ok(lines)
+    }
+
+    pub fn line_sizes(&self, lines: &[Line]) -> Vec<f32> {
+        lines
+            .iter()
+            .map(|line| {
+                line.glyphs
+                    .iter()
+                    .map(|g| g.size)
+                    .reduce(f32::max)
+                    .unwrap_or(self.size)
+            })
+            .collect()
+    }
+
+    pub fn first_baseline(&self, sizes: &[f32]) -> f32 {
+        let b = self.content_box();
+        let cy = b.center().1;
+        let first = sizes.first().copied().unwrap_or(self.size);
+        let extra = sizes.iter().skip(1).sum::<f32>() * 1.3;
+        match self.anchor {
+            Anchor::Top => b.y + first,
+            Anchor::Middle => cy + first * 0.30 - extra * 0.5,
+            Anchor::Bottom => b.y + b.h - sizes.last().copied().unwrap_or(self.size) * 0.25 - extra,
+        }
+    }
+}

@@ -90,3 +90,44 @@ fn grouped_waypoints_and_detached_ends_keep_local_coordinates() {
     assert!(s.undo());
     assert_eq!(s.pages()[0].edges[0].waypoints, edge.waypoints);
 }
+
+#[test]
+fn panel_keeps_bare_ellipse_first() {
+    use rosoom_core::{
+        Box2,
+        cloud::{Artwork, Icon},
+        edit::NodeKind,
+        panel::Row,
+    };
+    let custom = Icon {
+        set: "custom".into(),
+        id: "custom.oval".into(),
+        en: "Oval".into(),
+        ar: "بيضاوي".into(),
+        style: "ellipse;fillColor=#eeeeee;strokeColor=#333333;".into(),
+        keywords: "oval".into(),
+        size: (64, 64),
+        drawio: vec![],
+        light: Artwork::Bytes(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>"#
+                .as_slice()
+                .into(),
+        ),
+        dark: None,
+    };
+    let mut s = DiagramSession::new_blank(400., 200.).unwrap();
+    s.add_panel_node(0, &Row::Cloud(&custom), Box2::new(40., 40., 64., 64.), "")
+        .unwrap();
+    let xml = write_drawio(&s).unwrap();
+
+    assert!(
+        xml.contains("style=\"ellipse;"),
+        "expected ellipse first: {xml}"
+    );
+    let reopened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(
+        reopened.pages()[0].nodes[0].kind,
+        NodeKind::Ellipse,
+        "bare ellipse token no longer recognized!"
+    );
+}

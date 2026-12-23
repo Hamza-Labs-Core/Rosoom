@@ -3919,7 +3919,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3927,6 +3927,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "html-escape",
+ "nosos-text",
  "percent-encoding",
  "roxmltree",
  "svgtypes",
@@ -3938,7 +3939,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3951,7 +3952,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-sets"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "rosoom-core",
@@ -3963,7 +3964,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "i-slint-backend-testing",
