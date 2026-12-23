@@ -321,6 +321,82 @@ fn panel_queries() {
     }
 }
 
+#[test]
+fn large_layouts_preserve_fixed_ports() -> anyhow::Result<()> {
+    use rosoom_core::{
+        edit::Port,
+        layout::{Layout, initial_bounds},
+    };
+    let star = initial_bounds("star", 0., 0.);
+    assert_eq!(star.w, star.h);
+    for chain in [false, true] {
+        let mut s = DiagramSession::new_blank(800., 600.)?;
+        let mut prev = None;
+        for _ in 0..1000 {
+            let id = s.add_node(0, NodeKind::Rectangle, initial_bounds("", 0., 0.), "")?;
+            if chain && let Some(p) = prev {
+                s.add_edge(0, (p, Port::South), (id, Port::North), false, "")?;
+            }
+            prev = Some(id);
+        }
+        let before = s.pages().to_vec();
+        s.auto_layout(0, Layout::RightToLeft)?;
+        let p = &s.pages()[0];
+        let coords: std::collections::HashSet<_> = p
+            .nodes
+            .iter()
+            .map(|n| (n.bounds.x.to_bits(), n.bounds.y.to_bits()))
+            .collect();
+        assert_eq!(coords.len(), 1000);
+        assert_eq!(p.edges, before[0].edges);
+        let xml = write_drawio(&s)?;
+        DiagramSession::from_drawio(xml.as_bytes())?;
+        assert!(s.undo());
+        assert_eq!(s.pages(), before);
+    }
+    Ok(())
+}
+#[test]
+fn hidden_background_and_dark_heading() -> anyhow::Result<()> {
+    use rosoom_core::{
+        edit::Layer,
+        layout::{Layout, Theme},
+    };
+    let mut s = DiagramSession::new_blank(800., 600.)?;
+    let frame = Box2::new(0., 0., 800., 600.);
+    s.add_node(0, NodeKind::Rectangle, frame, "Frame")?;
+    s.change_layer(
+        0,
+        1,
+        Layer {
+            name: "Title".into(),
+            hidden: false,
+            locked: false,
+        },
+    )?;
+    s.insert_node(
+        0,
+        1,
+        NodeKind::TextBox,
+        Box2::new(10., 10., 120., 40.),
+        "Heading",
+    )?;
+    s.change_layer(
+        0,
+        0,
+        Layer {
+            name: "Hidden".into(),
+            hidden: true,
+            locked: false,
+        },
+    )?;
+    s.auto_layout(0, Layout::Tree)?;
+    assert_eq!(s.pages()[0].nodes[0].bounds, frame);
+    s.apply_theme(0, Theme::Cyan, true)?;
+    assert_eq!(s.pages()[0].background.as_deref(), Some("#101820"));
+    Ok(())
+}
+
 #[cfg(feature = "bundled-fonts")]
 #[test]
 fn short_caption_and_vertical_lane_fit() -> anyhow::Result<()> {

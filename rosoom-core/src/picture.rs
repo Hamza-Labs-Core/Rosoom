@@ -39,7 +39,7 @@ fn over(c: Color, bg: Color) -> Color {
     out
 }
 
-fn contrast(ink: Color, paper: Color) -> f64 {
+pub(crate) fn contrast(ink: Color, paper: Color) -> f64 {
     let a = luminance(over(ink, paper)) + 0.05;
     let b = luminance(paper) + 0.05;
     a.max(b) / a.min(b)

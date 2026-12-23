@@ -931,6 +931,9 @@ pub(crate) fn canonical_page(
         let mut controls = edge.waypoints.clone();
         if edge.curved {
             edge_style.push_str("curved=1;");
+            if edge.sleek && !controls.is_empty() {
+                edge_style.push_str("rosoomAutoCurve=1;");
+            }
             if controls.is_empty() {
                 // diagrams.net needs explicit control points even for automatic curves.
                 let points = compute_edge_points(page, edge);

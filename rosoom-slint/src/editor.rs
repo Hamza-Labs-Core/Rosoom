@@ -615,6 +615,84 @@ impl Editor {
         Ok(())
     }
 
+    // Render from a detached session. Cancelling a preview never advances
+    // history or changes selection, current file, zoom or the saved revision.
+    fn page_design(
+        &mut self,
+        ui: &EditorWindow,
+        theme: bool,
+        index: i32,
+        dark: bool,
+        apply: bool,
+    ) -> Result<bool> {
+        use rosoom_core::layout::{Layout, Theme};
+        ensure!(!self.has_active_edit(), "unfinished edit");
+        let mut candidate = self.session.clone();
+        if theme {
+            let palette = [Theme::Cyan, Theme::Indigo, Theme::Emerald]
+                .get(index as usize)
+                .copied()
+                .context("invalid theme")?;
+            candidate.apply_theme(self.page, palette, dark)?;
+        } else {
+            let layout = [
+                Layout::LeftToRight,
+                Layout::RightToLeft,
+                Layout::TopDown,
+                Layout::Tree,
+                Layout::Organization,
+            ]
+            .get(index as usize)
+            .copied()
+            .context("invalid layout")?;
+            if self.cursor.edge.is_some()
+                || !candidate.arrange_nodes(self.page, layout, &self.cursor.nodes)?
+            {
+                return Ok(false);
+            }
+        }
+        if apply {
+            let previous = std::mem::replace(&mut self.session, candidate);
+            if let Err(err) = self.sync(ui) {
+                self.session = previous;
+                self.sync(ui)?;
+                return Err(err);
+            }
+        } else {
+            let page = &candidate.pages()[self.page];
+            let fit = ui.invoke_fit_for(page.width, page.height);
+            ui.set_design_small(
+                !theme
+                    && fit < ui.get_fit_scale()
+                    && page
+                        .nodes
+                        .iter()
+                        .any(|n| !n.label.is_empty() && n.font_size * fit < 10.),
+            );
+            let mut page = if ui.get_dark() && page.background_color().is_none() {
+                dark_page(page)
+            } else {
+                page.clone()
+            };
+            if page.background_color().is_none() {
+                page.background = Some(if ui.get_dark() { "#1b1e24" } else { "#ffffff" }.into());
+            }
+            let pix = rosoom_render::picture(
+                &page,
+                rosoom_core::picture::PictureOptions {
+                    target: rosoom_core::picture::Background::White,
+                },
+                1536,
+                840,
+                &rosoom_render::LocalText,
+            )?;
+            ui.set_design_preview(Image::from_rgba8_premultiplied(
+                SharedPixelBuffer::clone_from_slice(pix.data(), pix.width(), pix.height()),
+            ));
+        }
+        Ok(true)
+    }
+
     fn execute_command_with(
         &mut self,
         ui: &EditorWindow,
@@ -1550,6 +1628,28 @@ fn editor_internal(
                 if !s.pending.is_empty() {
                     w.set_dirty(true);
                     w.set_can_undo(true);
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let guard = installing.clone();
+        ui.on_page_design(move |theme, index, dark, apply| {
+            let Some(w) = weak.upgrade() else {return false;};
+            if is_update_installing(&guard,&w) {return false;}
+            let mut editor = state.borrow_mut();
+            w.set_design_message(Default::default());
+            match editor.page_design(&w,theme,index,dark,apply) {
+                Ok(true) => true,
+                Ok(false) => {
+                    w.set_design_message(if w.get_rtl() {"لا يوجد ما يمكن ترتيبه. اختر شكلين قابلين للتحرير أو أكثر، أو جرّب ترتيبًا آخر."} else {"Nothing to arrange. Select at least two editable shapes or try another layout."}.into());
+                    false
+                }
+                Err(_) => {
+                    w.set_design_message(if w.get_rtl() {"تعذّر تنفيذ التغيير. لم يتغيّر الرسم."} else {"Could not make this change. The diagram is unchanged."}.into());
+                    false
                 }
             }
         });
