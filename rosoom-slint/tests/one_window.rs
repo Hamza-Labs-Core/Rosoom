@@ -611,23 +611,36 @@ fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
     assert_eq!(*count.borrow(), 3);
     assert_eq!(ui.get_nodes(), 0, "o alone in the menu adds no shape");
     press(&ui, "File");
-    keys(&ui, &[Key::UpArrow.into()]);
-    keys(&ui, &[Key::UpArrow.into()]);
+    // From the first of four lines: up around the end, then all the way round.
+    for _ in 0..7 {
+        keys(&ui, &[Key::UpArrow.into()]);
+    }
     keys(&ui, &[Key::Return.into()]);
     assert_eq!(*count.borrow(), 4, "the arrow keys choose a line");
+    press(&ui, "File");
+    for _ in 0..5 {
+        keys(&ui, &[Key::DownArrow.into()]);
+    }
+    keys(&ui, &[Key::Return.into()]);
+    assert_eq!(*count.borrow(), 5, "and pass every line");
     ctrl(&ui, "k");
     for letter in "open file".chars() {
         keys(&ui, &[letter.to_string().into()]);
     }
     keys(&ui, &[Key::Return.into()]);
-    assert_eq!(*count.borrow(), 5);
+    assert_eq!(*count.borrow(), 6);
 }
 
 #[test]
 fn the_file_menu_is_a_list_of_full_width_lines() {
     let dir = Folder::new("menu");
     let ui = start(None);
-    let names = ["New from template Ctrl+N", "Open Ctrl+O", "Save as Ctrl+S"];
+    let names = [
+        "New from template Ctrl+N",
+        "Open Ctrl+O",
+        "Save Ctrl+S",
+        "Save as Ctrl+Shift+S",
+    ];
     let lines = |ui: &EditorWindow, names: &[&str]| -> Vec<_> {
         let line = |name: &&str| {
             let line = shown(ui, name).remove(0);
@@ -636,7 +649,12 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
         };
         names.iter().map(line).collect()
     };
-    let arabic = ["جديد من قالب Ctrl+N", "فتح Ctrl+O", "حفظ باسم Ctrl+S"];
+    let arabic = [
+        "جديد من قالب Ctrl+N",
+        "فتح Ctrl+O",
+        "حفظ Ctrl+S",
+        "حفظ باسم Ctrl+Shift+S",
+    ];
     for (rtl, file, names) in [(false, "File", names), (true, "ملف", arabic)] {
         ui.set_rtl(rtl);
         press(&ui, file);
@@ -653,7 +671,7 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
     open(&ui, &dir.file("orders.drawio", drawing(false, "")));
     press(&ui, "File");
     assert_eq!(lines(&ui, &names[..2]).len(), 2);
-    assert!(shown(&ui, names[2]).is_empty());
+    assert!(names[2..].iter().all(|name| shown(&ui, name).is_empty()));
 }
 
 #[test]
