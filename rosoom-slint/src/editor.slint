@@ -800,6 +800,7 @@ export component EditorWindow inherits Window {
     in property <[PointView]> ports;
     in property <[PointView]> route;
     in property <LineView> route-line;
+    in property <bool> route-shaded;
     // The point a connector would be fixed to, or -1.
     in property <int> hot-port: -1;
     // Both ends of the shown connector. A length of 1 marks an attached end.
@@ -1927,6 +1928,8 @@ export component EditorWindow inherits Window {
                             if root.route.length > 1: PageLine {
                                 line: root.route-line; zoom: root.scale; page-x: sheet.x; page-y: sheet.y;
                                 room-width: stage.width; room-height: stage.height;
+                                stroke: root.route-shaded ? Tokens.accent.with-alpha(0.3) : Tokens.accent;
+                                stroke-width: root.route-shaded ? 10px : 2px;
                             }
                             for b in root.label-boxes: Rectangle {
                                 x: sheet.x + b.left * root.scale * 1px - 4px; y: sheet.y + b.top * root.scale * 1px - 3px;
@@ -1946,10 +1949,10 @@ export component EditorWindow inherits Window {
                             }
                             for pt[i] in root.bends: Rectangle {
                                 property <bool> hot: i == root.hot-bend;
-                                property <length> w: pt.length == 2 ? 16px : pt.length == 3 ? 6px : pt.length == 1 ? 10px : 8px;
-                                property <length> h: pt.length == 2 ? 6px : pt.length == 3 ? 16px : pt.length == 1 ? 10px : 8px;
+                                property <length> w: pt.length == 2 ? 18px : pt.length == 3 ? 8px : pt.length == 1 ? 11px : 9px;
+                                property <length> h: pt.length == 2 ? 8px : pt.length == 3 ? 18px : pt.length == 1 ? 11px : 9px;
                                 x: sheet.x + pt.x * root.scale * 1px - self.w / 2; y: sheet.y + pt.y * root.scale * 1px - self.h / 2;
-                                width: self.w; height: self.h; border-radius: pt.length == 1 ? 2px : min(self.w,self.h) / 2; border-width: 1.5px;
+                                width: self.w; height: self.h; border-radius: pt.length == 1 ? 2px : min(self.w,self.h) / 2; border-width: 2px;
                                 background: self.hot ? Tokens.accent : white; border-color: self.hot ? white : Tokens.accent;
                             }
                             // A filled end is attached to a shape. A hollow one is free.

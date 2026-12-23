@@ -190,8 +190,11 @@ fn style_parts(style: &str) -> BTreeMap<&str, &str> {
         .collect()
 }
 fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
+    let moved = |end: &str| old.attribute(end) != new.attribute(end);
     if old.attribute("style") == new.attribute("style")
         && old.attribute("value") == new.attribute("value")
+        && !moved("source")
+        && !moved("target")
     {
         return;
     }
@@ -215,8 +218,35 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
     {
         delta.insert("html", Some("0"));
     }
+    // One opacity for the whole connector would still count for its line, and
+    // draw.io multiplies the two.
+    let source = style_parts(input);
+    if cell.attribute("edge") == Some("1") && source.contains_key("opacity") {
+        if delta.contains_key("strokeOpacity") {
+            delta.insert("opacity", None);
+            if let Some(v) = b.get("textOpacity") {
+                delta.insert("textOpacity", Some(v));
+            }
+        } else if delta.get("textOpacity") == Some(&None) {
+            delta.insert("textOpacity", Some("100"));
+        }
+    }
+    // An end that was moved drops all that the file said about its old place,
+    // also what had no meaning while that end was free.
+    for (end, prefix) in [("source", "exit"), ("target", "entry")] {
+        if moved(end) || delta.keys().any(|k| k.starts_with(prefix)) {
+            let old = style_parts(input).into_keys();
+            for key in old.filter(|k| k.starts_with(prefix)) {
+                delta.entry(key).or_insert(b.get(key).copied());
+            }
+        }
+    }
     if delta.is_empty() {
         return;
+    }
+    if delta.get("edgeStyle").is_some_and(Option::is_some) {
+        // It would keep the new way of the connector out of use.
+        delta.insert("noEdgeStyle", None);
     }
     let mut result = String::new();
     for part in input.split_inclusive(';') {

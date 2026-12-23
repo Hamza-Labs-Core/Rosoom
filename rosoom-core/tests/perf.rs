@@ -123,49 +123,17 @@ fn large_drawing() {
         median(lower_v)
     );
 
-    // A connector between each shape and the next, of the three common kinds.
-    let mut linked = make_flat_xml(2000);
-    let mut edges = String::new();
-    for i in 1..2000 {
-        let style = [
-            "html=0;",
-            "edgeStyle=orthogonalEdgeStyle;html=0;",
-            "html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;",
-        ][i % 3];
-        edges.push_str(&format!(
-            r##"<mxCell id="e{i}" style="{style}" edge="1" parent="1" source="v{}" target="v{i}"><mxGeometry relative="1" as="geometry"/></mxCell>"##,
-            i - 1
-        ));
-    }
-    linked.insert_str(linked.find("</root>").unwrap(), &edges);
-    let (mut open_v, mut move_v, mut lower_v, mut save_v) = (vec![], vec![], vec![], vec![]);
-    for _ in 0..7 {
-        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
-        let t = Instant::now();
-        let mut s = DiagramSession::from_drawio(linked.as_bytes()).unwrap();
-        open_v.push(ms(t));
-        let id = s.pages()[0].nodes[1000].id;
-        let t = Instant::now();
-        for _ in 0..100 {
-            s.move_node(0, id, 1.0, 0.5).unwrap();
-        }
-        move_v.push(ms(t));
-        let t = Instant::now();
-        for _ in 0..5 {
-            let _ = s.pages()[0].lower().unwrap();
-        }
-        lower_v.push(ms(t) / 5.);
-        let t = Instant::now();
-        write_drawio(&s).unwrap();
-        save_v.push(ms(t));
-    }
-    println!(
-        "SPEED_LINKED: open={:.2} move100={:.2} frame={:.2} save={:.2}",
-        median(open_v),
-        median(move_v),
-        median(lower_v),
-        median(save_v)
-    );
+    // A connector between each shape and the next: of the three common kinds,
+    // and then all with routes that Rosoom finds. An older version draws those
+    // without looking for a way.
+    let kinds = [
+        "html=0;",
+        "edgeStyle=orthogonalEdgeStyle;html=0;",
+        "html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;",
+    ];
+    let routed = ["edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;"];
+    linked_speed("LINKED", &kinds);
+    linked_speed("ROUTED", &routed);
 
     for n in [500usize, 2000, 4000] {
         let xml = make_flat_xml(n);
@@ -188,4 +156,54 @@ fn large_drawing() {
             median(pv)
         );
     }
+}
+
+/// 2,000 shapes with a connector from each to the next, in these styles.
+fn linked_speed(name: &str, styles: &[&str]) {
+    let mut linked = make_flat_xml(2000);
+    let mut edges = String::new();
+    for i in 1..2000 {
+        let style = styles[i % styles.len()];
+        edges.push_str(&format!(
+            r##"<mxCell id="e{i}" style="{style}" edge="1" parent="1" source="v{}" target="v{i}"><mxGeometry relative="1" as="geometry"/></mxCell>"##,
+            i - 1
+        ));
+    }
+    linked.insert_str(linked.find("</root>").unwrap(), &edges);
+    let (mut open_v, mut move_v, mut all_v) = (vec![], vec![], vec![]);
+    let (mut lower_v, mut save_v) = (vec![], vec![]);
+    for _ in 0..7 {
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+        let t = Instant::now();
+        let mut s = DiagramSession::from_drawio(linked.as_bytes()).unwrap();
+        open_v.push(ms(t));
+        let id = s.pages()[0].nodes[1000].id;
+        let t = Instant::now();
+        for _ in 0..100 {
+            s.move_node(0, id, 1.0, 0.5).unwrap();
+        }
+        move_v.push(ms(t));
+        let all: Vec<u64> = s.pages()[0].nodes.iter().map(|n| n.id).collect();
+        let t = Instant::now();
+        for _ in 0..10 {
+            s.move_selection(0, &all, 1.0, 0.5).unwrap();
+        }
+        all_v.push(ms(t));
+        let t = Instant::now();
+        for _ in 0..5 {
+            let _ = s.pages()[0].lower().unwrap();
+        }
+        lower_v.push(ms(t) / 5.);
+        let t = Instant::now();
+        write_drawio(&s).unwrap();
+        save_v.push(ms(t));
+    }
+    println!(
+        "SPEED_{name}: open={:.2} move100={:.2} moveall10={:.2} frame={:.2} save={:.2}",
+        median(open_v),
+        median(move_v),
+        median(all_v),
+        median(lower_v),
+        median(save_v)
+    );
 }

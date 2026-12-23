@@ -972,7 +972,11 @@ pub fn shaft_trim(kind: Arrow, filled: bool, length: f32, width: f32) -> f32 {
                 length * 1.30
             }
         }
-        Arrow::Oval | Arrow::Circle | Arrow::Box | Arrow::CirclePlus => {
+        Arrow::Circle | Arrow::CirclePlus => {
+            let across = 2. * ring(length, width);
+            if filled { across * 0.5 } else { across }
+        }
+        Arrow::Oval | Arrow::Box => {
             if filled {
                 length * 0.50
             } else {
@@ -987,12 +991,18 @@ pub fn shaft_trim(kind: Arrow, filled: bool, length: f32, width: f32) -> f32 {
             }
         }
         Arrow::Open | Arrow::OpenThin | Arrow::OpenAsync => (width * 0.60).min(length * 0.30),
-        Arrow::HalfCircle => length * 0.50,
+        Arrow::HalfCircle => ring(length, width) + 1.,
         Arrow::ErZeroToOne => length * 1.60,
         Arrow::ErZeroToMany => length * 1.70,
         Arrow::ErMany | Arrow::ErOneToMany => length * 0.95,
         Arrow::ErOne | Arrow::ErMandOne | Arrow::Cross | Arrow::Dash | Arrow::BaseDash => 0.0,
     }
+}
+
+/// The radius of draw.io's round markers for a head of this length: their size
+/// and the width of the line.
+fn ring(length: f32, width: f32) -> f32 {
+    (length - width - 2.).max(length * 0.5)
 }
 
 /// Dense arc-length parameterized polyline representation of any connector curve.
@@ -1763,7 +1773,7 @@ fn rounded_polygon_path(verts: &[(f32, f32)], radii: &[f32]) -> Option<Path> {
     pb.finish()
 }
 
-fn build_head_paths(tip: ArrowTip) -> (Option<Path>, Option<Path>) {
+fn build_head_paths(tip: ArrowTip, line: f32) -> (Option<Path>, Option<Path>) {
     let (cos, sin) = tip.dir;
     let l = tip.length;
     let hw = tip.width * 0.5;
@@ -1853,7 +1863,13 @@ fn build_head_paths(tip: ArrowTip) -> (Option<Path>, Option<Path>) {
             ];
             poly(&pts, &[r_tip, r_back, r_tip, r_back])
         }
-        Arrow::Oval | Arrow::Circle => {
+        Arrow::Circle => {
+            let r = ring(l, line);
+            let (cx, cy) = at_l(-r / l, 0.0);
+            let p = PathBuilder::from_circle(cx, cy, r);
+            if tip.filled { (p, None) } else { (None, p) }
+        }
+        Arrow::Oval => {
             let (cx, cy) = at_l(-0.5, 0.0);
             let p = PathBuilder::from_circle(cx, cy, (hw * 0.95).min(l * 0.5));
             if tip.filled { (p, None) } else { (None, p) }
@@ -1863,13 +1879,14 @@ fn build_head_paths(tip: ArrowTip) -> (Option<Path>, Option<Path>) {
             poly(&pts, &[r_back; 4])
         }
         Arrow::CirclePlus => {
-            let (cx, cy) = at_l(-0.5, 0.0);
+            let r = ring(l, line) / l;
+            let (cx, cy) = at_l(-r, 0.0);
             let mut pb = PathBuilder::new();
-            if let Some(c) = PathBuilder::from_circle(cx, cy, l * 0.5) {
+            if let Some(c) = PathBuilder::from_circle(cx, cy, r * l) {
                 pb.push_path(&c);
             }
-            let (a0, a1) = (at_l(-0.95, 0.0), at_l(-0.05, 0.0));
-            let (b0, b1) = (at_l(-0.5, -0.45), at_l(-0.5, 0.45));
+            let (a0, a1) = (at_l(-1.95 * r, 0.0), at_l(-0.05 * r, 0.0));
+            let (b0, b1) = (at_l(-r, -0.95 * r), at_l(-r, 0.95 * r));
             pb.move_to(a0.0, a0.1);
             pb.line_to(a1.0, a1.1);
             pb.move_to(b0.0, b0.1);
@@ -1878,10 +1895,12 @@ fn build_head_paths(tip: ArrowTip) -> (Option<Path>, Option<Path>) {
         }
         Arrow::HalfCircle => {
             let mut pb = PathBuilder::new();
-            let (p0, p1) = (at_l(0.0, -0.5), at_l(0.0, 0.5));
-            let (c0, c1) = (at_l(-0.65, -0.5), at_l(-0.65, 0.5));
+            let r = (ring(l, line) + 1.) / l;
+            let (p0, back, p1) = (at_l(0.0, -r), at_l(-r, 0.0), at_l(0.0, r));
+            let (c0, c1) = (at_l(-r, -r), at_l(-r, r));
             pb.move_to(p0.0, p0.1);
-            pb.cubic_to(c0.0, c0.1, c1.0, c1.1, p1.0, p1.1);
+            pb.quad_to(c0.0, c0.1, back.0, back.1);
+            pb.quad_to(c1.0, c1.1, p1.0, p1.1);
             (None, pb.finish())
         }
         Arrow::Cross => {
@@ -2064,15 +2083,18 @@ pub(crate) fn build_geometry(
         if let Some((len, wid)) = raw_s {
             let (len, wid) = (len * head_scale, wid * head_scale);
             let tip_pt = (p0.0 + ux * s_tip_pos, p0.1 + uy * s_tip_pos);
-            let (f, s) = build_head_paths(ArrowTip {
-                tip: tip_pt,
-                dir: (-ux, -uy),
-                kind: stroke.start_kind,
-                filled: stroke.start_fill,
-                length: len,
-                width: wid,
-                sleek: stroke.sleek,
-            });
+            let (f, s) = build_head_paths(
+                ArrowTip {
+                    tip: tip_pt,
+                    dir: (-ux, -uy),
+                    kind: stroke.start_kind,
+                    filled: stroke.start_fill,
+                    length: len,
+                    width: wid,
+                    sleek: stroke.sleek,
+                },
+                stroke.width,
+            );
             head_fills.extend(f);
             head_strokes.extend(s);
             trim_s = shaft_trim(stroke.start_kind, stroke.start_fill, len, stroke.width);
@@ -2081,15 +2103,18 @@ pub(crate) fn build_geometry(
         if let Some((len, wid)) = raw_e {
             let (len, wid) = (len * head_scale, wid * head_scale);
             let tip_pt = (p0.0 + ux * e_tip_pos, p0.1 + uy * e_tip_pos);
-            let (f, s) = build_head_paths(ArrowTip {
-                tip: tip_pt,
-                dir: (ux, uy),
-                kind: stroke.end_kind,
-                filled: stroke.end_fill,
-                length: len,
-                width: wid,
-                sleek: stroke.sleek,
-            });
+            let (f, s) = build_head_paths(
+                ArrowTip {
+                    tip: tip_pt,
+                    dir: (ux, uy),
+                    kind: stroke.end_kind,
+                    filled: stroke.end_fill,
+                    length: len,
+                    width: wid,
+                    sleek: stroke.sleek,
+                },
+                stroke.width,
+            );
             head_fills.extend(f);
             head_strokes.extend(s);
             trim_e = shaft_trim(stroke.end_kind, stroke.end_fill, len, stroke.width);
@@ -2192,7 +2217,7 @@ pub(crate) fn build_geometry(
                 width: wid,
                 sleek: stroke.sleek,
             };
-            let (f, s) = build_head_paths(tip);
+            let (f, s) = build_head_paths(tip, stroke.width);
             head_fills.extend(f);
             head_strokes.extend(s);
             trim_s = shaft_trim(stroke.start_kind, stroke.start_fill, len, stroke.width);
@@ -2218,7 +2243,7 @@ pub(crate) fn build_geometry(
                 width: wid,
                 sleek: stroke.sleek,
             };
-            let (f, s) = build_head_paths(tip);
+            let (f, s) = build_head_paths(tip, stroke.width);
             head_fills.extend(f);
             head_strokes.extend(s);
             trim_e = shaft_trim(stroke.end_kind, stroke.end_fill, len, stroke.width);

@@ -3,6 +3,7 @@
 //! adding, moving and removing them. A connector has a label of its own, and any
 //! number of others. Both keep their place on the line when the line changes.
 use super::*;
+use crate::formats::drawio::label_defaults;
 use std::sync::Arc;
 
 type Point = (f32, f32);
@@ -144,9 +145,9 @@ impl EdgeLabel {
         if !edge.font_family.is_empty() {
             style.push_str(&format!("fontFamily={};", edge.font_family));
         }
-        if let Some([r, g, b, _]) = edge.label_color {
-            style.push_str(&format!("fontColor=#{r:02X}{g:02X}{b:02X};"));
-        }
+        // draw.io writes an unnamed ink in black, so name the one shown here.
+        let [r, g, b, _] = edge.label_color.unwrap_or(INK);
+        style.push_str(&format!("fontColor=#{r:02X}{g:02X}{b:02X};"));
         if edge.font_style != 0 {
             style.push_str(&format!("fontStyle={};", edge.font_style));
         }
@@ -171,12 +172,28 @@ impl EdgeLabel {
         }
     }
 
+    /// The colour of its letters.
+    pub(crate) fn ink(&self, edge: &DiagramEdge) -> crate::Color {
+        style_value(&self.style, "fontColor")
+            .and_then(crate::formats::color)
+            .unwrap_or_else(|| label_defaults(&self.style, edge.sleek).1)
+    }
+
+    /// The same label in another ink, for a picture.
+    pub(crate) fn inked(&self, [r, g, b, _]: crate::Color) -> Self {
+        let mut label = self.clone();
+        let color = format!("#{r:02X}{g:02X}{b:02X}");
+        set_style(&mut label.style, "fontColor", Some(&color));
+        label
+    }
+
     /// The text as it is drawn with its place on the line at `at`, and its turn.
     pub(crate) fn text_box(&self, edge: &DiagramEdge, at: Point) -> (TextBox, f32) {
+        let (usual, ink) = label_defaults(&self.style, edge.sleek);
         let size = style_value(&self.style, "fontSize")
             .and_then(|v| v.trim().parse::<f32>().ok())
             .filter(|v| v.is_finite() && *v > 0. && *v <= 256.)
-            .unwrap_or_else(|| edge.label_size());
+            .unwrap_or(usual);
         let (tw, th) = crate::arrow::estimate_label_size(&self.text, size);
         let mut text = TextBox {
             align: Align::Center,
@@ -185,7 +202,7 @@ impl EdgeLabel {
             runs: self.runs.to_vec(),
             size,
             font: edge.label_font(),
-            color: edge.label_color.unwrap_or(INK),
+            color: ink,
             ..TextBox::default()
         };
         // Without a size of its own, the text grows from its place.
@@ -242,9 +259,11 @@ pub(crate) fn letters(text: &TextBox) -> Box2 {
     Box2::new(x, y, w, h)
 }
 
-/// The line that places along a connector are measured on.
-pub(crate) fn label_line(points: &[Point], stroke: &Stroke) -> Vec<Point> {
-    if stroke.curve == ConnectorCurve::SmoothCubic {
+/// The line that places along a connector are measured on. For a curve draw.io
+/// takes the straight legs between the points that shape it, unless the file
+/// asks for the curve itself.
+pub(crate) fn label_line(edge: &DiagramEdge, points: &[Point], stroke: &Stroke) -> Vec<Point> {
+    if edge.along_curve && edge.curved {
         crate::arrow::drawn_points(points, stroke.curve)
     } else {
         points.to_vec()
@@ -333,7 +352,7 @@ impl DiagramPage {
     /// Where one label is drawn once `place` is its place.
     pub fn label_spot(&self, edge: u64, label: Option<u64>, place: Place) -> Option<LabelSpot> {
         let e = self.edges.iter().find(|e| e.id == edge)?;
-        let at = place.on(&self.line_of(e)?);
+        let at = place.on(&self.line_of(e)?.0);
         let (text, turn) = match label {
             None => {
                 let text = TextBox {
@@ -356,22 +375,37 @@ impl DiagramPage {
     /// The point on the page that a place on a connector stands for.
     pub fn label_point(&self, edge: u64, place: Place) -> Option<Point> {
         let e = self.edges.iter().find(|e| e.id == edge)?;
-        Some(place.on(&self.line_of(e)?))
+        Some(place.on(&self.line_of(e)?.0))
     }
 
-    fn line_of(&self, edge: &DiagramEdge) -> Option<Vec<Point>> {
+    /// The line that places are measured on, and the drawn one if that is a curve.
+    fn line_of(&self, edge: &DiagramEdge) -> Option<(Vec<Point>, Option<Vec<Point>>)> {
         let mut near = self.touching([edge.from_node, edge.to_node]);
         near.insert(edge.id);
         let drawn = resolve_connectors(self, Some(&near), false)
             .into_iter()
             .find(|c| c.edge == Some(edge.id))?;
-        Some(label_line(&drawn.points, &drawn.stroke))
+        let line = label_line(edge, &drawn.points, &drawn.stroke);
+        let curve = (edge.curved && !edge.along_curve)
+            .then(|| crate::arrow::drawn_points(&drawn.points, drawn.stroke.curve));
+        Some((line, curve))
     }
 
     /// The place on a connector for a label let go at a point.
     pub fn place_at(&self, edge: u64, p: Point, snap: f32) -> Option<Place> {
         let e = self.edges.iter().find(|e| e.id == edge)?;
-        Some(Place::of(&self.line_of(e)?, p, snap))
+        let (line, curve) = self.line_of(e)?;
+        let Some(curve) = curve else {
+            return Some(Place::of(&line, p, snap));
+        };
+        // It settles on the line that is seen.
+        let near = Place::of(&curve, p, snap);
+        if near.is_middle() {
+            return Some(near);
+        }
+        let settled = near.away == 0. && near.offset == (0., 0.);
+        let at = if settled { near.on(&curve) } else { p };
+        Some(Place::of(&line, at, 0.))
     }
 }
 

@@ -607,6 +607,7 @@ impl DiagramPage {
             label: String::new(),
             place: Default::default(),
             labels: Vec::new(),
+            along_curve: false,
             rtl: None,
             label_color: curved.then_some(stroke.color),
             label_color_explicit: false,
