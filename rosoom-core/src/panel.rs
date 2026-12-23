@@ -334,6 +334,7 @@ impl Row<'_> {
         // The same holds for other sizes that do not grow with the shape.
         preview.push_str(match e.key {
             "note" | "card" => "size=12;",
+            "cylinder3" => "size=5;",
             "cube" | "step" | "dataStorage" | "loopLimit" => "size=9;",
             "internalStorage" | "corner" | "tee" => "dx=9;dy=9;",
             "mxgraph.arrows2.arrow" => "dx=18;notch=6;",
