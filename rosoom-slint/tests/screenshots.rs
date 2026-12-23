@@ -1139,10 +1139,12 @@ fn connector_states() {
             let held = ui.get_label_boxes().row_data(0).unwrap();
             let (hx, hy) = (held.left + held.w / 2., held.top + held.h / 2.);
             ui.invoke_pointer(Gesture::Down, hx, hy, false);
-            ui.invoke_pointer(Gesture::Drag, hx + 60., hy + 24., false);
+            // Between the curve and the connector above it.
+            let up = hy - 40.;
+            ui.invoke_pointer(Gesture::Drag, hx, up, false);
             assert!(!ui.get_held_label().is_empty());
             shot("label-held");
-            ui.invoke_pointer(Gesture::Up, hx + 60., hy + 24., false);
+            ui.invoke_pointer(Gesture::Up, hx, up, false);
             shot("label-moved");
             ui.invoke_command(Command::EndArrow);
             assert_eq!(ui.get_heads_open(), 2);

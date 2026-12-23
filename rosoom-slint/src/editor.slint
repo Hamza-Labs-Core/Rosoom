@@ -2050,8 +2050,8 @@ export component EditorWindow inherits Window {
                                 stroke-width: root.route-shaded ? 10px : 2px;
                             }
                             for b in root.label-boxes: Rectangle {
-                                x: sheet.x + b.left * root.scale * 1px - 4px; y: sheet.y + b.top * root.scale * 1px - 3px;
-                                width: b.w * root.scale * 1px + 8px; height: b.h * root.scale * 1px + 6px;
+                                x: sheet.x + b.left * root.scale * 1px - 4px; y: sheet.y + b.top * root.scale * 1px - 4px;
+                                width: b.w * root.scale * 1px + 8px; height: b.h * root.scale * 1px + 8px;
                                 border-width: 1.5px; border-radius: 4px; border-color: Tokens.accent;
                                 background: root.held-label != "" ? Tokens.popover : transparent;
                                 if root.held-label != "": Text {

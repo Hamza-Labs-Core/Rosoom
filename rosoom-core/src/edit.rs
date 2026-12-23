@@ -3437,36 +3437,21 @@ fn resolve_connectors(
                     center: edge.place.on(&line),
                     gap: None,
                     text_size: crate::arrow::estimate_label_size(&edge.label, font_size),
+                    short: false,
                 }
             };
             let hung = edge.own_box(placed.center);
             // The line is cut where the letters are.
-            let seen = if edge.hang.is_empty() {
-                placed.center
-            } else {
-                letters(&hung).center()
-            };
-            if !edge.place.is_middle() {
-                let (w, h) = placed.text_size;
-                gaps.push(Box2::new(
-                    seen.0 - w / 2. - pad,
-                    seen.1 - h / 2. - pad,
-                    w + 2. * pad,
-                    h + 2. * pad,
-                ));
+            let b = letters(&hung);
+            let room = Box2::new(b.x - pad, b.y - pad, b.w + 2. * pad, b.h + 2. * pad);
+            if !edge.place.is_middle() && !edge.uncut() {
+                gaps.push(room);
             }
-            let mut gap = placed.gap;
-            if let Some(g) = &mut gap {
-                g.x += seen.0 - placed.center.0;
-                g.y += seen.1 - placed.center.1;
-            }
+            let whole = placed.short && edge.uncut();
+            let mut gap = placed.gap.filter(|_| !whole).map(|_| room);
             if edge.sleek
                 && let Some(g) = gap.as_mut()
             {
-                if label_rtl(edge.rtl, &edge.label) {
-                    g.x -= 5.;
-                    g.w += 10.;
-                }
                 g.y -= 3.;
                 g.h += 6.;
             }
@@ -3477,13 +3462,7 @@ fn resolve_connectors(
                 INK
             });
             let text = TextBox {
-                runs: edge.runs.to_vec(),
-                font: edge.label_font(),
-                bold: edge.font_style & 1 != 0,
-                italic: edge.font_style & 2 != 0,
-                underline: edge.font_style & 4 != 0,
                 color: text_color,
-                rtl: edge.rtl,
                 ..hung
             };
             captions.push(Caption {

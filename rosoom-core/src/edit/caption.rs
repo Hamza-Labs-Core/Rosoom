@@ -205,6 +205,9 @@ impl EdgeLabel {
             color: ink,
             ..TextBox::default()
         };
+        let mut look = text.clone();
+        crate::formats::drawio::label_style(&mut look, &self.style, None);
+        let tw = look.natural_width().max(tw);
         let (w, h) = ((tw + 12.).max(120.), (th + 8.).max(28.));
         text.bounds = Box2::new(at.0 - w / 2., at.1 - h / 2., w, h);
         let turn = style_value(&self.style, "rotation")
@@ -234,8 +237,12 @@ impl EdgeLabel {
 /// The part of the page that the letters of a label take, without the empty
 /// room around them.
 pub(crate) fn letters(text: &TextBox) -> Box2 {
-    let (w, h) = crate::arrow::estimate_label_size(&text.text, text.size);
+    let (_, h) = crate::arrow::estimate_label_size(&text.text, text.size);
     let b = text.bounds;
+    let mut w = text.natural_width();
+    if !text.no_wrap {
+        w = w.min(b.w);
+    }
     let x = match text.align {
         Align::Left => b.x,
         Align::Right => b.x + b.w - w,
@@ -282,21 +289,35 @@ impl DiagramEdge {
         }
     }
 
+    /// The file wants the line drawn behind the label too.
+    pub(crate) fn uncut(&self) -> bool {
+        style_value(&self.hang, "labelBackgroundColor") == Some("none")
+    }
+
     /// The connector's own label with its place on the line at `at`.
     pub(crate) fn own_box(&self, at: Point) -> TextBox {
         let size = self.label_size();
         let (tw, th) = crate::arrow::estimate_label_size(&self.label, size);
-        let (w, h) = ((tw + 12.).max(120.), (th + 8.).max(28.));
+        let bits = |bit: u8| self.font_style & bit != 0;
         let mut text = TextBox {
             align: Align::Center,
             anchor: Anchor::Middle,
-            bounds: Box2::new(at.0 - w * 0.5, at.1 - h * 0.5, w, h),
             text: self.label.clone(),
+            runs: self.runs.to_vec(),
             size,
+            font: self.label_font(),
+            bold: bits(1),
+            italic: bits(2),
+            underline: bits(4),
+            rtl: self.rtl,
             ..TextBox::default()
         };
+        let tw = text.natural_width().max(tw);
+        let (w, h) = ((tw + 12.).max(120.), (th + 8.).max(28.));
+        text.bounds = Box2::new(at.0 - w * 0.5, at.1 - h * 0.5, w, h);
         if !self.hang.is_empty() {
             crate::formats::drawio::label_style(&mut text, &self.hang, Some(at));
+            (text.italic, text.underline) = (bits(2), bits(4));
         }
         text
     }
