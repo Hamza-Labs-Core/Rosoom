@@ -740,3 +740,36 @@ fn update_windows() {
         }
     }
 }
+
+/// A drawing made for white paper in the dark appearance, on the dark page and
+/// flipped to white.
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn dark_page() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/light");
+    for (locale, rtl, file) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        let ui = editor(Some(&docs.join(file))).unwrap();
+        ui.show().unwrap();
+        let window = ui.window();
+        let size = PhysicalSize::new(2880, 1800);
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+        window.set_size(size);
+        window.dispatch_event(WindowEvent::Resized {
+            size: size.to_logical(2.),
+        });
+        ui.set_rtl(rtl);
+        if !ui.get_dark() {
+            ui.invoke_toggle_theme();
+        }
+        capture(&ui, &dir.join(format!("dark-page-{locale}@2x.png")));
+        ui.invoke_toggle_page_color();
+        capture(&ui, &dir.join(format!("dark-page-{locale}-white@2x.png")));
+        ui.hide().unwrap();
+    }
+}

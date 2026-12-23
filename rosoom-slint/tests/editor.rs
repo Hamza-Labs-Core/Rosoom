@@ -1346,3 +1346,70 @@ fn planning_starters_are_searchable_in_both_languages() {
     assert_eq!(ui.get_pages().row_count(), 1);
     assert!(ui.get_nodes() > 0);
 }
+
+#[test]
+fn a_plain_page_is_dark_in_the_dark_appearance_and_can_be_flipped_to_white() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    ui.invoke_insert(0);
+    let dir = std::env::temp_dir().join(format!("rosoom-dark-page-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let export = |name: &str| {
+        let file = dir.join(name);
+        ui.invoke_write_file(file.to_str().unwrap().into(), true);
+        fs::read(&file).unwrap()
+    };
+    let pixels = || {
+        let frame = ui.get_frame().to_rgba8_premultiplied().unwrap();
+        frame.as_bytes().to_vec()
+    };
+    let flip = || {
+        let keys: [slint::SharedString; 3] = [Key::Control.into(), Key::Shift.into(), "(".into()];
+        for text in keys.clone() {
+            ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+        }
+        for text in keys.into_iter().rev() {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+    };
+    if ui.get_dark() {
+        ui.invoke_toggle_theme();
+    }
+    let (light, saved, picture) = (pixels(), export("a.drawio"), export("a.png"));
+    flip();
+    assert!(
+        !ui.get_page_white(),
+        "nothing to flip in the light appearance"
+    );
+    ui.invoke_toggle_theme();
+    assert!(ui.get_page_dark());
+    assert_ne!(pixels(), light);
+    assert_eq!(export("b.drawio"), saved, "the file keeps its real colours");
+    assert_eq!(export("b.png"), picture, "so does a picture of it");
+    flip();
+    assert!(ui.get_dark() && !ui.get_page_dark());
+    assert_eq!(pixels(), light);
+    flip();
+    assert!(ui.get_page_dark());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_page_with_its_own_background_keeps_it() {
+    let xml = r##"<mxGraphModel background="#FFF8E1" pageWidth="400" pageHeight="300"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="a" style="rounded=0;html=1;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel>"##;
+    let file = std::env::temp_dir().join(format!("rosoom-own-page-{}.drawio", std::process::id()));
+    fs::write(&file, xml).unwrap();
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(Some(&file)).unwrap();
+    ui.show().unwrap();
+    if ui.get_dark() {
+        ui.invoke_toggle_theme();
+    }
+    let light = ui.get_frame().to_rgba8_premultiplied().unwrap();
+    ui.invoke_toggle_theme();
+    let dark = ui.get_frame().to_rgba8_premultiplied().unwrap();
+    assert!(ui.get_page_own_look());
+    assert_eq!(light.as_bytes(), dark.as_bytes());
+    fs::remove_file(file).unwrap();
+}
