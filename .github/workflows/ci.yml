@@ -15,6 +15,8 @@ jobs:
       - run: cargo fmt --all --check
       - name: Render the editable cloud samples
         run: ROSOOM_SHEET="$RUNNER_TEMP/sheet.png" cargo test --locked -p rosoom-render --test cloud
+      - name: Render the offline set page
+        run: ROSOOM_SHEET="$RUNNER_TEMP/sets.png" cargo test --locked -p rosoom-sets
       - name: Check picture exports on four backgrounds
         run: ROSOOM_EXPORT="$RUNNER_TEMP" cargo test --locked -p rosoom-render --lib picture
       - uses: actions/upload-artifact@v4
@@ -22,6 +24,9 @@ jobs:
           name: cloud-diagrams
           path: |
             ${{ runner.temp }}/sheet.png
+            ${{ runner.temp }}/sets-*.png
+            ${{ runner.temp }}/aws-*.png
+            ${{ runner.temp }}/azure-*.png
             ${{ runner.temp }}/paste-*.png
             ${{ runner.temp }}/region-*.png
           if-no-files-found: error
@@ -138,7 +143,9 @@ jobs:
           python3 tools/drawio-compare/compare.py fetch \
             --external tests/drawio-compare/external.json \
             --out "$WORK/external"
+          ROSOOM_COMPARE_LOGO="$WORK/portable-logo.drawio" cargo test --locked -p rosoom-core --test sets_review portable_product_does_not_require_an_installed_set
           python3 tools/drawio-compare/compare.py prepare-variants \
+            --extra-file "$WORK/portable-logo.drawio" \
             --in-dir tests/drawio-compare/fixtures \
             --in-dir "$WORK/external" \
             --extra-file docs/example.drawio \
@@ -148,6 +155,15 @@ jobs:
             --out-dir "$WORK/variants"
       - name: Round-trip benchmark cells through the editor
         run: ROSOOM_COMPARE_FIXTURES="${{ runner.temp }}/drawio-compare/variants/full" cargo test --release --locked -j 4 -p rosoom-render --test pr_review_audit comparison_files_survive_editing
+      - name: Open untouched and edited compressed pages in draw.io Desktop
+        run: |
+          WORK="${{ runner.temp }}/drawio-compare/pages"
+          ROSOOM_COMPARE_PAGES="$WORK" cargo test --release --locked -j 4 -p rosoom-render --test pr_review_audit check1_roundtrip_preservation
+          for file in original-compression after-edit; do
+            xvfb-run -a drawio --no-sandbox --disable-gpu --export --timeout 30 \
+              --format png --page-index 2 --output "$WORK/$file.png" "$WORK/$file.drawio"
+            test -s "$WORK/$file.png"
+          done
       - name: Render diagrams with Rosoom
         run: |
           WORK="${{ runner.temp }}/drawio-compare"

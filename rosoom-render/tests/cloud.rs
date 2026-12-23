@@ -66,48 +66,99 @@ fn regional_service() -> anyhow::Result<()> {
         ),
     ] {
         use rosoom_core::edit::DiagramSession;
-        let mut s = DiagramSession::from_drawio(input)?;
-        let xml = write::write_drawio(&s)?;
-        let saved = DiagramSession::from_drawio(xml.as_bytes())?;
-        assert_eq!(xml, write::write_drawio(&saved)?);
-        let page = &saved.pages()[0];
-        assert_eq!(page.edges.len(), 12);
-        for edge in &page.edges {
-            assert!(edge.from_node.is_some() && edge.to_node.is_some());
-        }
-        let e = &page.edges[0];
-        let before = s.resolve_edge_points(0, e.id).unwrap();
-        s.move_node(0, e.from_node.unwrap().0, 12., 0.)?;
-        let after = s.resolve_edge_points(0, e.id).unwrap();
-        assert_eq!(after[0].0, before[0].0 + 12.);
-        assert_eq!(after.last(), before.last());
-        for dark in [false, true] {
-            let mut model = page.clone();
-            if dark {
-                cloud::brighten_signs(&mut model);
-                assert!(model.nodes.iter().any(|n| n.stroke == cloud::DARK_SIGN_INK));
-                for n in &mut model.nodes {
-                    n.text_color = [235, 242, 255, 255];
-                }
-                for e in &mut model.edges {
-                    e.stroke.color = if e.stroke.dash.is_empty() {
-                        [40, 207, 222, 255]
-                    } else {
-                        [180, 180, 255, 255]
-                    };
+        for (provider, database, storage) in [
+            (
+                "region",
+                "shape=mxgraph.rosoom.Database;",
+                "shape=mxgraph.rosoom.Storage;",
+            ),
+            (
+                "aws",
+                "shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.rds;",
+                "shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;",
+            ),
+            (
+                "azure",
+                "shape=mxgraph.azure.sql_database;",
+                "shape=image;image=img/lib/azure2/storage/10086-icon-service-Storage-Accounts.svg;",
+            ),
+        ] {
+            let mut xml = std::str::from_utf8(input)?.to_owned();
+            if provider != "region" {
+                for (key, style) in [
+                    ("rosoomSign=Database;", database),
+                    ("rosoomSign=Storage;", storage),
+                ] {
+                    while let Some(marker) = xml.find(key) {
+                        let start = xml[..marker].rfind("shape=image;").unwrap();
+                        let end = marker + xml[marker..].find("verticalLabelPosition=").unwrap();
+                        xml.replace_range(start..end, style);
+                    }
                 }
             }
-            let mut p = model.lower()?;
-            if dark {
-                backdrop(&mut p, 0., 1440., [27, 30, 36, 255])?;
+            let mut s = DiagramSession::from_drawio(xml.as_bytes())?;
+            let xml = write::write_drawio(&s)?;
+            let saved = DiagramSession::from_drawio(xml.as_bytes())?;
+            assert_eq!(xml, write::write_drawio(&saved)?);
+            let page = &saved.pages()[0];
+            assert_eq!(page.edges.len(), 12);
+            for edge in &page.edges {
+                assert!(edge.from_node.is_some() && edge.to_node.is_some());
+                if !edge.stroke.dash.is_empty() {
+                    let points = saved.resolve_edge_points(0, edge.id).unwrap();
+                    assert!(
+                        points
+                            .windows(2)
+                            .all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1)
+                    );
+                }
             }
-            let pix = render(&p, 1440, 800, &LocalText)?;
-            if let Ok(path) = std::env::var("ROSOOM_SHEET") {
-                let name = format!("region-{lang}-{}.png", if dark { "dark" } else { "light" });
-                std::fs::write(
-                    std::path::Path::new(&path).with_file_name(name),
-                    pix.encode_png()?,
-                )?;
+            if provider != "region" {
+                let service = if provider == "aws" {
+                    "Amazon RDS"
+                } else {
+                    "Azure SQL Database"
+                };
+                assert!(write::write_svg(&saved, 0)?.contains(service));
+                assert!(!xml.contains(service));
+            }
+            let e = &page.edges[0];
+            let before = s.resolve_edge_points(0, e.id).unwrap();
+            s.move_node(0, e.from_node.unwrap().0, 12., 0.)?;
+            let after = s.resolve_edge_points(0, e.id).unwrap();
+            assert_eq!(after[0].0, before[0].0 + 12.);
+            assert_eq!(after.last(), before.last());
+            for dark in [false, true] {
+                let mut model = page.clone();
+                if dark {
+                    cloud::brighten_signs(&mut model);
+                    assert!(model.nodes.iter().any(|n| n.stroke == cloud::DARK_SIGN_INK));
+                    for n in &mut model.nodes {
+                        n.text_color = [235, 242, 255, 255];
+                    }
+                    for e in &mut model.edges {
+                        e.stroke.color = if e.stroke.dash.is_empty() {
+                            [40, 207, 222, 255]
+                        } else {
+                            [180, 180, 255, 255]
+                        };
+                    }
+                }
+                let mut p = model.lower_with_frame_ink(dark.then_some(cloud::DARK_SIGN_INK))?;
+                if dark {
+                    backdrop(&mut p, 0., 1440., [27, 30, 36, 255])?;
+                }
+                let pix = render(&p, 2880, 1600, &LocalText)?;
+                if let Ok(path) = std::env::var("ROSOOM_SHEET") {
+                    let name = format!(
+                        "{provider}-{lang}-{}.png",
+                        if dark { "dark" } else { "light" }
+                    );
+                    std::fs::write(
+                        std::path::Path::new(&path).with_file_name(name),
+                        pix.encode_png()?,
+                    )?;
+                }
             }
         }
     }

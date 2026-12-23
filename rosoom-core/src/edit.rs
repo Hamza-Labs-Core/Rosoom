@@ -704,6 +704,7 @@ pub struct DiagramNode {
     pub stroke: Color,
     pub stroke_width: f32,
     pub font_size: f32,
+    pub font_family: &'static str,
     pub text_color: Color,
     pub locked: bool,
     /// Immediate parent vertex. Bounds remain in page coordinates while editing.
@@ -1234,6 +1235,7 @@ impl DiagramSession {
             stroke: [6, 182, 212, 255],
             stroke_width,
             font_size: 15.0,
+            font_family: "",
             text_color: INK,
             locked: false,
             group_id: parent,
@@ -1248,6 +1250,45 @@ impl DiagramSession {
         Ok(id)
     }
 
+    pub fn drop_product(
+        &mut self,
+        page: usize,
+        layer: usize,
+        p: &crate::cloud::Product,
+        x: f32,
+        y: f32,
+        _ar: bool,
+    ) -> Result<u64> {
+        let id = self.insert_node(
+            page,
+            layer,
+            NodeKind::RoundedRect,
+            Box2::new(x, y, 80., 64.),
+            p.name,
+        )?;
+        let n = self.pages[page].nodes.last_mut().unwrap();
+        n.cloud_style = Some(p.style.into());
+        n.headline = false;
+        n.font_family = "Alexandria";
+        n.rtl = Some(false);
+        Ok(id)
+    }
+    pub fn apply_icons(&mut self, set: &mut crate::cloud::Library, dark: bool) {
+        for n in self.pages.iter_mut().flat_map(|p| p.nodes.iter_mut()) {
+            if let Some(raw) = n.cloud_style.as_deref()
+                && let Some(art) = set.lookup_variant(raw, dark)
+            {
+                if raw.contains("rosoomProduct=") {
+                    if crate::cloud::has_product_picture(raw) {
+                        continue;
+                    }
+                    n.cloud_style = Some(crate::cloud::portable_style(raw, set.artwork(raw, dark)));
+                }
+                n.rotation_deg = 0.;
+                n.art = Some(art);
+            }
+        }
+    }
     fn check_insert(&self, page: usize, layer: usize, count: usize, labels: usize) -> Result<()> {
         let dest = self.pages.get(page).context("page index out of bounds")?;
         ensure!(
@@ -1373,9 +1414,9 @@ impl DiagramSession {
         )?;
         let node = self.pages[page].nodes.last_mut().unwrap();
         node.headline = false;
-        node.cloud_style = Some(icon.style.clone());
+        node.cloud_style = Some(crate::cloud::portable_style(&icon.style, Some(&icon.light)));
         node.art = Some(art);
-        node.rtl = Some(ar);
+        node.rtl = Some(ar && icon.ar != icon.en);
         Ok(id)
     }
     pub fn drop_symbol(
@@ -1494,6 +1535,9 @@ impl DiagramSession {
             .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         ensure!(!self.pages[page_idx].nodes[pos].locked, "node is locked");
+        if self.pages[page_idx].nodes[pos].is_official_logo() {
+            return Ok(());
+        }
         self.checkpoint();
         self.pages[page_idx].nodes[pos].rotation_deg = degrees.rem_euclid(360.0);
         Ok(())
@@ -2418,6 +2462,14 @@ impl DiagramPage {
                 group_items.push(crate::cloud::place(tree, node.bounds));
             } else if let Some(icon) = icon {
                 group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
+            } else if node.picture.is_none()
+                && let Some(raw) = node.cloud_style.as_deref()
+            {
+                group_items.push(crate::cloud::placeholder(
+                    raw,
+                    node.bounds,
+                    ink.unwrap_or_else(|| crate::picture::PictureOptions::default().frame_ink(dp)),
+                )?);
             } else if node.kind != NodeKind::TextBox
                 && node.picture.as_ref().is_none_or(|p| p.label)
             {
@@ -2499,7 +2551,7 @@ impl DiagramPage {
                     font: if node.headline {
                         "Alexandria".into()
                     } else {
-                        String::new()
+                        node.font_family.into()
                     },
                     eastern_digits: false,
                     text: title.into(),
@@ -2527,6 +2579,18 @@ impl DiagramPage {
                         items: vec![item],
                     }
                 });
+            }
+            if let Some(name) = node.service_name() {
+                let bounds = node.service_bounds();
+                group_items.push(Item::Text(TextBox {
+                    bounds,
+                    text: name,
+                    font: node.font_family.into(),
+                    color: node.text_color,
+                    size: node.font_size,
+                    rtl: Some(false),
+                    ..Default::default()
+                }));
             }
             if !group_items.is_empty() {
                 if node.rotation_deg.abs() > 0.01 {
@@ -3118,6 +3182,35 @@ impl DiagramNode {
             "Network"
         }
     }
+    /// Provider artwork stays upright even when a mixed selection rotates.
+    pub fn is_official_logo(&self) -> bool {
+        let Some(raw) = self.cloud_style.as_deref() else {
+            return false;
+        };
+        crate::cloud::from_style(raw).is_some()
+            || crate::cloud::embedded_logo(raw)
+            || (!raw.contains("rosoomProduct=")
+                && (self.art.is_some() || self.picture.is_some())
+                && crate::cloud::product_key(raw).is_some_and(|(set, _)| set != "local"))
+    }
+
+    /// Applying a library changes the preview of an imported stencil only.
+    /// Keep its source rotation in the canonical snapshot used for editing.
+    pub(crate) fn saved_rotation(&self) -> f32 {
+        if let Some(raw) = self.cloud_style.as_deref()
+            && !raw.contains("rosoomProduct=")
+            && self.is_official_logo()
+        {
+            return raw
+                .split(';')
+                .rev()
+                .find_map(|s| s.strip_prefix("rotation="))
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.);
+        }
+        self.rotation_deg
+    }
     pub(crate) fn logo(&self) -> Result<Option<crate::SvgTree>> {
         if let Some(name) = self
             .cloud_style
@@ -3135,12 +3228,31 @@ impl DiagramNode {
             .map(|icon| icon.light.load())
             .transpose()
     }
+    pub(crate) fn service_name(&self) -> Option<String> {
+        if self.art.is_some() {
+            return None;
+        }
+        crate::cloud::service_name(self.cloud_style.as_deref()?, &self.label)
+    }
+    pub(crate) fn service_bounds(&self) -> Box2 {
+        let mut b =
+            crate::cloud::caption(self.bounds, self.cloud_style.as_deref().unwrap_or_default());
+        if b.y >= self.bounds.y && !self.label.trim().is_empty() {
+            b.y += self.font_size * 1.28;
+        }
+        b
+    }
     pub(crate) fn caption_bounds(&self) -> Box2 {
         if let Some(pic) = &self.picture {
             return pic.caption(self.bounds);
         }
         if let Some(raw) = self.cloud_style.as_deref() {
-            crate::cloud::caption(self.bounds, raw)
+            let mut b = crate::cloud::caption(self.bounds, raw);
+            if b.y < self.bounds.y && self.service_name().is_some() && !self.label.trim().is_empty()
+            {
+                b.y -= self.font_size * 1.28;
+            }
+            b
         } else if self.frame.is_some() {
             Box2 {
                 h: 36.,
