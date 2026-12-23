@@ -330,3 +330,38 @@ fn a_repeated_bend_draws_like_a_single_one() {
         );
     }
 }
+
+#[test]
+fn a_moved_end_forgets_its_old_fixed_point() {
+    let file = |source: &str| {
+        format!(
+            r#"<mxGraphModel pageWidth="900" pageHeight="900"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="A" style="rounded=0;" vertex="1" parent="1"><mxGeometry x="50" y="50" width="100" height="100" as="geometry"/></mxCell><mxCell id="b" value="B" style="rounded=0;" vertex="1" parent="1"><mxGeometry x="500" y="50" width="100" height="100" as="geometry"/></mxCell><mxCell id="e" style="note=kept;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;"{source} edge="1" parent="1" target="b"><mxGeometry relative="1" as="geometry"><mxPoint x="300" y="400" as="sourcePoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
+        )
+    };
+    let shape = |s: &DiagramSession, name: &str| {
+        let nodes = &s.pages()[0].nodes;
+        nodes.iter().find(|n| n.label == name).unwrap().id
+    };
+    // The start was free, then it is dropped anywhere on A.
+    let mut s = DiagramSession::from_drawio(file("").as_bytes()).unwrap();
+    let e = s.pages()[0].edges[0].id;
+    let a = floating(shape(&s, "A"));
+    s.set_terminal(0, e, true, a).unwrap();
+    let xml = write_drawio(&s).unwrap();
+    assert!(!xml.contains("exit"), "{xml}");
+    assert!(xml.contains("note=kept;") && xml.contains("entryX=0;entryY=0.5;"));
+    let edge = reopen(&s).pages()[0].edges[0].clone();
+    assert_eq!(edge.from_node.unwrap().1, Port::Floating);
+    assert_eq!(edge.to_node.unwrap().1, Port::West);
+    // Turned around, the end that was free has nothing fixed either.
+    let mut s = DiagramSession::from_drawio(file("").as_bytes()).unwrap();
+    s.reverse_edge(0, e).unwrap();
+    let xml = write_drawio(&s).unwrap();
+    assert!(!xml.contains("entry") && xml.contains("exitX=0;"), "{xml}");
+    // From a point of one shape to anywhere on another.
+    let mut s = DiagramSession::from_drawio(file(r#" source="a""#).as_bytes()).unwrap();
+    let e = s.pages()[0].edges[0].id;
+    let b = floating(shape(&s, "B"));
+    s.set_terminal(0, e, true, b).unwrap();
+    assert!(!write_drawio(&s).unwrap().contains("exit"));
+}
