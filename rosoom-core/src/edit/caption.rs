@@ -219,12 +219,14 @@ impl EdgeLabel {
             _ => None,
         };
         let from = sized.is_none().then_some(at);
-        let turn = turn + crate::formats::drawio::label_style(&mut text, &self.style, from);
         if let Some((w, h)) = sized {
             // draw.io puts the corner of a label with a size there.
-            text.bounds.x += at.0 - (text.bounds.x + text.bounds.w / 2.) + w / 2.;
-            text.bounds.y += at.1 - (text.bounds.y + text.bounds.h / 2.) + h / 2.;
+            text.bounds = Box2::new(at.0, at.1, w, h.max(th));
         }
+        let turn = turn + crate::formats::drawio::label_style(&mut text, &self.style, from);
+        // It is broken into lines only where the file says so.
+        let wrap = edge.sleek || style_value(&self.style, "whiteSpace") == Some("wrap");
+        text.no_wrap |= sized.is_some() && !wrap;
         (text, turn)
     }
 

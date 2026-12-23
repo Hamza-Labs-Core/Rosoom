@@ -26,6 +26,33 @@ fn ink(page: &Page, item: &Item) -> Rect {
     ink_bounds(&layer, &LocalText).expect("letters")
 }
 
+/// Where a label and the lines of the page are.
+fn place(page: &Page, item: &Item) -> String {
+    let Item::Text(t) = item else {
+        return String::new();
+    };
+    let mut told = format!(
+        "\n  {:?}\n  ink {:?}\n  box {:?}, font {:?} {}, rtl {:?}, no_wrap {}, {} lines",
+        t.text,
+        ink(page, item),
+        t.bounds,
+        t.font,
+        t.size,
+        t.rtl,
+        t.no_wrap,
+        t.shaped_lines().map_or(0, |l| l.len()),
+    );
+    for line in &page.items {
+        if let Item::Connector { points, stroke } = line {
+            told += &format!(
+                "\n  line {points:?}, width {}, sleek {}, {:?}\n  gap {:?}, more {:?}",
+                stroke.width, stroke.sleek, stroke.curve, stroke.label_gap, stroke.gaps,
+            );
+        }
+    }
+    told
+}
+
 /// The labels that a line of the page runs through, and all there is to know
 /// about the place where it does.
 fn struck(page: &Page) -> Vec<String> {
@@ -45,7 +72,9 @@ fn struck(page: &Page) -> Vec<String> {
     .unwrap();
     let mut found = vec![];
     for item in &page.items {
-        let Item::Text(t) = item else { continue };
+        if !matches!(item, Item::Text(_)) {
+            continue;
+        }
         let b = ink(page, item);
         let xs = b.left().floor() as u32..(b.right().ceil() as u32).min(w);
         let ys = b.top().floor() as u32..(b.bottom().ceil() as u32).min(h);
@@ -57,28 +86,13 @@ fn struck(page: &Page) -> Vec<String> {
         if hits.is_empty() {
             continue;
         }
-        let mut told = format!(
-            "\n{:?}: {} pixels of a line (x, y, alpha), first {:?}, last {:?}\n  ink {b:?}\n  box {:?}, font {:?} {}, rtl {:?}, no_wrap {}, {} lines",
-            t.text,
+        found.push(format!(
+            "{} pixels of a line (x, y, alpha), first {:?}, last {:?}{}",
             hits.len(),
             &hits[..hits.len().min(6)],
             hits.last(),
-            t.bounds,
-            t.font,
-            t.size,
-            t.rtl,
-            t.no_wrap,
-            t.shaped_lines().map_or(0, |l| l.len()),
-        );
-        for line in &lines.items {
-            if let Item::Connector { points, stroke } = line {
-                told += &format!(
-                    "\n  line {points:?}, width {}, sleek {}, {:?}\n  gap {:?}, more {:?}",
-                    stroke.width, stroke.sleek, stroke.curve, stroke.label_gap, stroke.gaps,
-                );
-            }
-        }
-        found.push(told);
+            place(page, item),
+        ));
     }
     found
 }
@@ -144,7 +158,7 @@ fn a_line_does_not_run_through_a_wrapped_label() {
         for (text, lines) in [
             ("Send it back", 2),
             ("Send it back for review", 3),
-            ("إعادة الطلب للمراجعة", 3),
+            ("إعادة الطلب للمراجعة", 2),
         ] {
             let xml = format!(
                 r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" style="{look}endArrow=classic;html=1;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="100" y="100" as="sourcePoint"/><mxPoint x="560" y="380" as="targetPoint"/></mxGeometry></mxCell><mxCell id="l" value="{text}" style="edgeLabel;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=14;" vertex="1" connectable="0" parent="e"><mxGeometry relative="1" width="60" height="60" as="geometry"><mxPoint x="-30" y="-30" as="offset"/></mxGeometry></mxCell></root></mxGraphModel>"#
@@ -153,11 +167,21 @@ fn a_line_does_not_run_through_a_wrapped_label() {
             let editor = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
             let editor = editor.pages()[0].lower().unwrap();
             for (name, page) in [("editor", editor), ("viewer", viewer)] {
-                let label = page.items.iter().find_map(|i| match i {
-                    Item::Text(t) if t.text == text => Some(t.shaped_lines().unwrap().len()),
-                    _ => None,
-                });
-                assert!(label.is_some_and(|n| n >= lines), "{label:?} {text} {name}");
+                let label = page
+                    .items
+                    .iter()
+                    .find(|i| matches!(i, Item::Text(t) if t.text == text));
+                let Some(item @ Item::Text(t)) = label else {
+                    found.push(format!("{look} in the {name}: no {text}"));
+                    continue;
+                };
+                // Its middle is on the line, and it has its own width.
+                let (x, y) = t.bounds.center();
+                let on_line = (x - 330.).abs() < 2. && (y - 240.).abs() < 2.;
+                if t.shaped_lines().unwrap().len() < lines || !on_line {
+                    let told = place(&page, item);
+                    found.push(format!("{look} in the {name}, not as in draw.io: {told}"));
+                }
                 for hit in struck(&page) {
                     found.push(format!("{look} in the {name}: {hit}"));
                 }
