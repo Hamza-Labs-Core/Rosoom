@@ -33,10 +33,19 @@ struct Wrapping {
     open: String,
     before: String,
     after: String,
+    vars: crate::placeholders::Vars,
+    locked: bool,
     below: String,
 }
 
 impl Around {
+    pub(crate) fn vars(&self) -> &crate::placeholders::Vars {
+        static NONE: crate::placeholders::Vars = crate::placeholders::Vars::new();
+        self.0.as_ref().map_or(&NONE, |around| &around.vars)
+    }
+    pub(crate) fn locked(&self) -> bool {
+        self.0.as_ref().is_some_and(|around| around.locked)
+    }
     pub(crate) fn capture(root: Node) -> Result<Self> {
         if !root.has_tag_name("mxfile") {
             return Ok(Self::default());
@@ -81,6 +90,8 @@ impl Around {
             open: apply(&whole[..end], edits)?,
             before,
             after,
+            vars: crate::placeholders::file_vars(root),
+            locked: matches!(root.attribute("locked"), Some("1" | "true")),
             below,
         }))))
     }
@@ -120,6 +131,7 @@ impl Around {
 struct Source {
     /// What stands beside the diagram inside its page.
     beside: String,
+    fields: Option<crate::placeholders::Fields>,
     model: String,
     diagram_attrs: String,
     compressed: Option<String>,
@@ -178,8 +190,11 @@ fn style_parts(style: &str) -> BTreeMap<&str, &str> {
         .collect()
 }
 fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
+    let moved = |end: &str| old.attribute(end) != new.attribute(end);
     if old.attribute("style") == new.attribute("style")
         && old.attribute("value") == new.attribute("value")
+        && !moved("source")
+        && !moved("target")
     {
         return;
     }
@@ -216,8 +231,22 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
             delta.insert("textOpacity", Some("100"));
         }
     }
+    // An end that was moved drops all that the file said about its old place,
+    // also what had no meaning while that end was free.
+    for (end, prefix) in [("source", "exit"), ("target", "entry")] {
+        if moved(end) || delta.keys().any(|k| k.starts_with(prefix)) {
+            let old = style_parts(input).into_keys();
+            for key in old.filter(|k| k.starts_with(prefix)) {
+                delta.entry(key).or_insert(b.get(key).copied());
+            }
+        }
+    }
     if delta.is_empty() {
         return;
+    }
+    if delta.get("edgeStyle").is_some_and(Option::is_some) {
+        // It would keep the new way of the connector out of use.
+        delta.insert("noEdgeStyle", None);
     }
     let mut result = String::new();
     for part in input.split_inclusive(';') {
@@ -336,6 +365,9 @@ fn append_children(changes: &mut Edits, n: Node, xml: &str) -> Result<()> {
     Ok(())
 }
 impl Origin {
+    pub(crate) fn fields(&self) -> Option<&crate::placeholders::Fields> {
+        self.0.as_ref()?.fields.as_ref()
+    }
     pub(crate) fn contains_node(&self, id: u64) -> bool {
         self.0
             .as_ref()
@@ -362,6 +394,10 @@ impl Origin {
             .collect();
         Self(Some(Arc::new(Source {
             beside,
+            fields: crate::placeholders::Fields::capture(model, |cell, _| {
+                let at = cell.range().start - model.range().start;
+                keys.get(&at).cloned()
+            }),
             model: raw(model).into(),
             diagram_attrs: attrs,
             compressed: diagram

@@ -59,6 +59,29 @@ fn length(path: &[Point]) -> f32 {
         .sum()
 }
 
+/// What a file keeps beside an automatic route: the bends that Rosoom gave it.
+/// A line whose bends are others was bent since, in another program.
+pub(crate) fn route_mark(bends: &[Point]) -> String {
+    if bends.is_empty() {
+        return "0".into();
+    }
+    let short = |v: f32| ((v * 10.).round() / 10.).to_string();
+    let numbers: Vec<_> = bends.iter().flat_map(|p| [p.0, p.1]).map(short).collect();
+    numbers.join(",")
+}
+
+pub(crate) fn is_route(mark: &str, bends: &[Point]) -> bool {
+    if bends.is_empty() {
+        return mark == "0";
+    }
+    let mut numbers = mark.split(',').map(str::parse::<f32>);
+    bends.iter().flat_map(|p| [p.0, p.1]).all(|v| {
+        numbers
+            .next()
+            .is_some_and(|n| n.is_ok_and(|n| (n - v).abs() < 0.5))
+    }) && numbers.next().is_none()
+}
+
 /// Remove points that lie on a straight, level or upright run.
 fn corners(path: &[Point]) -> Vec<Point> {
     let mut out: Vec<Point> = Vec::with_capacity(path.len());
@@ -230,6 +253,13 @@ impl Exit {
         })
     }
 
+    /// All the places where a line can leave, and the shape.
+    fn hull(&self) -> Box2 {
+        let dot = |(x, y): Point| Box2::new(x, y, 0., 0.);
+        let first = self.body.unwrap_or(dot(self.from[0].0));
+        self.from.iter().fold(first, |b, (p, _)| union(b, dot(*p)))
+    }
+
     fn middle(&self) -> Point {
         self.body.map_or_else(|| self.from[0].0, |b| b.center())
     }
@@ -237,6 +267,16 @@ impl Exit {
 
 fn grown(b: Box2, by: f32) -> Box2 {
     Box2::new(b.x - by, b.y - by, b.w + 2. * by, b.h + 2. * by)
+}
+
+fn union(a: Box2, b: Box2) -> Box2 {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    let (right, bottom) = ((a.x + a.w).max(b.x + b.w), (a.y + a.h).max(b.y + b.h));
+    Box2::new(x, y, right - x, bottom - y)
+}
+
+fn meets(a: Box2, b: Box2) -> bool {
+    a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h
 }
 
 /// Does a level or upright leg pass through the inside of a box?
@@ -249,6 +289,10 @@ fn crosses(a: Point, b: Point, r: Box2) -> bool {
 
 fn blocked(a: Point, b: Point, walls: &[Box2]) -> bool {
     walls.iter().any(|r| crosses(a, b, *r))
+}
+
+fn blocked_path(path: &[Point], walls: &[Box2]) -> bool {
+    path.windows(2).any(|w| blocked(w[0], w[1], walls))
 }
 
 /// A whole path keeps out of both shapes and of everything in the way.
@@ -519,7 +563,14 @@ fn search(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
 
 /// The best route past `walls`, which are the boxes of everything else.
 fn around_walls(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
-    if let Some(path) = simple(ends, walls) {
+    // A route with few bends stays between the two shapes.
+    let around = union(ends[0].hull(), ends[1].hull());
+    let near: Vec<Box2> = walls
+        .iter()
+        .filter(|b| meets(around, **b))
+        .copied()
+        .collect();
+    if let Some(path) = simple(ends, &near) {
         return Some(path);
     }
     // Only what is met on the way is worth going around.
@@ -547,7 +598,10 @@ pub(crate) struct Scene<'a> {
     page: &'a DiagramPage,
     moved: &'a HashMap<u64, Box2>,
     index: HashMap<u64, usize>,
-    shapes: Vec<(u64, Box2)>,
+    /// Every shape in the way, and how far it was moved.
+    shapes: Vec<(u64, Box2, Point)>,
+    /// Those of them that were moved.
+    movers: Vec<Box2>,
     labels: Vec<(u64, Box2)>,
 }
 
@@ -555,7 +609,7 @@ impl<'a> Scene<'a> {
     pub fn new(page: &'a DiagramPage, moved: &'a HashMap<u64, Box2>) -> Self {
         let hidden = page.hidden();
         let place = |n: &DiagramNode| moved.get(&n.id).copied().unwrap_or(n.bounds);
-        let shapes = page
+        let shapes: Vec<_> = page
             .nodes
             .iter()
             .filter(|n| !n.group && !hidden.contains(&n.id) && !page.layers[n.layer].hidden)
@@ -565,7 +619,8 @@ impl<'a> Scene<'a> {
                     // The caption below a picture.
                     b.h += n.font_size.max(8.) * 1.4 * n.label.lines().count() as f32 + 4.;
                 }
-                (n.id, b)
+                let to = place(n);
+                (n.id, b, (to.x - n.bounds.x, to.y - n.bounds.y))
             })
             .collect();
         let labelled = |e: &&DiagramEdge| e.has_labels() && !e.hidden(&hidden);
@@ -587,6 +642,11 @@ impl<'a> Scene<'a> {
                 .iter()
                 .enumerate()
                 .map(|(i, n)| (n.id, i))
+                .collect(),
+            movers: shapes
+                .iter()
+                .filter(|(id, ..)| moved.contains_key(id))
+                .map(|(_, b, _)| *b)
                 .collect(),
             shapes,
             labels,
@@ -634,8 +694,8 @@ impl<'a> Scene<'a> {
         let shapes = self
             .shapes
             .iter()
-            .filter(|(id, b)| clear(*b, *id))
-            .map(|(_, b)| room(*b, CLEAR));
+            .filter(|(id, b, _)| clear(*b, *id))
+            .map(|(_, b, _)| room(*b, CLEAR));
         let labels = self
             .labels
             .iter()
@@ -732,18 +792,72 @@ impl<'a> Scene<'a> {
 
     /// Does the drawn line of a connector run through a shape that moved here?
     pub(super) fn disturbed(&self, edge: &DiagramEdge) -> bool {
+        // Most lines are nowhere near. Their course cannot leave this box.
+        let mut reach: Option<Box2> = None;
+        for b in [edge.from_node, edge.to_node]
+            .iter()
+            .flatten()
+            .filter_map(|(id, _)| {
+                let b = self.page.nodes[*self.index.get(id)?].bounds;
+                let b = self.moved.get(id).copied().unwrap_or(b);
+                // Turned, a shape takes more room.
+                Some(grown(b, b.w.max(b.h) / 2.))
+            })
+            .chain(
+                [edge.from_point, edge.to_point]
+                    .into_iter()
+                    .flatten()
+                    .chain(edge.waypoints.iter().copied())
+                    .map(|(x, y)| Box2::new(x, y, 0., 0.)),
+            )
+        {
+            reach = Some(reach.map_or(b, |r| union(r, b)));
+        }
+        let Some(reach) = reach.map(|r| grown(r, STUB + CLEAR)) else {
+            return false;
+        };
+        let near: Vec<Box2> = self
+            .movers
+            .iter()
+            .filter(|b| meets(reach, **b))
+            .map(|b| grown(*b, CLEAR / 2.))
+            .collect();
+        !near.is_empty() && blocked_path(&self.course(edge), &near)
+    }
+
+    /// Did both shapes of a connector go the same way, and its line with them
+    /// without running into a shape that did not?
+    pub(super) fn carried(&self, edge: &DiagramEdge) -> bool {
+        let by = |end: Option<(u64, Port)>| {
+            let (id, _) = end?;
+            let (b, to) = (
+                self.page.nodes[*self.index.get(&id)?].bounds,
+                self.moved.get(&id)?,
+            );
+            (b.w == to.w && b.h == to.h).then_some((to.x - b.x, to.y - b.y))
+        };
+        let (Some(shift), Some(other)) = (by(edge.from_node), by(edge.to_node)) else {
+            return false;
+        };
+        if !same(shift, other) || shift == (0., 0.) {
+            return false;
+        }
+        let walls: Vec<Box2> = self
+            .shapes
+            .iter()
+            .filter(|(.., by)| !same(*by, shift))
+            .map(|(_, b, _)| grown(*b, CLEAR / 2.))
+            .collect();
+        walls.is_empty() || !blocked_path(&self.course(edge), &walls)
+    }
+
+    /// The corners of a connector where its shapes are now.
+    fn course(&self, edge: &DiagramEdge) -> Vec<Point> {
         let sites = [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| self.site(id)));
         let Met { ends, bends } = met_on(edge, sites.each_ref().map(Option::as_ref));
         let first = ends[0].map(|e| e.at).or(edge.from_point);
         let last = ends[1].map(|e| e.at).or(edge.to_point);
-        let path: Vec<Point> = first.into_iter().chain(bends).chain(last).collect();
-        self.shapes
-            .iter()
-            .filter(|(id, _)| self.moved.contains_key(id))
-            .any(|(_, b)| {
-                path.windows(2)
-                    .any(|w| crosses(w[0], w[1], grown(*b, CLEAR / 2.)))
-            })
+        first.into_iter().chain(bends).chain(last).collect()
     }
 }
 

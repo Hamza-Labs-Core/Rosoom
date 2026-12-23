@@ -3,6 +3,7 @@
 //! adding, moving and removing them. A connector has a label of its own, and any
 //! number of others. Both keep their place on the line when the line changes.
 use super::*;
+use crate::formats::drawio::label_defaults;
 use std::sync::Arc;
 
 type Point = (f32, f32);
@@ -141,9 +142,9 @@ impl EdgeLabel {
         if !edge.font_family.is_empty() {
             style.push_str(&format!("fontFamily={};", edge.font_family));
         }
-        if let Some([r, g, b, _]) = edge.label_color {
-            style.push_str(&format!("fontColor=#{r:02X}{g:02X}{b:02X};"));
-        }
+        // draw.io writes an unnamed ink in black, so name the one shown here.
+        let [r, g, b, _] = edge.label_color.unwrap_or(INK);
+        style.push_str(&format!("fontColor=#{r:02X}{g:02X}{b:02X};"));
         if edge.font_style != 0 {
             style.push_str(&format!("fontStyle={};", edge.font_style));
         }
@@ -172,7 +173,7 @@ impl EdgeLabel {
     pub(crate) fn ink(&self, edge: &DiagramEdge) -> crate::Color {
         style_value(&self.style, "fontColor")
             .and_then(crate::formats::color)
-            .unwrap_or(edge.label_color.unwrap_or(INK))
+            .unwrap_or_else(|| label_defaults(&self.style, edge.sleek).1)
     }
 
     /// The same label in another ink, for a picture.
@@ -185,10 +186,11 @@ impl EdgeLabel {
 
     /// The text as it is drawn with its place on the line at `at`, and its turn.
     pub(crate) fn text_box(&self, edge: &DiagramEdge, at: Point) -> (TextBox, f32) {
+        let (usual, ink) = label_defaults(&self.style, edge.sleek);
         let size = style_value(&self.style, "fontSize")
             .and_then(|v| v.trim().parse::<f32>().ok())
             .filter(|v| v.is_finite() && *v > 0. && *v <= 256.)
-            .unwrap_or_else(|| edge.label_size());
+            .unwrap_or(usual);
         let (tw, th) = crate::arrow::estimate_label_size(&self.text, size);
         let mut text = TextBox {
             align: Align::Center,
@@ -197,7 +199,7 @@ impl EdgeLabel {
             runs: self.runs.to_vec(),
             size,
             font: edge.label_font(),
-            color: edge.label_color.unwrap_or(INK),
+            color: ink,
             ..TextBox::default()
         };
         // Without a size of its own, the text grows from its place.

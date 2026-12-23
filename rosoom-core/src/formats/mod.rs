@@ -99,6 +99,25 @@ fn val(n: Node, k: &str, default: f32) -> Result<f32> {
     field(n, k).map(num).unwrap_or(Ok(default))
 }
 pub(crate) fn color(v: &str) -> Option<Color> {
+    // draw.io writes both page colours in one value. Diagrams keep the light one.
+    let v = v
+        .strip_prefix("light-dark(")
+        .map(|v| {
+            // The first one ends at a comma that is not inside `rgb(…)`.
+            let mut depth = 0;
+            let end = v.find(|c| {
+                depth += i32::from(c == '(') - i32::from(c == ')');
+                depth < 0 || (depth == 0 && c == ',')
+            });
+            &v[..end.unwrap_or(v.len())]
+        })
+        .unwrap_or(v)
+        .trim();
+    if let Some(parts) = v.strip_prefix("rgb(").and_then(|v| v.strip_suffix(')')) {
+        let mut parts = parts.split(',').map(|n| n.trim().parse::<u8>().ok());
+        let rgb = [parts.next()??, parts.next()??, parts.next()??, 255];
+        return parts.next().is_none().then_some(rgb);
+    }
     let s = v.trim_start_matches('#');
     if s.len() == 3 && s.is_ascii() {
         let v = u16::from_str_radix(s, 16).ok()?;

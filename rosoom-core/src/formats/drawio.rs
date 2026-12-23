@@ -46,7 +46,14 @@ pub fn load(d: &mut Document, root: Node) -> Result<()> {
 }
 pub(super) fn load_cached(d: &mut Document, root: Node, cache: &HashMap<&str, &str>) -> Result<()> {
     let mut images = crate::embedded::Budget::default();
-    visit_models(root, |m, name| model(d, m, name, &mut images, cache))
+    let vars = crate::placeholders::file_vars(root);
+    let count = root.children().filter(|n| tag(*n) == "diagram").count();
+    let mut number = 0;
+    visit_models(root, |m, name| {
+        number += 1;
+        let page = crate::placeholders::Page::new(name, number, count.max(1), &vars);
+        model(d, m, &page, &mut images, cache)
+    })
 }
 
 fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> Result<()> {
@@ -127,7 +134,78 @@ fn style(s: &str) -> Style<'_> {
         .filter_map(|pair| pair.split_once('='))
         .collect()
 }
-fn content(raw: &str, html: bool) -> (String, Vec<crate::label::Run>) {
+/// The style of a connector. `noEdgeStyle` puts its edge style out of use: the
+/// line runs straight from bend to bend.
+fn edge_style(s: &str) -> Style<'_> {
+    let mut st = style(s);
+    if st.get("noEdgeStyle") == Some(&"1") {
+        st.remove("edgeStyle");
+    }
+    st
+}
+
+/// What draw.io's own stylesheet (`styles/default.xml`, version 33.0.6) says
+/// about a key that a cell leaves out. The colours are its light page. Only the
+/// picture uses these: a save still leaves the missing key out.
+mod sheet {
+    use crate::Color;
+    pub const FILL: Color = [255; 4];
+    pub const INK: Color = [0, 0, 0, 255];
+    pub const LINE_WIDTH: f32 = 1.;
+    pub const SHAPE_TEXT: f32 = 12.;
+    pub const LINE_TEXT: f32 = 11.;
+    /// Around every text (`mxText`), and what the app adds above text at the
+    /// top and below text at the bottom (`Graph.js`).
+    pub const SPACING: f32 = 2.;
+    pub const SPACE_ABOVE: f32 = 5.;
+    pub const SPACE_BELOW: f32 = 1.;
+
+    /// The styles that a cell names without a value, such as `blue;`. Alignment
+    /// is not here: Rosoom's own files count on `text;` being centred.
+    pub fn named(name: &str) -> &'static [(&'static str, &'static str)] {
+        macro_rules! paint {
+            ($fill:literal, $end:literal, $line:literal) => {
+                &[
+                    ("fillColor", $fill),
+                    ("gradientColor", $end),
+                    ("strokeColor", $line),
+                ]
+            };
+        }
+        match name {
+            "swimlane" => &[("fontStyle", "1")],
+            "label" => &[("fontStyle", "1")],
+            "line" => &[("strokeWidth", "4")],
+            _ => match name.strip_prefix("plain-").unwrap_or(name) {
+                "gray" => paint!("#F5F5F5", "#B3B3B3", "#666666"),
+                "blue" => paint!("#DAE8FC", "#7EA6E0", "#6C8EBF"),
+                "green" => paint!("#D5E8D4", "#97D077", "#82B366"),
+                "turquoise" => paint!("#D5E8D4", "#67AB9F", "#6A9153"),
+                "yellow" => paint!("#FFF2CC", "#FFD966", "#D6B656"),
+                "orange" => paint!("#FFCD28", "#FFA500", "#D79B00"),
+                "red" => paint!("#F8CECC", "#EA6B66", "#B85450"),
+                "pink" => paint!("#E6D0DE", "#B5739D", "#996185"),
+                "purple" => paint!("#E1D5E7", "#8C6C9C", "#9673A6"),
+                _ => &[],
+            },
+        }
+    }
+}
+/// A shape's style with the named styles filled in. As in draw.io, the later
+/// of a name and a value wins.
+fn shape_style(raw: &str) -> Style<'_> {
+    let mut st = Style::new();
+    for part in raw.split(';') {
+        match part.split_once('=') {
+            Some((key, value)) => {
+                st.insert(key, value);
+            }
+            None => st.extend(sheet::named(part).iter().copied()),
+        }
+    }
+    st
+}
+pub(crate) fn content(raw: &str, html: bool) -> (String, Vec<crate::label::Run>) {
     if !html || (raw.len() <= 4096 && !raw.contains(['<', '&', '\n'])) {
         return (raw.to_owned(), Vec::new());
     }
@@ -153,7 +231,7 @@ fn caption(
     st: &Style,
     cache: &HashMap<&str, &str>,
 ) -> Result<()> {
-    caption_with_default_size(p, b, display_label(raw, st, cache), st, 16.)
+    caption_with_default_size(p, b, display_label(raw, st, cache), st, sheet::SHAPE_TEXT)
 }
 fn caption_with_default_size(
     p: &mut Page,
@@ -175,6 +253,7 @@ fn caption_with_default_size(
     )?;
     if let Some(Item::Text(t)) = p.items.last_mut() {
         t.runs = runs;
+        t.color = sheet::INK;
         let angle = apply_style(t, st);
         if angle != 0. {
             let (x, y) = t.bounds.center();
@@ -193,12 +272,22 @@ fn caption_with_default_size(
 pub(crate) fn label_style(t: &mut TextBox, source: &str) -> f32 {
     apply_style(t, &style(source))
 }
+/// The size and ink of a further label of a connector that names none.
+pub(crate) fn label_defaults(source: &str, sleek: bool) -> (f32, Color) {
+    if sleek {
+        (14., INK)
+    } else if source.split(';').any(|v| v == "edgeLabel") {
+        (sheet::LINE_TEXT, sheet::INK)
+    } else {
+        (sheet::SHAPE_TEXT, sheet::INK)
+    }
+}
 pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
     // Shape-only styles have no label properties. Avoid allocating a style
     // table on every frame for the common unformatted shapes.
     if source.is_empty()
         || source.split(';').all(|v| {
-            !v.contains('=')
+            (!v.contains('=') && sheet::named(v).is_empty())
                 || v == "whiteSpace=wrap"
                 || v.starts_with("rounded=")
                 || v == "html=1"
@@ -208,11 +297,13 @@ pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
         t.insets = [0.; 4];
         return 0.;
     }
-    let mut st = style(source);
+    let mut st = shape_style(source);
     // The editor's text_color already reflects textOpacity or its fallback.
     st.remove("opacity");
     apply_style(t, &st)
 }
+/// Marks, in memory only, a label that already stands where it belongs.
+const PLACED: &str = "\0placed";
 fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
     let b = t.bounds;
     t.align = match st.get("align").copied() {
@@ -271,6 +362,32 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         Some("bottom") => b.h,
         _ => 0.,
     };
+    // Move the text down or up instead of shrinking its box, so a small label
+    // keeps its lines.
+    // Rosoom's own frames and the captions of cloud icons place themselves.
+    if !st.contains_key("rosoomFrame")
+        && !st.contains_key(PLACED)
+        && !matches!(st.get("overflow"), Some(&("fill" | "width")))
+    {
+        let spacing = if st.contains_key("spacing") {
+            0.
+        } else {
+            sheet::SPACING
+        };
+        if t.align != Align::Center {
+            // The far side stays where it is: that is where long text is cut.
+            let side = spacing.min(t.bounds.w / 4.);
+            t.bounds.w -= side;
+            if t.align == Align::Left {
+                t.bounds.x += side;
+            }
+        }
+        t.bounds.y += match t.anchor {
+            Anchor::Top => spacing + sheet::SPACE_ABOVE,
+            Anchor::Bottom => -spacing - sheet::SPACE_BELOW,
+            _ => 0.,
+        };
+    }
     if st.get("horizontal") == Some(&"0") {
         // Lay out in the title's local axes before rotating its glyphs.
         let (cx, cy) = t.bounds.center();
@@ -302,18 +419,18 @@ pub(crate) fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (
     }
     pts[pts.len() - 1]
 }
+#[allow(clippy::too_many_arguments)]
 fn edge_label(
     p: &mut Page,
     c: Node,
+    filled: Option<String>,
     (points, measured): (&[(f32, f32)], &[(f32, f32)]),
     stroke: &mut Stroke,
     spatial: Option<&crate::arrow::SpatialIndex<'_>>,
     self_edge_idx: Option<usize>,
     cache: &HashMap<&str, &str>,
 ) -> Result<()> {
-    let Some(raw) = field(c, "value") else {
-        return Ok(());
-    };
+    let raw = filled.as_deref().unwrap_or_else(|| cell_label(c));
     let st = style(field(c, "style").unwrap_or(""));
     let (text, runs) = display_label(raw, &st, cache);
     if text.trim().is_empty() {
@@ -328,7 +445,15 @@ fn edge_label(
     } else {
         (0., 0.)
     };
-    let default_fs = if stroke.sleek { 14.0 } else { 12.0 };
+    let default_fs = if stroke.sleek {
+        14.
+    } else if field(c, "vertex") == Some("1")
+        && !field(c, "style").is_some_and(|s| s.split(';').any(|v| v == "edgeLabel"))
+    {
+        sheet::SHAPE_TEXT
+    } else {
+        sheet::LINE_TEXT
+    };
     let font_size = st
         .get("fontSize")
         .and_then(|s| num(s).ok())
@@ -363,10 +488,12 @@ fn edge_label(
         val(g, "width", 120.)?.max(1.),
         val(g, "height", 28.)?.max(1.),
     );
+    let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
     if centered_on_line && stroke.sleek {
-        let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
         w = w.max(tw + 12.0);
         h = h.max(th + 8.0);
+    } else {
+        h = h.max(th);
     }
     let before_len = p.items.len();
     caption_with_default_size(
@@ -376,12 +503,19 @@ fn edge_label(
         &st,
         default_fs,
     )?;
-    if stroke.sleek {
-        for item in &mut p.items[before_len..] {
-            if let Item::Text(t) = item
-                && t.font.is_empty()
-            {
-                t.font = "Alexandria".into();
+    // draw.io breaks a line's label only where the file says so.
+    let wrap = stroke.sleek || st.get("whiteSpace") == Some(&"wrap");
+    for item in &mut p.items[before_len..] {
+        if let Item::Text(t) = item {
+            t.no_wrap |= !wrap;
+            if stroke.sleek {
+                if t.font.is_empty() {
+                    t.font = "Alexandria".into();
+                }
+                // Rosoom's own lines have always left their ink out.
+                if st.get("fontColor").and_then(|v| color(v)).is_none() {
+                    t.color[..3].copy_from_slice(&INK[..3]);
+                }
             }
         }
     }
@@ -486,13 +620,19 @@ fn artwork(raw: &str, key: &str) -> (Option<&'static crate::cloud::Icon>, Option
 fn model(
     d: &mut Document,
     m: Node,
-    name: &str,
+    place: &crate::placeholders::Page,
     images: &mut crate::embedded::Budget,
     cache: &HashMap<&str, &str>,
 ) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
+    let fields = crate::placeholders::Fields::capture(m, |_, id| Some(id.into()));
+    let shown = |cell: Node| -> Option<String> {
+        fields
+            .as_ref()?
+            .fill(cell_id(cell)?, cell_label(cell), place)
+    };
     let mut p = Page::new(
-        name,
+        place.name,
         val(m, "pageWidth", 850.)?,
         val(m, "pageHeight", 1100.)?,
     );
@@ -589,7 +729,7 @@ fn model(
             boxes.insert(id, b);
         }
         let raw = field(c, "style").unwrap_or("");
-        let mut st: HashMap<_, _> = raw.split(';').filter_map(|s| s.split_once('=')).collect();
+        let mut st = shape_style(raw);
         let key = st
             .get("shape")
             .copied()
@@ -669,7 +809,7 @@ fn model(
             let stroke_w = st
                 .get("strokeWidth")
                 .and_then(|v| num(v).ok())
-                .unwrap_or(1.5)
+                .unwrap_or(sheet::LINE_WIDTH)
                 .clamp(0.0, 512.);
             let effective_sw = if stroke_w == 0.0 || st.get("strokeColor") == Some(&"none") {
                 0.0
@@ -686,14 +826,11 @@ fn model(
                 borders.insert(id, (border, drawn));
             }
             for mut s in shapes {
-                if let Some(v) = st.get("fillColor") {
-                    if let Some(c) = color(v) {
-                        s.recolor(apply_opacity(c, "fillOpacity"))
-                    } else if *v == "none" {
-                        s.fill = None
-                    }
-                } else if let Some(Fill::Solid(c)) = s.fill {
-                    s.fill = Some(Fill::Solid(apply_opacity(c, "fillOpacity")));
+                if st.get("fillColor") == Some(&"none") {
+                    s.fill = None
+                } else {
+                    let c = st.get("fillColor").and_then(|v| color(v));
+                    s.recolor(apply_opacity(c.unwrap_or(sheet::FILL), "fillOpacity"))
                 }
                 if s.fill.is_some()
                     && let Some(end) = st.get("gradientColor").and_then(|s| color(s))
@@ -721,15 +858,13 @@ fn model(
                 if s.stroke.is_some() {
                     if stroke_w == 0.0 || st.get("strokeColor") == Some(&"none") {
                         s.stroke = None;
-                    } else if let Some(v) = st.get("strokeColor") {
-                        s.stroke = color(v).map(|c| Stroke {
-                            color: apply_opacity(c, "strokeOpacity"),
+                    } else {
+                        let c = st.get("strokeColor").and_then(|v| color(v));
+                        s.stroke = Some(Stroke {
+                            color: apply_opacity(c.unwrap_or(sheet::INK), "strokeOpacity"),
                             width: stroke_w,
                             ..Default::default()
                         });
-                    } else if let Some(ref mut sk) = s.stroke {
-                        sk.width = stroke_w;
-                        sk.color = apply_opacity(sk.color, "strokeOpacity");
                     }
                 }
                 if let Some(border) = &mut s.stroke {
@@ -749,7 +884,8 @@ fn model(
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
         }
-        let value = cell_label(c);
+        let filled = shown(c);
+        let value = filled.as_deref().unwrap_or_else(|| cell_label(c));
         if icon.is_some() || sign.is_some() || product.is_some() || picture.is_some() {
             // Picture::caption reserves the image-side spacing already.
             if picture.as_ref().is_some_and(|image| image.label) {
@@ -766,6 +902,10 @@ fn model(
             // The picture or cloud caption already positioned this label.
             st.remove("verticalLabelPosition");
             st.remove("labelPosition");
+            if icon.is_some() || sign.is_some() || product.is_some() {
+                // These leave their own gap below the picture.
+                st.insert(PLACED, "1");
+            }
         }
         let value = if value.is_empty() {
             fallback.unwrap_or("")
@@ -785,7 +925,9 @@ fn model(
         if name.is_some() && !label.0.trim().is_empty() {
             let gap = crate::cloud::service_gap(
                 raw,
-                st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.),
+                st.get("fontSize")
+                    .and_then(|s| num(s).ok())
+                    .unwrap_or(sheet::SHAPE_TEXT),
             );
             if bounds.y < b.y {
                 bounds.y -= gap;
@@ -793,7 +935,7 @@ fn model(
                 service_bounds.y += gap;
             }
         }
-        caption_with_default_size(&mut p, bounds, label, &st, 16.)?;
+        caption_with_default_size(&mut p, bounds, label, &st, sheet::SHAPE_TEXT)?;
         if let Some(service) = name {
             let mut service_style = st.clone();
             service_style.insert("html", "0");
@@ -848,7 +990,7 @@ fn model(
     let mut multi_inputs: Vec<crate::arrow::MultiEdgeInput> = Vec::new();
 
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
-        let st = style(field(c, "style").unwrap_or(""));
+        let st = edge_style(field(c, "style").unwrap_or(""));
         let resolve_end = |key: &str, x_key: &str, y_key: &str| -> Result<Endpoint> {
             if let Some(id) = field(c, key)
                 && let Some(&b) = boxes.get(id)
@@ -1182,7 +1324,7 @@ fn model(
 
     let need_spatial = staged.iter().any(|e| {
         e.stroke.sleek
-            && (field(e.cell, "value").is_some_and(|v| !v.trim().is_empty())
+            && (!cell_label(e.cell).trim().is_empty()
                 || field(e.cell, "id").is_some_and(|id| labels.contains_key(id)))
     });
     let node_boxes: Vec<Box2> = if need_spatial {
@@ -1216,6 +1358,7 @@ fn model(
         let _ = edge_label(
             &mut captions,
             e.cell,
+            shown(e.cell),
             (&e.points, &e.measured),
             &mut st_tmp,
             spatial.as_ref(),
@@ -1231,6 +1374,7 @@ fn model(
                 let _ = edge_label(
                     &mut captions,
                     child,
+                    shown(child),
                     (&e.label_pts, &e.measured),
                     &mut st_tmp,
                     spatial.as_ref(),
@@ -1274,7 +1418,7 @@ fn edge_stroke(st: &Style) -> Stroke {
         st.get("strokeColor")
     }
     .and_then(|s| color(s))
-    .unwrap_or(INK);
+    .unwrap_or(sheet::INK);
     let opacity_pct = if hidden_stroke {
         st.get("textOpacity")
     } else {
@@ -1290,7 +1434,7 @@ fn edge_stroke(st: &Style) -> Stroke {
     } else {
         st.get("strokeWidth")
             .and_then(|v| num(v).ok())
-            .unwrap_or(1.5)
+            .unwrap_or(sheet::LINE_WIDTH)
             .clamp(0.0, 512.)
     };
     let dash = if st.get("dashed") == Some(&"1") {
@@ -1344,8 +1488,7 @@ fn edge_stroke(st: &Style) -> Stroke {
         Some("diamondThin") => Arrow::DiamondThin,
         Some("oval") => Arrow::Oval,
         Some("circle") => Arrow::Circle,
-        None if k == "endArrow" && st.get("edgeStyle") == Some(&"elbowEdgeStyle") => Arrow::Classic,
-        Some("classic") => Arrow::Classic,
+        None | Some("classic") => Arrow::Classic,
         Some("classicThin") => Arrow::ClassicThin,
         Some("blockThin") => Arrow::BlockThin,
         Some("async") => Arrow::Async,
@@ -1459,7 +1602,8 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             if let Some(id) = cell_id(c) {
                 ensure!(indexed.insert(id, c).is_none(), "duplicate cell id");
             }
-            let st = style(field(c, "style").unwrap_or_default());
+            let raw = field(c, "style").unwrap_or_default();
+            let st = style(raw);
             for object in [c, wrapper(c)] {
                 ensure!(
                     layer
@@ -1489,6 +1633,10 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     && st.get("strokeWidth") != Some(&"0"))
                 || st.get("html") == Some(&"1")
                 || st.keys().any(|k| matches!(*k, "gradientColor" | "shadow"))
+                || raw
+                    .split(';')
+                    .flat_map(sheet::named)
+                    .any(|(k, _)| *k == "gradientColor")
                 || (!st.contains_key("rosoomFrame")
                     && st.get("align").is_some_and(|v| *v != "center"))
                 || (!st.contains_key("rosoomFrame")
@@ -1552,7 +1700,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 .as_ref()
                 .is_none_or(|(previous, _)| *previous != raw)
             {
-                last_style = Some((raw, style(raw)));
+                last_style = Some((raw, shape_style(raw)));
             }
             let st = &last_style.as_ref().unwrap().1;
             let key = st
@@ -1728,7 +1876,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 label,
                 rtl: direction(st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
-                    .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
+                    .then(|| paint("fillColor", "fillOpacity", sheet::FILL)),
                 stroke: paint(
                     if sign.is_some() && st.contains_key("rosoomStroke") {
                         "rosoomStroke"
@@ -1739,18 +1887,18 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     if sign.is_some() {
                         crate::cloud::SIGN_INK
                     } else {
-                        INK
+                        sheet::INK
                     },
                 ),
                 stroke_width: if kind == NodeKind::TextBox || st.get("strokeColor") == Some(&"none")
                 {
                     0.
                 } else {
-                    number("strokeWidth", 1.5)?
+                    number("strokeWidth", sheet::LINE_WIDTH)?
                 },
-                font_size: number("fontSize", 16.)?,
+                font_size: number("fontSize", sheet::SHAPE_TEXT)?,
                 font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
-                text_color: paint("fontColor", "textOpacity", INK),
+                text_color: paint("fontColor", "textOpacity", sheet::INK),
                 locked: false,
                 group: key == "group",
                 group_id: None,
@@ -1798,7 +1946,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             }
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
-            let st = style(field(c, "style").unwrap_or_default());
+            let st = edge_style(field(c, "style").unwrap_or_default());
             let (dx, dy, layer) = parent_offset(c)?;
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
@@ -1924,7 +2072,10 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     }
                 }
             }
-            let label_color = st.get("fontColor").and_then(|v| color(v)).map(|mut c| {
+            // Rosoom's own lines have always left their ink and size out.
+            let ink = st.get("fontColor").and_then(|v| color(v));
+            let ink = ink.or((!is_sleek).then_some(sheet::INK));
+            let label_color = ink.map(|mut c| {
                 let op = st
                     .get("textOpacity")
                     .or_else(|| st.get("opacity"))
@@ -1937,7 +2088,8 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             let font_size = st
                 .get("fontSize")
                 .and_then(|v| num(v).ok())
-                .filter(|v| v.is_finite() && *v > 0.0 && *v <= 256.0);
+                .filter(|v| v.is_finite() && *v > 0.0 && *v <= 256.0)
+                .or((!is_sleek).then_some(sheet::LINE_TEXT));
             let raw = field(c, "style").unwrap_or_default();
             let fixes = ["Dx=", "Dy=", "Perimeter="].iter().any(|k| raw.contains(k));
             let fixing = |dx: &str, dy: &str, perimeter: &str| {
@@ -1957,6 +2109,12 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 }
             };
             keys.insert(key_offset(c), format!("e{next_id}"));
+            // Another program can bend the line and leave the key as it was.
+            let auto_route = st
+                .get("rosoomRoute")
+                .is_some_and(|mark| crate::edit::is_route(mark, &waypoints))
+                && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
+                && st.get("curved") != Some(&"1");
             let mut edge = DiagramEdge {
                 runs: runs.into(),
                 lost_formatting: false,
@@ -1996,9 +2154,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 layer,
                 curved: st.get("curved") == Some(&"1"),
                 rounded,
-                auto_route: st.get("rosoomRoute") == Some(&"1")
-                    && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
-                    && st.get("curved") != Some(&"1"),
+                auto_route,
             };
             if is_sleek && edge.curved && edge.waypoints.len() == 2 {
                 // Rosoom wrote these two points for a curve it shapes itself.

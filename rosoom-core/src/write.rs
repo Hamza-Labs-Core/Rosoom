@@ -187,10 +187,8 @@ pub fn write_svg_with_options(
     page_idx: usize,
     options: crate::picture::PictureOptions,
 ) -> Result<String> {
-    let page = session
-        .pages()
-        .get(page_idx)
-        .ok_or_else(|| anyhow::anyhow!("page index out of bounds"))?;
+    ensure!(page_idx < session.pages().len(), "page index out of bounds");
+    let page = &session.shown_page(page_idx);
     svg_view(page, page.picture_bounds(), options)
 }
 pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
@@ -202,11 +200,8 @@ pub fn write_svg_region_with_options(
     region: Box2,
     options: crate::picture::PictureOptions,
 ) -> Result<String> {
-    let page = session
-        .pages()
-        .get(page_idx)
-        .context("page index out of bounds")?;
-    svg_view(page, region, options)
+    ensure!(page_idx < session.pages().len(), "page index out of bounds");
+    svg_view(&session.shown_page(page_idx), region, options)
 }
 // Readers without the requested family need an explicit fallback, including
 // headless SVG engines that have only the application's bundled faces.
@@ -928,7 +923,17 @@ pub(crate) fn canonical_page(
         if !edge.font_family.is_empty() {
             edge_style.push_str(&format!("fontFamily={};", edge.font_family));
         }
-        if let Some(lc) = edge.label_color {
+        // draw.io writes an unnamed ink in black, so name the one shown here.
+        let ink = edge
+            .label_color
+            .or(
+                (!edge.label.trim().is_empty()).then_some(if edge.stroke.width == 0. {
+                    edge.stroke.color
+                } else {
+                    crate::INK
+                }),
+            );
+        if let Some(lc) = ink {
             let (lh, _) = hex_rgba(lc);
             edge_style.push_str(&format!("fontColor={lh};"));
         }
@@ -938,7 +943,8 @@ pub(crate) fn canonical_page(
             None => {}
         }
         if edge.auto_route {
-            edge_style.push_str("rosoomRoute=1;");
+            let mark = crate::edit::route_mark(&edge.waypoints);
+            edge_style.push_str(&format!("rosoomRoute={mark};"));
         }
         if let Some(jump) = edge.stroke.jump {
             let kind = match jump.kind {
