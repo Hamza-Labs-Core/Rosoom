@@ -19,6 +19,7 @@ use std::{
 
 // src/editor.slint, compiled by build.rs with the Maktab-Kit library.
 slint::include_modules!();
+mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
 #[path = "shape_window.rs"]
@@ -160,6 +161,8 @@ struct Cursor {
     connecting: bool,
     source: Option<(u64, Port)>,
     drag: Option<Drag>,
+    marquee: Option<Point>,
+    duplicate: bool,
 }
 
 struct PendingEdit {
@@ -234,6 +237,7 @@ fn raster_tiles(
     Ok((tiles, partial))
 }
 
+#[derive(Clone)]
 struct Rendered {
     key: (u64, usize, bool, bool),
     page: Arc<rosoom_core::Page>,
@@ -249,6 +253,58 @@ impl Rendered {
             && area.top <= view.top
             && area.left + area.w >= view.left + view.w
             && area.top + area.h >= view.top + view.h
+    }
+}
+
+type Painted = (Rendered, Result<(Vec<Pixels>, bool)>);
+
+/// Draws away from the UI thread, one picture at a time per window.
+struct Painter {
+    ui: slint::Weak<EditorWindow>,
+    send: std::sync::mpsc::SyncSender<Painted>,
+    busy: RefCell<Option<(Arc<AtomicBool>, Rendered)>>,
+}
+
+impl Painter {
+    /// False when no thread could be started. A picture that is under way is
+    /// given up when another page or scale is wanted; `zoom_ready` then asks
+    /// for the latest one.
+    fn start(&self, paint: Rendered, allow_partial: bool) -> bool {
+        if let Some((cancel, active)) = self.busy.borrow().as_ref() {
+            if active.scale != paint.scale || !Arc::ptr_eq(&active.page, &paint.page) {
+                cancel.store(true, Ordering::Release);
+            }
+            return true;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *self.busy.borrow_mut() = Some((cancel.clone(), paint.clone()));
+        let (send, ui) = (self.send.clone(), self.ui.clone());
+        let started = std::thread::Builder::new().spawn(move || {
+            let stop = || cancel.load(Ordering::Acquire);
+            let pixels = raster_tiles(&paint.page, paint.scale, &paint.area, allow_partial, &stop);
+            if send.send((paint, pixels)).is_ok() {
+                let _ = ui.upgrade_in_event_loop(|ui| ui.invoke_zoom_ready());
+            }
+        });
+        if started.is_err() {
+            self.busy.take();
+        }
+        started.is_ok()
+    }
+}
+
+/// Wait for the picture of a view-only drawing, which is drawn in the
+/// background. For snapshots and tests, where no event loop delivers it.
+#[doc(hidden)]
+pub fn finish_painting(ui: &EditorWindow) {
+    if !ui.get_view_only() {
+        return;
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    ui.invoke_refresh_view();
+    while ui.get_zoom_preview() && std::time::Instant::now() < end {
+        ui.invoke_zoom_ready();
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
 
@@ -276,6 +332,8 @@ struct Editor {
     page: usize,
     cursor: Cursor,
     rendered: Option<Rendered>,
+    /// Absent only in unit tests, which then draw at once.
+    painter: Option<Rc<Painter>>,
     /// Uncommitted inspector drafts, at most one per field, oldest first.
     pending: Vec<PendingEdit>,
     install_dir: Option<PathBuf>,
@@ -371,6 +429,7 @@ impl Editor {
             page: 0,
             cursor: Cursor::default(),
             rendered: None,
+            painter: None,
             pending: Vec::new(),
             install_dir,
             current_file,
@@ -415,13 +474,12 @@ impl Editor {
     fn selection(&self) -> Selection {
         if let Some(n) = self.node() {
             let b = n.bounds;
-            let rotatable = if n.is_official_logo() {
+            let rotatable = if n.group || n.is_official_logo() {
                 let selected: std::collections::HashSet<_> =
                     self.cursor.nodes.iter().copied().collect();
-                self.active()
-                    .nodes
-                    .iter()
-                    .find(|node| selected.contains(&node.id) && !node.is_official_logo())
+                self.active().nodes.iter().find(|node| {
+                    selected.contains(&node.id) && !node.group && !node.is_official_logo()
+                })
             } else {
                 Some(n)
             };
@@ -431,7 +489,7 @@ impl Editor {
                 first_line: first.into(),
                 subtitle: sub.into(),
                 node: true,
-                kind: n.kind as i32,
+                kind: if n.group { 7 } else { n.kind as i32 },
                 radius: n.radius.unwrap_or(n.bounds.h.min(n.bounds.w) / 6.),
                 outline: outline(n.stroke),
                 text_box: n.kind == NodeKind::TextBox,
@@ -575,6 +633,36 @@ impl Editor {
         selection.dark_preview = ui.get_dark()
             && page.background_color().is_none()
             && self.node().is_some_and(|n| n.fill == Some([255; 4]));
+        let selected: std::collections::HashSet<_> = self.cursor.nodes.iter().copied().collect();
+        let members: Vec<_> = page
+            .nodes
+            .iter()
+            .filter(|n| selected.contains(&n.id))
+            .collect();
+        selection.has_group = members.iter().any(|n| n.group);
+        if members.len() > 1 {
+            let first = members[0];
+            selection.multiple = true;
+            selection.kind = 0;
+            selection.can_group = members
+                .iter()
+                .all(|n| n.layer == first.layer && n.group_id == first.group_id);
+            selection.text_box = members
+                .iter()
+                .any(|n| n.group || n.kind == NodeKind::TextBox || n.is_official_logo());
+            if members.iter().any(|n| n.stroke != first.stroke) {
+                selection.outline = Default::default();
+            }
+            selection.mixed_angle = members
+                .iter()
+                .any(|n| !n.group && !n.is_official_logo() && n.rotation_deg != selection.angle);
+            selection.mixed_width = members.iter().any(|n| n.bounds.w != first.bounds.w);
+            selection.mixed_height = members.iter().any(|n| n.bounds.h != first.bounds.h);
+            if let Some(b) = page.selection_bounds(&self.cursor.nodes) {
+                selection.left = b.x;
+                selection.top = b.y;
+            }
+        }
         ui.set_selection(selection);
         ui.set_boxes(model(
             page.nodes
@@ -632,8 +720,8 @@ impl Editor {
         Ok(())
     }
 
-    /// Draw the current page of a view-only drawing. When it cannot be drawn,
-    /// the page on screen stays; a drawing that shows nothing yet says so.
+    /// Show the current page of a view-only drawing. It is drawn in the
+    /// background; until then its last picture stays, scaled to the new page.
     fn sync_view(&mut self, ui: &EditorWindow) -> Result<()> {
         let pages = self.view.as_ref().context("nothing to view")?;
         let target = self.page.min(pages.len() - 1);
@@ -643,33 +731,36 @@ impl Editor {
         let crop = ui.invoke_page_crop(size.0, size.1, scale);
         let key = self.paint_key(ui, target);
         let shown = self.rendered.as_ref();
-        if !shown.is_some_and(|r| r.key == key && r.covers(scale, &crop)) {
-            let area = with_margin(crop, size, scale);
-            let painted = if size.0 > 0. && size.1 > 0. {
-                raster_tiles(&page, scale, &area, true, &|| false)
-            } else {
-                Err(anyhow::anyhow!("empty page"))
+        if let Some(r) = shown.filter(|_| size.0 > 0. && size.1 > 0.) {
+            // The picture on screen may be of another page: fit it in this one.
+            let fit = (r.page.width / size.0).max(r.page.height / size.1);
+            ui.set_painted_scale(r.scale * fit);
+        }
+        if shown.is_some_and(|r| r.key == key && r.covers(scale, &crop)) {
+            ui.set_zoom_preview(false);
+        } else {
+            let paint = Rendered {
+                key,
+                page,
+                scale,
+                area: with_margin(crop, size, scale),
             };
-            match painted {
-                Ok((tiles, partial)) => {
-                    ui.set_zoom_preview(false);
-                    ui.set_painted_scale(scale);
-                    ui.set_tiles(images(tiles));
-                    ui.set_partial_preview(partial);
-                    self.rendered = Some(Rendered {
-                        key,
-                        page,
-                        scale,
-                        area,
-                    });
-                }
-                Err(error) if shown.is_some() => return Err(error),
-                Err(error) => {
-                    tracing::warn!(%error, page = target, "cannot draw this page");
-                    ui.set_zoom_preview(false);
+            let drawable = size.0 > 0. && size.1 > 0.;
+            if !drawable {
+                self.show_painted(ui, paint, Err(anyhow::anyhow!("empty page")))?;
+            } else if self
+                .painter
+                .as_ref()
+                .is_some_and(|p| p.start(paint.clone(), true))
+            {
+                ui.set_zoom_preview(true);
+                if shown.is_none() {
+                    // Never show the last document under the name of this one.
                     ui.set_tiles(Default::default());
-                    ui.set_error(page_error(ui.get_rtl()).into());
                 }
+            } else {
+                let pixels = raster_tiles(&paint.page, scale, &paint.area, true, &|| false);
+                self.show_painted(ui, paint, pixels)?;
             }
         }
         self.page = target;
@@ -691,6 +782,68 @@ impl Editor {
         ui.set_ports(Default::default());
         ui.set_route(Default::default());
         Ok(())
+    }
+
+    /// Put a picture of a viewed page on screen. When it could not be drawn,
+    /// what is shown stays; a drawing that shows nothing yet says so.
+    fn show_painted(
+        &mut self,
+        ui: &EditorWindow,
+        paint: Rendered,
+        pixels: Result<(Vec<Pixels>, bool)>,
+    ) -> Result<()> {
+        match pixels {
+            Ok((tiles, partial)) => {
+                ui.set_partial_preview(partial);
+                ui.set_painted_scale(paint.scale);
+                ui.set_tiles(images(tiles));
+                self.rendered = Some(paint);
+            }
+            Err(error) if self.rendered.is_some() => return Err(error),
+            Err(error) => {
+                tracing::warn!(%error, page = paint.key.1, "cannot draw this page");
+                ui.set_tiles(Default::default());
+                ui.set_error(page_error(ui.get_rtl()).into());
+            }
+        }
+        ui.set_zoom_preview(false);
+        Ok(())
+    }
+
+    /// Take a picture of a view-only drawing from the painter. True when
+    /// another one is needed.
+    fn view_painted(
+        &mut self,
+        ui: &EditorWindow,
+        (paint, pixels): Painted,
+        cancelled: bool,
+    ) -> bool {
+        let wanted = self
+            .view
+            .as_ref()
+            .and_then(|pages| pages.get(self.page))
+            .is_some_and(|page| Arc::ptr_eq(page, &paint.page));
+        if !wanted || (cancelled && pixels.is_err()) {
+            return true;
+        }
+        let covers = paint.covers(ui.get_raster_scale(), &ui.get_crop());
+        let before = self.rendered.as_ref().map(|r| (r.key.1, r.scale));
+        if !covers && before.is_some_and(|(page, _)| page == self.page) {
+            return true;
+        }
+        if self.show_painted(ui, paint, pixels).is_ok() {
+            return !covers;
+        }
+        // Go back to the page that is on screen, and do not try again.
+        if let Some((page, scale)) = before.filter(|(page, _)| *page != self.page) {
+            self.page = page;
+            let _ = self.sync_view(ui);
+            ui.set_painted_scale(scale);
+        } else {
+            ui.set_zoom_preview(false);
+        }
+        ui.set_error(page_error(ui.get_rtl()).into());
+        false
     }
 
     #[cfg(test)]
@@ -816,7 +969,9 @@ impl Editor {
         let prev_session = self.session.clone();
         let prev_page = self.page;
         let prev_cursor = self.cursor.clone();
-        let outcome = self.command(cmd).and_then(|()| self.sync_with(ui, lower));
+        let outcome = self
+            .transfer(ui, cmd)
+            .and_then(|()| self.sync_with(ui, lower));
         if outcome.is_err() {
             self.session = prev_session;
             self.page = prev_page;
@@ -868,7 +1023,7 @@ impl Editor {
                 if let Some(id) = self.cursor.edge {
                     self.session.delete_edge(page, id)?;
                 } else {
-                    self.session.delete_nodes(page, &self.cursor.nodes)?;
+                    self.session.remove_selection(page, &self.cursor.nodes)?;
                 }
                 self.cursor = Cursor::default();
             }
@@ -1007,13 +1162,37 @@ impl Editor {
         let n = self.node().context("select node")?;
         let id = n.id;
         let mut b = n.bounds;
+        if self.cursor.nodes.len() > 1 && matches!(field, Field::X | Field::Y) {
+            let b = self
+                .active()
+                .selection_bounds(&self.cursor.nodes)
+                .context("selection")?;
+            let (dx, dy) = if field == Field::X {
+                (num - b.x, 0.)
+            } else {
+                (0., num - b.y)
+            };
+            return self
+                .session
+                .move_selection(page, &self.cursor.nodes, dx, dy);
+        }
         match field {
             Field::Radius => return self.session.set_radius(page, id, num),
             Field::X => b.x = num,
             Field::Y => b.y = num,
             Field::Width => b.w = num,
             Field::Height => b.h = num,
-            Field::Rotation => return self.session.rotate_nodes(page, &self.cursor.nodes, num),
+            Field::Rotation => {
+                ensure!(
+                    !self
+                        .active()
+                        .nodes
+                        .iter()
+                        .any(|n| n.group && self.cursor.nodes.contains(&n.id)),
+                    "ungroup before rotating"
+                );
+                return self.session.rotate_nodes(page, &self.cursor.nodes, num);
+            }
             Field::Weight => return self.session.set_node_style(page, id, None, None, Some(num)),
             _ => bail!("unknown field"),
         }
@@ -1032,6 +1211,11 @@ impl Editor {
                 (s.start_arrow, s.end_arrow),
             );
         }
+        if self.cursor.nodes.len() > 1 && field == Field::Stroke {
+            return self
+                .session
+                .set_selection_stroke(page, &self.cursor.nodes, c);
+        }
         let node = self.node().context("select node")?;
         ensure!(
             node.kind != NodeKind::TextBox || field == Field::Ink,
@@ -1049,6 +1233,37 @@ impl Editor {
         }
     }
 
+    // Paint once per drag. Subsequent pointer events translate the cached image.
+    fn drag_image(&self, ui: &EditorWindow, b: Box2) -> Result<Image> {
+        let mut page = self.active().fragment(&self.cursor.nodes, None)?;
+        if ui.get_dark() && page.background_color().is_none() {
+            page = dark_page(&page);
+        }
+        page.background = None;
+        let scale = ui.get_raster_scale().min(2048. / (b.w.max(b.h) + 8.));
+        let width = ((b.w + 8.) * scale).ceil() as u32;
+        let height = ((b.h + 8.) * scale).ceil() as u32;
+        let frame = rosoom_render::render_surface(
+            &page.lower()?,
+            width,
+            height,
+            rosoom_core::Transform::from_row(
+                scale,
+                0.,
+                0.,
+                scale,
+                (4. - b.x) * scale,
+                (4. - b.y) * scale,
+            ),
+            &rosoom_render::LocalText,
+            &|| false,
+            true,
+        )?;
+        Ok(Image::from_rgba8_premultiplied(
+            SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), width, height),
+        ))
+    }
+
     fn guided(&self, ui: &EditorWindow, d: Drag, p: Point) -> Box2 {
         let mut b = d.preview(p, grid_step(ui));
         if !ui.get_guides() || d.handle != (0., 0.) || d.origin == p {
@@ -1058,11 +1273,12 @@ impl Editor {
         let mut best = [tolerance; 2];
         let mut delta = [0.; 2];
         let mut line = [-1.; 2];
+        let mut targets = [b; 2];
         for n in &self.active().nodes {
             if self.cursor.nodes.contains(&n.id) || self.active().layers[n.layer].hidden {
                 continue;
             }
-            let t = n.bounds;
+            let t = rosoom_core::edit::rotated_aabb(n.bounds, n.rotation_deg);
             for (i, (v, len, w, size)) in [(b.x, b.w, t.x, t.w), (b.y, b.h, t.y, t.h)]
                 .into_iter()
                 .enumerate()
@@ -1073,6 +1289,7 @@ impl Editor {
                             best[i] = (dst - src).abs();
                             delta[i] = dst - src;
                             line[i] = dst;
+                            targets[i] = t;
                         }
                     }
                 }
@@ -1080,6 +1297,18 @@ impl Editor {
         }
         b.x += delta[0];
         b.y += delta[1];
+        let (v, h) = (targets[0], targets[1]);
+        let left = b.x.min(h.x);
+        let top = b.y.min(v.y);
+        ui.set_guide_span(box_view(
+            Box2::new(
+                left,
+                top,
+                (b.x + b.w).max(h.x + h.w) - left,
+                (b.y + b.h).max(v.y + v.h) - top,
+            ),
+            0.,
+        ));
         ui.set_guide_x(line[0]);
         ui.set_guide_y(line[1]);
         b
@@ -1131,26 +1360,42 @@ impl Editor {
                     }
                     return Ok(());
                 }
-                if !shift && let Some(n) = self.node() {
+                self.cursor.marquee = None;
+                self.cursor.duplicate = ui.get_duplicate_drag();
+                let hit = hit.map(|id| self.active().group_root(id));
+                if !shift
+                    && !self.cursor.duplicate
+                    && self.cursor.nodes.len() == 1
+                    && let Some(n) = self.node()
+                    && !n.group
+                {
                     let drag = Drag::begin(n, p, tolerance);
                     if drag.handle != (0., 0.) {
                         self.cursor.drag = Some(drag);
                         return Ok(());
                     }
                 }
-                if !shift {
-                    self.cursor = Cursor::default();
+                if !shift && !hit.is_some_and(|id| self.cursor.nodes.contains(&id)) {
+                    self.cursor.nodes.clear();
                 }
                 self.cursor.edge = None;
                 if let Some(id) = hit {
                     if shift && self.cursor.nodes.contains(&id) {
                         self.cursor.nodes.retain(|v| *v != id);
                     } else {
-                        self.cursor.nodes.push(id);
-                        if !shift && let Some(n) = self.node() {
+                        if !self.cursor.nodes.contains(&id) {
+                            self.cursor.nodes.push(id);
+                        }
+                        if !shift {
+                            let bounds = self
+                                .active()
+                                .visible_selection_bounds(&self.cursor.nodes)
+                                .context("selection")?;
                             self.cursor.drag = Some(Drag {
+                                origin: p,
+                                bounds,
                                 handle: (0., 0.),
-                                ..Drag::begin(n, p, tolerance)
+                                angle: 0.,
                             });
                         }
                     }
@@ -1177,22 +1422,64 @@ impl Editor {
                         })
                         .map(|e| e.id);
                 }
+                if hit.is_none() && self.cursor.edge.is_none() {
+                    self.cursor.marquee = Some(p);
+                }
             }
             Gesture::Drag => {}
-            Gesture::Cancel => self.cursor.drag = None,
+            Gesture::Cancel => {
+                self.cursor.drag = None;
+                self.cursor.marquee = None;
+            }
             Gesture::Up => {
+                if let Some((x, y)) = self.cursor.marquee.take() {
+                    let rect = Box2::new(x.min(p.0), y.min(p.1), (p.0 - x).abs(), (p.1 - y).abs());
+                    let page = self.active();
+                    let available: std::collections::HashSet<_> =
+                        page.selectable().into_iter().collect();
+                    let add: Vec<_> = page
+                        .nodes
+                        .iter()
+                        .filter(|n| {
+                            available.contains(&n.id)
+                                && rect.contains(n.bounds.x, n.bounds.y)
+                                && rect.contains(n.bounds.x + n.bounds.w, n.bounds.y + n.bounds.h)
+                                && !self.cursor.nodes.contains(&n.id)
+                        })
+                        .map(|n| n.id)
+                        .collect();
+                    self.cursor.nodes.extend(add);
+                }
                 if let Some(drag) = self.cursor.drag.take()
                     && let Some(&id) = self.cursor.nodes.last()
                 {
+                    if p == drag.origin
+                        && self.cursor.nodes.len() > 1
+                        && let Some(hit) = self.session.hit_test_node(page, p.0, p.1)
+                    {
+                        self.cursor.nodes = vec![self.active().group_root(hit)];
+                        return Ok(());
+                    }
                     let b = self.guided(ui, drag, p);
                     if b != drag.bounds {
                         if drag.handle == (0., 0.) {
-                            self.session.move_node(
-                                page,
-                                id,
-                                b.x - drag.bounds.x,
-                                b.y - drag.bounds.y,
-                            )?;
+                            let delta = (b.x - drag.bounds.x, b.y - drag.bounds.y);
+                            if self.cursor.duplicate {
+                                self.cursor.nodes = self.session.duplicate_selection(
+                                    page,
+                                    ui.get_layer() as usize,
+                                    &self.cursor.nodes,
+                                    None,
+                                    delta,
+                                )?;
+                            } else {
+                                self.session.move_selection(
+                                    page,
+                                    &self.cursor.nodes,
+                                    delta.0,
+                                    delta.1,
+                                )?;
+                            }
                         } else {
                             self.session.resize_node(page, id, b)?;
                         }
@@ -1434,6 +1721,7 @@ fn replace_document(
         editor.install_dir.clone(),
         file.map(crate::update::resolve_against_cwd),
     );
+    next.painter = editor.painter.clone();
     ui.set_error(Default::default());
     next.show_mode(ui);
     ui.set_layer(0);
@@ -1451,10 +1739,20 @@ fn replace_document(
         return Err(err);
     }
     *editor = next;
+    clear_drag(ui);
     ui.set_doc_name(file.map(file_name).unwrap_or_default().into());
     ui.set_simplified(editor.session.import_simplified());
     set_default_paths(ui, editor);
     Ok(())
+}
+
+/// Hide what is drawn over the page while a drag is under way.
+fn clear_drag(ui: &EditorWindow) {
+    ui.set_drag_box(Default::default());
+    ui.set_drag_art(Default::default());
+    ui.set_marquee(Default::default());
+    ui.set_guide_x(-1.);
+    ui.set_guide_y(-1.);
 }
 
 fn set_default_paths(ui: &EditorWindow, editor: &Editor) {
@@ -1546,6 +1844,9 @@ pub(crate) fn splice_preedit(base: &str, preedit: &str, anchor: i32, cursor: i32
     out
 }
 
+/// The files the picker offers. A flat .fodg drawing cannot be read.
+const OPEN_TYPES: &[&str] = &["drawio", "dio", "xml", "svg", "png", "vsdx", "odg"];
+
 /// The system's file picker and the file it returns.
 fn wire_open(
     ui: &EditorWindow,
@@ -1593,7 +1894,7 @@ fn wire_open(
                 } else {
                     "Diagrams"
                 },
-                &["drawio", "dio", "xml", "svg", "png", "vsdx", "odg", "fodg"],
+                OPEN_TYPES,
             );
         if let Some(folder) = folder.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(folder);
@@ -1675,6 +1976,13 @@ fn editor_internal(
         install_dir,
         None,
     );
+    let (send, painted) = std::sync::mpsc::sync_channel(1);
+    let painter = Rc::new(Painter {
+        ui: ui.as_weak(),
+        send,
+        busy: RefCell::new(None),
+    });
+    first.painter = Some(painter.clone());
     if let Some(file) = input {
         show_file(&ui, &mut first, file)?;
     } else {
@@ -1878,22 +2186,27 @@ fn editor_internal(
     {
         // One worker and one completion per window. Coalesce wheel events and
         // discard obsolete pixels before touching the current page.
-        let (send, recv) =
-            std::sync::mpsc::sync_channel::<(Rendered, Result<(Vec<Pixels>, bool)>)>(1);
-        let busy = Rc::new(RefCell::new(None::<(Arc<AtomicBool>, f32)>));
-        let pending = busy.clone();
+        let pending = painter.clone();
         let weak = ui.as_weak();
         let finish_state = state.clone();
         ui.on_zoom_ready(move || {
-            let Ok((paint, result)) = recv.try_recv() else {
+            let Ok((paint, result)) = painted.try_recv() else {
                 return;
             };
             let cancelled = pending
-                .borrow_mut()
+                .busy
                 .take()
                 .is_some_and(|(c, _)| c.load(Ordering::Acquire));
             let Some(w) = weak.upgrade() else { return };
             let mut s = finish_state.borrow_mut();
+            if s.view.is_some() {
+                let again = s.view_painted(&w, (paint, result), cancelled);
+                drop(s);
+                if again {
+                    w.invoke_refresh_view();
+                }
+                return;
+            }
             if !w.get_zoom_preview() {
                 return;
             }
@@ -1925,6 +2238,10 @@ fn editor_internal(
             if let Some(w) = weak.upgrade()
                 && let Ok(mut s) = state.try_borrow_mut()
             {
+                if s.view.is_some() {
+                    let _ = s.sync(&w);
+                    return;
+                }
                 let scale = w.get_raster_scale();
                 let view = w.get_crop();
                 if let Some(r) = s
@@ -1937,41 +2254,15 @@ fn editor_internal(
                         return;
                     }
                     if w.get_zoom_preview() {
-                        if let Some((cancel, active_scale)) = busy.borrow().as_ref() {
-                            if *active_scale != scale {
-                                cancel.store(true, Ordering::Release);
-                            }
-                            return;
-                        }
                         let paint = Rendered {
                             key: r.key,
                             page: r.page.clone(),
                             scale,
                             area: with_margin(view, (r.page.width, r.page.height), scale),
                         };
-                        let view_only = s.view.is_some();
-                        let cancel = Arc::new(AtomicBool::new(false));
-                        *busy.borrow_mut() = Some((cancel.clone(), scale));
-                        let tx = send.clone();
-                        let weak = weak.clone();
-                        if std::thread::Builder::new()
-                            .spawn(move || {
-                                let pixels = raster_tiles(
-                                    &paint.page,
-                                    paint.scale,
-                                    &paint.area,
-                                    view_only,
-                                    &|| cancel.load(Ordering::Acquire),
-                                );
-                                if tx.send((paint, pixels)).is_ok() {
-                                    let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_zoom_ready());
-                                }
-                            })
-                            .is_ok()
-                        {
+                        if painter.start(paint, false) {
                             return;
                         }
-                        busy.borrow_mut().take();
                     }
                 }
                 let _ = s.sync(&w);
@@ -2186,6 +2477,13 @@ fn editor_internal(
     }
     let weak = ui.as_weak();
     let installing_ptr = installing.clone();
+    let (can_paste_ui, can_paste_installing) = (ui.as_weak(), installing.clone());
+    // The clipboard is read only where something can be pasted.
+    ui.on_can_paste(move || {
+        can_paste_ui
+            .upgrade()
+            .is_some_and(|w| !is_frozen(&can_paste_installing, &w) && clipboard::can_paste())
+    });
     ui.on_pointer(move |phase, x, y, shift| {
         if let Some(w) = weak.upgrade() {
             if is_frozen(&installing_ptr, &w) {
@@ -2198,17 +2496,49 @@ fn editor_internal(
             let mut s = state.borrow_mut();
             if phase == Gesture::Drag {
                 if let Some(d) = s.cursor.drag {
-                    w.set_boxes(model(std::iter::once(box_view(
-                        s.guided(&w, d, (x, y)),
-                        d.angle,
-                    ))));
+                    let b = s.guided(&w, d, (x, y));
+                    let mut selection = w.get_selection();
+                    if d.handle == (0., 0.) {
+                        if let Some(bounds) = s.active().selection_bounds(&s.cursor.nodes) {
+                            selection.left = bounds.x + (b.x - d.bounds.x);
+                            selection.top = bounds.y + (b.y - d.bounds.y);
+                        }
+                    } else {
+                        selection.left = b.x;
+                        selection.top = b.y;
+                    }
+                    w.set_selection(selection);
+                    if d.handle == (0., 0.) {
+                        if w.get_drag_box().w == 0. {
+                            w.set_drag_art(s.drag_image(&w, d.bounds).unwrap_or_default());
+                        }
+                        w.set_drag_box(box_view(b, 0.));
+                        w.set_boxes(model(
+                            s.active()
+                                .nodes
+                                .iter()
+                                .filter(|n| s.cursor.nodes.contains(&n.id))
+                                .map(|n| {
+                                    let mut moved = n.bounds;
+                                    moved.x += b.x - d.bounds.x;
+                                    moved.y += b.y - d.bounds.y;
+                                    box_view(moved, n.rotation_deg)
+                                }),
+                        ));
+                    } else {
+                        w.set_boxes(model(std::iter::once(box_view(b, d.angle))));
+                    }
+                } else if let Some((ax, ay)) = s.cursor.marquee {
+                    w.set_marquee(box_view(
+                        Box2::new(ax.min(x), ay.min(y), (x - ax).abs(), (y - ay).abs()),
+                        0.,
+                    ));
                 }
                 return;
             }
             w.set_error(Default::default());
             let result = s.flush().and_then(|()| s.pointer(&w, phase, (x, y), shift));
-            w.set_guide_x(-1.);
-            w.set_guide_y(-1.);
+            clear_drag(&w);
             if s.sync(&w).is_err() || result.is_err() {
                 w.set_error(
                     if w.get_rtl() {
@@ -2227,6 +2557,28 @@ fn editor_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_picker_offers_only_files_that_open() {
+        let samples = [
+            (
+                "drawio",
+                "<mxfile><diagram><mxGraphModel><root/></mxGraphModel></diagram></mxfile>",
+            ),
+            (
+                "svg",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>"#,
+            ),
+            (
+                "fodg",
+                r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:drawing/></office:body></office:document>"#,
+            ),
+        ];
+        for (extension, sample) in samples {
+            let opens = rosoom_core::parse(sample.as_bytes()).is_ok();
+            assert_eq!(OPEN_TYPES.contains(&extension), opens, "{extension}");
+        }
+    }
 
     #[test]
     fn a_viewed_page_that_cannot_be_drawn_keeps_the_last_one() {
@@ -2289,6 +2641,7 @@ mod tests {
         let mut session = DiagramSession::new_blank(800., 600.).unwrap();
         session.add_page("active", 200., 150.).unwrap();
         let mut editor = Editor {
+            painter: None,
             session,
             view: None,
             page: 1,
@@ -2323,6 +2676,7 @@ mod tests {
         let mut session = DiagramSession::new_blank(800., 600.).unwrap();
         session.add_page("broken", 300., 200.).unwrap();
         let mut editor = Editor {
+            painter: None,
             session,
             view: None,
             page: 0,
@@ -2500,6 +2854,7 @@ mod tests {
             page: 2,
             cursor: Cursor::default(),
             rendered: None,
+            painter: None,
             pending: Vec::new(),
             install_dir: None,
             current_file: None,

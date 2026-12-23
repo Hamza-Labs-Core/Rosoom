@@ -186,7 +186,7 @@ pub(crate) fn port_exit_dir(rx: f32, ry: f32, rot_deg: f32) -> Option<PortDir> {
 }
 
 /// Axis-aligned bounding box enclosing `b` after rotating by `rot_deg` around its center.
-pub(crate) fn rotated_aabb(b: Box2, rot_deg: f32) -> Box2 {
+pub fn rotated_aabb(b: Box2, rot_deg: f32) -> Box2 {
     if rot_deg.abs() <= 0.01 {
         return b;
     }
@@ -707,6 +707,7 @@ pub struct DiagramNode {
     pub font_family: String,
     pub text_color: Color,
     pub locked: bool,
+    pub group: bool,
     /// Immediate parent vertex. Bounds remain in page coordinates while editing.
     pub group_id: Option<u64>,
     pub art: Option<crate::SvgTree>,
@@ -1516,6 +1517,7 @@ impl DiagramSession {
             font_family: "Alexandria".into(),
             text_color: INK,
             locked: false,
+            group: false,
             group_id: parent,
             cloud_style: None,
             art: None,
@@ -1658,21 +1660,44 @@ impl DiagramSession {
         dx: f32,
         dy: f32,
     ) -> Result<Vec<u64>> {
+        self.paste_cells(page, layer, nodes, &[], (dx, dy), &[])
+    }
+
+    fn paste_cells(
+        &mut self,
+        page: usize,
+        layer: usize,
+        nodes: &[DiagramNode],
+        edges: &[DiagramEdge],
+        (dx, dy): (f32, f32),
+        layers: &[Layer],
+    ) -> Result<Vec<u64>> {
         ensure!(
-            !nodes.is_empty() && nodes.len() <= MAX_CELLS_PER_PAGE,
+            (!nodes.is_empty() || !edges.is_empty())
+                && nodes.len() + edges.len() <= MAX_CELLS_PER_PAGE,
             "invalid selection size"
         );
         let labels = nodes
             .iter()
             .map(|n| n.label.len())
             .fold(0usize, usize::saturating_add);
-        self.check_insert(page, layer, nodes.len(), labels)?;
+        let labels = edges
+            .iter()
+            .fold(labels, |sum, e| sum.saturating_add(e.label.len()));
+        self.check_insert(page, layer, nodes.len() + edges.len(), labels)?;
         let markup = self
             .pages
             .iter()
             .flat_map(|p| &p.nodes)
             .chain(nodes)
             .filter_map(|n| n.html_label.as_deref())
+            .chain(
+                self.pages
+                    .iter()
+                    .flat_map(|p| &p.edges)
+                    .chain(edges)
+                    .filter_map(|e| e.html_label.as_deref()),
+            )
             .map(str::len)
             .fold(0usize, usize::saturating_add);
         ensure!(
@@ -1703,6 +1728,39 @@ impl DiagramSession {
             );
         }
         let mut dest = self.pages[page].clone();
+        let mut layer_map = HashMap::new();
+        let used: std::collections::BTreeSet<_> = nodes
+            .iter()
+            .map(|n| n.layer)
+            .chain(edges.iter().map(|e| e.layer))
+            .collect();
+        if used.len() > 1 && !layers.is_empty() {
+            for i in used {
+                let source = layers.get(i).context("missing source layer")?;
+                let target = if let Some(index) = dest
+                    .layers
+                    .iter()
+                    .position(|l| l.name == source.name && l.editable())
+                {
+                    index
+                } else {
+                    dest.layers.push(Layer {
+                        name: source.name.clone(),
+                        hidden: false,
+                        locked: false,
+                    });
+                    dest.layers.len() - 1
+                };
+                layer_map.insert(i, target);
+            }
+        }
+        let added = &dest.layers[self.pages[page].layers.len()..];
+        self.check_insert(
+            page,
+            layer,
+            nodes.len() + edges.len() + added.len(),
+            labels + added.iter().map(|l| l.name.len()).sum::<usize>(),
+        )?;
         let mut pasted = Vec::with_capacity(nodes.len());
         for source in nodes {
             let mut n = source.clone();
@@ -1711,13 +1769,40 @@ impl DiagramSession {
             n.bounds.x += dx;
             n.bounds.y += dy;
             validate_box(n.bounds)?;
-            n.layer = layer;
+            n.layer = *layer_map.get(&source.layer).unwrap_or(&layer);
             n.group_id = source
                 .group_id
                 .and_then(|id| ids.get(&id).copied())
-                .or_else(|| self.pages[page].container(n.bounds, layer));
+                .or_else(|| self.pages[page].container(n.bounds, n.layer));
             pasted.push(n.id);
             dest.nodes.push(n);
+        }
+        for source in edges {
+            let mut e = source.clone();
+            e.id = next;
+            next = next.checked_add(1).context("id overflow")?;
+            e.layer = *layer_map.get(&source.layer).unwrap_or(&layer);
+            e.group_id = e.group_id.and_then(|i| ids.get(&i).copied());
+            e.local_from = None;
+            e.local_to = None;
+            e.local_waypoints = None;
+            for (id, _) in [&mut e.from_node, &mut e.to_node].into_iter().flatten() {
+                *id = *ids.get(id).context("missing copied terminal")?;
+            }
+            for (x, y) in e
+                .waypoints
+                .iter_mut()
+                .chain(e.from_point.iter_mut())
+                .chain(e.to_point.iter_mut())
+            {
+                *x += dx;
+                *y += dy;
+                ensure!(
+                    x.abs() <= MAX_COORD && y.abs() <= MAX_COORD,
+                    "invalid paste position"
+                );
+            }
+            dest.edges.push(e);
         }
         dest.parent_first()?;
         self.checkpoint();
@@ -1881,7 +1966,7 @@ impl DiagramSession {
                     page.layers[n.layer].editable() && !n.locked,
                     "node is locked"
                 );
-                if !n.is_official_logo() {
+                if !n.group && !n.is_official_logo() {
                     positions.push(i);
                 }
             }
@@ -2633,6 +2718,16 @@ impl DiagramPage {
                 delta.nodes.push((i, b, n.group_id, local));
             }
         }
+        self.moved_edges(&mut delta, &moves, &positions)?;
+        Ok(delta)
+    }
+
+    fn moved_edges(
+        &self,
+        delta: &mut Movement,
+        moves: &HashMap<u64, (f32, f32)>,
+        positions: &HashMap<u64, Box2>,
+    ) -> Result<()> {
         for (i, e) in self.edges.iter().enumerate() {
             if ![e.group_id, e.from_node.map(|t| t.0), e.to_node.map(|t| t.0)]
                 .into_iter()
@@ -2642,12 +2737,12 @@ impl DiagramPage {
                 continue;
             }
             let mut updated = e.clone();
-            Self::translate_edge(&mut updated, &moves, &positions)?;
+            Self::translate_edge(&mut updated, moves, positions)?;
             if updated != *e {
                 delta.edges.push((i, updated));
             }
         }
-        Ok(delta)
+        Ok(())
     }
 
     /// Apply one coherent edit so selected frames and their descendants travel once.
@@ -3426,7 +3521,7 @@ fn validate_size(w: f32, h: f32) -> Result<()> {
     Ok(())
 }
 
-fn validate_box(b: Box2) -> Result<()> {
+pub(crate) fn validate_box(b: Box2) -> Result<()> {
     if ![b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite())
         || !(0.00001..=100000.).contains(&(f64::from(b.w) / f64::from(b.h)))
         || b.w <= 0.0
@@ -3761,3 +3856,5 @@ mod tests {
         assert!(s.redo());
     }
 }
+
+mod selection;

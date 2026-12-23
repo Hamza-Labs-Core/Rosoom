@@ -66,6 +66,9 @@ fn editor_buttons_are_named_in_both_languages() {
         ui.invoke_pointer(rosoom_slint::Gesture::Up, x, 100., extend);
         wait(1);
         assert_eq!(shown(&ui, "Align left").len(), usize::from(extend));
+        for label in ["Label left to right", "Label right to left"] {
+            assert_eq!(shown(&ui, label).len(), usize::from(!extend));
+        }
     }
     assert!(shown(&ui, "Editing tools").is_empty());
     assert_named(
@@ -93,8 +96,6 @@ fn editor_buttons_are_named_in_both_languages() {
             "Zoom out",
             "Zoom in",
             "Fit to window",
-            "Label left to right",
-            "Label right to left",
         ],
     );
     assert_eq!(shown(&ui, "Grid").len(), 1, "the editing tools");

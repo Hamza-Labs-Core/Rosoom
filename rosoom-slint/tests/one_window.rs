@@ -2,7 +2,7 @@
 //! The one window of the app: drawings it can only show, and Open. Every file
 //! goes in as a start with a file or the Open command does it.
 use i_slint_backend_testing::ElementHandle;
-use rosoom_slint::{Command, EditorWindow, Field, Gesture, PaletteItem, editor};
+use rosoom_slint::{Command, EditorWindow, Field, Gesture, PaletteItem, editor, finish_painting};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, PhysicalSize, VecModel};
 use std::{
@@ -53,6 +53,7 @@ fn start(file: Option<&Path>) -> EditorWindow {
     ui.show().unwrap();
     ui.set_rtl(false);
     wait();
+    finish_painting(&ui);
     ui
 }
 
@@ -171,6 +172,115 @@ fn a_plain_svg_opens_view_only() {
 }
 
 #[test]
+fn a_small_drawing_can_be_enlarged_and_reduced() {
+    let dir = Folder::new("zoom");
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect x="2" y="2" width="20" height="20" fill="#0891b2"/></svg>"##;
+    let ui = start(Some(&dir.file("icon.svg", svg)));
+    let fit = ui.get_scale();
+    assert!(fit > 8.);
+    for _ in 0..10 {
+        press(&ui, "Zoom in");
+    }
+    assert!((ui.get_scale() / fit - 1.25f32.powi(10)).abs() < 0.01);
+    finish_painting(&ui);
+    assert!(ui.get_error().is_empty() && ui.get_painted_scale() == ui.get_raster_scale());
+    for _ in 0..10 {
+        press(&ui, "Zoom in");
+    }
+    assert!((ui.get_scale() / fit - 10.).abs() < 0.01);
+    press(&ui, "Fit to window");
+    for _ in 0..10 {
+        press(&ui, "Zoom out");
+    }
+    assert!((ui.get_scale() / fit - 0.8f32.powi(10)).abs() < 0.01);
+}
+
+#[test]
+fn the_wheel_zooms_towards_the_pointer() {
+    let dir = Folder::new("wheel");
+    let viewed = dir.file("orders.drawio", drawing(false, ""));
+    for file in [viewed, example()] {
+        let ui = start(Some(&file));
+        let position = LogicalPosition::new(ui.get_sheet_x() + 90., ui.get_sheet_y() + 70.);
+        let under = || {
+            let scale = ui.get_scale();
+            (
+                (position.x - ui.get_sheet_x()) / scale,
+                (position.y - ui.get_sheet_y()) / scale,
+            )
+        };
+        let (before, fit) = (under(), ui.get_scale());
+        for (delta_y, factor) in [(60., 1.25f32), (60., 1.5625), (-60., 1.25), (0., 1.25)] {
+            ui.window().dispatch_event(WindowEvent::PointerScrolled {
+                position,
+                delta_x: 0.,
+                delta_y,
+            });
+            wait();
+            assert!((ui.get_scale() / fit - factor).abs() < 0.001);
+            let now = under();
+            // The page is placed on whole pixels.
+            assert!((now.0 - before.0).abs() < 1.5 && (now.1 - before.1).abs() < 1.5);
+        }
+    }
+}
+
+#[test]
+fn returning_to_the_page_on_screen_keeps_its_size() {
+    let page = |name: &str, (width, height): (u32, u32)| {
+        format!(
+            r##"<diagram name="{name}"><mxGraphModel pageWidth="{width}" pageHeight="{height}"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="long" value="{}" parent="0"/><mxCell id="2" value="{name}" style="fillColor=#CFFAFE;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="80" as="geometry"/></mxCell></root></mxGraphModel></diagram>"##,
+            "long name ".repeat(20)
+        )
+    };
+    let dir = Folder::new("return");
+    let pages = [page("A", (400, 300)), page("B", (1600, 900))].concat();
+    let ui = start(Some(
+        &dir.file("sizes.drawio", format!("<mxfile>{pages}</mxfile>")),
+    ));
+    assert!(ui.get_view_only());
+    assert_eq!((ui.get_doc_width(), ui.get_doc_height()), (400., 300.));
+    let shown = ui.get_tiles();
+    for _ in 0..2 {
+        // No event loop runs here, so the picture of B never arrives.
+        ui.invoke_switch_page(1);
+        wait();
+        assert_eq!((ui.get_page(), ui.get_doc_width()), (1, 1600.));
+        assert!(shown == ui.get_tiles());
+        ui.invoke_switch_page(0);
+        wait();
+        assert!(shown == ui.get_tiles());
+        assert_eq!(ui.get_painted_scale(), ui.get_raster_scale());
+    }
+    finish_painting(&ui);
+    assert_eq!(ui.get_painted_scale(), ui.get_raster_scale());
+    ui.invoke_switch_page(1);
+    wait();
+    finish_painting(&ui);
+    assert!(shown != ui.get_tiles());
+    assert_eq!(ui.get_painted_scale(), ui.get_raster_scale());
+}
+
+#[test]
+fn the_last_document_is_not_shown_under_a_new_name() {
+    let dir = Folder::new("replace");
+    let ui = start(Some(&example()));
+    let files = [
+        dir.file("orders.drawio", drawing(false, "")),
+        dir.file("more.drawio", drawing(true, "")),
+    ];
+    for file in files {
+        assert!(ui.get_tiles().row_count() > 0);
+        open(&ui, &file);
+        assert!(ui.get_view_only());
+        assert_eq!(ui.get_tiles().row_count(), 0);
+        finish_painting(&ui);
+        assert!(ui.get_tiles().row_count() > 0);
+        assert_eq!(ui.get_painted_scale(), ui.get_raster_scale());
+    }
+}
+
+#[test]
 fn a_visio_drawing_opens_view_only() {
     use std::io::Write;
     let page = "<PageContents><Shapes><Shape><Cell N='PinX' V='2'/><Cell N='PinY' V='5'/><Cell N='Width' V='2'/><Cell N='Height' V='1'/><Text>Order</Text></Shape></Shapes></PageContents>";
@@ -217,6 +327,13 @@ fn nothing_can_change_or_save_a_view_only_drawing() {
         Command::Back,
         Command::StartArrow,
         Command::Left,
+        Command::Copy,
+        Command::Cut,
+        Command::Paste,
+        Command::Duplicate,
+        Command::Group,
+        Command::Ungroup,
+        Command::SelectAll,
     ] {
         ui.invoke_command(command);
     }
@@ -259,6 +376,72 @@ fn nothing_can_change_or_save_a_view_only_drawing() {
 }
 
 #[test]
+fn a_view_only_drawing_has_no_selection_tools() {
+    let dir = Folder::new("selection");
+    let xml = drawing(false, "");
+    let file = dir.file("orders.drawio", &xml);
+    let ui = start(Some(&file));
+    let asked = Rc::new(RefCell::new(0));
+    let seen = asked.clone();
+    ui.on_can_paste(move || {
+        *seen.borrow_mut() += 1;
+        true
+    });
+    let right_click = || {
+        let position = LogicalPosition::new(
+            ui.get_sheet_x() + 120. * ui.get_scale(),
+            ui.get_sheet_y() + 120. * ui.get_scale(),
+        );
+        let button = PointerEventButton::Right;
+        let window = ui.window();
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        wait();
+    };
+    let menu = || !shown(&ui, "Paste Ctrl+V").is_empty();
+
+    right_click();
+    keys(&ui, &[Key::Shift.into(), Key::F10.into()]);
+    assert!(!menu());
+    assert_eq!(*asked.borrow(), 0, "the clipboard was read");
+    for letter in ["a", "c", "x", "v", "d", "g", "ش", "ؤ", "ء", "ر", "ي", "ل"] {
+        ctrl(&ui, letter);
+    }
+    keys(&ui, &[Key::Control.into(), Key::Shift.into(), "G".into()]);
+    // A selection rectangle, and a copy made by dragging with Alt.
+    ui.invoke_pointer(Gesture::Down, 10., 10., false);
+    ui.invoke_pointer(Gesture::Drag, 400., 300., false);
+    assert_eq!(ui.get_marquee().w, 0.);
+    ui.invoke_pointer(Gesture::Up, 400., 300., false);
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Alt.into(),
+    });
+    drag(&ui, (120., 120.), (60., 40.));
+    ui.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Alt.into(),
+    });
+    assert_eq!(ui.get_drag_box().w, 0.);
+    assert_eq!(ui.get_boxes().row_count(), 0);
+    assert_eq!(ui.get_nodes(), 0);
+    assert!(!ui.get_dirty() && !ui.get_can_undo() && ui.get_error().is_empty());
+    assert_eq!(fs::read_to_string(&file).unwrap(), xml);
+
+    // The same window offers them again for a diagram it can edit.
+    open(&ui, &example());
+    right_click();
+    assert!(menu());
+    assert_eq!(*asked.borrow(), 1);
+    // Opening another file closes the menu and ends a drag.
+    ui.invoke_pointer(Gesture::Down, 10., 10., false);
+    ui.invoke_pointer(Gesture::Drag, 400., 300., false);
+    assert!(ui.get_marquee().w > 0.);
+    open(&ui, &file);
+    assert!(!menu());
+    assert_eq!(ui.get_marquee().w, 0.);
+}
+
+#[test]
 fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
     let dir = Folder::new("buttons");
     let ui = start(Some(&dir.file("orders.drawio", drawing(false, ""))));
@@ -283,7 +466,7 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
     for kept in ["Pages", "Zoom in", "Zoom out", "Open another file (Ctrl+O)"] {
         assert!(!shown(&ui, kept).is_empty(), "{kept:?} is missing");
     }
-    let all: Vec<_> = (0..=40)
+    let all: Vec<_> = (0..=47)
         .map(|id| PaletteItem {
             id,
             en: "Entry".into(),
@@ -420,18 +603,56 @@ fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
     ctrl(&ui, "o");
     assert_eq!(*count.borrow(), 1);
     press(&ui, "File");
-    press(&ui, "Open   Ctrl+O");
+    press(&ui, "Open Ctrl+O");
     assert_eq!(*count.borrow(), 2);
     press(&ui, "File");
     keys(&ui, &["o".into()]);
     assert_eq!(*count.borrow(), 3);
     assert_eq!(ui.get_nodes(), 0, "o alone in the menu adds no shape");
+    press(&ui, "File");
+    keys(&ui, &[Key::UpArrow.into()]);
+    keys(&ui, &[Key::UpArrow.into()]);
+    keys(&ui, &[Key::Return.into()]);
+    assert_eq!(*count.borrow(), 4, "the arrow keys choose a line");
     ctrl(&ui, "k");
     for letter in "open file".chars() {
         keys(&ui, &[letter.to_string().into()]);
     }
     keys(&ui, &[Key::Return.into()]);
-    assert_eq!(*count.borrow(), 4);
+    assert_eq!(*count.borrow(), 5);
+}
+
+#[test]
+fn the_file_menu_is_a_list_of_full_width_lines() {
+    let dir = Folder::new("menu");
+    let ui = start(None);
+    let names = ["New from template Ctrl+N", "Open Ctrl+O", "Save as Ctrl+S"];
+    let lines = |ui: &EditorWindow, names: &[&str]| -> Vec<_> {
+        let line = |name: &&str| {
+            let line = shown(ui, name).remove(0);
+            let (at, size) = (line.absolute_position(), line.size());
+            (at.x, size.width, at.y, size.height)
+        };
+        names.iter().map(line).collect()
+    };
+    let arabic = ["جديد من قالب Ctrl+N", "فتح Ctrl+O", "حفظ باسم Ctrl+S"];
+    for (rtl, file, names) in [(false, "File", names), (true, "ملف", arabic)] {
+        ui.set_rtl(rtl);
+        press(&ui, file);
+        let found = lines(&ui, &names);
+        for pair in found.windows(2) {
+            assert_eq!((pair[0].0, pair[0].1), (pair[1].0, pair[1].1));
+            assert_eq!(pair[0].2 + pair[0].3, pair[1].2);
+        }
+        assert!(found[0].1 > 200.);
+        keys(&ui, &[Key::Escape.into()]);
+    }
+    // Nothing can be saved in a view-only drawing.
+    ui.set_rtl(false);
+    open(&ui, &dir.file("orders.drawio", drawing(false, "")));
+    press(&ui, "File");
+    assert_eq!(lines(&ui, &names[..2]).len(), 2);
+    assert!(shown(&ui, names[2]).is_empty());
 }
 
 #[test]

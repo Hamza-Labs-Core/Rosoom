@@ -100,6 +100,10 @@ fn connector_and_alignment() {
     assert_eq!(ui.get_boxes().row_count(), 2);
     ui.invoke_command(Command::Top);
     assert_eq!(ui.get_selection().top, a.top);
+    // Select just B before editing its individual position and label.
+    click(&ui, a.left + 30., a.top + 30., true);
+    assert_eq!(ui.get_boxes().row_count(), 1);
+    assert_eq!(ui.get_selection().top, a.top);
     ui.invoke_edit(Field::X, a.left.to_string().into());
     ui.invoke_edit(Field::Label, "B".into());
     ui.invoke_command(Command::Back);
@@ -582,9 +586,9 @@ fn title_bar_reaches_existing_commands() {
         press(&ui, t("ملف", "File"));
         assert!(present(
             &ui,
-            t("جديد من قالب   Ctrl+N", "New from template   Ctrl+N")
+            t("جديد من قالب Ctrl+N", "New from template Ctrl+N")
         ));
-        press(&ui, t("حفظ باسم   Ctrl+S", "Save as   Ctrl+S"));
+        press(&ui, t("حفظ باسم Ctrl+S", "Save as Ctrl+S"));
         assert!(ui.get_dialog_open(), "File → Save as, rtl={rtl}");
         ui.set_dialog_open(false);
 
@@ -790,7 +794,7 @@ fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
         assert_eq!(ui.get_zoom_percent(), percent);
         assert_eq!(ui.get_frame().size().width, raster_width);
         ui.invoke_step_zoom(0.1);
-        assert_eq!(ui.get_zoom_percent(), percent + 10);
+        assert!((ui.get_zoom_percent() as f32 - percent as f32 * 1.25).abs() < 2.);
         ui.invoke_step_zoom(-0.1);
         assert_eq!(ui.get_zoom_percent(), percent);
         send(
@@ -1142,6 +1146,138 @@ fn shape_library_search_insert_drop_and_recent() {
 }
 
 #[test]
+fn selection_rectangle_multimove_alt_drag_and_groups() {
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.set_guides(false);
+    for (x, y) in [("100", "100"), ("350", "100"), ("620", "350")] {
+        ui.invoke_insert(0);
+        ui.invoke_edit(Field::X, x.into());
+        ui.invoke_edit(Field::Y, y.into());
+    }
+    let select = |x, y, w, h, shift| {
+        ui.invoke_pointer(Gesture::Down, x, y, shift);
+        ui.invoke_pointer(Gesture::Drag, x + w, y + h, shift);
+        assert!(ui.get_marquee().w > 0.);
+        ui.invoke_pointer(Gesture::Up, x + w, y + h, shift);
+        assert_eq!(ui.get_marquee().w, 0.);
+    };
+    select(50., 50., 260., 180., false);
+    assert_eq!(ui.get_boxes().row_count(), 1);
+    select(320., 50., 240., 180., true);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.invoke_pointer(Gesture::Down, 150., 140., false);
+    ui.invoke_pointer(Gesture::Drag, 170., 160., false);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.invoke_pointer(Gesture::Up, 170., 160., false);
+    assert_eq!(ui.get_boxes().row_data(0).unwrap().left, 120.);
+    assert_eq!(ui.get_boxes().row_data(1).unwrap().left, 370.);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_boxes().row_data(0).unwrap().left, 100.);
+    ui.invoke_command(Command::Group);
+    assert_eq!(ui.get_boxes().row_count(), 1);
+    ui.invoke_command(Command::Ungroup);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.set_duplicate_drag(true);
+    ui.invoke_pointer(Gesture::Down, 150., 140., false);
+    ui.invoke_pointer(Gesture::Up, 150., 360., false);
+    ui.set_duplicate_drag(false);
+    assert_eq!(ui.get_nodes(), 5);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 3);
+    ui.invoke_command(Command::SelectAll);
+    assert_eq!(ui.get_boxes().row_count(), 3);
+    ui.invoke_command(Command::Duplicate);
+    assert_eq!(ui.get_nodes(), 6);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 3);
+}
+
+#[test]
+fn right_click_preserves_selection_and_menu_availability() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.on_can_paste(|| false);
+    for x in ["100", "350"] {
+        ui.invoke_insert(0);
+        ui.invoke_edit(Field::X, x.into());
+        ui.invoke_edit(Field::Y, "100".into());
+    }
+    ui.invoke_edit(Field::Outline, "#312345".into());
+    ui.invoke_command(Command::SelectAll);
+    assert!(ui.get_selection().multiple);
+    assert!(ui.get_selection().outline.is_empty());
+    ui.invoke_edit(Field::Outline, "#123456".into());
+    assert_eq!(ui.get_selection().outline.as_str(), "#123456");
+    ui.invoke_command(Command::Undo);
+    assert!(ui.get_selection().outline.is_empty());
+    ui.invoke_edit(Field::X, "110".into());
+    assert_eq!(ui.get_boxes().row_data(1).unwrap().left, 360.);
+    let position = slint::LogicalPosition::new(
+        ui.get_sheet_x() + 145. * ui.get_scale(),
+        ui.get_sheet_y() + 120. * ui.get_scale(),
+    );
+    let button = PointerEventButton::Right;
+    send(&ui, WindowEvent::PointerMoved { position });
+    send(&ui, WindowEvent::PointerPressed { position, button });
+    send(&ui, WindowEvent::PointerReleased { position, button });
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    assert!(!ui.invoke_action_enabled(2));
+    assert!(ui.invoke_action_enabled(4));
+    assert!(!ui.invoke_action_enabled(5));
+    keys(&ui, &String::from(char::from(slint::platform::Key::Escape)));
+    ui.invoke_command(Command::Group);
+    assert!(!ui.invoke_action_enabled(4));
+    assert!(ui.invoke_action_enabled(5));
+}
+
+#[test]
+fn rotated_guides_use_visible_edges_on_both_sides() {
+    let ui = window();
+    for (x, y) in [("20", "50"), ("150", "250")] {
+        ui.invoke_insert(0);
+        for (field, value) in [
+            (Field::X, x),
+            (Field::Y, y),
+            (Field::Width, "80"),
+            (Field::Height, "40"),
+        ] {
+            ui.invoke_edit(field, value.into());
+        }
+    }
+    ui.invoke_edit(Field::Rotation, "90".into());
+    ui.invoke_pointer(Gesture::Down, 60., 70., false);
+    ui.invoke_pointer(Gesture::Drag, 111., 70., false);
+    assert!(ui.get_guide_x() < 0.);
+    ui.invoke_pointer(Gesture::Drag, 129., 70., false);
+    assert!((ui.get_guide_x() - 170.).abs() < 0.01);
+    ui.invoke_pointer(Gesture::Up, 129., 70., false);
+    assert!((ui.get_selection().left - 90.).abs() < 0.01);
+    ui.invoke_pointer(Gesture::Down, 190., 270., false);
+    ui.invoke_pointer(Gesture::Drag, 191., 270., false);
+    assert!((ui.get_guide_x() - 170.).abs() < 0.01);
+    ui.invoke_pointer(Gesture::Up, 191., 270., false);
+    assert!((ui.get_selection().left - 150.).abs() < 0.01);
+}
+
+#[test]
+fn rotation_is_unavailable_for_mixed_groups() {
+    let ui = window();
+    ui.invoke_insert(0);
+    ui.invoke_insert(1);
+    ui.invoke_command(Command::SelectAll);
+    ui.invoke_command(Command::Group);
+    ui.invoke_insert(2);
+    ui.invoke_command(Command::SelectAll);
+    assert!(ui.get_selection().has_group);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.invoke_edit(Field::Rotation, "30".into());
+    assert_eq!(ui.get_selection().angle, 0.);
+    assert!(ui.get_boxes().iter().all(|b| b.angle == 0.));
+}
+
+#[test]
 fn open_template_from_shape_catalog_then_return_to_cloud() {
     let ui = window();
     ui.set_rtl(false);
@@ -1149,7 +1285,7 @@ fn open_template_from_shape_catalog_then_return_to_cloud() {
     press(&ui, "All shapes");
     assert!(ui.get_library_open() && ui.get_cloud_open());
     press(&ui, "File");
-    press(&ui, "New from template   Ctrl+N");
+    press(&ui, "New from template Ctrl+N");
     assert!(ui.get_templates_open());
     assert!(!ui.get_library_open() && !ui.get_cloud_open());
     ui.invoke_search_templates("Hybrid network".into(), 0);

@@ -6,16 +6,16 @@
 //!
 //! Arabic and English, dark and light, and a tooltip on a toolbar button.
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
-use rosoom_slint::{Gesture, editor};
+use rosoom_slint::{EditorWindow, Gesture, editor, finish_painting};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
 use std::{path::Path, time::Duration};
 
-fn save(ui: &impl ComponentHandle, path: &Path) {
+fn save(ui: &EditorWindow, path: &Path) {
     save_checked(ui, path, || {});
 }
 
-fn save_checked(ui: &impl ComponentHandle, path: &Path, check: impl FnOnce()) {
+fn save_checked(ui: &EditorWindow, path: &Path, check: impl FnOnce()) {
     capture(ui, path);
     let name = path.file_stem().unwrap().to_str().unwrap();
     if name.starts_with("editor-") {
@@ -36,8 +36,9 @@ fn save_checked(ui: &impl ComponentHandle, path: &Path, check: impl FnOnce()) {
     }
 }
 
-fn capture(ui: &impl ComponentHandle, path: &Path) {
+fn capture(ui: &EditorWindow, path: &Path) {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    finish_painting(ui);
     let shot = ui.window().take_snapshot().expect("snapshot");
     assert_eq!(
         PhysicalSize::new(shot.width(), shot.height()),
@@ -561,6 +562,77 @@ fn shape_library() {
             save(
                 &ui,
                 &dir.join(format!("editor-{locale}-shapes-empty-{theme}.png")),
+            );
+            ui.hide().unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "writes offline selection and clipboard previews"]
+fn selection_tools() {
+    use slint::platform::PointerEventButton;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            if !dark {
+                file.push("light");
+            }
+            let ui = editor(Some(&file.join(name))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let reflect = |x: f32| if rtl { 1010. - x } else { x };
+            ui.invoke_pointer(Gesture::Down, reflect(60.), 36., false);
+            ui.invoke_pointer(Gesture::Drag, reflect(642.), 166., false);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-marquee-{theme}.png")),
+            );
+            ui.invoke_pointer(Gesture::Up, reflect(642.), 166., false);
+            assert_eq!(ui.get_boxes().row_count(), 2);
+            ui.on_can_paste(|| false);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-multiple-{theme}.png")),
+            );
+            ui.invoke_pointer(Gesture::Down, reflect(194.), 100., false);
+            ui.invoke_pointer(Gesture::Drag, reflect(194.), 191., false);
+            assert!(ui.get_guide_y() >= 0.);
+            assert!(ui.get_drag_art().size().width > 0);
+            assert!(ui.get_selection().top > 140.);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-guides-{theme}.png")),
+            );
+            ui.invoke_pointer(Gesture::Cancel, 0., 0., false);
+            let position = LogicalPosition::new(
+                ui.get_sheet_x() + reflect(258.) * ui.get_scale(),
+                ui.get_sheet_y() + 121. * ui.get_scale(),
+            );
+            let button = PointerEventButton::Right;
+            ui.window()
+                .dispatch_event(WindowEvent::PointerMoved { position });
+            ui.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            ui.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            assert_eq!(ui.get_boxes().row_count(), 2);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-clipboard-{theme}.png")),
             );
             ui.hide().unwrap();
         }

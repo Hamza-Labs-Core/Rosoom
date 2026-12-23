@@ -88,6 +88,30 @@ export component Tool inherits Rectangle {
     accessible-action-default => { if root.enabled { root.clicked(); } }
 }
 
+/// One line of a menu: the name at the start, the shortcut at the end.
+export component MenuRow inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    callback pointed;
+    callback clicked;
+    height: 32px; border-radius: 5px;
+    opacity: root.enabled ? 1 : 0.55;
+    background: root.active && root.enabled ? Tokens.accent-soft : transparent;
+    accessible-role: button;
+    accessible-label: root.label + " " + root.shortcut;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    Caption { x: 10px; width: parent.width - 20px; text: root.label; accessible-role: none; }
+    Text {
+        x: 10px; width: parent.width - 20px; text: root.shortcut; accessible-role: none;
+        horizontal-alignment: Tokens.rtl ? left : right; vertical-alignment: center;
+        font-size: 11px; color: Tokens.ink-body;
+    }
+    TouchArea { enabled: root.enabled; moved => { root.pointed(); } clicked => { root.clicked(); } }
+}
+
 export component Divider inherits Rectangle {
     width: 13px; height: 20px;
     Rectangle { x: 6px; width: 1px; background: Tokens.border-control; }

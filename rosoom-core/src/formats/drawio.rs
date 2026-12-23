@@ -1254,6 +1254,10 @@ fn direction(st: &Style) -> Option<bool> {
 /// Reuse the bounded XML/decompression path, but retain cell IDs and attachments
 /// that would otherwise be lost when lowering to display items.
 pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
+    editable_groups(bytes, true)
+}
+
+fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>, bool)> {
     let mut images = crate::embedded::Budget::default();
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
@@ -1400,7 +1404,6 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .get("shape")
                 .copied()
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
-            let (icon, sign) = artwork(raw, key);
             if field(c, "parent")
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "edge") == Some("1"))
@@ -1409,15 +1412,6 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 simplified = true;
                 continue;
             }
-            let product = crate::cloud::display_name(raw);
-            let mut picture = if icon.is_none()
-                && sign.is_none()
-                && (product.is_none() || crate::cloud::has_product_picture(raw))
-            {
-                images.read(raw)
-            } else {
-                None
-            };
             if key == "group" {
                 let geom = c
                     .children()
@@ -1432,10 +1426,35 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     cell_label(c).is_empty() && !st.contains_key("rotation"),
                     "unsupported group content"
                 );
-                simplified = true;
-                continue;
+                if !keep_groups
+                    || cell_id(c).is_none()
+                    || field(geom, "width").is_none()
+                    || field(geom, "height").is_none()
+                {
+                    simplified = true;
+                    continue;
+                }
             }
+            // A group is an invisible coordinate space. Ignore shape, label and
+            // artwork settings while the source overlay retains their exact XML.
+            let empty_style = Style::new();
+            let (raw, st) = if key == "group" {
+                ("", &empty_style)
+            } else {
+                (raw, st)
+            };
+            let (icon, sign) = artwork(raw, key);
+            let product = crate::cloud::display_name(raw);
+            let mut picture = if icon.is_none()
+                && sign.is_none()
+                && (product.is_none() || crate::cloud::has_product_picture(raw))
+            {
+                images.read(raw)
+            } else {
+                None
+            };
             let kind = match key {
+                "group" => NodeKind::Rectangle,
                 "text" => NodeKind::TextBox,
                 "ellipse" => NodeKind::Ellipse,
                 "rhombus" => NodeKind::Diamond,
@@ -1455,10 +1474,21 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .find(|n| tag(*n) == "mxGeometry")
                 .context("missing geometry")?;
             ensure!(field(geom, "relative") != Some("1"), "relative geometry");
-            let mut b = bounds(geom)?;
+            let mut b = match bounds(geom) {
+                Ok(b) => b,
+                Err(_) if key == "group" => {
+                    simplified = true;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
             let (dx, dy, layer) = parent_offset(c)?;
             b.x += dx;
             b.y += dy;
+            if key == "group" && crate::edit::validate_box(b).is_err() {
+                simplified = true;
+                continue;
+            }
             ensure!(
                 b.x.is_finite() && b.y.is_finite() && b.x.abs() <= 100000. && b.y.abs() <= 100000.,
                 "coordinate range"
@@ -1554,6 +1584,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
                 text_color: paint("fontColor", "textOpacity", INK),
                 locked: false,
+                group: key == "group",
                 group_id: None,
                 cloud_style: (icon.is_some() || sign.is_some() || product.is_some())
                     .then(|| raw.into()),
@@ -1570,6 +1601,12 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     None
                 },
             });
+            if key == "group" {
+                let n = page.nodes.last_mut().unwrap();
+                n.fill = None;
+                n.stroke_width = 0.;
+                n.stroke = [0; 4];
+            }
             next_id += 1;
         }
         // Bare draw.io groups have no editable shape. Keep the closest
@@ -1840,4 +1877,63 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         Ok(())
     })?;
     Ok((pages, simplified))
+}
+
+#[test]
+fn groups_accept_every_legacy_style_and_size() {
+    use crate::edit::DiagramSession;
+    let mut seed = 0xace5_u32;
+    let values = [
+        "0",
+        "-1",
+        "0.00000001",
+        "1",
+        "150",
+        "5000000",
+        "NaN",
+        "oops",
+        "99999999999",
+        "",
+    ];
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        values[(seed as usize >> 8) % values.len()]
+    };
+    let mut checked = 0;
+    for i in 0..256 {
+        let (w, h) = if i % 3 == 0 {
+            ("150", "150")
+        } else {
+            (next(), next())
+        };
+        let attrs = if i == 0 {
+            "fontSize=0;".to_owned()
+        } else {
+            format!(
+                "fontSize={};fontStyle={};strokeWidth={};rounded=1;absoluteArcSize=1;arcSize={};html={};opacity={};labelPosition={};",
+                next(),
+                next(),
+                next(),
+                next(),
+                next(),
+                next(),
+                next()
+            )
+        };
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="g" parent="1" style="group;{attrs}" vertex="1"><mxGeometry x="10" y="20" width="{w}" height="{h}" as="geometry"/></mxCell><mxCell id="child" parent="g" vertex="1" value="A"><mxGeometry x="30" y="15" width="60" height="40" as="geometry"/></mxCell></root></mxGraphModel>"#
+        );
+        if let Ok((legacy, _)) = editable_groups(xml.as_bytes(), false) {
+            checked += 1;
+            let current = DiagramSession::from_drawio(xml.as_bytes())
+                .unwrap_or_else(|e| panic!("{xml}: {e}"));
+            let page = &current.pages()[0];
+            let child = page.nodes.iter().find(|n| n.label == "A").unwrap();
+            assert_eq!(child.bounds, legacy[0].nodes[0].bounds);
+            if i % 3 == 0 {
+                assert!(page.nodes.iter().any(|n| n.group));
+            }
+        }
+    }
+    assert!(checked >= 200);
 }

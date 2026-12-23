@@ -61,6 +61,7 @@ fn schedule_snapshot(
     slint::Timer::single_shot(delay, move || {
         if let Some(ui) = weak.upgrade() {
             let result = (|| -> Result<()> {
+                rosoom_slint::finish_painting(&ui);
                 let snap = ui.window().take_snapshot()?;
                 let size = rosoom_render::sk::IntSize::from_wh(snap.width(), snap.height())
                     .ok_or_else(|| anyhow::anyhow!("empty snapshot"))?;

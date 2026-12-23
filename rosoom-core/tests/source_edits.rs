@@ -29,17 +29,21 @@ fn zorder_round_trip() {
 fn nonframe_offset_deletion_and_undo() {
     let group_xml = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="g" value="" style="group" vertex="1" parent="1"><mxGeometry x="100" y="100" width="200" height="200" as="geometry"/></mxCell><mxCell id="k1" value="Pod" style="shape=mxgraph.kubernetes.icon2;prIcon=pod;fillColor=#326ce5;strokeColor=#ffffff;html=0;" vertex="1" parent="g"><mxGeometry x="20" y="30" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#;
     let mut s = DiagramSession::from_drawio(group_xml.as_bytes()).unwrap();
-    let id = s.pages()[0].nodes[0].id;
-    assert_eq!(s.pages()[0].nodes[0].bounds.x, 120.0);
+    fn pod(session: &DiagramSession) -> &rosoom_core::edit::DiagramNode {
+        session.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.label == "Pod")
+            .unwrap()
+    }
+    assert!(s.pages()[0].nodes.iter().any(|n| n.group));
+    let id = pod(&s).id;
+    assert_eq!(pod(&s).bounds.x, 120.0);
     s.move_node(0, id, 10.0, 0.0).unwrap();
-    assert_eq!(s.pages()[0].nodes[0].bounds.x, 130.0);
+    assert_eq!(pod(&s).bounds.x, 130.0);
     let saved = write_drawio(&s).unwrap();
     let reopened = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
-    assert_eq!(
-        reopened.pages()[0].nodes[0].bounds.x,
-        130.0,
-        "child moved twice: {saved}"
-    );
+    assert_eq!(pod(&reopened).bounds.x, 130.0, "child moved twice: {saved}");
 
     let container_xml = r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="c1" value="VPC" style="rounded=1;container=1;html=0;" vertex="1" parent="1"><mxGeometry x="100" y="100" width="200" height="200" as="geometry"/></mxCell><mxCell id="k1" value="Pod" style="shape=mxgraph.kubernetes.icon2;prIcon=pod;fillColor=#326ce5;strokeColor=#ffffff;html=0;" vertex="1" parent="c1"><mxGeometry x="20" y="30" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#;
     let mut s2 = DiagramSession::from_drawio(container_xml.as_bytes()).unwrap();
@@ -284,7 +288,12 @@ fn grouped_detached_edge_without_geometry() {
       <mxCell id="e" edge="1" parent="g" source="a" target="b" style="html=0;"/>
     </root></mxGraphModel>"#;
     let mut s2 = DiagramSession::from_drawio(no_geom_xml.as_bytes()).unwrap();
-    let a2 = s2.pages()[0].nodes[0].id;
+    let a2 = s2.pages()[0]
+        .nodes
+        .iter()
+        .find(|n| n.label == "A")
+        .unwrap()
+        .id;
     s2.delete_node(0, a2).unwrap();
     let expected_from2 = s2.pages()[0].edges[0].from_point.unwrap();
     let saved2 = write_drawio(&s2).unwrap();

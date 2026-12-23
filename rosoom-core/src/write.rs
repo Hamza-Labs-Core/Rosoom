@@ -723,7 +723,9 @@ pub(crate) fn canonical_page(
             "node label exceeds reader 4,096-byte cap"
         );
         let mut style = String::new();
-        if node.source_style.is_empty() {
+        if node.group {
+            style.push_str("group;")
+        } else if node.source_style.is_empty() {
             style.push_str(node.kind.drawio_style())
         } else {
             style.push_str(&node.source_style)
@@ -1010,7 +1012,17 @@ pub(crate) fn canonical_page(
             edge_style.push_str(&format!("endSize={sz};"));
         }
         if !edge.stroke.dash.is_empty() {
-            edge_style.push_str("dashed=1;");
+            edge_style.push_str("dashed=1;fixDash=1;dashPattern=");
+            edge_style.push_str(
+                &edge
+                    .stroke
+                    .dash
+                    .iter()
+                    .map(f32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+            edge_style.push(';');
         }
         if edge.stroke.color[3] < 255 {
             let opacity = (sa * 100.0).round() as u32;

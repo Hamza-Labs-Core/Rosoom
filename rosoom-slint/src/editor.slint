@@ -7,7 +7,7 @@ import {
     KitText, UpdateBanner, UpdatePhase,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, TextEdit } from "std-widgets.slint";
-import { Tokens, Look, Tool, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
+import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
@@ -17,7 +17,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all }
 export enum Gesture { down, drag, up, cancel }
 export enum Field { outline, subtitle, title, radius, curve, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink }
 export struct RasterTile { left:int, top:int, art:image }
@@ -26,6 +26,7 @@ export struct BoxView { left: float, top: float, w: float, h: float, angle: floa
 export struct PointView { x: float, y: float, length: float, angle: float }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
+    multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
     dark-preview:bool, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float, curved:bool, dashed:bool,
     node: bool, edge: bool, text-box: bool, official-logo: bool, resource-type:string, left: float, top: float, w: float, h: float, angle: float,
     label: string, rtl: bool, fill: color, stroke: color, ink: color, weight: float,
@@ -67,6 +68,7 @@ component PropertyRow inherits Rectangle {
 
 component Inspector inherits Rectangle {
     in property <Selection> item;
+    in property <int> count;
     in property <bool> frozen: false;
     callback edit(Field,string);
     callback stage-edit(Field,string);
@@ -122,9 +124,14 @@ component Inspector inherits Rectangle {
             VerticalLayout {
                 padding: 12px; spacing: 8px;
                 Caption { text:Tokens.rtl ? "الخصائص" : "Properties"; }
-                PropertyRow { caption:Tokens.rtl ? "النوع" : "Type";
-                    value:root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text"][root.item.kind]; }
+                if root.item.multiple: Caption {
+                    text: Tokens.rtl ? "الأشكال المحددة: " + root.count : root.count + " shapes selected";
+                    color: Tokens.ink; font-size:14px;
+                }
+                if !root.item.multiple: PropertyRow { caption:Tokens.rtl ? "النوع" : "Type";
+                    value:root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص","مجموعة"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text","Group"][root.item.kind]; }
                 outline-entry := Entry {
+                    visible:!root.item.multiple || !root.item.text-box; height:self.visible ? 32px : 0px;
                     label:Tokens.rtl ? "لون الحد" : "Outline"; value:root.item.outline;
                     enabled:!root.frozen && !root.item.text-box && (root.item.node || root.item.edge);
                     read-only:root.frozen;
@@ -136,10 +143,12 @@ component Inspector inherits Rectangle {
                     Tool { label:Tokens.rtl ? "منحني" : "Curved"; active:root.item.curved; clicked => {root.edit(Field.curve,root.item.curved ? "0" : "1");} }
                     Tool { label:Tokens.rtl ? "متقطع" : "Dashed"; active:root.item.dashed; clicked => {root.edit(Field.dash,"1");} }
                 }
-                PropertyRow { caption:Tokens.rtl ? "الاتجاه" : "Direction"; value:root.item.rtl ? (Tokens.rtl ? "من اليمين" : "Right to left") : (Tokens.rtl ? "من اليسار" : "Left to right"); }
+                if !root.item.multiple: PropertyRow { caption:Tokens.rtl ? "الاتجاه" : "Direction"; value:root.item.rtl ? (Tokens.rtl ? "من اليمين" : "Right to left") : (Tokens.rtl ? "من اليسار" : "Left to right"); }
             }
-            Rule {}
-            VerticalLayout {
+            if !root.item.multiple: Rule {}
+            Rectangle {
+                visible:!root.item.multiple; height:self.visible ? labels.preferred-height : 0px; clip:true;
+                labels := VerticalLayout {
                 padding: 12px; spacing: 8px;
                 Caption { text: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label"); accessible-role: none; }
                 label-entry := Entry {
@@ -164,6 +173,7 @@ component Inspector inherits Rectangle {
                         text: Tokens.rtl ? "التسمية من اليمين إلى اليسار" : "Label right to left"; enabled: !root.frozen && (root.item.node || root.item.edge); clicked => { if !root.frozen { root.edit(Field.direction,"rtl"); } } }
                 }
             }
+            }
             Rule {}
             Rectangle {
                 visible: !root.item.edge;
@@ -171,31 +181,32 @@ component Inspector inherits Rectangle {
                 clip: true;
                 geo-sec := VerticalLayout {
                     padding: 12px; spacing: 7px;
-                    Caption { text: Tokens.rtl ? "الأبعاد والموضع" : "Geometry"; accessible-role: none; }
+                    Caption { text: root.item.multiple ? (Tokens.rtl ? "موضع التحديد" : "Selection position") : Tokens.rtl ? "الأبعاد والموضع" : "Geometry"; accessible-role: none; }
                     FlexboxLayout {
                         flex-direction:Tokens.rtl ? row-reverse : row; spacing:8px;
                         x-entry := Entry { width: 94px; label: Tokens.rtl ? "س" : "X"; value: "" + root.item.left; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.x,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                         y-entry := Entry { width: 94px; label: Tokens.rtl ? "ص" : "Y"; value: "" + root.item.top; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.y,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
+                    if root.item.multiple: Caption { text: Tokens.rtl ? "الأبعاد المشتركة" : "Shared dimensions"; }
                     FlexboxLayout {
                         flex-direction:Tokens.rtl ? row-reverse : row; spacing:8px;
-                        w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: "" + root.item.w; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
-                        h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: "" + root.item.h; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: root.item.mixed-width ? "" : "" + root.item.w; enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: root.item.mixed-height ? "" : "" + root.item.h; enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
-                    rot-entry := Entry { disabled-reason: root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.official-logo; read-only: root.frozen || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.official-logo ? root.commit() : false; } }
+                    rot-entry := Entry { disabled-reason: root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.official-logo ? root.commit() : false; } }
                 }
             }
-            if !root.item.edge: Rule {}
-            if !root.item.edge: VerticalLayout {
+            if !root.item.edge && !root.item.multiple: Rule {}
+            if !root.item.edge && !root.item.multiple: VerticalLayout {
                 padding: 12px; spacing: 8px;
                 if !root.item.text-box: Caption { text: root.item.dark-preview ? (Tokens.rtl ? "التعبئة · أبيض في الملف" : "Fill · white in file") : Tokens.rtl ? "التعبئة" : "Fill"; accessible-role: none; }
                 if !root.item.text-box: Swatches { fill-row: true; dark-preview:root.item.dark-preview; enabled: !root.frozen; selected: root.item.fill; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.fill,c); } } }
                 Caption { text: Tokens.rtl ? "لون النص" : "Ink"; accessible-role: none; }
                 Swatches { enabled: !root.frozen; selected: root.item.ink; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.ink,c); } } }
             }
-            if !root.item.text-box: Rule {}
+            if !root.item.text-box && !root.item.multiple: Rule {}
             Rectangle {
-                visible: !root.item.text-box;
+                visible: !root.item.text-box && !root.item.multiple;
                 height: self.visible ? stroke-sec.preferred-height : 0px;
                 clip: true;
                 stroke-sec := VerticalLayout {
@@ -358,6 +369,9 @@ export component EditorWindow inherits Window {
     in-out property <bool> inspector-open: true;
     in-out property <bool> grid;
     in-out property <bool> guides:true;
+    in property <BoxView> guide-span;
+    in property <BoxView> drag-box;
+    in property <image> drag-art;
     in property <float> guide-x:-1;
     in property <float> guide-y:-1;
     in property <[LayerView]> layers;
@@ -395,6 +409,8 @@ export component EditorWindow inherits Window {
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
         root.confirm-close = false; root.opening = false; root.link-prompt = "";
+        actions-menu.close(); root.duplicate-drag = false;
+        root.paste-x = root.doc-width / 2; root.paste-y = root.doc-height / 2;
         root.fit();
         root.focus-editor();
     }
@@ -410,6 +426,15 @@ export component EditorWindow inherits Window {
     in property <[TemplateCard]> template-cards;
     out property <bool> templates-open;
     private property <bool> file-menu;
+    private property <int> file-row;
+    private property <[string]> file-names: root.rtl ? ["جديد من قالب","فتح","حفظ باسم"] : ["New from template","Open","Save as"];
+    private property <int> file-rows: root.view-only ? 2 : 3;
+    changed file-menu => { root.file-row = 0; }
+    function choose-file(i:int) {
+        if i == 0 { root.open-templates(); }
+        else if i == 1 { root.open-document(); }
+        else { root.file-menu = false; root.save-as(); }
+    }
     private property <int> template-group;
     private property <int> template-pending: -1;
     private property <int> template-index;
@@ -525,6 +550,39 @@ export component EditorWindow inherits Window {
     in property <int> edges;
     in property <Selection> selection;
     in property <[BoxView]> boxes;
+    in property <BoxView> marquee;
+    in-out property <bool> duplicate-drag;
+    in-out property <float> paste-x: root.doc-width / 2;
+    in-out property <float> paste-y: root.doc-height / 2;
+    private property <length> menu-x;
+    private property <length> menu-y;
+    private property <int> menu-row;
+    private property <[Command]> actions: [Command.copy,Command.cut,Command.paste,Command.duplicate,Command.group,Command.ungroup,Command.select-all,Command.remove];
+    private property <[string]> captions: root.rtl ? ["نسخ","قص","لصق","تكرار","تجميع","فك التجميع","تحديد الكل","حذف"] : ["Copy","Cut","Paste","Duplicate","Group","Ungroup","Select all","Delete"];
+    private property <[string]> shortcuts: ["Ctrl+C","Ctrl+X","Ctrl+V","Ctrl+D","Ctrl+G","Ctrl+Shift+G","Ctrl+A","Delete"];
+    callback can-paste() -> bool;
+    private property <bool> paste-ready;
+    public pure function action-enabled(i:int) -> bool {
+        if i == 2 { return root.paste-ready; }
+        if i == 4 { return root.selection.can-group; }
+        if i == 5 { return root.selection.has-group; }
+        if i == 6 { return root.nodes > 0; }
+        return root.selection.node || root.selection.edge;
+    }
+    function show-actions(x:length,y:length) {
+        if root.view-only { return; }
+        root.paste-ready=root.can-paste();
+        root.menu-row = root.action-enabled(0) ? 0 : root.paste-ready ? 2 : 6;
+        root.menu-x = clamp(x,0px,max(0px,stage.width - 218px));
+        root.menu-y = clamp(y,0px,max(0px,stage.height - 272px));
+        actions-menu.show();
+    }
+    function choose-action(i:int) {
+        if !root.action-enabled(i) { return; }
+        actions-menu.close();
+        keys.focus();
+        root.command(root.actions[i]);
+    }
     in property <[PointView]> ports;
     in property <[PointView]> route;
     // Zero tracks the available space. Positive values are logical pixels per unit.
@@ -566,16 +624,27 @@ export component EditorWindow inherits Window {
     private property <float> image-scale: raster-scale / max(0.000001,painted-scale);
     changed crop => { root.refresh-view(); }
     changed raster-scale => { root.refresh-view(); }
-    public function actual-size() { root.zoom-preview = root.scale != 1; root.zoom = 1; root.pan-x = 0px; root.pan-y = 0px; }
+    public function actual-size() { root.zoom-preview = (root.view-only && root.zoom-preview) || root.scale != 1; root.zoom = 1; root.pan-x = 0px; root.pan-y = 0px; }
     public function pan-view(x:length, y:length) {
         root.zoom-preview = true;
         root.pan-x = x;
         root.pan-y = y;
         root.refresh-view();
     }
-    public function step-zoom(delta: float) {
-        let next = clamp(root.scale + delta, min(0.01,root.fit-scale),max(8,root.fit-scale));
-        if next != root.scale { root.zoom-preview = true; root.zoom = next; }
+    // Zoom by a factor and keep the point at x, y of the stage where it is.
+    // A small drawing may already fit at a large scale, so the limit follows.
+    function zoom-at(factor: float, x: length, y: length) {
+        let next = clamp(root.scale * factor, min(0.01,root.fit-scale),max(8,root.fit-scale * 10));
+        if next != root.scale {
+            let ratio = next / root.scale;
+            root.zoom-preview = true;
+            root.pan-x = root.pan-x * ratio + (x - stage.width / 2) * (1 - ratio);
+            root.pan-y = root.pan-y * ratio + (y - stage.height / 2) * (1 - ratio);
+            root.zoom = next;
+        }
+    }
+    public function step-zoom(direction: float) {
+        root.zoom-at(direction > 0 ? 1.25 : 0.8, stage.width / 2, stage.height / 2);
     }
     private property <length> start-size: rail-shown ? (cloud-open ? 320px : 186px) : 0px;
     private property <length> end-size: inspector-shown ? 220px : 0px;
@@ -687,7 +756,7 @@ export component EditorWindow inherits Window {
         }
     }
     public function save-as() { root.file-dialog(false); }
-    public function fit() { root.zoom-preview = root.scale != root.fit-scale; root.zoom = 0; root.pan-x = 0px; root.pan-y = 0px; }
+    public function fit() { root.zoom-preview = (root.view-only && root.zoom-preview) || root.scale != root.fit-scale; root.zoom = 0; root.pan-x = 0px; root.pan-y = 0px; }
     // Every entry runs a command the editor already offers elsewhere.
     private property <[PaletteItem]> palette: [
         { id: 40, ar: "فتح ملف", en: "Open file", keys: "Ctrl+O" },
@@ -729,6 +798,13 @@ export component EditorWindow inherits Window {
         { id: 37, ar: "ترتيب الأشكال", en: "Arrange", keys: "" },
         { id: 38, ar: "ألوان المخطط", en: "Diagram theme", keys: "" },
         { id: 35, ar: "تبديل المحاذاة الذكية", en: "Toggle smart guides", keys: "" },
+        { id: 41, ar: "نسخ", en: "Copy", keys: "Ctrl+C" },
+        { id: 42, ar: "قص", en: "Cut", keys: "Ctrl+X" },
+        { id: 43, ar: "لصق", en: "Paste", keys: "Ctrl+V" },
+        { id: 44, ar: "تكرار", en: "Duplicate", keys: "Ctrl+D" },
+        { id: 45, ar: "تجميع", en: "Group", keys: "Ctrl+G" },
+        { id: 46, ar: "فك التجميع", en: "Ungroup", keys: "Ctrl+Shift+G" },
+        { id: 47, ar: "تحديد الكل", en: "Select all", keys: "Ctrl+A" },
         { id: 34, ar: "التحقق من وجود تحديثات", en: "Check for updates", keys: "" },
         { id: 39, ar: "حول رسوم", en: "About Rosoom", keys: "" },
     ];
@@ -761,13 +837,14 @@ export component EditorWindow inherits Window {
         else if id == 24 { root.toggle-rail(); }
         else if id == 25 { root.toggle-inspector(); }
         else if id == 26 { root.grid = !root.grid; }
-        else if id == 27 { root.step-zoom(0.1); }
-        else if id == 28 { root.step-zoom(-0.1); }
+        else if id == 27 { root.step-zoom(1); }
+        else if id == 28 { root.step-zoom(-1); }
         else if id == 29 { root.fit(); }
         else if id == 30 { if root.selection.edge { root.command(Command.start-arrow); } }
         else if id == 31 { if root.selection.edge { root.command(Command.end-arrow); } }
         else if id == 32 { root.toggle-theme(); }
         else if id == 33 { root.toggle-language(); }
+        else if id >= 41 && id <= 47 { root.command(root.actions[id - 41]); }
         else if id == 34 { root.check-updates(); }
         else if id == 35 { root.guides = !root.guides; }
         else if id == 36 { root.actual-size(); }
@@ -838,9 +915,12 @@ export component EditorWindow inherits Window {
                 }
                 if root.file-menu {
                     if e.text == Key.Escape {root.file-menu = false;}
-                    else if e.text == "n" || e.text == Key.Return {root.open-templates();}
+                    else if e.text == Key.DownArrow {root.file-row = mod(root.file-row + 1,root.file-rows);}
+                    else if e.text == Key.UpArrow {root.file-row = mod(root.file-row + root.file-rows - 1,root.file-rows);}
+                    else if e.text == Key.Return {root.choose-file(root.file-row);}
+                    else if e.text == "n" {root.choose-file(0);}
                     else if e.text == "o" || e.text == "O" {root.open-document();}
-                    else if e.text == "s" && !root.view-only {root.file-menu = false; root.save-as();}
+                    else if e.text == "s" && !root.view-only {root.choose-file(2);}
                     return accept;
                 }
                 if root.templates-open {
@@ -1012,6 +1092,17 @@ export component EditorWindow inherits Window {
                     if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
                     if !root.confirm-close && !root.dialog-open && !root.has-inline-focus && !root.has-composition {
+                        if root.renaming < 0 && !root.view-only {
+                            if e.modifiers.shift && e.text == Key.F10 { root.show-actions(stage.width/2,stage.height/2); return accept; }
+                            if e.modifiers.control || e.modifiers.meta {
+                                if e.text == "c" || e.text == "C" || e.text == "ؤ" { root.command(Command.copy);return accept; }
+                                if e.text == "x" || e.text == "X" || e.text == "ء" { root.command(Command.cut);return accept; }
+                                if e.text == "v" || e.text == "V" || e.text == "ر" { root.command(Command.paste);return accept; }
+                                if e.text == "d" || e.text == "D" || e.text == "ي" { root.command(Command.duplicate);return accept; }
+                                if e.text == "a" || e.text == "A" || e.text == "ش" { root.command(Command.select-all);return accept; }
+                                if e.text == "g" || e.text == "G" || e.text == "ل" { root.command(e.modifiers.shift ? Command.ungroup : Command.group);return accept; }
+                            }
+                        }
                         if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt && root.focus-update-banner() { return accept; }
                         if e.modifiers.alt && !e.modifiers.control && (e.text == "u" || e.text == "U" || e.text == "ع") && root.focus-update-banner() { return accept; }
                     }
@@ -1125,7 +1216,7 @@ export component EditorWindow inherits Window {
                                 y:44px; height:parent.height - 44px; content-width:self.width; content-height:max(self.height,334px + root.layers.length * 40px);
                                 for kind[i] in [1,3,2,0,4,5,6]: Preset {
                                     x:12px + (root.rtl ? 1 - mod(i,2) : mod(i,2)) * 85px; width:77px; y:floor(i/2) * 60px;
-                                    index:kind; selected:root.selection.node && root.selection.kind == kind; enabled:!root.update-installing;
+                                    index:kind; selected:root.selection.node && !root.selection.multiple && root.selection.kind == kind; enabled:!root.update-installing;
                                     label:root.rtl ? ["مستدير","قرار","بيضاوي","مستطيل","أسطوانة","متوازي الأضلاع","نص"][i] : ["Rounded","Decision","Ellipse","Rectangle","Cylinder","Slanted","Text"][i];
                                     clicked => {keys.focus();root.insert(kind);}
                                 }
@@ -1294,8 +1385,8 @@ export component EditorWindow inherits Window {
                             width: root.end-size;
                             clip: true;
                             x: root.rtl ? 0px : parent.width - self.width;
-                            item: root.selection;
-                            frozen: root.update-installing || !root.inspector-shown;
+                            item: root.selection; count:root.boxes.length;
+                            frozen: root.update-installing || !root.inspector-shown || root.selection.kind == 7;
                             edit(f,v) => { root.edit(f,v); }
                             stage-edit(f,v) => { root.stage-edit(f,v); }
                             commit => { return root.flush(); }
@@ -1326,15 +1417,30 @@ export component EditorWindow inherits Window {
                                     for i in min(2500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: Tokens.dark ? #ffffff14 : #0000000d; }
                                 }
                             }
-                            if root.guide-x >= 0: Rectangle { x:sheet.x + root.guide-x * root.scale * 1px; width:1px; background:Tokens.accent-ink; }
-                            if root.guide-y >= 0: Rectangle { y:sheet.y + root.guide-y * root.scale * 1px; height:1px; background:Tokens.accent-ink; }
+                            if root.drag-box.w > 0: Image {
+                                x:sheet.x + (root.drag-box.left - 4) * root.scale * 1px;
+                                y:sheet.y + (root.drag-box.top - 4) * root.scale * 1px;
+                                width:(root.drag-box.w + 8) * root.scale * 1px;
+                                height:(root.drag-box.h + 8) * root.scale * 1px;
+                                source:root.drag-art; image-fit:fill; opacity:0.76;
+                            }
+                            if root.guide-x >= 0: Rectangle {
+                                x:sheet.x + root.guide-x * root.scale * 1px; width:1px;
+                                y:sheet.y + root.guide-span.top * root.scale * 1px - 12px;
+                                height:root.guide-span.h * root.scale * 1px + 24px; background:Tokens.accent;
+                            }
+                            if root.guide-y >= 0: Rectangle {
+                                y:sheet.y + root.guide-y * root.scale * 1px; height:1px;
+                                x:sheet.x + root.guide-span.left * root.scale * 1px - 12px;
+                                width:root.guide-span.w * root.scale * 1px + 24px; background:Tokens.accent;
+                            }
                             for b in root.boxes: Rectangle {
                                 x: sheet.x + b.left * root.scale * 1px - 4px;
                                 y: sheet.y + b.top * root.scale * 1px - 4px;
                                 width: b.w * root.scale * 1px + 8px; height: b.h * root.scale * 1px + 8px;
                                 transform-rotation: b.angle * 1deg;
                                 border-width: 1px; border-radius: 5px; border-color: Tokens.accent;
-                                if !root.connecting: Rectangle {
+                                if !root.connecting && root.boxes.length == 1 && root.selection.kind != 7: Rectangle {
                                     for k in 9: Rectangle {
                                         visible: k != 4;
                                         x: mod(k,3) * parent.width/2 - 3px; y: floor(k/3) * parent.height/2 - 3px;
@@ -1352,7 +1458,36 @@ export component EditorWindow inherits Window {
                                 transform-origin: {x: 0px, y: 1px}; transform-rotation: pt.angle * 1deg;
                                 if !root.selection.curved || i == 0 || i == root.route.length - 1: Rectangle { x: -3px; y: -2px; width: 6px; height: 6px; border-radius: 3px; background: Tokens.accent; }
                             }
+                            if root.marquee.w > 0 && root.marquee.h > 0: Rectangle {
+                                x:sheet.x + root.marquee.left * root.scale * 1px;
+                                y:sheet.y + root.marquee.top * root.scale * 1px;
+                                width:root.marquee.w * root.scale * 1px;
+                                height:root.marquee.h * root.scale * 1px;
+                                border-color:Tokens.accent-ink; border-width:1px; background:Tokens.accent.with-alpha(0.14);
+                            }
+                            actions-menu := PopupWindow {
+                                x:root.menu-x; y:root.menu-y; width:218px; height:272px;
+                                close-policy:close-on-click-outside;
+                                Rectangle { background:Tokens.popover; border-radius:8px; border-color:Tokens.border-strong; border-width:1px; }
+                                action-keys := FocusScope {
+                                    init => {self.focus();}
+                                    key-pressed(e) => {
+                                        if e.text == Key.Escape { actions-menu.close(); keys.focus(); return accept; }
+                                        if e.text == Key.DownArrow { root.menu-row = mod(root.menu-row + 1,8); return accept; }
+                                        if e.text == Key.UpArrow { root.menu-row = mod(root.menu-row + 7,8); return accept; }
+                                        if e.text == Key.Return || e.text == " " { root.choose-action(root.menu-row);return accept; }
+                                        return reject;
+                                    }
+                                    for caption[i] in root.captions: MenuRow {
+                                        x:6px; y:8px + i * 32px; width:206px;
+                                        label:caption; shortcut:root.shortcuts[i]; active:root.menu-row == i; enabled:root.action-enabled(i);
+                                        pointed => {root.menu-row=i;} clicked => {root.choose-action(i);}
+                                    }
+                                }
+                            }
                             canvas := TouchArea {
+                                property <bool> moved-far;
+                                function remember() { root.paste-x=self.px; root.paste-y=self.py; }
                                 property <float> px: (self.mouse-x - sheet.x)/1px/root.scale;
                                 property <float> py: (self.mouse-y - sheet.y)/1px/root.scale;
                                 property <PointerEventButton> button: PointerEventButton.other;
@@ -1368,6 +1503,7 @@ export component EditorWindow inherits Window {
                                         keys.focus();
                                         if e.button == PointerEventButton.middle || e.button == PointerEventButton.right {
                                             self.button = e.button;
+                                            self.moved-far=false;
                                             self.origin-x = self.mouse-x - root.pan-x;
                                             self.origin-y = self.mouse-y - root.pan-y;
                                         } else if e.button == PointerEventButton.left {
@@ -1380,13 +1516,26 @@ export component EditorWindow inherits Window {
                                                 self.panned = false;
                                                 return;
                                             }
+                                            root.duplicate-drag=e.modifiers.alt; self.remember();
                                             root.pointer(Gesture.down,self.px,self.py,e.modifiers.shift);
                                         }
                                     }
                                     if e.kind == PointerEventKind.up && e.button == self.button {
                                         if root.view-only {
                                             if self.button == PointerEventButton.left && !self.panned { root.link-prompt = root.link-at(self.px,self.py); }
-                                        } else if self.button == PointerEventButton.left { root.pointer(Gesture.up,self.px,self.py,e.modifiers.shift); }
+                                        } else if self.button == PointerEventButton.left {
+                                            root.pointer(Gesture.up,self.px,self.py,e.modifiers.shift);
+                                        } else if self.button == PointerEventButton.right && !self.moved-far {
+                                            self.remember();
+                                            root.duplicate-drag=false;
+                                            if !root.connecting {
+                                                root.pointer(Gesture.down,self.px,self.py,false);
+                                                // Right-click keeps an existing multi-selection intact.
+                                                root.pointer(Gesture.cancel,self.px,self.py,false);
+                                            }
+                                            root.show-actions(self.mouse-x,self.mouse-y);
+                                        }
+                                        root.duplicate-drag=false;
                                         self.button = PointerEventButton.other;
                                     }
                                     if e.kind == PointerEventKind.cancel {
@@ -1396,6 +1545,7 @@ export component EditorWindow inherits Window {
                                 }
                                 moved => {
                                     if root.update-installing { return; }
+                                    self.remember();
                                     if root.view-only && self.button == PointerEventButton.left {
                                         // A click that slips a little is still a click.
                                         self.panned = self.panned || abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px;
@@ -1403,10 +1553,15 @@ export component EditorWindow inherits Window {
                                     }
                                     else if self.button == PointerEventButton.left { root.pointer(Gesture.drag,self.px,self.py,false); }
                                     else if self.button == PointerEventButton.middle || self.button == PointerEventButton.right {
+                                        self.moved-far=true;
                                         root.pan-view(self.mouse-x - self.origin-x, self.mouse-y - self.origin-y);
                                     }
                                 }
-                                scroll-event(e) => { root.step-zoom(e.delta-y > 0px ? 0.1 : -0.1); return accept; }
+                                scroll-event(e) => {
+                                    // One notch of a wheel is 60px. A touchpad sends smaller steps.
+                                    root.zoom-at(pow(1.25,clamp(e.delta-y / 60px,-3,3)),self.mouse-x,self.mouse-y);
+                                    return accept;
+                                }
                             }
                             if root.connecting || root.error != "": Rectangle {
                                 x: 12px; y: 8px; width: parent.width - 24px; height: 30px;
@@ -1435,9 +1590,9 @@ export component EditorWindow inherits Window {
                                 : root.rtl ? "الصفحة " + (root.page + 1) + " من " + max(1,root.pages.length) + " · الأشكال: " + root.nodes + " · الموصلات: " + root.edges : "Page " + (root.page + 1) + " of " + max(1,root.pages.length) + " · Shapes: " + root.nodes + " · Connectors: " + root.edges; }
                             HorizontalLayout {
                                 height: 28px; width: 116px; alignment: center;
-                                IconButton { icon: AppIcons.zoom-out; text: root.rtl ? "تصغير العرض" : "Zoom out"; clicked => { root.step-zoom(-0.1); } }
+                                IconButton { icon: AppIcons.zoom-out; text: root.rtl ? "تصغير العرض" : "Zoom out"; clicked => { root.step-zoom(-1); } }
                                 Tool { width: 56px; height: 28px; label: root.zoom-percent + "%"; hint: root.rtl ? "ملاءمة للنافذة" : "Fit to window"; tip: self.hint; clicked => { root.fit(); } }
-                                IconButton { icon: AppIcons.zoom-in; text: root.rtl ? "تكبير العرض" : "Zoom in"; clicked => { root.step-zoom(0.1); } }
+                                IconButton { icon: AppIcons.zoom-in; text: root.rtl ? "تكبير العرض" : "Zoom in"; clicked => { root.step-zoom(1); } }
                             }
                             Rectangle { horizontal-stretch: 1; }
                             Text { color:Tokens.ink-body; font-size:11.5px; text:root.view-only ? (root.partial-preview ? (root.rtl ? "معاينة جزئية بسبب تعقيد الرسم" : "Partial preview: this drawing is very complex") : "") : root.dirty ? (root.rtl ? "تغييرات غير محفوظة" : "Unsaved changes") : (root.rtl ? "محفوظ على جهازك" : "Saved locally"); }
@@ -1448,13 +1603,12 @@ export component EditorWindow inherits Window {
             if root.file-menu: Rectangle {
                 TouchArea { clicked => {root.file-menu = false;} }
                 Rectangle {
-                    x:root.rtl ? parent.width - self.width - 16px : 16px; y:titlebar.height; width:244px; height:root.view-only ? 80px : 114px;
+                    x:root.rtl ? parent.width - self.width - 16px : 16px; y:titlebar.height; width:244px; height:root.file-rows * 32px + 16px;
                     background:Tokens.popover; border-width:1px; border-color:Tokens.border-control; border-radius:10px;
-                    VerticalLayout {
-                        spacing:4px; padding:8px;
-                        Tool { ghost:true; label:root.rtl ? "جديد من قالب   Ctrl+N" : "New from template   Ctrl+N"; clicked => {root.open-templates();} }
-                        Tool { ghost:true; label:root.rtl ? "فتح   Ctrl+O" : "Open   Ctrl+O"; clicked => {root.open-document();} }
-                        if !root.view-only: Tool { ghost:true; label:root.rtl ? "حفظ باسم   Ctrl+S" : "Save as   Ctrl+S"; clicked => {root.file-menu = false;root.save-as();} }
+                    for i in root.file-rows: MenuRow {
+                        x:8px; y:8px + i * 32px; width:parent.width - 16px;
+                        label:root.file-names[i]; shortcut:["Ctrl+N","Ctrl+O","Ctrl+S"][i]; active:root.file-row == i;
+                        pointed => {root.file-row=i;} clicked => {root.choose-file(i);}
                     }
                 }
             }
