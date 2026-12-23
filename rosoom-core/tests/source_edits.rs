@@ -545,3 +545,53 @@ fn table_lists_and_edge_markup() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// The first line, and what stands around the pages, stay as they were.
+#[test]
+fn everything_around_the_pages_is_written_back() {
+    let page = |name: &str, beside: &str| {
+        format!(
+            r#"<diagram name="{name}" id="{name}"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel>{beside}</diagram>"#
+        )
+    };
+    let vars = r#"vars='{"project":"مشروع &gt; Alpha","عميل":"شركة &amp; Co"}'"#;
+    let xml = format!(
+        r#"<mxfile xmlns:app="urn:app" host="app.diagrams.net" {vars} locked="1" pageScale='0.7' math="1" extFonts="Cairo^https://example.org/a?b&amp;c" app:own="a > b" pages="2"><!-- kept --><app:first note="1"/>{}{}<settings><item key="ع"/></settings></mxfile>"#,
+        page("One", ""),
+        page("Two", "<app:beside/>"),
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    for count in [2, 3, 3] {
+        let saved = write_drawio(&s).unwrap();
+        for kept in [
+            vars,
+            r#"xmlns:app="urn:app" host="Rosoom""#,
+            r#"locked="1" pageScale='0.7' math="1""#,
+            r#"extFonts="Cairo^https://example.org/a?b&amp;c""#,
+            r#"app:own="a > b""#,
+            "<!-- kept -->",
+            r#"<app:first note="1"/>"#,
+            "<app:beside/>",
+            r#"<settings><item key="ع"/></settings>"#,
+        ] {
+            assert_eq!(saved.matches(kept).count(), 1, "{kept}\n{saved}");
+        }
+        assert!(saved.contains(&format!("pages=\"{count}\">")), "{saved}");
+        assert!(!saved.contains("app.diagrams.net"));
+        let at = |part: &str| saved.find(part).unwrap();
+        assert!(at("<app:first") < at("<diagram") && at("</diagram>") < at("<settings>"));
+        s = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+        if s.pages().len() == 2 {
+            s.add_page("Three", 800., 600.).unwrap();
+        }
+    }
+    // A bare model has no first line of its own.
+    let bare =
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel>"#;
+    let s = DiagramSession::from_drawio(bare.as_bytes()).unwrap();
+    assert!(
+        write_drawio(&s)
+            .unwrap()
+            .contains("<mxfile host=\"Rosoom\">\n")
+    );
+}

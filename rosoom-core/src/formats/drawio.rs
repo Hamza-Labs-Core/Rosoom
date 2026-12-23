@@ -49,46 +49,6 @@ pub(super) fn load_cached(d: &mut Document, root: Node, cache: &HashMap<&str, &s
     visit_models(root, |m, name| model(d, m, name, &mut images, cache))
 }
 
-/// What the file holds outside its pages. The writer leaves it out, except the
-/// facts about the program that wrote the file, which it writes anew.
-pub(crate) fn details_outside_pages(input: &[u8]) -> Result<Vec<String>> {
-    let text = std::str::from_utf8(input)?;
-    let source = xml(text.trim_start_matches('\u{feff}'))?;
-    let root = source.root_element();
-    if tag(root) != "mxfile" {
-        return Ok(Vec::new());
-    }
-    let rewritten = [
-        "host",
-        "userAgent",
-        "version",
-        "editor",
-        "type",
-        "agent",
-        "modified",
-        "etag",
-        "compressed",
-        "pages",
-    ];
-    let mut names: Vec<String> = root
-        .attributes()
-        .map(|a| a.name())
-        .filter(|name| !rewritten.contains(name))
-        .map(Into::into)
-        .collect();
-    for child in root.children().filter(Node::is_element) {
-        if tag(child) != "diagram" {
-            names.push(tag(child).into());
-        } else {
-            let extra = child.children().filter(Node::is_element).skip(1);
-            names.extend(extra.map(|n| tag(n).to_owned()));
-        }
-    }
-    names.sort();
-    names.dedup();
-    Ok(names)
-}
-
 fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> Result<()> {
     if tag(root) == "mxGraphModel" {
         return visit(root, "1");
@@ -1289,6 +1249,12 @@ fn direction(st: &Style) -> Option<bool> {
         Some("ltr") => Some(false),
         _ => None,
     }
+}
+
+/// What the file holds around its pages, for the writer.
+pub(crate) fn around(bytes: &[u8]) -> Result<crate::preserve::Around> {
+    let doc = document_xml(std::str::from_utf8(bytes)?)?;
+    crate::preserve::Around::capture(doc.root_element())
 }
 
 /// Reuse the bounded XML/decompression path, but retain cell IDs and attachments

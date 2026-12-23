@@ -38,40 +38,13 @@ impl Saving {
         self.plain = session.plain_labels();
     }
 
-    fn lost(&self, session: &DiagramSession, rtl: bool) -> Result<String> {
-        let mut text = Vec::new();
-        let details = match self.document.input() {
-            Some(input) => write::dropped_details(input)?,
-            None => Vec::new(),
-        };
-        if !details.is_empty() {
-            // The names are written in English in the file: isolate them.
-            let names: Vec<_> = (details.iter().take(8))
-                .map(|name| format!("\u{2068}{name}\u{2069}"))
-                .collect();
-            text.push(if rtl {
-                format!(
-                    "سيؤدي الحفظ إلى حذف بيانات إضافية من الملف: {}.",
-                    names.join("، ")
-                )
-            } else {
-                format!(
-                    "Saving will remove extra file details: {}.",
-                    names.join(", ")
-                )
-            });
+    /// What the next save would lose. The writer keeps everything else.
+    fn lost(&self, session: &DiagramSession, rtl: bool) -> &'static str {
+        match (session.plain_labels().is_subset(&self.plain), rtl) {
+            (true, _) => "",
+            (_, true) => "سيفقد النص الذي عدّلته تنسيقه.",
+            (_, false) => "The text you edited will lose its formatting.",
         }
-        if !session.plain_labels().is_subset(&self.plain) {
-            text.push(
-                if rtl {
-                    "سيفقد النص الذي عدّلته تنسيقه."
-                } else {
-                    "The text you edited will lose its formatting."
-                }
-                .into(),
-            );
-        }
-        Ok(text.join(" "))
     }
 }
 
@@ -149,16 +122,14 @@ impl Editor {
         {
             return Err(Some(crate::update::install_dir_save_error(rtl).into()));
         }
-        let packed = self.flush().and_then(|()| {
-            let xml = write::write_drawio(&self.session)?;
-            Ok((xml, self.saving.lost(&self.session, rtl)?))
-        });
-        let Ok((xml, lost)) = packed else {
+        let packed = (self.flush()).and_then(|()| write::write_drawio(&self.session));
+        let Ok(xml) = packed else {
             return Err(None);
         };
+        let lost = self.saving.lost(&self.session, rtl);
         let pages = self.session.pages().len();
         let result =
-            (self.saving.document).save(&path, xml.into_bytes(), &lost, rtl, confirmed, |data| {
+            (self.saving.document).save(&path, xml.into_bytes(), lost, rtl, confirmed, |data| {
                 DiagramSession::from_drawio(data).is_ok_and(|saved| saved.pages().len() == pages)
             });
         match result {

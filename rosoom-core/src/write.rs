@@ -1153,11 +1153,6 @@ fn compress_page(page: &mut String) -> Result<()> {
     page.replace_range(start..end, &STANDARD.encode(data));
     Ok(())
 }
-/// The names of what [`write_drawio`] would drop from the file `input`.
-pub fn dropped_details(input: &[u8]) -> Result<Vec<String>> {
-    crate::formats::drawio::details_outside_pages(input)
-}
-
 /// Serialize all pages of `session` into a standards-compliant `.drawio` (`<mxfile>`) XML document.
 /// Fails closed if the output would exceed Rosoom's reader limits (4,096-byte label cap,
 /// 2 MiB structural XML limit plus picture data, 30,000 XML node limit, or 600,000 expanded scene budget).
@@ -1165,7 +1160,8 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     const MAX_DRAWIO_XML_BYTES: usize = crate::MAX_DOCUMENT_BYTES;
     ensure!(!session.pages().is_empty(), "diagram has no pages");
     let mut out = String::with_capacity(2048);
-    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    session.around.open(session.pages().len(), &mut out)?;
     for (p_idx, page) in session.pages().iter().enumerate() {
         let mut diagram = String::new();
         let generated = canonical_page(page, p_idx, true)?;
@@ -1182,7 +1178,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
         }
         ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     }
-    out.push_str("</mxfile>\n");
+    session.around.close(&mut out);
     ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     // Validate reader compatibility (XML nodes <= 30,000 and expanded scene <= 600,000) before returning.
     // Validate the complete output with the same scene limits. Exact matches

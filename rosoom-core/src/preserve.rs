@@ -20,8 +20,87 @@ impl PartialEq for Origin {
     }
 }
 
+/// What a file holds around its pages, word for word: the variables, settings
+/// and namespaces of its first line, and the elements Rosoom does not know.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Around(Option<Arc<Wrapping>>);
+
+#[derive(Debug)]
+struct Wrapping {
+    /// The opening tag, naming Rosoom.
+    open: String,
+    before: String,
+    after: String,
+}
+
+impl Around {
+    pub(crate) fn capture(root: Node) -> Result<Self> {
+        if !root.has_tag_name("mxfile") {
+            return Ok(Self::default());
+        }
+        let mut edits = vec![];
+        attribute(&mut edits, root, "host", Some("Rosoom"));
+        let whole = raw(root);
+        // A quoted value may hold `>`, so look for it after the last value.
+        let values = root
+            .attributes()
+            .map(|a| a.range().end - root.range().start)
+            .max()
+            .unwrap_or(0);
+        let end = values + whole[values..].find('>').context("missing first line")? + 1;
+        for (range, _) in &mut edits {
+            range.start -= root.range().start;
+            range.end -= root.range().start;
+        }
+        let (mut before, mut after, mut pages) = (String::new(), String::new(), false);
+        for child in root.children() {
+            if child.has_tag_name("diagram") {
+                pages = true;
+            } else if !child.is_text() {
+                let part = if pages { &mut after } else { &mut before };
+                part.push_str("  ");
+                part.push_str(raw(child));
+                part.push('\n');
+            }
+        }
+        Ok(Self(Some(Arc::new(Wrapping {
+            open: apply(&whole[..end], edits)?,
+            before,
+            after,
+        }))))
+    }
+
+    pub(crate) fn open(&self, pages: usize, out: &mut String) -> Result<()> {
+        let Some(around) = &self.0 else {
+            out.push_str("<mxfile host=\"Rosoom\">\n");
+            return Ok(());
+        };
+        // Parsed again only to set the number of pages, when the file says it.
+        let line = format!("{}</mxfile>", around.open);
+        let doc = Document::parse(&line)?;
+        let mut edits = vec![];
+        if doc.root_element().has_attribute("pages") {
+            let count = pages.to_string();
+            attribute(&mut edits, doc.root_element(), "pages", Some(&count));
+        }
+        out.push_str(&apply(&around.open, edits)?);
+        out.push('\n');
+        out.push_str(&around.before);
+        Ok(())
+    }
+
+    pub(crate) fn close(&self, out: &mut String) {
+        if let Some(around) = &self.0 {
+            out.push_str(&around.after);
+        }
+        out.push_str("</mxfile>\n");
+    }
+}
+
 #[derive(Debug)]
 struct Source {
+    /// What stands beside the diagram inside its page.
+    beside: String,
     model: String,
     diagram_attrs: String,
     compressed: Option<String>,
@@ -239,7 +318,14 @@ impl Origin {
                 attrs.push_str(&page.document().input_text()[a.range()]);
             }
         }
+        let beside = diagram
+            .into_iter()
+            .flat_map(|page| page.children())
+            .filter(|n| *n != model && !n.is_text())
+            .map(|n| format!("\n{}", raw(n)))
+            .collect();
         Self(Some(Arc::new(Source {
+            beside,
             model: raw(model).into(),
             diagram_attrs: attrs,
             compressed: diagram
@@ -287,6 +373,7 @@ impl Origin {
         } else {
             out.push_str(&source.overlay(&current)?);
         }
+        out.push_str(&source.beside);
         out.push_str("\n  </diagram>\n");
         Ok(())
     }

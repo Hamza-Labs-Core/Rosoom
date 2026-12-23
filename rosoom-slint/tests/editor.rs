@@ -4,7 +4,9 @@ use slint::{ComponentHandle, Model};
 use std::fs;
 
 fn window() -> EditorWindow {
-    i_slint_backend_testing::init_no_event_loop();
+    // Once per thread, so that one test can open several windows.
+    thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+    BACKEND.with(|()| ());
     let ui = editor(None).unwrap();
     ui.show().unwrap();
     ui
@@ -859,7 +861,7 @@ fn save_keeps_background_tooltip_and_unknown_styles() {
 }
 
 #[test]
-fn only_warn_when_file_details_or_edited_formatting_would_be_lost() {
+fn only_warn_when_edited_formatting_would_be_lost() {
     i_slint_backend_testing::init_no_event_loop();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("formatted.drawio");
@@ -868,13 +870,9 @@ fn only_warn_when_file_details_or_edited_formatting_would_be_lost() {
     let ui = editor(Some(&path)).unwrap();
     ui.set_rtl(false);
     ui.invoke_quick_save(false);
-    assert!(ui.get_save_warning().contains("file details"));
-    assert!(!ui.get_save_warning().contains("formatting"));
-    assert_eq!(fs::read(&path).unwrap(), bytes);
-    ui.invoke_quick_save(true);
-    ui.invoke_quick_save(false);
     assert!(ui.get_save_warning().is_empty() && ui.get_error().is_empty());
     let baseline = fs::read_to_string(&path).unwrap();
+    assert!(baseline.contains(r#"<mxfile host="Rosoom" custom="data">"#));
     assert!(baseline.contains("&lt;b&gt;Risk"));
     click(&ui, 140., 130., false);
     ui.invoke_edit(Field::Label, "Changed".into());

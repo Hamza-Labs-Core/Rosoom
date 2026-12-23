@@ -844,6 +844,7 @@ struct Snapshot {
 #[derive(Clone, Debug)]
 pub struct DiagramSession {
     pages: Vec<DiagramPage>,
+    pub(crate) around: crate::preserve::Around,
     next_id: u64,
     revision: u64,
     next_revision: u64,
@@ -873,6 +874,7 @@ impl DiagramSession {
                 nodes: Vec::new(),
                 edges: Vec::new(),
             }],
+            around: Default::default(),
             next_id: 2,
             revision: 0,
             next_revision: 1,
@@ -922,6 +924,7 @@ impl DiagramSession {
             session.next_id += (page.nodes.len() + page.edges.len()) as u64;
         }
         session.import_simplified = simplified;
+        session.around = crate::formats::drawio::around(bytes)?;
         session.pages = pages;
         Ok(session)
     }
