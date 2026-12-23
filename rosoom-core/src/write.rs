@@ -1228,7 +1228,8 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     const MAX_DRAWIO_XML_BYTES: usize = crate::MAX_DOCUMENT_BYTES;
     ensure!(!session.pages().is_empty(), "diagram has no pages");
     let mut out = String::with_capacity(2048);
-    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    session.around.open(session.pages().len(), &mut out)?;
     for (p_idx, page) in session.pages().iter().enumerate() {
         let mut diagram = String::new();
         let generated = canonical_page(page, p_idx, true)?;
@@ -1245,7 +1246,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
         }
         ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     }
-    out.push_str("</mxfile>\n");
+    session.around.close(&mut out);
     ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     // Validate reader compatibility (XML nodes <= 30,000 and expanded scene <= 600,000) before returning.
     // Validate the complete output with the same scene limits. Exact matches

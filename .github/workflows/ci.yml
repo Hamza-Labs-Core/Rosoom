@@ -102,6 +102,7 @@ jobs:
             ${{ runner.temp }}/website/editor-??-detail-*.png
             ${{ runner.temp }}/website/editor-??-compact-*.png
             ${{ runner.temp }}/website/update-*.png
+            ${{ runner.temp }}/website/editor-*-??-*@2x.png
             ${{ runner.temp }}/website/dark-page-*.png
             ${{ runner.temp }}/website/about-*.png
           if-no-files-found: error

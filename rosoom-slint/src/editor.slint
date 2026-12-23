@@ -4,7 +4,7 @@
 import {
     IconShape, ChromeKeys, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
-    KitText, UpdateBanner, UpdatePhase,
+    KitText, UpdateBanner, UpdatePhase, SaveDialog, SaveQuestion,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
 import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, TextOps } from "controls.slint";
@@ -517,12 +517,13 @@ export component EditorWindow inherits Window {
     out property <bool> templates-open;
     private property <bool> file-menu;
     private property <int> file-row;
-    private property <[string]> file-names: root.rtl ? ["جديد من قالب","فتح","حفظ باسم"] : ["New from template","Open","Save as"];
-    private property <int> file-rows: root.view-only ? 2 : 3;
+    private property <[string]> file-names: root.rtl ? ["جديد من قالب","فتح","حفظ","حفظ باسم"] : ["New from template","Open","Save","Save as"];
+    private property <int> file-rows: root.view-only ? 2 : 4;
     changed file-menu => { root.file-row = 0; }
     function choose-file(i:int) {
         if i == 0 { root.open-templates(); }
         else if i == 1 { root.open-document(); }
+        else if i == 2 { root.file-menu = false; root.quick-save(false); }
         else { root.file-menu = false; root.save-as(); }
     }
     private property <int> template-group;
@@ -858,10 +859,11 @@ export component EditorWindow inherits Window {
     public function toggle-rail() { root.rail-open = !root.rail-open; }
     public function toggle-inspector() { if !root.view-only && !root.update-installing && root.flush() { root.inspector-open = !root.inspector-open; } }
     public function focus-editor() {
-        if !root.update-installing { keys.focus(); }
+        if root.save-warning != "" { save-dialog.take-focus(); }
+        else if !root.update-installing { keys.focus(); }
     }
     public function focus-update-banner() -> bool {
-        if !update-banner.shown || root.dialog-open || root.confirm-close || root.update-installing || root.has-inline-focus || root.has-composition { return false; }
+        if !update-banner.shown || root.save-warning != "" || root.dialog-open || root.confirm-close || root.update-installing || root.has-inline-focus || root.has-composition { return false; }
         banner-scope.focus();
         return true;
     }
@@ -885,14 +887,14 @@ export component EditorWindow inherits Window {
             // Escape still cancels while the other windows are asked.
             if root.update-phase == UpdatePhase.waiting { banner-scope.focus(); }
         } else if !root.dialog-open && !root.confirm-close {
-            keys.focus();
+            root.focus-editor();
         }
     }
     pure callback writes-drawio(string) -> bool;
     out property <string> file-hint: root.error != "" ? root.error : root.label-formatting-lost && root.writes-drawio(root.dialog-path)
         ? (root.rtl ? "ستُحفظ التسميات التي تعذّر الاحتفاظ بتنسيقها كنص عادي، دون تنسيق الكلمات أو الروابط المضمّنة. اختر مسارًا جديدًا." : "Edited labels that could not keep their formatting will be saved as plain text, without inline styles or embedded links. Choose a new path.")
         : root.simplified
-        ? (root.rtl ? "يُحفظ الرسم بنسخة مبسّطة دون مجموعات أو بيانات وصفية وبأنماط مبسّطة. اختر مسارًا جديدًا." : "This copy flattens groups, omits metadata and simplifies styles. Choose a new path.")
+        ? (root.rtl ? "تظهر بعض التفاصيل مبسّطة في المحرّر. يحتفظ الملف بالتفاصيل التي لم تعدّلها." : "Some details look simpler in the editor. The file keeps the details you did not edit.")
         : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
     public function file-dialog(exporting: bool) {
         if root.view-only || root.update-installing { return; }
@@ -909,7 +911,8 @@ export component EditorWindow inherits Window {
     // Every entry runs a command the editor already offers elsewhere.
     private property <[PaletteItem]> palette: [
         { id: 40, ar: "فتح ملف", en: "Open file", keys: "Ctrl+O" },
-        { id: 0, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+S" },
+        { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
+        { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة (.drawio / .svg / .png)", en: "Export a copy (.drawio / .svg / .png)", keys: "" },
         { id: 2, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 3, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
@@ -983,7 +986,8 @@ export component EditorWindow inherits Window {
             return;
         }
         keys.focus();
-        if id == 0 { root.save-as(); }
+        if id == 0 { root.quick-save(false); }
+        else if id == 101 { root.save-as(); }
         else if id == 1 { root.file-dialog(true); }
         else if id == 2 { if root.can-undo { root.command(Command.undo); } }
         else if id == 3 { if root.can-redo { root.command(Command.redo); } }
@@ -1127,7 +1131,7 @@ export component EditorWindow inherits Window {
                     else if e.text == Key.Return {root.choose-file(root.file-row);}
                     else if e.text == "n" {root.choose-file(0);}
                     else if e.text == "o" || e.text == "O" {root.open-document();}
-                    else if e.text == "s" && !root.view-only {root.choose-file(2);}
+                    else if (e.text == "s" || e.text == "S" || e.text == "س") && !root.view-only {root.choose-file(e.modifiers.shift ? 3 : 2);}
                     return accept;
                 }
                 if root.templates-open {
@@ -1206,7 +1210,7 @@ export component EditorWindow inherits Window {
                 unsaved: root.dirty;
                 maximized: root.maximized;
                 installed: root.installed;
-                commands: root.templates-open || root.confirm-close || root.dialog-open || root.link-prompt != "" || root.update-installing ? [] : root.palette;
+                commands: root.templates-open || root.confirm-close || root.dialog-open || root.link-prompt != "" || root.save-warning != "" || root.update-installing ? [] : root.palette;
                 chrome(action) => { root.chrome(action); }
                 save => { if !root.confirm-close && !root.dialog-open && root.link-prompt == "" && !root.update-installing { root.file-menu = !root.file-menu; } }
                 toggle-theme => { root.toggle-theme(); if root.templates-open {root.filter-templates(root.template-group);} }
@@ -1336,12 +1340,14 @@ export component EditorWindow inherits Window {
                         if e.modifiers.alt && !e.modifiers.control && (e.text == "u" || e.text == "U" || e.text == "ع") && root.focus-update-banner() { return accept; }
                     }
                     if e.text == Key.Escape { root.renaming = -1; root.confirm-close = false; root.dialog-open = false; root.command(Command.cancel); self.focus(); return accept; }
-                    if root.confirm-close || root.dialog-open || !e.modifiers.control { return reject; }
+                    if root.confirm-close || root.dialog-open { return reject; }
+                    if e.text == Key.F12 && !root.view-only { root.save-as(); return accept; }
+                    if !e.modifiers.control { return reject; }
                     if e.text == "0" { root.actual-size(); return accept; }
                     // Shift+9 types a bracket on most keyboards.
                     if e.modifiers.shift && (e.text == "9" || e.text == "(" || e.text == ")" || e.text == "٩") { root.toggle-page-color(); return accept; }
                     if root.view-only { return reject; }
-                    if e.text == "s" || e.text == "S" { root.save-as(); return accept; }
+                    if e.text == "s" || e.text == "S" || e.text == "س" { if e.modifiers.shift { root.save-as(); } else { root.quick-save(false); } return accept; }
                     if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
                     if e.text == "z" || e.text == "Z" { root.command(Command.undo); return accept; }
                     return reject;
@@ -1988,7 +1994,7 @@ export component EditorWindow inherits Window {
                     background:Tokens.popover; border-width:1px; border-color:Tokens.border-control; border-radius:10px;
                     for i in root.file-rows: MenuRow {
                         x:8px; y:8px + i * 32px; width:parent.width - 16px;
-                        label:root.file-names[i]; shortcut:["Ctrl+N","Ctrl+O","Ctrl+S"][i]; active:root.file-row == i;
+                        label:root.file-names[i]; shortcut:["Ctrl+N","Ctrl+O","Ctrl+S","Ctrl+Shift+S"][i]; active:root.file-row == i;
                         pointed => {root.file-row=i;} clicked => {root.choose-file(i);}
                     }
                 }
@@ -2154,7 +2160,7 @@ export component EditorWindow inherits Window {
                             alignment: end; spacing: 8px;
                             IconButton { icon: EditIcons.delete; destructive: true; enabled: !root.update-installing; text: root.rtl ? "تجاهل التغييرات" : "Discard changes"; clicked => { root.discard(); } }
                             Tool { primary: !root.asking-update; label: root.asking-update ? (root.rtl ? "إلغاء التحديث" : "Cancel update") : root.rtl ? "متابعة التحرير" : "Keep editing"; clicked => { root.confirm-close = false; root.focus-editor(); } }
-                            if root.asking-update: Tool { primary: true; label: root.rtl ? "حفظ" : "Save"; clicked => { root.confirm-close = false; root.save-as(); } }
+                            if root.asking-update: Tool { primary: true; label: root.rtl ? "حفظ" : "Save"; clicked => { root.confirm-close = false; root.quick-save(false); } }
                         }
                     }
                 }
@@ -2302,5 +2308,44 @@ export component EditorWindow inherits Window {
             // The window's one tooltip bubble, above everything.
             TooltipLayer { width: 100%; height: 100%; }
         }
+    }
+
+    // Saving over the open file.
+    in property <bool> can-replace;
+    in-out property <bool> copy-only;
+    in-out property <string> save-warning;
+    private property <bool> recovery;
+    callback save-current(bool);
+    /// Open or delete the version an interrupted save left.
+    callback answer-recovered(bool);
+    public function quick-save(confirmed: bool) {
+        if root.view-only || root.update-installing { return; }
+        if !root.can-replace { root.save-as(); return; }
+        if !root.flush() { return; }
+        root.save-warning = "";
+        root.recovery = false;
+        root.copy-only = false;
+        root.save-current(confirmed);
+        root.focus-editor();
+    }
+    public function offer-recovered(text: string) {
+        root.recovery = true;
+        root.save-warning = text;
+        root.focus-editor();
+    }
+    function end-warning() {
+        root.save-warning = "";
+        root.recovery = false;
+        root.focus-editor();
+    }
+    save-dialog := SaveDialog {
+        visible: root.save-warning != "";
+        question: root.recovery ? SaveQuestion.recovered : root.copy-only ? SaveQuestion.copy : SaveQuestion.replace;
+        text: root.save-warning;
+        copy => { root.end-warning(); root.save-as(); }
+        replace => { root.quick-save(true); }
+        open-recovered => { root.end-warning(); root.answer-recovered(true); }
+        delete-recovered => { root.end-warning(); root.answer-recovered(false); }
+        dismissed => { root.end-warning(); }
     }
 }
