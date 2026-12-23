@@ -113,6 +113,8 @@ impl DiagramPage {
                 continue;
             }
             let met = ends(e, |id| self.nodes.iter().find(|n| n.id == id));
+            // A copy of a piece keeps the bends it was drawn with.
+            e.auto_route = false;
             for (end, (terminal, point, fixing)) in met.into_iter().zip([
                 (&mut e.from_node, &mut e.from_point, &mut e.from_fixing),
                 (&mut e.to_node, &mut e.to_point, &mut e.to_fixing),

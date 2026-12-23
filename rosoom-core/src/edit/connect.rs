@@ -162,7 +162,7 @@ impl Site {
         rotated_aabb(self.b, self.turn)
     }
 
-    fn anchor(&self, port: Port) -> Point {
+    pub fn anchor(&self, port: Port) -> Point {
         let at = port.anchor_point(self.b);
         if self.turn.abs() > 0.01 {
             rotate_point(at, self.b.center(), self.turn)
@@ -189,7 +189,7 @@ impl Site {
     }
 
     /// The side that faces a direction on the page.
-    fn facing(&self, d: Point) -> Port {
+    pub fn facing(&self, d: Point) -> Port {
         let c = self.b.center();
         SIDES
             .into_iter()
@@ -378,16 +378,32 @@ pub(crate) fn ends<'a>(
 ) -> [Option<End>; 2] {
     let sites =
         [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| node(id)).map(Site::of));
-    ends_on(edge, sites.each_ref().map(Option::as_ref))
+    met_on(edge, sites.each_ref().map(Option::as_ref)).ends
 }
 
-/// Both ends of a connector on the shapes that hold them.
-pub(crate) fn ends_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> [Option<End>; 2] {
+/// A connector where its shapes are now: both ends, and the corners between
+/// them that its bends make.
+pub(crate) struct Met {
+    pub ends: [Option<End>; 2],
+    pub bends: Vec<Point>,
+}
+
+pub(crate) fn met_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> Met {
     let terminals = [edge.from_node, edge.to_node];
     let fixings = [edge.from_fixing, edge.to_fixing];
     let points = [edge.from_point, edge.to_point];
     let look = (edge.orthogonal, edge.curved);
-    std::array::from_fn(|i| {
+    let bends = if edge.orthogonal && !edge.waypoints.is_empty() {
+        let end = |i: usize| match (sites[i], terminals[i]) {
+            (Some(s), Some((_, Port::Floating))) => (None, Some(s.around())),
+            (Some(s), Some((_, port))) => (Some(s.fixed(port, fixings[i])), None),
+            _ => (points[i], None),
+        };
+        super::route::right_angled(&edge.waypoints, [end(0), end(1)])
+    } else {
+        edge.waypoints.clone()
+    };
+    let ends = std::array::from_fn(|i| {
         let (id, port) = terminals[i]?;
         let site = sites[i]?;
         if port != Port::Floating {
@@ -401,14 +417,11 @@ pub(crate) fn ends_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> [Option<
             (Some(m), _) => Some(m.around()),
             _ => points[j].map(dot),
         };
-        let bend = if i == 0 {
-            edge.waypoints.first()
-        } else {
-            edge.waypoints.last()
-        };
+        let bend = if i == 0 { bends.first() } else { bends.last() };
         let (port, at) = site.floating(look, bend.copied(), other);
         Some(End { id, port, at })
-    })
+    });
+    Met { ends, bends }
 }
 
 impl DiagramNode {
@@ -476,6 +489,7 @@ impl DiagramPage {
     /// The line a connector would get if this one took the place of the
     /// connector with the same number, or were added.
     pub fn preview(&self, edge: &DiagramEdge) -> Option<Route> {
+        let edge = &self.routed(edge.clone());
         let near = self.touching([edge.from_node, edge.to_node]);
         let hidden = self.hidden();
         let mut placed = false;
@@ -528,8 +542,10 @@ impl DiagramPage {
         layer: usize,
         from: Terminal,
         to: Terminal,
-        (orthogonal, curved): (bool, bool),
+        kind: RouteKind,
     ) -> DiagramEdge {
+        let curved = kind == RouteKind::Curved;
+        let orthogonal = kind == RouteKind::RightAngled;
         let stroke = Stroke {
             color: if curved {
                 [6, 182, 212, 255]
@@ -575,7 +591,8 @@ impl DiagramPage {
             elbow_vertical: None,
             layer,
             curved,
-            rounded: None,
+            rounded: orthogonal.then_some(true),
+            auto_route: orthogonal,
         }
     }
 
@@ -643,7 +660,7 @@ impl DiagramSession {
         layer: usize,
         from: Terminal,
         to: Terminal,
-        look: (bool, bool),
+        kind: RouteKind,
         label: impl Into<String>,
     ) -> Result<u64> {
         let p = self.pages.get(page).context("page index out of bounds")?;
@@ -666,7 +683,7 @@ impl DiagramSession {
         );
         p.check_terminal(from)?;
         p.check_terminal(to)?;
-        let mut edge = p.draft(layer, from, to, look);
+        let mut edge = p.routed(p.draft(layer, from, to, kind));
         edge.label = label;
         self.checkpoint();
         edge.id = self.alloc_id();
@@ -682,9 +699,9 @@ impl DiagramSession {
         page: usize,
         layer: usize,
         from: Terminal,
-        (kind, bounds): (NodeKind, Box2),
+        (shape, bounds): (NodeKind, Box2),
         like: Option<u64>,
-        look: (bool, bool),
+        kind: RouteKind,
     ) -> Result<(u64, u64)> {
         let p = self.pages.get(page).context("page index out of bounds")?;
         p.check_terminal(from)?;
@@ -702,8 +719,8 @@ impl DiagramSession {
                     && n.picture.is_none()
             })
             .cloned();
-        let node = self.insert_node(page, layer, kind, bounds, "")?;
-        if kind != NodeKind::TextBox
+        let node = self.insert_node(page, layer, shape, bounds, "")?;
+        if shape != NodeKind::TextBox
             && let Some(m) = model
             && let Some(n) = self.pages[page].nodes.last_mut()
         {
@@ -720,7 +737,7 @@ impl DiagramSession {
             layer,
             from,
             Terminal::Node(node, Port::Floating),
-            look,
+            kind,
             "",
         ) {
             Ok(edge) => edge,
@@ -752,7 +769,7 @@ impl DiagramSession {
         if edge.terminal(start) == Some(to) {
             return Ok(false);
         }
-        let updated = edge.with_terminal(start, to);
+        let updated = self.pages[page].routed(edge.with_terminal(start, to));
         self.checkpoint();
         self.pages[page].edges[index] = updated;
         Ok(true)
@@ -799,6 +816,8 @@ impl DiagramSession {
             e.local_from = None;
             e.local_to = None;
             e.local_waypoints = None;
+            // Moved by hand, it stays there.
+            e.auto_route &= e.waypoints.is_empty();
             self.checkpoint();
             self.pages[page].edges[index] = e;
         }

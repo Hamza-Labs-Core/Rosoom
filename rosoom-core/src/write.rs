@@ -936,6 +936,18 @@ pub(crate) fn canonical_page(
             Some(false) => edge_style.push_str("rounded=0;"),
             None => {}
         }
+        if edge.auto_route {
+            edge_style.push_str("rosoomRoute=1;");
+        }
+        if let Some(jump) = edge.stroke.jump {
+            let kind = match jump.kind {
+                crate::JumpKind::Arc => "arc",
+                crate::JumpKind::Gap => "gap",
+                crate::JumpKind::Sharp => "sharp",
+                crate::JumpKind::Line => "line",
+            };
+            edge_style.push_str(&format!("jumpStyle={kind};jumpSize={};", jump.size));
+        }
         let mut controls = edge.waypoints.clone();
         if edge.curved {
             edge_style.push_str("curved=1;");

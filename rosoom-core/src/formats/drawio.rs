@@ -920,26 +920,44 @@ fn model(
                 drawn,
             })
         });
+        let fixed = |site: &crate::edit::Site, i: usize| {
+            let (x, y, off) = [
+                ("exitX", "exitY", "exitPerimeter"),
+                ("entryX", "entryY", "entryPerimeter"),
+            ][i];
+            let ratio = |key: &str| st.get(key).and_then(|v| num(v).ok()).unwrap_or(0.5);
+            let port = parse_port(&st, x, y).unwrap_or(crate::edit::Port::Fraction(
+                ratio(x).to_bits(),
+                ratio(y).to_bits(),
+            ));
+            let fixing = crate::edit::Fixing {
+                off_border: st.get(off) == Some(&"0"),
+                ..Default::default()
+            };
+            (site.fixed(port, fixing), port.is_vertical())
+        };
+        if st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
+            && !waypoints.is_empty()
+            && !is_auto_curve
+        {
+            let end = |i: usize| {
+                let end = [&src, &dst][i];
+                match &sites[i] {
+                    Some(site) if !end.2 => (None, Some(site.around())),
+                    Some(site) => (Some(fixed(site, i).0), None),
+                    None => (Some(end.0), None),
+                }
+            };
+            waypoints = crate::edit::right_angled(&waypoints, [end(0), end(1)]);
+        }
         let met = std::array::from_fn(|i| {
             let (end, other) = [(&src, &dst), (&dst, &src)][i];
             let Some(site) = &sites[i] else {
                 return (end.0, end.3, false);
             };
-            let (x, y, off) = [
-                ("exitX", "exitY", "exitPerimeter"),
-                ("entryX", "entryY", "entryPerimeter"),
-            ][i];
             if end.2 {
-                let ratio = |key: &str| st.get(key).and_then(|v| num(v).ok()).unwrap_or(0.5);
-                let port = parse_port(&st, x, y).unwrap_or(crate::edit::Port::Fraction(
-                    ratio(x).to_bits(),
-                    ratio(y).to_bits(),
-                ));
-                let fixing = crate::edit::Fixing {
-                    off_border: st.get(off) == Some(&"0"),
-                    ..Default::default()
-                };
-                return (site.fixed(port, fixing), end.3, port.is_vertical());
+                let (at, upright) = fixed(site, i);
+                return (at, end.3, upright);
             }
             let far = match &sites[1 - i] {
                 Some(site) if !other.2 => site.around(),
@@ -1071,6 +1089,11 @@ fn model(
             label_pts,
             stroke,
         });
+    }
+
+    if staged.iter().any(|e| e.stroke.jump.is_some()) {
+        let lines = staged.iter_mut().map(|e| (&e.points[..], &mut e.stroke));
+        crate::arrow::mark_crossings(lines.collect());
     }
 
     let need_spatial = staged.iter().any(|e| {
@@ -1257,12 +1280,28 @@ fn edge_stroke(st: &Style) -> Stroke {
         Some("ERzeroToMany") => Arrow::ErZeroToMany,
         _ => Arrow::Triangle,
     };
+    stroke.jump = match st.get("jumpStyle").copied() {
+        Some("arc") => Some(JumpKind::Arc),
+        Some("gap") => Some(JumpKind::Gap),
+        Some("sharp") => Some(JumpKind::Sharp),
+        Some("line") => Some(JumpKind::Line),
+        _ => None,
+    }
+    .map(|kind| Jump {
+        kind,
+        size: st
+            .get("jumpSize")
+            .and_then(|v| num(v).ok())
+            .unwrap_or(Jump::SIZE)
+            .clamp(2., 64.),
+    });
     stroke.start_kind = arrow("startArrow");
     stroke.end_kind = arrow("endArrow");
     stroke
 }
 
 use crate::edit::{DiagramEdge, DiagramNode, DiagramPage, NodeKind, Port};
+use crate::{Jump, JumpKind};
 
 fn direction(st: &Style) -> Option<bool> {
     match st.get("textDirection").copied() {
@@ -1844,6 +1883,9 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 layer,
                 curved: st.get("curved") == Some(&"1"),
                 rounded,
+                auto_route: st.get("rosoomRoute") == Some(&"1")
+                    && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
+                    && st.get("curved") != Some(&"1"),
             };
             if is_sleek && edge.curved && edge.waypoints.len() == 2 {
                 // Rosoom wrote these two points for a curve it shapes itself.
