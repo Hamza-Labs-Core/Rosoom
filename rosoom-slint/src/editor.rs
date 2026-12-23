@@ -27,6 +27,8 @@ mod cloud_window;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
+mod label;
+mod look;
 #[path = "shape_window.rs"]
 mod shape_window;
 #[path = "templates.rs"]
@@ -34,21 +36,6 @@ mod templates;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
-
-const ARROWS: [Option<Arrow>; 5] = [
-    None,
-    Some(Arrow::Triangle),
-    Some(Arrow::Open),
-    Some(Arrow::Diamond),
-    Some(Arrow::Oval),
-];
-fn arrow_index(enabled: bool, kind: Arrow) -> i32 {
-    if enabled {
-        ARROWS.iter().position(|a| *a == Some(kind)).unwrap_or(1) as i32
-    } else {
-        0
-    }
-}
 
 const PRESETS: [NodeKind; 7] = [
     NodeKind::Rectangle,
@@ -60,6 +47,11 @@ const PRESETS: [NodeKind; 7] = [
     NodeKind::TextBox,
 ];
 type Point = (f32, f32);
+type Drawn = (
+    (u64, usize),
+    Vec<rosoom_core::edit::Route>,
+    Vec<rosoom_core::edit::LabelSpot>,
+);
 
 #[derive(Clone, Copy)]
 struct Drag {
@@ -163,6 +155,13 @@ impl Drag {
 struct Cursor {
     nodes: Vec<u64>,
     edge: Option<u64>,
+    /// The other selected connectors.
+    more: Vec<u64>,
+    /// The selected label of `edge`: its own, or the one with that number.
+    label: Option<Option<u64>>,
+    /// The label being dragged, and the one being written.
+    held: Option<label::Held>,
+    typing: Option<label::Typing>,
     connecting: bool,
     link: Option<connect::Link>,
     offer: Option<connect::Offer>,
@@ -351,8 +350,9 @@ struct Editor {
     /// The pointer on the page, while it is over the drawing.
     at: Option<Point>,
     shift: bool,
-    /// The drawn connectors of one revision of one page, for picking.
-    lines: Option<((u64, usize), Vec<rosoom_core::edit::Route>)>,
+    /// The drawn connectors and their labels of one revision of one page, for
+    /// picking.
+    lines: Option<Drawn>,
     shown: Option<connect::Marks>,
     /// The kind of the next connector: the one chosen last.
     kind: rosoom_core::edit::RouteKind,
@@ -543,6 +543,7 @@ impl Editor {
             .iter()
             .find(|e| Some(e.id) == self.cursor.edge)
         {
+            let label = edge.label_text(self.shown_label()).unwrap_or_default();
             Selection {
                 edge: true,
                 route: match edge.route_kind() {
@@ -553,14 +554,11 @@ impl Editor {
                 rounded: edge.rounded.unwrap_or(true),
                 jumps: edge.stroke.jump.is_some(),
                 bent: edge.bent_by_hand(),
-                dashed: !edge.stroke.dash.is_empty(),
                 outline: outline(edge.stroke.color),
-                label: edge.label.as_str().into(),
-                rtl: label_rtl(edge.rtl, &edge.label),
+                label: label.into(),
+                rtl: label_rtl(edge.label_rtl(self.shown_label()), label),
                 stroke: color(edge.stroke.color),
                 weight: edge.stroke.width,
-                start_kind: arrow_index(edge.stroke.start_arrow, edge.stroke.start_kind),
-                end_kind: arrow_index(edge.stroke.end_arrow, edge.stroke.end_kind),
                 start_arrow: edge.stroke.start_arrow,
                 end_arrow: edge.stroke.end_arrow,
                 ..Default::default()
@@ -627,12 +625,18 @@ impl Editor {
                 .iter()
                 .any(|n| n.id == *id && page.layers[n.layer].editable())
         });
-        self.cursor.edge = self.cursor.edge.filter(|id| {
-            page.edges
-                .iter()
-                .any(|e| e.id == *id && page.layers[e.layer].editable())
-        });
+        let open: std::collections::HashSet<_> = page
+            .edges
+            .iter()
+            .filter(|e| page.layers[e.layer].editable())
+            .map(|e| e.id)
+            .collect();
+        self.cursor.more.retain(|id| open.contains(id));
+        if !self.cursor.edge.is_some_and(|id| open.contains(&id)) {
+            self.cursor.edge = self.cursor.more.pop();
+        }
         self.check_grip();
+        self.check_label();
         let page = &self.session.pages()[self.page];
         if ui.get_page() != self.page as i32 || ui.get_layer() as usize >= page.layers.len() {
             ui.set_layer(0);
@@ -653,6 +657,7 @@ impl Editor {
         ui.set_connecting(self.cursor.connecting);
         ui.set_awaiting_target(self.cursor.link.is_some());
         let mut selection = self.selection();
+        self.look_selection(ui, &mut selection);
         if let Some(n) = self.node()
             && !n.source_style.is_empty()
             && selection.resource_type.is_empty()
@@ -717,6 +722,7 @@ impl Editor {
         ));
         self.show_marks(ui);
         self.show_offer(ui);
+        self.show_typing(ui);
         ui.set_selection_text(self.describe(ui.get_rtl()).into());
         if let Some((frame, rendered)) = new_frame {
             ui.set_pages(model(
@@ -792,6 +798,7 @@ impl Editor {
         ui.set_boxes(Default::default());
         ui.set_ports(Default::default());
         ui.set_route(Default::default());
+        ui.set_label_boxes(Default::default());
         Ok(())
     }
 
@@ -1018,6 +1025,7 @@ impl Editor {
                 self.cursor.link = None;
                 self.cursor.offer = None;
                 self.cursor.bend = None;
+                self.cursor.held = None;
                 self.cursor.pick = None;
                 if count != self.session.pages().len() {
                     self.cursor = Cursor::default();
@@ -1041,11 +1049,11 @@ impl Editor {
                 self.cursor = Cursor::default();
             }
             Remove => {
-                if self.drop_grip()? {
+                if self.drop_grip()? || self.drop_label()? {
                     return Ok(());
                 }
-                if let Some(id) = self.cursor.edge {
-                    self.session.delete_edge(page, id)?;
+                if self.cursor.edge.is_some() {
+                    self.session.delete_edges(page, &self.chosen())?;
                 } else {
                     self.session.remove_selection(page, &self.cursor.nodes)?;
                 }
@@ -1059,18 +1067,6 @@ impl Editor {
                         self.session.send_to_back(page, id)?;
                     }
                 }
-            }
-            StartArrow | EndArrow => {
-                let s = self.selection();
-                let start = cmd == StartArrow;
-                let current = if start { s.start_kind } else { s.end_kind };
-                let kind = ARROWS[(current as usize + 1) % ARROWS.len()];
-                self.session.set_arrowhead(
-                    page,
-                    self.cursor.edge.context("select edge")?,
-                    start,
-                    kind,
-                )?;
             }
             _ => {
                 let op = match cmd {
@@ -1098,7 +1094,7 @@ impl Editor {
     /// Commits every pending draft. Drafts that fail validation stay pending so
     /// they keep the editor dirty; the first failure is returned.
     fn flush(&mut self) -> Result<()> {
-        let mut result = Ok(());
+        let mut result = self.finish_typing();
         for edit in std::mem::take(&mut self.pending) {
             if Some(edit.origin) != self.origin() {
                 continue;
@@ -1144,18 +1140,18 @@ impl Editor {
                 let rtl = if let Some(n) = self.node() {
                     n.rtl
                 } else {
-                    self.active()
-                        .edges
-                        .iter()
-                        .find(|e| Some(e.id) == self.cursor.edge)
-                        .and_then(|e| e.rtl)
+                    self.drawn_edge()
+                        .and_then(|e| e.label_rtl(self.shown_label()))
                 };
                 (value.to_owned(), rtl)
             } else {
                 (s.label.to_string(), Some(value == "rtl"))
             };
             if let Some(id) = self.cursor.edge {
-                return self.session.set_edge_label(page, id, label, rtl);
+                ensure!(self.cursor.more.is_empty(), "several connectors");
+                return self
+                    .session
+                    .set_label(page, id, self.shown_label(), label, rtl);
             }
             return self.session.set_node_label(
                 page,
@@ -1165,21 +1161,11 @@ impl Editor {
             );
         }
         ensure!(!s.text_box || field != Field::Weight, "text has no stroke");
+        if self.cursor.edge.is_some() {
+            return self.edit_look(field, value);
+        }
         let num = value.trim().parse::<f32>()?;
         ensure!(num.is_finite(), "finite number required");
-        if let Some(id) = self.cursor.edge {
-            if field == Field::Dash {
-                return self.session.toggle_dash(page, id);
-            }
-            ensure!(field == Field::Weight, "invalid edge property");
-            return self.session.set_edge_style(
-                page,
-                id,
-                rgba(s.stroke),
-                num,
-                (s.start_arrow, s.end_arrow),
-            );
-        }
         let n = self.node().context("select node")?;
         let id = n.id;
         let mut b = n.bounds;
@@ -1222,15 +1208,8 @@ impl Editor {
 
     fn paint(&mut self, field: Field, c: Color) -> Result<()> {
         let page = self.page;
-        if let Some(id) = self.cursor.edge {
-            let s = self.selection();
-            return self.session.set_edge_style(
-                page,
-                id,
-                c,
-                s.weight,
-                (s.start_arrow, s.end_arrow),
-            );
+        if self.cursor.edge.is_some() {
+            return self.wear(&[rosoom_core::edit::Restyle::Color(c)]);
         }
         if self.cursor.nodes.len() > 1 && field == Field::Stroke {
             return self
@@ -1352,7 +1331,7 @@ impl Editor {
         // Where it only meets its own shape, the shape is meant.
         let line = self
             .line_at(p, 3. / scale)
-            .filter(|_| !shift && hit.is_some())
+            .filter(|_| hit.is_some() && (!shift || self.cursor.nodes.is_empty()))
             .map(|(id, _)| id)
             .filter(|id| {
                 self.active().edges.iter().any(|e| {
@@ -1380,7 +1359,20 @@ impl Editor {
         if !shift && !hit.is_some_and(|id| self.cursor.nodes.contains(&id)) {
             self.cursor.nodes.clear();
         }
+        self.cursor.label = None;
+        self.cursor.grip = None;
+        // Shift adds a line to other lines, but never lines to shapes.
+        if shift && hit.is_none() && self.cursor.nodes.is_empty() {
+            let line = line.or_else(|| self.line_at(p, 8. / scale).map(|(id, _)| id));
+            if let Some(id) = line {
+                self.toggle_line(id);
+            } else {
+                self.cursor.marquee = Some(p);
+            }
+            return Ok(());
+        }
         self.cursor.edge = None;
+        self.cursor.more.clear();
         if let Some(id) = hit {
             if shift && self.cursor.nodes.contains(&id) {
                 self.cursor.nodes.retain(|v| *v != id);
@@ -1422,7 +1414,12 @@ impl Editor {
                     }
                 }
             }
-            Gesture::Double => self.bend_double(ui, p)?,
+            Gesture::Double => {
+                self.cursor.held = None;
+                if !self.bend_double(ui, p)? && !self.cursor.connecting {
+                    self.label_double(ui, p);
+                }
+            }
             // Answered before the drawing is synced.
             Gesture::Drag | Gesture::Hover | Gesture::Leave => {}
             Gesture::Cancel => {
@@ -1450,6 +1447,27 @@ impl Editor {
                         })
                         .map(|n| n.id)
                         .collect();
+                    if add.is_empty() && self.cursor.nodes.is_empty() {
+                        // No shapes in it: the lines that lie in it whole.
+                        let open: std::collections::HashSet<_> =
+                            self.open_edges().into_iter().collect();
+                        let chosen = self.chosen();
+                        let inside: Vec<_> = self
+                            .routes()
+                            .iter()
+                            .filter(|r| {
+                                open.contains(&r.id)
+                                    && !chosen.contains(&r.id)
+                                    && r.points.iter().all(|(x, y)| rect.contains(*x, *y))
+                            })
+                            .map(|r| r.id)
+                            .collect();
+                        self.choose(chosen.into_iter().chain(inside));
+                        return Ok(());
+                    }
+                    if !add.is_empty() {
+                        self.choose([]);
+                    }
                     self.cursor.nodes.extend(add);
                 }
                 if let Some(drag) = self.cursor.drag.take()
@@ -1497,6 +1515,8 @@ impl Editor {
             || self.cursor.drag.is_some()
             || self.cursor.link.is_some()
             || self.cursor.bend.is_some()
+            || self.cursor.held.is_some()
+            || self.cursor.typing.is_some()
     }
 
     fn write(&mut self, ui: &EditorWindow, path: &Path, export: bool) -> Result<()> {
@@ -1990,7 +2010,7 @@ fn editor_internal(
             current_file: Box::new(move || file.borrow().current_file.clone()),
             has_unsaved_changes: Box::new(move || {
                 let s = unsaved.borrow();
-                s.session.is_dirty() || !s.pending.is_empty()
+                s.session.is_dirty() || !s.pending.is_empty() || s.cursor.typing.is_some()
             }),
             is_dragging: Box::new(move || dragging.borrow().cursor.drag.is_some()),
         }
@@ -2136,7 +2156,7 @@ fn editor_internal(
             return false;
         }
         let mut s = drafts.borrow_mut();
-        if s.pending.is_empty() {
+        if s.pending.is_empty() && s.cursor.typing.is_none() {
             return true;
         }
         let result = s.flush();
@@ -2474,6 +2494,47 @@ fn editor_internal(
         });
     }
     bind!(on_choose_offer, |s, w, choice| s.take_offer(&w, choice));
+    bind!(on_choose_head, |s, _w, start, index| s
+        .choose_head(start, index));
+    {
+        // Every letter, so that whatever comes next puts the text on the line.
+        let state = state.clone();
+        ui.on_typed(move |text| {
+            if let Ok(mut s) = state.try_borrow_mut()
+                && let Some(typing) = &mut s.cursor.typing
+            {
+                typing.text = text.into();
+            }
+        });
+        let state = state.clone();
+        let weak = ui.as_weak();
+        ui.on_stop_typing(move || {
+            if let Some(w) = weak.upgrade() {
+                let s = &mut *state.borrow_mut();
+                s.cursor.typing = None;
+                let _ = s.sync(&w);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
+        ui.on_start_typing(move |first| {
+            let Some(w) = weak.upgrade() else {
+                return false;
+            };
+            if is_frozen(&installing, &w) {
+                return false;
+            }
+            let s = &mut *state.borrow_mut();
+            let begun = s.flush().is_ok() && s.start_typing(&first);
+            if begun {
+                let _ = s.sync(&w);
+            }
+            begun
+        });
+    }
     {
         let weak = ui.as_weak();
         let state = state.clone();
@@ -2579,7 +2640,14 @@ fn editor_internal(
                 return;
             }
             w.set_error(Default::default());
+            // The double click that opened a label ends with this.
+            let typing = (phase == Gesture::Up)
+                .then(|| s.cursor.typing.take())
+                .flatten();
             let result = s.flush().and_then(|()| s.pointer(&w, phase, (x, y), shift));
+            if typing.is_some() {
+                s.cursor.typing = typing;
+            }
             clear_drag(&w);
             if s.sync(&w).is_err() || result.is_err() {
                 w.set_error(

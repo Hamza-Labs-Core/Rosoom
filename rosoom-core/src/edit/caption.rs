@@ -350,6 +350,12 @@ impl DiagramPage {
         })
     }
 
+    /// The point on the page that a place on a connector stands for.
+    pub fn label_point(&self, edge: u64, place: Place) -> Option<Point> {
+        let e = self.edges.iter().find(|e| e.id == edge)?;
+        Some(place.on(&self.line_of(e)?))
+    }
+
     fn line_of(&self, edge: &DiagramEdge) -> Option<Vec<Point>> {
         let mut near = self.touching([edge.from_node, edge.to_node]);
         near.insert(edge.id);

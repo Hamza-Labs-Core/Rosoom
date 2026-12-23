@@ -7,7 +7,7 @@ import {
     KitText, UpdateBanner, UpdatePhase,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
-import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
+import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, TextOps } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
@@ -17,10 +17,11 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
-export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink }
+export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size }
+export struct HeadTile { name:string, art:image }
 export struct RasterTile { left:int, top:int, art:image }
 export struct Crop { left:int, top:int, w:int, h:int }
 export struct BoxView { left: float, top: float, w: float, h: float, angle: float }
@@ -28,12 +29,16 @@ export struct PointView { x: float, y: float, length: float, angle: float }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
     multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
-    dark-preview:bool, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float, dashed:bool,
+    dark-preview:bool, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
     // 0 straight, 1 right-angled, 2 curved.
     route:int, rounded:bool, jumps:bool, bent:bool,
+    // The number of selected connectors. What differs between them is blank or -1.
+    lines:int, mixed-weight:bool, opacity:string, start-size:string, end-size:string, start-art:image, end-art:image,
+    // 0 whole, 1 dashed, 2 dotted, 3 long dashes, 4 dash and dot.
+    dash:int,
     node: bool, edge: bool, text-box: bool, official-logo: bool, resource-type:string, left: float, top: float, w: float, h: float, angle: float,
     label: string, rtl: bool, fill: color, stroke: color, ink: color, weight: float,
-    start-arrow: bool, end-arrow: bool, start-kind: int, end-kind: int
+    start-arrow: bool, end-arrow: bool
 }
 
 component AlignmentActions inherits Rectangle {
@@ -73,6 +78,9 @@ component Inspector inherits Rectangle {
     in property <Selection> item;
     in property <int> count;
     in property <bool> frozen: false;
+    /// The list of arrowheads that is open: 1 for the start, 2 for the end.
+    in property <int> heads-open;
+    private property <bool> many: root.item.multiple || root.item.lines > 1;
     callback edit(Field,string);
     callback stage-edit(Field,string);
     callback commit() -> bool;
@@ -80,10 +88,12 @@ component Inspector inherits Rectangle {
     callback command(Command);
     out property <bool> has-composition: label-entry.has-composition || subtitle-entry.has-composition
         || (!root.item.edge && (x-entry.has-composition || y-entry.has-composition || w-entry.has-composition || h-entry.has-composition || rot-entry.has-composition))
-        || outline-entry.has-composition || radius-entry.has-composition || (!root.item.text-box && weight-entry.has-composition);
+        || outline-entry.has-composition || radius-entry.has-composition || (!root.item.text-box && weight-entry.has-composition)
+        || opacity-entry.has-composition || start-size-entry.has-composition || end-size-entry.has-composition;
     out property <bool> has-inline-focus: label-entry.input-has-focus || subtitle-entry.input-has-focus
         || (!root.item.edge && (x-entry.input-has-focus || y-entry.input-has-focus || w-entry.input-has-focus || h-entry.input-has-focus || rot-entry.input-has-focus))
-        || outline-entry.input-has-focus || radius-entry.input-has-focus || (!root.item.text-box && weight-entry.input-has-focus);
+        || outline-entry.input-has-focus || radius-entry.input-has-focus || (!root.item.text-box && weight-entry.input-has-focus)
+        || opacity-entry.input-has-focus || start-size-entry.input-has-focus || end-size-entry.input-has-focus;
     public function clear-all-focus() {
         label-entry.clear-input-focus();subtitle-entry.clear-input-focus();
         x-entry.clear-input-focus();
@@ -92,9 +102,13 @@ component Inspector inherits Rectangle {
         h-entry.clear-input-focus();
         rot-entry.clear-input-focus();
         outline-entry.clear-input-focus();radius-entry.clear-input-focus();weight-entry.clear-input-focus();
+        opacity-entry.clear-input-focus();start-size-entry.clear-input-focus();end-size-entry.clear-input-focus();
     }
     public function flush-composition() -> bool {
         if !outline-entry.flush-ime() || !subtitle-entry.flush-ime() || !radius-entry.flush-ime() || !label-entry.flush-ime() { return false; }
+        if root.item.edge {
+            if !opacity-entry.flush-ime() || !start-size-entry.flush-ime() || !end-size-entry.flush-ime() { return false; }
+        }
         if !root.item.edge {
             if !x-entry.flush-ime() { return false; }
             if !y-entry.flush-ime() { return false; }
@@ -131,11 +145,15 @@ component Inspector inherits Rectangle {
                     text: Tokens.rtl ? "الأشكال المحددة: " + root.count : root.count + " shapes selected";
                     color: Tokens.ink; font-size:14px;
                 }
-                if !root.item.multiple: PropertyRow { caption:Tokens.rtl ? "النوع" : "Type";
+                if root.item.lines > 1: Caption {
+                    text: Tokens.rtl ? "الموصلات المحددة: " + root.item.lines : root.item.lines + " connectors selected";
+                    color: Tokens.ink; font-size:14px;
+                }
+                if !root.many: PropertyRow { caption:Tokens.rtl ? "النوع" : "Type";
                     value:root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص","مجموعة"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text","Group"][root.item.kind]; }
                 outline-entry := Entry {
                     visible:!root.item.multiple || !root.item.text-box; height:self.visible ? 32px : 0px;
-                    label:Tokens.rtl ? "لون الحد" : "Outline"; value:root.item.outline;
+                    label:root.item.edge ? (Tokens.rtl ? "اللون" : "Colour") : Tokens.rtl ? "لون الحد" : "Outline"; value:root.item.outline;
                     enabled:!root.frozen && !root.item.text-box && (root.item.node || root.item.edge);
                     read-only:root.frozen;
                     submit(v) => { if !root.frozen {root.stage-edit(Field.outline,v);} }
@@ -158,14 +176,20 @@ component Inspector inherits Rectangle {
                     IconButton { x: (Tokens.rtl ? 0 : 5) * 32px; size: 28px; enabled: !root.frozen && root.item.bent;
                         icon: DiagramIcons.route-reset; text: Tokens.rtl ? "إعادة ضبط المسار" : "Reset route"; clicked => { root.command(Command.route-reset); } }
                 }
-                if root.item.edge: HorizontalLayout {
-                    Tool { label:Tokens.rtl ? "متقطع" : "Dashed"; active:root.item.dashed; clicked => {root.edit(Field.dash,"1");} }
+                if root.item.edge: Rectangle {
+                    height: 28px;
+                    for name[i] in (Tokens.rtl ? ["خط متصل","متقطع","منقّط","شرطات طويلة","شرطة ونقطة"] : ["Solid","Dashed","Dotted","Long dashes","Dash and dot"]): IconButton {
+                        x: (Tokens.rtl ? 5 - i : i) * 32px; size: 28px; checked: root.item.dash == i; enabled: !root.frozen;
+                        icon: [DiagramIcons.line-solid,DiagramIcons.line-dashed,DiagramIcons.line-dotted,DiagramIcons.line-long,DiagramIcons.line-dash-dot][i];
+                        text: name;
+                        clicked => { root.edit(Field.dash,i); }
+                    }
                 }
-                if !root.item.multiple: PropertyRow { caption:Tokens.rtl ? "الاتجاه" : "Direction"; value:root.item.rtl ? (Tokens.rtl ? "من اليمين" : "Right to left") : (Tokens.rtl ? "من اليسار" : "Left to right"); }
+                if !root.many: PropertyRow { caption:Tokens.rtl ? "الاتجاه" : "Direction"; value:root.item.rtl ? (Tokens.rtl ? "من اليمين" : "Right to left") : (Tokens.rtl ? "من اليسار" : "Left to right"); }
             }
-            if !root.item.multiple: Rule {}
+            if !root.many: Rule {}
             Rectangle {
-                visible:!root.item.multiple; height:self.visible ? labels.preferred-height : 0px; clip:true;
+                visible:!root.many; height:self.visible ? labels.preferred-height : 0px; clip:true;
                 labels := VerticalLayout {
                 padding: 12px; spacing: 8px;
                 Caption { text: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label"); accessible-role: none; }
@@ -229,12 +253,17 @@ component Inspector inherits Rectangle {
                 clip: true;
                 stroke-sec := VerticalLayout {
                     padding: 12px; spacing: 8px;
-                    Caption { text: Tokens.rtl ? "الحدود" : "Stroke"; accessible-role: none; }
+                    Caption { text: root.item.edge ? (Tokens.rtl ? "الخط" : "Line") : Tokens.rtl ? "الحدود" : "Stroke"; accessible-role: none; }
                     Swatches { enabled: !root.frozen; selected: root.item.stroke; picked(c) => { if !root.frozen && (root.item.node || root.item.edge) { root.paint(Field.stroke,c); } } }
-                    weight-entry := Entry { label: Tokens.rtl ? "السُمك" : "Width"; value: "" + root.item.weight; enabled: !root.frozen && (root.item.node || root.item.edge); read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.weight,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                    weight-entry := Entry { label: Tokens.rtl ? "السُمك" : "Width"; value: root.item.mixed-weight ? "" : "" + root.item.weight; enabled: !root.frozen && (root.item.node || root.item.edge); read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.weight,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                    opacity-entry := Entry { visible: root.item.edge; height: self.visible ? 32px : 0px; label: Tokens.rtl ? "العتامة %" : "Opacity %"; value: root.item.opacity; enabled: self.visible && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.opacity,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                 }
             }
-            if root.item.edge: VerticalLayout {
+            Rectangle {
+                visible: root.item.edge;
+                height: self.visible ? heads-sec.preferred-height : 0px;
+                clip: true;
+                heads-sec := VerticalLayout {
                 padding: 12px; spacing: 8px;
                 Rectangle {
                     height: 28px;
@@ -243,10 +272,14 @@ component Inspector inherits Rectangle {
                 }
                 HorizontalLayout {
                     spacing: 8px;
-                    Tool { width: 92px; enabled: !root.frozen; label: ["—","◀","〈","◆","●"][root.item.start-kind] + (Tokens.rtl ? "  البداية" : "  Start");
-                        tip: Tokens.rtl ? "تغيير رأس سهم البداية" : "Change the start arrowhead"; active: root.item.start-arrow; clicked => { if !root.frozen { root.command(Command.start-arrow); } } }
-                    Tool { width: 92px; enabled: !root.frozen; label: (Tokens.rtl ? "النهاية  " : "End  ") + ["—","▶","〉","◆","●"][root.item.end-kind];
-                        tip: Tokens.rtl ? "تغيير رأس سهم النهاية" : "Change the end arrowhead"; active: root.item.end-arrow; clicked => { if !root.frozen { root.command(Command.end-arrow); } } }
+                    // Start on the left, as the pictures show the line.
+                    HeadButton { width: 94px; enabled: !root.frozen; art: root.item.start-art; checked: root.heads-open == 1;
+                        text: Tokens.rtl ? "رأس سهم البداية" : "Start arrowhead"; clicked => { if !root.frozen { root.command(Command.start-arrow); } } }
+                    HeadButton { width: 94px; enabled: !root.frozen; art: root.item.end-art; checked: root.heads-open == 2;
+                        text: Tokens.rtl ? "رأس سهم النهاية" : "End arrowhead"; clicked => { if !root.frozen { root.command(Command.end-arrow); } } }
+                }
+                start-size-entry := Entry { label: Tokens.rtl ? "حجم رأس البداية" : "Start size"; value: root.item.start-size; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.start-size,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                end-size-entry := Entry { label: Tokens.rtl ? "حجم رأس النهاية" : "End size"; value: root.item.end-size; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.end-size,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                 }
             }
         }
@@ -435,7 +468,7 @@ export component EditorWindow inherits Window {
         root.cancel-set();
         root.provider = -1;
         root.cloud-open = false; root.library-open = false; root.shape-drag = false; root.has-cloud-focus = false;
-        root.renaming = -1; root.more-tools = false; root.file-menu = false;
+        root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
         root.confirm-close = false; root.opening = false; root.link-prompt = "";
@@ -557,7 +590,7 @@ export component EditorWindow inherits Window {
     in property <bool> update-busy;
     in property <bool> update-installing: false;
     out property <bool> has-composition: (root.inspector-shown && inspector.has-composition) || root.dialog-composing;
-    out property <bool> has-inline-focus: root.inspector-shown && inspector.has-inline-focus;
+    out property <bool> has-inline-focus: root.typing-open || (root.inspector-shown && inspector.has-inline-focus);
     out property <bool> editor-has-focus: keys.has-focus;
     out property <bool> update-banner-has-focus: banner-scope.has-focus;
     callback check-updates();
@@ -640,6 +673,32 @@ export component EditorWindow inherits Window {
     callback choose-offer(int);
     private property <[IconShape]> offer-icons: [DiagramIcons.shape-rounded,DiagramIcons.shape-rectangle,DiagramIcons.shape-ellipse,DiagramIcons.shape-diamond,DiagramIcons.shape-cylinder,DiagramIcons.shape-text];
     private property <[string]> offer-names: root.rtl ? ["مستطيل مستدير","مستطيل","شكل بيضاوي","معيّن","أسطوانة","نص"] : ["Rounded rectangle","Rectangle","Ellipse","Diamond","Cylinder","Text"];
+    // The labels of the selected connector: the selected one, or the one that
+    // is dragged, with its text.
+    in property <[BoxView]> label-boxes;
+    in property <string> held-label;
+    // A label being written on the drawing, by its place on the page.
+    in-out property <bool> typing-open;
+    in property <float> typing-x;
+    in property <float> typing-y;
+    in-out property <string> typing-text;
+    in property <int> typing-from;
+    in property <int> typing-to;
+    callback start-typing(string) -> bool;
+    callback typed(string);
+    callback stop-typing();
+    // The list of arrowheads: 1 for the start of the line, 2 for its end.
+    in-out property <int> heads-open;
+    in property <[HeadTile]> heads;
+    in-out property <int> head-row;
+    callback choose-head(bool,int);
+    changed selection => { if !root.selection.edge { root.heads-open = 0; } }
+    function close-heads(chosen:bool) {
+        let start = root.heads-open == 1;
+        root.heads-open = 0;
+        if chosen { root.choose-head(start,root.head-row); }
+        keys.focus();
+    }
     // Zero tracks the available space. Positive values are logical pixels per unit.
     in-out property <float> zoom: 0;
     public pure function fit-for(w:float,h:float) -> float {
@@ -874,6 +933,7 @@ export component EditorWindow inherits Window {
         { id: 45, ar: "تجميع", en: "Group", keys: "Ctrl+G" },
         { id: 46, ar: "فك التجميع", en: "Ungroup", keys: "Ctrl+Shift+G" },
         { id: 47, ar: "تحديد الكل", en: "Select all", keys: "Ctrl+A" },
+        { id: 62, ar: "تحديد كل الموصلات", en: "Select all connectors", keys: "Ctrl+Shift+E" },
         { id: 34, ar: "التحقق من وجود تحديثات", en: "Check for updates", keys: "" },
         { id: 39, ar: "حول رسوم", en: "About Rosoom", keys: "" },
     ];
@@ -918,6 +978,7 @@ export component EditorWindow inherits Window {
         else if id == 31 { if root.selection.edge { root.command(Command.end-arrow); } }
         else if id == 60 { if root.selection.edge { root.command(Command.reverse); } }
         else if id == 61 { root.command(Command.link); }
+        else if id == 62 { root.command(Command.select-lines); }
         else if id >= 50 && id <= 55 {
             if root.selection.edge { root.command([Command.route-straight,Command.route-angled,Command.route-curved,Command.route-rounded,Command.route-jumps,Command.route-reset][id - 50]); }
         }
@@ -1211,6 +1272,23 @@ export component EditorWindow inherits Window {
                 capture-key-pressed(e) => {
                     if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
+                    if root.heads-open > 0 {
+                        let last = root.heads.length - 1;
+                        if e.text == Key.Escape { root.close-heads(false); }
+                        else if e.text == Key.Return || e.text == " " { root.close-heads(true); }
+                        else if e.text == Key.LeftArrow { root.head-row = clamp(root.head-row + (root.rtl ? 1 : -1),0,last); }
+                        else if e.text == Key.RightArrow { root.head-row = clamp(root.head-row + (root.rtl ? -1 : 1),0,last); }
+                        else if e.text == Key.UpArrow && root.head-row >= 5 { root.head-row -= 5; }
+                        else if e.text == Key.DownArrow && root.head-row + 5 <= last { root.head-row += 5; }
+                        else if e.text == Key.Home { root.head-row = 0; }
+                        else if e.text == Key.End { root.head-row = last; }
+                        return accept;
+                    }
+                    if root.typing-open {
+                        if e.text == Key.Escape { root.stop-typing(); self.focus(); return accept; }
+                        // The text field takes all other keys, except to save.
+                        if !(e.modifiers.control && (e.text == "s" || e.text == "S")) { return reject; }
+                    }
                     if !root.confirm-close && !root.dialog-open && !root.has-inline-focus && !root.has-composition {
                         if root.renaming < 0 && !root.view-only {
                             if e.modifiers.shift && e.text == Key.F10 { root.show-actions(stage.width/2,stage.height/2); return accept; }
@@ -1220,6 +1298,7 @@ export component EditorWindow inherits Window {
                                 if e.text == "v" || e.text == "V" || e.text == "ر" { root.command(Command.paste);return accept; }
                                 if e.text == "d" || e.text == "D" || e.text == "ي" { root.command(Command.duplicate);return accept; }
                                 if e.text == "a" || e.text == "A" || e.text == "ش" { root.command(Command.select-all);return accept; }
+                                if e.modifiers.shift && (e.text == "e" || e.text == "E" || e.text == "ث") { root.command(Command.select-lines);return accept; }
                                 if e.text == "g" || e.text == "G" || e.text == "ل" { root.command(e.modifiers.shift ? Command.ungroup : Command.group);return accept; }
                             }
                         }
@@ -1241,7 +1320,7 @@ export component EditorWindow inherits Window {
                     if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
                     if root.confirm-close || root.dialog-open || e.modifiers.control { return reject; }
-                    if root.view-only { return reject; }
+                    if root.view-only || root.typing-open { return reject; }
                     if self.has-focus && root.offer-open {
                         if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.Tab || e.text == Key.Backtab {
                             let back = e.text == Key.Backtab || (e.text != Key.Tab && (e.text == Key.LeftArrow) != root.rtl);
@@ -1260,6 +1339,12 @@ export component EditorWindow inherits Window {
                         if e.text == Key.Return { return root.navigate(Nav.accept,false) ? accept : reject; }
                         if e.text == Key.PageDown { return root.navigate(Nav.later,false) ? accept : reject; }
                         if e.text == Key.PageUp { return root.navigate(Nav.earlier,false) ? accept : reject; }
+                    }
+                    // A connector takes what is typed as its label, before any
+                    // letter counts as a shortcut.
+                    if self.has-focus && root.selection.edge && !e.modifiers.alt && !e.modifiers.meta {
+                        if (e.text == Key.F2 || e.text == Key.Return) && root.start-typing("") { return accept; }
+                        if e.text != Key.F2 && e.text != Key.Return && root.start-typing(e.text) { return accept; }
                     }
                     if e.text == Key.Delete { root.command(Command.remove); return accept; }
                     if e.modifiers.alt && !root.has-inline-focus {
@@ -1536,7 +1621,7 @@ export component EditorWindow inherits Window {
                             width: root.end-size;
                             clip: true;
                             x: root.rtl ? 0px : parent.width - self.width;
-                            item: root.selection; count:root.boxes.length;
+                            item: root.selection; count:root.boxes.length; heads-open: root.heads-open;
                             frozen: root.update-installing || !root.inspector-shown || root.selection.kind == 7;
                             edit(f,v) => { root.edit(f,v); }
                             stage-edit(f,v) => { root.stage-edit(f,v); }
@@ -1612,6 +1697,16 @@ export component EditorWindow inherits Window {
                                 x: sheet.x + pt.x * root.scale * 1px; y: sheet.y + pt.y * root.scale * 1px - 1px;
                                 width: pt.length * root.scale * 1px; height: 2px; background: Tokens.accent;
                                 transform-origin: {x: 0px, y: 1px}; transform-rotation: pt.angle * 1deg;
+                            }
+                            for b in root.label-boxes: Rectangle {
+                                x: sheet.x + b.left * root.scale * 1px - 4px; y: sheet.y + b.top * root.scale * 1px - 3px;
+                                width: b.w * root.scale * 1px + 8px; height: b.h * root.scale * 1px + 6px;
+                                border-width: 1.5px; border-radius: 4px; border-color: Tokens.accent;
+                                background: root.held-label != "" ? Tokens.popover : transparent;
+                                if root.held-label != "": Text {
+                                    text: root.held-label; color: Tokens.ink; font-size: max(6px,parent.height * 0.55); accessible-role: none;
+                                    horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+                                }
                             }
                             for pt[i] in root.ports: Rectangle {
                                 property <length> size: i == root.hot-port ? 14px : 8px;
@@ -1759,6 +1854,32 @@ export component EditorWindow inherits Window {
                                     return accept;
                                 }
                             }
+                            if root.typing-open: Rectangle {
+                                x: clamp(sheet.x + root.typing-x * root.scale * 1px - self.width / 2,8px,max(8px,parent.width - self.width - 8px));
+                                y: clamp(sheet.y + root.typing-y * root.scale * 1px - self.height / 2,8px,max(8px,parent.height - self.height - 8px));
+                                width: clamp(label-input.preferred-width + 24px,140px,max(140px,parent.width - 16px));
+                                height: clamp(label-input.preferred-height + 12px,32px,max(32px,parent.height - 16px));
+                                background: Tokens.popover; border-radius: 6px; border-width: 2px; border-color: Tokens.focus; clip: true;
+                                TouchArea { mouse-cursor: text; }
+                                label-input := TextInput {
+                                    x: 12px; width: parent.width - 24px; height: parent.height;
+                                    single-line: false; wrap: no-wrap; font-size: 13px; color: Tokens.ink;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                    accessible-label: root.rtl ? "تسمية الموصل" : "Connector label";
+                                    text <=> root.typing-text;
+                                    init => { self.focus(); self.set-selection-offsets(root.typing-from,root.typing-to); }
+                                    edited => { root.typed(self.text); }
+                                    key-pressed(e) => {
+                                        if e.text == Key.Return && !e.modifiers.shift {
+                                            root.flush();
+                                            keys.focus();
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
+                                    changed has-focus => { if !self.has-focus && root.typing-open { root.flush(); } }
+                                }
+                            }
                             if root.offer-open: Rectangle {
                                 x: clamp(sheet.x + root.offer-x * root.scale * 1px - self.width / 2,8px,max(8px,parent.width - self.width - 8px));
                                 y: clamp(sheet.y + root.offer-y * root.scale * 1px + 14px,8px,max(8px,parent.height - self.height - 8px));
@@ -1806,6 +1927,26 @@ export component EditorWindow inherits Window {
                             Rectangle { horizontal-stretch: 1; }
                             Text { color:Tokens.ink-body; font-size:11.5px; text:root.view-only ? (root.partial-preview ? (root.rtl ? "معاينة جزئية بسبب تعقيد الرسم" : "Partial preview: this drawing is very complex") : "") : root.dirty ? (root.rtl ? "تغييرات غير محفوظة" : "Unsaved changes") : (root.rtl ? "محفوظ على جهازك" : "Saved locally"); }
                         }
+                    }
+                }
+            }
+            if root.heads-open > 0: Rectangle {
+                TouchArea { clicked => { root.close-heads(false); } }
+                Rectangle {
+                    width: 5 * 56px + 16px; height: ceil(root.heads.length / 5) * 34px + 44px;
+                    x: root.rtl ? root.end-size + 8px : parent.width - self.width - root.end-size - 8px;
+                    y: max(titlebar.height + 8px,(parent.height - self.height) / 2);
+                    background: Tokens.popover; border-width: 1px; border-color: Tokens.border-control; border-radius: 10px;
+                    accessible-role: groupbox; accessible-label: list-name.text;
+                    TouchArea {}
+                    list-name := Caption {
+                        x: 12px; y: 6px; width: parent.width - 24px; height: 26px; accessible-role: none;
+                        text: (root.heads-open == 1 ? (root.rtl ? "رأس سهم البداية" : "Start arrowhead") : root.rtl ? "رأس سهم النهاية" : "End arrowhead") + ": " + root.heads[root.head-row].name;
+                    }
+                    for head[i] in root.heads: HeadButton {
+                        x: 8px + (root.rtl ? 4 - mod(i,5) : mod(i,5)) * 56px + 1px; y: 36px + floor(i / 5) * 34px;
+                        width: 54px; art: head.art; text: head.name; checked: i == root.head-row;
+                        clicked => { root.head-row = i; root.close-heads(true); }
                     }
                 }
             }
