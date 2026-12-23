@@ -102,6 +102,7 @@ jobs:
             ${{ runner.temp }}/website/editor-??-detail-*.png
             ${{ runner.temp }}/website/editor-??-compact-*.png
             ${{ runner.temp }}/website/update-*.png
+            ${{ runner.temp }}/website/dark-page-*.png
           if-no-files-found: error
 
       - name: Capture editor in Arabic and English
@@ -113,6 +114,41 @@ jobs:
           name: editor-snapshots
           path: editor-*.png
           if-no-files-found: error
+
+  # Everyday actions in a drawing of 2,000 shapes, against the version this pull
+  # request starts from, on one computer. Moving may not get slower; opening, a
+  # full frame and saving stay within 10%.
+  speed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-dejavu-core fonts-noto-core libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev
+      - name: Build the same measurement for both versions
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/before" "$BASE"
+          cp rosoom-slint/tests/speed.rs "$RUNNER_TEMP/before/rosoom-slint/tests/speed.rs"
+          build() {
+            cargo test --release --locked -p rosoom-slint --test speed --no-run --message-format=json \
+              | jq -r 'select(.reason == "compiler-artifact" and .target.name == "speed") | .executable'
+          }
+          set -o pipefail
+          after=$(build)
+          before=$(cd "$RUNNER_TEMP/before" && build)
+          echo "AFTER=$after" >> "$GITHUB_ENV"
+          echo "BEFORE=$before" >> "$GITHUB_ENV"
+      - name: Compare
+        run: |
+          set -o pipefail
+          python3 tools/speed/compare.py "$BEFORE" "$AFTER" | tee -a "$GITHUB_STEP_SUMMARY"
 
   fuzz:
     runs-on: ubuntu-latest
