@@ -1,6 +1,6 @@
 [package]
 name="rosoom-slint"
-version="0.1.36"
+version="0.1.38"
 edition="2024"
 license = "MPL-2.0"
 publish=false
