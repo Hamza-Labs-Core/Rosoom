@@ -69,6 +69,7 @@ export component Tool inherits Rectangle {
         x: Tokens.rtl ? parent.width + 4px : -7px; y: 8px;
         width: 3px; height: 18px; background: Tokens.accent;
     }
+    public function take-focus() { key.focus(); }
     key := FocusScope {
         enabled:root.enabled;
         key-pressed(e) => {

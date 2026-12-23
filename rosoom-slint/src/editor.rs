@@ -586,11 +586,11 @@ impl Editor {
             let lowered = if let Some(r) = cached {
                 Arc::clone(&r.page)
             } else if key.2 {
-                let mut page = lower(&dark_page(page))?;
+                let mut page = lower(&dark_page(&self.session.shown_page(target_page)))?;
                 dark::readable(&mut page);
                 Arc::new(page)
             } else {
-                Arc::new(lower(page)?)
+                Arc::new(lower(&self.session.shown_page(target_page))?)
             };
             let area = with_margin(crop, (page.width, page.height), raster_scale);
             let (tiles, _) = raster_tiles(&lowered, raster_scale, &area, false, &|| false)?;
@@ -920,7 +920,8 @@ impl Editor {
                 return Err(err);
             }
         } else {
-            let page = &candidate.pages()[self.page];
+            let page = candidate.shown_page(self.page).into_owned();
+            let page = &page;
             let fit = ui.invoke_fit_for(page.width, page.height);
             ui.set_design_small(
                 !theme
@@ -1238,7 +1239,10 @@ impl Editor {
 
     // Paint once per drag. Subsequent pointer events translate the cached image.
     fn drag_image(&self, ui: &EditorWindow, b: Box2) -> Result<Image> {
-        let mut page = self.active().fragment(&self.cursor.nodes, None)?;
+        let mut page = self
+            .session
+            .shown_page(self.page)
+            .fragment(&self.cursor.nodes, None)?;
         let dark = ui.get_page_dark() && page.background_color().is_none();
         if dark {
             page = dark_page(&page);
@@ -1488,7 +1492,8 @@ impl Editor {
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
             "svg" | "png" if export => {
-                let p = self.active().lower()?;
+                let shown = self.session.shown_page(self.page);
+                let p = shown.lower()?;
                 let region = rosoom_render::ink_bounds(&p, &rosoom_render::LocalText)
                     .map(|r| {
                         rosoom_core::Box2::new(
@@ -1506,7 +1511,7 @@ impl Editor {
                         .into_bytes()
                 } else {
                     rosoom_render::picture_region(
-                        self.active(),
+                        &shown,
                         options,
                         region,
                         region.w as u32,
@@ -1593,9 +1598,12 @@ fn install_chrome(ui: &EditorWindow) {
     ui.on_filter_commands(move |items, query| {
         let items = match weak.upgrade() {
             Some(ui) if ui.get_view_only() => {
-                let pages = ui.get_pages().row_count();
-                model(items.iter().filter(|c| view_command(c.id, pages)))
+                let (pages, locked) = (ui.get_pages().row_count(), ui.get_file_locked());
+                let shown =
+                    |c: &PaletteItem| view_command(c.id, pages) || (locked && c.id == EDIT_LOCKED);
+                model(items.iter().filter(shown))
             }
+            Some(_) => model(items.iter().filter(|c| c.id != EDIT_LOCKED)),
             _ => items,
         };
         commands::filter(&items, &query, |c: &PaletteItem| {
@@ -1620,12 +1628,15 @@ fn install_chrome(ui: &EditorWindow) {
             covered: |ui: &EditorWindow| {
                 ui.get_dialog_open()
                     || ui.get_confirm_close()
-                    || !ui.get_link_prompt().is_empty()
+                    || ui.get_asking()
                     || !ui.get_save_warning().is_empty()
             },
         },
     );
 }
+
+/// The command that asks to edit a file marked for reading.
+const EDIT_LOCKED: i32 = 102;
 
 /// The entries of the command field that do something for a view-only drawing:
 /// the pages panel, zoom, appearance, language, updates, About and Open.
@@ -1708,6 +1719,7 @@ fn replace_document(
     }
     *editor = next;
     ui.set_can_replace(false);
+    ui.set_file_locked(false);
     clear_drag(ui);
     ui.set_doc_name(file.map(file_name).unwrap_or_default().into());
     ui.set_simplified(editor.session.import_simplified());
@@ -1739,11 +1751,18 @@ fn set_default_paths(ui: &EditorWindow, editor: &Editor) {
 
 /// Open a file, for a start with a file and for the Open command. A drawing
 /// the editor cannot take is shown view only.
-fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path) -> Result<()> {
+///
+/// A file marked as locked is shown view only too, until someone who was asked
+/// wants to `edit` it.
+fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) -> Result<()> {
     crate::store::restore_missing(file);
     let bytes = read_file(file)?;
-    let edited = DiagramSession::from_drawio(&bytes)
-        .and_then(|session| replace_document(ui, editor, session, None, Some(file)));
+    let mut locked = false;
+    let edited = DiagramSession::from_drawio(&bytes).and_then(|session| {
+        locked = session.locked() && !edit;
+        ensure!(!locked, "locked for reading");
+        replace_document(ui, editor, session, None, Some(file))
+    });
     let Err(error) = edited else {
         editor.saving = saving::Saving::opened(file, bytes, ui.get_rtl());
         ui.set_can_replace(saving::replaceable(file));
@@ -1756,7 +1775,9 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path) -> Result<()> 
     tracing::warn!(%error, "the editor cannot take this drawing; showing it");
     let pages = pages.into_iter().map(Viewed::new);
     let stand_in = DiagramSession::new_blank(1., 1.)?;
-    replace_document(ui, editor, stand_in, Some(pages.collect()), Some(file))
+    replace_document(ui, editor, stand_in, Some(pages.collect()), Some(file))?;
+    ui.set_file_locked(locked);
+    Ok(())
 }
 
 /// Open a blank editor or a file, with Ctrl+S saving in place.
@@ -1815,6 +1836,9 @@ pub(crate) fn splice_preedit(base: &str, preedit: &str, anchor: i32, cursor: i32
 /// The files the picker offers. A flat .fodg drawing cannot be read.
 const OPEN_TYPES: &[&str] = &["drawio", "dio", "xml", "svg", "png", "vsdx", "odg"];
 
+/// Opens a file. The flag lets a file that is locked for reading be edited.
+type OpenFile = Rc<dyn Fn(&Path, bool)>;
+
 /// The system's file picker and the file it returns.
 fn wire_open(
     ui: &EditorWindow,
@@ -1824,16 +1848,16 @@ fn wire_open(
     updates: &Rc<Option<crate::update::UpdateHandle>>,
 ) {
     let updates = updates.clone();
-    let open: Rc<dyn Fn(&Path)> = {
+    let open: OpenFile = {
         let weak = ui.as_weak();
         let (state, installing, catalog) = (state.clone(), installing.clone(), catalog.clone());
-        Rc::new(move |path| {
+        Rc::new(move |path, edit| {
             let Some(w) = weak.upgrade() else { return };
             if is_update_installing(&installing, &w) {
                 tracing::debug!("blocked open while update installation is in progress");
                 return;
             }
-            let opened = show_file(&w, &mut state.borrow_mut(), path);
+            let opened = show_file(&w, &mut state.borrow_mut(), path, edit);
             if let Err(error) = opened {
                 tracing::warn!(
                     error = format!("{error:#}"),
@@ -1854,7 +1878,14 @@ fn wire_open(
         })
     };
     let chosen = open.clone();
-    ui.on_open_file(move |path| chosen(Path::new(path.as_str())));
+    ui.on_open_file(move |path| chosen(Path::new(path.as_str()), false));
+    let (unlock, locked) = (open.clone(), state.clone());
+    ui.on_edit_locked(move || {
+        let file = locked.borrow().current_file.clone();
+        if let Some(file) = file {
+            unlock(&file, true);
+        }
+    });
     let weak = ui.as_weak();
     let state = state.clone();
     ui.on_pick_file(move || {
@@ -1874,7 +1905,7 @@ fn wire_open(
             dialog = dialog.set_directory(folder);
         }
         if let Some(path) = dialog.pick_file() {
-            open(&path);
+            open(&path, false);
         }
     });
 }
@@ -1960,7 +1991,7 @@ fn editor_internal(
     });
     first.painter = Some(painter.clone());
     if let Some(file) = input {
-        show_file(&ui, &mut first, file)?;
+        show_file(&ui, &mut first, file, false)?;
     } else {
         set_default_paths(&ui, &first);
         first.sync(&ui)?;
