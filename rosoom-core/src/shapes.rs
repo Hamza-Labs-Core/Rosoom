@@ -225,6 +225,7 @@ struct StyleData {
     cached: std::sync::OnceLock<Cached>,
     spacing: bool,
     opacity: bool,
+    border: edit::Border,
 }
 #[derive(Debug)]
 struct Cached {
@@ -238,6 +239,7 @@ impl From<String> for ShapeStyle {
         Self(std::sync::Arc::new(StyleData {
             spacing: raw.split(';').any(|v| v.starts_with("spacing=")),
             opacity: raw.split(';').any(|v| v.starts_with("opacity=")),
+            border: edit::Border::of(&raw),
             raw,
             ..Default::default()
         }))
@@ -262,6 +264,10 @@ impl PartialEq for ShapeStyle {
 impl ShapeStyle {
     pub(crate) fn has_spacing(&self) -> bool {
         self.0.spacing
+    }
+    /// The border its connectors meet.
+    pub(crate) fn border(&self) -> edit::Border {
+        self.0.border
     }
     pub(crate) fn has_opacity(&self) -> bool {
         self.0.opacity

@@ -6,8 +6,8 @@ mod editor;
 pub mod update;
 use anyhow::Result;
 pub use editor::{
-    Command, EditorWindow, Field, Gesture, KitText, PaletteItem, Tokens, TooltipState, UpdatePhase,
-    editor, editor_with_updater, finish_painting,
+    Command, EditorWindow, Field, Gesture, KitText, Nav, PaletteItem, Tokens, TooltipState,
+    UpdatePhase, editor, editor_with_updater, finish_painting,
 };
 use rosoom_core::{Page, Transform};
 use rosoom_render::{LocalText, viewport_report};

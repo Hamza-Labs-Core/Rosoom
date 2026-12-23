@@ -1,0 +1,822 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Where connectors meet shapes, and the edits that attach, detach and
+//! reverse them. A floating end follows its shape around the border, as in
+//! draw.io; a fixed end stays on one point of it.
+use super::*;
+use usvg::tiny_skia_path::PathSegment;
+
+type Point = (f32, f32);
+
+/// Where one end of a connector goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Terminal {
+    Node(u64, Port),
+    Point(f32, f32),
+}
+
+/// What a file says about a fixed point besides its place on the shape:
+/// an offset in pixels, and whether it may lie off the border.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Fixing {
+    pub dx: f32,
+    pub dy: f32,
+    pub off_border: bool,
+}
+
+/// An attached end, resolved for the present place of its shape.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct End {
+    pub id: u64,
+    pub port: Port,
+    pub at: Point,
+}
+
+/// The drawn line of a connector, with its curves and corners as short
+/// segments. It is the line that is painted, picked and previewed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Route {
+    pub id: u64,
+    pub points: Vec<Point>,
+}
+
+impl Route {
+    /// How far a place is from the line.
+    pub fn distance(&self, p: Point) -> f32 {
+        self.points
+            .windows(2)
+            .map(|w| {
+                let (x, y) = w[0];
+                let (dx, dy) = (w[1].0 - x, w[1].1 - y);
+                let t = (((p.0 - x) * dx + (p.1 - y) * dy) / (dx * dx + dy * dy).max(0.001))
+                    .clamp(0., 1.);
+                (p.0 - x - dx * t).hypot(p.1 - y - dy * t)
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
+}
+
+const SIDES: [Port; 4] = [Port::North, Port::East, Port::South, Port::West];
+const QUARTERS: [(f32, f32); 8] = [
+    (0.25, 0.),
+    (0.75, 0.),
+    (1., 0.25),
+    (1., 0.75),
+    (0.75, 1.),
+    (0.25, 1.),
+    (0., 0.75),
+    (0., 0.25),
+];
+
+/// The border draw.io clips a connector to.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Border {
+    #[default]
+    Box,
+    Ellipse,
+    Diamond,
+    Drawn,
+}
+
+impl Border {
+    pub fn of(style: &str) -> Self {
+        match crate::shapes::key(style) {
+            // A cloud meets its connectors on the ellipse around it, there too.
+            "ellipse" | "cloud" => Self::Ellipse,
+            "rhombus" => Self::Diamond,
+            "triangle" | "hexagon" | "parallelogram" | "trapezoid" | "step" => Self::Drawn,
+            _ => Self::Box,
+        }
+    }
+
+    /// Where the border faces `toward`, seen from the middle of the shape.
+    pub fn meet(self, b: Box2, turn: f32, toward: Point, drawn: Option<&crate::Path>) -> Point {
+        let c = b.center();
+        let turned = turn.abs() > 0.01;
+        let p = if turned {
+            rotate_point(toward, c, -turn)
+        } else {
+            toward
+        };
+        let mut d = (p.0 - c.0, p.1 - c.1);
+        if d.0.hypot(d.1) < 1e-3 {
+            d = (1., 0.);
+        }
+        let (rx, ry) = ((b.w / 2.).max(1e-3), (b.h / 2.).max(1e-3));
+        let boxed = 1. / (d.0.abs() / rx).max(d.1.abs() / ry);
+        let t = match self {
+            Self::Box => boxed,
+            Self::Ellipse => 1. / (d.0 / rx).hypot(d.1 / ry),
+            Self::Diamond => 1. / (d.0.abs() / rx + d.1.abs() / ry),
+            Self::Drawn => drawn
+                .and_then(|path| leaves(path, c, d))
+                .filter(|t| *t <= boxed * 1.01)
+                .unwrap_or(boxed),
+        };
+        let at = (c.0 + d.0 * t, c.1 + d.1 * t);
+        if turned {
+            rotate_point(at, c, turn)
+        } else {
+            at
+        }
+    }
+}
+
+/// A shape as its connectors see it.
+pub(crate) struct Site {
+    pub b: Box2,
+    pub turn: f32,
+    pub border: Border,
+    /// The outline, for the borders that need it.
+    pub drawn: Option<crate::Path>,
+}
+
+impl Site {
+    pub fn of(n: &DiagramNode) -> Self {
+        let plain = n.cloud_style.is_some() || n.picture.is_some() || n.frame.is_some() || n.group;
+        let border = if plain {
+            Border::Box
+        } else if n.source_style.is_empty() {
+            match n.kind {
+                NodeKind::Ellipse => Border::Ellipse,
+                NodeKind::Diamond => Border::Diamond,
+                NodeKind::Parallelogram => Border::Drawn,
+                _ => Border::Box,
+            }
+        } else {
+            n.source_style.border()
+        };
+        let drawn = (border == Border::Drawn)
+            .then(|| n.outline().ok())
+            .flatten()
+            .and_then(|g| g.layers.into_iter().next())
+            .map(|layer| layer.path);
+        Self {
+            b: n.bounds,
+            turn: n.rotation_deg,
+            border,
+            drawn,
+        }
+    }
+
+    pub fn meet(&self, toward: Point) -> Point {
+        self.border
+            .meet(self.b, self.turn, toward, self.drawn.as_ref())
+    }
+
+    /// The box around the shape as it is turned.
+    pub fn around(&self) -> Box2 {
+        rotated_aabb(self.b, self.turn)
+    }
+
+    fn anchor(&self, port: Port) -> Point {
+        let at = port.anchor_point(self.b);
+        if self.turn.abs() > 0.01 {
+            rotate_point(at, self.b.center(), self.turn)
+        } else {
+            at
+        }
+    }
+
+    /// Where a fixed point is on the page.
+    pub fn fixed(&self, port: Port, fixing: Fixing) -> Point {
+        let mut at = self.anchor(port);
+        let (x, y) = port.drawio_ratio();
+        if !fixing.off_border
+            && port != Port::Center
+            && (0. ..=1.).contains(&x)
+            && (0. ..=1.).contains(&y)
+            && self.border != Border::Box
+            // The middle of a side is already on the border of these two.
+            && !(SIDES.contains(&port) && self.border != Border::Drawn)
+        {
+            at = self.meet(at);
+        }
+        (at.0 + fixing.dx, at.1 + fixing.dy)
+    }
+
+    /// The side that faces a direction on the page.
+    fn facing(&self, d: Point) -> Port {
+        // Most shapes stand straight, and a longer way across or down settles it.
+        if self.turn.abs() <= 0.01 && d.0.abs() != d.1.abs() {
+            return match (d.0.abs() > d.1.abs(), d.0 > 0., d.1 > 0.) {
+                (true, true, _) => Port::East,
+                (true, false, _) => Port::West,
+                (false, _, true) => Port::South,
+                (false, _, false) => Port::North,
+            };
+        }
+        let c = self.b.center();
+        SIDES
+            .into_iter()
+            .map(|port| {
+                let (x, y) = self.anchor(port);
+                let (x, y) = (x - c.0, y - c.1);
+                (port, (x * d.0 + y * d.1) / x.hypot(y).max(1e-3))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(Port::East, |(port, _)| port)
+    }
+
+    /// Where a floating end meets the shape, and the side it leaves from.
+    /// `other` is the box or the point at the far end.
+    pub fn floating(
+        &self,
+        (orthogonal, curved): (bool, bool),
+        bend: Option<Point>,
+        other: Option<Box2>,
+    ) -> (Port, Point) {
+        let b = self.b;
+        let side = |d: Point| {
+            let port = self.facing(d);
+            (port, self.fixed(port, Fixing::default()))
+        };
+        let on_border = |to: Point| {
+            let at = self.meet(to);
+            let (x, y) = if self.turn.abs() > 0.01 {
+                rotate_point(at, b.center(), -self.turn)
+            } else {
+                at
+            };
+            let port = Port::Fraction(((x - b.x) / b.w).to_bits(), ((y - b.y) / b.h).to_bits());
+            (port, at)
+        };
+        let r = self.around();
+        let c = r.center();
+        if let Some(p) = bend {
+            if !orthogonal {
+                return on_border(p);
+            }
+            let (inside_x, inside_y) = (
+                (r.x..=r.x + r.w).contains(&p.0),
+                (r.y..=r.y + r.h).contains(&p.1),
+            );
+            if inside_x != inside_y {
+                // Leave in line with the bend, so the first leg is straight.
+                let d = if inside_x {
+                    (0., p.1 - c.1)
+                } else {
+                    (p.0 - c.0, 0.)
+                };
+                let port = self.facing(d);
+                if self.border != Border::Box || self.turn.abs() > 0.01 {
+                    return side(d);
+                }
+                let at = match port {
+                    Port::North => (p.0, r.y),
+                    Port::South => (p.0, r.y + r.h),
+                    Port::West => (r.x, p.1),
+                    _ => (r.x + r.w, p.1),
+                };
+                return (port, at);
+            }
+            if !inside_x {
+                let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+                return side(if dx.abs() * r.h >= dy.abs() * r.w {
+                    (dx, 0.)
+                } else {
+                    (0., dy)
+                });
+            }
+        }
+        let Some(other) = other else {
+            return (Port::Center, b.center());
+        };
+        if orthogonal || curved {
+            side(toward_box(r, other))
+        } else {
+            on_border(other.center())
+        }
+    }
+}
+
+/// Drop bends on the same place as the point before them, as draw.io does, so
+/// the corner there is still rounded. The two ends always stay.
+pub(crate) fn drop_repeats(points: &mut Vec<Point>) {
+    if points.len() < 3 {
+        return;
+    }
+    let same = |a: Point, b: Point| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01;
+    let Some(end) = points.pop() else { return };
+    points.dedup_by(|b, a| same(*a, *b));
+    if points.len() > 1 && points.last().is_some_and(|p| same(*p, end)) {
+        points.pop();
+    }
+    points.push(end);
+}
+
+/// The farthest place where a ray from `c` leaves a drawn outline, as a
+/// multiple of `d`.
+fn leaves(path: &crate::Path, c: Point, d: Point) -> Option<f32> {
+    let mut best: Option<f32> = None;
+    let mut cross = |p: Point, q: Point| {
+        let (ex, ey) = (q.0 - p.0, q.1 - p.1);
+        let det = d.0 * ey - d.1 * ex;
+        if det.abs() < 1e-6 {
+            return;
+        }
+        let (px, py) = (p.0 - c.0, p.1 - c.1);
+        let t = (px * ey - py * ex) / det;
+        let s = (px * d.1 - py * d.0) / det;
+        if t > 0. && (-1e-4..=1.0001).contains(&s) {
+            best = Some(best.map_or(t, |b| b.max(t)));
+        }
+    };
+    let (mut first, mut last) = (c, c);
+    for segment in path.segments() {
+        match segment {
+            PathSegment::MoveTo(p) => {
+                first = (p.x, p.y);
+                last = first;
+            }
+            PathSegment::LineTo(p) => {
+                cross(last, (p.x, p.y));
+                last = (p.x, p.y);
+            }
+            PathSegment::QuadTo(m, p) => {
+                let a = last;
+                for i in 1..=8 {
+                    let t = i as f32 / 8.;
+                    let u = 1. - t;
+                    let next = (
+                        u * u * a.0 + 2. * u * t * m.x + t * t * p.x,
+                        u * u * a.1 + 2. * u * t * m.y + t * t * p.y,
+                    );
+                    cross(last, next);
+                    last = next;
+                }
+            }
+            PathSegment::CubicTo(m, n, p) => {
+                let a = last;
+                for i in 1..=12 {
+                    let next = crate::arrow::eval_cubic(
+                        a,
+                        (m.x, m.y),
+                        (n.x, n.y),
+                        (p.x, p.y),
+                        i as f32 / 12.,
+                    );
+                    cross(last, next);
+                    last = next;
+                }
+            }
+            PathSegment::Close => {
+                cross(last, first);
+                last = first;
+            }
+        }
+    }
+    best
+}
+
+/// The direction from one box to another along the axis with more room.
+fn toward_box(a: Box2, b: Box2) -> Point {
+    let gap = |a0: f32, a1: f32, b0: f32, b1: f32| (b0 - a1).max(a0 - b1);
+    let gx = gap(a.x, a.x + a.w, b.x, b.x + b.w);
+    let gy = gap(a.y, a.y + a.h, b.y, b.y + b.h);
+    let (dx, dy) = (b.center().0 - a.center().0, b.center().1 - a.center().1);
+    let across = if gx.max(gy) > 0. {
+        gx >= gy
+    } else {
+        dx.abs() >= dy.abs()
+    };
+    if across {
+        (if dx >= 0. { 1. } else { -1. }, 0.)
+    } else {
+        (0., if dy >= 0. { 1. } else { -1. })
+    }
+}
+
+/// Both ends of a connector where they are now. None for an end without a shape.
+pub(crate) fn ends<'a>(
+    edge: &DiagramEdge,
+    node: impl Fn(u64) -> Option<&'a DiagramNode>,
+) -> [Option<End>; 2] {
+    let sites =
+        [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| node(id)).map(Site::of));
+    ends_on(edge, sites.each_ref().map(Option::as_ref))
+}
+
+/// Both ends of a connector on the shapes that hold them.
+pub(crate) fn ends_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> [Option<End>; 2] {
+    let terminals = [edge.from_node, edge.to_node];
+    let fixings = [edge.from_fixing, edge.to_fixing];
+    let points = [edge.from_point, edge.to_point];
+    let look = (edge.orthogonal, edge.curved);
+    std::array::from_fn(|i| {
+        let (id, port) = terminals[i]?;
+        let site = sites[i]?;
+        if port != Port::Floating {
+            let at = site.fixed(port, fixings[i]);
+            return Some(End { id, port, at });
+        }
+        let j = 1 - i;
+        let dot = |(x, y): Point| Box2::new(x, y, 0., 0.);
+        let other = match (sites[j], terminals[j]) {
+            (Some(m), Some((_, p))) if p != Port::Floating => Some(dot(m.fixed(p, fixings[j]))),
+            (Some(m), _) => Some(m.around()),
+            _ => points[j].map(dot),
+        };
+        let bend = if i == 0 {
+            edge.waypoints.first()
+        } else {
+            edge.waypoints.last()
+        };
+        let (port, at) = site.floating(look, bend.copied(), other);
+        Some(End { id, port, at })
+    })
+}
+
+impl DiagramNode {
+    /// The points of a shape that a connector can be fixed to: the middle of
+    /// each side first, then the points between.
+    pub fn connection_points(&self) -> Vec<(Port, (f32, f32))> {
+        let fraction = |(x, y): (f32, f32)| Port::Fraction(x.to_bits(), y.to_bits());
+        let site = Site::of(self);
+        let mut ports = SIDES.to_vec();
+        match site.border {
+            Border::Ellipse | Border::Diamond => {
+                let near = if site.border == Border::Ellipse {
+                    0.5 - std::f32::consts::FRAC_1_SQRT_2 / 2.
+                } else {
+                    0.25
+                };
+                let far = 1. - near;
+                ports.extend([(near, near), (far, near), (far, far), (near, far)].map(fraction));
+            }
+            _ if self.cloud_style.is_some() || self.picture.is_some() => {}
+            _ => ports.extend(QUARTERS.map(fraction)),
+        }
+        ports
+            .into_iter()
+            .map(|port| (port, site.fixed(port, Fixing::default())))
+            .collect()
+    }
+}
+
+impl DiagramPage {
+    fn touching(&self, ids: [Option<(u64, Port)>; 2]) -> HashSet<u64> {
+        let ids: Vec<u64> = ids.into_iter().flatten().map(|(id, _)| id).collect();
+        self.edges
+            .iter()
+            .filter(|e| {
+                [e.from_node, e.to_node]
+                    .iter()
+                    .flatten()
+                    .any(|(id, _)| ids.contains(id))
+            })
+            .map(|e| e.id)
+            .collect()
+    }
+
+    /// The drawn line of every visible connector, in stacking order.
+    pub fn routes(&self) -> Vec<Route> {
+        resolve_connectors(self, None, false)
+            .into_iter()
+            .filter_map(ResolvedConnector::route)
+            .collect()
+    }
+
+    /// The drawn line of one connector.
+    pub fn route(&self, id: u64) -> Option<Route> {
+        let edge = self.edges.iter().find(|e| e.id == id)?;
+        // Connectors that share a shape can spread their ends along its side.
+        let mut near = self.touching([edge.from_node, edge.to_node]);
+        near.insert(id);
+        resolve_connectors(self, Some(&near), false)
+            .into_iter()
+            .find(|c| c.edge == Some(id))
+            .and_then(ResolvedConnector::route)
+    }
+
+    /// The line a connector would get if this one took the place of the
+    /// connector with the same number, or were added.
+    pub fn preview(&self, edge: &DiagramEdge) -> Option<Route> {
+        let near = self.touching([edge.from_node, edge.to_node]);
+        let hidden = self.hidden();
+        let mut placed = false;
+        let mut edges: Vec<_> = self
+            .edges
+            .iter()
+            .filter(|e| e.id == edge.id || (near.contains(&e.id) && !e.hidden(&hidden)))
+            .map(|e| {
+                if e.id == edge.id {
+                    placed = true;
+                    edge.clone()
+                } else {
+                    e.clone()
+                }
+            })
+            .collect();
+        if !placed {
+            edges.push(edge.clone());
+        }
+        let used: HashSet<u64> = edges
+            .iter()
+            .flat_map(|e| [e.from_node, e.to_node])
+            .flatten()
+            .map(|(id, _)| id)
+            .collect();
+        let small = DiagramPage {
+            origin: Default::default(),
+            background: None,
+            name: String::new(),
+            width: self.width,
+            height: self.height,
+            nodes: self
+                .nodes
+                .iter()
+                .filter(|n| used.contains(&n.id))
+                .cloned()
+                .collect(),
+            edges,
+            layers: self.layers.clone(),
+        };
+        resolve_connectors(&small, None, false)
+            .into_iter()
+            .find(|c| c.edge == Some(edge.id))
+            .and_then(ResolvedConnector::route)
+    }
+
+    /// A new connector between two places, not yet on the page.
+    pub fn draft(
+        &self,
+        layer: usize,
+        from: Terminal,
+        to: Terminal,
+        (orthogonal, curved): (bool, bool),
+    ) -> DiagramEdge {
+        let stroke = Stroke {
+            color: if curved {
+                [6, 182, 212, 255]
+            } else {
+                Stroke::default().color
+            },
+            width: if curved { 2.0 } else { Stroke::default().width },
+            end_arrow: true,
+            ..Default::default()
+        };
+        let split = |t: Terminal| match t {
+            Terminal::Node(id, port) => (Some((id, port)), None),
+            Terminal::Point(x, y) => (None, Some((x, y))),
+        };
+        let (from_node, from_point) = split(from);
+        let (to_node, to_point) = split(to);
+        DiagramEdge {
+            html_label: None,
+            runs: Default::default(),
+            lost_formatting: false,
+            local_from: None,
+            local_to: None,
+            local_waypoints: None,
+            from_fixing: Fixing::default(),
+            to_fixing: Fixing::default(),
+            group_id: None,
+            id: u64::MAX,
+            from_node,
+            to_node,
+            from_point,
+            to_point,
+            waypoints: Vec::new(),
+            label: String::new(),
+            rtl: None,
+            label_color: curved.then_some(stroke.color),
+            label_color_explicit: false,
+            font_size: None,
+            font_family: "Alexandria".into(),
+            font_style: 0,
+            sleek: curved,
+            stroke,
+            orthogonal,
+            elbow_vertical: None,
+            layer,
+            curved,
+            rounded: None,
+        }
+    }
+
+    fn check_terminal(&self, t: Terminal) -> Result<()> {
+        match t {
+            Terminal::Node(id, _) => ensure!(
+                self.nodes.iter().any(|n| n.id == id),
+                "connector endpoint node not found"
+            ),
+            Terminal::Point(x, y) => ensure!(
+                x.is_finite() && y.is_finite() && x.abs() <= MAX_COORD && y.abs() <= MAX_COORD,
+                "connector end outside canvas limits"
+            ),
+        }
+        Ok(())
+    }
+}
+
+impl ResolvedConnector {
+    fn route(self) -> Option<Route> {
+        Some(Route {
+            id: self.edge?,
+            points: crate::arrow::drawn_points(&self.points, self.stroke.curve),
+        })
+    }
+}
+
+impl DiagramEdge {
+    /// This connector with one end somewhere else.
+    pub fn with_terminal(&self, start: bool, to: Terminal) -> Self {
+        let mut e = self.clone();
+        let (node, point) = match to {
+            Terminal::Node(id, port) => (Some((id, port)), None),
+            Terminal::Point(x, y) => (None, Some((x, y))),
+        };
+        if start {
+            (e.from_node, e.from_point) = (node, point);
+            e.from_fixing = Fixing::default();
+            e.local_from = None;
+        } else {
+            (e.to_node, e.to_point) = (node, point);
+            e.to_fixing = Fixing::default();
+            e.local_to = None;
+        }
+        e
+    }
+
+    /// Where an end goes now.
+    pub fn terminal(&self, start: bool) -> Option<Terminal> {
+        let (node, point) = if start {
+            (self.from_node, self.from_point)
+        } else {
+            (self.to_node, self.to_point)
+        };
+        node.map(|(id, port)| Terminal::Node(id, port))
+            .or_else(|| point.map(|(x, y)| Terminal::Point(x, y)))
+    }
+}
+
+impl DiagramSession {
+    /// Connect two places, each on a shape or on the empty page.
+    pub fn connect(
+        &mut self,
+        page: usize,
+        layer: usize,
+        from: Terminal,
+        to: Terminal,
+        look: (bool, bool),
+        label: impl Into<String>,
+    ) -> Result<u64> {
+        let p = self.pages.get(page).context("page index out of bounds")?;
+        ensure!(
+            p.layers.get(layer).is_some_and(Layer::editable),
+            "layer unavailable"
+        );
+        let label = label.into();
+        ensure!(
+            label.len() <= MAX_LABEL_BYTES,
+            "edge label exceeds size limit"
+        );
+        ensure!(
+            p.nodes.len() + p.edges.len() + p.layers.len() - 1 < MAX_CELLS_PER_PAGE,
+            "page cell limit exceeded"
+        );
+        ensure!(
+            session_text_bytes(&self.pages).saturating_add(label.len()) <= MAX_SESSION_TEXT_BYTES,
+            "session text budget exceeded"
+        );
+        p.check_terminal(from)?;
+        p.check_terminal(to)?;
+        let mut edge = p.draft(layer, from, to, look);
+        edge.label = label;
+        self.checkpoint();
+        edge.id = self.alloc_id();
+        let id = edge.id;
+        self.pages[page].edges.push(edge);
+        Ok(id)
+    }
+
+    /// Add a shape at the free end of a new connector, as one undo step. It
+    /// takes the colours of `like`, if that is a plain shape.
+    pub fn connect_new(
+        &mut self,
+        page: usize,
+        layer: usize,
+        from: Terminal,
+        (kind, bounds): (NodeKind, Box2),
+        like: Option<u64>,
+        look: (bool, bool),
+    ) -> Result<(u64, u64)> {
+        let p = self.pages.get(page).context("page index out of bounds")?;
+        p.check_terminal(from)?;
+        ensure!(
+            p.nodes.len() + p.edges.len() + p.layers.len() < MAX_CELLS_PER_PAGE,
+            "page cell limit exceeded"
+        );
+        let model = like
+            .and_then(|id| p.nodes.iter().find(|n| n.id == id))
+            .filter(|n| {
+                n.kind != NodeKind::TextBox
+                    && n.frame.is_none()
+                    && !n.group
+                    && n.cloud_style.is_none()
+                    && n.picture.is_none()
+            })
+            .cloned();
+        let node = self.insert_node(page, layer, kind, bounds, "")?;
+        if kind != NodeKind::TextBox
+            && let Some(m) = model
+            && let Some(n) = self.pages[page].nodes.last_mut()
+        {
+            n.fill = m.fill;
+            n.stroke = m.stroke;
+            n.stroke_width = m.stroke_width;
+            n.text_color = m.text_color;
+            n.font_size = m.font_size;
+            n.font_family = m.font_family;
+        }
+        let before = self.revision;
+        let edge = match self.connect(
+            page,
+            layer,
+            from,
+            Terminal::Node(node, Port::Floating),
+            look,
+            "",
+        ) {
+            Ok(edge) => edge,
+            Err(error) => {
+                self.undo();
+                return Err(error);
+            }
+        };
+        // Undo both at once: drop the step between them.
+        if self.undo_stack.back().is_some_and(|s| s.revision == before)
+            && let Some(step) = self.undo_stack.pop_back()
+        {
+            self.history_bytes = self.history_bytes.saturating_sub(step.approx_bytes);
+        }
+        Ok((edge, node))
+    }
+
+    /// Attach or detach one end. True when that changed anything.
+    pub fn set_terminal(
+        &mut self,
+        page: usize,
+        id: u64,
+        start: bool,
+        to: Terminal,
+    ) -> Result<bool> {
+        let index = self.edge_index(page, id)?;
+        self.pages[page].check_terminal(to)?;
+        let edge = &self.pages[page].edges[index];
+        if edge.terminal(start) == Some(to) {
+            return Ok(false);
+        }
+        let updated = edge.with_terminal(start, to);
+        self.checkpoint();
+        self.pages[page].edges[index] = updated;
+        Ok(true)
+    }
+
+    /// Swap the ends. The arrowheads stay where they are along the line, so
+    /// the arrow points the other way, as in draw.io.
+    pub fn reverse_edge(&mut self, page: usize, id: u64) -> Result<()> {
+        let index = self.edge_index(page, id)?;
+        self.checkpoint();
+        let e = &mut self.pages[page].edges[index];
+        std::mem::swap(&mut e.from_node, &mut e.to_node);
+        std::mem::swap(&mut e.from_point, &mut e.to_point);
+        std::mem::swap(&mut e.from_fixing, &mut e.to_fixing);
+        std::mem::swap(&mut e.local_from, &mut e.local_to);
+        e.waypoints.reverse();
+        if let Some(local) = &e.local_waypoints {
+            e.local_waypoints = Some(local.iter().rev().copied().collect());
+        }
+        Ok(())
+    }
+
+    /// Move the free ends and the bends of a connector. False when both ends
+    /// are attached and the line has no bends, so nothing can move.
+    pub fn move_edge(&mut self, page: usize, id: u64, dx: f32, dy: f32) -> Result<bool> {
+        let index = self.edge_index(page, id)?;
+        let mut e = self.pages[page].edges[index].clone();
+        let mut moved = false;
+        for (x, y) in e
+            .waypoints
+            .iter_mut()
+            .chain(e.from_point.iter_mut().filter(|_| e.from_node.is_none()))
+            .chain(e.to_point.iter_mut().filter(|_| e.to_node.is_none()))
+        {
+            *x += dx;
+            *y += dy;
+            ensure!(
+                x.is_finite() && y.is_finite() && x.abs() <= MAX_COORD && y.abs() <= MAX_COORD,
+                "connector outside canvas limits"
+            );
+            moved = true;
+        }
+        if moved {
+            e.local_from = None;
+            e.local_to = None;
+            e.local_waypoints = None;
+            self.checkpoint();
+            self.pages[page].edges[index] = e;
+        }
+        Ok(moved)
+    }
+}
