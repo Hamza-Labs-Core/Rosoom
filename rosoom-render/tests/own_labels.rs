@@ -96,6 +96,9 @@ fn a_line_never_runs_through_its_own_label() {
             "نسخة 2",
             "Send it back for review",
             "إعادة الطلب للمراجعة",
+            "Send it back\nfor review",
+            "Send it back\nfor a review\nby the group",
+            "إعادة الطلب\nللمراجعة من\nالمجموعة",
         ] {
             let (mut s, edge) = joined(kind);
             // Its own label where a new one goes, and two more on the line.
@@ -126,6 +129,41 @@ fn a_line_never_runs_through_its_own_label() {
         }
     }
     // Every case at once, so that one run tells all of them.
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// draw.io can give a further label a width, and breaks it into lines there.
+#[test]
+fn a_line_does_not_run_through_a_wrapped_label() {
+    let mut found = vec![];
+    for look in [
+        "",
+        "rosoomAutoCurve=1;curved=1;",
+        "edgeStyle=orthogonalEdgeStyle;",
+    ] {
+        for (text, lines) in [
+            ("Send it back", 2),
+            ("Send it back for review", 3),
+            ("إعادة الطلب للمراجعة", 3),
+        ] {
+            let xml = format!(
+                r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" style="{look}endArrow=classic;html=1;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="100" y="100" as="sourcePoint"/><mxPoint x="560" y="380" as="targetPoint"/></mxGeometry></mxCell><mxCell id="l" value="{text}" style="edgeLabel;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=14;" vertex="1" connectable="0" parent="e"><mxGeometry relative="1" width="60" height="60" as="geometry"><mxPoint x="-30" y="-30" as="offset"/></mxGeometry></mxCell></root></mxGraphModel>"#
+            );
+            let viewer = rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0);
+            let editor = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+            let editor = editor.pages()[0].lower().unwrap();
+            for (name, page) in [("editor", editor), ("viewer", viewer)] {
+                let label = page.items.iter().find_map(|i| match i {
+                    Item::Text(t) if t.text == text => Some(t.shaped_lines().unwrap().len()),
+                    _ => None,
+                });
+                assert!(label.is_some_and(|n| n >= lines), "{label:?} {text} {name}");
+                for hit in struck(&page) {
+                    found.push(format!("{look} in the {name}: {hit}"));
+                }
+            }
+        }
+    }
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 

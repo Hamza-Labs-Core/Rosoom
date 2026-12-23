@@ -623,8 +623,14 @@ fn edge_label(
         val(g, "width", 120.)?.max(1.),
         val(g, "height", 28.)?.max(1.),
     );
+    // A further label can have a size. A connector's own never does.
+    let sized = field(c, "edge") != Some("1")
+        && ["width", "height"]
+            .iter()
+            .all(|k| val(g, k, 0.).is_ok_and(|v| v > 0.));
     let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
-    if centered_on_line && stroke.sleek {
+    // As wide as in the editor, so that it has the same lines.
+    if !sized && stroke.sleek {
         let look = TextBox {
             text: text.clone(),
             runs: runs.clone(),
@@ -641,11 +647,6 @@ fn edge_label(
     } else {
         h = h.max(th);
     }
-    // A further label can have a size. A connector's own never does.
-    let sized = field(c, "edge") != Some("1")
-        && ["width", "height"]
-            .iter()
-            .all(|k| val(g, k, 0.).is_ok_and(|v| v > 0.));
     let bounds = if sized {
         Box2::new(a - w / 2., b - h / 2., w, h)
     } else {
