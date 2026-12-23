@@ -744,9 +744,12 @@ fn shift_keeps_a_label_on_the_line_and_escape_lets_go() {
     h.keys("x");
     h.key(Key::Return);
     let before = h.labels();
-    let (x, y) = before[0].2;
+    // It may stand beside the line, so take it where it is drawn.
+    let drawn = h.0.get_label_boxes().row_data(0).unwrap();
+    let (x, y) = (drawn.left + drawn.w / 2., drawn.top + drawn.h / 2.);
     h.press(x, y);
     h.hover(x + 60., y + 40.);
+    assert_eq!(h.0.get_held_label(), "x");
     h.key(Key::Escape);
     h.release(x + 60., y + 40.);
     assert_eq!(h.labels(), before);
