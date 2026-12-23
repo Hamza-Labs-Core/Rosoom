@@ -367,7 +367,7 @@ impl DiagramPage {
 }
 
 impl ResolvedConnector {
-    fn spots(self) -> Vec<LabelSpot> {
+    pub(super) fn spots(self) -> Vec<LabelSpot> {
         let Some(edge) = self.edge else {
             return Vec::new();
         };
