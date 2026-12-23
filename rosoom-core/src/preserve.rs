@@ -31,9 +31,18 @@ struct Wrapping {
     open: String,
     before: String,
     after: String,
+    vars: crate::placeholders::Vars,
+    locked: bool,
 }
 
 impl Around {
+    pub(crate) fn vars(&self) -> &crate::placeholders::Vars {
+        static NONE: crate::placeholders::Vars = crate::placeholders::Vars::new();
+        self.0.as_ref().map_or(&NONE, |around| &around.vars)
+    }
+    pub(crate) fn locked(&self) -> bool {
+        self.0.as_ref().is_some_and(|around| around.locked)
+    }
     pub(crate) fn capture(root: Node) -> Result<Self> {
         if !root.has_tag_name("mxfile") {
             return Ok(Self::default());
@@ -67,6 +76,8 @@ impl Around {
             open: apply(&whole[..end], edits)?,
             before,
             after,
+            vars: crate::placeholders::file_vars(root),
+            locked: matches!(root.attribute("locked"), Some("1" | "true")),
         }))))
     }
 
@@ -101,6 +112,7 @@ impl Around {
 struct Source {
     /// What stands beside the diagram inside its page.
     beside: String,
+    fields: Option<crate::placeholders::Fields>,
     model: String,
     diagram_attrs: String,
     compressed: Option<String>,
@@ -300,6 +312,9 @@ fn append_children(changes: &mut Edits, n: Node, xml: &str) -> Result<()> {
     Ok(())
 }
 impl Origin {
+    pub(crate) fn fields(&self) -> Option<&crate::placeholders::Fields> {
+        self.0.as_ref()?.fields.as_ref()
+    }
     pub(crate) fn contains_node(&self, id: u64) -> bool {
         self.0
             .as_ref()
@@ -326,6 +341,10 @@ impl Origin {
             .collect();
         Self(Some(Arc::new(Source {
             beside,
+            fields: crate::placeholders::Fields::capture(model, |cell, _| {
+                let at = cell.range().start - model.range().start;
+                keys.get(&at).cloned()
+            }),
             model: raw(model).into(),
             diagram_attrs: attrs,
             compressed: diagram

@@ -9,6 +9,7 @@ pub mod label;
 pub mod layout;
 pub mod panel;
 pub mod picture;
+mod placeholders;
 mod preserve;
 pub mod shapes;
 pub mod templates;

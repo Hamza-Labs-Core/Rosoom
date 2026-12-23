@@ -387,11 +387,25 @@ export component EditorWindow inherits Window {
     callback pick-file();
     callback open-file(string);
     in-out property <string> link-prompt;
+    /// The file is marked for reading and can be edited after asking.
+    in property <bool> file-locked;
+    private property <bool> unlocking;
+    callback edit-locked();
+    public function ask-to-edit() {
+        if root.file-locked && !root.update-installing && !root.confirm-close && !root.dialog-open { root.file-menu = false; root.unlocking = true; }
+    }
+    function end-unlocking(edit: bool) {
+        root.unlocking = false;
+        root.focus-editor();
+        if edit { root.edit-locked(); }
+    }
+    /// A question with two buttons is open over the drawing.
+    out property <bool> asking: root.link-prompt != "" || root.unlocking;
     pure callback link-at(float,float) -> string;
     callback open-link(string);
     public function open-document() {
         root.file-menu = false;
-        if root.design-open || root.templates-open || root.dialog-open || root.confirm-close || root.provider >= 0 || root.link-prompt != "" || !root.flush-composition() {return;}
+        if root.design-open || root.templates-open || root.dialog-open || root.confirm-close || root.provider >= 0 || root.asking || !root.flush-composition() {return;}
         root.error = "";
         if root.dirty {
             root.opening = true;
@@ -408,7 +422,7 @@ export component EditorWindow inherits Window {
         root.renaming = -1; root.more-tools = false; root.file-menu = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
-        root.confirm-close = false; root.opening = false; root.link-prompt = "";
+        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false;
         actions-menu.close(); root.duplicate-drag = false;
         root.paste-x = root.doc-width / 2; root.paste-y = root.doc-height / 2;
         root.fit();
@@ -762,6 +776,7 @@ export component EditorWindow inherits Window {
     // Every entry runs a command the editor already offers elsewhere.
     private property <[PaletteItem]> palette: [
         { id: 40, ar: "فتح ملف", en: "Open file", keys: "Ctrl+O" },
+        { id: 102, ar: "تحرير الملف المقفل", en: "Edit the locked file", keys: "" },
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة (.drawio / .svg / .png)", en: "Export a copy (.drawio / .svg / .png)", keys: "" },
@@ -814,7 +829,7 @@ export component EditorWindow inherits Window {
     public function open-about() { if !root.update-installing { about.show(); } }
     public function open-palette() {
         if root.templates-open {search.focus();return;}
-        if !root.design-open && !root.confirm-close && !root.dialog-open && root.link-prompt == "" && !root.update-installing { titlebar.open-palette(); }
+        if !root.design-open && !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing { titlebar.open-palette(); }
     }
     function palette-run(id: int) {
         if root.update-installing {
@@ -824,6 +839,7 @@ export component EditorWindow inherits Window {
         keys.focus();
         if id == 0 { root.quick-save(false); }
         else if id == 101 { root.save-as(); }
+        else if id == 102 { root.ask-to-edit(); }
         else if id == 1 { root.file-dialog(true); }
         else if id == 2 { if root.can-undo { root.command(Command.undo); } }
         else if id == 3 { if root.can-redo { root.command(Command.redo); } }
@@ -912,8 +928,8 @@ export component EditorWindow inherits Window {
                 if root.update-installing {
                     return reject;
                 }
-                if root.link-prompt != "" {
-                    if e.text == Key.Escape {root.close-link(false); return accept;}
+                if root.asking {
+                    if e.text == Key.Escape {if root.unlocking {root.end-unlocking(false);} else {root.close-link(false);} return accept;}
                     // The buttons still take Tab, Return and Space.
                     return e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.Return || e.text == " " ? reject : accept;
                 }
@@ -978,7 +994,7 @@ export component EditorWindow inherits Window {
                 return reject;
             }
             key-pressed(e) => {
-                if root.templates-open || root.cloud-open || root.update-installing || root.confirm-close || root.dialog-open || root.link-prompt != "" || root.has-inline-focus || root.has-composition {
+                if root.templates-open || root.cloud-open || root.update-installing || root.confirm-close || root.dialog-open || root.asking || root.has-inline-focus || root.has-composition {
                     return reject;
                 }
                 if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt {
@@ -1003,9 +1019,9 @@ export component EditorWindow inherits Window {
                 unsaved: root.dirty;
                 maximized: root.maximized;
                 installed: root.installed;
-                commands: root.templates-open || root.confirm-close || root.dialog-open || root.link-prompt != "" || root.save-warning != "" || root.update-installing ? [] : root.palette;
+                commands: root.templates-open || root.confirm-close || root.dialog-open || root.asking || root.save-warning != "" || root.update-installing ? [] : root.palette;
                 chrome(action) => { root.chrome(action); }
-                save => { if !root.confirm-close && !root.dialog-open && root.link-prompt == "" && !root.update-installing { root.file-menu = !root.file-menu; } }
+                save => { if !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing { root.file-menu = !root.file-menu; } }
                 toggle-theme => { root.toggle-theme(); if root.templates-open {root.filter-templates(root.template-group);} }
                 toggle-language => { root.toggle-language(); if root.templates-open {root.filter-templates(root.template-group);} }
                 launch(i) => { if !root.update-installing { root.launch(i); } }
@@ -1160,9 +1176,10 @@ export component EditorWindow inherits Window {
                             StateIcon { state:StateKind.custom; icon:DiagramIcons.locked; color:Tokens.ink-body; text:notice.text; }
                             notice := Text {
                                 color:Tokens.ink; font-size:12.5px; vertical-alignment:center; accessible-role:none;
-                                text:root.rtl ? "للعرض فقط: يحتوي هذا المخطط على أجزاء لا يستطيع رسوم تحريرها." : "View only: this diagram has parts Rosoom cannot edit.";
+                                text:root.file-locked ? (root.rtl ? "هذا الملف مقفل للقراءة." : "This file is locked for reading.") : root.rtl ? "للعرض فقط: يحتوي هذا المخطط على أجزاء لا يستطيع رسوم تحريرها." : "View only: this diagram has parts Rosoom cannot edit.";
                             }
                             Rectangle { horizontal-stretch:1; }
+                            if root.file-locked: Tool { label:root.rtl ? "تحرير" : "Edit"; enabled:!root.update-installing; clicked => {root.ask-to-edit();} }
                             Tool { label:root.rtl ? "فتح" : "Open"; hint:root.rtl ? "فتح ملف آخر (Ctrl+O)" : "Open another file (Ctrl+O)"; tip:self.hint; enabled:!root.update-installing; clicked => {root.open-document();} }
                         }
                         if !root.view-only: FlexboxLayout {
@@ -1778,6 +1795,29 @@ export component EditorWindow inherits Window {
                             alignment: end; spacing: 8px;
                             IconButton { icon: EditIcons.delete; destructive: true; enabled: !root.update-installing; text: root.rtl ? "تجاهل التغييرات" : "Discard changes"; clicked => { root.discard(); } }
                             Tool { primary: true; label: root.rtl ? "متابعة التحرير" : "Keep editing"; clicked => { root.confirm-close = false; root.focus-editor(); } }
+                        }
+                    }
+                }
+            }
+            if root.unlocking: Rectangle {
+                init => {cancel-unlock.take-focus();}
+                background:Tokens.scrim;
+                TouchArea {}
+                Rectangle {
+                    width:min(480px,parent.width - 24px); height:unlock.preferred-height;
+                    accessible-role:groupbox; accessible-label:unlock-title.text;
+                    x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    background:Tokens.popover; border-radius:10px; border-width:1px; border-color:Tokens.border-control;
+                    unlock := VerticalLayout {
+                        padding:16px; spacing:12px;
+                        unlock-title := Text { font-size:13.5px; font-weight:600; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
+                            text:root.rtl ? "هل تريد تحرير هذا الملف المقفل؟" : "Edit this locked file?"; }
+                        Text { font-size:12.5px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
+                            text:root.rtl ? "قُفل الملف لمنع تغييره دون قصد. يبقى مقفلًا بعد الحفظ." : "It was locked to prevent accidental changes. It stays locked after you save."; }
+                        HorizontalLayout {
+                            alignment:root.rtl ? start : end; spacing:8px;
+                            cancel-unlock := Tool { ghost:true; label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.end-unlocking(false);} }
+                            Tool { primary:true; label:root.rtl ? "تحرير الملف" : "Edit file"; clicked => {root.end-unlocking(true);} }
                         }
                     }
                 }

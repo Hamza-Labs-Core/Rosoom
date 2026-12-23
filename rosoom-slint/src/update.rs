@@ -913,7 +913,7 @@ impl UpdateHost for EditorWindow {
         self.get_has_composition()
     }
     fn has_open_dialog(&self) -> bool {
-        self.get_dialog_open() || self.get_confirm_close() || !self.get_link_prompt().is_empty()
+        self.get_dialog_open() || self.get_confirm_close() || self.get_asking()
     }
     fn flush_before_update(&self) -> bool {
         self.invoke_flush_composition()
