@@ -520,6 +520,9 @@ export component EditorWindow inherits Window {
     in-out property <string> error;
     in property <string> doc-name;
     in property <string> kubernetes-license;
+    in property <string> app-version;
+    /// Copies the app name and version; false when the clipboard refuses.
+    callback copy-version() -> bool;
     in property <bool> simplified;
     in property <bool> label-formatting-lost;
     in-out property <string> default-save-path;
@@ -879,7 +882,9 @@ export component EditorWindow inherits Window {
     // Credits and licences.
     about := PopupWindow {
         x: (root.width - self.width)/2; y: (root.height - self.height)/2;
-        width: min(460px,root.width); height: min(420px,root.height);
+        width: min(460px,root.width); height: min(456px,root.height);
+        // Stays open after a click inside, to show that the version was copied.
+        close-policy: close-on-click-outside;
         Rectangle { background: Tokens.popover; border-width: 1px; border-color: Tokens.border-control; border-radius: 10px; }
         VerticalLayout {
             padding: 16px;
@@ -889,6 +894,30 @@ export component EditorWindow inherits Window {
                 font-size: 20px;
                 horizontal-alignment: Tokens.rtl ? right : left;
                 color: Tokens.ink;
+            }
+            Rectangle {
+                property <string> copied;
+                height: 28px;
+                version := Text {
+                    x: Tokens.rtl ? parent.width - self.width : 0px;
+                    text: (Tokens.rtl ? "الإصدار " : "Version ") + root.app-version;
+                    color: Tokens.ink;
+                }
+                copy := IconButton {
+                    x: Tokens.rtl ? version.x - self.width - 4px : version.width + 4px;
+                    icon: EditIcons.copy;
+                    text: Tokens.rtl ? "نسخ رقم الإصدار" : "Copy version";
+                    clicked => {
+                        parent.copied = root.copy-version()
+                            ? (Tokens.rtl ? "تم النسخ" : "Copied")
+                            : (Tokens.rtl ? "تعذّر النسخ" : "Could not copy");
+                    }
+                }
+                Text {
+                    x: Tokens.rtl ? copy.x - self.width - 4px : copy.x + copy.width + 4px;
+                    text: parent.copied;
+                    color: Tokens.ink-body;
+                }
             }
             AboutSlint {}
             Text {

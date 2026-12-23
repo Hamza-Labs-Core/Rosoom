@@ -460,6 +460,22 @@ fn editor_about_opens_from_the_command_field_and_checks_for_updates() {
             );
             key(ui.window(), Key::Return);
             pump();
+            // The version is shown, and copying it leaves the dialog open. The
+            // test answers for the clipboard, which belongs to the computer.
+            let (version, copy, copied, failed) = if rtl {
+                ("الإصدار ", "نسخ رقم الإصدار", "تم النسخ", "تعذّر النسخ")
+            } else {
+                ("Version ", "Copy version", "Copied", "Could not copy")
+            };
+            let version = format!("{version}{}", env!("CARGO_PKG_VERSION"));
+            assert!(find(ui.window(), &version).is_some(), "{version}");
+            for (works, answer) in [(true, copied), (false, failed)] {
+                ui.on_copy_version(move || works);
+                assert!(find(ui.window(), answer).is_none(), "{answer}");
+                click(ui.window(), copy);
+                pump();
+                assert!(find(ui.window(), answer).is_some(), "{answer}");
+            }
             // The dialog's own button starts the check and closes the dialog.
             click(ui.window(), &t.get_check_for_updates());
             wait_until(Duration::from_secs(5), || {
