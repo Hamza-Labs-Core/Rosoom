@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! No connector that is drawn here runs through a label of its own.
+#![cfg(feature = "bundled-fonts")]
 use rosoom_core::{
     Box2, Item, Page, Transform,
     edit::{DiagramSession, NodeKind, Place, Port, RouteKind, Terminal},
