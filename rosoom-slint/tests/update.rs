@@ -469,6 +469,10 @@ fn editor_about_opens_from_the_command_field_and_checks_for_updates() {
             };
             let version = format!("{version}{}", env!("CARGO_PKG_VERSION"));
             assert!(find(ui.window(), &version).is_some(), "{version}");
+            // The licence has room to be read, above the buttons.
+            let licence = find(ui.window(), "Kubernetes · Apache 2.0").unwrap();
+            let check = find(ui.window(), &t.get_check_for_updates()).unwrap();
+            assert!(check.1 - licence.1 > 70., "{licence:?} {check:?}");
             for (works, answer) in [(true, copied), (false, failed)] {
                 ui.on_copy_version(move || works);
                 assert!(find(ui.window(), answer).is_none(), "{answer}");

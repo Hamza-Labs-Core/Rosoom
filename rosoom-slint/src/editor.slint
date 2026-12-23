@@ -6,7 +6,7 @@ import {
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase,
 } from "@maktab-kit/kit.slint";
-import { AboutSlint, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
 import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
@@ -825,7 +825,12 @@ export component EditorWindow inherits Window {
         { id: 34, ar: "التحقق من وجود تحديثات", en: "Check for updates", keys: "" },
         { id: 39, ar: "حول رسوم", en: "About Rosoom", keys: "" },
     ];
-    public function open-about() { if !root.update-installing { about.show(); } }
+    public function open-about() {
+        if root.update-installing { return; }
+        // Slint's own widgets in there follow the computer unless told.
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+        about.show();
+    }
     public function open-palette() {
         if root.templates-open {search.focus();return;}
         if !root.design-open && !root.confirm-close && !root.dialog-open && root.link-prompt == "" && !root.update-installing { titlebar.open-palette(); }
@@ -919,7 +924,11 @@ export component EditorWindow inherits Window {
                     color: Tokens.ink-body;
                 }
             }
-            AboutSlint {}
+            // Small enough to leave room for the licence.
+            Rectangle {
+                height: 140px;
+                AboutSlint { width: 200px; height: 100%; }
+            }
             Text {
                 text: Tokens.rtl ? "أيقونات Kubernetes · رخصة Apache 2.0" : "Kubernetes icons · Apache License 2.0";
                 horizontal-alignment: Tokens.rtl ? right : left;
