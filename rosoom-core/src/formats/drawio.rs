@@ -336,7 +336,8 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         Some("bottom") => b.h,
         _ => 0.,
     };
-    // Move the text instead of shrinking its box, so a small label keeps its lines.
+    // Move the text down or up instead of shrinking its box, so a small label
+    // keeps its lines.
     // Rosoom's own frames place their title themselves.
     if !st.contains_key("rosoomFrame") && !matches!(st.get("overflow"), Some(&("fill" | "width"))) {
         let spacing = if st.contains_key("spacing") {
@@ -344,11 +345,14 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         } else {
             sheet::SPACING
         };
-        t.bounds.x += match t.align {
-            Align::Left => spacing,
-            Align::Right => -spacing,
-            _ => 0.,
-        };
+        if t.align != Align::Center {
+            // The far side stays where it is: that is where long text is cut.
+            let side = spacing.min(t.bounds.w / 4.);
+            t.bounds.w -= side;
+            if t.align == Align::Left {
+                t.bounds.x += side;
+            }
+        }
         t.bounds.y += match t.anchor {
             Anchor::Top => spacing + sheet::SPACE_ABOVE,
             Anchor::Bottom => -spacing - sheet::SPACE_BELOW,

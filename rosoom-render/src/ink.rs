@@ -14,12 +14,12 @@ fn expand_rect(acc: Option<sk::Rect>, r: sk::Rect) -> Option<sk::Rect> {
     })
 }
 
-fn pad_rect(r: sk::Rect, pad: f32) -> Option<sk::Rect> {
+fn pad_rect(r: sk::Rect, before: f32, after: f32) -> Option<sk::Rect> {
     sk::Rect::from_ltrb(
-        r.left() - pad,
-        r.top() - pad,
-        r.right() + pad,
-        r.bottom() + pad,
+        r.left() - before,
+        r.top() - before,
+        r.right() + after,
+        r.bottom() + after,
     )
 }
 
@@ -110,12 +110,7 @@ fn items_bounds(
                     } else {
                         pad
                     };
-                    sk::Rect::from_ltrb(
-                        r.left() - pad,
-                        r.top() - pad,
-                        r.right() + after,
-                        r.bottom() + after,
-                    )
+                    pad_rect(r, pad, after)
                 } else {
                     (!matches!(s.fill, None | Some(Fill::Solid([_, _, _, 0])))).then_some(r)
                 }

@@ -159,20 +159,18 @@ fn a_recoloured_line_keeps_its_label_ink() {
 fn text_keeps_the_distance_drawio_gives_it() {
     // Centred text has the same space on both sides, so it stays in the middle.
     for (style, x, y) in [
-        ("ellipse;align=center;verticalAlign=middle;", 0., 0.),
-        ("ellipse;align=left;verticalAlign=top;", 2., 7.),
-        ("ellipse;align=right;verticalAlign=bottom;", -2., -3.),
-        ("ellipse;align=left;verticalAlign=top;spacing=0;", 0., 5.),
-        (
-            "ellipse;align=left;verticalAlign=top;overflow=fill;",
-            0.,
-            0.,
-        ),
+        ("align=center;verticalAlign=middle;", 0., 0.),
+        ("align=left;verticalAlign=top;", 2., 7.),
+        ("align=right;verticalAlign=bottom;", 0., -3.),
+        ("align=left;verticalAlign=top;spacing=0;", 0., 5.),
+        ("align=left;verticalAlign=top;overflow=fill;", 0., 0.),
     ] {
         for look in looks(&file(&format!(r#" style="{style}""#), "")) {
             let b = look.shape_text.bounds;
             assert_eq!((b.x, b.y), (40. + x, 40. + y), "{style}");
-            assert_eq!((b.w, b.h), (120., 60.), "a small label keeps its lines");
+            let side = f32::from(style.ends_with("top;") || style.ends_with("bottom;")) * 2.;
+            assert_eq!(b.w, 120. - side, "{style}");
+            assert_eq!(b.h, 60., "a small label keeps its lines");
         }
     }
 }
