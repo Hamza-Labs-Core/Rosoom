@@ -12,6 +12,10 @@ use slint::{ComponentHandle, LogicalPosition, PhysicalSize};
 use std::{path::Path, time::Duration};
 
 fn save(ui: &impl ComponentHandle, path: &Path) {
+    save_checked(ui, path, || {});
+}
+
+fn save_checked(ui: &impl ComponentHandle, path: &Path, check: impl FnOnce()) {
     capture(ui, path);
     let name = path.file_stem().unwrap().to_str().unwrap();
     if name.starts_with("editor-") {
@@ -26,6 +30,7 @@ fn save(ui: &impl ComponentHandle, path: &Path) {
             size: double.to_logical(2.),
         });
         capture(ui, &path.with_file_name(format!("{name}@2x.png")));
+        check();
         window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1. });
         window.set_size(size);
     }
@@ -81,14 +86,7 @@ fn screenshots() {
     };
     let dir = Path::new(&dir);
     std::fs::create_dir_all(dir).unwrap();
-    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions {
-            mock_time: true,
-            threading: false,
-            renderer_name: Some("software".into()),
-        },
-    )))
-    .unwrap();
+    init_renderer();
     // Tests run in the crate folder; the example drawing is in the repository.
     std::env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap();
 
@@ -135,9 +133,14 @@ fn screenshots() {
                 } else {
                     277.
                 });
-                save(
+                save_checked(
                     &ui,
                     &dir.join(format!("editor-{locale}{detail}-{theme}.png")),
+                    || {
+                        if detail_view && !dark && !rtl {
+                            check_detail_pixels(&ui);
+                        }
+                    },
                 );
             }
             ui.invoke_fit();
@@ -195,4 +198,234 @@ fn screenshots() {
         save(&ui, &dir.join("viewer-ar-light-tooltip.png"));
     }
     ui.hide().unwrap();
+}
+
+// Compare the actual composited title and subtitle with a native-resolution
+// direct render. Exclude the selection overlay and rounded corners.
+fn check_detail_pixels(ui: &rosoom_slint::EditorWindow) {
+    use rosoom_core::{Transform, edit::DiagramSession};
+    let session =
+        DiagramSession::from_drawio(include_bytes!("../../docs/light/Contract_approval.drawio"))
+            .unwrap();
+    let page = session.pages()[0].lower().unwrap();
+    let scale = 1.924 * 2.;
+    let (left, top) = (
+        (412_f32 * scale).round() as i32,
+        (234_f32 * scale).round() as i32,
+    );
+    let (w, h) = (710, 250);
+    let direct = rosoom_render::render_surface(
+        &page,
+        w,
+        h,
+        Transform::from_row(scale, 0., 0., scale, -(left as f32), -(top as f32)),
+        &rosoom_render::LocalText,
+        &|| false,
+        true,
+    )
+    .unwrap();
+    let shot = ui.window().take_snapshot().unwrap();
+    let x = ((ui.get_sheet_x() * 2.).round() as i32 + left) as usize;
+    let y = ((ui.get_sheet_y() * 2.).round() as i32 + top) as usize;
+    let mut mismatches = 0;
+    let mut ink = 0;
+    for (i, pixel) in direct.pixmap.pixels().iter().enumerate() {
+        let index = (y + i / w as usize) * shot.width() as usize + x + i % w as usize;
+        let actual = shot.as_slice()[index];
+        ink += usize::from(pixel.red() < 180);
+        mismatches += usize::from(
+            actual.r.abs_diff(pixel.red()) > 3
+                || actual.g.abs_diff(pixel.green()) > 3
+                || actual.b.abs_diff(pixel.blue()) > 3,
+        );
+    }
+    assert!(
+        ink > 1000 && mismatches < ink / 100,
+        "{mismatches} pixels differ for {ink} ink pixels"
+    );
+}
+
+#[path = "../../rosoom-core/tests/support/labels.rs"]
+mod labels;
+
+fn init_renderer() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
+    )))
+    .unwrap();
+}
+
+#[test]
+#[ignore = "writes the offline cloud panel previews"]
+fn cloud_panel() {
+    use rosoom_core::edit::DiagramSession;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    let work = dir.join(format!("cloud-{}", std::process::id()));
+    std::fs::create_dir(&work).unwrap();
+    init_renderer();
+    for (locale, rtl, file, source) in [
+        (
+            "ar",
+            true,
+            "الطلبات.drawio",
+            include_str!("../../docs/orders-ar.drawio"),
+        ),
+        (
+            "en",
+            false,
+            "Orders.drawio",
+            include_str!("../../docs/orders-en.drawio"),
+        ),
+    ] {
+        let drawing = source
+            .replace("value=\"بوابة الدخول\"", "value=\"Ingress\"")
+            .replace("value=\"خدمة الطلبات\"", "value=\"Service\"")
+            .replace("value=\"النشر\"", "value=\"Deployment\"");
+        let doc = DiagramSession::from_drawio(drawing.as_bytes()).unwrap();
+        let (x, y) = doc.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.label == "Pod 01")
+            .unwrap()
+            .bounds
+            .center();
+        let path = work.join(file);
+        std::fs::write(&path, drawing).unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        ui.window().set_size(PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
+        ui.set_rtl(rtl);
+        ui.invoke_pointer(Gesture::Down, x, y, false);
+        ui.invoke_pointer(Gesture::Up, x, y, false);
+        assert_eq!(ui.get_selection().label.as_str(), "Pod 01");
+        ui.set_cloud_open(true);
+        // The editor registers its Alexandria faces at startup. Verify the actual
+        // capture document here as well as the unmodified files in render tests.
+        let issues = labels::label_issues(&doc);
+        assert!(issues.is_empty(), "{}", issues.join("\n"));
+        // Keep both outer borders visible in the 900 px canvas.
+        ui.set_zoom(0.75);
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            for (view, filter, query, provider) in [
+                ("bundled", 0, "", -1),
+                ("search", 1, "kubernetes", -1),
+                ("aws", 2, "", -1),
+                ("terms", 2, "", 0),
+            ] {
+                ui.set_provider(provider);
+                ui.set_cloud_filter(filter);
+                ui.set_cloud_query(Default::default());
+                ui.invoke_search_cloud(Default::default());
+                if !query.is_empty() {
+                    for c in query.chars() {
+                        ui.window()
+                            .dispatch_event(WindowEvent::KeyPressed { text: c.into() });
+                        ui.window()
+                            .dispatch_event(WindowEvent::KeyReleased { text: c.into() });
+                    }
+                    assert_eq!(ui.get_cloud_query().as_str(), query);
+                }
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-cloud-{view}-{theme}.png")),
+                );
+            }
+        }
+        ui.hide().unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+    std::fs::remove_dir(work).unwrap();
+}
+
+#[test]
+#[ignore = "writes bilingual layout and theme previews"]
+fn design45() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("ar", true, "اعتماد_العقود.drawio"),
+        ("en", false, "Contract_approval.drawio"),
+    ] {
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(if dark { "../docs" } else { "../docs/light" })
+                .join(name);
+            let ui = editor(Some(&path)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1110, 609));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            for (theme, tools) in [
+                (false, &["ltr", "rtl", "top", "tree", "org"][..]),
+                (true, &["cyan", "indigo", "emerald"][..]),
+            ] {
+                ui.invoke_open_design(theme);
+                for (i, tool) in tools.iter().enumerate() {
+                    ui.invoke_preview_design(i as i32, dark);
+                    assert!(
+                        ui.get_design_message().is_empty(),
+                        "{}",
+                        ui.get_design_message()
+                    );
+                    capture(&ui, &dir.join(format!("{locale}-{mode}-{tool}.png")));
+                }
+                ui.invoke_close_design();
+            }
+            capture(&ui, &dir.join(format!("{locale}-{mode}-editor.png")));
+            ui.hide().unwrap();
+        }
+    }
+}
+
+#[test]
+fn design_layout_labels_clear_ink() {
+    use rosoom_core::{edit::DiagramSession, layout::Layout::*};
+    let mut errors = vec![];
+    for bytes in [
+        include_bytes!("../../docs/Contract_approval.drawio").as_slice(),
+        include_bytes!("../../docs/اعتماد_العقود.drawio").as_slice(),
+    ] {
+        for layout in [LeftToRight, RightToLeft, TopDown, Tree, Organization] {
+            let mut doc = DiagramSession::from_drawio(bytes).unwrap();
+            doc.auto_layout(0, layout).unwrap();
+            if matches!(layout, LeftToRight | RightToLeft) {
+                use rosoom_core::Item;
+                let mut layer = doc.pages()[0].lower().unwrap();
+                layer.background = None;
+                let items = std::mem::take(&mut layer.items);
+                for pair in items.windows(2) {
+                    if let [Item::Connector { stroke, .. }, Item::Text(t)] = pair
+                        && t.text == "نعم"
+                    {
+                        layer.items = vec![pair[1].clone()];
+                        let ink =
+                            rosoom_render::ink_bounds(&layer, &rosoom_render::LocalText).unwrap();
+                        let gap = stroke.label_gap.unwrap();
+                        assert!(
+                            ink.left() - gap.x >= 4. && gap.x + gap.w - ink.right() >= 4.,
+                            "{ink:?} {gap:?}"
+                        );
+                    }
+                }
+            }
+            for issue in labels::label_issues(&doc) {
+                errors.push(format!("{layout:?} {issue}"));
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
 }

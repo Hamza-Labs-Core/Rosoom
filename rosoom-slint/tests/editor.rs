@@ -16,6 +16,30 @@ fn click(ui: &EditorWindow, x: f32, y: f32, shift: bool) {
 }
 
 #[test]
+fn formatting_warning_follows_output_format_in_both_dialogs() {
+    let ui = window();
+    ui.set_rtl(false);
+    for (export, path, warn) in [
+        (false, "save.drawio", true),
+        (true, "copy.DrAwIo", true),
+        (true, "copy.drawio.svg", false),
+        (true, "copy.png", false),
+    ] {
+        ui.set_default_save_path(path.into());
+        ui.set_default_export_path(path.into());
+        ui.invoke_file_dialog(export);
+        ui.set_label_formatting_lost(true);
+        assert_eq!(
+            ui.get_file_hint().contains("embedded links"),
+            warn,
+            "{path}"
+        );
+        ui.set_label_formatting_lost(false);
+        assert!(!ui.get_file_hint().contains("embedded links"));
+    }
+}
+
+#[test]
 fn edit_and_history() {
     let ui = window();
     assert!(!ui.get_dirty());
@@ -260,7 +284,12 @@ fn connector_style_survives_drawio_and_svg() {
         reopened.resolve_edge_points(0, edge.id)
     );
     let svg = write::write_svg(&reopened, 0).unwrap();
-    assert!(svg.contains("<polygon ") && svg.contains("<polyline ") && svg.contains("#2686eb"));
+    assert!(
+        !svg.contains("marker")
+            && svg.contains(r##"fill="#2686eb""##)
+            && svg.matches(r##"stroke="#2686eb""##).count() >= 2,
+        "expected filled diamond start head + stroked open end head & shaft in #2686eb: {svg}"
+    );
     rosoom_core::parse(svg.as_bytes()).unwrap();
     session.delete_node(0, a).unwrap();
     let detached = write::write_drawio(&session).unwrap();
@@ -748,6 +777,10 @@ fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
     for (width, height, percent, raster_width) in [(1440, 900, 95, 962), (1024, 700, 54, 546)] {
         ui.window().set_size(PhysicalSize::new(width, height));
         ui.invoke_fit();
+        // This backend has no event loop to deliver the asynchronous fit.
+        // Render the final geometry now. zoom_worker tests interactive delivery.
+        ui.set_zoom_preview(false);
+        ui.invoke_refresh_view();
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
         assert_eq!(ui.get_zoom_percent(), percent);
         assert_eq!(ui.get_frame().size().width, raster_width);
@@ -771,4 +804,236 @@ fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
         assert_eq!(ui.get_zoom_percent(), 100);
         assert_eq!(ui.get_scale(), 1.);
     }
+}
+
+#[test]
+fn zoom_clips_at_native_resolution_across_monitors() {
+    use slint::{PhysicalSize, platform::WindowEvent};
+    i_slint_backend_testing::init_no_event_loop();
+    let path = std::env::temp_dir().join(format!("zoom-test-{}.drawio", std::process::id()));
+    fs::write(
+        &path,
+        r##"<mxGraphModel pageWidth="1010" pageHeight="700"><root>
+        <mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="2" parent="1" vertex="1" style="fillColor=#ff0000;strokeColor=none;">
+        <mxGeometry x="481" y="330" width="48" height="40" as="geometry"/>
+        </mxCell></root></mxGraphModel>"##,
+    )
+    .unwrap();
+    let ui = editor(Some(&path)).unwrap();
+    fs::remove_file(path).unwrap();
+    ui.show().unwrap();
+    click(&ui, 505., 350., false);
+    for dpi in [1., 1.25, 1.5, 2.] {
+        ui.window()
+            .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: dpi });
+        for (zoom, pan, width) in [
+            (0.1, 0., 1024.),
+            (1., 0., 1100.),
+            (1.924, 73.25, 1440.),
+            (8., -48.5, 1024.),
+            (8., 65., 1152.),
+        ] {
+            let size = PhysicalSize::new((width * dpi) as u32, (720. * dpi) as u32);
+            ui.window().set_size(size);
+            ui.window().dispatch_event(WindowEvent::Resized {
+                size: size.to_logical(dpi),
+            });
+            ui.set_zoom(zoom);
+            ui.set_pan_x(pan);
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+            let scale = dpi * zoom;
+            let page = (1010. * scale).round();
+            let stage = (width - 406.) * dpi;
+            let offset = ((stage - page) / 2. + pan * dpi).round();
+            let left = (-offset).max(0.);
+            let visible = page.min(stage.round() - offset) - left;
+            let tile = ui.get_tiles().row_data(0).unwrap();
+            let crop = ui.get_crop();
+            assert_eq!(crop.left, left as i32);
+            assert_eq!(crop.w, visible as i32);
+            assert!(tile.left <= crop.left && tile.top <= crop.top);
+            assert!(tile.left + tile.art.size().width as i32 >= crop.left + crop.w);
+            assert!(tile.top + tile.art.size().height as i32 >= crop.top + crop.h);
+            let selection = ui.get_boxes().row_data(0).unwrap();
+            // Measure the rendered shape independently of the overlay. Half
+            // coverage locates the edge to the nearest physical pixel.
+            let pixels = tile.art.to_rgba8_premultiplied().unwrap();
+            let row = pixels
+                .as_slice()
+                .chunks_exact(pixels.width() as usize)
+                .nth(pixels.height() as usize / 2)
+                .unwrap();
+            let start = row.iter().position(|p| p.a >= 128).unwrap();
+            let end = row.iter().rposition(|p| p.a >= 128).unwrap() + 1;
+            for (edge, actual) in [(selection.left, start), (selection.left + selection.w, end)] {
+                let frame = edge * ui.get_scale() * dpi;
+                assert!(
+                    (frame - (actual as f32 + tile.left as f32)).abs() <= 0.501,
+                    "zoom {zoom} at {dpi}: expected {frame}, got {actual} + {}",
+                    tile.left
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn pan_reuses_tiles_until_the_view_leaves_the_margin() {
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.set_zoom(8.);
+    let pan = |x| {
+        ui.set_pan_x(x);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(17));
+        ui.get_tiles()
+    };
+    let initial = pan(0.);
+    assert!(initial == pan(64.));
+    assert!(initial != pan(400.));
+}
+
+#[test]
+fn cached_pixels_follow_document_history_page_theme_language_and_scale() {
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1024, 700));
+    ui.invoke_refresh_view();
+    let mut last = ui.get_tiles();
+    let mut replaced = |label| {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+        let current = ui.get_tiles();
+        assert!(last != current, "stale pixels after {label}");
+        last = current;
+    };
+    ui.invoke_insert(0);
+    replaced("edit");
+    ui.invoke_command(Command::Undo);
+    replaced("undo");
+    ui.invoke_command(Command::Redo);
+    replaced("redo");
+    ui.invoke_toggle_theme();
+    replaced("theme");
+    ui.invoke_toggle_language();
+    replaced("language");
+    ui.invoke_command(Command::AddPage);
+    replaced("add page");
+    ui.invoke_switch_page(0);
+    replaced("switch page");
+    ui.set_zoom(2.);
+    replaced("scale");
+}
+
+#[test]
+fn cloud_panel_keeps_the_active_layer_and_rejects_locked_placement() {
+    let ui = window();
+    ui.invoke_layer_action(1, 0, "Operations".into());
+    assert_eq!(ui.get_layer(), 1);
+    ui.set_cloud_open(true);
+    for query in ["kubernetes pod", "s3"] {
+        ui.invoke_search_cloud(query.into());
+        assert!(ui.get_cloud_tiles().row_count() > 0);
+        ui.invoke_place_cloud(0);
+        assert!(ui.get_error().is_empty());
+        assert!(ui.get_cloud_open());
+        assert_eq!(ui.get_layer(), 1);
+    }
+    assert_eq!(ui.get_nodes(), 2);
+    ui.invoke_layer_action(1, 2, Default::default());
+    ui.invoke_place_cloud(0);
+    assert!(!ui.get_error().is_empty());
+    assert_eq!(ui.get_nodes(), 2);
+}
+
+#[test]
+fn only_official_logos_ignore_rotation_in_a_mixed_selection() {
+    i_slint_backend_testing::init_no_event_loop();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/orders-en.drawio");
+    let doc =
+        rosoom_core::edit::DiagramSession::from_drawio(&std::fs::read(&path).unwrap()).unwrap();
+    let point = |name: &str| {
+        doc.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.label == name)
+            .unwrap()
+            .bounds
+            .center()
+    };
+    let (x, y) = point("Pod 01");
+    let (a, b) = point("Customers");
+    let ui = editor(Some(&path)).unwrap();
+    click(&ui, x, y, false);
+    assert!(ui.get_selection().official_logo);
+    assert_eq!(
+        ui.get_selection().resource_type.as_str(),
+        "Kubernetes · Pod"
+    );
+    ui.invoke_edit(Field::Rotation, "30".into());
+    assert_eq!(ui.get_selection().angle, 0.);
+    click(&ui, a, b, false);
+    click(&ui, x, y, true);
+    assert!(!ui.get_selection().official_logo);
+    ui.invoke_edit(Field::Rotation, "30".into());
+    assert_eq!(ui.get_selection().angle, 30.);
+    click(&ui, x, y, false);
+    assert_eq!(ui.get_selection().angle, 0.);
+    click(&ui, a, b, false);
+    assert_eq!(ui.get_selection().angle, 30.);
+    ui.invoke_command(Command::Undo);
+    click(&ui, a, b, false);
+    assert_eq!(ui.get_selection().angle, 0.);
+}
+
+#[test]
+fn arrange_and_theme_commands_preview_cancel_and_undo() {
+    use slint::platform::Key;
+    let ui = window();
+    ui.set_rtl(false);
+    let key = |k: Key| keys(&ui, &String::from(char::from(k)));
+    run_command(&ui, "arrange", true);
+    assert!(ui.get_design_open() && ui.get_design_message().contains("Nothing to arrange"));
+    key(Key::Escape);
+    assert!(!ui.get_design_open() && !ui.get_dirty());
+    ui.invoke_insert(0);
+    ui.invoke_insert(1);
+    ui.invoke_command(Command::Select);
+    let dir = std::env::temp_dir().join(format!("rosoom-design-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let save = |name: &str| {
+        let file = dir.join(name);
+        ui.invoke_write_file(file.to_str().unwrap().into(), true);
+        let data = fs::read(&file).unwrap();
+        fs::remove_file(file).unwrap();
+        data
+    };
+    let initial = save("before.drawio");
+    for (theme, query) in [(false, "arrange"), (true, "diagram theme")] {
+        run_command(&ui, query, true);
+        assert!(
+            ui.get_design_open() && ui.get_design_message().is_empty(),
+            "{}",
+            ui.get_design_message()
+        );
+        assert_eq!(ui.get_design_theme(), theme);
+        key(Key::DownArrow);
+        assert_eq!(ui.get_design_index(), 1);
+        key(Key::Escape);
+        assert!(!ui.get_design_open());
+        assert_eq!(initial, save(&format!("cancel-{theme}.drawio")));
+        ui.invoke_open_design(theme);
+        key(Key::Return);
+        assert!(!ui.get_design_open(), "{}", ui.get_design_message());
+        assert_ne!(initial, save(&format!("after-{theme}.drawio")));
+        ui.invoke_command(Command::Undo);
+        assert_eq!(initial, save(&format!("undo-{theme}.drawio")));
+    }
+    ui.set_rtl(true);
+    run_command(&ui, "ترتيب الأشكال", true);
+    assert!(ui.get_design_open());
+    assert_eq!(ui.get_design_index(), 1);
+    key(Key::Escape);
+    run_command(&ui, "ألوان المخطط", true);
+    assert!(ui.get_design_theme() && ui.get_design_open());
+    key(Key::Escape);
+    fs::remove_dir(dir).unwrap();
 }

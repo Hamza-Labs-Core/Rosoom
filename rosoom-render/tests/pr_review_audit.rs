@@ -91,7 +91,21 @@ fn check1_roundtrip_preservation() {
         .unwrap()
         .replace("x=\"300\" y=\"160\"", "x=\"315\" y=\"170\"");
     assert!(saved.contains(&expected), "{saved}");
-    assert!(saved.contains(inner_page2));
+    let untouched =
+        format!(r#"<diagram id="d-comp-2" name="CompressedPage">{compressed}</diagram>"#);
+    assert!(saved.contains(&untouched));
+    let mut edited = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    edited
+        .move_node(1, edited.pages()[1].nodes[0].id, 5., 7.)
+        .unwrap();
+    let changed = write_drawio(&edited).unwrap();
+    assert!(changed.contains(&inner_page2.replace(r#"x="20" y="20""#, r#"x="25" y="27""#)));
+    if let Some(dir) = std::env::var_os("ROSOOM_COMPARE_PAGES") {
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("original-compression.drawio"), &saved).unwrap();
+        std::fs::write(dir.join("after-edit.drawio"), changed).unwrap();
+    }
     let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
     let child = &again.pages()[0]
         .nodes
@@ -252,13 +266,24 @@ fn rich_text_survives_unusual_markup() {
     assert_eq!((t.runs[0].size, t.runs[1].size), (Some(16.), Some(24.)));
 }
 #[test]
-fn raw_markup_counts_toward_text_limit() {
+fn markup_and_visible_text_have_separate_limits() {
     let mut xml = String::from("<mxGraphModel><root>");
     for id in 0..40 {
         xml.push_str(&format!(r#"<mxCell id="v{id}" vertex="1" style="html=1;" value="&lt;span title='{}'&gt;&lt;/span&gt;"><mxGeometry width="90" height="70"/></mxCell>"#,"x".repeat(14000)));
     }
     xml.push_str("</root></mxGraphModel>");
-    assert!(DiagramSession::from_drawio(xml.as_bytes()).is_err());
+    // The original source fits the XML budget and contains no visible text.
+    let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(session.pages()[0].nodes.len(), 40);
+    let visible = xml
+        .replace(
+            "&gt;&lt;/span&gt;",
+            &format!("&gt;{}&lt;/span&gt;", "y".repeat(3500)),
+        )
+        .replace(&"x".repeat(14000), "x");
+    assert!(DiagramSession::from_drawio(visible.as_bytes()).is_err());
+    let oversized = xml.replace(&"x".repeat(14000), &"x".repeat(60000));
+    assert!(DiagramSession::from_drawio(oversized.as_bytes()).is_err());
 }
 
 #[test]

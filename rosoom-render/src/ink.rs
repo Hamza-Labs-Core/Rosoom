@@ -48,55 +48,19 @@ fn connector(points: &[(f32, f32)], s: &Stroke, marker_margin: bool) -> Option<s
         };
         include(x, y, s.width * 0.5 + pad.max(1.));
     }
-    let first = points[0];
-    let last = *points.last()?;
-    for (enabled, kind, (x, y), other) in [
-        (
-            s.start_arrow,
-            s.start_kind,
-            first,
-            points.iter().find(|&&p| p != first),
-        ),
-        (
-            s.end_arrow,
-            s.end_kind,
-            last,
-            points.iter().rev().find(|&&p| p != last),
-        ),
-    ] {
-        if !enabled {
-            continue;
-        }
-        let Some(&(a, b)) = other else { continue };
-        let size = s.arrow_size.clamp(0.5, 32.) * s.width;
-        let scale = size / (x - a).hypot(y - b);
-        let (dx, dy) = ((x - a) * scale, (y - b) * scale);
-        if kind == Arrow::Oval {
-            include(x - 0.5 * dx, y - 0.5 * dy, size * 0.5);
-            continue;
-        }
-        let mut at = |u: f32, v: f32| {
-            include(
-                x + u * dx - v * dy,
-                y + u * dy + v * dx,
-                if kind == Arrow::Open || !kind.cardinality().is_empty() {
-                    s.width / 2.
-                } else {
-                    0.
-                },
-            )
-        };
-        if !kind.cardinality().is_empty() {
-            for &(u, v) in kind.cardinality().iter().flatten() {
-                at(u, v);
+    // The route margin alone can clip custom heads and curved shafts.
+    // Use the same painted paths as the renderer, including hollow markers.
+    if let Ok(built) = cached_build_connector(points, s, None) {
+        for (paths, pad) in [
+            (&built.shaft_paths, s.width * 0.5),
+            (&built.head_strokes, built.head_stroke_width * 0.5),
+            (&built.head_fills, 0.0),
+        ] {
+            for path in paths {
+                let b = path.compute_tight_bounds().unwrap_or_else(|| path.bounds());
+                include(b.left(), b.top(), pad);
+                include(b.right(), b.bottom(), pad);
             }
-            continue;
-        }
-        for side in [-1., 1.] {
-            at(-0.43f32.cos(), side * 0.43f32.sin());
-        }
-        if kind == Arrow::Diamond {
-            at(-1.8, 0.);
         }
     }
     sk::Rect::from_ltrb(left, top, right, bottom)

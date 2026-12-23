@@ -33,6 +33,7 @@ fn normalize(s: &str) -> String {
 }
 fn aliases(key: &str) -> &'static str {
     match key {
+        "star" => "mxgraph.basic.star",
         "rectangle" => "box square rounded",
         "ellipse" => "circle oval",
         "rhombus" => "flowchart decision",
@@ -224,6 +225,9 @@ mod tests {
     #[test]
     fn grouped() {
         assert_eq!(search("إِطَار", Some("UML"), &[], &[]).len(), 1);
+        assert!(
+            matches!(search("mxgraph.basic.star",None,&[],&[]).as_slice(),[Row::Shape(e)] if e.key == "star")
+        );
         assert_eq!(search("AcTor", None, &[], &[]).len(), 1);
         for row in search("", None, &[], &[]) {
             for dark in [false, true] {

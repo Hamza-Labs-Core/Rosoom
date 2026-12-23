@@ -243,3 +243,79 @@ fn main() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_filters_keep_geometry() {
+        let mut page = Page::new("t", 400.0, 200.0);
+        let gap = Box2::new(150.0, 88.0, 60.0, 24.0);
+        page.items.push(Item::Connector {
+            points: vec![(20.0, 100.0), (380.0, 100.0)],
+            stroke: Stroke {
+                width: 2.0,
+                label_gap: Some(gap),
+                ..Default::default()
+            },
+        });
+        page.items.push(Item::Text(Default::default()));
+        for connectors_only in [false, true] {
+            let filtered = filter_items(&page.items, false, connectors_only);
+            assert_eq!(filtered.len(), 1);
+            let Item::Connector { stroke, .. } = &filtered[0] else {
+                panic!("expected connector");
+            };
+            assert_eq!(
+                stroke.label_gap,
+                Some(gap),
+                "text-free filter must preserve real connector label_gap"
+            );
+        }
+    }
+
+    #[test]
+    fn sibling_variants_cannot_replace_filtered_page() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("rosoom-variants-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        for kind in ["full", "lines", "notext"] {
+            std::fs::create_dir(root.join(kind))?;
+        }
+        let input = root.join("full/test.drawio");
+        std::fs::write(
+            &input,
+            r#"<mxfile><diagram name="Test"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="100" y="50" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#,
+        )?;
+        for kind in ["lines", "notext"] {
+            std::fs::write(root.join(kind).join("test.drawio"), "invalid sibling")?;
+        }
+        render_variants(
+            &input,
+            &root,
+            Config {
+                border: 16.,
+                scale: 1.,
+                page: 0,
+                strict: true,
+            },
+        )?;
+        assert_eq!(
+            std::fs::read(root.join("full/test.png"))?,
+            std::fs::read(root.join("lines/test.png"))?
+        );
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn review_full_size_vertex() {
+        let xml = r#"<mxfile><diagram name="Full"><mxGraphModel pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" vertex="1" parent="1" style="ellipse;strokeColor=none;fillColor=#dae8fc;"><mxGeometry x="0" y="0" width="800" height="600" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        let doc = rosoom_core::parse(xml.as_bytes()).unwrap();
+        let (w, h, _) = compute_frame(&doc.pages[0], 16.0, 1.0);
+        assert!(
+            w >= 830 && h >= 630,
+            "full-page stroke-free ellipse must not be mistaken for background: {w}x{h}"
+        );
+    }
+}

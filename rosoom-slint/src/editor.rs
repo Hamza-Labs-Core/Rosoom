@@ -9,8 +9,6 @@ use rosoom_core::{
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 use std::{
     cell::RefCell,
-    fs,
-    io::Read,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -21,6 +19,8 @@ use std::{
 
 // src/editor.slint, compiled by build.rs with the Maktab-Kit library.
 slint::include_modules!();
+#[path = "cloud_window.rs"]
+mod cloud_window;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
@@ -67,7 +67,11 @@ fn rotate((x, y): Point, angle: f32) -> Point {
 impl Drag {
     fn begin(n: &DiagramNode, origin: Point, tolerance: f32) -> Self {
         let bounds = n.bounds;
-        let angle = n.rotation_deg;
+        let angle = if n.is_official_logo() {
+            0.
+        } else {
+            n.rotation_deg
+        };
         let (cx, cy) = bounds.center();
         let (x, y) = rotate((origin.0 - cx, origin.1 - cy), -angle);
         let axis = |p: f32, size: f32| {
@@ -160,11 +164,108 @@ struct PendingEdit {
     value: slint::SharedString,
 }
 
+// Split only unusually large visible areas. Each render stays within the
+// renderer’s 8 Mi-pixel budget, regardless of the document size or zoom.
+const MAX_VIEW_PIXELS: i64 = 32 * 1024 * 1024;
+struct Pixels {
+    left: i32,
+    top: i32,
+    buffer: SharedPixelBuffer<slint::Rgba8Pixel>,
+}
+
+fn images(tiles: Vec<Pixels>) -> ModelRc<RasterTile> {
+    model(tiles.into_iter().map(|tile| RasterTile {
+        left: tile.left,
+        top: tile.top,
+        art: Image::from_rgba8_premultiplied(tile.buffer),
+    }))
+}
+
+fn raster_tiles(
+    page: &rosoom_core::Page,
+    scale: f32,
+    crop: &Crop,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<Pixels>> {
+    ensure!(
+        crop.w > 0 && crop.h > 0 && i64::from(crop.w) * i64::from(crop.h) <= MAX_VIEW_PIXELS,
+        "viewport too large"
+    );
+    let mut tiles = Vec::new();
+    let width = crop.w.min(8192);
+    let height = (8 * 1024 * 1024 / width).min(8192);
+    for y in (0..crop.h).step_by(height as usize) {
+        for x in (0..crop.w).step_by(width as usize) {
+            let left = crop.left + x;
+            let top = crop.top + y;
+            let w = width.min(crop.w - x) as u32;
+            let h = height.min(crop.h - y) as u32;
+            let frame = rosoom_render::render_surface(
+                page,
+                w,
+                h,
+                rosoom_core::Transform::from_row(
+                    scale,
+                    0.,
+                    0.,
+                    scale,
+                    -(left as f32),
+                    -(top as f32),
+                ),
+                &rosoom_render::LocalText,
+                cancel,
+                true,
+            )?;
+            ensure!(!frame.partial, "incomplete preview");
+            tiles.push(Pixels {
+                left,
+                top,
+                buffer: SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
+            });
+        }
+    }
+    Ok(tiles)
+}
+
+struct Rendered {
+    key: (u64, usize, bool, bool),
+    page: Arc<rosoom_core::Page>,
+    scale: f32,
+    area: Crop,
+}
+
+impl Rendered {
+    fn covers(&self, scale: f32, view: &Crop) -> bool {
+        let area = &self.area;
+        self.scale == scale
+            && area.left <= view.left
+            && area.top <= view.top
+            && area.left + area.w >= view.left + view.w
+            && area.top + area.h >= view.top + view.h
+    }
+}
+
+fn with_margin(view: Crop, page: &DiagramPage, scale: f32) -> Crop {
+    let dx = view.w / 4;
+    let dy = view.h / 4;
+    let left = (view.left - dx).max(0);
+    let top = (view.top - dy).max(0);
+    let right = (view.left + view.w + dx).min((page.width * scale).round().max(1.) as i32);
+    let bottom = (view.top + view.h + dy).min((page.height * scale).round().max(1.) as i32);
+    let w = right - left;
+    let h = bottom - top;
+    if i64::from(w) * i64::from(h) > MAX_VIEW_PIXELS {
+        view
+    } else {
+        Crop { left, top, w, h }
+    }
+}
+
 struct Editor {
     session: DiagramSession,
     page: usize,
     cursor: Cursor,
-    rendered: Option<(u64, usize, bool, u32)>,
+    rendered: Option<Rendered>,
     /// Uncommitted inspector drafts, at most one per field, oldest first.
     pending: Vec<PendingEdit>,
     install_dir: Option<PathBuf>,
@@ -204,14 +305,23 @@ fn outline([r, g, b, _]: Color) -> slint::SharedString {
 fn dark_page(source: &DiagramPage) -> DiagramPage {
     let mut page = source.clone();
     let ink = [236, 241, 249, 255];
+    let quiet_border = [75, 85, 99, 255]; // #4B5563 so colored paths stand out
     let neutral = |c| c == rosoom_core::INK || c == [0, 0, 0, 255];
+    let neutral_border =
+        |c| neutral(c) || c == [0x78, 0x87, 0x9A, 255] || c == [0x94, 0xA3, 0xB8, 255];
+    rosoom_core::cloud::brighten_signs(&mut page);
     for n in &mut page.nodes {
+        // Cloud captions sit outside the artwork, directly on the canvas.
+        let faint_frame = n.frame.is_some() && n.fill.is_some_and(|fill| fill[3] < 32);
+        if (n.cloud_style.is_some() || faint_frame) && neutral(n.text_color) {
+            n.text_color = ink;
+        }
         if n.fill == Some([255; 4]) {
             n.fill = Some([28, 31, 36, 255]);
         }
         if n.fill.is_none() || n.fill == Some([28, 31, 36, 255]) {
-            if neutral(n.stroke) {
-                n.stroke = ink;
+            if neutral_border(n.stroke) {
+                n.stroke = quiet_border;
             }
             if neutral(n.text_color) {
                 n.text_color = ink;
@@ -222,8 +332,20 @@ fn dark_page(source: &DiagramPage) -> DiagramPage {
         if neutral(e.stroke.color) {
             e.stroke.color = ink;
         }
+        match e.label_color {
+            None => e.label_color = Some(ink),
+            Some(c) if neutral(c) => e.label_color = Some(ink),
+            _ => {}
+        }
     }
     page
+}
+
+fn output_extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
 }
 
 impl Editor {
@@ -237,6 +359,16 @@ impl Editor {
     fn selection(&self) -> Selection {
         if let Some(n) = self.node() {
             let b = n.bounds;
+            let rotatable = if n.is_official_logo() {
+                let selected: std::collections::HashSet<_> =
+                    self.cursor.nodes.iter().copied().collect();
+                self.active()
+                    .nodes
+                    .iter()
+                    .find(|node| selected.contains(&node.id) && !node.is_official_logo())
+            } else {
+                Some(n)
+            };
             let (first, sub) = n.label.split_once('\n').unwrap_or((&n.label, ""));
             Selection {
                 headline: n.headline,
@@ -251,7 +383,14 @@ impl Editor {
                 top: b.y,
                 w: b.w,
                 h: b.h,
-                angle: n.rotation_deg,
+                official_logo: rotatable.is_none(),
+                resource_type: n
+                    .cloud_style
+                    .as_deref()
+                    .and_then(rosoom_core::cloud::from_style)
+                    .map(|icon| format!("Kubernetes · {}", icon.en).into())
+                    .unwrap_or_default(),
+                angle: rotatable.map_or(0., |node| node.rotation_deg),
                 label: n.label.as_str().into(),
                 rtl: label_rtl(n.rtl, &n.label),
                 fill: color(n.fill.unwrap_or_default()),
@@ -295,6 +434,7 @@ impl Editor {
         ui: &EditorWindow,
         lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
     ) -> Result<()> {
+        ui.set_label_formatting_lost(self.session.lost_label_formatting());
         let target_page = self.page.min(self.session.pages().len() - 1);
         let page = &self.session.pages()[target_page];
         // Compute fit with the candidate dimensions before committing a page switch.
@@ -303,42 +443,36 @@ impl Editor {
             page.height,
             ui.get_page() != target_page as i32,
         );
+        let crop = ui.invoke_page_crop(page.width, page.height, raster_scale);
         let key = (
             self.session.revision(),
             target_page,
             ui.get_dark(),
-            raster_scale.to_bits(),
+            ui.get_rtl(),
         );
-        let new_frame = if self.rendered != Some(key) {
-            // Render the candidate page before mutating any UI page/selection state so
-            // failed switches or edits never pair old pixels with new page controls.
-            let p = if ui.get_dark() && page.background_color().is_none() {
-                lower(&dark_page(page))?
-            } else {
-                lower(page)?
-            };
-            // Render directly to the displayed physical pixels. Keep the existing
-            // viewport limits for large pages and extreme magnification.
-            let scale = raster_scale
-                .min(8192. / page.width.max(page.height))
-                .min((8_000_000. / (page.width * page.height)).sqrt());
-            let w = (page.width * scale).round().max(1.) as u32;
-            let h = (page.height * scale).round().max(1.) as u32;
-            let frame = rosoom_render::render_surface(
-                &p,
-                w,
-                h,
-                rosoom_core::Transform::from_scale(scale, scale),
-                &rosoom_render::LocalText,
-                &|| false,
-                true,
-            )?;
-            ensure!(!frame.partial, "incomplete preview");
-            Some(Image::from_rgba8_premultiplied(
-                SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
-            ))
-        } else {
+        let cached = self.rendered.as_ref().filter(|r| r.key == key);
+        let new_frame = if cached.is_some_and(|r| r.covers(raster_scale, &crop)) {
             None
+        } else {
+            // Keep the last successful frame until both lowering and painting succeed.
+            let lowered = if let Some(r) = cached {
+                Arc::clone(&r.page)
+            } else if ui.get_dark() && page.background_color().is_none() {
+                Arc::new(lower(&dark_page(page))?)
+            } else {
+                Arc::new(lower(page)?)
+            };
+            let area = with_margin(crop, page, raster_scale);
+            let tiles = images(raster_tiles(&lowered, raster_scale, &area, &|| false)?);
+            Some((
+                tiles,
+                Rendered {
+                    key,
+                    page: lowered,
+                    scale: raster_scale,
+                    area,
+                },
+            ))
         };
         self.page = target_page;
         let page = &self.session.pages()[self.page];
@@ -379,7 +513,16 @@ impl Editor {
             page.nodes
                 .iter()
                 .filter(|n| self.cursor.nodes.contains(&n.id))
-                .map(|n| box_view(n.bounds, n.rotation_deg)),
+                .map(|n| {
+                    box_view(
+                        n.bounds,
+                        if n.is_official_logo() {
+                            0.
+                        } else {
+                            n.rotation_deg
+                        },
+                    )
+                }),
         ));
         ui.set_ports(model(
             page.nodes
@@ -410,12 +553,14 @@ impl Editor {
                 angle: (v - y).atan2(u - x).to_degrees(),
             }
         })));
-        if let Some(frame) = new_frame {
+        if let Some((frame, rendered)) = new_frame {
             ui.set_pages(model(
                 self.session.pages().iter().map(|p| p.name.as_str().into()),
             ));
-            ui.set_frame(frame);
-            self.rendered = Some(key);
+            ui.set_zoom_preview(false);
+            ui.set_painted_scale(raster_scale);
+            ui.set_tiles(frame);
+            self.rendered = Some(rendered);
         }
         Ok(())
     }
@@ -451,6 +596,84 @@ impl Editor {
             ..Default::default()
         };
         Ok(())
+    }
+
+    // Render from a detached session. Cancelling a preview never advances
+    // history or changes selection, current file, zoom or the saved revision.
+    fn page_design(
+        &mut self,
+        ui: &EditorWindow,
+        theme: bool,
+        index: i32,
+        dark: bool,
+        apply: bool,
+    ) -> Result<bool> {
+        use rosoom_core::layout::{Layout, Theme};
+        ensure!(!self.has_active_edit(), "unfinished edit");
+        let mut candidate = self.session.clone();
+        if theme {
+            let palette = [Theme::Cyan, Theme::Indigo, Theme::Emerald]
+                .get(index as usize)
+                .copied()
+                .context("invalid theme")?;
+            candidate.apply_theme(self.page, palette, dark)?;
+        } else {
+            let layout = [
+                Layout::LeftToRight,
+                Layout::RightToLeft,
+                Layout::TopDown,
+                Layout::Tree,
+                Layout::Organization,
+            ]
+            .get(index as usize)
+            .copied()
+            .context("invalid layout")?;
+            if self.cursor.edge.is_some()
+                || !candidate.arrange_nodes(self.page, layout, &self.cursor.nodes)?
+            {
+                return Ok(false);
+            }
+        }
+        if apply {
+            let previous = std::mem::replace(&mut self.session, candidate);
+            if let Err(err) = self.sync(ui) {
+                self.session = previous;
+                self.sync(ui)?;
+                return Err(err);
+            }
+        } else {
+            let page = &candidate.pages()[self.page];
+            let fit = ui.invoke_fit_for(page.width, page.height);
+            ui.set_design_small(
+                !theme
+                    && fit < ui.get_fit_scale()
+                    && page
+                        .nodes
+                        .iter()
+                        .any(|n| !n.label.is_empty() && n.font_size * fit < 10.),
+            );
+            let mut page = if ui.get_dark() && page.background_color().is_none() {
+                dark_page(page)
+            } else {
+                page.clone()
+            };
+            if page.background_color().is_none() {
+                page.background = Some(if ui.get_dark() { "#1b1e24" } else { "#ffffff" }.into());
+            }
+            let pix = rosoom_render::picture(
+                &page,
+                rosoom_core::picture::PictureOptions {
+                    target: rosoom_core::picture::Background::White,
+                },
+                1536,
+                840,
+                &rosoom_render::LocalText,
+            )?;
+            ui.set_design_preview(Image::from_rgba8_premultiplied(
+                SharedPixelBuffer::clone_from_slice(pix.data(), pix.width(), pix.height()),
+            ));
+        }
+        Ok(true)
     }
 
     fn execute_command_with(
@@ -659,7 +882,7 @@ impl Editor {
             Field::Y => b.y = num,
             Field::Width => b.w = num,
             Field::Height => b.h = num,
-            Field::Rotation => return self.session.rotate_node(page, id, num),
+            Field::Rotation => return self.session.rotate_nodes(page, &self.cursor.nodes, num),
             Field::Weight => return self.session.set_node_style(page, id, None, None, Some(num)),
             _ => bail!("unknown field"),
         }
@@ -869,11 +1092,8 @@ impl Editor {
         {
             bail!("refusing to write inside managed installation directory");
         }
-        let extension = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        let extension = output_extension(path);
+        let options = cloud_window::options(ui.get_picture_background());
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
             "svg" | "png" if export => {
@@ -891,18 +1111,18 @@ impl Editor {
                         rosoom_core::Box2::new(0., 0., p.width.ceil(), p.height.ceil())
                     });
                 if extension == "svg" {
-                    write::write_svg_region(&self.session, self.page, region)?.into_bytes()
+                    write::write_svg_region_with_options(&self.session, self.page, region, options)?
+                        .into_bytes()
                 } else {
-                    let preview = rosoom_render::viewport_report(
-                        &p,
+                    rosoom_render::picture_region(
+                        self.active(),
+                        options,
+                        region,
                         region.w as u32,
                         region.h as u32,
-                        rosoom_core::Transform::from_translate(-region.x, -region.y),
                         &rosoom_render::LocalText,
-                        &|| false,
-                    )?;
-                    ensure!(!preview.partial, "partial render");
-                    preview.pixmap.encode_png()?
+                    )?
+                    .encode_png()?
                 }
             }
             _ => bail!("unsupported extension"),
@@ -933,12 +1153,28 @@ impl Editor {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn document_read_limit() {
+    let path = std::env::temp_dir().join(format!(
+        "rosoom-size-{}-{}.drawio",
+        std::process::id(),
+        line!()
+    ));
+    let f = std::fs::File::create_new(&path).unwrap();
+    let size = rosoom_core::MAX_DOCUMENT_BYTES as u64;
+    f.set_len(size - 1).unwrap();
+    assert_eq!(read_file(&path).unwrap().len() as u64, size - 1);
+    f.set_len(size + 1).unwrap();
+    let err = read_file(&path).unwrap_err();
+    assert_eq!(err.to_string(), rosoom_core::FILE_TOO_LARGE);
+    assert_eq!(f.metadata().unwrap().len(), size + 1);
+    drop(f);
+    std::fs::remove_file(path).unwrap();
+}
+
 fn read_file(path: &Path) -> Result<Vec<u8>> {
-    let mut bytes = vec![];
-    fs::File::open(path)?
-        .take(2 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
+    rosoom_core::read_document(path)
 }
 fn file_name(path: &Path) -> &str {
     path.file_name()
@@ -1045,6 +1281,20 @@ fn editor_internal(
     custom_updater: Option<CustomUpdater>,
 ) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
+    rosoom_render::FontRegistry::default().register(
+        "Alexandria",
+        700,
+        false,
+        include_bytes!("../fonts/Alexandria-Bold.ttf"),
+        0,
+    )?;
+    rosoom_render::FontRegistry::default().register(
+        "Alexandria",
+        400,
+        false,
+        include_bytes!(concat!(env!("KIT_FONTS"), "/Alexandria-UI.ttf")),
+        0,
+    )?;
     install_chrome(&ui);
     ui.global::<TextOps>()
         .on_splice_preedit(|base, preedit, anchor, cursor| {
@@ -1117,10 +1367,11 @@ fn editor_internal(
         let weak = ui.as_weak();
         let handle = update_handle.clone();
         ui.on_refresh_language(move || {
-            if let Some(w) = weak.upgrade()
-                && let Some(h) = handle.as_ref()
-            {
-                h.refresh_language(w.get_rtl());
+            if let Some(w) = weak.upgrade() {
+                if let Some(h) = handle.as_ref() {
+                    h.refresh_language(w.get_rtl());
+                }
+                w.invoke_refresh_view();
             }
         });
     }
@@ -1264,16 +1515,124 @@ fn editor_internal(
         };
     }
     {
+        // One worker and one completion per window. Coalesce wheel events and
+        // discard obsolete pixels before touching the current page.
+        let (send, recv) = std::sync::mpsc::sync_channel::<(Rendered, Result<Vec<Pixels>>)>(1);
+        let busy = Rc::new(RefCell::new(None::<(Arc<AtomicBool>, f32)>));
+        let pending = busy.clone();
+        let weak = ui.as_weak();
+        let finish_state = state.clone();
+        ui.on_zoom_ready(move || {
+            let Ok((paint, result)) = recv.try_recv() else {
+                return;
+            };
+            let cancelled = pending
+                .borrow_mut()
+                .take()
+                .is_some_and(|(c, _)| c.load(Ordering::Acquire));
+            let Some(w) = weak.upgrade() else { return };
+            let mut s = finish_state.borrow_mut();
+            if !w.get_zoom_preview() {
+                return;
+            }
+            let current = s
+                .rendered
+                .as_ref()
+                .is_some_and(|old| Arc::ptr_eq(&old.page, &paint.page))
+                && paint.covers(w.get_raster_scale(), &w.get_crop());
+            if current && let Ok(tiles) = result {
+                w.set_tiles(images(tiles));
+                w.set_painted_scale(paint.scale);
+                s.rendered = Some(paint);
+                w.set_zoom_preview(false);
+                return;
+            }
+            if !cancelled && current {
+                // Do not retry a failed paint in an unbounded loop.
+                w.set_zoom_preview(false);
+                return;
+            }
+            drop(s);
+            w.invoke_refresh_view();
+        });
+
         let weak = ui.as_weak();
         let state = state.clone();
         ui.on_refresh_view(move || {
             if let Some(w) = weak.upgrade()
                 && let Ok(mut s) = state.try_borrow_mut()
             {
+                let scale = w.get_raster_scale();
+                let view = w.get_crop();
+                if let Some(r) = s
+                    .rendered
+                    .as_ref()
+                    .filter(|r| r.key == (s.session.revision(), s.page, w.get_dark(), w.get_rtl()))
+                {
+                    if r.covers(scale, &view) {
+                        w.set_zoom_preview(false);
+                        return;
+                    }
+                    if w.get_zoom_preview() {
+                        if let Some((cancel, active_scale)) = busy.borrow().as_ref() {
+                            if *active_scale != scale {
+                                cancel.store(true, Ordering::Release);
+                            }
+                            return;
+                        }
+                        let paint = Rendered {
+                            key: r.key,
+                            page: r.page.clone(),
+                            scale,
+                            area: with_margin(view, s.active(), scale),
+                        };
+                        let cancel = Arc::new(AtomicBool::new(false));
+                        *busy.borrow_mut() = Some((cancel.clone(), scale));
+                        let tx = send.clone();
+                        let weak = weak.clone();
+                        if std::thread::Builder::new()
+                            .spawn(move || {
+                                let pixels =
+                                    raster_tiles(&paint.page, paint.scale, &paint.area, &|| {
+                                        cancel.load(Ordering::Acquire)
+                                    });
+                                if tx.send((paint, pixels)).is_ok() {
+                                    let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_zoom_ready());
+                                }
+                            })
+                            .is_ok()
+                        {
+                            return;
+                        }
+                        busy.borrow_mut().take();
+                    }
+                }
                 let _ = s.sync(&w);
                 if !s.pending.is_empty() {
                     w.set_dirty(true);
                     w.set_can_undo(true);
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let guard = installing.clone();
+        ui.on_page_design(move |theme, index, dark, apply| {
+            let Some(w) = weak.upgrade() else {return false;};
+            if is_update_installing(&guard,&w) {return false;}
+            let mut editor = state.borrow_mut();
+            w.set_design_message(Default::default());
+            match editor.page_design(&w,theme,index,dark,apply) {
+                Ok(true) => true,
+                Ok(false) => {
+                    w.set_design_message(if w.get_rtl() {"لا يوجد ما يمكن ترتيبه. اختر شكلين قابلين للتحرير أو أكثر، أو جرّب ترتيبًا آخر."} else {"Nothing to arrange. Select at least two editable shapes or try another layout."}.into());
+                    false
+                }
+                Err(_) => {
+                    w.set_design_message(if w.get_rtl() {"تعذّر تنفيذ التغيير. لم يتغيّر الرسم."} else {"Could not make this change. The diagram is unchanged."}.into());
+                    false
                 }
             }
         });
@@ -1320,6 +1679,34 @@ fn editor_internal(
             }
         });
     }
+    let catalog = cloud_window::wire(&ui);
+    {
+        let catalog = catalog.clone();
+        bind!(on_apply_cloud_art, |s, _w| {
+            catalog.lock().unwrap().apply(&mut s.session);
+            s.rendered = None;
+            Ok(())
+        });
+    }
+    bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
+        ensure!(
+            s.active()
+                .layers
+                .get(w.get_layer() as usize)
+                .is_some_and(|layer| layer.editable()),
+            "layer is locked"
+        );
+        let id =
+            catalog
+                .lock()
+                .unwrap()
+                .place(&mut s.session, s.page, w.get_layer() as usize, index)?;
+        s.cursor = Cursor {
+            nodes: vec![id],
+            ..Default::default()
+        };
+        Ok(())
+    })());
     bind!(on_insert, |s, w, index| s.place(
         index,
         w.get_rtl(),
@@ -1396,6 +1783,7 @@ fn editor_internal(
         let weak = ui.as_weak();
         let state = state.clone();
         let installing_write = installing.clone();
+        ui.on_writes_drawio(|path| output_extension(Path::new(path.as_str())) == "drawio");
         ui.on_write_file(move |path, export| {
             if let Some(w) = weak.upgrade() {
                 if is_update_installing(&installing_write, &w) {
@@ -1470,6 +1858,19 @@ fn editor_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dark_cloud_captions_follow_the_canvas_after_reopening() {
+        let mut doc = DiagramSession::new_blank(640., 480.).unwrap();
+        doc.drop_icon(0, 0, &rosoom_core::cloud::RESOURCES[0], 100., 100., false)
+            .unwrap();
+        let bytes = write::write_drawio(&doc).unwrap();
+        let reopened = DiagramSession::from_drawio(bytes.as_bytes()).unwrap();
+        let page = &reopened.pages()[0];
+        let preview = dark_page(page);
+        assert_eq!(preview.nodes[0].text_color, [236, 241, 249, 255]);
+        assert_eq!(page.nodes[0].text_color, rosoom_core::INK);
+    }
 
     #[test]
     fn active_preview_survives_failed_revision_and_undo() {

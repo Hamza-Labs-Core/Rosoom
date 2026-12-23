@@ -10,11 +10,23 @@ pub fn picture(
     h: u32,
     text: &dyn TextEngine,
 ) -> Result<Pixmap> {
+    picture_region(page, options, page.picture_bounds(), w, h, text)
+}
+
+/// Paint a caller-measured viewport with the same background and icon treatment.
+pub fn picture_region(
+    page: &DiagramPage,
+    options: PictureOptions,
+    view: Box2,
+    w: u32,
+    h: u32,
+    text: &dyn TextEngine,
+) -> Result<Pixmap> {
+    ensure!(view.w > 0. && view.h > 0., "invalid picture viewport");
     let mut prepared = options.prepare(page);
     // Paint the entire cropped viewport once, including the padding.
     prepared.background = None;
     let p = prepared.lower_with_frame_ink(Some(options.frame_ink(page)))?;
-    let view = page.picture_bounds();
     let scale = (w as f32 / view.w).min(h as f32 / view.h);
     let transform = Transform::from_row(
         scale,

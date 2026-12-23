@@ -12,15 +12,20 @@ import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
 export { ViewerWindow } from "viewer-window.slint";
 
+export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
+export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
+export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
 export enum Gesture { down, drag, up, cancel }
 export enum Field { outline, subtitle, title, radius, curve, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink }
+export struct RasterTile { left:int, top:int, art:image }
+export struct Crop { left:int, top:int, w:int, h:int }
 export struct BoxView { left: float, top: float, w: float, h: float, angle: float }
 export struct PointView { x: float, y: float, length: float, angle: float }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
     dark-preview:bool, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float, curved:bool, dashed:bool,
-    node: bool, edge: bool, text-box: bool, left: float, top: float, w: float, h: float, angle: float,
+    node: bool, edge: bool, text-box: bool, official-logo: bool, resource-type:string, left: float, top: float, w: float, h: float, angle: float,
     label: string, rtl: bool, fill: color, stroke: color, ink: color, weight: float,
     start-arrow: bool, end-arrow: bool, start-kind: int, end-kind: int
 }
@@ -116,7 +121,7 @@ component Inspector inherits Rectangle {
                 padding: 12px; spacing: 8px;
                 Caption { text:Tokens.rtl ? "الخصائص" : "Properties"; }
                 PropertyRow { caption:Tokens.rtl ? "النوع" : "Type";
-                    value:root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text"][root.item.kind]; }
+                    value:root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text"][root.item.kind]; }
                 outline-entry := Entry {
                     label:Tokens.rtl ? "لون الحد" : "Outline"; value:root.item.outline;
                     enabled:!root.frozen && !root.item.text-box && (root.item.node || root.item.edge);
@@ -175,7 +180,7 @@ component Inspector inherits Rectangle {
                         w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: "" + root.item.w; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                         h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: "" + root.item.h; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
-                    rot-entry := Entry { label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                    rot-entry := Entry { disabled-reason: root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.official-logo; read-only: root.frozen || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.official-logo ? root.commit() : false; } }
                 }
             }
             if !root.item.edge: Rule {}
@@ -251,9 +256,45 @@ export component EditorWindow inherits Window {
     in-out property <bool> dialog-open;
     in-out property <bool> confirm-close;
     callback discard;
+    in property <image> design-preview;
+    in property <bool> design-small;
+    in property <string> design-message;
+    out property <bool> design-open;
+    out property <bool> design-theme;
+    out property <int> design-index;
+    out property <bool> design-dark;
+    private property <bool> design-ready;
+    callback page-design(bool,int,bool,bool) -> bool;
+    public function preview-design(index:int, dark:bool) {
+        if !root.design-open || root.update-installing {return;}
+        root.design-index = index;
+        root.design-dark = dark;
+        root.design-ready = root.page-design(root.design-theme,index,dark,false);
+    }
+    public function open-design(theme:bool) {
+        if root.update-installing || root.dialog-open || root.confirm-close || !root.flush-composition() {return;}
+        keys.focus();
+        root.design-theme = theme;
+        root.design-open = true;
+        root.preview-design(!theme && root.rtl ? 1 : 0,root.dark);
+    }
+    public function close-design() {
+        root.design-open = false;
+        root.focus-editor();
+    }
+    public function apply-design() {
+        if root.design-open && root.design-ready && !root.update-installing {
+            if root.page-design(root.design-theme,root.design-index,root.design-dark,true) {
+                root.close-design();
+                if !root.design-theme {root.fit();}
+            } else {root.design-ready = false;}
+        }
+    }
+    changed confirm-close => {if root.confirm-close {root.design-open = false;}}
     in-out property <string> error;
     in property <string> doc-name;
     in property <bool> simplified;
+    in property <bool> label-formatting-lost;
     in-out property <string> default-save-path;
     in-out property <string> default-export-path;
     private property <string> dialog-path;
@@ -280,7 +321,8 @@ export component EditorWindow inherits Window {
     in property <bool> can-redo;
     in property <bool> connecting;
     in property <bool> awaiting-target;
-    in property <image> frame;
+    in property <[RasterTile]> tiles;
+    out property <image> frame: tiles[0].art;
     in property <float> doc-width: 960;
     in property <float> doc-height: 640;
     in property <[string]> pages;
@@ -293,7 +335,7 @@ export component EditorWindow inherits Window {
     in property <[PointView]> route;
     // Zero tracks the available space. Positive values are logical pixels per unit.
     in-out property <float> zoom: 0;
-    pure function fit-for(w:float,h:float) -> float {
+    public pure function fit-for(w:float,h:float) -> float {
         return max(0.001,min((stage.width - 72px)/1px / max(1,w),(stage.height - 72px)/1px / max(1,h)));
     }
     out property <float> fit-scale: fit-for(doc-width,doc-height);
@@ -304,15 +346,73 @@ export component EditorWindow inherits Window {
     out property <int> zoom-percent: round(scale * 100);
     private property <length> pixel: 1phx;
     out property <float> raster-scale: scale * (1px / pixel);
-    callback refresh-view();
-    changed raster-scale => { root.refresh-view(); }
-    public function actual-size() { root.zoom = 1; root.pan-x = 0px; root.pan-y = 0px; }
-    public function step-zoom(delta: float) {
-        root.zoom = clamp(root.scale + delta, min(0.01,root.fit-scale),max(4,root.fit-scale));
+    // Page and viewport coordinates below are physical pixels. Use exactly the
+    // same snapped origin for raster clipping, picking and selection overlays.
+    pure function origin(extent:length, pixels:float, pan:length) -> float {
+        return round(((extent - pixels * root.pixel) / 2 + pan) / root.pixel);
     }
-    private property <length> start-size: rail-open ? 186px : 0px;
+    public pure function page-crop(w:float,h:float,s:float) -> Crop {
+        let pw = max(1,round(w * s));
+        let ph = max(1,round(h * s));
+        let x = root.origin(stage.width,pw,root.pan-x);
+        let y = root.origin(stage.height,ph,root.pan-y);
+        let left = clamp(-x,0,pw - 1);
+        let top = clamp(-y,0,ph - 1);
+        return { left:left, top:top,
+            w:max(1,min(pw,round(stage.width / root.pixel) - x) - left),
+            h:max(1,min(ph,round(stage.height / root.pixel) - y) - top) };
+    }
+    out property <length> sheet-x: sheet.absolute-position.x;
+    out property <length> sheet-y: sheet.absolute-position.y;
+    out property <Crop> crop: page-crop(doc-width,doc-height,raster-scale);
+    callback refresh-view();
+    callback zoom-ready();
+    in-out property <bool> zoom-preview;
+    in property <float> painted-scale: 1;
+    private property <float> image-scale: raster-scale / max(0.000001,painted-scale);
+    changed crop => { root.refresh-view(); }
+    changed raster-scale => { root.refresh-view(); }
+    public function actual-size() { root.zoom-preview = root.scale != 1; root.zoom = 1; root.pan-x = 0px; root.pan-y = 0px; }
+    public function pan-view(x:length, y:length) {
+        root.zoom-preview = true;
+        root.pan-x = x;
+        root.pan-y = y;
+        root.refresh-view();
+    }
+    public function step-zoom(delta: float) {
+        let next = clamp(root.scale + delta, min(0.01,root.fit-scale),max(8,root.fit-scale));
+        if next != root.scale { root.zoom-preview = true; root.zoom = next; }
+    }
+    private property <length> start-size: rail-open ? (cloud-open ? 320px : 186px) : 0px;
     private property <length> end-size: inspector-open ? 220px : 0px;
     private property <bool> page-tab;
+    in-out property <int> picture-background;
+    in-out property <bool> cloud-open;
+    private property <bool> has-cloud-focus;
+    in-out property <string> cloud-query;
+    in-out property <int> cloud-filter;
+    in property <[CloudGroup]> cloud-groups;
+    in property <int> cloud-height;
+    in-out property <int> provider: -1;
+    in property <[CloudTile]> cloud-tiles;
+    in property <[CloudSource]> providers;
+    in property <bool> cloud-busy;
+    in property <string> cloud-status;
+    callback search-cloud(string);
+    callback place-cloud(int);
+    callback apply-cloud-art();
+    callback read-terms();
+    callback set-action(int);
+    callback cancel-set();
+    function close-cloud() {
+        root.cancel-set();
+        if root.provider < 0 {
+            root.cloud-open = false;
+            root.focus-editor();
+        } else {
+            root.provider = -1;
+        }
+    }
     private property <bool> exporting;
     in-out property <length> pan-x;
     out property <length> pan-y;
@@ -325,7 +425,7 @@ export component EditorWindow inherits Window {
     callback write-file(string,bool);
     public function toggle-language() { root.rtl = !root.rtl; root.refresh-language(); }
     callback refresh-theme;
-    public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); }
+    public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); if root.cloud-open {root.search-cloud(root.cloud-query);} }
     public function toggle-rail() { root.rail-open = !root.rail-open; }
     public function toggle-inspector() { if !root.update-installing && root.flush() { root.inspector-open = !root.inspector-open; } }
     public function focus-editor() {
@@ -342,7 +442,7 @@ export component EditorWindow inherits Window {
         if !root.flush() { return false; }
         return !root.has-composition;
     }
-    changed rtl => { root.refresh-language(); }
+    changed rtl => { root.refresh-language(); if root.cloud-open {root.search-cloud(root.cloud-query);} }
     changed dialog-open => {
         if !self.dialog-open {
             root.dialog-composing = false;
@@ -357,7 +457,13 @@ export component EditorWindow inherits Window {
             keys.focus();
         }
     }
-    function file-dialog(exporting: bool) {
+    pure callback writes-drawio(string) -> bool;
+    out property <string> file-hint: root.error != "" ? root.error : root.label-formatting-lost && root.writes-drawio(root.dialog-path)
+        ? (root.rtl ? "ستُحفظ التسميات التي تعذّر الاحتفاظ بتنسيقها كنص عادي، دون تنسيق الكلمات أو الروابط المضمّنة. اختر مسارًا جديدًا." : "Edited labels that could not keep their formatting will be saved as plain text, without inline styles or embedded links. Choose a new path.")
+        : root.simplified
+        ? (root.rtl ? "يُحفظ الرسم بنسخة مبسّطة دون مجموعات أو بيانات وصفية وبأنماط مبسّطة. اختر مسارًا جديدًا." : "This copy flattens groups, omits metadata and simplifies styles. Choose a new path.")
+        : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
+    public function file-dialog(exporting: bool) {
         if root.update-installing { return; }
         if root.flush() {
             keys.focus();
@@ -368,7 +474,7 @@ export component EditorWindow inherits Window {
         }
     }
     public function save-as() { root.file-dialog(false); }
-    public function fit() { root.zoom = 0; root.pan-x = 0px; root.pan-y = 0px; }
+    public function fit() { root.zoom-preview = root.scale != root.fit-scale; root.zoom = 0; root.pan-x = 0px; root.pan-y = 0px; }
     // Every entry runs a command the editor already offers elsewhere.
     private property <[PaletteItem]> palette: [
         { id: 0, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+S" },
@@ -406,11 +512,13 @@ export component EditorWindow inherits Window {
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
         { id: 36, ar: "الحجم الفعلي", en: "Actual size", keys: "Ctrl+0" },
+        { id: 37, ar: "ترتيب الأشكال", en: "Arrange", keys: "" },
+        { id: 38, ar: "ألوان المخطط", en: "Diagram theme", keys: "" },
         { id: 35, ar: "تبديل المحاذاة الذكية", en: "Toggle smart guides", keys: "" },
         { id: 34, ar: "التحقق من وجود تحديثات", en: "Check for updates", keys: "" },
     ];
     public function open-palette() {
-        if !root.confirm-close && !root.dialog-open && !root.update-installing { titlebar.open-palette(); }
+        if !root.design-open && !root.confirm-close && !root.dialog-open && !root.update-installing { titlebar.open-palette(); }
     }
     function palette-run(id: int) {
         if root.update-installing {
@@ -446,6 +554,8 @@ export component EditorWindow inherits Window {
         else if id == 34 { root.check-updates(); }
         else if id == 35 { root.guides = !root.guides; }
         else if id == 36 { root.actual-size(); }
+        else if id == 37 { root.open-design(false); }
+        else if id == 38 { root.open-design(true); }
     }
     changed page => { root.fit(); }
     forward-focus: keys;
@@ -458,6 +568,20 @@ export component EditorWindow inherits Window {
                 if root.update-installing {
                     return reject;
                 }
+                if root.design-open {
+                    if e.text == Key.Escape {root.close-design();}
+                    else if e.text == Key.Return {root.apply-design();}
+                    else if e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.Tab {
+                        root.preview-design(mod(root.design-index + ((e.text == Key.UpArrow || e.modifiers.shift) ? (root.design-theme ? 2 : 4) : 1),root.design-theme ? 3 : 5),root.design-dark);
+                    } else if root.design-theme && (e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == " ") {
+                        root.preview-design(root.design-index,!root.design-dark);
+                    }
+                    return accept;
+                }
+                if root.cloud-open {
+                    if e.text == Key.Escape { root.close-cloud(); return accept; }
+                    return reject;
+                }
                 if e.text == Key.Escape && (root.confirm-close || root.dialog-open) {
                     root.confirm-close = false;
                     root.dialog-open = false;
@@ -467,7 +591,7 @@ export component EditorWindow inherits Window {
                 return reject;
             }
             key-pressed(e) => {
-                if root.update-installing || root.confirm-close || root.dialog-open || root.has-inline-focus || root.has-composition {
+                if root.cloud-open || root.update-installing || root.confirm-close || root.dialog-open || root.has-inline-focus || root.has-composition {
                     return reject;
                 }
                 if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt {
@@ -581,6 +705,7 @@ export component EditorWindow inherits Window {
                 height: parent.height - Tokens.titlebar-height - update-banner.height;
                 enabled: !root.update-installing;
                 capture-key-pressed(e) => {
+                    if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
                     if !root.confirm-close && !root.dialog-open && !root.has-inline-focus && !root.has-composition {
                         if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt && root.focus-update-banner() { return accept; }
@@ -595,6 +720,7 @@ export component EditorWindow inherits Window {
                     return reject;
                 }
                 key-pressed(e) => {
+                    if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
                     if root.confirm-close || root.dialog-open || e.modifiers.control { return reject; }
                     if e.text == Key.Delete { root.command(Command.remove); return accept; }
@@ -628,9 +754,9 @@ export component EditorWindow inherits Window {
                             flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap;
                             padding-left: 14px; padding-right: 14px; spacing: 4px; cross-axis-alignment: center; alignment: stretch;
                             Tool { label:root.rtl ? "تحديد" : "Select"; hint:root.rtl ? "تحديد (V)" : "Select (V)"; tip:self.hint; active:!root.connecting; clicked => {root.command(Command.select);} }
-                            Tool { label:root.rtl ? "عقدة" : "Shape"; hint:root.rtl ? "إضافة شكل (R)" : "Add shape (R)"; tip:self.hint; clicked => {root.insert(1);} }
+                            Tool { label:root.rtl ? "شكل" : "Shape"; hint:root.rtl ? "إضافة شكل (R)" : "Add shape (R)"; tip:self.hint; clicked => {root.insert(1);} }
                             Tool { label:root.rtl ? "قرار" : "Decision"; clicked => {root.insert(3);} }
-                            Tool { label:root.rtl ? "موصل بيزييه" : "Curved connector"; hint:root.rtl ? "توصيل (C)" : "Connect (C)"; tip:self.hint; active:root.connecting; clicked => {root.command(Command.connect);} }
+                            Tool { label:root.rtl ? "موصل منحنٍ" : "Curved connector"; hint:root.rtl ? "توصيل (C)" : "Connect (C)"; tip:self.hint; active:root.connecting; clicked => {root.command(Command.connect);} }
                             Divider {}
                             IconButton { icon: EditIcons.undo; directional: true; text: root.rtl ? "تراجع" : "Undo"; shortcut: "Ctrl+Z"; enabled: !root.update-installing && root.can-undo; clicked => { root.command(Command.undo); } }
                             IconButton { icon: EditIcons.redo; directional: true; text: root.rtl ? "إعادة" : "Redo"; shortcut: "Ctrl+Y"; enabled: !root.update-installing && root.can-redo; clicked => { root.command(Command.redo); } }
@@ -666,18 +792,18 @@ export component EditorWindow inherits Window {
                     workspace := Rectangle {
                         y: root.compact-tools && root.more-tools && root.boxes.length > 1 ? 78px : 40px; height: parent.height - self.y - 32px;
                         if root.rail-open: Rectangle {
-                            x: root.rtl ? parent.width - self.width : 0px; width: 186px; background: Tokens.panel;
+                            x: root.rtl ? parent.width - self.width : 0px; width: root.start-size; background: Tokens.panel;
                             Rectangle { x: root.rtl ? 0px : parent.width - 1px; width: 1px; background: Tokens.border-stage; }
-                            Caption {
+                            if !root.cloud-open: Caption {
                                 x:root.rtl ? 48px : 12px; y:10px; width:126px; height:30px;
                                 text:root.rtl ? "الأشكال الهندسية" : "Shapes";
                                 accessible-role:button; accessible-label:root.rtl ? "مكتبة الأشكال" : "Shape library";
                                 accessible-action-default => {root.page-tab = false;}
                                 TouchArea { mouse-cursor:MouseCursor.pointer; clicked => {root.page-tab = false;} }
                             }
-                            IconButton { x:root.rtl ? 12px : 144px; y:10px; checked:root.page-tab; icon:NavIcons.thumbnails; text:root.rtl ? "الصفحات" : "Pages"; clicked => {root.page-tab = !root.page-tab;} }
-                            if !root.page-tab: Flickable {
-                                y:44px; height:parent.height - 44px; content-width:self.width; content-height:max(self.height,300px + root.layers.length * 40px);
+                            if !root.cloud-open: IconButton { x:root.rtl ? 12px : 144px; y:10px; checked:root.page-tab; icon:NavIcons.thumbnails; text:root.rtl ? "الصفحات" : "Pages"; clicked => {root.page-tab = !root.page-tab;} }
+                            if !root.page-tab && !root.cloud-open: Flickable {
+                                y:44px; height:parent.height - 44px; content-width:self.width; content-height:max(self.height,334px + root.layers.length * 40px);
                                 for kind[i] in [1,3,2,0,4,5,6]: Preset {
                                     x:12px + (root.rtl ? 1 - mod(i,2) : mod(i,2)) * 85px; width:77px; y:floor(i/2) * 60px;
                                     index:kind; selected:root.selection.node && root.selection.kind == kind; enabled:!root.update-installing;
@@ -685,10 +811,16 @@ export component EditorWindow inherits Window {
                                     clicked => {keys.focus();root.insert(kind);}
                                 }
                                 Preset { x:root.rtl ? 12px : 97px; y:180px; width:77px; index:7; label:root.rtl ? "رابط" : "Link"; selected:root.connecting; clicked => {root.command(Command.connect);} }
-                                Caption { x:12px; y:250px; width:162px; text:root.rtl ? "الطبقات" : "Layers"; }
-                                IconButton { x:root.rtl ? 12px : 144px; y:242px; size:30px; icon:DiagramIcons.add-layer; text:root.rtl ? "إضافة طبقة" : "Add layer"; clicked => {root.layer-action(root.layers.length,0,"");} }
+                                Caption { x:12px; y:286px; width:162px; text:root.rtl ? "الطبقات" : "Layers"; }
+                                IconButton { x:root.rtl ? 12px : 144px; y:278px; size:30px; icon:DiagramIcons.add-layer; text:root.rtl ? "إضافة طبقة" : "Add layer"; clicked => {root.layer-action(root.layers.length,0,"");} }
+                                Tool {
+                                    x:12px; width:162px; y:240px;
+                                    label:root.rtl ? "رموز السحابة" : "Cloud signs"; ghost:true;
+                                    enabled:!root.update-installing;
+                                    clicked => { root.cloud-open = true; root.search-cloud(root.cloud-query); }
+                                }
                                 for l[i] in root.layers: Rectangle {
-                                    x:12px; y:280px + i * 40px; width:162px; height:32px;
+                                    x:12px; y:316px + i * 40px; width:162px; height:32px;
                                     background:i == root.layer ? Look.field : transparent;
                                     border-radius:5px;
                                     if root.renaming != i: Tool {
@@ -720,6 +852,78 @@ export component EditorWindow inherits Window {
                                     }
                                 }
                             }
+                            if root.cloud-open: Rectangle {
+                                x:12px; width:parent.width - 24px;
+                                for tab-name[i] in [root.rtl ? "الأشكال" : "Shapes",root.rtl ? "السحابة" : "Cloud"]: Tool {
+                                    y:10px;x:(root.rtl ? 1 - i : i)*148px;width:144px;tab:true;active:i==1;
+                                    label:tab-name;clicked => {if i==0 {root.close-cloud();}}
+                                    if i==1: Rectangle {height:2px;y:parent.height - 2px;background:Tokens.accent;}
+                                }
+                                Rectangle {
+                                    y:50px;height:34px;background:Look.field;border-width:1px;border-radius:6px;border-color:query.has-focus ? Tokens.focus : Look.field-border;
+                                    query := TextInput {
+                                        enabled: root.provider < 0;
+                                        init => {self.focus();}
+                                        changed enabled => {if self.enabled {self.focus();}}
+                                        x:8px; width:parent.width - 16px; color:Tokens.ink; font-size:13px; vertical-alignment:center;
+                                        text <=> root.cloud-query; horizontal-alignment:root.rtl ? right : left;
+                                        accessible-label:root.rtl ? "البحث في الرموز" : "Search cloud icons";
+                                        edited => {root.search-cloud(self.text);}
+                                        changed has-focus => {root.has-cloud-focus = self.has-focus;}
+                                    }
+                                    if query.text == "": Text { x:12px; width:parent.width - 24px; text:query.accessible-label; color:Tokens.ink-body;
+                                        horizontal-alignment:root.rtl ? right : left; vertical-alignment:center; font-size:12px; }
+                                }
+                                for band in 2: FlexboxLayout {
+                                    y:90px + band * 30px; height:28px; spacing:2px;
+                                    flex-direction:root.rtl ? row-reverse : row;
+                                    for index in band == 0 ? [0,1,2,3,8] : [4,5,6,7]: Tool {
+                                        label:[root.rtl ? "الكل" : "All","Kubernetes","AWS","Azure","Google Cloud","Microsoft","Oracle","Cisco",root.rtl ? "أخرى" : "Other"][index];
+                                        height:28px; quiet:true; active:root.cloud-filter == index;
+                                        clicked => {root.cloud-filter = index; root.search-cloud(root.cloud-query);}
+                                    }
+                                }
+                                signs := Flickable {
+                                    y:154px; height:parent.height - self.y - 8px;content-width:self.width;content-height:max(self.height,root.cloud-height * 1px);
+                                    changed content-height => { self.content-y = 0px; }
+                                    if root.cloud-tiles.length == 0: Caption {text:root.rtl ? "لا توجد نتائج" : "No matches";}
+                                    for group in root.cloud-groups: Rectangle {
+                                        y:group.top * 1px; height:34px;
+                                        if group.provider < 0: Caption {x:0px; width:parent.width; text:group.label;}
+                                        if group.provider >= 0: Tool {
+                                            y:0px; width:parent.width; quiet:true; ghost:true; border-color:Tokens.accent-ink;
+                                            label:group.loaded ? group.label + (root.rtl ? " · إدارة" : " · Manage") :
+                                                root.providers[group.provider].installed ? group.label + (root.rtl ? " · فتح" : " · Load saved") :
+                                                root.rtl ? "احصل على مجموعة " + group.label + " الرسمية" : "Get the official " + group.label + " set";
+                                            clicked => {root.provider = group.provider;}
+                                        }
+                                    }
+                                    for tile[i] in root.cloud-tiles: Rectangle {
+                                        width:94px; height:90px;
+                                        x:(root.rtl ? 2 - tile.col : tile.col) * 100px; y:tile.top * 1px;
+                                        background:Look.field; border-color:Look.field-border; border-width:1px; border-radius:6px;
+                                        sign := Image {
+                                            x:(parent.width - self.width)/2;
+                                            y:6px;
+                                            width:38px; height:38px; source:tile.art; image-fit:contain;
+                                        }
+                                        service := Text {
+                                            x:2px; y:sign.y + sign.height + 6px;
+                                            width:parent.width - 4px; height:min(40px,self.preferred-height);
+                                            text:tile.label; color:Tokens.ink; font-size:10px;
+                                            wrap:word-wrap; horizontal-alignment:center;
+                                        }
+                                        Tool {width:parent.width;height:parent.height;label:"";hint:tile.hint;tip:tile.hint;
+                                            background:transparent; enabled:!root.update-installing;clicked => {root.place-cloud(i);} }
+                                    }
+                                }
+                                if signs.content-height > signs.height: Rectangle {
+                                    x:root.rtl ? -8px : parent.width + 4px; width:4px;
+                                    height:max(24px,signs.height * (signs.height / signs.content-height));
+                                    y:signs.y + (signs.height - self.height) * clamp(-signs.content-y / max(1px,signs.content-height - signs.height),0,1);
+                                    border-radius:2px; background:Tokens.border-control;
+                                }
+                            }
                             if root.page-tab: Flickable {
                                 y: 51px; height: parent.height - 101px; content-width: self.width; content-height: max(self.height,root.pages.length * 40px + 20px);
                                 for name[i] in root.pages: Rectangle {
@@ -735,7 +939,16 @@ export component EditorWindow inherits Window {
                                 IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف الصفحة" : "Delete page"; enabled: !root.update-installing && root.pages.length > 1; clicked => { root.command(Command.delete-page); } }
                             }
                         }
+                        VerticalLayout {
+                            visible: root.inspector-open;
+                            x: root.rtl ? 0px : parent.width - self.width; width:root.end-size;
+                            y:parent.height - 94px; height:94px; padding:10px; spacing:6px;
+                            Rule {}
+                            Tool { width:100%; ghost:true; enabled: !root.update-installing; label:root.rtl ? "ترتيب الأشكال" : "Arrange"; clicked => {root.open-design(false);} }
+                            Tool { width:100%; ghost:true; enabled: !root.update-installing; label:root.rtl ? "ألوان المخطط" : "Diagram theme"; clicked => {root.open-design(true);} }
+                        }
                         inspector := Inspector {
+                            y:0px; height:parent.height - 94px;
                             visible: root.inspector-open;
                             width: root.end-size;
                             clip: true;
@@ -756,12 +969,16 @@ export component EditorWindow inherits Window {
                                 for col in min(512,ceil(stage.width/18px)): Rectangle { x:9px + col * 18px; width:2px;height:2px;border-radius:1px;background:Tokens.dark ? #343a44 : #d7dee9; }
                             }
                             sheet := Rectangle {
-                                x: round(((parent.width - self.width)/2 + root.pan-x) / root.pixel) * root.pixel;
-                                y: round(((parent.height - self.height)/2 + root.pan-y) / root.pixel) * root.pixel;
+                                x: root.origin(parent.width,self.width / root.pixel,root.pan-x) * root.pixel;
+                                y: root.origin(parent.height,self.height / root.pixel,root.pan-y) * root.pixel;
                                 width: max(1,round(root.doc-width * root.raster-scale)) * root.pixel; height: max(1,round(root.doc-height * root.raster-scale)) * root.pixel;
                                 background: transparent;
                                 clip: true;
-                                Image { x: 0px; y: 0px; width: 100%; height: 100%; source: root.frame; image-fit: fill; }
+                                for tile in root.tiles: Image {
+                                    x:tile.left * root.pixel * root.image-scale; y:tile.top * root.pixel * root.image-scale;
+                                    width:tile.art.width * root.pixel * root.image-scale; height:tile.art.height * root.pixel * root.image-scale;
+                                    source:tile.art; image-fit:fill;
+                                }
                                 if root.grid: Rectangle {
                                     property <length> step: root.grid-spacing * root.scale * 1px;
                                     for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: Tokens.dark ? #ffffff14 : #0000000d; }
@@ -827,8 +1044,7 @@ export component EditorWindow inherits Window {
                                     if root.update-installing { return; }
                                     if self.button == PointerEventButton.left { root.pointer(Gesture.drag,self.px,self.py,false); }
                                     else if self.button == PointerEventButton.middle || self.button == PointerEventButton.right {
-                                        root.pan-x = self.mouse-x - self.origin-x;
-                                        root.pan-y = self.mouse-y - self.origin-y;
+                                        root.pan-view(self.mouse-x - self.origin-x, self.mouse-y - self.origin-y);
                                     }
                                 }
                                 scroll-event(e) => { root.step-zoom(e.delta-y > 0px ? 0.1 : -0.1); return accept; }
@@ -856,7 +1072,7 @@ export component EditorWindow inherits Window {
                         FlexboxLayout {
                             flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap; alignment: stretch; cross-axis-alignment: center;
                             padding-left: 14px; padding-right: 14px; spacing: 8px;
-                            Text { color: Tokens.ink-body; font-size: 11.5px; text: root.rtl ? "الصفحة " + (root.page + 1) + " من " + root.pages.length + " · الأشكال: " + root.nodes + " · الموصلات: " + root.edges : "Page " + (root.page + 1) + " of " + root.pages.length + " · Shapes: " + root.nodes + " · Connectors: " + root.edges; }
+                            Text { color: Tokens.ink-body; font-size: 11.5px; text: root.rtl ? "الصفحة " + (root.page + 1) + " من " + max(1,root.pages.length) + " · الأشكال: " + root.nodes + " · الموصلات: " + root.edges : "Page " + (root.page + 1) + " of " + max(1,root.pages.length) + " · Shapes: " + root.nodes + " · Connectors: " + root.edges; }
                             HorizontalLayout {
                                 height: 28px; width: 116px; alignment: center;
                                 IconButton { icon: AppIcons.zoom-out; text: root.rtl ? "تصغير العرض" : "Zoom out"; clicked => { root.step-zoom(-0.1); } }
@@ -866,6 +1082,83 @@ export component EditorWindow inherits Window {
                             Rectangle { horizontal-stretch: 1; }
                             Text { color:Tokens.ink-body; font-size:11.5px; text:root.dirty ? (root.rtl ? "تغييرات غير محفوظة" : "Unsaved changes") : (root.rtl ? "محفوظ على جهازك" : "Saved locally"); }
                         }
+                    }
+                }
+            }
+            if root.design-open: Rectangle {
+                background:Tokens.scrim;
+                TouchArea {}
+                Rectangle {
+                    width:min(parent.width - 24px,parent.width * 0.70 + 244px); height:min(parent.height - 24px,parent.height * 0.70 + 124px); x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    background:Tokens.popover; border-radius:10px; border-color:Tokens.border-control; border-width:1px;
+                    Text {
+                        x:20px; y:16px; width:parent.width - 40px; height:24px; color:Tokens.ink;
+                        font-size:16px; font-weight:600; horizontal-alignment:root.rtl ? right : left;
+                        text:root.design-theme ? (root.rtl ? "ألوان المخطط" : "Diagram theme")
+                            : root.boxes.length > 0 || root.selection.edge ? (root.rtl ? "ترتيب التحديد" : "Arrange selection") : (root.rtl ? "ترتيب الصفحة" : "Arrange page");
+                    }
+                    Rectangle {
+                        x:root.rtl ? parent.width - self.width - 20px : 20px; y:60px; width:180px; height:260px;
+                        for i in (root.design-theme ? 3 : 5): Tool {
+                            y:i * 42px; width:parent.width; height:34px;
+                            active: root.design-index == i; ghost: !self.active;
+                            label:root.design-theme ? (root.rtl ? ["فيروزي","نيلي","زمردي"][i] : ["Cyan","Indigo","Emerald"][i])
+                              : (root.rtl ? ["من اليسار إلى اليمين","من اليمين إلى اليسار","من الأعلى إلى الأسفل","شجرة","هيكل تنظيمي"][i] : ["Left to right","Right to left","Top to bottom","Tree","Organization chart"][i]);
+                            clicked => {root.preview-design(i,root.design-dark);}
+                        }
+                        for row in (root.design-theme ? 3 : 5): Rectangle {
+                            x:root.rtl ? parent.width - self.width - 6px : 6px; y:row*42px + 6px; width:root.design-theme ? 42px : 24px; height:22px;
+                            if root.design-theme: HorizontalLayout {
+                                y:5px; height:12px; width:42px; alignment:center; spacing:3px;
+                                for j in 3: Rectangle {
+                                    width:12px; height:12px; border-radius:6px; border-width:1px; border-color:Tokens.border-control;
+                                    background:j==0 ? (root.design-dark ? #1d2128 : #fff) : j==2 ? (root.design-dark ? #f4f7fc : #101c31)
+                                        : [#06b6d4,#5974dd,#059669][row];
+                                }
+                            }
+                            if !root.design-theme: Path {
+                                width:22px; height:20px; viewbox-width:24; viewbox-height:22;
+                                stroke:root.design-index == row ? Look.on-accent : Tokens.ink-body;
+                                stroke-width:1.6px; fill:transparent;
+                                commands:["M2 8H8V14H2Z M9 11H21 M17 7L21 11L17 15",
+                                          "M16 8H22V14H16Z M15 11H3 M7 7L3 11L7 15",
+                                          "M9 1H15V6H9Z M12 7V20 M8 16L12 20L16 16",
+                                          "M9 1H15V6H9Z M12 6L5 15 M12 6L19 15 M2 15H8V20H2Z M16 15H22V20H16Z",
+                                          "M9 1H15V6H9Z M12 6V10 M5 15V10H19V15 M2 15H8V20H2Z M16 15H22V20H16Z"][row];
+                            }
+                        }
+                        if root.design-theme: HorizontalLayout {
+                            y:144px; spacing:6px; height:32px;
+                            for i in 2: Tool {
+                                width:87px; active:root.design-dark == (i==1); ghost:!self.active;
+                                label:root.rtl ? ["فاتح","داكن"][i] : ["Light","Dark"][i];
+                                clicked => {root.preview-design(root.design-index,i==1);}
+                            }
+                        }
+                        Text {
+                            y:210px; height:50px; width:parent.width; font-size:11.5px; color:Tokens.ink-body;
+                            horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
+                            text:root.design-theme ? (root.rtl ? "↑ ↓ لاختيار الألوان · مسافة لتبديل الخلفية" : "↑ ↓ Choose colours · Space toggles the background") : (root.rtl ? "↑ ↓ لاختيار الترتيب" : "↑ ↓ Choose layout");
+                        }
+                    }
+                    Rectangle {
+                        x:root.rtl ? 20px : 220px; y:46px; width:parent.width - 240px; height:parent.height - 122px;
+                        background:Tokens.canvas; border-color:Tokens.border-card; border-width:1px; border-radius:6px; clip:true;
+                        if root.design-ready: Image { width:100%; height:100%; source:root.design-preview; image-fit:contain; }
+                        if !root.design-ready: Text {
+                            width:parent.width - 60px; x:30px; horizontal-alignment:center; vertical-alignment:center;
+                            color:Tokens.ink; wrap:word-wrap; font-size:14px; text:root.design-message;
+                        }
+                    }
+                    if root.design-ready && root.design-small: Text {
+                        x:root.rtl ? 20px : 220px; y:parent.height - 74px; height:24px; width:parent.width - 240px;
+                        horizontal-alignment:root.rtl ? right : left; color:Tokens.ink; font-size:12px;
+                        text:root.rtl ? "قد يصعب قراءة النص عند عرض الصفحة كاملة. جرّب ترتيبًا آخر." : "Text may be hard to read at page fit. Try another layout.";
+                    }
+                    HorizontalLayout {
+                        x:20px; y:parent.height - 46px; width:parent.width - 40px; height:32px; alignment:root.rtl ? start : end; spacing:10px;
+                        Tool { label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-design();} }
+                        Tool { primary:true; enabled:root.design-ready && !root.update-installing; label:root.rtl ? "تطبيق" : "Apply"; clicked => {root.apply-design();} }
                     }
                 }
             }
@@ -890,11 +1183,79 @@ export component EditorWindow inherits Window {
                     }
                 }
             }
+            if root.provider >= 0: Rectangle {
+                background:Tokens.scrim;
+                TouchArea {}
+                Rectangle {
+                    width:min(640px,parent.width - 24px); height:consent.preferred-height;
+                    x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    background:Tokens.popover; border-radius:10px; border-width:1px; border-color:Look.field-border;
+                    consent := VerticalLayout {
+                        padding:20px; spacing:10px;
+                        Rectangle {
+                            height:48px;
+                            Caption {x:root.rtl ? 40px : 0px; y:0px; height:26px; width:parent.width - 40px; text:root.providers[root.provider].title; font-size:16px; color:Tokens.ink; }
+                            Caption {x:root.rtl ? 40px : 0px; width:parent.width - 40px; y:26px; height:22px; text:root.providers[root.provider].maker; }
+                            IconButton {x:root.rtl ? 0px : parent.width - self.width; icon:AppIcons.close; text:root.rtl ? "إغلاق" : "Close"; clicked => {root.close-cloud();} }
+                        }
+                        Rule {}
+                        if root.providers[root.provider].notice != "": Text {text:root.providers[root.provider].notice; color:Tokens.ink; font-size:12.5px; wrap:word-wrap; horizontal-alignment:root.rtl ? right : left;}
+                        Caption {text:root.providers[root.provider].attribution;}
+                        Text {text:"“" + root.providers[root.provider].quote + "”"; color:Tokens.ink; wrap:word-wrap; font-size:14px; horizontal-alignment:left;}
+                        if root.rtl: Text {text:root.providers[root.provider].summary; color:Tokens.ink-body; font-size:13px; wrap:word-wrap; horizontal-alignment:right;}
+                        Rectangle {
+                            height:28px + address.preferred-height; border-radius:5px;
+                            border-width:link-key.has-focus ? 1px : 0px; border-color:Tokens.focus;
+                            background:link-area.has-hover ? Tokens.surface : transparent;
+                            accessible-role:button;
+                            accessible-label:link-label.text + (root.rtl ? "، يفتح في المتصفح" : ", opens in your browser");
+                            accessible-action-default => { root.read-terms(); }
+                            link-label := Caption {
+                                height:24px; y:2px; x:4px; width:parent.width - 8px;
+                                text:root.rtl ? "اقرأ الشروط كاملة" : "Read the full terms";
+                                color:root.dark ? #68d9ed : #006476;
+                            }
+                            address := Text {
+                                y:26px; height:self.preferred-height; x:4px; width:parent.width - 8px;
+                                text:root.providers[root.provider].url; color:Tokens.ink-body; font-size:12px;
+                                horizontal-alignment:root.rtl ? right : left; vertical-alignment:top; wrap:char-wrap;
+                            }
+                            link-key := FocusScope {
+                                init => {self.focus();}
+                                key-pressed(e) => {
+                                    if e.text == Key.Return || e.text == " " { root.read-terms(); return accept; }
+                                    return reject;
+                                }
+                            }
+                            link-area := TouchArea { mouse-cursor:MouseCursor.pointer; clicked => { root.read-terms(); } }
+                        }
+                        if root.cloud-status != "": Text {text:root.cloud-status; color:Tokens.ink-body; font-size:12px; wrap:word-wrap;}
+                        FlexboxLayout {
+                            height:34px;spacing:8px;flex-direction:root.rtl ? row-reverse : row; cross-axis-alignment:center;
+                            if root.cloud-busy: Tool {label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.cancel-set();} }
+                            if !root.cloud-busy && !root.providers[root.provider].installed && root.providers[root.provider].download: Tool {
+                                label:root.rtl ? "أوافق، حمّل" : "I agree, download";primary:true; clicked => {root.set-action(0);}
+                            }
+                            if root.providers[root.provider].size != "": Caption {text:root.providers[root.provider].size;font-size:11px;}
+                            if !root.cloud-busy && !root.providers[root.provider].installed: Tool {
+                                label:root.providers[root.provider].download ? (root.rtl ? "استخدام ملف محمّل" : "Use a downloaded file") : (root.rtl ? "اختيار ملف…" : "Choose a file…");
+                                ghost:true;clicked => {root.set-action(1);}
+                            }
+                            if !root.cloud-busy && root.providers[root.provider].installed: Tool {
+                                label:root.rtl ? "فتح المحفوظة" : "Load saved"; clicked => {root.set-action(3);}
+                            }
+                            if !root.cloud-busy && root.providers[root.provider].installed: Tool {
+                                label:root.rtl ? "إزالة المجموعة" : "Remove set"; clicked => {root.set-action(2);}
+                            }
+                        }
+                    }
+                }
+            }
             if root.dialog-open: Rectangle {
                 background: Tokens.scrim;
                 TouchArea {}
                 Rectangle {
-                    width: 480px; height: 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+                    width: 480px; height: root.exporting ? 242px : 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
                     background: Tokens.popover; border-color: Tokens.border-control; border-width: 1px; border-radius: 10px;
                     VerticalLayout {
                         padding: 16px; spacing: 10px;
@@ -911,11 +1272,17 @@ export component EditorWindow inherits Window {
                                 accepted => { if !root.update-installing { root.write-file(self.text,root.exporting); } }
                             }
                         }
+                        if root.exporting: FlexboxLayout {
+                            height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            for title[i] in root.rtl ? ["أي خلفية","فاتحة","داكنة","بيضاء"] : ["Any background","Light","Dark","White"]: Tool {
+                                label:title; active:root.picture-background == i; ghost:!self.active;
+                                hint:(root.rtl ? "خلفية الصورة · " : "Picture background · ") + title;
+                                clicked => {root.picture-background = i;}
+                            }
+                        }
                         Text {
                             font-size: 12px; color: Tokens.ink-body; wrap: word-wrap; horizontal-alignment: root.rtl ? right : left;
-                            text: root.error != "" ? root.error : root.simplified
-                                ? (root.rtl ? "يُحفظ الرسم بنسخة مبسّطة دون مجموعات أو بيانات وصفية وبأنماط مبسّطة. اختر مسارًا جديدًا." : "This copy flattens groups, omits metadata and simplifies styles. Choose a new path.")
-                                : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
+                            text: root.file-hint;
                         }
                         HorizontalLayout {
                             alignment: end; spacing: 8px;
