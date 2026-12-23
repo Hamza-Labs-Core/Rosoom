@@ -150,10 +150,12 @@ fn a_line_never_runs_through_its_own_label() {
 #[test]
 fn a_line_does_not_run_through_a_wrapped_label() {
     let mut found = vec![];
-    for look in [
-        "",
-        "rosoomAutoCurve=1;curved=1;",
-        "edgeStyle=orthogonalEdgeStyle;",
+    // The middle of each line. The right-angled one goes 460 across and 280
+    // down: 370 of its 740 is 370 across.
+    for (look, middle) in [
+        ("", (330., 240.)),
+        ("rosoomAutoCurve=1;curved=1;", (330., 240.)),
+        ("edgeStyle=orthogonalEdgeStyle;", (470., 100.)),
     ] {
         for (text, lines) in [
             ("Send it back", 2),
@@ -177,8 +179,16 @@ fn a_line_does_not_run_through_a_wrapped_label() {
                 };
                 // Its middle is on the line, and it has its own width.
                 let (x, y) = t.bounds.center();
-                let on_line = (x - 330.).abs() < 2. && (y - 240.).abs() < 2.;
-                if t.shaped_lines().unwrap().len() < lines || !on_line {
+                let on_line = (x - middle.0).abs() < 2. && (y - middle.1).abs() < 2.;
+                // The line stops no farther away than the box, which is 60 wide.
+                let gaps = page.items.iter().filter_map(|i| match i {
+                    Item::Connector { stroke, .. } => Some(stroke),
+                    _ => None,
+                });
+                let near = gaps
+                    .flat_map(|s| s.label_gap.iter().chain(&s.gaps))
+                    .all(|gap| gap.w <= 72.);
+                if t.shaped_lines().unwrap().len() < lines || !on_line || !near {
                     let told = place(&page, item);
                     found.push(format!("{look} in the {name}, not as in draw.io: {told}"));
                 }
