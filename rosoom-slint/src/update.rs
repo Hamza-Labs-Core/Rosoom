@@ -866,13 +866,14 @@ impl UpdateHost for EditorWindow {
     }
     fn view(&self) -> String {
         format!(
-            "{} {} {} {} {} {}",
+            "{} {} {} {} {} {} {}",
             self.get_page(),
             self.get_zoom(),
             self.get_pan_x(),
             self.get_pan_y(),
             self.get_dark(),
-            self.get_rtl()
+            self.get_rtl(),
+            self.get_page_white()
         )
     }
     fn show_save_question(&self) {
@@ -1794,8 +1795,14 @@ fn restore_view(ui: &EditorWindow, view: &str) {
     };
     let mut flag = || parts.next()?.parse::<bool>().ok();
     let (dark, rtl) = (flag(), flag());
+    ui.set_page_white(flag().unwrap_or(false));
+    let mut themed = false;
     if dark.is_some_and(|dark| dark != ui.get_dark()) {
         ui.invoke_toggle_theme();
+        themed = true;
+    }
+    if ui.get_page_white() && !themed {
+        ui.invoke_refresh_theme();
     }
     if rtl.is_some_and(|rtl| rtl != ui.get_rtl()) {
         ui.invoke_toggle_language();
