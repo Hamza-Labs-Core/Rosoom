@@ -442,8 +442,9 @@ fn drag_a_line_to_bend_it_and_double_click_the_bend_away() {
     h.0.invoke_command(Command::Redo);
 
     // It moves again, and a click alone does not move it.
+    h.click(440., 400.);
     h.drag((440., 400.), (400., 460.));
-    assert_eq!(h.bends(), [(400., 460.)]);
+    assert_eq!(h.bends(), [(400., 460.)], "a quick drag is no double click");
     h.click(402., 459.);
     assert_eq!(h.bends(), [(400., 460.)]);
     h.click(402., 459.);
