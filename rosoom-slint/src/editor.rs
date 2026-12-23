@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Desktop editor. The UI owns view preferences, the session owns all saved data.
 use anyhow::{Context, Result, bail, ensure};
+use dark::dark_page;
 use rosoom_core::{
     Arrow, Box2, Color,
     edit::{AlignOp, DiagramNode, DiagramPage, DiagramSession, NodeKind, Port, label_rtl},
@@ -23,6 +24,8 @@ mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
 mod connect;
+#[path = "dark.rs"]
+mod dark;
 #[path = "shape_window.rs"]
 mod shape_window;
 #[path = "templates.rs"]
@@ -332,7 +335,7 @@ struct Editor {
     session: DiagramSession,
     /// The pages of a drawing that can be shown but not edited. The session is
     /// then an empty stand-in, which nothing may change or write to a file.
-    view: Option<Vec<Arc<rosoom_core::Page>>>,
+    view: Option<Vec<Viewed>>,
     page: usize,
     cursor: Cursor,
     rendered: Option<Rendered>,
@@ -379,44 +382,30 @@ fn outline([r, g, b, _]: Color) -> slint::SharedString {
     format!("#{r:02X}{g:02X}{b:02X}").into()
 }
 
-// Theme only neutral defaults in the preview. Exports use the source page.
-fn dark_page(source: &DiagramPage) -> DiagramPage {
-    let mut page = source.clone();
-    let ink = [236, 241, 249, 255];
-    let quiet_border = [75, 85, 99, 255]; // #4B5563 so colored paths stand out
-    let neutral = |c| c == rosoom_core::INK || c == [0, 0, 0, 255];
-    let neutral_border =
-        |c| neutral(c) || c == [0x78, 0x87, 0x9A, 255] || c == [0x94, 0xA3, 0xB8, 255];
-    rosoom_core::cloud::brighten_signs(&mut page);
-    for n in &mut page.nodes {
-        // Cloud captions sit outside the artwork, directly on the canvas.
-        let faint_frame = n.frame.is_some() && n.fill.is_some_and(|fill| fill[3] < 32);
-        if (n.cloud_style.is_some() || faint_frame) && neutral(n.text_color) {
-            n.text_color = ink;
-        }
-        if n.fill == Some([255; 4]) {
-            n.fill = Some([28, 31, 36, 255]);
-        }
-        if n.fill.is_none() || n.fill == Some([28, 31, 36, 255]) {
-            if neutral_border(n.stroke) {
-                n.stroke = quiet_border;
-            }
-            if neutral(n.text_color) {
-                n.text_color = ink;
-            }
+/// A page of a drawing that can only be viewed.
+struct Viewed {
+    page: Arc<rosoom_core::Page>,
+    /// It has a background of its own, so it stays as it is.
+    own_look: bool,
+    dark: std::cell::OnceCell<Arc<rosoom_core::Page>>,
+}
+
+impl Viewed {
+    fn new(mut page: rosoom_core::Page) -> Self {
+        let own_look = page.background.is_some();
+        page.background.get_or_insert([255; 4]);
+        Self {
+            page: Arc::new(page),
+            own_look,
+            dark: Default::default(),
         }
     }
-    for e in &mut page.edges {
-        if neutral(e.stroke.color) {
-            e.stroke.color = ink;
+    fn shown(&self, dark: bool) -> &Arc<rosoom_core::Page> {
+        if !dark || self.own_look {
+            return &self.page;
         }
-        match e.label_color {
-            None => e.label_color = Some(ink),
-            Some(c) if neutral(c) => e.label_color = Some(ink),
-            _ => {}
-        }
+        self.dark.get_or_init(|| Arc::new(dark::viewed(&self.page)))
     }
-    page
 }
 
 fn output_extension(path: &Path) -> String {
@@ -429,7 +418,7 @@ fn output_extension(path: &Path) -> String {
 impl Editor {
     fn new(
         session: DiagramSession,
-        view: Option<Vec<Arc<rosoom_core::Page>>>,
+        view: Option<Vec<Viewed>>,
         install_dir: Option<PathBuf>,
         current_file: Option<PathBuf>,
     ) -> Self {
@@ -454,15 +443,25 @@ impl Editor {
             .as_ref()
             .map_or(self.session.pages().len(), Vec::len)
     }
-    /// What the painted pixels depend on. A viewed page is drawn as it is in
-    /// the file, whatever the appearance and the language.
+    /// Whether a page is shown on the dark page. One with a background of its
+    /// own never is.
+    fn is_dark(&self, ui: &EditorWindow, page: usize) -> bool {
+        ui.get_page_dark() && !self.has_own_look(page)
+    }
+    fn has_own_look(&self, page: usize) -> bool {
+        match &self.view {
+            Some(pages) => pages[page].own_look,
+            None => self.session.pages()[page].background_color().is_some(),
+        }
+    }
+    /// What the painted pixels depend on. A viewed page does not depend on
+    /// the language.
     fn paint_key(&self, ui: &EditorWindow, page: usize) -> (u64, usize, bool, bool) {
-        let edit = self.view.is_none();
         (
             self.session.revision(),
             page,
-            edit && ui.get_dark(),
-            edit && ui.get_rtl(),
+            self.is_dark(ui, page),
+            self.view.is_none() && ui.get_rtl(),
         )
     }
     /// The layout of the window depends on these, so set them before drawing.
@@ -470,7 +469,7 @@ impl Editor {
         ui.set_view_only(self.view.is_some());
         ui.set_partial_preview(false);
         let names: Vec<_> = match &self.view {
-            Some(pages) => pages.iter().map(|p| p.name.as_str().into()).collect(),
+            Some(pages) => pages.iter().map(|p| p.page.name.as_str().into()).collect(),
             None => {
                 let pages = self.session.pages().iter();
                 pages.map(|p| p.name.as_str().into()).collect()
@@ -583,8 +582,10 @@ impl Editor {
             // Keep the last successful frame until both lowering and painting succeed.
             let lowered = if let Some(r) = cached {
                 Arc::clone(&r.page)
-            } else if ui.get_dark() && page.background_color().is_none() {
-                Arc::new(lower(&dark_page(page))?)
+            } else if key.2 {
+                let mut page = lower(&dark_page(page))?;
+                dark::readable(&mut page);
+                Arc::new(page)
             } else {
                 Arc::new(lower(page)?)
             };
@@ -644,7 +645,8 @@ impl Editor {
                 selection.resource_type = if ui.get_rtl() { entry.ar } else { entry.en }.into();
             }
         }
-        selection.dark_preview = ui.get_dark()
+        ui.set_page_own_look(page.background_color().is_some());
+        selection.dark_preview = ui.get_page_dark()
             && page.background_color().is_none()
             && self.node().is_some_and(|n| n.fill == Some([255; 4]));
         let selected: std::collections::HashSet<_> = self.cursor.nodes.iter().copied().collect();
@@ -713,7 +715,7 @@ impl Editor {
     fn sync_view(&mut self, ui: &EditorWindow) -> Result<()> {
         let pages = self.view.as_ref().context("nothing to view")?;
         let target = self.page.min(pages.len() - 1);
-        let page = pages[target].clone();
+        let page = pages[target].shown(ui.get_page_dark()).clone();
         let size = (page.width, page.height);
         let scale = ui.invoke_page_raster_scale(size.0, size.1, ui.get_page() != target as i32);
         let crop = ui.invoke_page_crop(size.0, size.1, scale);
@@ -752,6 +754,7 @@ impl Editor {
             }
         }
         self.page = target;
+        ui.set_page_own_look(self.has_own_look(target));
         ui.set_page(target as i32);
         ui.set_doc_width(size.0.max(1.));
         ui.set_doc_height(size.1.max(1.));
@@ -810,7 +813,7 @@ impl Editor {
             .view
             .as_ref()
             .and_then(|pages| pages.get(self.page))
-            .is_some_and(|page| Arc::ptr_eq(page, &paint.page));
+            .is_some_and(|page| Arc::ptr_eq(page.shown(ui.get_page_dark()), &paint.page));
         if !wanted || (cancelled && pixels.is_err()) {
             return true;
         }
@@ -924,13 +927,20 @@ impl Editor {
                         .iter()
                         .any(|n| !n.label.is_empty() && n.font_size * fit < 10.),
             );
-            let mut page = if ui.get_dark() && page.background_color().is_none() {
+            let mut page = if ui.get_page_dark() && page.background_color().is_none() {
                 dark_page(page)
             } else {
                 page.clone()
             };
             if page.background_color().is_none() {
-                page.background = Some(if ui.get_dark() { "#1b1e24" } else { "#ffffff" }.into());
+                page.background = Some(
+                    if ui.get_page_dark() {
+                        "#1b1e24"
+                    } else {
+                        "#ffffff"
+                    }
+                    .into(),
+                );
             }
             let pix = rosoom_render::picture(
                 &page,
@@ -1226,15 +1236,20 @@ impl Editor {
     // Paint once per drag. Subsequent pointer events translate the cached image.
     fn drag_image(&self, ui: &EditorWindow, b: Box2) -> Result<Image> {
         let mut page = self.active().fragment(&self.cursor.nodes, None)?;
-        if ui.get_dark() && page.background_color().is_none() {
+        let dark = ui.get_page_dark() && page.background_color().is_none();
+        if dark {
             page = dark_page(&page);
         }
         page.background = None;
+        let mut page = page.lower()?;
+        if dark {
+            dark::readable(&mut page);
+        }
         let scale = ui.get_raster_scale().min(2048. / (b.w.max(b.h) + 8.));
         let width = ((b.w + 8.) * scale).ceil() as u32;
         let height = ((b.h + 8.) * scale).ceil() as u32;
         let frame = rosoom_render::render_surface(
-            &page.lower()?,
+            &page,
             width,
             height,
             rosoom_core::Transform::from_row(
@@ -1607,7 +1622,7 @@ fn install_chrome(ui: &EditorWindow) {
 /// The entries of the command field that do something for a view-only drawing:
 /// the pages panel, zoom, appearance, language, updates, About and Open.
 fn view_command(id: i32, pages: usize) -> bool {
-    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40) || (id == 24 && pages > 1)
+    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48) || (id == 24 && pages > 1)
 }
 
 fn page_error(rtl: bool) -> &'static str {
@@ -1655,7 +1670,7 @@ fn replace_document(
     ui: &EditorWindow,
     editor: &mut Editor,
     session: DiagramSession,
-    view: Option<Vec<Arc<rosoom_core::Page>>>,
+    view: Option<Vec<Viewed>>,
     file: Option<&Path>,
 ) -> Result<()> {
     let (zoom, pan_x, pan_y) = (ui.get_zoom(), ui.get_pan_x(), ui.get_pan_y());
@@ -1727,11 +1742,7 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path) -> Result<()> 
         _ => return Err(error),
     };
     tracing::warn!(%error, "the editor cannot take this drawing; showing it");
-    let pages = pages.into_iter().map(|mut page| {
-        // These drawings expect paper under them, also in the dark appearance.
-        page.background.get_or_insert([255; 4]);
-        Arc::new(page)
-    });
+    let pages = pages.into_iter().map(Viewed::new);
     let stand_in = DiagramSession::new_blank(1., 1.)?;
     replace_document(ui, editor, stand_in, Some(pages.collect()), Some(file))
 }
@@ -1866,7 +1877,7 @@ fn wire_links(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
         };
         s.view
             .as_ref()
-            .and_then(|pages| pages.get(s.page)?.hit(x, y))
+            .and_then(|pages| pages.get(s.page)?.page.hit(x, y))
             .and_then(web_link)
             .unwrap_or_default()
             .into()
@@ -2580,6 +2591,29 @@ mod tests {
     }
 
     #[test]
+    fn a_viewed_page_goes_dark_unless_it_has_its_own_look() {
+        use rosoom_core::{Item, Page, TextBox};
+        let mut page = Page::new("p", 200., 100.);
+        page.items.push(Item::Text(TextBox {
+            text: "a".into(),
+            color: [0, 0, 0, 255],
+            ..Default::default()
+        }));
+        let ink = |page: &Page| match &page.items[0] {
+            Item::Text(text) => text.color,
+            _ => unreachable!(),
+        };
+        let plain = Viewed::new(page.clone());
+        assert_eq!(plain.shown(false).background, Some([255; 4]));
+        assert_eq!(ink(plain.shown(false)), [0, 0, 0, 255]);
+        assert_eq!(plain.shown(true).background, None);
+        assert!(dark::contrast(ink(plain.shown(true)), dark::PAPER) >= 4.5);
+        page.background = Some([255, 248, 225, 255]);
+        let own = Viewed::new(page);
+        assert!(own.own_look && Arc::ptr_eq(own.shown(true), own.shown(false)));
+    }
+
+    #[test]
     fn a_viewed_page_that_cannot_be_drawn_keeps_the_last_one() {
         use rosoom_core::Page;
         i_slint_backend_testing::init_no_event_loop();
@@ -2589,7 +2623,7 @@ mod tests {
         let page = |name: &str, side: f32| {
             let mut page = Page::new(name, side, side);
             page.background = Some([255; 4]);
-            Arc::new(page)
+            Viewed::new(page)
         };
         let mut s = Editor::new(blank(), None, None, None);
         s.sync(&ui).unwrap();

@@ -352,6 +352,12 @@ export component EditorWindow inherits Window {
     background: Tokens.base;
     in-out property <bool> rtl <=> Tokens.rtl;
     out property <bool> dark <=> Tokens.dark;
+    /// The dark appearance shows a diagram without a background of its own on
+    /// a dark page, unless white was chosen. The file keeps its real colours.
+    in-out property <bool> page-white;
+    out property <bool> page-dark: root.dark && !root.page-white;
+    /// The page has a background of its own.
+    in property <bool> page-own-look;
     in property <[bool]> installed;
     in-out property <bool> maximize-hovered;
     in-out property <bool> maximize-pressed;
@@ -733,6 +739,9 @@ export component EditorWindow inherits Window {
     public function toggle-language() { root.rtl = !root.rtl; root.refresh-language(); }
     callback refresh-theme;
     public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); if root.cloud-open {root.show-library(root.library-open);} }
+    public function toggle-page-color() {
+        if root.dark && !root.page-own-look && !root.update-installing { root.page-white = !root.page-white; root.refresh-theme(); }
+    }
     public function toggle-rail() { root.rail-open = !root.rail-open; }
     public function toggle-inspector() { if !root.view-only && !root.update-installing && root.flush() { root.inspector-open = !root.inspector-open; } }
     public function focus-editor() {
@@ -822,6 +831,7 @@ export component EditorWindow inherits Window {
         { id: 48, ar: "عكس اتجاه الموصل", en: "Reverse connector", keys: "" },
         { id: 49, ar: "توصيل الأشكال المحددة", en: "Connect selected shapes", keys: "C" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
+        { id: 48, ar: root.page-white ? "صفحة داكنة" : "صفحة بيضاء", en: root.page-white ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
         { id: 36, ar: "الحجم الفعلي", en: "Actual size", keys: "Ctrl+0" },
         { id: 37, ar: "ترتيب الأشكال", en: "Arrange", keys: "" },
@@ -875,6 +885,7 @@ export component EditorWindow inherits Window {
         else if id == 49 { root.command(Command.link); }
         else if id == 32 { root.toggle-theme(); }
         else if id == 33 { root.toggle-language(); }
+        else if id == 48 { root.toggle-page-color(); }
         else if id >= 41 && id <= 47 { root.command(root.actions[id - 41]); }
         else if id == 34 { root.check-updates(); }
         else if id == 35 { root.guides = !root.guides; }
@@ -1150,6 +1161,8 @@ export component EditorWindow inherits Window {
                     if e.text == Key.Escape { root.renaming = -1; root.confirm-close = false; root.dialog-open = false; root.command(Command.cancel); self.focus(); return accept; }
                     if root.confirm-close || root.dialog-open || !e.modifiers.control { return reject; }
                     if e.text == "0" { root.actual-size(); return accept; }
+                    // Shift+9 types a bracket on most keyboards.
+                    if e.modifiers.shift && (e.text == "9" || e.text == "(" || e.text == ")" || e.text == "٩") { root.toggle-page-color(); return accept; }
                     if root.view-only { return reject; }
                     if e.text == "s" || e.text == "S" { root.save-as(); return accept; }
                     if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
@@ -1215,20 +1228,25 @@ export component EditorWindow inherits Window {
                                 text:root.rtl ? "للعرض فقط: يحتوي هذا المخطط على أجزاء لا يستطيع رسوم تحريرها." : "View only: this diagram has parts Rosoom cannot edit.";
                             }
                             Rectangle { horizontal-stretch:1; }
-                            Tool { label:root.rtl ? "فتح" : "Open"; hint:root.rtl ? "فتح ملف آخر (Ctrl+O)" : "Open another file (Ctrl+O)"; tip:self.hint; enabled:!root.update-installing; clicked => {root.open-document();} }
+                            if root.dark: IconButton {
+                                icon:AppIcons.night-paper; enabled:!root.page-own-look && !root.update-installing;
+                                text:root.page-white ? (root.rtl ? "صفحة داكنة" : "Dark page") : root.rtl ? "صفحة بيضاء" : "White page";
+                                clicked => {root.toggle-page-color();}
+                            }
+                            IconButton { icon:DiagramIcons.open; text:root.rtl ? "فتح" : "Open"; enabled:!root.update-installing; clicked => {root.open-document();} }
                         }
                         if !root.view-only: FlexboxLayout {
                             flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap;
                             padding-left: 14px; padding-right: 14px; spacing: 4px; cross-axis-alignment: center; alignment: stretch;
-                            Tool { label:root.rtl ? "تحديد" : "Select"; hint:root.rtl ? "تحديد (V)" : "Select (V)"; tip:self.hint; active:!root.connecting; clicked => {root.command(Command.select);} }
-                            Tool { label:root.rtl ? "شكل" : "Shape"; hint:root.rtl ? "إضافة شكل (R)" : "Add shape (R)"; tip:self.hint; clicked => {root.insert(1);} }
-                            Tool { label:root.rtl ? "قرار" : "Decision"; clicked => {root.insert(3);} }
-                            Tool { label:root.rtl ? "موصل منحنٍ" : "Curved connector"; hint:root.rtl ? "توصيل (C)" : "Connect (C)"; tip:self.hint; active:root.connecting; clicked => {root.command(Command.connect);} }
+                            IconButton { icon:DiagramIcons.select; text:root.rtl ? "تحديد" : "Select"; primary:!root.connecting; clicked => {root.command(Command.select);} }
+                            IconButton { icon:InsertIcons.shape; text:root.rtl ? "شكل" : "Shape"; clicked => {root.insert(1);} }
+                            IconButton { icon:DiagramIcons.decision; text:root.rtl ? "قرار" : "Decision"; clicked => {root.insert(3);} }
+                            IconButton { icon:DiagramIcons.curve; directional:true; text:root.rtl ? "موصل منحنٍ" : "Curved connector"; primary:root.connecting; clicked => {root.command(Command.connect);} }
                             Divider {}
-                            IconButton { icon: EditIcons.undo; directional: true; text: root.rtl ? "تراجع" : "Undo"; shortcut: "Ctrl+Z"; enabled: !root.update-installing && root.can-undo; clicked => { root.command(Command.undo); } }
-                            IconButton { icon: EditIcons.redo; directional: true; text: root.rtl ? "إعادة" : "Redo"; shortcut: "Ctrl+Y"; enabled: !root.update-installing && root.can-redo; clicked => { root.command(Command.redo); } }
+                            IconButton { icon: EditIcons.undo; directional: true; text: root.rtl ? "تراجع" : "Undo"; enabled: !root.update-installing && root.can-undo; clicked => { root.command(Command.undo); } }
+                            IconButton { icon: EditIcons.redo; directional: true; text: root.rtl ? "إعادة" : "Redo"; enabled: !root.update-installing && root.can-redo; clicked => { root.command(Command.redo); } }
                             Divider {}
-                            IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف" : "Delete"; shortcut: "Delete"; enabled: !root.update-installing && (root.selection.node || root.selection.edge); clicked => { root.command(Command.remove); } }
+                            IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف" : "Delete"; enabled: !root.update-installing && (root.selection.node || root.selection.edge); clicked => { root.command(Command.remove); } }
                             Divider {}
                             IconButton { icon: DiagramIcons.bring-front; text: root.rtl ? "إحضار للأمام" : "Bring to front"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.front); } }
                             IconButton { icon: DiagramIcons.send-back; text: root.rtl ? "إرسال للخلف" : "Send to back"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.back); } }
@@ -1244,11 +1262,16 @@ export component EditorWindow inherits Window {
                             }
                             Divider {}
                             IconButton { icon: DiagramIcons.grid; text: root.rtl ? "شبكة" : "Grid"; checked: root.grid; clicked => { root.grid = !root.grid; } }
+                            if root.dark: IconButton {
+                                icon:AppIcons.night-paper; enabled:!root.page-own-look && !root.update-installing;
+                                text:root.page-white ? (root.rtl ? "صفحة داكنة" : "Dark page") : root.rtl ? "صفحة بيضاء" : "White page";
+                                clicked => {root.toggle-page-color();}
+                            }
                             IconButton { icon:AppIcons.sidebar; text:root.rtl ? "الأشكال" : "Shapes"; clicked => {root.toggle-rail();} }
                             IconButton { icon:AppIcons.inspector; text:root.rtl ? "الخصائص" : "Inspector"; clicked => {root.toggle-inspector();} }
                             Rectangle { horizontal-stretch:1; }
-                            Tool { label:root.rtl ? "محاذاة ذكية" : "Smart guides"; hint:root.guides ? (root.rtl ? "تعطيل المحاذاة الذكية" : "Disable smart guides") : (root.rtl ? "تشغيل المحاذاة الذكية" : "Enable smart guides"); ghost:root.guides; clicked => { root.guides = !root.guides; } }
-                            Tool { label:root.rtl ? "تصدير" : "Export"; clicked => {keys.focus();root.file-dialog(true);} }
+                            IconButton { icon:DiagramIcons.guides; text:root.rtl ? "محاذاة ذكية" : "Smart guides"; checked:root.guides; clicked => { root.guides = !root.guides; } }
+                            IconButton { icon:AppIcons.export; text:root.rtl ? "تصدير" : "Export"; clicked => {keys.focus();root.file-dialog(true);} }
                         }
                     }
                     if root.compact-tools && root.more-tools && root.boxes.length > 1: AlignmentActions {
@@ -1462,7 +1485,7 @@ export component EditorWindow inherits Window {
                                 x: root.origin(parent.width,self.width / root.pixel,root.pan-x) * root.pixel;
                                 y: root.origin(parent.height,self.height / root.pixel,root.pan-y) * root.pixel;
                                 width: max(1,round(root.doc-width * root.raster-scale)) * root.pixel; height: max(1,round(root.doc-height * root.raster-scale)) * root.pixel;
-                                background: transparent;
+                                background: root.dark && root.page-white ? white : transparent;
                                 clip: true;
                                 for tile in root.tiles: Image {
                                     x:tile.left * root.pixel * root.image-scale; y:tile.top * root.pixel * root.image-scale;
@@ -1471,8 +1494,8 @@ export component EditorWindow inherits Window {
                                 }
                                 if root.grid && !root.view-only: Rectangle {
                                     property <length> step: root.grid-spacing * root.scale * 1px;
-                                    for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: Tokens.dark ? #ffffff14 : #0000000d; }
-                                    for i in min(2500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: Tokens.dark ? #ffffff14 : #0000000d; }
+                                    for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: root.page-dark && !root.page-own-look ? #ffffff14 : #0000000d; }
+                                    for i in min(2500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: root.page-dark && !root.page-own-look ? #ffffff14 : #0000000d; }
                                 }
                             }
                             if root.drag-box.w > 0: Image {
@@ -2016,7 +2039,7 @@ export component EditorWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment: end; spacing: 8px;
-                            IconButton { icon: AppIcons.close; text: root.rtl ? "إلغاء" : "Cancel"; shortcut: "Esc"; clicked => { root.dialog-open = false; root.error = ""; root.focus-editor(); } }
+                            IconButton { icon: AppIcons.close; text: root.rtl ? "إلغاء" : "Cancel"; clicked => { root.dialog-open = false; root.error = ""; root.focus-editor(); } }
                             Tool { primary: true; enabled: !root.update-installing; label: root.exporting ? (root.rtl ? "تصدير" : "Export") : (root.rtl ? "حفظ" : "Save"); clicked => { root.write-file(filename.text,root.exporting); } }
                         }
                     }

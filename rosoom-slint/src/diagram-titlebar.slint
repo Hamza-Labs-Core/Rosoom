@@ -4,6 +4,7 @@
 // until the kit provides responsive labels.
 import { Tokens, KitText, IconPaths, Glyph, Tooltip, IconButton, IconLabelButton,
          StateIcon, StateKind, AppIcons, SuiteApp, Suite, PaletteItem } from "@maktab-kit/kit.slint";
+import { DiagramIcons } from "icons.slint";
 
 component Row inherits Rectangle {
     in property <length> gap: 6px;
@@ -224,22 +225,15 @@ export component TitleBar inherits Rectangle {
             }
         }
         Rectangle { width: 1px; height: 16px; background: Tokens.border-card; }
-        if root.show-save && root.wide: IconLabelButton {
-            icon: AppIcons.save;
-            label: Tokens.rtl ? "ملف" : "File";
-            tooltip: Tokens.rtl ? "ملف" : "File";
-            accessible-label: self.tooltip-text;
-            clicked => { root.save(); }
-        }
-        if root.show-save && !root.wide: IconButton {
-            icon: AppIcons.save;
+        if root.show-save: IconButton {
+            icon: DiagramIcons.file;
             text: Tokens.rtl ? "ملف" : "File";
             clicked => { root.save(); }
         }
         title := Rectangle {
             visible: root.document != "" || root.editing;
             width: self.visible ? min(title-text.preferred-width + 12px,
-                max(40px, start.width - switcher.width - (root.show-save ? (root.wide ? 114px : 66px) : 30px) - badge.width)) : 0px;
+                max(40px, start.width - switcher.width - (root.show-save ? 66px : 30px) - badge.width)) : 0px;
             height: 24px;
             border-radius: 4px;
             border-width: 1px;
