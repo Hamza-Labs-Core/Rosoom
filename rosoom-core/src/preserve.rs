@@ -21,16 +21,19 @@ impl PartialEq for Origin {
 }
 
 /// What a file holds around its pages, word for word: the variables, settings
-/// and namespaces of its first line, and the elements Rosoom does not know.
+/// and namespaces of its first line, the elements Rosoom does not know, and
+/// the comments before and after it all.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Around(Option<Arc<Wrapping>>);
 
 #[derive(Debug)]
 struct Wrapping {
+    above: String,
     /// The opening tag, naming Rosoom.
     open: String,
     before: String,
     after: String,
+    below: String,
 }
 
 impl Around {
@@ -63,10 +66,22 @@ impl Around {
                 part.push('\n');
             }
         }
+        let (mut above, mut below) = (String::new(), String::new());
+        for node in root.document().root().children().filter(|n| *n != root) {
+            let part = if node.range().start < root.range().start {
+                &mut above
+            } else {
+                &mut below
+            };
+            part.push_str(raw(node));
+            part.push('\n');
+        }
         Ok(Self(Some(Arc::new(Wrapping {
+            above,
             open: apply(&whole[..end], edits)?,
             before,
             after,
+            below,
         }))))
     }
 
@@ -83,6 +98,7 @@ impl Around {
             let count = pages.to_string();
             attribute(&mut edits, doc.root_element(), "pages", Some(&count));
         }
+        out.push_str(&around.above);
         out.push_str(&apply(&around.open, edits)?);
         out.push('\n');
         out.push_str(&around.before);
@@ -94,6 +110,9 @@ impl Around {
             out.push_str(&around.after);
         }
         out.push_str("</mxfile>\n");
+        if let Some(around) = &self.0 {
+            out.push_str(&around.below);
+        }
     }
 }
 
