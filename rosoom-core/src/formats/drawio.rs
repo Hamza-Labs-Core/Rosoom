@@ -1046,7 +1046,7 @@ fn model(
                         });
                     }
                 }
-                crate::figures::dot(form, &mut s);
+                crate::figures::dot(form, raw, &mut s);
                 if let Some(border) = &mut s.stroke {
                     border.preserve_border = st.get("rounded") == Some(&"1");
                 }
@@ -1176,6 +1176,8 @@ fn model(
         /// Where each end meets its shape, and whether it leaves up or down.
         met: [((f32, f32), Option<crate::edit::PortDir>, bool); 2],
         waypoints: Vec<(f32, f32)>,
+        /// The line of a simple elbow.
+        elbow: Option<Vec<(f32, f32)>>,
         stroke: Stroke,
         is_auto_curve: bool,
     }
@@ -1357,8 +1359,17 @@ fn model(
                 }
             };
             waypoints = crate::edit::right_angled(&waypoints, [end(0), end(1)]);
+        } else if st.get("edgeStyle") == Some(&"sequenceEdgeStyle")
+            && st.get("curved") != Some(&"1")
+        {
+            let held = std::array::from_fn(|i| {
+                let end = [&src, &dst][i];
+                sites[i].as_ref().filter(|_| end.2).map(|s| fixed(s, i).0)
+            });
+            let sites = sites.each_ref().map(Option::as_ref);
+            waypoints = crate::edit::message_bends(sites, held, &waypoints);
         }
-        let meet = |auto: bool, i: usize| {
+        let meet = |auto: bool, i: usize, seen: Option<(f32, f32)>| {
             let (end, other) = [(&src, &dst), (&dst, &src)][i];
             let Some(site) = &sites[i] else {
                 return (end.0, end.3, false);
@@ -1371,6 +1382,7 @@ fn model(
                 Some(site) if !other.2 => site.around(),
                 _ => Box2::new(other.0.0, other.0.1, 0., 0.),
             };
+            let far = seen.map_or(far, |(x, y)| Box2::new(x, y, 0., 0.));
             let look = (
                 st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
                 st.get("curved") == Some(&"1"),
@@ -1390,15 +1402,33 @@ fn model(
                 port.is_vertical(),
             )
         };
-        let mut met = [0, 1].map(|i| meet(is_auto_curve, i));
+        let mut met = [0, 1].map(|i| meet(is_auto_curve, i, None));
+        if waypoints.is_empty()
+            && st.get("edgeStyle") != Some(&"orthogonalEdgeStyle")
+            && st.get("curved") != Some(&"1")
+            && crate::edit::keep_level(sites.each_ref().map(Option::as_ref))
+        {
+            // The start goes by the place that the end has taken.
+            met[0] = meet(false, 0, Some(met[1].0));
+        }
         if is_auto_curve && !waypoints.is_empty() {
             let ways = met.map(|end| (end.1, end.2));
             if !crate::edit::own_curve(&waypoints, met[0].0, met[1].0, ways) {
                 // Bent by hand.
                 is_auto_curve = false;
-                met = [0, 1].map(|i| meet(false, i));
+                met = [0, 1].map(|i| meet(false, i, None));
             }
         }
+        let elbow = (st.get("edgeStyle") == Some(&"elbowEdgeStyle")
+            && st.get("curved") != Some(&"1"))
+        .then(|| {
+            let free = |i: usize| sites[i].as_ref().filter(|_| ![&src, &dst][i].2);
+            crate::edit::elbow_line(
+                [(met[0].0, free(0)), (met[1].0, free(1))],
+                st.get("elbow") == Some(&"vertical"),
+                &waypoints,
+            )
+        });
         raw_edges.push(RawEdge {
             cell: c,
             met,
@@ -1406,6 +1436,7 @@ fn model(
             src,
             dst,
             waypoints,
+            elbow,
             stroke,
             is_auto_curve,
         });
@@ -1431,6 +1462,7 @@ fn model(
             dst,
             met,
             waypoints,
+            elbow,
             mut stroke,
             is_auto_curve,
         } = raw;
@@ -1452,14 +1484,8 @@ fn model(
         let end_pt = end_ov.map_or(met[1].0, |o| o.0);
         let ways = met.map(|end| (end.1, end.2));
         let mut points = Vec::new();
-        if st.get("edgeStyle") == Some(&"elbowEdgeStyle")
-            && waypoints.len() <= 1
-            && !src.2
-            && !dst.2
-            && let (Some((a, 0.)), Some((b, 0.))) = (src.1, dst.1)
-        {
-            points =
-                crate::edit::drawio_elbow(a, b, st.get("elbow") == Some(&"vertical"), &waypoints);
+        if let Some(line) = elbow {
+            points = line;
         } else if waypoints.is_empty() && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle") {
             let start_box = src.1.map(|(b, r)| crate::edit::rotated_aabb(b, r));
             let end_box = dst.1.map(|(b, r)| crate::edit::rotated_aabb(b, r));
@@ -2346,10 +2372,10 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 sleek: is_sleek,
                 stroke: st_stroke,
                 orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
-                elbow_vertical: (st.get("edgeStyle") == Some(&"elbowEdgeStyle")
-                    && !st.contains_key("exitX")
-                    && !st.contains_key("entryX"))
-                .then_some(st.get("elbow") == Some(&"vertical")),
+                elbow_vertical: (st.get("edgeStyle") == Some(&"elbowEdgeStyle"))
+                    .then_some(st.get("elbow") == Some(&"vertical")),
+                sequence: st.get("edgeStyle") == Some(&"sequenceEdgeStyle")
+                    && st.get("curved") != Some(&"1"),
                 layer,
                 curved: st.get("curved") == Some(&"1"),
                 rounded,

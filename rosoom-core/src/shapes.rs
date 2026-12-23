@@ -639,7 +639,7 @@ impl edit::DiagramNode {
                     ..Stroke::default()
                 });
             }
-            figures::dot(key, sh);
+            figures::dot(key, &self.source_style, sh);
         }
         Ok(g)
     }

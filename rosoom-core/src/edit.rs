@@ -783,6 +783,8 @@ pub struct DiagramEdge {
     pub orthogonal: bool,
     /// Orientation of an unpinned draw.io elbow connector.
     pub elbow_vertical: Option<bool>,
+    /// A message of a sequence diagram (`sequenceEdgeStyle` in the file).
+    pub(crate) sequence: bool,
     pub layer: usize,
     pub curved: bool,
     /// Explicit draw.io `rounded` key (`None` = omitted -> rounded bends matching draw.io default,
@@ -1262,8 +1264,9 @@ impl DiagramSession {
             e.auto_route = false;
         }
         e.curved = curved;
+        e.sequence &= !curved;
         // An imported elbow retains its orientation while the curve is active.
-        e.orthogonal = !curved && e.elbow_vertical.is_none();
+        e.orthogonal = !curved && e.elbow_vertical.is_none() && !e.sequence;
         if !curved && e.elbow_vertical.is_some() {
             e.sleek = false;
         }
@@ -3321,14 +3324,13 @@ fn resolve_connectors(
             stroke.end_arrow = false;
         }
 
-        let mut points = if let (Some(vertical), Some((a, ..)), Some((b, ..))) =
-            (edge.elbow_vertical, start_node, end_node)
-            && !edge.curved
-            && edge.waypoints.len() <= 1
-            && a.rotation_deg == 0.
-            && b.rotation_deg == 0.
-        {
-            drawio_elbow(a.bounds, b.bounds, vertical, &edge.waypoints)
+        let elbow = edge.elbow_vertical.and_then(|_| {
+            let sites = [start_node, end_node]
+                .map(|end| end.and_then(|(n, ..)| sites[*places.get(&n.id)?].as_ref()));
+            edge.elbow_path(sites, [start_pt, end_pt])
+        });
+        let mut points = if let Some(line) = elbow {
+            line
         } else if edge.curved {
             if edge.waypoints.is_empty() {
                 let ways = [start_node, end_node]
@@ -3593,15 +3595,13 @@ pub(crate) fn compute_edge_points(page: &DiagramPage, edge: &DiagramEdge) -> Vec
             met[i].is_some_and(|e| e.port.is_vertical()),
         )
     });
-    if let (Some(vertical), Some((_, _, a)), Some((_, _, b))) =
-        (edge.elbow_vertical, start_info, end_info)
-        && !edge.curved
-        && edge.waypoints.len() <= 1
-    {
-        return drawio_elbow(a, b, vertical, &edge.waypoints);
-    }
     let start = start_info.map(|(pt, _, _)| pt).or(edge.from_point);
     let end = end_info.map(|(pt, _, _)| pt).or(edge.to_point);
+    if let (Some(a), Some(b)) = (start, end)
+        && let Some(line) = edge.elbow_path(sites.each_ref().map(Option::as_ref), [a, b])
+    {
+        return line;
+    }
     let mut pts = Vec::new();
     if let Some(s) = start {
         pts.push(s);
@@ -4216,7 +4216,9 @@ pub use arrange::{Motion, Order, Spread};
 pub use caption::{EdgeLabel, LabelSpot, Place};
 pub(crate) use caption::{label_line, letters};
 pub(crate) use caption::{set_style, style_value};
-pub(crate) use connect::{Border, Fixing, Pose, Site, drop_repeats, ends, ways};
+pub(crate) use connect::{
+    Border, Fixing, Pose, Site, drop_repeats, elbow_line, ends, keep_level, message_bends, ways,
+};
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 pub use look::{Look, Restyle};

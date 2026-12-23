@@ -115,6 +115,15 @@ pub(crate) enum Border {
     Ellipse,
     Diamond,
     Drawn,
+    /// A box that a line meets level or upright wherever it can, such as the
+    /// bar of a sequence diagram.
+    Level,
+    /// The line below the head of a lifeline, with the height of the head and
+    /// of the one repeated at the bottom.
+    Lifeline {
+        head: f32,
+        foot: f32,
+    },
 }
 
 impl Border {
@@ -126,6 +135,17 @@ impl Border {
                 Some("ellipsePerimeter") => return Self::Ellipse,
                 Some("rhombusPerimeter") => return Self::Diamond,
                 Some("rectanglePerimeter") => return Self::Box,
+                Some("orthogonalPerimeter") => return Self::Level,
+                Some("lifelinePerimeter") => {
+                    let head = super::caption::style_value(style, "size")
+                        .and_then(|v| v.trim().parse::<f32>().ok())
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(crate::figures::LIFELINE_HEAD)
+                        .max(0.);
+                    let twice = super::caption::style_value(style, "lifelineMirror") == Some("1");
+                    let foot = if twice { head } else { 0. };
+                    return Self::Lifeline { head, foot };
+                }
                 None if style.split(';').any(|name| name == "ellipse") => return Self::Ellipse,
                 _ => {}
             }
@@ -137,6 +157,16 @@ impl Border {
             "triangle" | "hexagon" | "parallelogram" | "trapezoid" | "step" => Self::Drawn,
             _ => Self::Box,
         }
+    }
+
+    /// Are its sides those of its box?
+    pub fn is_box(self) -> bool {
+        matches!(self, Self::Box | Self::Level)
+    }
+
+    /// Does the place where a line meets it follow the height of the other end?
+    pub fn keeps_level(self) -> bool {
+        matches!(self, Self::Level | Self::Lifeline { .. })
     }
 
     /// Where the border faces `toward`, seen from the middle of the shape.
@@ -155,7 +185,7 @@ impl Border {
         let (rx, ry) = ((b.w / 2.).max(1e-3), (b.h / 2.).max(1e-3));
         let boxed = 1. / (d.0.abs() / rx).max(d.1.abs() / ry);
         let t = match self {
-            Self::Box => boxed,
+            Self::Box | Self::Level | Self::Lifeline { .. } => boxed,
             Self::Ellipse => 1. / (d.0 / rx).hypot(d.1 / ry),
             Self::Diamond => 1. / (d.0.abs() / rx + d.1.abs() / ry),
             Self::Drawn => drawn
@@ -163,7 +193,32 @@ impl Border {
                 .filter(|t| *t <= boxed * 1.01)
                 .unwrap_or(boxed),
         };
-        let at = (c.0 + d.0 * t, c.1 + d.1 * t);
+        let mut at = (c.0 + d.0 * t, c.1 + d.1 * t);
+        let (right, bottom) = (b.x + b.w, b.y + b.h);
+        match self {
+            Self::Level => {
+                if (b.x..=right).contains(&p.0) {
+                    at.0 = p.0;
+                } else if (b.y..=bottom).contains(&p.1) {
+                    at.1 = p.1;
+                }
+                // Toward a place beyond a corner, the line leaves at the corner.
+                if p.0 < b.x {
+                    at.0 = b.x;
+                } else if p.0 > right {
+                    at.0 = right;
+                }
+                if p.1 < b.y {
+                    at.1 = b.y;
+                } else if p.1 > bottom {
+                    at.1 = bottom;
+                }
+            }
+            Self::Lifeline { head, foot } => {
+                at = (c.0, p.1.max(b.y + head).min(bottom - foot).max(b.y));
+            }
+            _ => {}
+        }
         if turned {
             rotate_point(at, c, turn)
         } else {
@@ -305,9 +360,10 @@ impl Site {
             && port != Port::Center
             && (0. ..=1.).contains(&x)
             && (0. ..=1.).contains(&y)
-            && self.border != Border::Box
+            && !self.border.is_box()
             // The middle of a side is already on the border of these two.
-            && !(SIDES.contains(&port) && self.border != Border::Drawn)
+            && !(SIDES.contains(&port)
+                && matches!(self.border, Border::Ellipse | Border::Diamond))
         {
             at = self.meet(at);
         }
@@ -367,6 +423,18 @@ impl Site {
         };
         let r = self.around();
         let c = r.center();
+        if let Border::Lifeline { .. } = self.border {
+            // A thin line: only the height of the other place counts.
+            let Some(to) = bend.or(other.map(|o| o.center())) else {
+                return (Port::Center, b.center());
+            };
+            let (port, at) = on_border(to);
+            return if orthogonal || curved {
+                (if to.0 < c.0 { Port::West } else { Port::East }, at)
+            } else {
+                (port, at)
+            };
+        }
         if let Some(p) = bend {
             if !orthogonal {
                 return on_border(p);
@@ -383,7 +451,7 @@ impl Site {
                     (p.0 - c.0, 0.)
                 };
                 let port = self.facing(d);
-                if self.border != Border::Box || self.turn.abs() > 0.01 {
+                if !self.border.is_box() || self.turn.abs() > 0.01 {
                     return side(d);
                 }
                 let at = match port {
@@ -511,6 +579,116 @@ fn toward_box(a: Box2, b: Box2) -> Point {
     }
 }
 
+/// How long the loop of a message to the same lifeline is.
+const SELF_CALL: f32 = 30.;
+
+/// The bends of a message in a sequence diagram, as draw.io finds them: level
+/// between two lifelines, and a loop at the side when both ends are on the
+/// same one. `fixed` has the ends that stay on one place.
+pub(crate) fn message_bends(
+    sites: [Option<&Site>; 2],
+    fixed: [Option<Point>; 2],
+    bends: &[Point],
+) -> Vec<Point> {
+    let [Some(a), Some(b)] = sites else {
+        return bends.to_vec();
+    };
+    if bends.len() > 2 {
+        return bends.to_vec();
+    }
+    // Where lines can meet the shape: a lifeline has a line only.
+    let reach = |s: &Site| {
+        let r = s.around();
+        match s.border {
+            Border::Lifeline { head, foot } => {
+                Box2::new(r.center().0, r.y + head, 0., (r.h - head - foot).max(0.))
+            }
+            _ => r,
+        }
+    };
+    let (ra, rb) = (reach(a), reach(b));
+    if ra.x <= rb.x + rb.w && rb.x <= ra.x + ra.w {
+        let first = bends.first();
+        let from = fixed[0].or(first.copied()).map_or(a.b.center().1, |p| p.1);
+        let to = fixed[1]
+            .or(bends.get(1).copied())
+            .map_or(from + SELF_CALL, |p| p.1);
+        let x = first.map_or(ra.x + ra.w + SELF_CALL, |p| p.0);
+        return vec![(x, from), (x, to)];
+    }
+    if bends.len() > 1 {
+        return bends.to_vec();
+    }
+    let holds = |r: Box2, y: f32| (r.y..=r.y + r.h).contains(&y);
+    let y = match fixed {
+        [Some(_), Some(_)] => return Vec::new(),
+        [Some(p), None] if holds(rb, p.1) => p.1,
+        [None, Some(p)] if holds(ra, p.1) => p.1,
+        [None, None] => {
+            let (top, bottom) = (ra.y.max(rb.y), (ra.y + ra.h).min(rb.y + rb.h));
+            if top > bottom {
+                return Vec::new();
+            }
+            let wanted = bends
+                .first()
+                .map_or((a.b.center().1 + b.b.center().1) / 2., |p| p.1);
+            wanted.clamp(top, bottom)
+        }
+        _ => return Vec::new(),
+    };
+    let x = if ra.x < rb.x {
+        (ra.x + ra.w + rb.x) / 2.
+    } else {
+        (rb.x + rb.w + ra.x) / 2.
+    };
+    vec![(x, y)]
+}
+
+/// The line of draw.io's simple elbow. An end with a shape can meet it
+/// anywhere, one without stays where it is.
+pub(crate) fn elbow_line(
+    ends: [(Point, Option<&Site>); 2],
+    vertical: bool,
+    bends: &[Point],
+) -> Vec<Point> {
+    let [a, b] = ends.map(|(at, site)| match site {
+        Some(site) => site.around(),
+        None => Box2::new(at.0, at.1, 0., 0.),
+    });
+    // Only the first bend counts, for the leg that both ends share.
+    let mut line = drawio_elbow(a, b, vertical, &bends[..bends.len().min(1)]);
+    for i in [1, 0] {
+        let Some(site) = ends[i].1.filter(|s| !s.border.is_box()) else {
+            continue;
+        };
+        if let Border::Lifeline { .. } = site.border
+            && line.len() > 1
+        {
+            let last = line.len() - 1;
+            let (at, next) = if i == 0 { (0, 1) } else { (last, last - 1) };
+            line[at] = site.meet(line[next]);
+        }
+    }
+    line
+}
+
+impl DiagramEdge {
+    /// Its line, when it is one of draw.io's simple elbows.
+    pub(crate) fn elbow_path(
+        &self,
+        sites: [Option<&Site>; 2],
+        at: [Point; 2],
+    ) -> Option<Vec<Point>> {
+        let vertical = self.elbow_vertical.filter(|_| !self.curved)?;
+        let terminals = [self.from_node, self.to_node];
+        let ends = std::array::from_fn(|i| {
+            let free = matches!(terminals[i], Some((_, Port::Floating)));
+            (at[i], sites[i].filter(|_| free))
+        });
+        Some(elbow_line(ends, vertical, &self.waypoints))
+    }
+}
+
 /// Both ends of a connector where they are now. None for an end without a shape.
 pub(crate) fn ends<'a>(
     edge: &DiagramEdge,
@@ -539,6 +717,11 @@ pub(crate) struct Met {
     pub bends: Vec<Point>,
 }
 
+/// Is one of these a shape that keeps its lines level?
+pub(crate) fn keep_level(sites: [Option<&Site>; 2]) -> bool {
+    sites.into_iter().flatten().any(|s| s.border.keeps_level())
+}
+
 pub(crate) fn met_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> Met {
     let terminals = [edge.from_node, edge.to_node];
     let fixings = [edge.from_fixing, edge.to_fixing];
@@ -551,10 +734,17 @@ pub(crate) fn met_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> Met {
             _ => (points[i], None),
         };
         super::route::right_angled(&edge.waypoints, [end(0), end(1)])
+    } else if edge.sequence && !edge.curved {
+        let fixed = std::array::from_fn(|i| match (sites[i], terminals[i]) {
+            (_, Some((_, Port::Floating))) => None,
+            (Some(s), Some((_, port))) => Some(s.fixed(port, fixings[i])),
+            _ => None,
+        });
+        message_bends(sites, fixed, &edge.waypoints)
     } else {
         edge.waypoints.clone()
     };
-    let ends = std::array::from_fn(|i| {
+    let meet = |i: usize, seen: Option<Point>| {
         let (id, port) = terminals[i]?;
         let site = sites[i]?;
         if port != Port::Floating {
@@ -569,10 +759,18 @@ pub(crate) fn met_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> Met {
             (Some(m), _) => Some(m.around()),
             _ => points[j].map(dot),
         };
+        let other = seen.map(dot).or(other);
         let bend = if i == 0 { bends.first() } else { bends.last() };
         let (port, at) = site.floating(look, bend.copied(), other);
         Some(End { id, port, at })
-    });
+    };
+    let mut ends: [Option<End>; 2] = [0, 1].map(|i| meet(i, None));
+    if look == (false, false) && bends.is_empty() && keep_level(sites) {
+        // The start goes by the place that the end has taken.
+        if let Some(at) = ends[1].map(|e| e.at) {
+            ends[0] = meet(0, Some(at));
+        }
+    }
     Met { ends, bends }
 }
 
@@ -745,6 +943,7 @@ impl DiagramPage {
             stroke,
             orthogonal,
             elbow_vertical: None,
+            sequence: false,
             layer,
             curved,
             rounded: orthogonal.then_some(true),
