@@ -334,3 +334,68 @@ fn only_a_picture_can_be_cropped() {
     assert!(!h.ui.get_cropping());
     assert_eq!(h.ui.get_nodes(), 1);
 }
+
+#[test]
+fn the_keys_go_to_the_picture_after_the_crop_button() {
+    let h = Hand::with_picture();
+    // As with the pointer: the button is pressed, and has the keys then.
+    let button = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&h.ui, "Crop")
+        .next()
+        .expect("the button of the inspector");
+    button.invoke_accessible_default_action();
+    assert!(h.ui.get_cropping());
+    h.down(Key::Shift);
+    h.key(Key::LeftArrow);
+    h.up(Key::Shift);
+    h.is_at(Box2::new(100., 100., 297., 200.));
+    h.key(Key::Escape);
+    assert!(!h.ui.get_cropping());
+    h.is_at(Box2::new(100., 100., 300., 200.));
+}
+
+fn svg(h: &Hand, name: &str, inside: &str) -> PathBuf {
+    let path = h.dir.path().join(name);
+    let text =
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20">{inside}</svg>"#);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+#[test]
+fn svg_files_of_other_programs_come_in() {
+    let h = Hand::new();
+    let styled = svg(
+        &h,
+        "styled.svg",
+        r#"<style>.a{fill:red}</style><rect class="a" width="30" height="20"/>"#,
+    );
+    let masked = svg(
+        &h,
+        "masked.svg",
+        r##"<clipPath id="c"><circle cx="15" cy="10" r="8"/></clipPath><rect clip-path="url(#c)" width="30" height="20" fill="blue"/>"##,
+    );
+    h.drop(&[&styled, &masked], 300., 300.);
+    assert_eq!(h.ui.get_error(), "");
+    assert_eq!(h.ui.get_nodes(), 2);
+    let doc = h.saved();
+    for node in &doc.pages()[0].nodes {
+        assert_eq!((node.bounds.w, node.bounds.h), (30., 20.));
+    }
+}
+
+#[test]
+fn an_svg_that_cannot_be_read_says_what_to_do() {
+    let h = Hand::new();
+    let file = svg(
+        &h,
+        "web.svg",
+        r#"<image href="https://example.com/a.png" width="30" height="20"/>"#,
+    );
+    h.drop(&[&file], 300., 300.);
+    assert_eq!(h.ui.get_nodes(), 0);
+    let told = h.ui.get_error();
+    assert!(told.contains("web.svg") && told.contains("PNG"), "{told}");
+    h.ui.set_rtl(true);
+    h.drop(&[&file], 300., 300.);
+    assert!(h.ui.get_error().contains("PNG"));
+}

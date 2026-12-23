@@ -103,6 +103,8 @@ component Inspector inherits Rectangle {
         || (!root.item.edge && (x-entry.input-has-focus || y-entry.input-has-focus || w-entry.input-has-focus || h-entry.input-has-focus || rot-entry.input-has-focus))
         || outline-entry.input-has-focus || radius-entry.input-has-focus || (!root.item.text-box && weight-entry.input-has-focus)
         || opacity-entry.input-has-focus || start-size-entry.input-has-focus || end-size-entry.input-has-focus || size-entry.input-has-focus;
+    /// A measure as it is worth reading: 12.35, not 12.345679.
+    pure function short(v: float) -> float { return round(v * 100) / 100; }
     public function clear-all-focus() {
         label-entry.clear-input-focus();subtitle-entry.clear-input-focus();
         x-entry.clear-input-focus();
@@ -248,14 +250,14 @@ component Inspector inherits Rectangle {
                     }
                     FlexboxLayout {
                         flex-direction:Tokens.rtl ? row-reverse : row; spacing:8px;
-                        x-entry := Entry { width: 94px; label: Tokens.rtl ? "س" : "X"; value: "" + root.item.left; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.x,v); } } commit => { return !root.frozen ? root.commit() : false; } }
-                        y-entry := Entry { width: 94px; label: Tokens.rtl ? "ص" : "Y"; value: "" + root.item.top; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.y,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        x-entry := Entry { width: 94px; label: Tokens.rtl ? "س" : "X"; value: "" + root.short(root.item.left); enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.x,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        y-entry := Entry { width: 94px; label: Tokens.rtl ? "ص" : "Y"; value: "" + root.short(root.item.top); enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.y,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
                     if root.item.multiple: Caption { text: Tokens.rtl ? "الأبعاد المشتركة" : "Shared dimensions"; }
                     FlexboxLayout {
                         flex-direction:Tokens.rtl ? row-reverse : row; spacing:8px;
-                        w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: root.item.mixed-width ? "" : "" + root.item.w; enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
-                        h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: root.item.mixed-height ? "" : "" + root.item.h; enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: root.item.mixed-width ? "" : "" + root.short(root.item.w); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: root.item.mixed-height ? "" : "" + root.short(root.item.h); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
                     rot-entry := Entry { disabled-reason: root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.official-logo ? root.commit() : false; } }
                 }
@@ -1824,7 +1826,11 @@ export component EditorWindow inherits Window {
                             stage-edit(f,v) => { root.stage-edit(f,v); }
                             commit => { return root.flush(); }
                             paint(f,c) => { root.paint(f,c); }
-                            command(c) => { root.command(c); }
+                            command(c) => {
+                                root.command(c);
+                                // The keys go on with the picture, not with the button.
+                                if c == Command.crop { root.focus-editor(); }
+                            }
                         }
                         stage := Rectangle {
                             x: root.rtl ? root.end-size : root.start-size;

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Pictures: put in from files, cropped on the drawing, resized evenly.
 use super::*;
-use rosoom_core::photo::{MAX_PICTURE_BYTES, PICTURE_TYPES, Photo, TOO_LARGE};
+use rosoom_core::{
+    FILE_TOO_LARGE,
+    photo::{MAX_PICTURE_BYTES, PICTURE_TYPES, Photo, TOO_LARGE, UNREADABLE_SVG},
+};
 use std::io::Read;
 
 /// The least that is left of a picture, in units of the page.
@@ -86,7 +89,17 @@ pub(super) fn read_picture(path: &Path) -> Result<Photo> {
     std::fs::File::open(path)?
         .take(MAX_PICTURE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    Photo::read(&bytes)
+    Photo::read(&bytes, &paint)
+}
+
+/// An SVG file with parts that diagrams cannot hold becomes a sharp picture.
+fn paint(tree: &rosoom_core::usvg::Tree, w: u32, h: u32) -> Option<Vec<u8>> {
+    use resvg::tiny_skia::{Pixmap, Transform};
+    let mut map = Pixmap::new(w, h)?;
+    let size = tree.size();
+    let scale = Transform::from_scale(w as f32 / size.width(), h as f32 / size.height());
+    resvg::render(tree, scale, &mut map.as_mut());
+    Some(map.take_demultiplied())
 }
 
 /// One diagram with all of these pictures, each a little lower than the last.
@@ -105,6 +118,17 @@ pub(super) fn drawing(photos: &[Photo]) -> Result<DiagramSession> {
 fn picture_error(error: &anyhow::Error, path: &Path, rtl: bool) -> String {
     // Isolate the name so its own direction cannot reorder the sentence.
     let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if error.to_string() == UNREADABLE_SVG {
+        return if rtl {
+            format!(
+                "لا يمكن قراءة بعض أجزاء «\u{2068}{name}\u{2069}»، مثل نص صفحات الويب أو الصور المحفوظة خارج الملف. احفظها بصيغة PNG ثم أدرجها."
+            )
+        } else {
+            format!(
+                "“\u{2068}{name}\u{2069}” has parts that cannot be read, such as text of a web page or pictures outside the file. Save it as PNG and insert that."
+            )
+        };
+    }
     match (error.to_string() == TOO_LARGE, rtl) {
         (true, true) => format!("الصورة «\u{2068}{name}\u{2069}» كبيرة جدًا. اختر صورة أصغر."),
         (true, false) => {
@@ -410,7 +434,13 @@ fn insert_files(ui: &EditorWindow, state: &RefCell<Editor>, files: &[PathBuf], a
             (s.session, s.cursor) = before;
             let _ = s.sync(ui);
             failed.get_or_insert_with(|| {
-                (if rtl {
+                (if error.to_string() == FILE_TOO_LARGE {
+                    if rtl {
+                        "سيتجاوز حجم الرسم 80 MB مع هذه الصورة. اختر صورة أصغر."
+                    } else {
+                        "With this picture the drawing would be larger than 80 MB. Choose a smaller picture."
+                    }
+                } else if rtl {
                     "تعذّر إدراج الصورة. تأكد من أن الطبقة ظاهرة وغير مقفلة."
                 } else {
                     "Could not insert the picture. Check that the layer is shown and unlocked."

@@ -27,6 +27,8 @@ Choose **Insert picture** in the library pane and pick one or more files, drag t
 
 - The picture is stored in the diagram, so the file can be moved or deleted afterwards.
 - A large photo is made smaller, to at most 2048 pixels on its longer side. The place and the camera written in a photo are left out.
+- Notes, names and scripts in the other kinds of picture are left out too.
+- An SVG with masks, filters or pictures inside becomes a sharp picture of fixed size. If parts of an SVG cannot be read, Rosoom says so: save it as PNG and insert that.
 - On Windows, a dropped picture lands where you let go. On a Mac and on Linux, it lands in the middle of the view.
 - Of a moving GIF, the first picture shows.
 
