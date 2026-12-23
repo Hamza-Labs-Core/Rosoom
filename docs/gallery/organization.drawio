@@ -1,0 +1,495 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile>
+  <diagram name="English · Light">
+    <mxGraphModel pageWidth="1440" pageHeight="900" background="#F3F6FA" grid="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="accent" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="76" y="56" width="6" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="title" value="Company structure" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="104" y="46" width="910" height="82" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Organization chart" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#53657C;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="964" y="60" width="400" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ceo" value="&lt;b&gt;Managing director&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;Company strategy&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=23;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="545" y="172" width="350" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="lead0" value="&lt;b&gt;Product director&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Product &amp; design&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="100" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" edge="1" parent="1" source="ceo" target="lead0" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#008BA6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="320" />
+              <mxPoint x="280" y="320" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t00" value="&lt;b&gt;Product management&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Roadmap &amp; research&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="150" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e10" edge="1" parent="1" source="lead0" target="t00" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="280" y="510" />
+              <mxPoint x="118" y="510" />
+              <mxPoint x="118" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t01" value="&lt;b&gt;Design studio&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Experience &amp; identity&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="150" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e12" edge="1" parent="1" source="lead0" target="t01" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="280" y="510" />
+              <mxPoint x="118" y="510" />
+              <mxPoint x="118" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="lead1" value="&lt;b&gt;Engineering director&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Technology &amp; delivery&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="540" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e14" edge="1" parent="1" source="ceo" target="lead1" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#008BA6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="t10" value="&lt;b&gt;Platform engineering&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Infrastructure &amp; reliability&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="590" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e16" edge="1" parent="1" source="lead1" target="t10" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="510" />
+              <mxPoint x="558" y="510" />
+              <mxPoint x="558" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t11" value="&lt;b&gt;Applications&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Web &amp; mobile&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="590" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e18" edge="1" parent="1" source="lead1" target="t11" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="510" />
+              <mxPoint x="558" y="510" />
+              <mxPoint x="558" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="lead2" value="&lt;b&gt;Operations director&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Business operations&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="980" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e20" edge="1" parent="1" source="ceo" target="lead2" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#008BA6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="320" />
+              <mxPoint x="1160" y="320" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t20" value="&lt;b&gt;Finance&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Budgets &amp; reporting&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="1030" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e22" edge="1" parent="1" source="lead2" target="t20" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1160" y="510" />
+              <mxPoint x="998" y="510" />
+              <mxPoint x="998" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t21" value="&lt;b&gt;People operations&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Recruiting &amp; development&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="1030" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e24" edge="1" parent="1" source="lead2" target="t21" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1160" y="510" />
+              <mxPoint x="998" y="510" />
+              <mxPoint x="998" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram name="العربية · فاتح">
+    <mxGraphModel pageWidth="1440" pageHeight="900" background="#F3F6FA" grid="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="accent" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#008BA6;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="1358" y="56" width="6" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="title" value="الهيكل التنظيمي" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="426" y="46" width="910" height="82" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="المخطط التنظيمي" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#53657C;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="76" y="60" width="400" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ceo" value="&lt;b&gt;المدير العام&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;استراتيجية الشركة&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=23;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="545" y="172" width="350" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="lead0" value="&lt;b&gt;مدير المنتج&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;المنتج والتصميم&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="980" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" edge="1" parent="1" source="ceo" target="lead0" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#008BA6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="320" />
+              <mxPoint x="1160" y="320" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t00" value="&lt;b&gt;إدارة المنتج&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;التخطيط والأبحاث&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="980" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e10" edge="1" parent="1" source="lead0" target="t00" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1160" y="510" />
+              <mxPoint x="1322" y="510" />
+              <mxPoint x="1322" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t01" value="&lt;b&gt;استوديو التصميم&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;التجربة والهوية&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="980" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e12" edge="1" parent="1" source="lead0" target="t01" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1160" y="510" />
+              <mxPoint x="1322" y="510" />
+              <mxPoint x="1322" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="lead1" value="&lt;b&gt;مدير الهندسة&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;التقنية والتنفيذ&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="540" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e14" edge="1" parent="1" source="ceo" target="lead1" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#008BA6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="t10" value="&lt;b&gt;هندسة المنصة&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;البنية التحتية والموثوقية&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="540" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e16" edge="1" parent="1" source="lead1" target="t10" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="510" />
+              <mxPoint x="882" y="510" />
+              <mxPoint x="882" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t11" value="&lt;b&gt;التطبيقات&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;الويب والهاتف&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="540" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e18" edge="1" parent="1" source="lead1" target="t11" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="510" />
+              <mxPoint x="882" y="510" />
+              <mxPoint x="882" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="lead2" value="&lt;b&gt;مدير العمليات&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;إدارة الأعمال&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="100" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e20" edge="1" parent="1" source="ceo" target="lead2" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#008BA6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="320" />
+              <mxPoint x="280" y="320" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t20" value="&lt;b&gt;المالية&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;الميزانية والتقارير&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="100" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e22" edge="1" parent="1" source="lead2" target="t20" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="280" y="510" />
+              <mxPoint x="442" y="510" />
+              <mxPoint x="442" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t21" value="&lt;b&gt;الموارد البشرية&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;التوظيف والتطوير&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="100" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e24" edge="1" parent="1" source="lead2" target="t21" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#788CA5;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="280" y="510" />
+              <mxPoint x="442" y="510" />
+              <mxPoint x="442" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram name="English · Dark">
+    <mxGraphModel pageWidth="1440" pageHeight="900" background="#191D23" grid="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="accent" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#36CDE3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="76" y="56" width="6" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="title" value="Company structure" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#F0F5FB;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="104" y="46" width="910" height="82" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Organization chart" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#B1BECE;fontStyle=0;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="964" y="60" width="400" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#526070;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ceo" value="&lt;b&gt;Managing director&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#36CDE3;font-size:18.5px&quot;&gt;Company strategy&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#19343E;strokeColor=#36CDE3;strokeWidth=2;fontFamily=Alexandria;fontSize=23;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="545" y="172" width="350" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="lead0" value="&lt;b&gt;Product director&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;Product &amp; design&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="100" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" edge="1" parent="1" source="ceo" target="lead0" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#36CDE3;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="320" />
+              <mxPoint x="280" y="320" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t00" value="&lt;b&gt;Product management&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;Roadmap &amp; research&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="150" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e10" edge="1" parent="1" source="lead0" target="t00" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="280" y="510" />
+              <mxPoint x="118" y="510" />
+              <mxPoint x="118" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t01" value="&lt;b&gt;Design studio&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;Experience &amp; identity&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="150" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e12" edge="1" parent="1" source="lead0" target="t01" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="280" y="510" />
+              <mxPoint x="118" y="510" />
+              <mxPoint x="118" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="lead1" value="&lt;b&gt;Engineering director&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;Technology &amp; delivery&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="540" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e14" edge="1" parent="1" source="ceo" target="lead1" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#36CDE3;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="t10" value="&lt;b&gt;Platform engineering&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;Infrastructure &amp; reliability&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="590" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e16" edge="1" parent="1" source="lead1" target="t10" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="510" />
+              <mxPoint x="558" y="510" />
+              <mxPoint x="558" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t11" value="&lt;b&gt;Applications&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;Web &amp; mobile&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="590" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e18" edge="1" parent="1" source="lead1" target="t11" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="510" />
+              <mxPoint x="558" y="510" />
+              <mxPoint x="558" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="lead2" value="&lt;b&gt;Operations director&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;Business operations&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="980" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e20" edge="1" parent="1" source="ceo" target="lead2" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#36CDE3;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="320" />
+              <mxPoint x="1160" y="320" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t20" value="&lt;b&gt;Finance&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;Budgets &amp; reporting&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="1030" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e22" edge="1" parent="1" source="lead2" target="t20" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1160" y="510" />
+              <mxPoint x="998" y="510" />
+              <mxPoint x="998" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t21" value="&lt;b&gt;People operations&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;Recruiting &amp; development&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="1030" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e24" edge="1" parent="1" source="lead2" target="t21" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1160" y="510" />
+              <mxPoint x="998" y="510" />
+              <mxPoint x="998" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram name="العربية · داكن">
+    <mxGraphModel pageWidth="1440" pageHeight="900" background="#191D23" grid="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="accent" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#36CDE3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="1358" y="56" width="6" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="title" value="الهيكل التنظيمي" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=38;fontColor=#F0F5FB;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="426" y="46" width="910" height="82" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="المخطط التنظيمي" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=22;fontColor=#B1BECE;fontStyle=0;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="76" y="60" width="400" height="54" as="geometry" />
+        </mxCell>
+        <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#526070;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ceo" value="&lt;b&gt;المدير العام&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#36CDE3;font-size:18.5px&quot;&gt;استراتيجية الشركة&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#19343E;strokeColor=#36CDE3;strokeWidth=2;fontFamily=Alexandria;fontSize=23;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="545" y="172" width="350" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="lead0" value="&lt;b&gt;مدير المنتج&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;المنتج والتصميم&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="980" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" edge="1" parent="1" source="ceo" target="lead0" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#36CDE3;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="320" />
+              <mxPoint x="1160" y="320" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t00" value="&lt;b&gt;إدارة المنتج&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;التخطيط والأبحاث&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="980" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e10" edge="1" parent="1" source="lead0" target="t00" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1160" y="510" />
+              <mxPoint x="1322" y="510" />
+              <mxPoint x="1322" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t01" value="&lt;b&gt;استوديو التصميم&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;التجربة والهوية&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="980" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e12" edge="1" parent="1" source="lead0" target="t01" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1160" y="510" />
+              <mxPoint x="1322" y="510" />
+              <mxPoint x="1322" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="lead1" value="&lt;b&gt;مدير الهندسة&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;التقنية والتنفيذ&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="540" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e14" edge="1" parent="1" source="ceo" target="lead1" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#36CDE3;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="t10" value="&lt;b&gt;هندسة المنصة&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;البنية التحتية والموثوقية&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="540" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e16" edge="1" parent="1" source="lead1" target="t10" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="510" />
+              <mxPoint x="882" y="510" />
+              <mxPoint x="882" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t11" value="&lt;b&gt;التطبيقات&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;الويب والهاتف&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="540" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e18" edge="1" parent="1" source="lead1" target="t11" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="510" />
+              <mxPoint x="882" y="510" />
+              <mxPoint x="882" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="lead2" value="&lt;b&gt;مدير العمليات&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;إدارة الأعمال&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="100" y="372" width="360" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="e20" edge="1" parent="1" source="ceo" target="lead2" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=none;strokeColor=#36CDE3;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="320" />
+              <mxPoint x="280" y="320" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t20" value="&lt;b&gt;المالية&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;الميزانية والتقارير&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="100" y="552" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e22" edge="1" parent="1" source="lead2" target="t20" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="280" y="510" />
+              <mxPoint x="442" y="510" />
+              <mxPoint x="442" y="600" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="t21" value="&lt;b&gt;الموارد البشرية&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#B1BECE;font-size:18.5px&quot;&gt;التوظيف والتطوير&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#222831;strokeColor=#526070;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="100" y="694" width="310" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="e24" edge="1" parent="1" source="lead2" target="t21" style="exitX=0.5;exitY=1;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#8292A6;strokeWidth=2;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="280" y="510" />
+              <mxPoint x="442" y="510" />
+              <mxPoint x="442" y="742" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

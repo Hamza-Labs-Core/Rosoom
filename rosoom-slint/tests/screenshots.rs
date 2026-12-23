@@ -496,3 +496,49 @@ fn shape_library() {
         }
     }
 }
+
+#[test]
+#[ignore = "writes bilingual starter gallery previews at 2x"]
+fn gallery_window() {
+    use slint::Model;
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    for (locale, rtl) in [("en", false), ("ar", true)] {
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.show().unwrap();
+            let window = ui.window();
+            let size = PhysicalSize::new(2220, 1218);
+            window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+            window.set_size(size);
+            window.dispatch_event(WindowEvent::Resized {
+                size: size.to_logical(2.),
+            });
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            ui.invoke_open_templates();
+            capture(&ui, &dir.join(format!("{locale}-{mode}-picker.png")));
+            for t in rosoom_core::templates::BUILTINS {
+                let title = if rtl { t.arabic } else { t.english };
+                let card = ui
+                    .get_template_cards()
+                    .iter()
+                    .find(|c| c.title == title)
+                    .unwrap();
+                assert!(card.art.size().width > 0);
+                ui.invoke_choose_template(card.index, true);
+                assert!(!ui.get_templates_open() && ui.get_dirty());
+                assert_eq!(
+                    ui.get_nodes() as usize,
+                    t.instantiate(rtl, dark).unwrap().pages()[0].nodes.len()
+                );
+                capture(&ui, &dir.join(format!("{locale}-{mode}-{}.png", t.id)));
+                ui.invoke_open_templates();
+            }
+            ui.hide().unwrap();
+        }
+    }
+}

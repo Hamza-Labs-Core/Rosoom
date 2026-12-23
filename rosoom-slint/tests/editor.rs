@@ -1165,3 +1165,48 @@ fn open_template_from_shape_catalog_then_return_to_cloud() {
     assert!(ui.get_cloud_tiles().row_count() > 0);
     assert_eq!(ui.get_nodes(), nodes);
 }
+
+#[test]
+fn planning_starters_are_searchable_in_both_languages() {
+    let ui = window();
+    ui.set_rtl(true);
+    ui.invoke_open_templates();
+    assert!(ui.get_has_planning());
+    let titles = |group| {
+        ui.invoke_search_templates(Default::default(), group);
+        ui.get_template_cards()
+            .iter()
+            .map(|c| c.title.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        &titles(0)[1..10],
+        &[
+            "مخطط انسيابي",
+            "الهيكل التنظيمي",
+            "خريطة ذهنية",
+            "خط زمني",
+            "مسارات العمل",
+            "قاعدة بيانات",
+            "مخطط الفئات",
+            "مخطط التسلسل",
+            "مسقط أفقي"
+        ]
+    );
+    assert_eq!(titles(2)[0], "تطبيق ويب من ثلاث طبقات");
+    ui.invoke_search_templates("timeline".into(), 3);
+    let cards = ui.get_template_cards();
+    assert_eq!(cards.row_count(), 1);
+    let timeline = cards.row_data(0).unwrap();
+    assert_eq!(timeline.title, "خط زمني");
+    assert!(timeline.art.size().width > 0);
+    ui.invoke_search_templates("خط زمني".into(), 3);
+    assert_eq!(
+        ui.get_template_cards().row_data(0).unwrap().index,
+        timeline.index
+    );
+    ui.invoke_choose_template(timeline.index, false);
+    assert!(!ui.get_templates_open() && ui.get_dirty() && !ui.get_can_undo());
+    assert_eq!(ui.get_pages().row_count(), 1);
+    assert!(ui.get_nodes() > 0);
+}

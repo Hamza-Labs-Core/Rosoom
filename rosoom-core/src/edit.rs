@@ -704,7 +704,7 @@ pub struct DiagramNode {
     pub stroke: Color,
     pub stroke_width: f32,
     pub font_size: f32,
-    pub font_family: &'static str,
+    pub font_family: String,
     pub text_color: Color,
     pub locked: bool,
     /// Immediate parent vertex. Bounds remain in page coordinates while editing.
@@ -1513,7 +1513,7 @@ impl DiagramSession {
             stroke: [6, 182, 212, 255],
             stroke_width,
             font_size: 15.0,
-            font_family: "",
+            font_family: "Alexandria".into(),
             text_color: INK,
             locked: false,
             group_id: parent,
@@ -1601,7 +1601,7 @@ impl DiagramSession {
         let n = self.pages[page].nodes.last_mut().unwrap();
         n.cloud_style = Some(p.style.into());
         n.headline = false;
-        n.font_family = "Alexandria";
+        n.font_family = "Alexandria".into();
         n.rtl = Some(false);
         Ok(id)
     }
@@ -2337,7 +2337,7 @@ impl DiagramSession {
             label_color: curved.then_some(stroke.color),
             label_color_explicit: false,
             font_size: None,
-            font_family: String::new(),
+            font_family: "Alexandria".into(),
             font_style: 0,
             sleek: curved,
             stroke,
@@ -3413,7 +3413,7 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
                     .fold(0usize, usize::saturating_add)
                 + p.edges
                     .iter()
-                    .map(|e| 160 + e.label.len() + e.waypoints.len() * 8)
+                    .map(|e| 160 + e.font_family.len() + e.label.len() + e.waypoints.len() * 8)
                     .fold(0usize, usize::saturating_add)
         })
         .fold(256usize, usize::saturating_add)
@@ -3456,7 +3456,7 @@ impl DiagramNode {
         Some(TextBox {
             bounds,
             text: name,
-            font: self.font_family.into(),
+            font: self.font_family.clone(),
             color: self.text_color,
             size: self.font_size,
             rtl: Some(false),
@@ -3488,7 +3488,11 @@ impl DiagramNode {
                 anchor: Anchor::Middle,
                 bounds: sub,
                 text: rest.into(),
-                font: "Alexandria".into(),
+                font: if self.font_family.is_empty() {
+                    "Alexandria".into()
+                } else {
+                    self.font_family.clone()
+                },
                 size: (self.font_size * 0.72).max(1.),
                 color: match (self.fill, self.text_color) {
                     (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
@@ -3520,10 +3524,10 @@ impl DiagramNode {
             },
             bounds,
             bold: self.headline,
-            font: if self.headline {
+            font: if self.headline && self.font_family.is_empty() {
                 "Alexandria".into()
             } else {
-                self.font_family.into()
+                self.font_family.clone()
             },
             eastern_digits: false,
             text: title.into(),
@@ -3561,6 +3565,7 @@ impl DiagramNode {
     fn history_size(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.label.len()
+            + self.font_family.len()
             + self.source_style.len()
             + self.html_label.as_deref().map_or(0, str::len)
             + self.cloud_style.as_deref().map_or(0, str::len)
