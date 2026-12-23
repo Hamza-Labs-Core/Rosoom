@@ -226,6 +226,61 @@ fn the_wheel_zooms_towards_the_pointer() {
 }
 
 #[test]
+fn returning_to_the_page_on_screen_keeps_its_size() {
+    let page = |name: &str, (width, height): (u32, u32)| {
+        format!(
+            r##"<diagram name="{name}"><mxGraphModel pageWidth="{width}" pageHeight="{height}"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="long" value="{}" parent="0"/><mxCell id="2" value="{name}" style="fillColor=#CFFAFE;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="80" as="geometry"/></mxCell></root></mxGraphModel></diagram>"##,
+            "long name ".repeat(20)
+        )
+    };
+    let dir = Folder::new("return");
+    let pages = [page("A", (400, 300)), page("B", (1600, 900))].concat();
+    let ui = start(Some(
+        &dir.file("sizes.drawio", format!("<mxfile>{pages}</mxfile>")),
+    ));
+    assert!(ui.get_view_only());
+    assert_eq!((ui.get_doc_width(), ui.get_doc_height()), (400., 300.));
+    let shown = ui.get_tiles();
+    for _ in 0..2 {
+        // No event loop runs here, so the picture of B never arrives.
+        ui.invoke_switch_page(1);
+        wait();
+        assert_eq!((ui.get_page(), ui.get_doc_width()), (1, 1600.));
+        assert!(shown == ui.get_tiles());
+        ui.invoke_switch_page(0);
+        wait();
+        assert!(shown == ui.get_tiles());
+        assert_eq!(ui.get_painted_scale(), ui.get_raster_scale());
+    }
+    finish_painting(&ui);
+    assert_eq!(ui.get_painted_scale(), ui.get_raster_scale());
+    ui.invoke_switch_page(1);
+    wait();
+    finish_painting(&ui);
+    assert!(shown != ui.get_tiles());
+    assert_eq!(ui.get_painted_scale(), ui.get_raster_scale());
+}
+
+#[test]
+fn the_last_document_is_not_shown_under_a_new_name() {
+    let dir = Folder::new("replace");
+    let ui = start(Some(&example()));
+    let files = [
+        dir.file("orders.drawio", drawing(false, "")),
+        dir.file("more.drawio", drawing(true, "")),
+    ];
+    for file in files {
+        assert!(ui.get_tiles().row_count() > 0);
+        open(&ui, &file);
+        assert!(ui.get_view_only());
+        assert_eq!(ui.get_tiles().row_count(), 0);
+        finish_painting(&ui);
+        assert!(ui.get_tiles().row_count() > 0);
+        assert_eq!(ui.get_painted_scale(), ui.get_raster_scale());
+    }
+}
+
+#[test]
 fn a_visio_drawing_opens_view_only() {
     use std::io::Write;
     let page = "<PageContents><Shapes><Shape><Cell N='PinX' V='2'/><Cell N='PinY' V='5'/><Cell N='Width' V='2'/><Cell N='Height' V='1'/><Text>Order</Text></Shape></Shapes></PageContents>";

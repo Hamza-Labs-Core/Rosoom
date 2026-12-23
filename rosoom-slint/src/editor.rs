@@ -721,7 +721,7 @@ impl Editor {
     }
 
     /// Show the current page of a view-only drawing. It is drawn in the
-    /// background; until then the last picture stays, scaled to the new page.
+    /// background; until then its last picture stays, scaled to the new page.
     fn sync_view(&mut self, ui: &EditorWindow) -> Result<()> {
         let pages = self.view.as_ref().context("nothing to view")?;
         let target = self.page.min(pages.len() - 1);
@@ -731,6 +731,11 @@ impl Editor {
         let crop = ui.invoke_page_crop(size.0, size.1, scale);
         let key = self.paint_key(ui, target);
         let shown = self.rendered.as_ref();
+        if let Some(r) = shown.filter(|_| size.0 > 0. && size.1 > 0.) {
+            // The picture on screen may be of another page: fit it in this one.
+            let fit = (r.page.width / size.0).max(r.page.height / size.1);
+            ui.set_painted_scale(r.scale * fit);
+        }
         if shown.is_some_and(|r| r.key == key && r.covers(scale, &crop)) {
             ui.set_zoom_preview(false);
         } else {
@@ -749,10 +754,9 @@ impl Editor {
                 .is_some_and(|p| p.start(paint.clone(), true))
             {
                 ui.set_zoom_preview(true);
-                let (w, h) = (ui.get_doc_width(), ui.get_doc_height());
-                if (w, h) != size {
-                    let fit = (w / size.0).max(h / size.1);
-                    ui.set_painted_scale(ui.get_painted_scale() * fit);
+                if shown.is_none() {
+                    // Never show the last document under the name of this one.
+                    ui.set_tiles(Default::default());
                 }
             } else {
                 let pixels = raster_tiles(&paint.page, scale, &paint.area, true, &|| false);
