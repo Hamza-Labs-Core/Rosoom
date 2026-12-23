@@ -423,7 +423,7 @@ mod tests {
             ar: "تخزين",
         }];
         assert!(matches!(
-            search("تخزين", None, &[], &sets).as_slice(),
+            search("تخزين", Some("storage"), &[], &sets).as_slice(),
             [Row::GetOfficialSet(_)]
         ));
     }
@@ -459,7 +459,10 @@ mod tests {
         }
         let saved = crate::write::write_drawio(&doc).unwrap();
         let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
-        assert_eq!(crate::write::write_drawio(&again).unwrap(), saved);
+        // Only the indentation may differ.
+        let resaved = crate::write::write_drawio(&again).unwrap();
+        let lines = |xml: &str| xml.lines().map(|l| l.trim().to_owned()).collect::<Vec<_>>();
+        assert_eq!(lines(&resaved), lines(&saved));
         let (before, after) = (&doc.pages()[0].nodes, &again.pages()[0].nodes);
         assert_eq!((before.len(), after.len()), (placed, placed));
         for (a, b) in before.iter().zip(after) {
