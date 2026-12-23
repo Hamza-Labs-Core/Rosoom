@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use arboard::{Clipboard, ImageData};
-use base64::{Engine, engine::general_purpose::STANDARD};
-use rosoom_core::{FILE_TOO_LARGE, MAX_DOCUMENT_BYTES};
+use rosoom_core::{FILE_TOO_LARGE, MAX_DOCUMENT_BYTES, photo::Photo};
 
 // Keep the native selection owner alive between copy and paste on Linux.
 thread_local! {static CLIPBOARD: RefCell<Option<Clipboard>> = const {RefCell::new(None)};}
@@ -32,23 +31,59 @@ pub(super) fn copy_version() -> Result<()> {
     copy_text(concat!("Rosoom ", env!("CARGO_PKG_VERSION")).into())
 }
 
+/// What is on the clipboard.
+enum Copied {
+    Drawing(Box<DiagramSession>),
+    Files(Vec<PathBuf>),
+    Image(ImageData<'static>),
+}
+
 pub(super) fn can_paste() -> bool {
-    read_clipboard().is_ok_and(|doc| {
-        doc.pages()
+    read_clipboard().is_ok_and(|copied| match copied {
+        Copied::Drawing(doc) => doc
+            .pages()
             .first()
-            .is_some_and(|p| !p.nodes.is_empty() || !p.edges.is_empty())
+            .is_some_and(|p| !p.nodes.is_empty() || !p.edges.is_empty()),
+        // Reading a large picture takes time, so that waits for Paste.
+        Copied::Files(_) | Copied::Image(_) => true,
     })
 }
 
-fn read_clipboard() -> Result<DiagramSession> {
+fn read_clipboard() -> Result<Copied> {
     #[cfg(test)]
     if let Some(source) = TEST_TEXT.with_borrow(|text| text.as_deref().map(text_source)) {
-        return source;
+        return Ok(Copied::Drawing(Box::new(source?)));
     }
-    native(|c| match c.get_text() {
-        Ok(s) if !s.is_empty() => text_source(&s),
-        _ => image_source(c.get_image()?),
+    native(|c| {
+        // A copied file may also come with its name as text.
+        if let Ok(mut files) = c.get().file_list() {
+            files.retain(|f| picture::is_picture(f));
+            if !files.is_empty() {
+                return Ok(Copied::Files(files));
+            }
+        }
+        match c.get_text() {
+            Ok(s) if !s.is_empty() => Ok(Copied::Drawing(Box::new(text_source(&s)?))),
+            _ => Ok(Copied::Image(c.get_image()?)),
+        }
     })
+}
+
+fn copied_drawing(copied: Copied) -> Result<DiagramSession> {
+    match copied {
+        Copied::Drawing(doc) => Ok(*doc),
+        Copied::Files(files) => {
+            let photos = files
+                .iter()
+                .map(|f| picture::read_picture(f))
+                .collect::<Result<Vec<_>>>()?;
+            picture::drawing(&photos)
+        }
+        Copied::Image(img) => {
+            Photo::from_rgba(img.width as u32, img.height as u32, img.bytes.into_owned())?
+                .document()
+        }
+    }
 }
 
 fn text_source(input: &str) -> Result<DiagramSession> {
@@ -79,32 +114,6 @@ fn text_source(input: &str) -> Result<DiagramSession> {
     Ok(doc)
 }
 
-fn image_source(img: ImageData<'_>) -> Result<DiagramSession> {
-    let (w, h) = (img.width, img.height);
-    ensure!(
-        (1..=16384).contains(&w)
-            && (1..=16384).contains(&h)
-            && w * h <= 16_777_216
-            && img.bytes.len() == 4 * w * h,
-        "image limit"
-    );
-    let mut pix = rosoom_render::sk::Pixmap::new(w as u32, h as u32).context("picture")?;
-    for (dst, src) in pix
-        .pixels_mut()
-        .iter_mut()
-        .zip(img.bytes.as_chunks::<4>().0)
-    {
-        *dst = rosoom_render::sk::ColorU8::from_rgba(src[0], src[1], src[2], src[3]).premultiply();
-    }
-    let png = STANDARD.encode(pix.encode_png()?);
-    let scale = (480. / w.max(h) as f32).min(1.);
-    let (width, height) = ((w as f32 * scale).max(1.), (h as f32 * scale).max(1.));
-    let xml = format!(
-        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" style="shape=image;aspect=fixed;image=data:image/png,{png};"><mxGeometry width="{width}" height="{height}" as="geometry"/></mxCell></root></mxGraphModel>"#
-    );
-    DiagramSession::from_drawio(xml.as_bytes())
-}
-
 impl Editor {
     pub(super) fn transfer(&mut self, ui: &EditorWindow, cmd: Command) -> Result<()> {
         ensure!(self.view.is_none(), "view only");
@@ -120,7 +129,7 @@ impl Editor {
                 return Ok(());
             }
             Command::Paste => {
-                let doc = read_clipboard()?;
+                let doc = copied_drawing(read_clipboard()?)?;
                 let source = &doc.pages()[0];
                 let (x, y) = source
                     .selection_bounds(&source.nodes.iter().map(|n| n.id).collect::<Vec<_>>())
@@ -166,6 +175,10 @@ impl Editor {
                 }
                 return Ok(());
             }
+            Command::Fonts => return self.show_fonts(ui),
+            Command::Bold | Command::Italic | Command::Underline => {
+                return self.letter_command(cmd);
+            }
             Command::Link => return self.link_selection(ui),
             Command::Reverse => return self.session.reverse_edges(page, &edges),
             Command::RouteStraight
@@ -174,6 +187,9 @@ impl Editor {
             | Command::RouteRounded
             | Command::RouteJumps
             | Command::RouteReset => return self.route_command(cmd),
+            Command::Crop | Command::ResetCrop | Command::KeepRatio => {
+                return self.picture_command(ui, cmd);
+            }
             _ => return self.command(cmd),
         };
         self.cursor = Cursor {
@@ -268,11 +284,11 @@ mod tests {
             text_source("الطلب").unwrap().pages()[0].nodes[0].kind,
             NodeKind::TextBox
         );
-        let image = image_source(ImageData {
+        let image = copied_drawing(Copied::Image(ImageData {
             width: 8,
             height: 8,
             bytes: vec![255; 256].into(),
-        })
+        }))
         .unwrap();
         let saved = write::write_drawio(&image).unwrap();
         assert!(saved.contains("data:image/png,"));

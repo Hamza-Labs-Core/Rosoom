@@ -365,3 +365,32 @@ fn a_moved_end_forgets_its_old_fixed_point() {
     s.set_terminal(0, e, true, b).unwrap();
     assert!(!write_drawio(&s).unwrap().contains("exit"));
 }
+
+#[test]
+fn a_connector_meets_the_border_that_the_style_names() {
+    // From far below on the right to a shape of 100 by 100 around 100, 100.
+    let end = |style: &str| {
+        let xml = format!(
+            r#"<mxGraphModel pageWidth="900" pageHeight="900"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" style="{style}" vertex="1" parent="1"><mxGeometry x="50" y="50" width="100" height="100" as="geometry"/></mxCell><mxCell id="e" style="endArrow=none;" edge="1" parent="1" target="a"><mxGeometry relative="1" as="geometry"><mxPoint x="500" y="500" as="sourcePoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
+        );
+        let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let page = &s.pages()[0];
+        *page.outline(&page.edges[0]).last().unwrap()
+    };
+    let round = 100. + 50. * std::f32::consts::FRAC_1_SQRT_2;
+    for (style, want) in [
+        ("shape=orEllipse;perimeter=ellipsePerimeter;", round),
+        ("ellipse;shape=doubleEllipse;", round),
+        (
+            "shape=mxgraph.basic.donut;perimeter=ellipsePerimeter;",
+            round,
+        ),
+        ("shape=orEllipse;", 150.),
+        ("rounded=0;perimeter=rhombusPerimeter;", 125.),
+        ("ellipse;perimeter=rectanglePerimeter;", 150.),
+    ] {
+        let (x, y) = end(style);
+        let near = (x - want).abs() < 0.05 && (y - want).abs() < 0.05;
+        assert!(near, "{style} {x} {y}, not {want}");
+    }
+}

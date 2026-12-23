@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: MPL-2.0
+//! How labels look: font, size, bold, italic, underline, side and colour, for
+//! one label or for those of everything that is selected.
+use super::*;
+use rosoom_core::INK;
+use rosoom_core::edit::{Lettering, Retype, Typeface};
+use rosoom_core::{Align, Anchor};
+
+/// The fonts that Rosoom draws with, under the names other apps know.
+const FONTS: [&str; 7] = [
+    "Arial",
+    "Calibri",
+    "Cambria",
+    "Times New Roman",
+    "Courier New",
+    "Alexandria",
+    "Noto Naskh Arabic",
+];
+/// No list is longer, whatever a file uses.
+const MOST_FONTS: usize = 64;
+
+const SIDES: [Align; 3] = [Align::Left, Align::Center, Align::Right];
+const HEIGHTS: [Anchor; 3] = [Anchor::Top, Anchor::Middle, Anchor::Bottom];
+
+/// The name of a font, written in that font.
+fn font_art(name: &str, rtl: bool, dark: bool) -> Result<Image> {
+    type Key = (String, bool, bool);
+    thread_local! {
+        static ART: RefCell<std::collections::HashMap<Key, Image>> = RefCell::default();
+    }
+    let key = (name.to_owned(), rtl, dark);
+    if let Some(art) = ART.with_borrow(|all| all.get(&key).cloned()) {
+        return Ok(art);
+    }
+    let (w, h) = (200., 28.);
+    let mut doc = DiagramSession::new_blank(w, h)?;
+    let id = doc.add_node(0, NodeKind::TextBox, Box2::new(0., 0., w, h), name)?;
+    let changes = [
+        Retype::Font(name.to_owned()),
+        Retype::Size(14.),
+        Retype::Color(if dark { [236, 241, 249, 255] } else { INK }),
+        Retype::Align(if rtl { Align::Right } else { Align::Left }),
+    ];
+    doc.retype(0, &[Lettering::Shape(id)], &changes)?;
+    let frame = rosoom_render::render_surface(
+        &doc.pages()[0].lower()?,
+        400,
+        56,
+        rosoom_core::Transform::from_scale(2., 2.),
+        &rosoom_render::LocalText,
+        &|| false,
+        true,
+    )?;
+    let art = Image::from_rgba8_premultiplied(SharedPixelBuffer::clone_from_slice(
+        frame.pixmap.data(),
+        400,
+        56,
+    ));
+    ART.with_borrow_mut(|all| {
+        // Files bring their own names.
+        if all.len() >= 4 * MOST_FONTS {
+            all.clear();
+        }
+        all.insert(key, art.clone());
+    });
+    Ok(art)
+}
+
+/// What all of them have in common.
+fn shared<T: PartialEq>(mut all: impl Iterator<Item = T>) -> Option<T> {
+    let first = all.next()?;
+    all.all(|other| other == first).then_some(first)
+}
+
+fn place<T: PartialEq>(among: &[T], one: Option<T>) -> i32 {
+    one.and_then(|one| among.iter().position(|other| *other == one))
+        .map_or(-1, |at| at as i32)
+}
+
+impl Editor {
+    /// The labels that a change of the letters is for. Of one connector it is
+    /// the selected label, of several it is all of them.
+    fn lettering(&self) -> Vec<Lettering> {
+        if let Some(id) = self.cursor.edge {
+            if self.cursor.more.is_empty() {
+                return vec![Lettering::Line(id, self.shown_label())];
+            }
+            let mut all = Vec::new();
+            for edge in self.chosen_edges() {
+                all.push(Lettering::Line(edge.id, None));
+                let more = edge.labels.iter().map(|l| Some(l.id));
+                all.extend(more.map(|label| Lettering::Line(edge.id, label)));
+            }
+            return all;
+        }
+        let ids: std::collections::HashSet<_> = self.cursor.nodes.iter().collect();
+        let nodes = self.active().nodes.iter();
+        nodes
+            .filter(|n| !n.group && ids.contains(&n.id))
+            .map(|n| Lettering::Shape(n.id))
+            .collect()
+    }
+
+    fn typefaces(&self) -> Vec<Typeface> {
+        self.active().typefaces(&self.lettering())
+    }
+
+    pub(super) fn retype(&mut self, change: Retype) -> Result<()> {
+        let labels = self.lettering();
+        ensure!(!labels.is_empty(), "select a label");
+        self.session.retype(self.page, &labels, &[change])?;
+        Ok(())
+    }
+
+    /// Bold, italic or underline: off when all of them have it, else on.
+    pub(super) fn letter_command(&mut self, cmd: Command) -> Result<()> {
+        let faces = self.typefaces();
+        if faces.is_empty() {
+            return Ok(());
+        }
+        self.retype(match cmd {
+            Command::Bold => Retype::Bold(!faces.iter().all(|f| f.bold)),
+            Command::Italic => Retype::Italic(!faces.iter().all(|f| f.italic)),
+            Command::Underline => Retype::Underline(!faces.iter().all(|f| f.underline)),
+            _ => bail!("not a command for letters"),
+        })
+    }
+
+    /// A field of the panel that belongs to the letters.
+    pub(super) fn edit_letters(&mut self, field: Field, value: &str) -> Result<()> {
+        let value = value.trim();
+        self.retype(match field {
+            Field::Font => Retype::Font(value.to_owned()),
+            Field::TextSize => Retype::Size(value.parse()?),
+            Field::TextAlign => {
+                Retype::Align(*SIDES.get(value.parse::<usize>()?).context("unknown side")?)
+            }
+            Field::TextAnchor => Retype::Anchor(
+                *HEIGHTS
+                    .get(value.parse::<usize>()?)
+                    .context("unknown side")?,
+            ),
+            _ => bail!("not a field for letters"),
+        })
+    }
+
+    /// Open the list of fonts: those of the page that Rosoom does not have
+    /// come last.
+    pub(super) fn show_fonts(&self, ui: &EditorWindow) -> Result<()> {
+        let faces = self.typefaces();
+        let page = self.active();
+        let used = faces.iter().map(|f| f.font.as_str());
+        let used = used.chain(page.nodes.iter().map(|n| n.font_family.as_str()));
+        let used = used.chain(page.edges.iter().map(|e| e.font_family.as_str()));
+        let mut names: Vec<&str> = FONTS.to_vec();
+        let mut known: std::collections::HashSet<String> =
+            FONTS.iter().map(|f| f.to_lowercase()).collect();
+        for name in used {
+            let name = name.trim();
+            if names.len() < MOST_FONTS && !name.is_empty() && known.insert(name.to_lowercase()) {
+                names.push(name);
+            }
+        }
+        let current = shared(faces.iter().map(|f| f.font.to_lowercase()));
+        let row = current.and_then(|c| names.iter().position(|n| n.to_lowercase() == c));
+        let (rtl, dark) = (ui.get_rtl(), ui.get_dark());
+        let tiles: Vec<_> = names
+            .iter()
+            .map(|name| HeadTile {
+                name: (*name).into(),
+                art: font_art(name, rtl, dark).unwrap_or_default(),
+            })
+            .collect();
+        ui.set_fonts(model(tiles.into_iter()));
+        ui.set_font_row(row.unwrap_or(0) as i32);
+        ui.set_fonts_open(true);
+        Ok(())
+    }
+
+    /// What the panel shows about the letters. What differs stays blank.
+    pub(super) fn letter_selection(&self, s: &mut Selection) {
+        let faces = self.typefaces();
+        s.letters = !faces.is_empty();
+        if !s.letters {
+            return;
+        }
+        s.font = shared(faces.iter().map(|f| f.font.as_str()))
+            .unwrap_or_default()
+            .into();
+        s.text_size = shared(faces.iter().map(|f| f.size))
+            .map(|size| format!("{}", (size * 100.).round() / 100.))
+            .unwrap_or_default()
+            .into();
+        s.bold = faces.iter().all(|f| f.bold);
+        s.italic = faces.iter().all(|f| f.italic);
+        s.underline = faces.iter().all(|f| f.underline);
+        s.ink = color(shared(faces.iter().map(|f| f.color)).unwrap_or_default());
+        let sides = || faces.iter().filter_map(|f| f.align);
+        s.aligns = sides().next().is_some();
+        s.text_align = place(&SIDES, shared(sides().map(|(side, _)| side)));
+        s.text_anchor = place(&HEIGHTS, shared(sides().map(|(_, height)| height)));
+    }
+}

@@ -125,6 +125,18 @@ impl Port {
         }
     }
 
+    /// The port at a place in the box, given in parts of it.
+    pub(crate) fn at(x: f32, y: f32) -> Self {
+        match (x, y) {
+            (0.5, 0.) => Self::North,
+            (0.5, 1.) => Self::South,
+            (0., 0.5) => Self::West,
+            (1., 0.5) => Self::East,
+            (0.5, 0.5) => Self::Center,
+            _ => Self::Fraction(x.to_bits(), y.to_bits()),
+        }
+    }
+
     pub fn is_vertical(self) -> bool {
         match self {
             Self::North | Self::South => true,
@@ -2400,26 +2412,28 @@ impl DiagramSession {
             return Ok(());
         }
         let nodes = &self.pages[page_idx].nodes;
+        // A turned shape is lined up as it is seen.
+        let seen = |i: usize| nodes[i].seen_bounds();
         let min_x = targets
             .iter()
-            .map(|&i| nodes[i].bounds.x)
+            .map(|&i| seen(i).x)
             .fold(f32::INFINITY, f32::min);
         let max_x = targets
             .iter()
-            .map(|&i| nodes[i].bounds.x + nodes[i].bounds.w)
+            .map(|&i| seen(i).x + seen(i).w)
             .fold(f32::NEG_INFINITY, f32::max);
         let min_y = targets
             .iter()
-            .map(|&i| nodes[i].bounds.y)
+            .map(|&i| seen(i).y)
             .fold(f32::INFINITY, f32::min);
         let max_y = targets
             .iter()
-            .map(|&i| nodes[i].bounds.y + nodes[i].bounds.h)
+            .map(|&i| seen(i).y + seen(i).h)
             .fold(f32::NEG_INFINITY, f32::max);
 
         let mut proposed: Vec<(usize, Box2)> = Vec::with_capacity(targets.len());
         for &i in &targets {
-            let mut b = nodes[i].bounds;
+            let mut b = seen(i);
             match op {
                 AlignOp::Left => b.x = min_x,
                 AlignOp::CenterH => b.x = (min_x + max_x) * 0.5 - b.w * 0.5,
@@ -2427,6 +2441,12 @@ impl DiagramSession {
                 AlignOp::Top => b.y = min_y,
                 AlignOp::MiddleV => b.y = (min_y + max_y) * 0.5 - b.h * 0.5,
                 AlignOp::Bottom => b.y = max_y - b.h,
+            }
+            if nodes[i].rotation_deg.abs() > 0.01 {
+                let (old, mut own) = (seen(i), nodes[i].bounds);
+                own.x += b.x - old.x;
+                own.y += b.y - old.y;
+                b = own;
             }
             validate_box(b)?;
             proposed.push((i, b));
@@ -3417,36 +3437,21 @@ fn resolve_connectors(
                     center: edge.place.on(&line),
                     gap: None,
                     text_size: crate::arrow::estimate_label_size(&edge.label, font_size),
+                    short: false,
                 }
             };
             let hung = edge.own_box(placed.center);
             // The line is cut where the letters are.
-            let seen = if edge.hang.is_empty() {
-                placed.center
-            } else {
-                letters(&hung).center()
-            };
-            if !edge.place.is_middle() {
-                let (w, h) = placed.text_size;
-                gaps.push(Box2::new(
-                    seen.0 - w / 2. - pad,
-                    seen.1 - h / 2. - pad,
-                    w + 2. * pad,
-                    h + 2. * pad,
-                ));
+            let b = letters(&hung, edge.sleek);
+            let room = Box2::new(b.x - pad, b.y - pad, b.w + 2. * pad, b.h + 2. * pad);
+            if !edge.place.is_middle() && !edge.uncut() {
+                gaps.push(room);
             }
-            let mut gap = placed.gap;
-            if let Some(g) = &mut gap {
-                g.x += seen.0 - placed.center.0;
-                g.y += seen.1 - placed.center.1;
-            }
+            let whole = placed.short && edge.uncut();
+            let mut gap = placed.gap.filter(|_| !whole).map(|_| room);
             if edge.sleek
                 && let Some(g) = gap.as_mut()
             {
-                if label_rtl(edge.rtl, &edge.label) {
-                    g.x -= 5.;
-                    g.w += 10.;
-                }
                 g.y -= 3.;
                 g.h += 6.;
             }
@@ -3457,13 +3462,7 @@ fn resolve_connectors(
                 INK
             });
             let text = TextBox {
-                runs: edge.runs.to_vec(),
-                font: edge.label_font(),
-                bold: edge.font_style & 1 != 0,
-                italic: edge.font_style & 2 != 0,
-                underline: edge.font_style & 4 != 0,
                 color: text_color,
-                rtl: edge.rtl,
                 ..hung
             };
             captions.push(Caption {
@@ -3476,7 +3475,7 @@ fn resolve_connectors(
             for l in edge.labels.iter().filter(|l| !l.text.trim().is_empty()) {
                 let (text, angle) = l.text_box(edge, l.place.on(&line));
                 if l.covers_line() {
-                    let b = rotated_aabb(letters(&text), angle);
+                    let b = rotated_aabb(letters(&text, edge.sleek), angle);
                     gaps.push(Box2::new(
                         b.x - pad,
                         b.y - pad,
@@ -3861,6 +3860,15 @@ impl DiagramEdge {
     }
 }
 impl DiagramNode {
+    /// The box around the shape as it is turned.
+    pub fn seen_bounds(&self) -> Box2 {
+        let turn = if self.is_official_logo() {
+            0.
+        } else {
+            self.rotation_deg
+        };
+        rotated_aabb(self.bounds, turn)
+    }
     pub(crate) fn service_text(&self) -> Option<TextBox> {
         let name = self.service_name()?;
         let bounds = self.service_bounds();
@@ -3934,7 +3942,7 @@ impl DiagramNode {
                 [4.; 4]
             },
             bounds,
-            bold: self.headline,
+            bold: self.font_bits() & 1 != 0,
             font: if self.headline && self.font_family.is_empty() {
                 "Alexandria".into()
             } else {
@@ -3949,6 +3957,29 @@ impl DiagramNode {
             ..TextBox::default()
         };
         let angle = crate::formats::drawio::edit_style(&mut text, style);
+        if self.cloud_style.is_some() {
+            let bits = self.font_bits();
+            text.italic = bits & 2 != 0;
+            text.underline = bits & 4 != 0;
+        }
+        if let Some(sub) = &mut subtitle {
+            // The second line follows the title to a side of the shape.
+            sub.align = text.align;
+            sub.insets = [text.insets[0], 0., text.insets[2], 0.];
+            match text.anchor {
+                Anchor::Top => {
+                    text.bounds.y = label_bounds.y;
+                    sub.bounds.y = label_bounds.y + text.insets[1] + text.size * 1.3;
+                    sub.anchor = Anchor::Top;
+                }
+                Anchor::Bottom => {
+                    text.bounds.y = label_bounds.y - sub.size * 1.4;
+                    sub.bounds.y = label_bounds.y - text.insets[3];
+                    sub.anchor = Anchor::Bottom;
+                }
+                Anchor::Middle => {}
+            }
+        }
         if self.frame.is_some() {
             text.align = if rtl { Align::Right } else { Align::Left };
             text.ellipsize = true;
@@ -4173,17 +4204,23 @@ mod tests {
     }
 }
 
+mod arrange;
 mod caption;
 mod connect;
 mod look;
+mod photo;
 mod route;
 mod selection;
+mod typeface;
+pub use arrange::{Motion, Order, Spread};
 pub use caption::{EdgeLabel, LabelSpot, Place};
 pub(crate) use caption::{label_line, letters};
-pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends, ways};
+pub(crate) use caption::{set_style, style_value};
+pub(crate) use connect::{Border, Fixing, Pose, Site, drop_repeats, ends, ways};
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 pub use look::{Look, Restyle};
 use route::Scene;
 pub use route::{Grip, RouteKind};
 pub(crate) use route::{is_route, right_angled, route_mark};
+pub use typeface::{Lettering, Retype, Typeface};

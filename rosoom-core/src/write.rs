@@ -483,7 +483,26 @@ fn svg_view(
         {
             if let Some(pic) = &node.picture {
                 use crate::embedded::Content;
-                let r = pic.rect(b);
+                let clip = pic
+                    .crop
+                    .filter(|_| pic.is_shown())
+                    .and_then(|crop| crop.outline(pic.rect(b)));
+                let mirror = pic.mirror(b);
+                if let Some(t) = mirror {
+                    out.push_str(&format!(
+                        r#"<g transform="translate({} {}) scale({} {})">"#,
+                        t.tx, t.ty, t.sx, t.sy
+                    ));
+                }
+                if let Some(path) = &clip {
+                    let id = node.id;
+                    out.push_str(&format!(r#"<defs><clipPath id="crop{id}"><path d=""#));
+                    write_svg_path_d(path, &mut out);
+                    out.push_str(&format!(
+                        r#""/></clipPath></defs><g clip-path="url(#crop{id})">"#
+                    ));
+                }
+                let r = pic.whole(b);
                 match &pic.content {
                     Content::Svg(tree) => {
                         out.push_str(&format!(
@@ -528,6 +547,12 @@ fn svg_view(
                             out.push_str("</text>");
                         }
                     }
+                }
+                if clip.is_some() {
+                    out.push_str("</g>");
+                }
+                if mirror.is_some() {
+                    out.push_str("</g>");
                 }
             }
             if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
@@ -809,6 +834,21 @@ pub(crate) fn canonical_page(
             );
             escape_xml_attr(&pic.style, &mut escaped);
             escaped.push(';');
+        } else if node.cloud_style.is_none()
+            && let Some(pic) = &node.picture
+        {
+            // What can be changed about a picture that the source has.
+            if let Some(clip) = &pic.clip {
+                style.push_str(&format!("clipPath={clip};"));
+            }
+            if pic.fixed {
+                style.push_str("aspect=fixed;");
+            }
+            for key in ["flipH", "flipV", "legacyAnchorPoints"] {
+                if let Some(v) = crate::edit::style_value(&pic.style, key) {
+                    style.push_str(&format!("{key}={v};"));
+                }
+            }
         }
         if let Some(raw) = node.cloud_style.as_deref() {
             style = cloud_style(node, raw, &style)?;
@@ -922,6 +962,9 @@ pub(crate) fn canonical_page(
         };
         if !edge.font_family.is_empty() {
             edge_style.push_str(&format!("fontFamily={};", edge.font_family));
+        }
+        if edge.font_style != 0 {
+            edge_style.push_str(&format!("fontStyle={};", edge.font_style));
         }
         // draw.io writes an unnamed ink in black, so name the one shown here.
         let ink = edge

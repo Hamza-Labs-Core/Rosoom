@@ -326,10 +326,15 @@ fn alignment(st: &Style) -> (Align, Anchor) {
 /// The part of a connector's style that says how its own label hangs. Empty
 /// for one with its middle on the line.
 fn hang_style(st: &Style) -> String {
+    let bare = if st.get("labelBackgroundColor") == Some(&"none") {
+        "labelBackgroundColor=none;"
+    } else {
+        ""
+    };
     if turned(st) || alignment(st) == Default::default() {
-        return String::new();
+        return bare.into();
     }
-    [
+    let hang: String = [
         "align",
         "verticalAlign",
         "spacing",
@@ -340,7 +345,8 @@ fn hang_style(st: &Style) -> String {
     ]
     .iter()
     .filter_map(|k| Some(format!("{k}={};", st.get(k)?)))
-    .collect()
+    .collect();
+    hang + bare
 }
 /// The size and ink of a further label of a connector that names none.
 pub(crate) fn label_defaults(source: &str, sleek: bool) -> (f32, Color) {
@@ -351,6 +357,20 @@ pub(crate) fn label_defaults(source: &str, sleek: bool) -> (f32, Color) {
     } else {
         (sheet::SHAPE_TEXT, sheet::INK)
     }
+}
+/// Bold, italic and underlined, from the style or from a style it names.
+pub(crate) fn font_bits(source: &str) -> Option<u8> {
+    let bits = |v: &str| v.trim().parse().unwrap_or(0);
+    source
+        .split(';')
+        .filter_map(|part| match part.split_once('=') {
+            Some((key, value)) => (key == "fontStyle").then(|| bits(value)),
+            None => sheet::named(part)
+                .iter()
+                .find(|(key, _)| *key == "fontStyle")
+                .map(|(_, value)| bits(value)),
+        })
+        .next_back()
 }
 pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
     // Shape-only styles have no label properties. Avoid allocating a style
@@ -423,6 +443,13 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         Some("bottom") => b.h,
         _ => 0.,
     };
+    if !st.contains_key(PLACED)
+        && st.get("horizontal") != Some(&"0")
+        && (matches!(st.get("labelPosition"), Some(&("left" | "right")))
+            || matches!(st.get("verticalLabelPosition"), Some(&("top" | "bottom"))))
+    {
+        fit_beside(t);
+    }
     // Move the text down or up instead of shrinking its box, so a small label
     // keeps its lines.
     // Rosoom's own frames and the captions of cloud icons place themselves.
@@ -463,6 +490,50 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
         } else {
             0.
         }
+}
+/// A label beside its shape may need more room than the shape has: a flat line
+/// or a narrow bracket. Its box grows away from the shape, since text is cut at
+/// the box and draw.io does not cut it.
+fn fit_beside(t: &mut TextBox) {
+    let (_, tall) = crate::arrow::estimate_label_size(&t.text, t.size);
+    let edges = t.insets[0] + t.insets[2] + 4.;
+    let natural = t.natural_width() + edges;
+    // A line breaks between words, never inside one.
+    let wide = if t.no_wrap {
+        natural
+    } else {
+        let mut word = t.clone();
+        word.runs = Vec::new();
+        t.text
+            .split_whitespace()
+            .take(200)
+            .map(|w| {
+                word.text = w.into();
+                word.natural_width() + edges
+            })
+            .fold(0., f32::max)
+    };
+    let b = &mut t.bounds;
+    let more = (wide - b.w).max(0.);
+    b.w += more;
+    b.x -= match t.align {
+        Align::Left => 0.,
+        Align::Center => more / 2.,
+        Align::Right => more,
+    };
+    let mut lines = 1.;
+    if !t.no_wrap {
+        // Whole words go to the next line, so lines are not full.
+        lines = (natural * 1.3 / b.w.max(1.)).ceil().clamp(1., 128.);
+    }
+    let tall = tall.max(t.size * 1.3) * lines + t.insets[1] + t.insets[3];
+    let more = (tall - b.h).max(0.);
+    b.h += more;
+    b.y -= match t.anchor {
+        Anchor::Top => 0.,
+        Anchor::Middle => more / 2.,
+        Anchor::Bottom => more,
+    };
 }
 pub(crate) fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
     let length = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
@@ -536,7 +607,8 @@ fn edge_label(
             self_edge_idx,
         );
         if label_visible && stroke.label_gap.is_none() {
-            stroke.label_gap = placed.gap;
+            let whole = placed.short && st.get("labelBackgroundColor") == Some(&"none");
+            stroke.label_gap = placed.gap.filter(|_| !whole);
             cuts = true;
         }
         placed.center
@@ -551,35 +623,38 @@ fn edge_label(
         val(g, "width", 120.)?.max(1.),
         val(g, "height", 28.)?.max(1.),
     );
-    let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
-    if centered_on_line && stroke.sleek {
-        w = w.max(tw + 12.0);
-        h = h.max(th + 8.0);
-    } else {
-        h = h.max(th);
-    }
     // A further label can have a size. A connector's own never does.
     let sized = field(c, "edge") != Some("1")
         && ["width", "height"]
             .iter()
             .all(|k| val(g, k, 0.).is_ok_and(|v| v > 0.));
+    let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
+    // As wide as in the editor, so that it has the same lines.
+    if !sized && stroke.sleek {
+        let look = TextBox {
+            text: text.clone(),
+            runs: runs.clone(),
+            size: font_size,
+            font: (*st.get("fontFamily").unwrap_or(&"Alexandria")).into(),
+            bold: st
+                .get("fontStyle")
+                .and_then(|v| v.parse::<u8>().ok())
+                .is_some_and(|v| v & 1 != 0),
+            ..Default::default()
+        };
+        w = w.max(look.natural_width().max(tw) + 12.0);
+        h = h.max(th + 8.0);
+    } else {
+        h = h.max(th);
+    }
     let bounds = if sized {
-        Box2::new(a - w / 2., b - h / 2., w, h)
+        // draw.io puts the corner of such a label there.
+        Box2::new(a, b, w, h)
     } else {
         hung(&mut st, (a, b), (w, h))
     };
     let before_len = p.items.len();
     caption_with_default_size(p, bounds, (text, runs), &st, default_fs)?;
-    // The line is cut where the letters are.
-    if cuts
-        && let Some(Item::Text(t)) = p.items[before_len..].last()
-        && (t.align, t.anchor) != Default::default()
-        && let Some(gap) = &mut stroke.label_gap
-    {
-        let (x, y) = crate::edit::letters(t).center();
-        gap.x += x - a;
-        gap.y += y - b;
-    }
     // draw.io breaks a line's label only where the file says so.
     let wrap = stroke.sleek || st.get("whiteSpace") == Some(&"wrap");
     for item in &mut p.items[before_len..] {
@@ -594,6 +669,21 @@ fn edge_label(
                     t.color[..3].copy_from_slice(&INK[..3]);
                 }
             }
+        }
+    }
+    // The line is cut where the letters are.
+    if label_visible && let Some(Item::Text(t)) = p.items[before_len..].last() {
+        let pad = if stroke.sleek {
+            4.0 + stroke.width * 0.5
+        } else {
+            1.0
+        };
+        let b = crate::edit::letters(t, stroke.sleek);
+        let room = Box2::new(b.x - pad, b.y - pad, b.w + 2. * pad, b.h + 2. * pad);
+        if cuts {
+            stroke.label_gap = stroke.label_gap.map(|_| room);
+        } else if st.get("labelBackgroundColor") != Some(&"none") {
+            stroke.gaps.push(room);
         }
     }
     Ok(())
@@ -725,6 +815,7 @@ fn model(
     let mut viewer_outlines = HashMap::new();
     let mut rotations: HashMap<&str, f32> = HashMap::new();
     let mut vertex_meta: HashMap<&str, (f32, bool)> = HashMap::new();
+    let mut poses: HashMap<&str, crate::edit::Pose> = HashMap::new();
     let mut borders: HashMap<&str, (crate::edit::Border, Option<crate::Path>)> = HashMap::new();
     let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
     // Resolve ancestors before painting. A parent may be later in z-order.
@@ -821,6 +912,15 @@ fn model(
         if let (Some(id), Some(r)) = (field(c, "id").or_else(|| field(wrapper, "id")), rot) {
             rotations.insert(id, r);
         }
+        let pose = crate::edit::Pose::of(raw);
+        if pose != Default::default()
+            && icon.is_none()
+            && sign.is_none()
+            && !crate::cloud::embedded_logo(raw)
+            && let Some(id) = field(c, "id").or_else(|| field(wrapper, "id"))
+        {
+            poses.insert(id, pose);
+        }
         let apply_opacity = |mut col: Color, key: &str| -> Color {
             if let Some(pct) = st
                 .get(key)
@@ -882,6 +982,7 @@ fn model(
             };
             label_bounds = g.text_rect;
             fallback = crate::shapes::unknown(raw);
+            let form = crate::shapes::key(raw);
             let shapes = g.layers;
             let stroke_w = st
                 .get("strokeWidth")
@@ -894,7 +995,7 @@ fn model(
                 stroke_w
             };
             if let Some(id) = field(c, "id").or_else(|| field(wrapper, "id")) {
-                vertex_meta.insert(id, (effective_sw, crate::shapes::key(raw) == "rhombus"));
+                vertex_meta.insert(id, (effective_sw, form == "rhombus"));
                 let border = crate::edit::Border::of(raw);
                 let drawn = shapes
                     .first()
@@ -902,7 +1003,7 @@ fn model(
                     .map(|layer| layer.path.clone());
                 borders.insert(id, (border, drawn));
             }
-            for mut s in shapes {
+            for (i, mut s) in shapes.into_iter().enumerate() {
                 if st.get("fillColor") == Some(&"none") {
                     s.fill = None
                 } else {
@@ -932,6 +1033,7 @@ fn model(
                         stops: vec![(0., start), (1., end)],
                     })
                 }
+                crate::figures::tint(form, raw, i, &mut s);
                 if s.stroke.is_some() {
                     if stroke_w == 0.0 || st.get("strokeColor") == Some(&"none") {
                         s.stroke = None;
@@ -944,6 +1046,7 @@ fn model(
                         });
                     }
                 }
+                crate::figures::dot(form, &mut s);
                 if let Some(border) = &mut s.stroke {
                     border.preserve_border = st.get("rounded") == Some(&"1");
                 }
@@ -1051,6 +1154,20 @@ fn model(
         }
     };
 
+    // Where a fixed point is in the box of a mirrored shape.
+    let seen = |id: &str, st: &Style, x_key: &str, at: (f32, f32)| {
+        let Some(pose) = poses.get(id) else {
+            return at;
+        };
+        let off = if x_key == "exitX" {
+            "exitPerimeter"
+        } else {
+            "entryPerimeter"
+        };
+        pose.port(crate::edit::Port::at(at.0, at.1), st.get(off) == Some(&"0"))
+            .drawio_ratio()
+    };
+
     struct RawEdge<'a, 'b> {
         cell: Node<'a, 'b>,
         st: Style<'a>,
@@ -1079,6 +1196,7 @@ fn model(
                 ) && (0.0..=1.0).contains(&rx)
                     && (0.0..=1.0).contains(&ry)
                 {
+                    let (rx, ry) = seen(id, &st, x_key, (rx, ry));
                     let local = (b.x + b.w * rx, b.y + b.h * ry);
                     let pt = if rot.abs() > 0.01 {
                         crate::edit::rotate_point(local, b.center(), rot)
@@ -1168,7 +1286,10 @@ fn model(
             let &nid = vertex_num_ids.get(id)?;
             let &(sw, is_diamond) = vertex_meta.get(id)?;
             let (b, rot) = ep.1?;
-            let port = parse_port(&st, x_key, y_key)?;
+            parse_port(&st, x_key, y_key)?;
+            let ratio = |key: &str| st.get(key).and_then(|v| num(v).ok());
+            let (x, y) = seen(id, &st, x_key, (ratio(x_key)?, ratio(y_key)?));
+            let port = crate::edit::Port::at(x, y);
             Some(crate::arrow::PortAttachment {
                 node_id: nid,
                 is_diamond,
@@ -1194,6 +1315,10 @@ fn model(
                 .cloned()
                 .unwrap_or((crate::edit::Border::Box, None));
             Some(crate::edit::Site {
+                pose: field(c, key)
+                    .and_then(|id| poses.get(id))
+                    .copied()
+                    .unwrap_or_default(),
                 b,
                 turn,
                 border,
@@ -1214,7 +1339,10 @@ fn model(
                 off_border: st.get(off) == Some(&"0"),
                 ..Default::default()
             };
-            (site.fixed(port, fixing), port.is_vertical())
+            (
+                site.fixed(port, fixing),
+                site.seen(port, fixing).is_vertical(),
+            )
         };
         if st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
             && !waypoints.is_empty()
@@ -1427,7 +1555,8 @@ fn model(
     };
     let spatial = need_spatial.then(|| crate::arrow::SpatialIndex::new(&node_boxes, &edge_slices));
 
-    let mut staged_captions: Vec<(Option<Box2>, Vec<Item>)> = Vec::with_capacity(staged.len());
+    let mut staged_captions: Vec<(Option<Box2>, Vec<Box2>, Vec<Item>)> =
+        Vec::with_capacity(staged.len());
     for (idx, e) in staged.iter().enumerate() {
         let id = field(e.cell, "id").unwrap_or("");
         let mut captions = Page::new("", 1., 1.);
@@ -1460,13 +1589,14 @@ fn model(
                 );
             }
         }
-        staged_captions.push((st_tmp.label_gap, captions.items));
+        staged_captions.push((st_tmp.label_gap, st_tmp.gaps, captions.items));
     }
     drop(spatial);
     drop(edge_slices);
 
-    for (mut e, (gap, caption_items)) in staged.into_iter().zip(staged_captions) {
+    for (mut e, (gap, gaps, caption_items)) in staged.into_iter().zip(staged_captions) {
         e.stroke.label_gap = gap;
+        e.stroke.gaps = gaps;
         if e.stroke.width > 0.0 {
             p.items.push(Item::Connector {
                 points: e.points,
@@ -1714,13 +1844,6 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     .split(';')
                     .flat_map(sheet::named)
                     .any(|(k, _)| *k == "gradientColor")
-                || (!st.contains_key("rosoomFrame")
-                    && st.get("align").is_some_and(|v| *v != "center"))
-                || (!st.contains_key("rosoomFrame")
-                    && !st.contains_key("verticalLabelPosition")
-                    && st.get("verticalAlign").is_some_and(|v| *v != "middle"))
-                || st.get("fontFamily").is_some_and(|v| *v != "Alexandria")
-                || st.get("fontStyle").is_some_and(|v| *v != "1")
                 || (!layer
                     && field(c, "vertex") != Some("1")
                     && field(c, "edge") != Some("1")
@@ -1987,7 +2110,10 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     .get("rosoomFrame")
                     .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),
                 layer,
-                headline: st.get("fontStyle") == Some(&"1"),
+                headline: match st.get("rosoomTitle") {
+                    Some(v) => *v == "1",
+                    None => st.get("fontStyle") == Some(&"1"),
+                },
                 radius: if st.get("absoluteArcSize") == Some(&"1") {
                     Some(number("arcSize", 20.)?.max(0.) * 0.5)
                 } else {
@@ -2050,8 +2176,6 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     "verticalAlign",
                     "labelBackgroundColor",
                     "labelBorderColor",
-                    "fontStyle",
-                    "fontFamily",
                     "whiteSpace",
                     "overflow",
                 ]
@@ -2066,9 +2190,6 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     ]
                     .iter()
                     .any(|k| st.get(k).is_some_and(|v| num(v).ok() != Some(0.0)))
-                    || st
-                        .get("fontSize")
-                        .is_some_and(|v| num(v).ok() != Some(12.0))
                     || (!hidden_stroke && (eff_text_op - eff_stroke_op).abs() > 0.5)
                     || c.children()
                         .find(|n| tag(*n) == "mxGeometry")

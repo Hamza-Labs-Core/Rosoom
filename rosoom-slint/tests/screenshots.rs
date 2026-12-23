@@ -6,7 +6,7 @@
 //!
 //! Arabic and English, dark and light, and a tooltip on a toolbar button.
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
-use rosoom_slint::{EditorWindow, Gesture, editor, finish_painting};
+use rosoom_slint::{EditorWindow, Field, Gesture, editor, finish_painting};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
 use std::{path::Path, time::Duration};
@@ -543,6 +543,118 @@ fn design_layout_labels_clear_ink() {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
+/// Every shape of these groups in rows, as it is inserted, with its name.
+fn sheet(groups: &[&str], rtl: bool) -> rosoom_core::edit::DiagramSession {
+    use rosoom_core::{Box2, panel};
+    let entries: Vec<_> = rosoom_core::shapes::LIBRARY
+        .iter()
+        .filter(|e| groups.contains(&e.group) && !matches!(e.key, "tableRow" | "flexArrow"))
+        .collect();
+    let columns = 8;
+    let (cell_w, cell_h) = (170., 190.);
+    let rows = entries.len().div_ceil(columns);
+    let mut doc =
+        rosoom_core::edit::DiagramSession::new_blank(columns as f32 * cell_w, rows as f32 * cell_h)
+            .unwrap();
+    for (i, e) in entries.into_iter().enumerate() {
+        let (w, h) = panel::size(e.key).unwrap_or((130., 80.));
+        // Room in the cell for a label that stands at the side.
+        let side = match e.key {
+            "curlyBracket" => 50.,
+            "mxgraph.flowchart.annotation_2" => -45.,
+            _ => 0.,
+        };
+        let x = (i % columns) as f32 * cell_w + (cell_w - w) / 2. + side;
+        let y = (i / columns) as f32 * cell_h + (cell_h - 50. - h) / 2.;
+        let row = panel::Row::Shape(e);
+        let label = if rtl { e.ar } else { e.en };
+        doc.insert_panel_node(0, 0, &row, Box2::new(x, y, w, h), label)
+            .unwrap();
+    }
+    doc
+}
+
+#[test]
+fn labels_beside_shapes_are_whole_and_clear_of_them() {
+    use rosoom_core::Item;
+    for rtl in [false, true] {
+        let doc = sheet(
+            &["General", "Arrows", "Basic", "Flowchart", "Callouts"],
+            rtl,
+        );
+        let page = doc.pages()[0].lower().unwrap();
+        let mut seen = 0;
+        for node in &doc.pages()[0].nodes {
+            let texts = page.items.iter().filter_map(|i| match i {
+                Item::Text(t) if t.text == node.label => Some(t),
+                _ => None,
+            });
+            // Several shapes can have the same name: take the nearest label.
+            let (x, y) = node.bounds.center();
+            let far = |t: &&rosoom_core::TextBox| {
+                let c = t.bounds.center();
+                (c.0 - x).hypot(c.1 - y)
+            };
+            let Some(t) = texts.min_by(|a, b| far(a).total_cmp(&far(b))) else {
+                continue;
+            };
+            let below = t.bounds.y >= node.bounds.y + node.bounds.h;
+            let left = t.bounds.x + t.bounds.w <= node.bounds.x;
+            if !below && !left {
+                continue;
+            }
+            seen += 1;
+            let lines = t.shaped_lines().unwrap();
+            for line in &lines {
+                assert!(!line.truncated, "{}", t.text);
+                assert!(line.width <= t.bounds.w + 0.5, "{} is cut", t.text);
+                let end = t.text[line.range.end..].chars().next();
+                let whole = end.is_none_or(char::is_whitespace)
+                    || t.text[..line.range.end].ends_with(char::is_whitespace);
+                assert!(whole, "{} breaks inside a word", t.text);
+            }
+        }
+        assert!(seen > 40, "{seen} labels beside their shapes");
+    }
+}
+
+#[test]
+#[ignore = "writes every shape of the library"]
+fn all_shapes() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (name, groups) in [
+        ("general", &["General", "Arrows"][..]),
+        ("basic", &["Basic"]),
+        ("flowchart", &["Flowchart", "Callouts"]),
+    ] {
+        for (locale, rtl) in [("en", false), ("ar", true)] {
+            let file = std::env::temp_dir().join(format!("rosoom-all-{name}-{locale}.drawio"));
+            let doc = sheet(groups, rtl);
+            std::fs::write(&file, rosoom_core::write::write_drawio(&doc).unwrap()).unwrap();
+            for (theme, dark) in [("dark", true), ("light", false)] {
+                let ui = editor(Some(&file)).unwrap();
+                ui.window().set_size(PhysicalSize::new(1440, 900));
+                ui.show().unwrap();
+                ui.set_rtl(rtl);
+                if ui.get_dark() != dark {
+                    ui.invoke_toggle_theme();
+                }
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-all-{name}-{theme}.png")),
+                );
+                ui.hide().unwrap();
+            }
+            std::fs::remove_file(&file).unwrap();
+        }
+    }
+}
+
 #[test]
 #[ignore = "writes bilingual shape library previews"]
 fn shape_library() {
@@ -727,6 +839,238 @@ fn gallery_window() {
     }
 }
 
+/// The Text section of the panel: one shape, the list of fonts, a changed
+/// label and several shapes.
+#[test]
+#[ignore = "writes label previews; set ROSOOM_SHOTS"]
+fn letter_states() {
+    use rosoom_slint::Command;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            if !dark {
+                file.push("light");
+            }
+            let ui = editor(Some(&file.join(name))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-text-{state}-{theme}.png")),
+                );
+            };
+            let x = if rtl { 1010. - 194. } else { 194. };
+            ui.invoke_pointer(Gesture::Down, x, 100., false);
+            ui.invoke_pointer(Gesture::Up, x, 100., false);
+            assert!(ui.get_selection().letters);
+            shot("shape");
+            ui.invoke_command(Command::Fonts);
+            assert!(ui.get_fonts_open());
+            shot("fonts");
+            ui.set_fonts_open(false);
+            ui.invoke_edit(Field::Font, "Times New Roman".into());
+            ui.invoke_edit(Field::TextSize, "20".into());
+            ui.invoke_edit(Field::TextAlign, if rtl { "2" } else { "0" }.into());
+            ui.invoke_command(Command::Italic);
+            ui.invoke_command(Command::Underline);
+            shot("changed");
+            ui.invoke_command(Command::SelectAll);
+            shot("several");
+            ui.hide().unwrap();
+        }
+    }
+}
+
+/// A photo to insert: hills under an evening sky.
+fn view_photo(path: &Path) {
+    use rosoom_render::sk;
+    let (w, h) = (1200u32, 800u32);
+    let mut pix = sk::Pixmap::new(w, h).unwrap();
+    for (i, dot) in pix.pixels_mut().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32, (i as u32 / w) as f32);
+        // Each range of hills is nearer and darker than the last.
+        let mut color = {
+            let t = y / h as f32;
+            [40. + 190. * t, 84. + 110. * t, 140. + 40. * t]
+        };
+        let sun = ((x - 820.).powi(2) + (y - 300.).powi(2)).sqrt();
+        if sun < 62. {
+            color = [255., 226., 170.];
+        }
+        for (n, (base, tall, wide)) in [(430., 70., 210.), (530., 60., 150.), (650., 50., 260.)]
+            .into_iter()
+            .enumerate()
+        {
+            let phase = n as f32 * 1.9;
+            let ridge = base
+                - tall * (x / wide + phase).sin()
+                - tall * 0.4 * (x / (wide * 0.37) + phase * 2.).sin();
+            if y > ridge {
+                color = [[88., 112., 146.], [52., 78., 112.], [26., 46., 72.]][n];
+            }
+        }
+        let [r, g, b] = color.map(|c| c as u8);
+        *dot = sk::PremultipliedColorU8::from_rgba(r, g, b, 255).unwrap();
+    }
+    pix.save_png(path).unwrap();
+}
+
+/// Every state of a picture, at 2x.
+#[test]
+#[ignore = "writes picture previews; set ROSOOM_SHOTS"]
+fn picture_states() {
+    use rosoom_slint::Command;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    let temp = tempfile::tempdir().unwrap();
+    let photo = temp.path().join("view.png");
+    view_photo(&photo);
+    for (locale, rtl, caption) in [("en", false, "Site north"), ("ar", true, "الموقع الشمالي")]
+    {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-picture-{state}-{theme}.png")),
+                );
+            };
+            let files = slint::VecModel::from(vec![photo.to_str().unwrap().into()]);
+            ui.invoke_drop_files(slint::ModelRc::new(files), -1., -1.);
+            assert!(ui.get_error().is_empty() && ui.get_selection().picture);
+            ui.invoke_edit(Field::Label, caption.into());
+            shot("inserted");
+            ui.invoke_command(Command::Crop);
+            let b = ui.get_crop_part();
+            let (right, bottom) = (b.left + b.w, b.top + b.h);
+            ui.invoke_pointer(Gesture::Down, b.left, b.top, false);
+            ui.invoke_pointer(Gesture::Up, b.left + 130., b.top + 40., false);
+            ui.invoke_pointer(Gesture::Down, right, bottom, false);
+            ui.invoke_pointer(Gesture::Up, right - 60., bottom - 70., false);
+            shot("cropping");
+            ui.invoke_command(Command::Crop);
+            assert!(ui.get_selection().cropped);
+            shot("cropped");
+            ui.invoke_edit(Field::Rotation, "20".into());
+            ui.invoke_command(Command::Crop);
+            shot("turned-cropping");
+            ui.hide().unwrap();
+        }
+    }
+}
+
+/// Even gaps, equal sizes, flips and turned selections, at 2x.
+#[test]
+#[ignore = "writes arranging previews; set ROSOOM_SHOTS"]
+fn arrange_states() {
+    use rosoom_slint::Command;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, names) in [
+        ("en", false, ["Orders", "Payments", "Delivery", "Archive"]),
+        ("ar", true, ["الطلبات", "المدفوعات", "التوصيل", "الأرشيف"]),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-arrange-{state}-{theme}.png")),
+                );
+            };
+            for (name, [x, y, w, h]) in names.iter().zip([
+                [80, 100, 130, 70],
+                [310, 100, 130, 70],
+                [600, 240, 130, 70],
+                [120, 320, 170, 90],
+            ]) {
+                ui.invoke_insert(0);
+                for (field, value) in [
+                    (Field::Width, w),
+                    (Field::Height, h),
+                    (Field::X, x),
+                    (Field::Y, y),
+                ] {
+                    ui.invoke_edit(field, value.to_string().into());
+                }
+                ui.invoke_edit(Field::Label, (*name).into());
+            }
+            let click = |x: f32, y: f32, more: bool| {
+                ui.invoke_pointer(Gesture::Down, x, y, more);
+                ui.invoke_pointer(Gesture::Up, x, y, more);
+            };
+            // Beside two others: the gaps are equal, and the tops are level.
+            click(665., 275., false);
+            ui.invoke_pointer(Gesture::Down, 665., 275., false);
+            ui.invoke_pointer(Gesture::Drag, 608., 137., false);
+            assert_eq!(ui.get_measures().row_count(), 2);
+            shot("equal-gaps");
+            ui.invoke_pointer(Gesture::Up, 608., 137., false);
+            // Pulled to the size of another shape.
+            click(165., 365., false);
+            ui.invoke_pointer(Gesture::Down, 290., 410., false);
+            ui.invoke_pointer(Gesture::Drag, 253., 410., false);
+            shot("equal-size");
+            ui.invoke_pointer(Gesture::Up, 253., 410., false);
+            click(145., 135., false);
+            click(375., 135., true);
+            click(605., 135., true);
+            assert!(ui.get_selection().can_spread && ui.get_selection().can_match);
+            shot("several");
+            click(375., 135., false);
+            ui.invoke_edit(Field::Rotation, "30".into());
+            shot("turned");
+            ui.invoke_command(Command::Cancel);
+            // A triangle that points right, and its mirror image below it.
+            for (y, flipped) in [(460, false), (570, true)] {
+                ui.invoke_place_shape("triangle".into(), false, 0., 0.);
+                ui.invoke_edit(Field::X, "340".into());
+                ui.invoke_edit(Field::Y, y.to_string().into());
+                if flipped {
+                    ui.invoke_command(Command::FlipAcross);
+                }
+            }
+            assert!(ui.get_error().is_empty(), "{}", ui.get_error());
+            shot("flipped");
+            ui.hide().unwrap();
+        }
+    }
+}
+
 /// Every state of drawing and attaching a connector, at 2x.
 #[test]
 #[ignore = "writes connector previews; set ROSOOM_SHOTS"]
@@ -845,10 +1189,12 @@ fn connector_states() {
             let held = ui.get_label_boxes().row_data(0).unwrap();
             let (hx, hy) = (held.left + held.w / 2., held.top + held.h / 2.);
             ui.invoke_pointer(Gesture::Down, hx, hy, false);
-            ui.invoke_pointer(Gesture::Drag, hx + 60., hy + 24., false);
+            // Between the curve and the connector above it.
+            let up = hy - 40.;
+            ui.invoke_pointer(Gesture::Drag, hx, up, false);
             assert!(!ui.get_held_label().is_empty());
             shot("label-held");
-            ui.invoke_pointer(Gesture::Up, hx + 60., hy + 24., false);
+            ui.invoke_pointer(Gesture::Up, hx, up, false);
             shot("label-moved");
             ui.invoke_command(Command::EndArrow);
             assert_eq!(ui.get_heads_open(), 2);

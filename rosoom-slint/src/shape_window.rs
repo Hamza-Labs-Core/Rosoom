@@ -146,6 +146,13 @@ impl Editor {
             .find(|e| e.key == key)
             .context("unknown shape")?;
         let mut b = self.next_bounds();
+        if let Some((w, h)) = rosoom_core::panel::size(key) {
+            // Keep its proportions on a page too small for it.
+            let page = self.active();
+            let k = (page.width * 0.3 / w).min(page.height * 0.3 / h).min(1.);
+            let (x, y) = b.center();
+            b = Box2::new(x - w * k / 2., y - h * k / 2., w * k, h * k);
+        }
         if let Some((x, y)) = at {
             b.x = x - b.w / 2.;
             b.y = y - b.h / 2.;

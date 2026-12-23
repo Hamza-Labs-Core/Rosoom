@@ -57,7 +57,7 @@ impl DiagramPage {
         self.bounds_for(ids, |n| n.bounds)
     }
     pub fn visible_selection_bounds(&self, ids: &[u64]) -> Option<Box2> {
-        self.bounds_for(ids, |n| rotated_aabb(n.bounds, n.rotation_deg))
+        self.bounds_for(ids, DiagramNode::seen_bounds)
     }
     fn bounds_for(&self, ids: &[u64], bounds: impl Fn(&DiagramNode) -> Box2) -> Option<Box2> {
         let ids: HashSet<_> = ids.iter().copied().collect();

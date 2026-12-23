@@ -2,12 +2,15 @@
 //! GUI-independent drawing primitives. Coordinates use CSS pixels, origin at top left.
 pub mod arrow;
 pub mod cloud;
+mod crop;
 pub mod edit;
 mod embedded;
+mod figures;
 mod formats;
 pub mod label;
 pub mod layout;
 pub mod panel;
+pub mod photo;
 pub mod picture;
 mod placeholders;
 mod preserve;
