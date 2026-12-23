@@ -67,7 +67,11 @@ fn rotate((x, y): Point, angle: f32) -> Point {
 impl Drag {
     fn begin(n: &DiagramNode, origin: Point, tolerance: f32) -> Self {
         let bounds = n.bounds;
-        let angle = n.rotation_deg;
+        let angle = if n.is_official_logo() {
+            0.
+        } else {
+            n.rotation_deg
+        };
         let (cx, cy) = bounds.center();
         let (x, y) = rotate((origin.0 - cx, origin.1 - cy), -angle);
         let axis = |p: f32, size: f32| {
@@ -308,7 +312,8 @@ fn dark_page(source: &DiagramPage) -> DiagramPage {
     rosoom_core::cloud::brighten_signs(&mut page);
     for n in &mut page.nodes {
         // Cloud captions sit outside the artwork, directly on the canvas.
-        if n.cloud_style.is_some() && neutral(n.text_color) {
+        let faint_frame = n.frame.is_some() && n.fill.is_some_and(|fill| fill[3] < 32);
+        if (n.cloud_style.is_some() || faint_frame) && neutral(n.text_color) {
             n.text_color = ink;
         }
         if n.fill == Some([255; 4]) {
@@ -354,6 +359,16 @@ impl Editor {
     fn selection(&self) -> Selection {
         if let Some(n) = self.node() {
             let b = n.bounds;
+            let rotatable = if n.is_official_logo() {
+                let selected: std::collections::HashSet<_> =
+                    self.cursor.nodes.iter().copied().collect();
+                self.active()
+                    .nodes
+                    .iter()
+                    .find(|node| selected.contains(&node.id) && !node.is_official_logo())
+            } else {
+                Some(n)
+            };
             let (first, sub) = n.label.split_once('\n').unwrap_or((&n.label, ""));
             Selection {
                 headline: n.headline,
@@ -368,7 +383,14 @@ impl Editor {
                 top: b.y,
                 w: b.w,
                 h: b.h,
-                angle: n.rotation_deg,
+                official_logo: rotatable.is_none(),
+                resource_type: n
+                    .cloud_style
+                    .as_deref()
+                    .and_then(rosoom_core::cloud::from_style)
+                    .map(|icon| format!("Kubernetes · {}", icon.en).into())
+                    .unwrap_or_default(),
+                angle: rotatable.map_or(0., |node| node.rotation_deg),
                 label: n.label.as_str().into(),
                 rtl: label_rtl(n.rtl, &n.label),
                 fill: color(n.fill.unwrap_or_default()),
@@ -491,7 +513,16 @@ impl Editor {
             page.nodes
                 .iter()
                 .filter(|n| self.cursor.nodes.contains(&n.id))
-                .map(|n| box_view(n.bounds, n.rotation_deg)),
+                .map(|n| {
+                    box_view(
+                        n.bounds,
+                        if n.is_official_logo() {
+                            0.
+                        } else {
+                            n.rotation_deg
+                        },
+                    )
+                }),
         ));
         ui.set_ports(model(
             page.nodes
@@ -842,7 +873,7 @@ impl Editor {
             Field::Y => b.y = num,
             Field::Width => b.w = num,
             Field::Height => b.h = num,
-            Field::Rotation => return self.session.rotate_node(page, id, num),
+            Field::Rotation => return self.session.rotate_nodes(page, &self.cursor.nodes, num),
             Field::Weight => return self.session.set_node_style(page, id, None, None, Some(num)),
             _ => bail!("unknown field"),
         }
@@ -1056,19 +1087,34 @@ impl Editor {
         let options = cloud_window::options(ui.get_picture_background());
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
-            "svg" if export => {
-                write::write_svg_with_options(&self.session, self.page, options)?.into_bytes()
-            }
-            "png" if export => {
-                let p = self.active();
-                rosoom_render::picture(
-                    p,
-                    options,
-                    p.width.ceil() as u32,
-                    p.height.ceil() as u32,
-                    &rosoom_render::LocalText,
-                )?
-                .encode_png()?
+            "svg" | "png" if export => {
+                let p = self.active().lower()?;
+                let region = rosoom_render::ink_bounds(&p, &rosoom_render::LocalText)
+                    .map(|r| {
+                        rosoom_core::Box2::new(
+                            r.left().floor(),
+                            r.top().floor(),
+                            (r.right().ceil() - r.left().floor()).max(1.),
+                            (r.bottom().ceil() - r.top().floor()).max(1.),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        rosoom_core::Box2::new(0., 0., p.width.ceil(), p.height.ceil())
+                    });
+                if extension == "svg" {
+                    write::write_svg_region_with_options(&self.session, self.page, region, options)?
+                        .into_bytes()
+                } else {
+                    rosoom_render::picture_region(
+                        self.active(),
+                        options,
+                        region,
+                        region.w as u32,
+                        region.h as u32,
+                        &rosoom_render::LocalText,
+                    )?
+                    .encode_png()?
+                }
             }
             _ => bail!("unsupported extension"),
         };
@@ -1563,16 +1609,6 @@ fn editor_internal(
     {
         let weak = ui.as_weak();
         let state = state.clone();
-        ui.on_refresh_theme(move || {
-            if let Some(w) = weak.upgrade() {
-                let s = &mut *state.borrow_mut();
-                let _ = s.sync(&w);
-            }
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        let state = state.clone();
         let guard = installing.clone();
         ui.on_page_design(move |theme, index, dark, apply| {
             let Some(w) = weak.upgrade() else {return false;};
@@ -1589,6 +1625,16 @@ fn editor_internal(
                     w.set_design_message(if w.get_rtl() {"تعذّر تنفيذ التغيير. لم يتغيّر الرسم."} else {"Could not make this change. The diagram is unchanged."}.into());
                     false
                 }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_refresh_theme(move || {
+            if let Some(w) = weak.upgrade() {
+                let s = &mut *state.borrow_mut();
+                let _ = s.sync(&w);
             }
         });
     }

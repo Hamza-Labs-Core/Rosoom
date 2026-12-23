@@ -236,6 +236,48 @@ fn store() -> Option<PathBuf> {
         .map(|p| p.join("Rosoom/cloud"))
 }
 
+// All six English excerpts verified verbatim against their SOURCES terms URLs on 2026-12-22.
+// Arabic summaries are Rosoom's own descriptions, never replacements for the originals.
+fn description(id: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+    match id {
+        "aws" => (
+            "AWS",
+            "Amazon",
+            "Amazon",
+            "تسمح Amazon لعملائها وشركائها باستخدام هذه الأدوات والمواد لرسم مخططات البنية التقنية.",
+        ),
+        "azure" | "microsoft" => (
+            if id == "azure" {
+                "Azure"
+            } else {
+                "Microsoft 365"
+            },
+            "Microsoft",
+            "مايكروسوفت",
+            "تسمح مايكروسوفت باستخدام الأيقونات في المخططات المعمارية ومواد التدريب والوثائق.",
+        ),
+        "gcp" => (
+            "Google Cloud",
+            "Google",
+            "غوغل",
+            "توفّر غوغل أيقونات خدماتها السحابية للمخططات والوثائق التقنية وغيرها.",
+        ),
+        "oci" => (
+            "OCI",
+            "Oracle",
+            "أوراكل",
+            "تتيح أوراكل هذه المواد لرسم مخططات مخصّصة لبنيتك السحابية على OCI.",
+        ),
+        "cisco" => (
+            "Cisco",
+            "Cisco",
+            "سيسكو",
+            "يمكنك استخدام الأيقونات بحرية دون تعديلها.",
+        ),
+        _ => ("", "", "", ""),
+    }
+}
+
 fn providers(ui: &EditorWindow, dir: Option<&Path>) {
     let ar = ui.get_rtl();
     let items: Vec<_> = SOURCES
@@ -243,7 +285,17 @@ fn providers(ui: &EditorWindow, dir: Option<&Path>) {
         .map(|s| {
             let page = dir.and_then(|path| SetPage::open(s.id, path).ok());
             let installed = page.as_ref().is_some_and(|p| p.saved_bytes.is_some());
+            let (name, site, arabic, summary) = description(s.id);
             CloudSource {
+                title: if installed {
+                    if ar { format!("مجموعة {name} الرسمية") } else { format!("Official {name} set") }
+                } else if ar { format!("احصل على مجموعة {name} الرسمية") } else { format!("Get the official {name} set") }.into(),
+                summary: if ar { format!("ملخّص رسوم: {summary}") } else { String::new() }.into(),
+                notice: if installed || s.archive.is_none() { String::new() } else if ar {
+                    format!("بموافقتك، ينزّل رسوم المجموعة من موقع {arabic} إلى جهازك لاستخدامها في رسوماتك فقط.")
+                } else {
+                    format!("Rosoom downloads this set from {site}’s site to this computer for use only in your diagrams.")
+                }.into(),
                 maker: s.maker.into(),
                 quote: s.sentence.into(),
                 attribution: s.attribution(ar).into(),
@@ -251,6 +303,7 @@ fn providers(ui: &EditorWindow, dir: Option<&Path>) {
                 download: s.archive.is_some(),
                 installed,
                 size: page
+                    .filter(|_| installed)
                     .map(|p| {
                         if ar && let Some(bytes) = p.saved_bytes {
                             format!("{bytes} بايت")
@@ -270,6 +323,24 @@ pub type SharedCatalog = Arc<Mutex<Catalog>>;
 pub fn wire(ui: &EditorWindow) -> SharedCatalog {
     let catalog = SharedCatalog::default();
     let state = catalog.clone();
+    let weak = ui.as_weak();
+    ui.on_read_terms(move || {
+        let Some(w) = weak.upgrade() else { return };
+        let Some(source) = SOURCES.get(w.get_provider() as usize) else {
+            return;
+        };
+        // Only open the publisher URL from the compiled catalogue, never document input.
+        if webbrowser::open(source.terms).is_err() {
+            w.set_cloud_status(
+                if w.get_rtl() {
+                    "تعذّر فتح الرابط في المتصفح."
+                } else {
+                    "Could not open the link in your browser."
+                }
+                .into(),
+            );
+        }
+    });
     let weak = ui.as_weak();
     ui.on_search_cloud(move |q| {
         if let Some(w) = weak.upgrade() {
@@ -433,12 +504,31 @@ mod tests {
         doc.change_layer(0, 1, layer).unwrap();
         assert!(catalog.lock().unwrap().place(&mut doc, 0, 1, 0).is_err());
         assert_eq!(doc.pages()[0].nodes.len(), 2);
+        providers(&ui, None);
+        assert_eq!(
+            ui.get_providers().row_data(0).unwrap().title.as_str(),
+            "احصل على مجموعة AWS الرسمية"
+        );
         for (index, s) in SOURCES.iter().enumerate() {
             let source = ui.get_providers().row_data(index).unwrap();
+            assert!(source.summary.starts_with("ملخّص رسوم: "));
+            assert!(!source.size.contains("128"));
+            assert_ne!(description(s.id).0, "");
             assert_eq!(source.quote.as_str(), s.sentence);
+            assert_eq!(source.size.is_empty(), !source.installed);
+            assert_eq!(
+                source.notice.is_empty(),
+                source.installed || !source.download
+            );
             assert_eq!(source.download, s.archive.is_some());
             assert_eq!(source.url.as_str(), s.terms);
         }
+        ui.set_rtl(false);
+        providers(&ui, None);
+        let aws = ui.get_providers().row_data(0).unwrap();
+        assert_eq!(aws.title.as_str(), "Get the official AWS set");
+        assert!(aws.summary.is_empty());
+        assert!(aws.size.is_empty());
         for (i, target) in [
             Background::Any,
             Background::Light,

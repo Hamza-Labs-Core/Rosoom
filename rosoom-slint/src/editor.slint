@@ -14,7 +14,7 @@ export { ViewerWindow } from "viewer-window.slint";
 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
-export struct CloudSource { maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
+export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom }
 export enum Gesture { down, drag, up, cancel }
 export enum Field { outline, subtitle, title, radius, curve, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink }
@@ -25,7 +25,7 @@ export struct PointView { x: float, y: float, length: float, angle: float }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
     dark-preview:bool, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float, curved:bool, dashed:bool,
-    node: bool, edge: bool, text-box: bool, left: float, top: float, w: float, h: float, angle: float,
+    node: bool, edge: bool, text-box: bool, official-logo: bool, resource-type:string, left: float, top: float, w: float, h: float, angle: float,
     label: string, rtl: bool, fill: color, stroke: color, ink: color, weight: float,
     start-arrow: bool, end-arrow: bool, start-kind: int, end-kind: int
 }
@@ -121,7 +121,7 @@ component Inspector inherits Rectangle {
                 padding: 12px; spacing: 8px;
                 Caption { text:Tokens.rtl ? "الخصائص" : "Properties"; }
                 PropertyRow { caption:Tokens.rtl ? "النوع" : "Type";
-                    value:root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text"][root.item.kind]; }
+                    value:root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text"][root.item.kind]; }
                 outline-entry := Entry {
                     label:Tokens.rtl ? "لون الحد" : "Outline"; value:root.item.outline;
                     enabled:!root.frozen && !root.item.text-box && (root.item.node || root.item.edge);
@@ -180,7 +180,7 @@ component Inspector inherits Rectangle {
                         w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: "" + root.item.w; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                         h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: "" + root.item.h; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
-                    rot-entry := Entry { label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                    rot-entry := Entry { disabled-reason: root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.official-logo; read-only: root.frozen || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.official-logo ? root.commit() : false; } }
                 }
             }
             if !root.item.edge: Rule {}
@@ -400,13 +400,17 @@ export component EditorWindow inherits Window {
     callback search-cloud(string);
     callback place-cloud(int);
     callback apply-cloud-art();
+    callback read-terms();
     callback set-action(int);
     callback cancel-set();
     function close-cloud() {
         root.cancel-set();
-        if root.provider < 0 {root.cloud-open = false;}
-        root.provider = -1;
-        root.focus-editor();
+        if root.provider < 0 {
+            root.cloud-open = false;
+            root.focus-editor();
+        } else {
+            root.provider = -1;
+        }
     }
     private property <bool> exporting;
     in-out property <length> pan-x;
@@ -857,25 +861,30 @@ export component EditorWindow inherits Window {
                                 Rectangle {
                                     y:50px;height:34px;background:Look.field;border-width:1px;border-radius:6px;border-color:query.has-focus ? Tokens.focus : Look.field-border;
                                     query := TextInput {
+                                        enabled: root.provider < 0;
                                         init => {self.focus();}
+                                        changed enabled => {if self.enabled {self.focus();}}
                                         x:8px; width:parent.width - 16px; color:Tokens.ink; font-size:13px; vertical-alignment:center;
                                         text <=> root.cloud-query; horizontal-alignment:root.rtl ? right : left;
-                                        accessible-label:root.rtl ? "البحث في الرموز" : "Search signs";
+                                        accessible-label:root.rtl ? "البحث في الرموز" : "Search cloud icons";
                                         edited => {root.search-cloud(self.text);}
                                         changed has-focus => {root.has-cloud-focus = self.has-focus;}
                                     }
-                                    if query.text == "": Text { x:8px; width:parent.width - 16px; text:query.accessible-label; color:Tokens.ink-body;
+                                    if query.text == "": Text { x:12px; width:parent.width - 24px; text:query.accessible-label; color:Tokens.ink-body;
                                         horizontal-alignment:root.rtl ? right : left; vertical-alignment:center; font-size:12px; }
                                 }
-                                FlexboxLayout {
-                                    y:92px; height:96px; spacing:4px; flex-wrap:wrap; flex-direction:root.rtl ? row-reverse : row;
-                                    for name[i] in [root.rtl ? "الكل" : "All","Kubernetes","AWS","Azure","Google Cloud","Microsoft","Oracle","Cisco",root.rtl ? "أخرى" : "Other"]: Tool {
-                                        label:name; height:28px;quiet:true; active:root.cloud-filter == i;
-                                        clicked => {root.cloud-filter = i;root.search-cloud(root.cloud-query);}
+                                for band in 2: FlexboxLayout {
+                                    y:90px + band * 30px; height:28px; spacing:2px;
+                                    flex-direction:root.rtl ? row-reverse : row;
+                                    for index in band == 0 ? [0,1,2,3,8] : [4,5,6,7]: Tool {
+                                        label:[root.rtl ? "الكل" : "All","Kubernetes","AWS","Azure","Google Cloud","Microsoft","Oracle","Cisco",root.rtl ? "أخرى" : "Other"][index];
+                                        height:28px; quiet:true; active:root.cloud-filter == index;
+                                        clicked => {root.cloud-filter = index; root.search-cloud(root.cloud-query);}
                                     }
                                 }
-                                Flickable {
-                                    y:194px; height:parent.height - self.y - 8px;content-width:self.width;content-height:max(self.height,root.cloud-height * 1px);
+                                signs := Flickable {
+                                    y:154px; height:parent.height - self.y - 8px;content-width:self.width;content-height:max(self.height,root.cloud-height * 1px);
+                                    changed content-height => { self.content-y = 0px; }
                                     if root.cloud-tiles.length == 0: Caption {text:root.rtl ? "لا توجد نتائج" : "No matches";}
                                     for group in root.cloud-groups: Rectangle {
                                         y:group.top * 1px; height:34px;
@@ -894,7 +903,7 @@ export component EditorWindow inherits Window {
                                         background:Look.field; border-color:Look.field-border; border-width:1px; border-radius:6px;
                                         sign := Image {
                                             x:(parent.width - self.width)/2;
-                                            y:(parent.height - self.height - 6px - service.height)/2;
+                                            y:6px;
                                             width:38px; height:38px; source:tile.art; image-fit:contain;
                                         }
                                         service := Text {
@@ -906,6 +915,12 @@ export component EditorWindow inherits Window {
                                         Tool {width:parent.width;height:parent.height;label:"";hint:tile.hint;tip:tile.hint;
                                             background:transparent; enabled:!root.update-installing;clicked => {root.place-cloud(i);} }
                                     }
+                                }
+                                if signs.content-height > signs.height: Rectangle {
+                                    x:root.rtl ? -8px : parent.width + 4px; width:4px;
+                                    height:max(24px,signs.height * (signs.height / signs.content-height));
+                                    y:signs.y + (signs.height - self.height) * clamp(-signs.content-y / max(1px,signs.content-height - signs.height),0,1);
+                                    border-radius:2px; background:Tokens.border-control;
                                 }
                             }
                             if root.page-tab: Flickable {
@@ -1145,28 +1160,56 @@ export component EditorWindow inherits Window {
                 background:Tokens.scrim;
                 TouchArea {}
                 Rectangle {
-                    width:min(560px,parent.width - 24px); height:320px;
+                    width:min(640px,parent.width - 24px); height:consent.preferred-height;
                     x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
                     background:Tokens.popover; border-radius:10px; border-width:1px; border-color:Look.field-border;
-                    VerticalLayout {
-                        padding:20px; spacing:12px;
+                    consent := VerticalLayout {
+                        padding:20px; spacing:10px;
                         Rectangle {
-                            height:32px;
-                            Caption {x:root.rtl ? 40px : 0px; width:parent.width - 40px; text:root.providers[root.provider].maker; font-size:16px; }
+                            height:48px;
+                            Caption {x:root.rtl ? 40px : 0px; y:0px; height:26px; width:parent.width - 40px; text:root.providers[root.provider].title; font-size:16px; color:Tokens.ink; }
+                            Caption {x:root.rtl ? 40px : 0px; width:parent.width - 40px; y:26px; height:22px; text:root.providers[root.provider].maker; }
                             IconButton {x:root.rtl ? 0px : parent.width - self.width; icon:AppIcons.close; text:root.rtl ? "إغلاق" : "Close"; clicked => {root.close-cloud();} }
                         }
                         Rule {}
+                        if root.providers[root.provider].notice != "": Text {text:root.providers[root.provider].notice; color:Tokens.ink; font-size:12.5px; wrap:word-wrap; horizontal-alignment:root.rtl ? right : left;}
                         Caption {text:root.providers[root.provider].attribution;}
-                        Text {text:"“" + root.providers[root.provider].quote + "”"; color:Tokens.ink; wrap:word-wrap;font-size:14px;}
-                        TextInput { read-only:true; text:root.providers[root.provider].url; color:Tokens.ink; font-size:12px; accessible-label:root.rtl ? "رابط الشروط" : "Terms URL"; }
-                        Text {text:root.cloud-status; color:Tokens.ink-body; font-size:12px; wrap:word-wrap;}
+                        Text {text:"“" + root.providers[root.provider].quote + "”"; color:Tokens.ink; wrap:word-wrap; font-size:14px; horizontal-alignment:left;}
+                        if root.rtl: Text {text:root.providers[root.provider].summary; color:Tokens.ink-body; font-size:13px; wrap:word-wrap; horizontal-alignment:right;}
+                        Rectangle {
+                            height:28px + address.preferred-height; border-radius:5px;
+                            border-width:link-key.has-focus ? 1px : 0px; border-color:Tokens.focus;
+                            background:link-area.has-hover ? Tokens.surface : transparent;
+                            accessible-role:button;
+                            accessible-label:link-label.text + (root.rtl ? "، يفتح في المتصفح" : ", opens in your browser");
+                            accessible-action-default => { root.read-terms(); }
+                            link-label := Caption {
+                                height:24px; y:2px; x:4px; width:parent.width - 8px;
+                                text:root.rtl ? "اقرأ الشروط كاملة" : "Read the full terms";
+                                color:root.dark ? #68d9ed : #006476;
+                            }
+                            address := Text {
+                                y:26px; height:self.preferred-height; x:4px; width:parent.width - 8px;
+                                text:root.providers[root.provider].url; color:Tokens.ink-body; font-size:12px;
+                                horizontal-alignment:root.rtl ? right : left; vertical-alignment:top; wrap:char-wrap;
+                            }
+                            link-key := FocusScope {
+                                init => {self.focus();}
+                                key-pressed(e) => {
+                                    if e.text == Key.Return || e.text == " " { root.read-terms(); return accept; }
+                                    return reject;
+                                }
+                            }
+                            link-area := TouchArea { mouse-cursor:MouseCursor.pointer; clicked => { root.read-terms(); } }
+                        }
+                        if root.cloud-status != "": Text {text:root.cloud-status; color:Tokens.ink-body; font-size:12px; wrap:word-wrap;}
                         FlexboxLayout {
                             height:34px;spacing:8px;flex-direction:root.rtl ? row-reverse : row; cross-axis-alignment:center;
                             if root.cloud-busy: Tool {label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.cancel-set();} }
                             if !root.cloud-busy && !root.providers[root.provider].installed && root.providers[root.provider].download: Tool {
                                 label:root.rtl ? "أوافق، حمّل" : "I agree, download";primary:true; clicked => {root.set-action(0);}
                             }
-                            Caption {text:root.providers[root.provider].size;font-size:11px;}
+                            if root.providers[root.provider].size != "": Caption {text:root.providers[root.provider].size;font-size:11px;}
                             if !root.cloud-busy && !root.providers[root.provider].installed: Tool {
                                 label:root.providers[root.provider].download ? (root.rtl ? "استخدام ملف محمّل" : "Use a downloaded file") : (root.rtl ? "اختيار ملف…" : "Choose a file…");
                                 ghost:true;clicked => {root.set-action(1);}

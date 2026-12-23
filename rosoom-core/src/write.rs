@@ -194,11 +194,19 @@ pub fn write_svg_with_options(
     svg_view(page, page.picture_bounds(), options)
 }
 pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
+    write_svg_region_with_options(session, page_idx, region, Default::default())
+}
+pub fn write_svg_region_with_options(
+    session: &DiagramSession,
+    page_idx: usize,
+    region: Box2,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
     let page = session
         .pages()
         .get(page_idx)
         .context("page index out of bounds")?;
-    svg_view(page, region, Default::default())
+    svg_view(page, region, options)
 }
 // Readers without the requested family need an explicit fallback, including
 // headless SVG engines that have only the application's bundled faces.
@@ -279,7 +287,8 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
             .get(range.clone())
             .context("invalid label range")?
             .trim_end_matches(['\r', '\n']);
-        if line.is_empty() {
+        let ellipsis = t.ellipsize && !fallback && lines[i].truncated;
+        if line.is_empty() && !ellipsis {
             continue;
         }
         // Short words may have been scaled to fit by the shared shaper.
@@ -354,6 +363,9 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
             pos = hi;
         }
         escape_xml_text(&t.text[pos..end], out);
+        if ellipsis {
+            out.push('…');
+        }
         out.push_str("</text>\n");
         ensure!(out.len() <= crate::MAX_DOCUMENT_BYTES, "SVG export budget");
     }

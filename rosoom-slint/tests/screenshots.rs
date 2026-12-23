@@ -245,6 +245,9 @@ fn check_detail_pixels(ui: &rosoom_slint::EditorWindow) {
     );
 }
 
+#[path = "../../rosoom-core/tests/support/labels.rs"]
+mod labels;
+
 fn init_renderer() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
         i_slint_backend_testing::TestingBackendOptions {
@@ -259,11 +262,7 @@ fn init_renderer() {
 #[test]
 #[ignore = "writes the offline cloud panel previews"]
 fn cloud_panel() {
-    use rosoom_core::{
-        cloud::RESOURCES,
-        edit::{DiagramSession, Port},
-        write,
-    };
+    use rosoom_core::edit::DiagramSession;
     let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
         return;
     };
@@ -272,42 +271,48 @@ fn cloud_panel() {
     let work = dir.join(format!("cloud-{}", std::process::id()));
     std::fs::create_dir(&work).unwrap();
     init_renderer();
-    for (locale, rtl, file) in [
-        ("ar", true, "خدمات_التطبيق.drawio"),
-        ("en", false, "Application_services.drawio"),
+    for (locale, rtl, file, source) in [
+        (
+            "ar",
+            true,
+            "الطلبات.drawio",
+            include_str!("../../docs/orders-ar.drawio"),
+        ),
+        (
+            "en",
+            false,
+            "Orders.drawio",
+            include_str!("../../docs/orders-en.drawio"),
+        ),
     ] {
-        let mut doc = DiagramSession::new_blank(960., 640.).unwrap();
-        let mut ids = Vec::new();
-        for (name, x, y) in [
-            ("Ingress", 120., 285.),
-            ("Service", 325., 285.),
-            ("Pod", 560., 160.),
-            ("Pod", 560., 410.),
-            ("ConfigMap", 760., 160.),
-            ("Secret", 760., 410.),
-        ] {
-            let icon = RESOURCES.iter().find(|i| &*i.en == name).unwrap();
-            ids.push(
-                doc.drop_icon(0, 0, icon, if rtl { 896. - x } else { x }, y, false)
-                    .unwrap(),
-            );
-        }
-        let (exit, entry) = if rtl {
-            (Port::West, Port::East)
-        } else {
-            (Port::East, Port::West)
-        };
-        for (from, to) in [(0, 1), (1, 2), (1, 3), (2, 4), (3, 5)] {
-            doc.add_edge(0, (ids[from], exit), (ids[to], entry), true, "")
-                .unwrap();
-        }
+        let drawing = source
+            .replace("value=\"بوابة الدخول\"", "value=\"Ingress\"")
+            .replace("value=\"خدمة الطلبات\"", "value=\"Service\"")
+            .replace("value=\"النشر\"", "value=\"Deployment\"");
+        let doc = DiagramSession::from_drawio(drawing.as_bytes()).unwrap();
+        let (x, y) = doc.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.label == "Pod 01")
+            .unwrap()
+            .bounds
+            .center();
         let path = work.join(file);
-        std::fs::write(&path, write::write_drawio(&doc).unwrap()).unwrap();
+        std::fs::write(&path, drawing).unwrap();
         let ui = editor(Some(&path)).unwrap();
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
         ui.set_rtl(rtl);
+        ui.invoke_pointer(Gesture::Down, x, y, false);
+        ui.invoke_pointer(Gesture::Up, x, y, false);
+        assert_eq!(ui.get_selection().label.as_str(), "Pod 01");
         ui.set_cloud_open(true);
+        // The editor registers its Alexandria faces at startup. Verify the actual
+        // capture document here as well as the unmodified files in render tests.
+        let issues = labels::label_issues(&doc);
+        assert!(issues.is_empty(), "{}", issues.join("\n"));
+        // Keep both outer borders visible in the 900 px canvas.
+        ui.set_zoom(0.75);
         for (theme, dark) in [("dark", true), ("light", false)] {
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
@@ -318,10 +323,19 @@ fn cloud_panel() {
                 ("aws", 2, "", -1),
                 ("terms", 2, "", 0),
             ] {
-                ui.set_cloud_filter(filter);
-                ui.set_cloud_query(query.into());
-                ui.invoke_search_cloud(query.into());
                 ui.set_provider(provider);
+                ui.set_cloud_filter(filter);
+                ui.set_cloud_query(Default::default());
+                ui.invoke_search_cloud(Default::default());
+                if !query.is_empty() {
+                    for c in query.chars() {
+                        ui.window()
+                            .dispatch_event(WindowEvent::KeyPressed { text: c.into() });
+                        ui.window()
+                            .dispatch_event(WindowEvent::KeyReleased { text: c.into() });
+                    }
+                    assert_eq!(ui.get_cloud_query().as_str(), query);
+                }
                 save(
                     &ui,
                     &dir.join(format!("editor-{locale}-cloud-{view}-{theme}.png")),
