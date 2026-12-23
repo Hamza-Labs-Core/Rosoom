@@ -107,6 +107,12 @@ fn values_and_named_styles_still_win() {
         ("ellipse;blue;fillColor=#ff0000;", red),
         ("ellipse;fillColor=#ff0000;blue;", blue),
         ("ellipse;fillColor=light-dark(#ff0000, #00ff00);", red),
+        (
+            "ellipse;fillColor=light-dark(rgb(255, 0, 0), rgb(0, 255, 0));",
+            red,
+        ),
+        ("ellipse;fillColor=rgb(255,0,0);", red),
+        ("ellipse;fillColor=rgb(255,0);", [255; 4]),
     ] {
         for look in looks(&file(&format!(r#" style="{style}""#), "")) {
             assert_eq!(look.fill, Some(fill), "{style}");
