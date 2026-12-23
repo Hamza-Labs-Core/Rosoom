@@ -92,6 +92,8 @@ fn connector_and_alignment() {
     assert!(ui.get_selection().edge);
     assert!(ui.get_route().row_count() >= 3);
     ui.invoke_command(Command::StartArrow);
+    assert_eq!(ui.get_heads_open(), 1);
+    ui.invoke_choose_head(true, 1);
     assert!(ui.get_selection().start_arrow);
     ui.invoke_command(Command::Remove);
     assert_eq!(ui.get_edges(), 0);

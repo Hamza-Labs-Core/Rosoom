@@ -1,7 +1,7 @@
 //! A cell that leaves a style key out looks as it does in draw.io, and a save
 //! still leaves the key out.
 use rosoom_core::{
-    Arrow, Color, Fill, Item, Stroke, TextBox, edit::DiagramSession, write::write_drawio,
+    Arrow, Box2, Color, Fill, Item, Stroke, TextBox, edit::DiagramSession, write::write_drawio,
 };
 
 const BLACK: Color = [0, 0, 0, 255];
@@ -126,6 +126,40 @@ fn values_and_named_styles_still_win() {
     }
 }
 
+/// A line in red with a further label that names neither size nor colour.
+#[test]
+fn a_further_label_has_its_own_defaults() {
+    let more = r#"<mxCell id="l" value="More" style="edgeLabel;html=1;" vertex="1" connectable="0" parent="e"><mxGeometry x="0.5" relative="1" as="geometry"/></mxCell></root>"#;
+    let line = r##" style="strokeColor=#ff0000;fontColor=#ff0000;fontSize=20;""##;
+    let xml = file("", line).replace("</root>", more);
+    let more = |page: rosoom_core::Page| {
+        let text = page.items.into_iter().find_map(|i| match i {
+            Item::Text(t) if t.text == "More" => Some(t),
+            _ => None,
+        });
+        let text = text.expect("the further label");
+        (text.size, text.color)
+    };
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    assert_eq!(more(s.pages()[0].lower().unwrap()), (11., BLACK));
+    let viewer = rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0);
+    assert_eq!(more(viewer), (11., BLACK));
+    // One made here names both, so draw.io shows the same.
+    let place = rosoom_core::edit::Place {
+        along: -0.5,
+        ..Default::default()
+    };
+    let e = s.pages()[0].edges[0].id;
+    s.add_label(0, e, place, "New").unwrap();
+    let saved = write_drawio(&s).unwrap();
+    let new = &saved[saved.find("value=\"New\"").unwrap()..];
+    let new = &new[..new.find("vertex=").unwrap()];
+    assert!(
+        new.contains("fontSize=20") && new.contains("fontColor=#FF0000"),
+        "{new}"
+    );
+}
+
 #[test]
 fn a_save_does_not_write_the_defaults() {
     for (shape, line) in [
@@ -194,4 +228,91 @@ fn a_line_label_breaks_only_where_the_file_says_so() {
         });
         assert_eq!(text.unwrap().no_wrap, !wraps, "{style}");
     }
+}
+
+/// The line is level at 200, with its middle at 220.
+#[test]
+fn a_line_label_hangs_from_its_point() {
+    for (style, x, y) in [
+        ("", 160., 186.),
+        ("verticalAlign=bottom;", 160., 169.),
+        ("verticalAlign=top;", 160., 207.),
+        ("verticalAlign=bottom;spacing=0;", 160., 171.),
+        ("align=left;", 222., 186.),
+        ("align=right;", 100., 186.),
+        // A point has no sides to stand at.
+        ("labelPosition=left;align=right;", 100., 186.),
+    ] {
+        for along in [0., 0.5] {
+            let xml = file("", &format!(r#" style="html=1;{style}""#)).replace(
+                r#"<mxGeometry relative="1""#,
+                &format!(r#"<mxGeometry x="{along}" relative="1""#),
+            );
+            let [viewer, editor] = looks(&xml).map(|look| look.line_text.bounds);
+            let (x, y) = (x + along * 180., y);
+            assert!(
+                (viewer.x - x).abs() < 0.01 && (viewer.y - y).abs() < 0.01,
+                "{style} at {along}: {viewer:?}"
+            );
+            assert!(
+                (editor.x - x).abs() < 0.01 && (editor.y - y).abs() < 0.01,
+                "{style} at {along}: {editor:?}"
+            );
+            // A label that is dragged is drawn where it will be.
+            let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+            let (page, edge) = (&s.pages()[0], &s.pages()[0].edges[0]);
+            let spot = page.label_spot(edge.id, None, edge.place).unwrap();
+            let drawn = page.label_spots()[0].bounds;
+            assert!(
+                (spot.bounds.x - drawn.x).abs() < 0.01 && (spot.bounds.y - drawn.y).abs() < 0.01,
+                "{style} at {along}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_line_is_cut_only_where_its_label_is() {
+    for (style, cut) in [
+        ("", true),
+        ("align=left;", true),
+        ("verticalAlign=bottom;", false),
+        ("verticalAlign=top;", false),
+    ] {
+        for look in looks(&file("", &format!(r#" style="html=1;{style}""#))) {
+            let gap = look.line.label_gap.expect("a place for the label");
+            let covers = gap.y < 200. && gap.y + gap.h > 200.;
+            assert_eq!(covers, cut, "{style}: {gap:?}");
+            if style == "align=left;" {
+                assert!((gap.x - 221.).abs() < 0.01, "{gap:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_side_of_a_line_label_is_kept() {
+    let xml = file(
+        "",
+        r#" style="html=1;verticalAlign=bottom;align=left;spacingBottom=3;""#,
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let at = |s: &DiagramSession| s.pages()[0].label_spots()[0].bounds;
+    let before = at(&s);
+    let id = s.pages()[0].edges[0].id;
+    s.set_edge_style(0, id, [255, 0, 0, 255], 2., (false, true))
+        .unwrap();
+    let saved = write_drawio(&s).unwrap();
+    for key in ["verticalAlign=bottom;", "align=left;", "spacingBottom=3;"] {
+        assert!(saved.contains(key), "{key}");
+    }
+    let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    assert_eq!(at(&again), before);
+    // The cell of a copy is all Rosoom's own writing.
+    s.duplicate_selection(0, 0, &[], [id], (0., 50.)).unwrap();
+    let copied = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+    let spots = copied.pages()[0].label_spots();
+    let moved = Box2::new(before.x, before.y + 50., before.w, before.h);
+    assert_eq!(spots.len(), 2);
+    assert_eq!([spots[0].bounds, spots[1].bounds], [before, moved]);
 }

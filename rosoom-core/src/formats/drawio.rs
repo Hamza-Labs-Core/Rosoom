@@ -268,6 +268,90 @@ fn caption_with_default_size(
     }
     Ok(())
 }
+/// Give a label of a connector the look its style asks for. Gives its turn.
+/// Without a size of its own it hangs from a point.
+pub(crate) fn label_style(t: &mut TextBox, source: &str, from: Option<(f32, f32)>) -> f32 {
+    let mut st = style(source);
+    if let Some(at) = from {
+        t.bounds = hung(&mut st, at, (t.bounds.w, t.bounds.h));
+    }
+    apply_style(t, &st)
+}
+/// The box of a label that hangs from a point on a line. As in draw.io the text
+/// begins there, ends there or has its middle there, as its alignment says.
+fn hung(st: &mut Style, (x, y): (f32, f32), (w, h): (f32, f32)) -> Box2 {
+    // A point has no sides for the text to stand at.
+    st.remove("labelPosition");
+    st.remove("verticalLabelPosition");
+    let (align, anchor) = if turned(st) {
+        Default::default()
+    } else {
+        alignment(st)
+    };
+    Box2::new(
+        match align {
+            Align::Left => x,
+            Align::Center => x - w / 2.,
+            Align::Right => x - w,
+        },
+        match anchor {
+            Anchor::Top => y,
+            Anchor::Middle => y - h / 2.,
+            Anchor::Bottom => y - h,
+        },
+        w,
+        h,
+    )
+}
+fn turned(st: &Style) -> bool {
+    st.get("horizontal") == Some(&"0")
+        || ["rotation", "textRotation"]
+            .iter()
+            .any(|k| st.get(k).is_some_and(|v| num(v).is_ok_and(|v| v != 0.)))
+}
+fn alignment(st: &Style) -> (Align, Anchor) {
+    (
+        match st.get("align").copied() {
+            Some("left") => Align::Left,
+            Some("right") => Align::Right,
+            _ => Align::Center,
+        },
+        match st.get("verticalAlign").copied() {
+            Some("top") => Anchor::Top,
+            Some("bottom") => Anchor::Bottom,
+            _ => Anchor::Middle,
+        },
+    )
+}
+/// The part of a connector's style that says how its own label hangs. Empty
+/// for one with its middle on the line.
+fn hang_style(st: &Style) -> String {
+    if turned(st) || alignment(st) == Default::default() {
+        return String::new();
+    }
+    [
+        "align",
+        "verticalAlign",
+        "spacing",
+        "spacingTop",
+        "spacingBottom",
+        "spacingLeft",
+        "spacingRight",
+    ]
+    .iter()
+    .filter_map(|k| Some(format!("{k}={};", st.get(k)?)))
+    .collect()
+}
+/// The size and ink of a further label of a connector that names none.
+pub(crate) fn label_defaults(source: &str, sleek: bool) -> (f32, Color) {
+    if sleek {
+        (14., INK)
+    } else if source.split(';').any(|v| v == "edgeLabel") {
+        (sheet::LINE_TEXT, sheet::INK)
+    } else {
+        (sheet::SHAPE_TEXT, sheet::INK)
+    }
+}
 pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
     // Shape-only styles have no label properties. Avoid allocating a style
     // table on every frame for the common unformatted shapes.
@@ -292,16 +376,7 @@ pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
 const PLACED: &str = "\0placed";
 fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
     let b = t.bounds;
-    t.align = match st.get("align").copied() {
-        Some("left") => Align::Left,
-        Some("right") => Align::Right,
-        _ => Align::Center,
-    };
-    t.anchor = match st.get("verticalAlign").copied() {
-        Some("top") => Anchor::Top,
-        Some("bottom") => Anchor::Bottom,
-        _ => Anchor::Middle,
-    };
+    (t.align, t.anchor) = alignment(st);
     t.rtl = match st.get("textDirection").copied() {
         Some("rtl") => Some(true),
         Some("ltr") => Some(false),
@@ -389,7 +464,7 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
             0.
         }
 }
-fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
+pub(crate) fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
     let length = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
     let mut left = pts.windows(2).map(length).sum::<f32>() * fraction.clamp(0., 1.);
     for w in pts.windows(2) {
@@ -410,14 +485,14 @@ fn edge_label(
     p: &mut Page,
     c: Node,
     filled: Option<String>,
-    points: &[(f32, f32)],
+    [points, measured]: [&[(f32, f32)]; 2],
     stroke: &mut Stroke,
     spatial: Option<&crate::arrow::SpatialIndex<'_>>,
     self_edge_idx: Option<usize>,
     cache: &HashMap<&str, &str>,
 ) -> Result<()> {
     let raw = filled.as_deref().unwrap_or_else(|| cell_label(c));
-    let st = style(field(c, "style").unwrap_or(""));
+    let mut st = style(field(c, "style").unwrap_or(""));
     let (text, runs) = display_label(raw, &st, cache);
     if text.trim().is_empty() {
         return Ok(());
@@ -450,6 +525,7 @@ fn edge_label(
         .and_then(|v| num(v).ok())
         .is_none_or(|pct| pct > 0.0);
     let centered_on_line = x.abs() < 0.01 && y.abs() < 0.01 && ox.abs() < 0.01 && oy.abs() < 0.01;
+    let mut cuts = false;
     let (a, b) = if centered_on_line {
         let placed = crate::arrow::place_edge_label_indexed(
             points,
@@ -461,13 +537,14 @@ fn edge_label(
         );
         if label_visible && stroke.label_gap.is_none() {
             stroke.label_gap = placed.gap;
+            cuts = true;
         }
         placed.center
     } else if rel {
-        let (a, b) = edge_position(points, (x + 1.) / 2., y);
+        let (a, b) = edge_position(measured, (x + 1.) / 2., y);
         (a + ox, b + oy)
     } else {
-        let (a, b) = edge_position(points, 0.5, 0.);
+        let (a, b) = edge_position(measured, 0.5, 0.);
         (a + x + ox, b + y + oy)
     };
     let (mut w, mut h) = (
@@ -481,14 +558,28 @@ fn edge_label(
     } else {
         h = h.max(th);
     }
+    // A further label can have a size. A connector's own never does.
+    let sized = field(c, "edge") != Some("1")
+        && ["width", "height"]
+            .iter()
+            .all(|k| val(g, k, 0.).is_ok_and(|v| v > 0.));
+    let bounds = if sized {
+        Box2::new(a - w / 2., b - h / 2., w, h)
+    } else {
+        hung(&mut st, (a, b), (w, h))
+    };
     let before_len = p.items.len();
-    caption_with_default_size(
-        p,
-        Box2::new(a - w / 2., b - h / 2., w, h),
-        (text, runs),
-        &st,
-        default_fs,
-    )?;
+    caption_with_default_size(p, bounds, (text, runs), &st, default_fs)?;
+    // The line is cut where the letters are.
+    if cuts
+        && let Some(Item::Text(t)) = p.items[before_len..].last()
+        && (t.align, t.anchor) != Default::default()
+        && let Some(gap) = &mut stroke.label_gap
+    {
+        let (x, y) = crate::edit::letters(t).center();
+        gap.x += x - a;
+        gap.y += y - b;
+    }
     // draw.io breaks a line's label only where the file says so.
     let wrap = stroke.sleek || st.get("whiteSpace") == Some(&"wrap");
     for item in &mut p.items[before_len..] {
@@ -529,6 +620,63 @@ fn cell_label<'a>(cell: Node<'a, '_>) -> &'a str {
         return title;
     }
     label
+}
+
+/// Where the label of an edge, or a label that is a child of one, is on it.
+fn label_place(cell: Node) -> Option<crate::edit::Place> {
+    let g = cell.children().find(|n| tag(*n) == "mxGeometry")?;
+    if field(g, "relative") != Some("1") {
+        return None;
+    }
+    let offset = g.children().find(|n| field(*n, "as") == Some("offset"));
+    let part = |n: Option<Node>, key| n.map_or(Some(0.), |n| val(n, key, 0.).ok());
+    let place = crate::edit::Place {
+        along: part(Some(g), "x")?,
+        away: part(Some(g), "y")?,
+        offset: (part(offset, "x")?, part(offset, "y")?),
+    };
+    place.valid().then_some(place)
+}
+
+/// A child of an edge that is nothing but text at a place on it.
+fn edge_caption(cell: Node, raw: &str, st: &Style) -> Option<crate::edit::EdgeLabel> {
+    let named = matches!(raw.split(';').next(), Some("edgeLabel" | "text"));
+    let bare = |key| match st.get(key) {
+        Some(v) => *v == "none",
+        None => named,
+    };
+    let html = st.get("html") == Some(&"1");
+    let value = cell_label(cell);
+    let g = cell.children().find(|n| tag(*n) == "mxGeometry")?;
+    let size = |key| match field(g, key) {
+        Some(v) => num(v).ok().filter(|v| (0.0..=10000.).contains(v)).map(Some),
+        None => Some(None),
+    };
+    if !bare("fillColor")
+        || !bare("strokeColor")
+        || st.contains_key("image")
+        || st
+            .get("shape")
+            .is_some_and(|s| !matches!(*s, "text" | "label"))
+        || field(cell, "visible") == Some("0")
+        || value.trim().is_empty()
+        || value.len() > crate::edit::MAX_LABEL_BYTES
+    {
+        return None;
+    }
+    let (text, runs) = content(value, html);
+    (text.len() <= crate::edit::MAX_LABEL_BYTES && !text.trim().is_empty()).then_some(
+        crate::edit::EdgeLabel {
+            id: 0,
+            text,
+            place: label_place(cell)?,
+            html: html.then(|| value.into()),
+            runs: runs.into(),
+            lost_formatting: false,
+            style: raw.into(),
+            size: (size("width")?, size("height")?),
+        },
+    )
 }
 
 type Endpoint = (
@@ -1142,6 +1290,8 @@ fn model(
         cell: Node<'a, 'b>,
         points: Vec<(f32, f32)>,
         label_pts: Vec<(f32, f32)>,
+        /// The line that places of labels are measured on.
+        measured: Vec<(f32, f32)>,
         stroke: Stroke,
     }
     let mut staged: Vec<StagedEdge> = Vec::with_capacity(raw_edges.len());
@@ -1197,6 +1347,7 @@ fn model(
         }
         crate::edit::drop_repeats(&mut points);
 
+        let shaped = points.clone();
         if is_auto_curve && points.len() >= 2 {
             let a = points[0];
             let b = points[points.len() - 1];
@@ -1220,6 +1371,16 @@ fn model(
         } else {
             points.clone()
         };
+        // draw.io measures along the points that shape a curve.
+        let measured = if st.get("curved") != Some(&"1") {
+            points.clone()
+        } else if st.get("curveGeometry") == Some(&"1") {
+            label_pts.clone()
+        } else if is_auto_curve {
+            points.clone()
+        } else {
+            shaped
+        };
         let (x, y) = edge_position(&label_pts, 0.5, 0.);
         if !id.is_empty() {
             boxes.insert(id, Box2::new(x, y, 0.001, 0.001));
@@ -1228,6 +1389,7 @@ fn model(
             cell: c,
             points,
             label_pts,
+            measured,
             stroke,
         });
     }
@@ -1274,7 +1436,7 @@ fn model(
             &mut captions,
             e.cell,
             shown(e.cell),
-            &e.points,
+            [&e.points, &e.measured],
             &mut st_tmp,
             spatial.as_ref(),
             Some(idx),
@@ -1290,7 +1452,7 @@ fn model(
                     &mut captions,
                     child,
                     shown(child),
-                    &e.label_pts,
+                    [&e.label_pts, &e.measured],
                     &mut st_tmp,
                     spatial.as_ref(),
                     Some(idx),
@@ -1402,6 +1564,7 @@ fn edge_stroke(st: &Style) -> Stroke {
         Some("diamond") => Arrow::Diamond,
         Some("diamondThin") => Arrow::DiamondThin,
         Some("oval") => Arrow::Oval,
+        Some("circle") => Arrow::Circle,
         None | Some("classic") => Arrow::Classic,
         Some("classicThin") => Arrow::ClassicThin,
         Some("blockThin") => Arrow::BlockThin,
@@ -1469,6 +1632,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
     let mut images = crate::embedded::Budget::default();
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
+    let mut spare_text = crate::edit::MAX_SESSION_TEXT_BYTES;
     let doc = document_xml(std::str::from_utf8(bytes)?)?;
     let mut diagrams = doc
         .root_element()
@@ -1480,7 +1644,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
         ensure!(tag(m) == "mxGraphModel", "expected graph");
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
         ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
-        let mut keys = HashMap::new();
+        let mut keys: HashMap<usize, String> = HashMap::new();
         let key_offset = |cell: Node| cell.range().start - m.range().start;
         let mut page = DiagramPage {
             origin: Default::default(),
@@ -1600,6 +1764,9 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             bail!("cyclic or deeply nested parents")
         };
         let mut ids = HashMap::new();
+        let mut captions: HashMap<&str, Vec<(Node, crate::edit::EdgeLabel)>> = HashMap::new();
+        let parents: std::collections::HashSet<&str> =
+            cells.clone().filter_map(|c| field(c, "parent")).collect();
         let mut last_style = None;
         let mut outlines: HashMap<_, crate::shapes::ShapeStyle> = HashMap::new();
 
@@ -1621,8 +1788,21 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "edge") == Some("1"))
             {
-                // The edge label remains a child in the original XML.
-                simplified = true;
+                let label = edge_caption(c, raw, st)
+                    .filter(|l| {
+                        let id = cell_id(c);
+                        spare_text >= l.text.len()
+                            && id.is_some()
+                            && !id.is_some_and(|id| parents.contains(id))
+                    })
+                    .zip(field(c, "parent"));
+                if let Some((label, edge)) = label {
+                    spare_text -= label.text.len();
+                    captions.entry(edge).or_default().push((c, label));
+                } else {
+                    // Anything else on a connector stays in the original XML.
+                    simplified = true;
+                }
                 continue;
             }
             if key == "group" {
@@ -1893,11 +2073,8 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     || c.children()
                         .find(|n| tag(*n) == "mxGeometry")
                         .is_some_and(|g| {
-                            field(g, "x").is_some_and(|v| num(v).ok() != Some(0.0))
-                                || field(g, "y").is_some_and(|v| num(v).ok() != Some(0.0))
-                                || field(g, "width").is_some_and(|v| num(v).ok() != Some(120.0))
+                            field(g, "width").is_some_and(|v| num(v).ok() != Some(120.0))
                                 || field(g, "height").is_some_and(|v| num(v).ok() != Some(28.0))
-                                || g.children().any(|n| field(n, "as") == Some("offset"))
                         });
                 simplified |= has_label_overrides;
             }
@@ -2022,6 +2199,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 local_from: None,
                 local_to: None,
                 local_waypoints: None,
+                along_curve: st.get("curveGeometry") == Some(&"1"),
                 from_fixing: fixing("exitDx", "exitDy", "exitPerimeter"),
                 to_fixing: fixing("entryDx", "entryDy", "entryPerimeter"),
                 group_id: editable_parent(c),
@@ -2032,6 +2210,9 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 to_point,
                 waypoints,
                 label: edge_label_text,
+                place: label_place(c).unwrap_or_default(),
+                hang: hang_style(&st),
+                labels: Vec::new(),
                 rtl: direction(&st),
                 label_color,
                 label_color_explicit: label_color.is_some(),
@@ -2067,13 +2248,31 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     edge = free;
                 }
             }
-            page.edges.push(edge);
             next_id += 1;
+            for (cell, mut label) in cell_id(c)
+                .and_then(|id| captions.remove(id))
+                .unwrap_or_default()
+            {
+                label.id = next_id;
+                keys.insert(key_offset(cell), format!("l{next_id}"));
+                next_id += 1;
+                edge.labels.push(label);
+            }
+            page.edges.push(edge);
         }
         // Charge expanded geometry before retaining the page or decompressing
         // another. Drop the temporary scene immediately.
+        simplified |= !captions.is_empty();
+        let mut cost = scene_cost(&page.lower()?.items);
+        if cost > remaining && page.edges.iter().any(|e| !e.labels.is_empty()) {
+            // Too much to show. The labels stay in the file, out of sight.
+            page.edges.iter_mut().for_each(|e| e.labels.clear());
+            keys.retain(|_, key| !key.starts_with('l'));
+            simplified = true;
+            cost = scene_cost(&page.lower()?.items);
+        }
         remaining = remaining
-            .checked_sub(scene_cost(&page.lower()?.items))
+            .checked_sub(cost)
             .context("expanded scene limit")?;
         page.origin = crate::preserve::Origin::capture(
             m,

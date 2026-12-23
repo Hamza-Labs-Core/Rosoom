@@ -3,8 +3,7 @@
 //! kind, and the lines that follow a shape while it is dragged.
 use super::connect::{CLICK, LINE, distance};
 use super::*;
-use rosoom_core::edit::{DiagramEdge, Grip, Route, RouteKind};
-use rosoom_core::{Jump, JumpKind};
+use rosoom_core::edit::{DiagramEdge, Grip, Route};
 use std::time::{Duration, Instant};
 
 /// How near a bend settles on the line of its neighbours, in screen pixels.
@@ -58,9 +57,15 @@ fn along(grip: Grip) -> usize {
 impl Editor {
     /// The handles of the selected connector that fit on the screen.
     fn handles(&self, scale: f32) -> Vec<(Grip, Point)> {
-        let Some(id) = self.cursor.edge else {
+        let Some(id) = self.drawn_edge().map(|e| e.id) else {
             return Vec::new();
         };
+        let labels: Vec<Box2> = self
+            .spots()
+            .iter()
+            .filter(|s| s.edge == id)
+            .map(|s| s.bounds)
+            .collect();
         let mut taken: Vec<Point> = self.end_places().into_iter().map(|(at, _)| at).collect();
         self.active()
             .grips(id)
@@ -69,7 +74,9 @@ impl Editor {
                 // A bend always shows. The rest give way to it and to the ends.
                 let free = matches!(grip, Grip::Bend(_))
                     || self.cursor.grip == Some(*grip)
-                    || taken.iter().all(|p| distance(*p, *at) * scale >= APART);
+                    || (taken.iter().all(|p| distance(*p, *at) * scale >= APART)
+                        // Under a label only the label can be held.
+                        && !labels.iter().any(|b| b.contains(at.0, at.1)));
                 if free {
                     taken.push(*at);
                 }
@@ -78,17 +85,21 @@ impl Editor {
             .collect()
     }
 
+    /// The handle under the pointer.
+    pub(super) fn handle_at(&self, p: Point, scale: f32) -> Option<Grip> {
+        self.handles(scale)
+            .iter()
+            .map(|(grip, at)| (distance(*at, p), *grip))
+            .filter(|(gap, _)| *gap <= LINE / scale)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, grip)| grip)
+    }
+
     /// The part of the selected connector under the pointer. `Some(None)` is
     /// the whole of a line without attached ends.
     fn part_at(&self, p: Point, scale: f32) -> Option<Option<Grip>> {
         let edge = self.drawn_edge()?;
-        let handles = self.handles(scale);
-        let near = handles
-            .iter()
-            .map(|(grip, at)| (distance(*at, p), *grip))
-            .filter(|(gap, _)| *gap <= LINE / scale)
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, grip)) = near {
+        if let Some(grip) = self.handle_at(p, scale) {
             return Some(Some(grip));
         }
         // On top of a shape, only the line itself is meant.
@@ -116,6 +127,7 @@ impl Editor {
         else {
             return false;
         };
+        self.cursor.label = None;
         self.cursor.bend = Some(Bending {
             edge,
             grip,
@@ -213,6 +225,9 @@ impl Editor {
                         .iter()
                         .any(|(g, at)| g == grip && distance(*at, p) <= LINE / scale)
             });
+            if level && self.cursor.grip.is_none() {
+                self.toggle_line(bend.edge);
+            }
             return Ok(true);
         }
         match bend.grip {
@@ -231,17 +246,18 @@ impl Editor {
         Ok(true)
     }
 
-    /// A double click on a bend takes it out.
-    pub(super) fn bend_double(&mut self, ui: &EditorWindow, p: Point) -> Result<()> {
+    /// A double click on a bend takes it out. False when it was elsewhere.
+    pub(super) fn bend_double(&mut self, ui: &EditorWindow, p: Point) -> Result<bool> {
         let scale = ui.get_scale().max(0.05);
         self.cursor.bend = None;
         if let Some(id) = self.cursor.edge
-            && let Some(Some(grip @ Grip::Bend(_))) = self.part_at(p, scale)
+            && let Some(grip @ Grip::Bend(_)) = self.handle_at(p, scale)
         {
             self.session.remove_bend(self.page, id, grip)?;
             self.cursor.grip = None;
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     /// The Delete key with a part of a connector selected. False without one.
@@ -268,11 +284,17 @@ impl Editor {
         }
     }
 
-    /// Walk the parts of the selected connector from the keyboard.
+    /// Walk the parts of the selected connector from the keyboard, then its
+    /// labels.
     pub(super) fn walk_grips(&mut self, back: bool) -> bool {
-        let Some(id) = self.cursor.edge else {
+        let Some(edge) = self.drawn_edge() else {
             return false;
         };
+        let id = edge.id;
+        let labels: Vec<Option<u64>> = std::iter::once(None)
+            .chain(edge.labels.iter().map(|l| Some(l.id)))
+            .filter(|l| edge.label_text(*l).is_some_and(|t| !t.trim().is_empty()))
+            .collect();
         let mut grips: Vec<Grip> = self
             .active()
             .grips(id)
@@ -280,18 +302,27 @@ impl Editor {
             .map(|(g, _)| g)
             .collect();
         grips.sort_by_key(|g| along(*g));
-        let len = grips.len();
+        let len = grips.len() + labels.len();
         if len == 0 {
             return true;
         }
-        let now = grips.iter().position(|g| Some(*g) == self.cursor.grip);
+        let now = match self.cursor.label {
+            Some(label) => labels
+                .iter()
+                .position(|l| *l == label)
+                .map(|i| grips.len() + i),
+            None => grips.iter().position(|g| Some(*g) == self.cursor.grip),
+        };
         let next = match (now, back) {
             (None, false) => 0,
             (None, true) => len - 1,
             (Some(i), false) => (i + 1) % len,
             (Some(i), true) => (i + len - 1) % len,
         };
-        self.cursor.grip = Some(grips[next]);
+        self.cursor.grip = grips.get(next).copied();
+        self.cursor.label = next
+            .checked_sub(grips.len())
+            .and_then(|i| labels.get(i).copied());
         true
     }
 
@@ -361,38 +392,6 @@ impl Editor {
         })
     }
 
-    /// The commands of the route buttons.
-    pub(super) fn route_command(&mut self, cmd: Command) -> Result<()> {
-        let page = self.page;
-        let id = self.cursor.edge.context("select a connector")?;
-        let edge = self.drawn_edge().context("select a connector")?;
-        let (rounded, jump) = (edge.rounded.unwrap_or(true), edge.stroke.jump);
-        self.cursor.grip = None;
-        match cmd {
-            Command::RouteRounded => self.session.set_rounded(page, id, !rounded)?,
-            Command::RouteJumps => {
-                let arc = Jump {
-                    kind: JumpKind::Arc,
-                    size: Jump::SIZE,
-                };
-                self.session
-                    .set_jump(page, id, jump.is_none().then_some(arc))?
-            }
-            Command::RouteReset => self.session.reset_route(page, id)?,
-            _ => {
-                let kind = match cmd {
-                    Command::RouteStraight => RouteKind::Straight,
-                    Command::RouteAngled => RouteKind::RightAngled,
-                    _ => RouteKind::Curved,
-                };
-                // The next connector is of the kind chosen last.
-                self.kind = kind;
-                self.session.set_route_kind(page, id, kind)?
-            }
-        };
-        Ok(())
-    }
-
     /// Show where the connectors go while a shape is dragged to `b`.
     pub(super) fn follow(&mut self, ui: &EditorWindow, drag: &Drag, b: Box2) {
         if self.cursor.duplicate || !self.active().has_followers(&self.cursor.nodes) {
@@ -422,6 +421,7 @@ impl Editor {
     }
 
     fn show_routes(ui: &EditorWindow, routes: &[Route]) {
+        ui.set_label_boxes(Default::default());
         let lines: Vec<_> = routes.iter().map(|r| r.points.as_slice()).collect();
         connect::show_route(ui, &lines);
     }

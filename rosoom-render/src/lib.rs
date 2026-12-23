@@ -1465,17 +1465,28 @@ struct ConnectorStrokeKey {
     dash: Vec<u32>,
 }
 
-/// Where a connector passes over others, and how.
+/// Where a connector passes over others, and how, and its open places.
 fn jump_bits(s: &Stroke) -> impl Iterator<Item = u32> + '_ {
     let look = s
         .jump
         .filter(|_| !s.crossings.is_empty())
         .map(|j| [j.kind as u32, j.size.to_bits()]);
-    look.into_iter().flatten().chain(
-        s.crossings
-            .iter()
-            .flat_map(|(x, y)| [x.to_bits(), y.to_bits()]),
-    )
+    look.into_iter()
+        .flatten()
+        .chain(
+            s.crossings
+                .iter()
+                .flat_map(|(x, y)| [x.to_bits(), y.to_bits()]),
+        )
+        .chain(s.gaps.iter().flat_map(|g| {
+            [
+                u32::MAX,
+                g.x.to_bits(),
+                g.y.to_bits(),
+                g.w.to_bits(),
+                g.h.to_bits(),
+            ]
+        }))
 }
 
 impl ConnectorStrokeKey {

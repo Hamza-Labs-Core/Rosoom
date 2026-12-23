@@ -562,11 +562,12 @@ fn svg_view(
         if conn.stroke.width > 0. {
             svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa)?;
         }
-        if let Some(lbl) = conn.label {
+        for caption in conn.labels {
+            let lbl = caption.text;
             out.push_str("<g><title>");
             escape_xml_text(&lbl.text, &mut out);
             out.push_str("</title>");
-            svg_label(&mut out, &lbl, 0.)?;
+            svg_label(&mut out, &lbl, caption.angle)?;
             out.push_str("</g>");
         }
     }
@@ -936,6 +937,7 @@ pub(crate) fn canonical_page(
             let (lh, _) = hex_rgba(lc);
             edge_style.push_str(&format!("fontColor={lh};"));
         }
+        edge_style.push_str(&edge.hang);
         match edge.rounded {
             Some(true) => edge_style.push_str("rounded=1;"),
             Some(false) => edge_style.push_str("rounded=0;"),
@@ -957,6 +959,9 @@ pub(crate) fn canonical_page(
         let mut controls = edge.waypoints.clone();
         if edge.curved {
             edge_style.push_str("curved=1;");
+            if edge.along_curve {
+                edge_style.push_str("curveGeometry=1;");
+            }
             if edge.sleek && !controls.is_empty() {
                 edge_style.push_str("rosoomAutoCurve=1;");
             }
@@ -983,6 +988,7 @@ pub(crate) fn canonical_page(
                     crate::Arrow::Diamond => "diamond",
                     crate::Arrow::DiamondThin => "diamondThin",
                     crate::Arrow::Oval => "oval",
+                    crate::Arrow::Circle => "circle",
                     crate::Arrow::Stealth | crate::Arrow::Classic => "classic",
                     crate::Arrow::ClassicThin => "classicThin",
                     crate::Arrow::Triangle | crate::Arrow::Block => "block",
@@ -1046,8 +1052,12 @@ pub(crate) fn canonical_page(
             if edge.stroke.width == 0. {
                 edge_style.push_str(&format!("textOpacity={opacity};"));
             } else {
-                edge_style.push_str(&format!("strokeOpacity={opacity};textOpacity={opacity};"));
+                edge_style.push_str(&format!("strokeOpacity={opacity};"));
             }
+        }
+        if let Some([.., alpha @ 0..=254]) = edge.label_color.filter(|_| edge.stroke.width > 0.) {
+            let opacity = (f32::from(alpha) / 2.55).round() as u32;
+            edge_style.push_str(&format!("textOpacity={opacity};"));
         }
         for (role, terminal, fixing) in [
             ("exit", edge.from_node, edge.from_fixing),
@@ -1101,8 +1111,10 @@ pub(crate) fn canonical_page(
         escape_xml_attr(&edge_style, &mut out);
         out.push_str(&format!(
             "\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
-                 <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
+                 <mxGeometry{} width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n",
+            place_attrs(&edge.place)
         ));
+        out.push_str(&offset_point(&edge.place));
         if let (None, Some((sx, sy))) = (
             edge.from_node,
             edge.local_from.or_else(|| edge.from_point.map(local)),
@@ -1133,9 +1145,45 @@ pub(crate) fn canonical_page(
             out.push_str("          </Array>\n");
         }
         out.push_str("        </mxGeometry>\n        </mxCell>\n");
+        for label in &edge.labels {
+            out.push_str(&format!("        <mxCell id=\"l{}\" value=\"", label.id));
+            escape_xml_attr(label.html.as_deref().unwrap_or(&label.text), &mut out);
+            out.push_str("\" style=\"");
+            escape_xml_attr(&label.style, &mut out);
+            let size = |name: &str, v: Option<f32>| {
+                v.map_or_else(String::new, |v| format!(" {name}=\"{v}\""))
+            };
+            out.push_str(&format!(
+                "\" vertex=\"1\" connectable=\"0\" parent=\"e{}\">\n\
+                 <mxGeometry{}{}{} relative=\"1\" as=\"geometry\">\n{}</mxGeometry>\n</mxCell>\n",
+                edge.id,
+                place_attrs(&label.place),
+                size("width", label.size.0),
+                size("height", label.size.1),
+                offset_point(&label.place)
+            ));
+        }
     }
     out.push_str("      </root>\n    </mxGraphModel>\n  </diagram>\n");
     Ok(out)
+}
+/// The place of a label along a connector, unless it is the middle.
+fn place_attrs(place: &crate::edit::Place) -> String {
+    let mut out = String::new();
+    for (key, v) in [("x", place.along), ("y", place.away)] {
+        if v != 0. {
+            out.push_str(&format!(" {key}=\"{v}\""));
+        }
+    }
+    out
+}
+
+fn offset_point(place: &crate::edit::Place) -> String {
+    let (x, y) = place.offset;
+    if (x, y) == (0., 0.) {
+        return String::new();
+    }
+    format!("          <mxPoint x=\"{x}\" y=\"{y}\" as=\"offset\"/>\n")
 }
 /// draw.io stores encodeURIComponent(model) as raw DEFLATE and base64.
 /// Preserve the page wrapper, including imported IDs and extension attributes.

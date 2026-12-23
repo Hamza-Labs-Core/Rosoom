@@ -478,7 +478,7 @@ impl DiagramNode {
 }
 
 impl DiagramPage {
-    fn touching(&self, ids: [Option<(u64, Port)>; 2]) -> HashSet<u64> {
+    pub(super) fn touching(&self, ids: [Option<(u64, Port)>; 2]) -> HashSet<u64> {
         let ids: Vec<u64> = ids.into_iter().flatten().map(|(id, _)| id).collect();
         self.edges
             .iter()
@@ -605,6 +605,10 @@ impl DiagramPage {
             to_point,
             waypoints: Vec::new(),
             label: String::new(),
+            place: Default::default(),
+            hang: String::new(),
+            labels: Vec::new(),
+            along_curve: false,
             rtl: None,
             label_color: curved.then_some(stroke.color),
             label_color_explicit: false,
@@ -647,6 +651,22 @@ impl ResolvedConnector {
 }
 
 impl DiagramEdge {
+    fn reverse(&mut self) {
+        std::mem::swap(&mut self.from_node, &mut self.to_node);
+        std::mem::swap(&mut self.from_point, &mut self.to_point);
+        std::mem::swap(&mut self.from_fixing, &mut self.to_fixing);
+        std::mem::swap(&mut self.local_from, &mut self.local_to);
+        self.waypoints.reverse();
+        if let Some(local) = &self.local_waypoints {
+            self.local_waypoints = Some(local.iter().rev().copied().collect());
+        }
+        // The labels stay where they are drawn.
+        self.place = self.place.reversed();
+        for l in &mut self.labels {
+            l.place = l.place.reversed();
+        }
+    }
+
     /// This connector with one end somewhere else.
     pub fn with_terminal(&self, start: bool, to: Terminal) -> Self {
         let mut e = self.clone();
@@ -700,7 +720,7 @@ impl DiagramSession {
             "edge label exceeds size limit"
         );
         ensure!(
-            p.nodes.len() + p.edges.len() + p.layers.len() - 1 < MAX_CELLS_PER_PAGE,
+            p.cells() + p.layers.len() - 1 < MAX_CELLS_PER_PAGE,
             "page cell limit exceeded"
         );
         ensure!(
@@ -709,7 +729,10 @@ impl DiagramSession {
         );
         p.check_terminal(from)?;
         p.check_terminal(to)?;
-        let mut edge = p.routed(p.draft(layer, from, to, kind));
+        let edge = self
+            .draft(page, layer, from, to, kind)
+            .context("page index out of bounds")?;
+        let mut edge = p.routed(edge);
         edge.label = label;
         self.checkpoint();
         edge.id = self.alloc_id();
@@ -732,7 +755,7 @@ impl DiagramSession {
         let p = self.pages.get(page).context("page index out of bounds")?;
         p.check_terminal(from)?;
         ensure!(
-            p.nodes.len() + p.edges.len() + p.layers.len() < MAX_CELLS_PER_PAGE,
+            p.cells() + p.layers.len() < MAX_CELLS_PER_PAGE,
             "page cell limit exceeded"
         );
         let model = like
@@ -804,16 +827,19 @@ impl DiagramSession {
     /// Swap the ends. The arrowheads stay where they are along the line, so
     /// the arrow points the other way, as in draw.io.
     pub fn reverse_edge(&mut self, page: usize, id: u64) -> Result<()> {
-        let index = self.edge_index(page, id)?;
+        self.reverse_edges(page, &[id])
+    }
+
+    /// The same for several connectors in one step.
+    pub fn reverse_edges(&mut self, page: usize, ids: &[u64]) -> Result<()> {
+        ensure!(!ids.is_empty(), "select a connector");
+        let indexes = ids
+            .iter()
+            .map(|id| self.edge_index(page, *id))
+            .collect::<Result<Vec<_>>>()?;
         self.checkpoint();
-        let e = &mut self.pages[page].edges[index];
-        std::mem::swap(&mut e.from_node, &mut e.to_node);
-        std::mem::swap(&mut e.from_point, &mut e.to_point);
-        std::mem::swap(&mut e.from_fixing, &mut e.to_fixing);
-        std::mem::swap(&mut e.local_from, &mut e.local_to);
-        e.waypoints.reverse();
-        if let Some(local) = &e.local_waypoints {
-            e.local_waypoints = Some(local.iter().rev().copied().collect());
+        for index in indexes {
+            self.pages[page].edges[index].reverse();
         }
         Ok(())
     }
@@ -821,7 +847,35 @@ impl DiagramSession {
     /// Move the free ends and the bends of a connector. False when both ends
     /// are attached and the line has no bends, so nothing can move.
     pub fn move_edge(&mut self, page: usize, id: u64, dx: f32, dy: f32) -> Result<bool> {
-        let index = self.edge_index(page, id)?;
+        self.move_edges(page, &[id], dx, dy)
+    }
+
+    /// The same for several connectors in one step.
+    pub fn move_edges(&mut self, page: usize, ids: &[u64], dx: f32, dy: f32) -> Result<bool> {
+        let mut changed = Vec::new();
+        for id in ids {
+            let index = self.edge_index(page, *id)?;
+            if let Some(edge) = self.moved_edge(page, index, dx, dy)? {
+                changed.push((index, edge));
+            }
+        }
+        if changed.is_empty() {
+            return Ok(false);
+        }
+        self.checkpoint();
+        for (index, edge) in changed {
+            self.pages[page].edges[index] = edge;
+        }
+        Ok(true)
+    }
+
+    fn moved_edge(
+        &self,
+        page: usize,
+        index: usize,
+        dx: f32,
+        dy: f32,
+    ) -> Result<Option<DiagramEdge>> {
         let mut e = self.pages[page].edges[index].clone();
         let mut moved = false;
         for (x, y) in e
@@ -838,15 +892,14 @@ impl DiagramSession {
             );
             moved = true;
         }
-        if moved {
-            e.local_from = None;
-            e.local_to = None;
-            e.local_waypoints = None;
-            // Moved by hand, it stays there.
-            e.auto_route &= e.waypoints.is_empty();
-            self.checkpoint();
-            self.pages[page].edges[index] = e;
+        if !moved {
+            return Ok(None);
         }
-        Ok(moved)
+        e.local_from = None;
+        e.local_to = None;
+        e.local_waypoints = None;
+        // Moved by hand, it stays there.
+        e.auto_route &= e.waypoints.is_empty();
+        Ok(Some(e))
     }
 }

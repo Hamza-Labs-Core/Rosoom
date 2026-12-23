@@ -111,11 +111,11 @@ impl Editor {
         let page = self.page;
         let layer = ui.get_layer() as usize;
         let ids = &self.cursor.nodes;
-        let edge = self.cursor.edge;
+        let edges = self.chosen();
         let nodes = match cmd {
-            Command::Copy => return copy_text(self.active().clipboard_xml(ids, edge)?),
+            Command::Copy => return copy_text(self.active().clipboard_xml(ids, edges)?),
             Command::Cut => {
-                self.session.cut_selection(page, ids, edge, copy_text)?;
+                self.session.cut_selection(page, ids, edges, copy_text)?;
                 self.cursor = Cursor::default();
                 return Ok(());
             }
@@ -136,12 +136,29 @@ impl Editor {
                 )?
             }
             Command::Duplicate => {
-                self.session
-                    .duplicate_selection(page, layer, ids, edge, (20., 20.))?
+                let old: std::collections::HashSet<_> =
+                    self.active().edges.iter().map(|e| e.id).collect();
+                let nodes =
+                    self.session
+                        .duplicate_selection(page, layer, ids, edges, (20., 20.))?;
+                if nodes.is_empty() {
+                    // The copies are what comes next, such as moving them.
+                    let new: Vec<_> = self.active().edges.iter().map(|e| e.id).collect();
+                    self.choose(new.into_iter().filter(|id| !old.contains(id)));
+                    return Ok(());
+                }
+                nodes
             }
             Command::Group => vec![self.session.group_selection(page, ids)?],
             Command::Ungroup => self.session.ungroup_selection(page, ids)?,
             Command::SelectAll => self.active().selectable(),
+            Command::SelectLines => {
+                self.choose(self.open_edges());
+                return Ok(());
+            }
+            Command::StartArrow | Command::EndArrow => {
+                return self.show_heads(ui, cmd == Command::StartArrow);
+            }
             Command::Cancel => {
                 clear_drag(ui);
                 if !self.give_up() {
@@ -150,11 +167,7 @@ impl Editor {
                 return Ok(());
             }
             Command::Link => return self.link_selection(ui),
-            Command::Reverse => {
-                return self
-                    .session
-                    .reverse_edge(page, edge.context("select a connector")?);
-            }
+            Command::Reverse => return self.session.reverse_edges(page, &edges),
             Command::RouteStraight
             | Command::RouteAngled
             | Command::RouteCurved

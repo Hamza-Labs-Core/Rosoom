@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The labels of a connector by hand: picking, dragging along and off the line,
+//! and writing them right on the drawing.
+use super::connect::{CLICK, LINE, distance};
+use super::*;
+use rosoom_core::edit::{LabelSpot, Place};
+
+/// How near a label settles on the line and on its middle, in screen pixels.
+const SETTLE: f32 = 8.;
+
+/// A label held by the pointer.
+#[derive(Clone, Copy)]
+pub(super) struct Held {
+    edge: u64,
+    label: Option<u64>,
+    /// From the pointer to the place of the label.
+    grab: Point,
+    pressed: Point,
+    pub(super) moved: bool,
+    /// Shift was down: a click only adds the line to the selection.
+    shift: bool,
+}
+
+/// A label being written on the drawing.
+#[derive(Clone)]
+pub(super) struct Typing {
+    edge: u64,
+    /// The label that is there already, or the place for a new one.
+    label: Option<Option<u64>>,
+    place: Place,
+    pub(super) at: Point,
+    pub(super) text: String,
+    /// The caret stands after the text. Otherwise all of it is selected.
+    after: bool,
+    shown: bool,
+}
+
+impl Editor {
+    /// The selected label, as the label functions count them: none is the
+    /// connector's own.
+    pub(super) fn shown_label(&self) -> Option<u64> {
+        self.cursor.label.flatten()
+    }
+
+    /// The drawn labels, if they are worked out for this page as it is.
+    pub(super) fn spots(&self) -> &[LabelSpot] {
+        let key = (self.session.revision(), self.page);
+        match &self.lines {
+            Some((k, _, spots)) if *k == key => spots,
+            _ => &[],
+        }
+    }
+
+    /// The label under the pointer. On top of a shape at the end of its own
+    /// line, the shape is meant, unless that line is the selected one.
+    pub(super) fn label_at(&mut self, p: Point, scale: f32) -> Option<(u64, Option<u64>)> {
+        self.trace();
+        let reach = 2. / scale;
+        let chosen = self.drawn_edge().map(|e| e.id);
+        let page = self.active();
+        let shape = self.session.hit_test_node(self.page, p.0, p.1);
+        let free = |spot: &&LabelSpot| {
+            Some(spot.edge) == chosen
+                || page.edges.iter().any(|e| {
+                    e.id == spot.edge
+                        && page.layers[e.layer].editable()
+                        && (shape.is_none()
+                            || ![e.from_node, e.to_node]
+                                .iter()
+                                .any(|t| t.is_some_and(|(id, _)| Some(id) == shape)))
+                })
+        };
+        let under: Vec<_> = self
+            .spots()
+            .iter()
+            .rev()
+            .filter(|s| {
+                let b = s.bounds;
+                Box2::new(b.x - reach, b.y - reach, b.w + 2. * reach, b.h + 2. * reach)
+                    .contains(p.0, p.1)
+            })
+            .filter(free)
+            .collect();
+        under
+            .iter()
+            .find(|s| Some(s.edge) == chosen)
+            .or(under.first())
+            .map(|s| (s.edge, s.label))
+    }
+
+    /// The point that a label is kept by. A label in the middle of the line
+    /// may stand beside it, where there was room, and its letters may begin or
+    /// end at its point.
+    fn label_home(&self, edge: u64, label: Option<u64>) -> Option<Point> {
+        let e = self.active().edges.iter().find(|e| e.id == edge)?;
+        let place = e.label_place(label)?;
+        if label.is_none() && place.is_middle() {
+            let spots = self.active().label_spots();
+            let drawn = spots.iter().find(|s| s.edge == edge && s.label.is_none());
+            if let Some(spot) = drawn {
+                let (x, y) = spot.bounds.center();
+                let usual = self.active().label_spot(edge, None, place)?.bounds.center();
+                let from = self.active().label_point(edge, place)?;
+                return Some((x - usual.0 + from.0, y - usual.1 + from.1));
+            }
+        }
+        self.active().label_point(edge, place)
+    }
+
+    /// A press on a label.
+    pub(super) fn label_down(
+        &mut self,
+        (edge, label): (u64, Option<u64>),
+        p: Point,
+        shift: bool,
+    ) -> bool {
+        let Some(home) = self.label_home(edge, label) else {
+            return false;
+        };
+        if !shift {
+            self.choose([edge]);
+            self.cursor.label = Some(label);
+        }
+        self.cursor.held = Some(Held {
+            edge,
+            label,
+            grab: (home.0 - p.0, home.1 - p.1),
+            pressed: p,
+            moved: false,
+            shift,
+        });
+        true
+    }
+
+    pub(super) fn label_drag(&mut self, ui: &EditorWindow, p: Point) -> bool {
+        let far = CLICK / ui.get_scale().max(0.05);
+        let Some(held) = &mut self.cursor.held else {
+            return false;
+        };
+        held.moved |= distance(held.pressed, p) > far;
+        if let Held {
+            edge,
+            label,
+            moved: true,
+            shift: true,
+            ..
+        } = *held
+        {
+            // It was no click after all.
+            held.shift = false;
+            let held = self.cursor.held;
+            self.choose([edge]);
+            self.cursor.label = Some(label);
+            self.cursor.held = held;
+        }
+        self.show_marks(ui);
+        true
+    }
+
+    /// Where the held label goes. With Shift it stays on the line.
+    fn label_place(&self, held: &Held, p: Point, scale: f32, level: bool) -> Option<Place> {
+        let to = (p.0 + held.grab.0, p.1 + held.grab.1);
+        let place = self.active().place_at(held.edge, to, SETTLE / scale)?;
+        Some(if level {
+            Place {
+                along: place.along,
+                ..Place::default()
+            }
+        } else {
+            place
+        })
+    }
+
+    /// The box and the text of the label as it is dragged.
+    pub(super) fn label_preview(&self, held: &Held, p: Point, scale: f32) -> Option<(Box2, &str)> {
+        let place = self.label_place(held, p, scale, self.shift)?;
+        let page = self.active();
+        let edge = page.edges.iter().find(|e| e.id == held.edge)?;
+        let spot = page.label_spot(held.edge, held.label, place)?;
+        Some((spot.bounds, edge.label_text(held.label)?))
+    }
+
+    pub(super) fn label_up(&mut self, ui: &EditorWindow, p: Point, level: bool) -> Result<bool> {
+        let Some(held) = self.cursor.held.take() else {
+            return Ok(false);
+        };
+        let scale = ui.get_scale().max(0.05);
+        if !held.moved && distance(held.pressed, p) <= CLICK / scale {
+            if held.shift && self.cursor.nodes.is_empty() {
+                self.toggle_line(held.edge);
+            }
+            return Ok(true);
+        }
+        if let Some(place) = self.label_place(&held, p, scale, level) {
+            self.session
+                .move_label(self.page, held.edge, held.label, place)?;
+        }
+        Ok(true)
+    }
+
+    /// Move the selected label with an arrow key. False without one.
+    pub(super) fn nudge_label(&mut self, dx: f32, dy: f32) -> Result<bool> {
+        let Some((edge, label)) = self.cursor.edge.zip(self.cursor.label) else {
+            return Ok(false);
+        };
+        let home = self.label_home(edge, label).context("missing label")?;
+        let to = (home.0 + dx, home.1 + dy);
+        let place = self.active().place_at(edge, to, 0.);
+        self.session
+            .move_label(self.page, edge, label, place.context("missing line")?)?;
+        Ok(true)
+    }
+
+    /// The Delete key with a label selected. False without one.
+    pub(super) fn drop_label(&mut self) -> Result<bool> {
+        let Some((edge, label)) = self.cursor.edge.zip(self.cursor.label.take()) else {
+            return Ok(false);
+        };
+        self.session.remove_label(self.page, edge, label)?;
+        Ok(true)
+    }
+
+    /// Forget a selected label that is no longer there.
+    pub(super) fn check_label(&mut self) {
+        let there = self.cursor.label.is_some_and(|label| {
+            self.drawn_edge()
+                .and_then(|e| e.label_text(label))
+                .is_some_and(|text| !text.trim().is_empty())
+        });
+        if !there {
+            self.cursor.label = None;
+        }
+    }
+
+    /// A double click: change the label there, or write a new one on the line.
+    /// False when there is neither.
+    pub(super) fn label_double(&mut self, ui: &EditorWindow, p: Point) -> bool {
+        let scale = ui.get_scale().max(0.05);
+        if let Some((edge, label)) = self.label_at(p, scale) {
+            return self.write_label(edge, Some(label), Place::default(), None);
+        }
+        // The first of the two clicks has selected the line.
+        let on_line = self
+            .drawn_edge()
+            .map(|e| e.id)
+            .filter(|id| {
+                self.active()
+                    .route(*id)
+                    .is_some_and(|r| r.distance(p) <= LINE / scale)
+            })
+            .and_then(|id| Some((id, self.active().place_at(id, p, SETTLE / scale)?)));
+        on_line.is_some_and(|(id, place)| {
+            // Always on the line, however the click missed it.
+            let place = Place {
+                along: place.along,
+                ..Place::default()
+            };
+            self.write_label(id, None, place, None)
+        })
+    }
+
+    /// Keys on a selected connector: change its label, or write one. The first
+    /// letter replaces what is there.
+    pub(super) fn start_typing(&mut self, first: &str) -> bool {
+        let special = |c: char| c.is_control() || ('\u{E000}'..='\u{F8FF}').contains(&c);
+        if self.cursor.connecting
+            || self.cursor.link.is_some()
+            || self.cursor.bend.is_some()
+            || self.cursor.held.is_some()
+            || self.cursor.offer.is_some()
+            || first.contains(special)
+            || (!first.is_empty() && first.trim().is_empty())
+        {
+            return false;
+        }
+        let Some(edge) = self.drawn_edge() else {
+            return false;
+        };
+        let id = edge.id;
+        let own = !edge.label.trim().is_empty();
+        let label = self.cursor.label.or(own.then_some(None));
+        let first = (!first.is_empty()).then(|| first.to_owned());
+        self.write_label(id, label, Place::default(), first)
+    }
+
+    fn write_label(
+        &mut self,
+        edge: u64,
+        label: Option<Option<u64>>,
+        place: Place,
+        first: Option<String>,
+    ) -> bool {
+        let page = self.active();
+        let Some(e) = page.edges.iter().find(|e| e.id == edge) else {
+            return false;
+        };
+        let at = match label {
+            Some(label) => self.label_home(edge, label),
+            None => page.label_point(edge, place),
+        };
+        let Some(at) = at else { return false };
+        let text = label.and_then(|l| e.label_text(l)).unwrap_or_default();
+        let typing = Typing {
+            edge,
+            label,
+            place,
+            at,
+            after: first.is_some(),
+            text: first.unwrap_or_else(|| text.to_owned()),
+            shown: false,
+        };
+        self.choose([edge]);
+        self.cursor.label = label;
+        self.cursor.typing = Some(typing);
+        true
+    }
+
+    /// Put the written label on the line. One that was emptied goes.
+    pub(super) fn finish_typing(&mut self) -> Result<()> {
+        let Some(t) = self.cursor.typing.take() else {
+            return Ok(());
+        };
+        let page = self.page;
+        let Some(edge) = self.active().edges.iter().find(|e| e.id == t.edge) else {
+            return Ok(());
+        };
+        let blank = t.text.trim().is_empty();
+        match t.label {
+            Some(label) if blank => {
+                self.cursor.label = None;
+                self.session.remove_label(page, t.edge, label)
+            }
+            Some(label) if edge.label_text(label) == Some(&t.text) => Ok(()),
+            Some(label) => {
+                let rtl = edge.label_rtl(label);
+                self.session.set_label(page, t.edge, label, t.text, rtl)
+            }
+            None if blank => Ok(()),
+            None => {
+                let label = self.session.add_label(page, t.edge, t.place, &t.text)?;
+                if self.cursor.edge == Some(t.edge) {
+                    self.cursor.label = Some(label);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn show_typing(&mut self, ui: &EditorWindow) {
+        let Some(t) = &mut self.cursor.typing else {
+            ui.set_typing_open(false);
+            return;
+        };
+        if !t.shown {
+            t.shown = true;
+            ui.set_typing_x(t.at.0);
+            ui.set_typing_y(t.at.1);
+            ui.set_typing_text(t.text.as_str().into());
+            let end = t.text.len() as i32;
+            ui.set_typing_from(if t.after { end } else { 0 });
+            ui.set_typing_to(end);
+            ui.set_typing_open(true);
+        }
+    }
+}

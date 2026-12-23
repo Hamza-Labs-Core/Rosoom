@@ -64,6 +64,7 @@ pub(super) fn show_route(ui: &EditorWindow, routes: &[&[Point]]) {
         ..Default::default()
     })));
     ui.set_route_line(page_line(routes));
+    ui.set_route_shaded(false);
 }
 
 /// A place where a shape can be added at the end of a connector.
@@ -79,7 +80,13 @@ pub(super) struct Offer {
 /// Everything the stage shows about connectors, set only when it changes.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Marks {
-    route: Vec<Point>,
+    /// The lines, one after the other.
+    route: Vec<Vec<Point>>,
+    /// Several lines are only shaded, so their colours and labels show.
+    shaded: bool,
+    labels: Vec<Box2>,
+    /// The text of the label being dragged.
+    text: String,
     ends: Vec<(Point, bool)>,
     ports: Vec<Point>,
     hot: Option<usize>,
@@ -116,8 +123,9 @@ impl Editor {
         self.active().nodes.iter().find(|n| n.id == id)
     }
 
+    /// The selected connector, when it is the only one.
     pub(super) fn drawn_edge(&self) -> Option<&DiagramEdge> {
-        let id = self.cursor.edge?;
+        let id = self.cursor.edge.filter(|_| self.cursor.more.is_empty())?;
         self.active().edges.iter().find(|e| e.id == id)
     }
 
@@ -280,12 +288,23 @@ impl Editor {
         .collect()
     }
 
+    /// Work out where the connectors and their labels are drawn.
+    pub(super) fn trace(&mut self) {
+        let key = (self.session.revision(), self.page);
+        if self.lines.as_ref().is_none_or(|(k, ..)| *k != key) {
+            let page = self.active();
+            self.lines = Some((key, page.routes(), page.label_spots()));
+        }
+    }
+
+    pub(super) fn routes(&mut self) -> &[rosoom_core::edit::Route] {
+        self.trace();
+        self.lines.as_ref().map_or(&[], |(_, routes, _)| routes)
+    }
+
     /// The topmost connector within `reach` of a place, and the distance.
     pub(super) fn line_at(&mut self, p: Point, reach: f32) -> Option<(u64, f32)> {
-        let key = (self.session.revision(), self.page);
-        if self.lines.as_ref().is_none_or(|(k, _)| *k != key) {
-            self.lines = Some((key, self.active().routes()));
-        }
+        self.trace();
         let page = &self.session.pages()[self.page];
         let near: std::collections::HashMap<u64, f32> = self
             .lines
@@ -328,7 +347,8 @@ impl Editor {
                 .map(|e| e.with_terminal(link.start, to)),
             None => {
                 let layer = (ui.get_layer() as usize).min(page.layers.len() - 1);
-                Some(page.draft(layer, link.fixed, to, self.kind_between(link.fixed, to)))
+                let kind = self.kind_between(link.fixed, to);
+                self.session.draft(self.page, layer, link.fixed, to, kind)
             }
         }
     }
@@ -348,7 +368,11 @@ impl Editor {
                 ..Default::default()
             }))
         };
-        show_route(ui, &[&marks.route]);
+        let lines: Vec<_> = marks.route.iter().map(Vec::as_slice).collect();
+        show_route(ui, &lines);
+        ui.set_route_shaded(marks.shaded);
+        ui.set_label_boxes(model(marks.labels.iter().map(|b| box_view(*b, 0.))));
+        ui.set_held_label(marks.text.as_str().into());
         ui.set_bends(model(marks.bends.iter().map(|&((x, y), look)| PointView {
             x,
             y,
@@ -438,7 +462,7 @@ impl Editor {
                 .into_iter()
                 .filter_map(|(at, on)| Some((*at?, on)))
                 .collect();
-                marks.route = route.points;
+                marks.route = vec![route.points];
             } else if let Some(at) = self.place_of(link.fixed) {
                 marks.ends = vec![(at, matches!(link.fixed, Terminal::Node(..)))];
                 if let Some(p) = self.at.filter(|_| self.cursor.connecting) {
@@ -452,22 +476,46 @@ impl Editor {
             && let Some(p) = self.at
         {
             if let Some((route, held)) = self.bend_preview(ui, &bend, p) {
-                marks.route = route.points;
+                marks.route = vec![route.points];
                 marks.bends = held.into_iter().collect();
                 marks.hot_bend = held.map(|_| 0);
             }
             marks.pointer = Self::bend_pointer(&bend);
             return marks;
         }
+        if let Some(held) = self.cursor.held.filter(|held| held.moved)
+            && let Some(p) = self.at
+        {
+            let route = self.cursor.edge.and_then(|id| self.active().route(id));
+            marks.route = route.map(|r| r.points).into_iter().collect();
+            if let Some((b, text)) = self.label_preview(&held, p, scale) {
+                marks.labels = vec![b];
+                marks.text = text.to_owned();
+            }
+            marks.pointer = 2;
+            return marks;
+        }
         let mut on_line = None;
-        if let Some(edge) = self.cursor.edge {
+        if self.cursor.edge.is_some() {
+            self.trace();
+        }
+        if let Some(edge) = self.drawn_edge().map(|e| e.id) {
             (marks.bends, marks.hot_bend, on_line) = self.handle_marks(scale);
             marks.route = self
                 .active()
                 .route(edge)
                 .map(|r| r.points)
-                .unwrap_or_default();
+                .into_iter()
+                .collect();
             marks.ends = self.end_places();
+            if let Some(label) = self.cursor.label {
+                let mut spots = self.spots().iter();
+                let spot = spots.find(|s| s.edge == edge && s.label == label);
+                marks.labels = spot.map(|s| s.bounds).into_iter().collect();
+            }
+        } else if self.cursor.edge.is_some() {
+            marks.route = self.chosen_lines();
+            marks.shaded = true;
         }
         if self.cursor.connecting {
             marks.pointer = 1;
@@ -488,6 +536,15 @@ impl Editor {
             marks.pointer = 2;
             return marks;
         }
+        let label = if self.handle_at(p, scale).is_some() {
+            None
+        } else {
+            self.label_at(p, scale)
+        };
+        if label.is_some() && label.map(|(edge, _)| edge) == self.drawn_edge().map(|e| e.id) {
+            marks.pointer = 2;
+            return marks;
+        }
         if let Some(pointer) = on_line {
             marks.pointer = pointer;
             return marks;
@@ -502,6 +559,10 @@ impl Editor {
             marks.pointer = 1;
             return marks;
         }
+        if label.is_some() {
+            marks.pointer = 2;
+            return marks;
+        }
         self.hover_points(p, reach, scale, &mut marks);
         if marks.hot.is_some() {
             marks.pointer = 1;
@@ -511,6 +572,28 @@ impl Editor {
             marks.pointer = 3;
         }
         marks
+    }
+
+    /// The lines of several selected connectors.
+    fn chosen_lines(&self) -> Vec<Vec<Point>> {
+        let chosen: std::collections::HashSet<_> = self.chosen().into_iter().collect();
+        let routes = self.lines.iter().flat_map(|(_, routes, _)| routes);
+        let mut lines: Vec<Vec<Point>> = routes
+            .filter(|r| chosen.contains(&r.id))
+            .map(|r| r.points.clone())
+            .collect();
+        // The stage draws every piece by itself. A very long selection is
+        // shown with fewer.
+        if lines.iter().map(Vec::len).sum::<usize>() > 4000 {
+            for line in &mut lines {
+                let step = line.len().div_ceil(3).max(1);
+                let end = line.last().copied();
+                let mut few: Vec<_> = line.iter().step_by(step).copied().collect();
+                few.extend(end);
+                *line = few;
+            }
+        }
+        lines
     }
 
     /// The points of the shape under the pointer. The one selected shape has
@@ -570,6 +653,7 @@ impl Editor {
         }
         self.cursor.link = None;
         self.cursor.bend = None;
+        self.cursor.held = None;
         if ui.get_duplicate_drag() {
             return Ok(false);
         }
@@ -591,12 +675,23 @@ impl Editor {
                 });
                 return Ok(true);
             }
+            let id = edge.id;
+            if self.handle_at(p, scale).is_none()
+                && let Some(label) = self.label_at(p, scale).filter(|(edge, _)| *edge == id)
+                && self.label_down(label, p, shift)
+            {
+                return Ok(true);
+            }
             if self.bend_down(ui, p) {
                 return Ok(true);
             }
         }
         if shift {
-            return Ok(false);
+            // A label stands for its line, when no shapes are selected.
+            return Ok(self.cursor.nodes.is_empty()
+                && self
+                    .label_at(p, scale)
+                    .is_some_and(|label| self.label_down(label, p, true)));
         }
         if self.resize_direction(p, 6. / scale).is_some() {
             return Ok(false);
@@ -613,6 +708,11 @@ impl Editor {
             });
             return Ok(true);
         }
+        if let Some(label) = self.label_at(p, scale)
+            && self.label_down(label, p, false)
+        {
+            return Ok(true);
+        }
         let mut marks = Marks::default();
         self.hover_points(p, reach, scale, &mut marks);
         if marks.hot.is_some()
@@ -626,7 +726,7 @@ impl Editor {
 
     /// Follow the pointer. False when no connector is being drawn.
     pub(super) fn link_drag(&mut self, ui: &EditorWindow, p: Point) -> bool {
-        if self.bend_drag(ui, p) {
+        if self.bend_drag(ui, p) || self.label_drag(ui, p) {
             return true;
         }
         let far = CLICK / ui.get_scale().max(0.05);
@@ -644,7 +744,7 @@ impl Editor {
 
     /// Let go. False when no connector was being drawn.
     pub(super) fn link_up(&mut self, ui: &EditorWindow, p: Point, shift: bool) -> Result<bool> {
-        if self.bend_up(ui, p, shift)? {
+        if self.bend_up(ui, p, shift)? || self.label_up(ui, p, shift)? {
             return Ok(true);
         }
         let Some(link) = self.cursor.link else {
@@ -686,6 +786,7 @@ impl Editor {
     /// The press became something else, such as a right click.
     pub(super) fn link_cancel(&mut self, ui: &EditorWindow) -> Result<()> {
         self.cursor.bend = None;
+        self.cursor.held = None;
         if self.cursor.connecting {
             return Ok(());
         }
@@ -830,7 +931,10 @@ impl Editor {
         std::mem::take(&mut c.connecting)
             | c.link.take().is_some()
             | c.bend.take().is_some()
+            | c.held.take().is_some()
+            | c.typing.take().is_some()
             | c.grip.take().is_some()
+            | c.label.take().is_some()
             | c.offer.take().is_some()
             | c.drag.take().is_some()
             | c.marquee.take().is_some()
@@ -998,12 +1102,12 @@ impl Editor {
             (grid, true) => grid * 5.,
         };
         self.cursor.offer = None;
-        if self.nudge_grip(dx * step, dy * step)? {
+        if self.nudge_grip(dx * step, dy * step)? || self.nudge_label(dx * step, dy * step)? {
             return Ok(true);
         }
-        if let Some(edge) = self.cursor.edge {
+        if self.cursor.edge.is_some() {
             self.session
-                .move_edge(self.page, edge, dx * step, dy * step)?;
+                .move_edges(self.page, &self.chosen(), dx * step, dy * step)?;
         } else if self.cursor.nodes.is_empty() {
             self.cursor.nodes = self.in_order(rtl).first().copied().into_iter().collect();
         } else {
@@ -1041,6 +1145,26 @@ impl Editor {
         }
         if let Some(part) = self.describe_grip(rtl) {
             return part;
+        }
+        if !self.cursor.more.is_empty() {
+            let count = self.cursor.more.len() + 1;
+            return if rtl {
+                format!("الموصلات المحددة: {count}")
+            } else {
+                format!("{count} connectors selected")
+            };
+        }
+        if let Some(text) = self
+            .drawn_edge()
+            .zip(self.cursor.label)
+            .and_then(|(e, label)| e.label_text(label))
+        {
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            return if rtl {
+                format!("تسمية الموصل «\u{2068}{text}\u{2069}»")
+            } else {
+                format!("Connector label «\u{2068}{text}\u{2069}»")
+            };
         }
         if let Some(edge) = self.drawn_edge() {
             let end = |t: Option<(u64, Port)>| {

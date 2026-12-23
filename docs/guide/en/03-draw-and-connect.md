@@ -74,10 +74,26 @@ Click the line. The inspector shows its properties.
 - **Rounded corners** rounds the corners of a line that is not curved.
 - **Line jumps** makes the line jump over the lines below it.
 - **Reset route** removes the bends you made.
-- **Dashed** makes the line dashed.
-- Under **Arrowheads**, click **Start** or **End** to step through the heads: none, triangle, open, diamond and oval.
-- Under **Stroke**, pick a colour and type a **Width**.
-- Under **Connector label**, type the text on the line.
+- Under **Arrowheads**, click **Start** or **End** and choose one of 35 heads. The numbers beside them set their size.
+- Under **Line**, pick a colour and a kind of dash, and type a **Width** and an **Opacity %**.
+
+The next connector you draw looks like the last one you changed.
+
+### Several connectors at once
+
+Hold <kbd>Shift</kbd> and click each line, or drag a box around them. Press <kbd>Ctrl+Shift+E</kbd> to select all connectors on the page. Then change the colour, width, dash, opacity, arrowheads or the way they run for all of them in one step. A value that is not the same for all is left empty.
+
+## Labels on a connector
+
+A line can have as many labels as you need.
+
+- **Write.** Select the line and start typing, or press <kbd>Enter</kbd>. Press <kbd>Enter</kbd> again to finish, or <kbd>Esc</kbd> to leave the text as it was.
+- **Add another.** Double-click the line where the label should go.
+- **Change.** Double-click the label.
+- **Move.** Drag the label along the line or away from it. Hold <kbd>Shift</kbd> to keep it on the line. The arrow keys move it one step at a time.
+- **Remove.** Click the label and press <kbd>Delete</kbd>.
+
+A label keeps its place along the line when the line changes.
 
 To go back to the **Select** tool, press <kbd>V</kbd>.
 
