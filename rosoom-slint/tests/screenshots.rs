@@ -496,3 +496,67 @@ fn shape_library() {
         }
     }
 }
+
+#[test]
+#[ignore = "writes offline selection and clipboard previews"]
+fn selection_tools() {
+    use slint::platform::PointerEventButton;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            if !dark {
+                file.push("light");
+            }
+            let ui = editor(Some(&file.join(name))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let reflect = |x: f32| if rtl { 1010. - x } else { x };
+            ui.invoke_pointer(Gesture::Down, reflect(60.), 36., false);
+            ui.invoke_pointer(Gesture::Drag, reflect(642.), 166., false);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-marquee-{theme}.png")),
+            );
+            ui.invoke_pointer(Gesture::Up, reflect(642.), 166., false);
+            assert_eq!(ui.get_boxes().row_count(), 2);
+            ui.invoke_pointer(Gesture::Down, reflect(194.), 100., false);
+            ui.invoke_pointer(Gesture::Drag, reflect(194.), 268., false);
+            assert!(ui.get_guide_y() >= 0.);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-guides-{theme}.png")),
+            );
+            ui.invoke_pointer(Gesture::Cancel, 0., 0., false);
+            let position = LogicalPosition::new(
+                ui.get_sheet_x() + reflect(258.) * ui.get_scale(),
+                ui.get_sheet_y() + 121. * ui.get_scale(),
+            );
+            let button = PointerEventButton::Right;
+            ui.window()
+                .dispatch_event(WindowEvent::PointerMoved { position });
+            ui.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            ui.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            assert_eq!(ui.get_boxes().row_count(), 2);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-clipboard-{theme}.png")),
+            );
+            ui.hide().unwrap();
+        }
+    }
+}

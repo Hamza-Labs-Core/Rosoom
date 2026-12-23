@@ -1257,7 +1257,8 @@ export component EditorWindow inherits Window {
                                             root.duplicate-drag=false;
                                             if !root.connecting {
                                                 root.pointer(Gesture.down,self.px,self.py,false);
-                                                root.pointer(Gesture.up,self.px,self.py,false);
+                                                // Right-click keeps an existing multi-selection intact.
+                                                root.pointer(Gesture.cancel,self.px,self.py,false);
                                             }
                                             root.show-actions(self.mouse-x,self.mouse-y);
                                         }
