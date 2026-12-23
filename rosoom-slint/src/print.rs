@@ -390,7 +390,6 @@ impl Source for Paper {
             title: self.title.clone(),
             // Latin letters are the letters of many languages.
             language: rtl.then(|| "ar".into()),
-            rtl,
             app: "Rosoom".into(),
         };
         let pages = Leaves {
