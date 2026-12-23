@@ -600,9 +600,9 @@ fn everything_around_the_pages_is_written_back() {
     );
 }
 
-const MIXED: &str = r#"<mxfile host="app.diagrams.net" vars='{"مشروع":"ألف"}'><!-- أعلى --><diagram name="المخطط الأول" id="one"><mxGraphModel dx="1" dy="2" grid="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="hid" value="مخفية" parent="0" visible="0"/><mxCell id="lock" value="Locked" parent="0" locked="1"/><UserObject id="a" label="مرحبا &amp; أهلًا" tooltip="تلميح" owner="س"><mxCell style="rounded=0;html=0;align=right;textDirection=rtl;future=1;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell></UserObject><mxCell id="b" value="Hidden shape" style="rounded=0;html=0;" vertex="1" visible="0" parent="1"><mxGeometry x="200" y="40" width="120" height="60" as="geometry"/></mxCell><mxCell id="c" value="خلف" style="ellipse;html=0;" vertex="1" parent="hid"><mxGeometry x="40" y="200" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram><diagram name="Second" id="two"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="d" value="Only here" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="80" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+const MIXED: &str = r#"<mxfile host="app.diagrams.net" vars='{"مشروع":"ألف"}'><!-- أعلى --><diagram name="المخطط الأول" id="one"><mxGraphModel dx="1" dy="2" grid="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="hid" value="مخفية" parent="0" visible="0"/><mxCell id="lock" value="Locked" parent="0" locked="1"/><UserObject id="a" label="مرحبا &amp; أهلًا" tooltip="تلميح" owner="س"><mxCell style="rounded=0;html=0;align=right;textDirection=rtl;future=1;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell></UserObject><mxCell id="b" value="Beside" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="200" y="40" width="120" height="60" as="geometry"/></mxCell><mxCell id="c" value="خلف" style="ellipse;html=0;" vertex="1" parent="hid"><mxGeometry x="40" y="200" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram><diagram name="Second" id="two"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="d" value="Only here" style="rounded=0;html=0;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="80" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
 
-/// Hidden layers, hidden shapes and right-to-left text stay as they were
+/// Hidden and locked layers and right-to-left text stay as they were
 /// through an edit, undo and redo. Undo gives back the same file.
 #[test]
 fn hidden_and_arabic_content_survives_edits_and_undo() {
@@ -622,7 +622,6 @@ fn hidden_and_arabic_content_survives_edits_and_undo() {
         r#"<mxCell id="lock" value="Locked" parent="0" locked="1"/>"#,
         r#"label="مرحبا &amp; أهلًا" tooltip="تلميح" owner="س""#,
         "align=right;textDirection=rtl;future=1;",
-        r#"vertex="1" visible="0" parent="1""#,
         "<!-- أعلى -->",
     ] {
         assert_eq!(moved.matches(kept).count(), 1, "{kept}\n{moved}");
@@ -633,6 +632,10 @@ fn hidden_and_arabic_content_survives_edits_and_undo() {
     assert_eq!(write_drawio(&s).unwrap(), moved);
     let again = DiagramSession::from_drawio(moved.as_bytes()).unwrap();
     assert_eq!(write_drawio(&again).unwrap(), moved);
+    // The editor cannot show a hidden shape, so such a file is view only.
+    let hidden = MIXED.replacen(r#"<mxCell id="b""#, r#"<mxCell id="b" visible="0""#, 1);
+    assert_ne!(hidden, MIXED);
+    assert!(DiagramSession::from_drawio(hidden.as_bytes()).is_err());
 }
 
 /// A damaged file is refused, or it opens and can be saved and opened again.

@@ -77,12 +77,14 @@ fn editor_buttons_are_named_in_both_languages() {
             "Shapes",
             "Inspector",
             "Export",
-            "Undo (Ctrl+Z)",
-            "Redo (Ctrl+Y)",
-            "Select (V)",
-            "Connect (C)",
-            "Add shape (R)",
-            "Delete (Delete)",
+            "Undo",
+            "Redo",
+            "Select",
+            "Curved connector",
+            "Shape",
+            "Decision",
+            "Smart guides",
+            "Delete",
             "Bring to front",
             "Send to back",
             "Align left",
@@ -114,11 +116,13 @@ fn editor_buttons_are_named_in_both_languages() {
             "الأشكال",
             "الخصائص",
             "تصدير",
-            "تراجع (Ctrl+Z)",
-            "إعادة (Ctrl+Y)",
-            "تحديد (V)",
-            "توصيل (C)",
-            "إضافة شكل (R)",
+            "تراجع",
+            "إعادة",
+            "تحديد",
+            "موصل منحنٍ",
+            "شكل",
+            "قرار",
+            "محاذاة ذكية",
             "إحضار للأمام",
             "محاذاة إلى اليسار",
             "تصغير العرض",
@@ -133,12 +137,12 @@ fn editor_tooltip_follows_the_pointer_and_clicks_still_act() {
     let ui = editor_window();
     ui.set_rtl(false);
     wait(1);
-    let connect = shown(&ui, "Connect (C)").remove(0);
+    let connect = shown(&ui, "Curved connector").remove(0);
     point_at(&ui, &connect);
     wait(100);
     assert!(!tip(&ui).0, "not before the delay");
     wait(700);
-    assert_eq!(tip(&ui), (true, "Connect (C)".into()));
+    assert_eq!(tip(&ui), (true, "Curved connector".into()));
     ui.window().dispatch_event(WindowEvent::PointerExited);
     wait(1);
     assert!(!tip(&ui).0, "hidden when the pointer leaves");
@@ -157,12 +161,61 @@ fn editor_tooltip_follows_the_pointer_and_clicks_still_act() {
 }
 
 #[test]
+fn toolbar_buttons_show_no_words_and_only_their_name_as_a_tooltip() {
+    let ui = editor_window();
+    for (rtl, names) in [
+        (
+            false,
+            [
+                "File",
+                "Select",
+                "Shape",
+                "Decision",
+                "Curved connector",
+                "Undo",
+                "Smart guides",
+                "Export",
+            ],
+        ),
+        (
+            true,
+            [
+                "ملف",
+                "تحديد",
+                "شكل",
+                "قرار",
+                "موصل منحنٍ",
+                "تراجع",
+                "محاذاة ذكية",
+                "تصدير",
+            ],
+        ),
+    ] {
+        ui.set_rtl(rtl);
+        wait(1);
+        for name in names {
+            // The first of that name: the title bar and toolbar come first.
+            let button = shown(&ui, name)
+                .into_iter()
+                .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+                .unwrap();
+            assert!(button.size().width <= 32., "{name} is only an icon");
+            point_at(&ui, &button);
+            wait(700);
+            assert_eq!(tip(&ui), (true, name.into()));
+            ui.window().dispatch_event(WindowEvent::PointerExited);
+            wait(1);
+        }
+    }
+}
+
+#[test]
 fn editor_dialog_buttons() {
     let ui = editor_window();
     ui.set_rtl(false);
     ui.set_dialog_open(true);
     wait(1);
-    let cancel = shown(&ui, "Cancel (Esc)");
+    let cancel = shown(&ui, "Cancel");
     assert_eq!(cancel.len(), 1);
     cancel[0].invoke_accessible_default_action();
     wait(1);
