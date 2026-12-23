@@ -19,6 +19,8 @@ use std::{
 
 // src/editor.slint, compiled by build.rs with the Maktab-Kit library.
 slint::include_modules!();
+#[path = "cloud_window.rs"]
+mod cloud_window;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
@@ -65,7 +67,11 @@ fn rotate((x, y): Point, angle: f32) -> Point {
 impl Drag {
     fn begin(n: &DiagramNode, origin: Point, tolerance: f32) -> Self {
         let bounds = n.bounds;
-        let angle = n.rotation_deg;
+        let angle = if n.is_official_logo() {
+            0.
+        } else {
+            n.rotation_deg
+        };
         let (cx, cy) = bounds.center();
         let (x, y) = rotate((origin.0 - cx, origin.1 - cy), -angle);
         let axis = |p: f32, size: f32| {
@@ -303,7 +309,13 @@ fn dark_page(source: &DiagramPage) -> DiagramPage {
     let neutral = |c| c == rosoom_core::INK || c == [0, 0, 0, 255];
     let neutral_border =
         |c| neutral(c) || c == [0x78, 0x87, 0x9A, 255] || c == [0x94, 0xA3, 0xB8, 255];
+    rosoom_core::cloud::brighten_signs(&mut page);
     for n in &mut page.nodes {
+        // Cloud captions sit outside the artwork, directly on the canvas.
+        let faint_frame = n.frame.is_some() && n.fill.is_some_and(|fill| fill[3] < 32);
+        if (n.cloud_style.is_some() || faint_frame) && neutral(n.text_color) {
+            n.text_color = ink;
+        }
         if n.fill == Some([255; 4]) {
             n.fill = Some([28, 31, 36, 255]);
         }
@@ -347,6 +359,16 @@ impl Editor {
     fn selection(&self) -> Selection {
         if let Some(n) = self.node() {
             let b = n.bounds;
+            let rotatable = if n.is_official_logo() {
+                let selected: std::collections::HashSet<_> =
+                    self.cursor.nodes.iter().copied().collect();
+                self.active()
+                    .nodes
+                    .iter()
+                    .find(|node| selected.contains(&node.id) && !node.is_official_logo())
+            } else {
+                Some(n)
+            };
             let (first, sub) = n.label.split_once('\n').unwrap_or((&n.label, ""));
             Selection {
                 headline: n.headline,
@@ -361,7 +383,14 @@ impl Editor {
                 top: b.y,
                 w: b.w,
                 h: b.h,
-                angle: n.rotation_deg,
+                official_logo: rotatable.is_none(),
+                resource_type: n
+                    .cloud_style
+                    .as_deref()
+                    .and_then(rosoom_core::cloud::from_style)
+                    .map(|icon| format!("Kubernetes · {}", icon.en).into())
+                    .unwrap_or_default(),
+                angle: rotatable.map_or(0., |node| node.rotation_deg),
                 label: n.label.as_str().into(),
                 rtl: label_rtl(n.rtl, &n.label),
                 fill: color(n.fill.unwrap_or_default()),
@@ -484,7 +513,16 @@ impl Editor {
             page.nodes
                 .iter()
                 .filter(|n| self.cursor.nodes.contains(&n.id))
-                .map(|n| box_view(n.bounds, n.rotation_deg)),
+                .map(|n| {
+                    box_view(
+                        n.bounds,
+                        if n.is_official_logo() {
+                            0.
+                        } else {
+                            n.rotation_deg
+                        },
+                    )
+                }),
         ));
         ui.set_ports(model(
             page.nodes
@@ -766,7 +804,7 @@ impl Editor {
             Field::Y => b.y = num,
             Field::Width => b.w = num,
             Field::Height => b.h = num,
-            Field::Rotation => return self.session.rotate_node(page, id, num),
+            Field::Rotation => return self.session.rotate_nodes(page, &self.cursor.nodes, num),
             Field::Weight => return self.session.set_node_style(page, id, None, None, Some(num)),
             _ => bail!("unknown field"),
         }
@@ -977,6 +1015,7 @@ impl Editor {
             bail!("refusing to write inside managed installation directory");
         }
         let extension = output_extension(path);
+        let options = cloud_window::options(ui.get_picture_background());
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
             "svg" | "png" if export => {
@@ -994,18 +1033,18 @@ impl Editor {
                         rosoom_core::Box2::new(0., 0., p.width.ceil(), p.height.ceil())
                     });
                 if extension == "svg" {
-                    write::write_svg_region(&self.session, self.page, region)?.into_bytes()
+                    write::write_svg_region_with_options(&self.session, self.page, region, options)?
+                        .into_bytes()
                 } else {
-                    let preview = rosoom_render::viewport_report(
-                        &p,
+                    rosoom_render::picture_region(
+                        self.active(),
+                        options,
+                        region,
                         region.w as u32,
                         region.h as u32,
-                        rosoom_core::Transform::from_translate(-region.x, -region.y),
                         &rosoom_render::LocalText,
-                        &|| false,
-                    )?;
-                    ensure!(!preview.partial, "partial render");
-                    preview.pixmap.encode_png()?
+                    )?
+                    .encode_png()?
                 }
             }
             _ => bail!("unsupported extension"),
@@ -1540,6 +1579,34 @@ fn editor_internal(
             }
         });
     }
+    let catalog = cloud_window::wire(&ui);
+    {
+        let catalog = catalog.clone();
+        bind!(on_apply_cloud_art, |s, _w| {
+            catalog.lock().unwrap().apply(&mut s.session);
+            s.rendered = None;
+            Ok(())
+        });
+    }
+    bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
+        ensure!(
+            s.active()
+                .layers
+                .get(w.get_layer() as usize)
+                .is_some_and(|layer| layer.editable()),
+            "layer is locked"
+        );
+        let id =
+            catalog
+                .lock()
+                .unwrap()
+                .place(&mut s.session, s.page, w.get_layer() as usize, index)?;
+        s.cursor = Cursor {
+            nodes: vec![id],
+            ..Default::default()
+        };
+        Ok(())
+    })());
     bind!(on_insert, |s, w, index| s.place(
         index,
         w.get_rtl(),
@@ -1691,6 +1758,19 @@ fn editor_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dark_cloud_captions_follow_the_canvas_after_reopening() {
+        let mut doc = DiagramSession::new_blank(640., 480.).unwrap();
+        doc.drop_icon(0, 0, &rosoom_core::cloud::RESOURCES[0], 100., 100., false)
+            .unwrap();
+        let bytes = write::write_drawio(&doc).unwrap();
+        let reopened = DiagramSession::from_drawio(bytes.as_bytes()).unwrap();
+        let page = &reopened.pages()[0];
+        let preview = dark_page(page);
+        assert_eq!(preview.nodes[0].text_color, [236, 241, 249, 255]);
+        assert_eq!(page.nodes[0].text_color, rosoom_core::INK);
+    }
 
     #[test]
     fn active_preview_survives_failed_revision_and_undo() {

@@ -141,7 +141,15 @@ fn captions_follow_art_availability() {
         .replace("Orders bucket", "My &lt;b&gt;Amazon S3&lt;/b&gt;")
         .replace("fontSize=16", "html=1;fontSize=16");
     let s = DiagramSession::from_drawio(html.as_bytes()).unwrap();
-    assert_eq!(write_svg(&s, 0).unwrap().matches("Amazon S3").count(), 1);
+    let svg = write_svg(&s, 0).unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // The accessible title repeats the caption without painting a second label.
+    let visible = doc
+        .descendants()
+        .filter(|n| n.is_text() && n.ancestors().any(|a| a.has_tag_name("text")))
+        .filter_map(|n| n.text())
+        .collect::<String>();
+    assert_eq!(visible, "My Amazon S3");
 }
 
 #[test]
@@ -556,4 +564,41 @@ fn renamed_placeholder_includes_service_in_drawio() {
         write_svg(&again, 0).unwrap().matches("Amazon S3").count(),
         1
     );
+}
+
+#[test]
+fn panel_embeds_installed_art_for_cloud_svg_roundtrips() -> anyhow::Result<()> {
+    use rosoom_core::{
+        Box2,
+        panel::Row,
+        picture::{Background, PictureOptions},
+        write::write_svg_with_options,
+    };
+    let mark = br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><path fill="#ce3755" d="M0 0H40L20 40Z"/></svg>"##;
+    let set = Library::from_zip("aws", &make_zip(&[("s3.svg", mark)]), |_, _| true)?;
+    let icon = set.registry.icons().next().unwrap();
+    for (caption, dir) in [("Files", "ltr"), ("ملفات", "rtl")] {
+        let mut session = DiagramSession::new_blank(400., 240.)?;
+        session.add_panel_node(
+            0,
+            &Row::Cloud(icon),
+            Box2::new(100., 60., 64., 64.),
+            caption,
+        )?;
+        let xml = write_drawio(&session)?;
+        assert!(xml.contains("data:image/svg+xml"));
+        let reopened = DiagramSession::from_drawio(xml.as_bytes())?;
+        assert!(reopened.pages()[0].nodes[0].is_official_logo());
+        for target in [Background::Light, Background::Dark] {
+            let svg = write_svg_with_options(&reopened, 0, PictureOptions { target })?;
+            assert!(svg.contains("#ce3755"), "{svg}");
+            let doc = roxmltree::Document::parse(&svg)?;
+            let label = doc
+                .descendants()
+                .find(|n| n.has_tag_name("text") && n.text() == Some(caption))
+                .unwrap();
+            assert_eq!(label.attribute("direction"), Some(dir));
+        }
+    }
+    Ok(())
 }

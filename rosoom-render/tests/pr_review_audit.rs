@@ -286,6 +286,41 @@ fn markup_and_visible_text_have_separate_limits() {
     assert!(DiagramSession::from_drawio(oversized.as_bytes()).is_err());
 }
 
+#[test]
+fn panel_queries() {
+    use rosoom_core::panel::search;
+    for q in [
+        "اطار",
+        "إِطَار",
+        "سحابه",
+        "قاعده",
+        "عمليه",
+        "ملاحظه",
+        "بوابه",
+        "مهمه",
+        "ٱطار",
+        "  مستطيل  ",
+        "box",
+        "square",
+        "circle",
+        "oval",
+        "db",
+        "storage",
+        "user",
+        "stickman",
+        "speech",
+        "bubble",
+        "sticky",
+        "pool",
+        "rounded",
+        "erd",
+        "uml actor",
+        "flowchart decision",
+    ] {
+        assert!(!search(q, None, &[], &[]).is_empty(), "{q}");
+    }
+}
+
 #[cfg(feature = "bundled-fonts")]
 #[test]
 fn short_caption_and_vertical_lane_fit() -> anyhow::Result<()> {

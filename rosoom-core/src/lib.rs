@@ -6,9 +6,11 @@ pub mod edit;
 mod embedded;
 mod formats;
 pub mod label;
+pub mod panel;
 pub mod picture;
 mod preserve;
 pub mod shapes;
+mod text_layout;
 pub mod write;
 use anyhow::{Result, bail, ensure};
 use betteroffice_drawingml::{self as dml, GeometryPathCommand as C};
@@ -217,6 +219,8 @@ pub struct Shape {
 pub struct TextBox {
     pub runs: Vec<label::Run>,
     pub no_wrap: bool,
+    /// Keep a frame heading on one line, marking overflow explicitly.
+    pub ellipsize: bool,
     pub align: Align,
     pub anchor: Anchor,
     /// Left, top, right and bottom padding in page pixels.
@@ -237,6 +241,7 @@ impl Default for TextBox {
         Self {
             runs: vec![],
             no_wrap: false,
+            ellipsize: false,
             align: Align::Center,
             anchor: Anchor::Middle,
             insets: [0.; 4],

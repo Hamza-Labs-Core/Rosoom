@@ -194,12 +194,190 @@ pub fn write_svg_with_options(
     svg_view(page, page.picture_bounds(), options)
 }
 pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
+    write_svg_region_with_options(session, page_idx, region, Default::default())
+}
+pub fn write_svg_region_with_options(
+    session: &DiagramSession,
+    page_idx: usize,
+    region: Box2,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
     let page = session
         .pages()
         .get(page_idx)
         .context("page index out of bounds")?;
-    svg_view(page, region, Default::default())
+    svg_view(page, region, options)
 }
+// Readers without the requested family need an explicit fallback, including
+// headless SVG engines that have only the application's bundled faces.
+fn svg_font(out: &mut String, family: &str) {
+    out.push_str(" font-family=\"");
+    if !family.is_empty() {
+        escape_xml_attr(family, out);
+        out.push_str(", ");
+    }
+    out.push_str("Carlito, Calibri, Arial, sans-serif\"");
+}
+
+fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
+    use crate::Align;
+    use std::fmt::Write;
+    let b = t.content_box();
+    let lines = t.shaped_lines().unwrap_or_default();
+    // A truncated line still contains exactly the visible range painted by PNG.
+    // Only fall back to explicit breaks when no fonts are available.
+    if b.w <= 0. || b.h <= 0. {
+        return Ok(());
+    }
+    let fallback = lines.is_empty();
+    let (ranges, sizes) = if fallback {
+        let mut start = 0;
+        let ranges: Vec<_> = t
+            .text
+            .split('\n')
+            .map(|line| {
+                let range = start..start + line.len();
+                start = range.end + 1;
+                range
+            })
+            .collect();
+        let sizes = ranges
+            .iter()
+            .map(|range| {
+                t.runs
+                    .iter()
+                    .filter(|r| r.range.start < range.end && r.range.end > range.start)
+                    .map(|r| r.size.unwrap_or(t.size))
+                    .reduce(f32::max)
+                    .unwrap_or(t.size)
+            })
+            .collect();
+        (ranges, sizes)
+    } else {
+        (
+            lines.iter().map(|l| l.range.clone()).collect(),
+            t.line_sizes(&lines),
+        )
+    };
+    let mut y = t.first_baseline(&sizes);
+    let (ink, alpha) = hex_rgba(t.color);
+    if angle != 0. {
+        let (cx, cy) = t.bounds.center();
+        write!(out, r#"<g transform="rotate({angle} {cx} {cy})">"#)?;
+    }
+    // The raster renderer clips overflowing outlines to the label box.
+    // Use local coordinates so rotated labels carry their clip with them.
+    let clip = lines
+        .iter()
+        .any(|line| line.truncated || line.width > t.bounds.w);
+    if clip {
+        let Box2 { x, y, w, h } = t.bounds;
+        let id = out.len();
+        write!(
+            out,
+            r#"<defs><clipPath id="caption{id}"><rect x="{x}" y="{y}" width="{w}" height="{h}"/></clipPath></defs><g clip-path="url(#caption{id})">"#
+        )?;
+    }
+    for (i, range) in ranges.into_iter().enumerate() {
+        if i > 0 {
+            y += sizes[i] * 1.3;
+        }
+        let line = t
+            .text
+            .get(range.clone())
+            .context("invalid label range")?
+            .trim_end_matches(['\r', '\n']);
+        let ellipsis = t.ellipsize && !fallback && lines[i].truncated;
+        if line.is_empty() && !ellipsis {
+            continue;
+        }
+        // Short words may have been scaled to fit by the shared shaper.
+        let font_size = |span: Option<usize>, original: f32| {
+            if fallback {
+                return original;
+            }
+            lines[i]
+                .glyphs
+                .iter()
+                .find(|g| g.span == span)
+                .map_or(original, |g| g.size)
+        };
+        let base_size = if t.runs.is_empty() {
+            font_size(Some(0), t.size)
+        } else {
+            t.size
+        };
+        let rtl = crate::edit::label_rtl(t.rtl, line);
+        let dir = if rtl { "rtl" } else { "ltr" };
+        // Some SVG readers interpret "start" as physical left even in RTL.
+        // Anchor a measured RTL line at its physical midpoint in both readers.
+        let (x, anchor) = match t.align {
+            Align::Right if rtl && !fallback => (b.x + b.w - lines[i].width / 2., "middle"),
+            Align::Left if rtl && !fallback => (b.x + lines[i].width / 2., "middle"),
+            Align::Left => (b.x, if rtl { "end" } else { "start" }),
+            Align::Right => (b.x + b.w, if rtl { "start" } else { "end" }),
+            Align::Center => (b.center().0, "middle"),
+        };
+        write!(
+            out,
+            r#"<text x="{x}" y="{y}" direction="{dir}" text-anchor="{anchor}" xml:space="preserve" font-size="{}" fill="{ink}" fill-opacity="{alpha:.3}""#,
+            base_size
+        )?;
+        svg_font(out, &t.font);
+        if !fallback && lines[i].width > 0. {
+            write!(
+                out,
+                r#" textLength="{}" lengthAdjust="spacingAndGlyphs""#,
+                lines[i].width
+            )?;
+        }
+        optional_attr("font-weight", t.bold.then_some("700"), out);
+        optional_attr("font-style", t.italic.then_some("italic"), out);
+        optional_attr("text-decoration", t.underline.then_some("underline"), out);
+        out.push('>');
+        let mut pos = range.start;
+        let end = pos + line.len();
+        for (index, run) in t.runs.iter().enumerate() {
+            let lo = run.range.start.max(pos);
+            let hi = run.range.end.min(end);
+            if lo >= hi {
+                continue;
+            }
+            escape_xml_text(&t.text[pos..lo], out);
+            out.push_str("<tspan");
+            if let Some(font) = &run.font {
+                svg_font(out, font);
+            }
+            optional_attr("font-weight", run.bold.then_some("700"), out);
+            optional_attr("font-style", run.italic.then_some("italic"), out);
+            let size = font_size(Some(index), run.size.unwrap_or(t.size));
+            if size != base_size {
+                write!(out, r#" font-size="{size}""#)?;
+            }
+            if let Some(color) = run.color {
+                write!(out, r#" fill="{}""#, hex_rgba(color).0)?;
+            }
+            out.push('>');
+            escape_xml_text(&t.text[lo..hi], out);
+            out.push_str("</tspan>");
+            pos = hi;
+        }
+        escape_xml_text(&t.text[pos..end], out);
+        if ellipsis {
+            out.push('…');
+        }
+        out.push_str("</text>\n");
+        ensure!(out.len() <= crate::MAX_DOCUMENT_BYTES, "SVG export budget");
+    }
+    if clip {
+        out.push_str("</g>");
+    }
+    if angle != 0. {
+        out.push_str("</g>");
+    }
+    Ok(())
+}
+
 fn svg_view(
     page: &crate::edit::DiagramPage,
     view: Box2,
@@ -241,6 +419,11 @@ fn svg_view(
             ""
         };
         out.push_str(&format!("<g{tf}{family}>"));
+        if !node.label.is_empty() {
+            out.push_str("<title>");
+            escape_xml_text(&node.label, &mut out);
+            out.push_str("</title>");
+        }
         let mut caption = node.caption_bounds();
         if let Some(tree) = node.logo()? {
             svg_logo(&mut out, &mut logos, &tree, b)?;
@@ -352,8 +535,6 @@ fn svg_view(
                     }
                 }
             }
-            let (mut cx, cy) = caption.center();
-            let mut anchor = "middle";
             if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
                 let rtl = crate::edit::label_rtl(node.rtl, &node.label);
                 let x = if rtl { b.x + b.w - 31. } else { b.x + 11. };
@@ -363,56 +544,17 @@ fn svg_view(
                     &crate::cloud::colored_symbol(node.frame_symbol(), options.frame_ink(page))?,
                     crate::Box2::new(x, b.y + 9., 20., 20.),
                 )?;
-                cx = if rtl { b.x + b.w - 38. } else { b.x + 38. };
-                anchor = "start";
             }
             if !node.label.is_empty() {
-                let (th, ta) = hex_rgba(node.text_color);
-                let dir = if crate::edit::label_rtl(node.rtl, &node.label) {
-                    " direction=\"rtl\""
-                } else {
-                    " direction=\"ltr\""
-                };
-                out.push_str(&format!(
-                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"{anchor}\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}>",
-                node.font_size
-            ));
-                if node.headline {
-                    let (title, sub) = node
-                        .label
-                        .split_once('\n')
-                        .map_or((node.label.as_str(), None), |(a, b)| (a, Some(b)));
-                    let shift = if sub.is_some() {
-                        -0.62 * node.font_size
-                    } else {
-                        0.
-                    };
-                    out.push_str(&format!(
-                        r#"<tspan font-family="Alexandria" font-weight="700" dy="{shift}">"#
-                    ));
-                    escape_xml_text(title, &mut out);
-                    out.push_str("</tspan>");
-                    if let Some(rest) = sub {
-                        out.push_str(&format!(
-                            r#"<tspan x="{cx}" dy="{}" font-family="Alexandria" font-size="{}">"#,
-                            1.37 * node.font_size,
-                            0.72 * node.font_size
-                        ));
-                        escape_xml_text(rest, &mut out);
-                        out.push_str("</tspan>");
-                    }
-                } else {
-                    escape_xml_text(&node.label, &mut out);
+                let (text, angle, subtitle) = node.caption_text(caption, &node.label);
+                svg_label(&mut out, &text, angle)?;
+                if let Some(sub) = subtitle {
+                    svg_label(&mut out, &sub, 0.)?;
                 }
-                out.push_str("</text>");
             }
         }
-        if let Some(service) = node.service_name() {
-            let (x, y) = node.service_bounds().center();
-            let (color, alpha) = hex_rgba(node.text_color);
-            out.push_str(&format!(r#"<text x="{x}" y="{y}" text-anchor="middle" dominant-baseline="central" font-size="{}" fill="{color}" fill-opacity="{alpha:.3}" direction="ltr">"#,node.font_size));
-            escape_xml_text(&service, &mut out);
-            out.push_str("</text>");
+        if let Some(service) = node.service_text() {
+            svg_label(&mut out, &service, 0.)?;
         }
         out.push_str("</g>\n");
     }
@@ -426,32 +568,11 @@ fn svg_view(
             svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa)?;
         }
         if let Some(lbl) = conn.label {
-            let (mx, my) = lbl.bounds.center();
-            let (lh, la) = hex_rgba(lbl.color);
-            let dir = if crate::edit::label_rtl(lbl.rtl, &lbl.text) {
-                " direction=\"rtl\""
-            } else {
-                " direction=\"ltr\""
-            };
-            out.push_str(&format!(
-                r#"<text x="{mx}" y="{my}" text-anchor="middle" dominant-baseline="central" font-size="{}" fill="{lh}" fill-opacity="{la:.3}"{dir}"#,
-                lbl.size
-            ));
-            optional_attr(
-                "font-family",
-                (!lbl.font.is_empty()).then_some(lbl.font.as_str()),
-                &mut out,
-            );
-            optional_attr("font-weight", lbl.bold.then_some("700"), &mut out);
-            optional_attr("font-style", lbl.italic.then_some("italic"), &mut out);
-            optional_attr(
-                "text-decoration",
-                lbl.underline.then_some("underline"),
-                &mut out,
-            );
-            out.push('>');
+            out.push_str("<g><title>");
             escape_xml_text(&lbl.text, &mut out);
-            out.push_str("</text>\n");
+            out.push_str("</title>");
+            svg_label(&mut out, &lbl, 0.)?;
+            out.push_str("</g>");
         }
     }
 
