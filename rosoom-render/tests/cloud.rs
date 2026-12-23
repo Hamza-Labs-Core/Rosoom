@@ -4,6 +4,8 @@ use rosoom_core::{
     *,
 };
 use rosoom_render::{LocalText, render};
+#[cfg(feature = "bundled-fonts")]
+mod support;
 fn backdrop(page: &mut Page, x: f32, w: f32, c: Color) -> anyhow::Result<()> {
     let mut bg = preset("rect", Box2::new(x, 0., w, page.height), &[])?.remove(0);
     bg.recolor(c);
@@ -66,48 +68,162 @@ fn regional_service() -> anyhow::Result<()> {
         ),
     ] {
         use rosoom_core::edit::DiagramSession;
-        let mut s = DiagramSession::from_drawio(input)?;
-        let xml = write::write_drawio(&s)?;
-        let saved = DiagramSession::from_drawio(xml.as_bytes())?;
-        assert_eq!(xml, write::write_drawio(&saved)?);
-        let page = &saved.pages()[0];
-        assert_eq!(page.edges.len(), 12);
-        for edge in &page.edges {
-            assert!(edge.from_node.is_some() && edge.to_node.is_some());
-        }
-        let e = &page.edges[0];
-        let before = s.resolve_edge_points(0, e.id).unwrap();
-        s.move_node(0, e.from_node.unwrap().0, 12., 0.)?;
-        let after = s.resolve_edge_points(0, e.id).unwrap();
-        assert_eq!(after[0].0, before[0].0 + 12.);
-        assert_eq!(after.last(), before.last());
-        for dark in [false, true] {
-            let mut model = page.clone();
-            if dark {
-                cloud::brighten_signs(&mut model);
-                assert!(model.nodes.iter().any(|n| n.stroke == cloud::DARK_SIGN_INK));
-                for n in &mut model.nodes {
-                    n.text_color = [235, 242, 255, 255];
+        for (provider, database, storage) in [
+            (
+                "region",
+                "shape=mxgraph.rosoom.Database;",
+                "shape=mxgraph.rosoom.Storage;",
+            ),
+            (
+                "aws",
+                "shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.rds;",
+                "shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.s3;",
+            ),
+            (
+                "azure",
+                "shape=mxgraph.azure.sql_database;",
+                "shape=image;image=img/lib/azure2/storage/10086-icon-service-Storage-Accounts.svg;",
+            ),
+        ] {
+            let mut xml = std::str::from_utf8(input)?.to_owned();
+            if provider != "region" {
+                for (key, style) in [
+                    ("rosoomSign=Database;", database),
+                    ("rosoomSign=Storage;", storage),
+                ] {
+                    while let Some(marker) = xml.find(key) {
+                        let start = xml[..marker].rfind("shape=image;").unwrap();
+                        let end = marker + xml[marker..].find("verticalLabelPosition=").unwrap();
+                        xml.replace_range(start..end, style);
+                    }
                 }
-                for e in &mut model.edges {
-                    e.stroke.color = if e.stroke.dash.is_empty() {
-                        [40, 207, 222, 255]
+            }
+            let mut s = DiagramSession::from_drawio(xml.as_bytes())?;
+            let xml = write::write_drawio(&s)?;
+            let saved = DiagramSession::from_drawio(xml.as_bytes())?;
+            assert_eq!(xml, write::write_drawio(&saved)?);
+            let page = &saved.pages()[0];
+            assert_eq!(page.edges.len(), 12);
+            for edge in &page.edges {
+                assert!(edge.from_node.is_some() && edge.to_node.is_some());
+                if !edge.stroke.dash.is_empty() {
+                    let points = saved.resolve_edge_points(0, edge.id).unwrap();
+                    assert!(
+                        points
+                            .windows(2)
+                            .all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1)
+                    );
+                }
+            }
+            if provider != "region" {
+                let service = if provider == "aws" {
+                    "Amazon RDS"
+                } else {
+                    "Azure SQL Database"
+                };
+                assert!(write::write_svg(&saved, 0)?.contains(service));
+                assert!(!xml.contains(service));
+            }
+            let e = &page.edges[0];
+            let before = s.resolve_edge_points(0, e.id).unwrap();
+            s.move_node(0, e.from_node.unwrap().0, 12., 0.)?;
+            let after = s.resolve_edge_points(0, e.id).unwrap();
+            assert_eq!(after[0].0, before[0].0 + 12.);
+            assert_eq!(after.last(), before.last());
+            for dark in [false, true] {
+                use picture::{Background, PictureOptions};
+                let target = if dark {
+                    Background::Dark
+                } else {
+                    Background::Light
+                };
+                let svg = write::write_svg_with_options(&saved, 0, PictureOptions { target })?;
+                let doc = roxmltree::Document::parse(&svg)?;
+                let texts: Vec<_> = doc
+                    .descendants()
+                    .filter(|n| n.has_tag_name("text"))
+                    .collect();
+                assert!(texts.iter().any(|n| {
+                    n.attribute("font-family")
+                        .is_some_and(|f| f.starts_with("Alexandria,"))
+                        && n.attribute("direction")
+                            == Some(if lang == "ar" { "rtl" } else { "ltr" })
+                }));
+                assert!(texts.iter().all(|n| {
+                    n.attribute(("http://www.w3.org/XML/1998/namespace", "space"))
+                        == Some("preserve")
+                }));
+                if provider != "region" {
+                    let name = if provider == "aws" {
+                        "Amazon RDS"
                     } else {
-                        [180, 180, 255, 255]
+                        "Azure SQL Database"
                     };
+                    let service = texts
+                        .iter()
+                        .find(|n| n.text() == Some(name))
+                        .expect("service caption");
+                    assert_eq!(service.attribute("direction"), Some("ltr"));
+                    assert_eq!(service.attribute("text-anchor"), Some("middle"));
                 }
-            }
-            let mut p = model.lower()?;
-            if dark {
-                backdrop(&mut p, 0., 1440., [27, 30, 36, 255])?;
-            }
-            let pix = render(&p, 1440, 800, &LocalText)?;
-            if let Ok(path) = std::env::var("ROSOOM_SHEET") {
-                let name = format!("region-{lang}-{}.png", if dark { "dark" } else { "light" });
-                std::fs::write(
-                    std::path::Path::new(&path).with_file_name(name),
-                    pix.encode_png()?,
-                )?;
+                let refs: Vec<_> = doc
+                    .descendants()
+                    .filter(|n| n.has_tag_name("use"))
+                    .collect();
+                assert!(!refs.is_empty());
+                for instance in refs {
+                    let id = instance
+                        .attribute(("http://www.w3.org/1999/xlink", "href"))
+                        .unwrap()
+                        .strip_prefix('#')
+                        .unwrap();
+                    assert!(doc.descendants().any(|n| n.attribute("id") == Some(id)
+                        && n.descendants().any(|p| p.has_tag_name("path"))));
+                }
+                let mut model = page.clone();
+                if dark {
+                    cloud::brighten_signs(&mut model);
+                    assert!(model.nodes.iter().any(|n| n.stroke == cloud::DARK_SIGN_INK));
+                    for n in &mut model.nodes {
+                        n.text_color = [235, 242, 255, 255];
+                    }
+                    for e in &mut model.edges {
+                        e.stroke.color = if e.stroke.dash.is_empty() {
+                            [40, 207, 222, 255]
+                        } else {
+                            [180, 180, 255, 255]
+                        };
+                    }
+                }
+                let mut p = model.lower_with_frame_ink(dark.then_some(cloud::DARK_SIGN_INK))?;
+                if dark {
+                    backdrop(&mut p, 0., 1440., [27, 30, 36, 255])?;
+                }
+                let pix = render(&p, 2880, 1600, &LocalText)?;
+                if let Ok(path) = std::env::var("ROSOOM_SHEET") {
+                    let name = format!(
+                        "{provider}-{lang}-{}.png",
+                        if dark { "dark" } else { "light" }
+                    );
+                    let base = std::path::Path::new(&path).with_file_name(&name);
+                    let view = page.picture_bounds();
+                    let (w, h) = (view.w.ceil() as u32, view.h.ceil() as u32);
+                    let raster = support::render_svg(&svg, w, h)?;
+                    let picture =
+                        rosoom_render::picture(page, PictureOptions { target }, w, h, &LocalText)?;
+                    raster.save_png(base.with_extension("svg.png"))?;
+                    picture.save_png(base.with_extension("picture.png"))?;
+                    std::fs::write(
+                        std::path::Path::new(&path)
+                            .with_file_name(&name)
+                            .with_extension("svg"),
+                        &svg,
+                    )?;
+                    std::fs::write(
+                        std::path::Path::new(&path).with_file_name(name),
+                        pix.encode_png()?,
+                    )?;
+                }
             }
         }
     }

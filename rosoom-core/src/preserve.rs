@@ -24,8 +24,10 @@ impl PartialEq for Origin {
 struct Source {
     model: String,
     diagram_attrs: String,
+    compressed: Option<String>,
     before: String,
     keys: HashMap<usize, String>,
+    node_ids: HashSet<u64>,
 }
 type Edits = Vec<(Range<usize>, String)>;
 fn apply(source: &str, mut changes: Edits) -> Result<String> {
@@ -220,10 +222,9 @@ fn append_children(changes: &mut Edits, n: Node, xml: &str) -> Result<()> {
 }
 impl Origin {
     pub(crate) fn contains_node(&self, id: u64) -> bool {
-        self.0.as_ref().is_some_and(|source| {
-            let key = format!("n{id}");
-            source.keys.values().any(|v| *v == key)
-        })
+        self.0
+            .as_ref()
+            .is_some_and(|source| source.node_ids.contains(&id))
     }
     pub(crate) fn capture(
         model: Node,
@@ -241,11 +242,32 @@ impl Origin {
         Self(Some(Arc::new(Source {
             model: raw(model).into(),
             diagram_attrs: attrs,
+            compressed: diagram
+                .filter(|d| {
+                    d.first_element_child().is_none()
+                        && d.text().is_some_and(|s| !s.trim_start().starts_with('<'))
+                })
+                .map(|d| raw(d).to_owned()),
             before,
+            node_ids: keys
+                .values()
+                .filter_map(|k| k.strip_prefix('n')?.parse().ok())
+                .collect(),
             keys,
         })))
     }
 
+    /// Preserve the entire original wrapper and payload without recompressing.
+    pub(crate) fn unchanged_compressed(&self, generated: &str) -> Option<&str> {
+        let source = self.0.as_ref()?;
+        source
+            .compressed
+            .as_deref()
+            .filter(|_| source.before == generated)
+    }
+    pub(crate) fn should_compress(&self, bytes: usize) -> bool {
+        bytes > 512 * 1024 && self.0.as_ref().is_none_or(|s| s.compressed.is_some())
+    }
     pub(crate) fn write(&self, generated: &str, out: &mut String) -> Result<()> {
         let Some(source) = self.0.as_ref() else {
             out.push_str(generated);

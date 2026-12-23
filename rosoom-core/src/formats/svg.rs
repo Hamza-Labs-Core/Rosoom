@@ -273,7 +273,7 @@ fn expansion<'a, 'b>(
 }
 pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFonts>) -> Result<()> {
     ensure!(
-        s.len() <= 32768 && root.descendants().count() <= 2000,
+        s.len() <= XML_LIMIT && root.descendants().count() <= 30000,
         "SVG size limit"
     );
     let mut ids = HashMap::new();
@@ -283,7 +283,30 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
         }
     }
     // Validate every reference before handing the document to usvg.
-    expansion(root, &ids, 0, &mut 4000, &mut 262144, &mut 16384)?;
+    // References inside a reusable group can multiply work recursively.
+    // Only allow the larger, still metered budget for one-level instances.
+    let mut references = false;
+    let mut flat_uses = true;
+    for n in root
+        .descendants()
+        .filter(|n| n.is_element() && field(*n, "href").is_some())
+    {
+        if matches!(tag(n), "use" | "linearGradient" | "radialGradient") {
+            references = true;
+            if tag(n) != "use" || n.ancestors().any(|a| field(a, "id").is_some()) {
+                flat_uses = false;
+                break;
+            }
+        }
+    }
+    let (mut nodes, mut bytes) = if references && flat_uses {
+        (30000, MAX)
+    } else if references {
+        (4000, crate::cloud::MAX_ART_BYTES)
+    } else {
+        (30000, XML_LIMIT)
+    };
+    expansion(root, &ids, 0, &mut nodes, &mut bytes, &mut 16384)?;
     if let Some(v) = field(root, "viewBox") {
         let values = v
             .split(|c: char| c == ',' || c.is_ascii_whitespace())
@@ -496,7 +519,10 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
             }
         }
         let mut rewritten = s.to_owned();
+        let mut end = s.len();
         for (range, value) in edits.into_iter().rev() {
+            ensure!(range.end <= end, "overlapping SVG effects");
+            end = range.start;
             rewritten.replace_range(range, &value)
         }
         clean = rewritten;

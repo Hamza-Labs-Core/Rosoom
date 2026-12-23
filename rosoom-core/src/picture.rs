@@ -257,6 +257,9 @@ impl PictureOptions {
                     .as_deref()
                     .and_then(|s| crate::label::recolor(s, |c| legible(c, bg)))
                 {
+                    let mut parsed = crate::TextBox::default();
+                    crate::label::rich(&mut parsed, &html);
+                    n.runs = parsed.runs.into();
                     n.html_label = Some(html);
                 }
             }
@@ -365,8 +368,9 @@ impl DiagramPage {
                     }
                 }
             }
-            for b in
-                std::iter::once(n.bounds).chain((!n.label.is_empty()).then(|| n.caption_bounds()))
+            for b in std::iter::once(n.bounds)
+                .chain((!n.label.is_empty()).then(|| n.caption_bounds()))
+                .chain(n.service_name().map(|_| n.service_bounds()))
             {
                 let half = n.stroke_width * 0.5;
                 for x in [b.x, b.x + b.w] {

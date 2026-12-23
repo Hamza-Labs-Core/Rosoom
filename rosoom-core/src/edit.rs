@@ -692,6 +692,10 @@ pub struct DiagramNode {
     pub kind: NodeKind,
     pub source_style: crate::shapes::ShapeStyle,
     pub html_label: Option<std::sync::Arc<str>>,
+    /// An edited value must override the original HTML, even when cleared.
+    pub(crate) html_edited: bool,
+    pub(crate) runs: std::sync::Arc<[crate::label::Run]>,
+    pub(crate) lost_formatting: bool,
     pub bounds: Box2,
     pub rotation_deg: f32,
     pub label: String,
@@ -700,6 +704,7 @@ pub struct DiagramNode {
     pub stroke: Color,
     pub stroke_width: f32,
     pub font_size: f32,
+    pub font_family: &'static str,
     pub text_color: Color,
     pub locked: bool,
     /// Immediate parent vertex. Bounds remain in page coordinates while editing.
@@ -716,6 +721,14 @@ pub struct DiagramNode {
 /// Editable connector edge between two ports or explicit terminal coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiagramEdge {
+    pub(crate) html_label: Option<std::sync::Arc<str>>,
+    pub(crate) runs: std::sync::Arc<[crate::label::Run]>,
+    pub(crate) lost_formatting: bool,
+    /// Preserve local values when a frame carries the entire route. Repeated
+    /// subtraction of translated world coordinates loses fractional bits.
+    pub(crate) local_from: Option<(f32, f32)>,
+    pub(crate) local_to: Option<(f32, f32)>,
+    pub(crate) local_waypoints: Option<std::sync::Arc<[(f32, f32)]>>,
     pub group_id: Option<u64>,
     pub id: u64,
     pub from_node: Option<(u64, Port)>,
@@ -912,7 +925,12 @@ impl DiagramSession {
         Ok(session)
     }
 
-    /// Whether import flattened hierarchy, metadata or presentation.
+    /// True while an edit that required plain text is present.
+    pub fn lost_label_formatting(&self) -> bool {
+        self.pages.iter().any(|p| {
+            p.nodes.iter().any(|n| n.lost_formatting) || p.edges.iter().any(|e| e.lost_formatting)
+        })
+    }
     pub fn import_simplified(&self) -> bool {
         self.import_simplified
     }
@@ -1201,7 +1219,7 @@ impl DiagramSession {
             let node = self.pages[page].nodes.last_mut().unwrap();
             node.art = Some(art);
             node.headline = false;
-            node.cloud_style = Some(icon.style.clone());
+            node.cloud_style = Some(crate::cloud::portable_style(&icon.style, Some(&icon.light)));
             return Ok(id);
         }
         let style = row
@@ -1348,7 +1366,10 @@ impl DiagramSession {
             id,
             kind,
             source_style: Default::default(),
+            html_edited: false,
             html_label: None,
+            runs: Default::default(),
+            lost_formatting: false,
             bounds,
             rotation_deg: 0.0,
             label,
@@ -1357,6 +1378,7 @@ impl DiagramSession {
             stroke: [6, 182, 212, 255],
             stroke_width,
             font_size: 15.0,
+            font_family: "",
             text_color: INK,
             locked: false,
             group_id: parent,
@@ -1371,6 +1393,45 @@ impl DiagramSession {
         Ok(id)
     }
 
+    pub fn drop_product(
+        &mut self,
+        page: usize,
+        layer: usize,
+        p: &crate::cloud::Product,
+        x: f32,
+        y: f32,
+        _ar: bool,
+    ) -> Result<u64> {
+        let id = self.insert_node(
+            page,
+            layer,
+            NodeKind::RoundedRect,
+            Box2::new(x, y, 80., 64.),
+            p.name,
+        )?;
+        let n = self.pages[page].nodes.last_mut().unwrap();
+        n.cloud_style = Some(p.style.into());
+        n.headline = false;
+        n.font_family = "Alexandria";
+        n.rtl = Some(false);
+        Ok(id)
+    }
+    pub fn apply_icons(&mut self, set: &mut crate::cloud::Library, dark: bool) {
+        for n in self.pages.iter_mut().flat_map(|p| p.nodes.iter_mut()) {
+            if let Some(raw) = n.cloud_style.as_deref()
+                && let Some(art) = set.lookup_variant(raw, dark)
+            {
+                if raw.contains("rosoomProduct=") {
+                    if crate::cloud::has_product_picture(raw) {
+                        continue;
+                    }
+                    n.cloud_style = Some(crate::cloud::portable_style(raw, set.artwork(raw, dark)));
+                }
+                n.rotation_deg = 0.;
+                n.art = Some(art);
+            }
+        }
+    }
     fn check_insert(&self, page: usize, layer: usize, count: usize, labels: usize) -> Result<()> {
         let dest = self.pages.get(page).context("page index out of bounds")?;
         ensure!(
@@ -1410,9 +1471,21 @@ impl DiagramSession {
         );
         let labels = nodes
             .iter()
-            .map(|n| n.label.len() + n.html_label.as_deref().map_or(0, str::len))
+            .map(|n| n.label.len())
             .fold(0usize, usize::saturating_add);
         self.check_insert(page, layer, nodes.len(), labels)?;
+        let markup = self
+            .pages
+            .iter()
+            .flat_map(|p| &p.nodes)
+            .chain(nodes)
+            .filter_map(|n| n.html_label.as_deref())
+            .map(str::len)
+            .fold(0usize, usize::saturating_add);
+        ensure!(
+            markup <= crate::formats::XML_LIMIT,
+            "markup exceeds XML limit"
+        );
         let bytes = self
             .pages
             .iter()
@@ -1484,9 +1557,9 @@ impl DiagramSession {
         )?;
         let node = self.pages[page].nodes.last_mut().unwrap();
         node.headline = false;
-        node.cloud_style = Some(icon.style.clone());
+        node.cloud_style = Some(crate::cloud::portable_style(&icon.style, Some(&icon.light)));
         node.art = Some(art);
-        node.rtl = Some(ar);
+        node.rtl = Some(ar && icon.ar != icon.en);
         Ok(id)
     }
     pub fn drop_symbol(
@@ -1605,6 +1678,9 @@ impl DiagramSession {
             .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         ensure!(!self.pages[page_idx].nodes[pos].locked, "node is locked");
+        if self.pages[page_idx].nodes[pos].is_official_logo() {
+            return Ok(());
+        }
         self.checkpoint();
         self.pages[page_idx].nodes[pos].rotation_deg = degrees.rem_euclid(360.0);
         Ok(())
@@ -1630,7 +1706,7 @@ impl DiagramSession {
             .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         let old = &self.pages[page_idx].nodes[pos];
-        let old_len = old.label.len() + old.html_label.as_deref().map_or(0, str::len);
+        let old_len = old.label.len();
         let next_total = session_text_bytes(&self.pages)
             .saturating_sub(old_len)
             .saturating_add(label.len());
@@ -1639,9 +1715,16 @@ impl DiagramSession {
             "session text budget exceeded"
         );
         self.checkpoint_node(page_idx, pos);
-        self.pages[page_idx].nodes[pos].html_label = None;
-        self.pages[page_idx].nodes[pos].label = label;
-        self.pages[page_idx].nodes[pos].rtl = rtl;
+        let node = &mut self.pages[page_idx].nodes[pos];
+        node.html_edited |= node.label != label;
+        update_label(
+            &mut node.label,
+            &mut node.html_label,
+            &mut node.runs,
+            &mut node.lost_formatting,
+            label,
+        );
+        node.rtl = rtl;
         Ok(())
     }
 
@@ -1845,6 +1928,9 @@ impl DiagramSession {
                     return false;
                 }
                 e.group_id = removed[&id];
+                e.local_from = None;
+                e.local_to = None;
+                e.local_waypoints = None;
             }
             true
         });
@@ -2023,6 +2109,12 @@ impl DiagramSession {
             ..Default::default()
         };
         self.pages[page_idx].edges.push(DiagramEdge {
+            html_label: None,
+            runs: Default::default(),
+            lost_formatting: false,
+            local_from: None,
+            local_to: None,
+            local_waypoints: None,
             group_id: None,
             id,
             from_node: Some(from),
@@ -2098,7 +2190,13 @@ impl DiagramSession {
         );
         self.checkpoint();
         let edge = &mut self.pages[page].edges[index];
-        edge.label = label;
+        update_label(
+            &mut edge.label,
+            &mut edge.html_label,
+            &mut edge.runs,
+            &mut edge.lost_formatting,
+            label,
+        );
         edge.rtl = rtl;
         Ok(())
     }
@@ -2204,12 +2302,25 @@ impl DiagramPage {
             .min_by(|a, b| (a.bounds.w * a.bounds.h).total_cmp(&(b.bounds.w * b.bounds.h)))
             .map(|n| n.id)
     }
-    fn translate_edge(e: &mut DiagramEdge, moves: &HashMap<u64, (f32, f32)>) -> Result<()> {
+    fn translate_edge(
+        e: &mut DiagramEdge,
+        moves: &HashMap<u64, (f32, f32)>,
+        positions: &HashMap<u64, Box2>,
+    ) -> Result<()> {
         let parent_delta = e
             .group_id
             .and_then(|id| moves.get(&id))
             .copied()
             .unwrap_or_default();
+        let parent = e
+            .group_id
+            .and_then(|id| positions.get(&id))
+            .filter(|_| parent_delta != (0., 0.));
+        if let Some(b) = parent {
+            let relative = |(x, y): (f32, f32)| (x - b.x, y - b.y);
+            e.local_from = e.local_from.or_else(|| e.from_point.map(relative));
+            e.local_to = e.local_to.or_else(|| e.to_point.map(relative));
+        }
         for point in [&mut e.from_point, &mut e.to_point].into_iter().flatten() {
             point.0 += parent_delta.0;
             point.1 += parent_delta.1;
@@ -2228,6 +2339,18 @@ impl DiagramPage {
         };
         let a = delta(e.from_node);
         let b = delta(e.to_node);
+        if a != parent_delta || b != parent_delta {
+            e.local_waypoints = None;
+        } else if let Some(bounds) = parent
+            && !e.waypoints.is_empty()
+        {
+            e.local_waypoints.get_or_insert_with(|| {
+                e.waypoints
+                    .iter()
+                    .map(|&(x, y)| (x - bounds.x, y - bounds.y))
+                    .collect()
+            });
+        }
         if a != b && !e.waypoints.is_empty() {
             e.waypoints.clear();
             e.orthogonal = true;
@@ -2247,6 +2370,19 @@ impl DiagramPage {
     fn movement(&self, index: usize, next: Box2) -> Result<Movement> {
         let root = &self.nodes[index];
         let mut delta = Movement::default();
+        // A top-level shape with no children, frames or connectors cannot
+        // affect a route or a container. Avoid rebuilding hierarchy maps.
+        if root.group_id.is_none()
+            && self.edges.is_empty()
+            && !self.layers[root.layer].hidden
+            && !self
+                .nodes
+                .iter()
+                .any(|n| n.frame.is_some() || n.group_id == Some(root.id))
+        {
+            delta.nodes.push((index, next, None, None));
+            return Ok(delta);
+        }
         if self.hidden().contains(&root.id) {
             return Ok(delta);
         }
@@ -2263,8 +2399,14 @@ impl DiagramPage {
         delta.nodes.push((index, next, parent, local));
         let shift = (next.x - root.bounds.x, next.y - root.bounds.y);
         let mut moves = HashMap::from([(root.id, shift)]);
+        let mut positions = HashMap::from([(root.id, root.bounds)]);
         if !children.is_empty() {
-            let positions: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.bounds)).collect();
+            positions.extend(
+                self.nodes
+                    .iter()
+                    .filter(|n| children.contains(&n.id))
+                    .map(|n| (n.id, n.bounds)),
+            );
             for (i, n) in self
                 .nodes
                 .iter()
@@ -2290,7 +2432,7 @@ impl DiagramPage {
                 continue;
             }
             let mut updated = e.clone();
-            Self::translate_edge(&mut updated, &moves)?;
+            Self::translate_edge(&mut updated, &moves, &positions)?;
             if updated != *e {
                 delta.edges.push((i, updated));
             }
@@ -2354,7 +2496,7 @@ impl DiagramPage {
             };
         }
         for e in &mut page.edges {
-            Self::translate_edge(e, &moves)?;
+            Self::translate_edge(e, &moves, &positions)?;
         }
         Ok(page)
     }
@@ -2463,6 +2605,14 @@ impl DiagramPage {
                 group_items.push(crate::cloud::place(tree, node.bounds));
             } else if let Some(icon) = icon {
                 group_items.push(crate::cloud::place(icon.light.load()?, node.bounds));
+            } else if node.picture.is_none()
+                && let Some(raw) = node.cloud_style.as_deref()
+            {
+                group_items.push(crate::cloud::placeholder(
+                    raw,
+                    node.bounds,
+                    ink.unwrap_or_else(|| crate::picture::PictureOptions::default().frame_ink(dp)),
+                )?);
             } else if node.kind != NodeKind::TextBox
                 && node.picture.as_ref().is_none_or(|p| p.label)
             {
@@ -2500,69 +2650,9 @@ impl DiagramPage {
                     &node.label
                 };
             if !label.trim().is_empty() {
-                let mut bounds = label_bounds;
-                let mut title = label;
-                if node.headline
-                    && node.html_label.is_none()
-                    && let Some((first, rest)) = title.split_once('\n')
-                {
-                    title = first;
-                    bounds.y -= node.font_size * 0.62;
-                    let mut sub = label_bounds;
-                    sub.y += node.font_size * 0.75;
-                    group_items.push(Item::Text(TextBox {
-                        align: Align::Center,
-                        anchor: Anchor::Middle,
-                        bounds: sub,
-                        text: rest.into(),
-                        font: "Alexandria".into(),
-                        size: (node.font_size * 0.72).max(1.),
-                        color: match (node.fill, node.text_color) {
-                            (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
-                            (Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
-                            _ => node.text_color,
-                        },
-                        rtl: node.rtl,
-                        eastern_digits: false,
-                        ..Default::default()
-                    }));
-                }
-                let mut text = TextBox {
-                    align: if node.frame.is_some() {
-                        if rtl { Align::Right } else { Align::Left }
-                    } else {
-                        Align::Center
-                    },
-                    anchor: Anchor::Middle,
-                    insets: if node.frame.is_some() {
-                        [38., 4., 38., 4.]
-                    } else {
-                        [4.; 4]
-                    },
-                    bounds,
-                    bold: node.headline,
-                    font: if node.headline {
-                        "Alexandria".into()
-                    } else {
-                        String::new()
-                    },
-                    eastern_digits: false,
-                    text: title.into(),
-                    size: node.font_size,
-                    color: node.text_color,
-                    rtl: node.rtl,
-                    ..TextBox::default()
-                };
-                let angle = crate::formats::drawio::edit_style(
-                    &mut text,
-                    node.html_label.as_deref().unwrap_or(label),
-                    style,
-                    node.html_label.is_some(),
-                );
-                if node.frame.is_some() {
-                    text.align = if rtl { Align::Right } else { Align::Left };
-                    text.insets = [38., 4., 38., 4.];
-                    text.anchor = Anchor::Middle;
+                let (text, angle, subtitle) = node.caption_text(label_bounds, label);
+                if let Some(sub) = subtitle {
+                    group_items.push(Item::Text(sub));
                 }
                 let (x, y) = text.bounds.center();
                 let item = Item::Text(text);
@@ -2576,6 +2666,9 @@ impl DiagramPage {
                         items: vec![item],
                     }
                 });
+            }
+            if let Some(text) = node.service_text() {
+                group_items.push(Item::Text(text));
             }
             if !group_items.is_empty() {
                 if node.rotation_deg.abs() > 0.01 {
@@ -2818,6 +2911,7 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
                 anchor: Anchor::Middle,
                 bounds: Box2::new(mx - bw * 0.5, my - bh * 0.5, bw, bh),
                 text: edge.label.clone(),
+                runs: edge.runs.to_vec(),
                 size: font_size,
                 font: if edge.sleek && edge.font_family.is_empty() {
                     "Alexandria".into()
@@ -3041,6 +3135,30 @@ pub(crate) fn curve(
     out
 }
 
+fn update_label(
+    plain: &mut String,
+    html: &mut Option<std::sync::Arc<str>>,
+    runs: &mut std::sync::Arc<[crate::label::Run]>,
+    lost: &mut bool,
+    new: String,
+) {
+    if *plain == new {
+        return;
+    }
+    if let Some(raw) = html.take() {
+        if let Some((markup, parsed)) = crate::label::replace_text(&raw, plain, &new) {
+            *html = Some(markup);
+            *runs = parsed.into();
+        } else {
+            *lost = true;
+            *runs = Default::default();
+        }
+    }
+    *plain = new;
+}
+
+// The editing budget counts visible text. Retained source markup is bounded
+// separately by the XML limit and shared with undo.
 fn session_text_bytes(pages: &[DiagramPage]) -> usize {
     pages
         .iter()
@@ -3050,7 +3168,7 @@ fn session_text_bytes(pages: &[DiagramPage]) -> usize {
                 + p.layers.iter().map(|l| l.name.len()).sum::<usize>()
                 + p.nodes
                     .iter()
-                    .map(|n| n.label.len() + n.html_label.as_deref().map_or(0, str::len))
+                    .map(|n| n.label.len())
                     .fold(0usize, usize::saturating_add)
                 + p.edges
                     .iter()
@@ -3111,6 +3229,94 @@ impl DiagramEdge {
     }
 }
 impl DiagramNode {
+    pub(crate) fn service_text(&self) -> Option<TextBox> {
+        let name = self.service_name()?;
+        let bounds = self.service_bounds();
+        Some(TextBox {
+            bounds,
+            text: name,
+            font: self.font_family.into(),
+            color: self.text_color,
+            size: self.font_size,
+            rtl: Some(false),
+            ..Default::default()
+        })
+    }
+    pub(crate) fn caption_text(
+        &self,
+        label_bounds: Box2,
+        label: &str,
+    ) -> (TextBox, f32, Option<TextBox>) {
+        let mut subtitle = None;
+        let mut bounds = label_bounds;
+        let mut title = label;
+        if self.headline
+            && self.html_label.is_none()
+            && let Some((first, rest)) = title.split_once('\n')
+        {
+            title = first;
+            bounds.y -= self.font_size * 0.62;
+            let mut sub = label_bounds;
+            sub.y += self.font_size * 0.75;
+            subtitle = Some(TextBox {
+                align: Align::Center,
+                anchor: Anchor::Middle,
+                bounds: sub,
+                text: rest.into(),
+                font: "Alexandria".into(),
+                size: (self.font_size * 0.72).max(1.),
+                color: match (self.fill, self.text_color) {
+                    (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
+                    (Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
+                    _ => self.text_color,
+                },
+                rtl: self.rtl,
+                eastern_digits: false,
+                ..Default::default()
+            });
+        }
+        let rtl = label_rtl(self.rtl, &self.label);
+        let style = if self.source_style.is_empty() {
+            self.kind.drawio_style()
+        } else {
+            &self.source_style
+        };
+        let mut text = TextBox {
+            align: if self.frame.is_some() {
+                if rtl { Align::Right } else { Align::Left }
+            } else {
+                Align::Center
+            },
+            anchor: Anchor::Middle,
+            insets: if self.frame.is_some() {
+                [38., 4., 38., 4.]
+            } else {
+                [4.; 4]
+            },
+            bounds,
+            bold: self.headline,
+            font: if self.headline {
+                "Alexandria".into()
+            } else {
+                self.font_family.into()
+            },
+            eastern_digits: false,
+            text: title.into(),
+            runs: self.runs.to_vec(),
+            size: self.font_size,
+            color: self.text_color,
+            rtl: self.rtl,
+            ..TextBox::default()
+        };
+        let angle = crate::formats::drawio::edit_style(&mut text, style);
+        if self.frame.is_some() {
+            text.align = if rtl { Align::Right } else { Align::Left };
+            text.insets = [38., 4., 38., 4.];
+            text.anchor = Anchor::Middle;
+        }
+        (text, angle, subtitle)
+    }
+
     pub(crate) fn relative_to(&self, parent: Box2) -> (f32, f32) {
         self.local_position
             .unwrap_or((self.bounds.x - parent.x, self.bounds.y - parent.y))
@@ -3142,6 +3348,35 @@ impl DiagramNode {
             "Network"
         }
     }
+    /// Provider artwork stays upright even when a mixed selection rotates.
+    pub fn is_official_logo(&self) -> bool {
+        let Some(raw) = self.cloud_style.as_deref() else {
+            return false;
+        };
+        crate::cloud::from_style(raw).is_some()
+            || crate::cloud::embedded_logo(raw)
+            || (!raw.contains("rosoomProduct=")
+                && (self.art.is_some() || self.picture.is_some())
+                && crate::cloud::product_key(raw).is_some_and(|(set, _)| set != "local"))
+    }
+
+    /// Applying a library changes the preview of an imported stencil only.
+    /// Keep its source rotation in the canonical snapshot used for editing.
+    pub(crate) fn saved_rotation(&self) -> f32 {
+        if let Some(raw) = self.cloud_style.as_deref()
+            && !raw.contains("rosoomProduct=")
+            && self.is_official_logo()
+        {
+            return raw
+                .split(';')
+                .rev()
+                .find_map(|s| s.strip_prefix("rotation="))
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.);
+        }
+        self.rotation_deg
+    }
     pub(crate) fn logo(&self) -> Result<Option<crate::SvgTree>> {
         if let Some(name) = self
             .cloud_style
@@ -3159,12 +3394,31 @@ impl DiagramNode {
             .map(|icon| icon.light.load())
             .transpose()
     }
+    pub(crate) fn service_name(&self) -> Option<String> {
+        if self.art.is_some() {
+            return None;
+        }
+        crate::cloud::service_name(self.cloud_style.as_deref()?, &self.label)
+    }
+    pub(crate) fn service_bounds(&self) -> Box2 {
+        let mut b =
+            crate::cloud::caption(self.bounds, self.cloud_style.as_deref().unwrap_or_default());
+        if b.y >= self.bounds.y && !self.label.trim().is_empty() {
+            b.y += self.font_size * 1.28;
+        }
+        b
+    }
     pub(crate) fn caption_bounds(&self) -> Box2 {
         if let Some(pic) = &self.picture {
             return pic.caption(self.bounds);
         }
         if let Some(raw) = self.cloud_style.as_deref() {
-            crate::cloud::caption(self.bounds, raw)
+            let mut b = crate::cloud::caption(self.bounds, raw);
+            if b.y < self.bounds.y && self.service_name().is_some() && !self.label.trim().is_empty()
+            {
+                b.y -= self.font_size * 1.28;
+            }
+            b
         } else if self.frame.is_some() {
             Box2 {
                 h: 36.,

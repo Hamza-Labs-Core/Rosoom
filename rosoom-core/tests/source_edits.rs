@@ -391,3 +391,148 @@ fn moving_nested_frames_preserves_source_coordinates() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn frame_connector_preserves_original_endpoints_and_waypoint_xml() {
+    let edge = r#"<mxCell id="e" edge="1" parent="f"><mxGeometry relative="1" as="geometry"><mxPoint x="20.1" y="40.25" as="sourcePoint"/><mxPoint x="120.3" y="80.1" as="targetPoint"/><Array as="points"><mxPoint x="95.7" y="50.80"/></Array></mxGeometry></mxCell>"#;
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="f" value="F" style="rosoomFrame=0;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="400" height="300" as="geometry"/></mxCell>{edge}</root></mxGraphModel>"#
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let id = s.pages()[0].nodes[0].id;
+    s.move_node(0, id, 300., 0.).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert!(saved.contains(edge), "{saved}");
+    s.move_node(0, id, 13700., 15000.).unwrap();
+    assert!(write_drawio(&s).unwrap().contains(edge));
+    assert!(s.undo());
+    assert_eq!(write_drawio(&s).unwrap(), saved);
+    assert!(s.redo());
+    assert!(write_drawio(&s).unwrap().contains(edge));
+}
+
+#[test]
+fn formatted_text_budget_counts_visible_text_once() -> anyhow::Result<()> {
+    use std::fmt::Write;
+    let mut xml = String::from(
+        r#"<mxGraphModel pageWidth="4000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
+    );
+    for i in 0..2000 {
+        write!(
+            xml,
+            r#"<mxCell id="n{i}" value="&lt;span style='font-weight:bold;color:#123456'&gt;Node&lt;/span&gt; &lt;font color='#dd0000'&gt;{i}&lt;/font&gt;" vertex="1" style="rounded=1;html=1;" parent="1"><mxGeometry x="{}" y="{}" width="64" height="36" as="geometry"/></mxCell>"#,
+            i % 50 * 75,
+            i / 50 * 50
+        )?;
+    }
+    xml.push_str("</root></mxGraphModel>");
+    let mut s = DiagramSession::from_drawio(xml.as_bytes())?;
+    assert_eq!(s.pages()[0].nodes.len(), 2000);
+    let id = s.pages()[0].nodes[0].id;
+    s.move_node(0, id, 1., 1.)?;
+    let saved = write_drawio(&s)?;
+    assert!(saved.contains("&lt;span style='font-weight:bold;color:#123456'&gt;Node"));
+    Ok(())
+}
+
+#[test]
+fn editing_after_breaks_preserves_markup_and_links() -> anyhow::Result<()> {
+    for (breaks, lines) in [("<br>", "\n"), ("<br/><BR /><br class='gap'>", "\n\n\n")] {
+        let raw = format!("<i>First</i>{breaks}<a href='https://example.org/Old'><b>Old</b></a>");
+        let value = raw.replace('<', "&lt;").replace('>', "&gt;");
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" vertex="1" parent="1" value="{value}" style="html=1;textDirection=ltr;"><mxGeometry width="140" height="60" as="geometry"/></mxCell></root></mxGraphModel>"#
+        );
+        let mut s = DiagramSession::from_drawio(xml.as_bytes())?;
+        let id = s.pages()[0].nodes[0].id;
+        let label = format!("First{lines}New");
+        s.set_node_label(0, id, &label, None)?;
+        assert!(!s.lost_label_formatting());
+        let saved = write_drawio(&s)?;
+        let reopened = DiagramSession::from_drawio(saved.as_bytes())?;
+        let node = &reopened.pages()[0].nodes[0];
+        assert_eq!(node.label, label);
+        assert_eq!(
+            node.html_label.as_deref(),
+            Some(raw.replace(">Old<", ">New<").as_str())
+        );
+        assert!(s.undo());
+        assert_eq!(
+            s.pages()[0].nodes[0].html_label.as_deref(),
+            Some(raw.as_str())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn direction_keeps_markup_and_safe_edits_preserve_links() -> anyhow::Result<()> {
+    let value = "&lt;a href='https://example.org/Old'&gt;&lt;b&gt;Old&lt;/b&gt;&lt;/a&gt; tail";
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" vertex="1" parent="1" value="{value}" style="html=1;textDirection=ltr;"><mxGeometry width="140" height="60" as="geometry"/></mxCell></root></mxGraphModel>"#
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes())?;
+    let id = s.pages()[0].nodes[0].id;
+    let mut other = DiagramSession::new_blank(800., 600.)?;
+    other.paste_nodes(0, 0, &s.pages()[0].nodes, 40., 40.)?;
+    let pasted = write_drawio(&other)?;
+    let copy = DiagramSession::from_drawio(pasted.as_bytes())?;
+    assert_eq!(
+        copy.pages()[0].nodes[0].html_label,
+        s.pages()[0].nodes[0].html_label
+    );
+    s.set_node_label(0, id, "", None)?;
+    let empty = write_drawio(&s)?;
+    assert_eq!(
+        DiagramSession::from_drawio(empty.as_bytes())?.pages()[0].nodes[0].label,
+        ""
+    );
+    assert!(s.undo());
+    s.set_node_label(0, id, "Old tail", Some(true))?;
+    let saved = write_drawio(&s)?;
+    assert!(
+        saved.contains(value) && saved.contains("textDirection=rtl"),
+        "{saved}"
+    );
+    s.set_node_label(0, id, "A & B tail", Some(true))?;
+    let saved = write_drawio(&s)?;
+    assert!(saved.contains("https://example.org/Old"));
+    let reloaded = DiagramSession::from_drawio(saved.as_bytes())?;
+    assert_eq!(reloaded.pages()[0].nodes[0].label, "A & B tail");
+    assert!(!s.lost_label_formatting());
+    s.set_node_label(0, id, "Replacement", None)?;
+    assert!(s.lost_label_formatting());
+    let saved = write_drawio(&s)?;
+    assert!(!saved.contains("https://example.org/Old"));
+    assert!(s.undo() && !s.lost_label_formatting());
+    Ok(())
+}
+
+#[test]
+fn table_lists_and_edge_markup() -> anyhow::Result<()> {
+    use rosoom_core::{Item, TextBox, label::rich};
+    let mut t = TextBox::default();
+    rich(
+        &mut t,
+        "<table><tr><th>Item</th><th>Count</th></tr><tr><td>A</td><td>12</td></tr></table>",
+    );
+    assert_eq!(t.text, "Item Count\nA 12");
+    rich(
+        &mut t,
+        "<ol><li>Alpha</li><li>Beta<ul><li>nested</li></ul></li><li>Gamma</li></ol>",
+    );
+    assert_eq!(t.text, "1. Alpha\n2. Beta\n• nested\n3. Gamma");
+    let xml=br#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" edge="1" parent="1" value="&lt;font color='#ff0000'&gt;STOP&lt;/font&gt;" style="html=1;fontSize=18;"><mxGeometry relative="1" as="geometry"><mxPoint x="40" y="120" as="sourcePoint"/><mxPoint x="400" y="120" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(xml)?;
+    let id = s.pages()[0].edges[0].id;
+    s.set_edge_label(0, id, "STOP".into(), Some(true))?;
+    let saved = write_drawio(&s)?;
+    assert!(saved.contains("&lt;font color='#ff0000'&gt;STOP&lt;/font&gt;"));
+    for p in [
+        s.pages()[0].lower()?,
+        rosoom_core::parse(saved.as_bytes())?.pages.remove(0),
+    ] {
+        assert!(p.items.iter().any(|i|matches!(i,Item::Text(t) if t.runs.first().and_then(|r|r.color)==Some([255,0,0,255]))));
+    }
+    Ok(())
+}
