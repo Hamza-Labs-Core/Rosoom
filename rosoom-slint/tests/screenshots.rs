@@ -304,6 +304,8 @@ fn cloud_panel() {
         ui.invoke_pointer(Gesture::Up, x, y, false);
         assert_eq!(ui.get_selection().label.as_str(), "Pod 01");
         ui.set_cloud_open(true);
+        // Keep both outer borders visible in the 900 px canvas.
+        ui.set_zoom(0.75);
         for (theme, dark) in [("dark", true), ("light", false)] {
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
