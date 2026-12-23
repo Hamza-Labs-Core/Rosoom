@@ -219,6 +219,10 @@ fn offline_templates_at_double_size() -> anyhow::Result<()> {
 }
 
 #[cfg(feature = "bundled-fonts")]
+#[path = "../../rosoom-core/tests/support/labels.rs"]
+mod labels;
+
+#[cfg(feature = "bundled-fonts")]
 #[test]
 fn starter_routes_clear_captions_and_do_not_share_segments() -> anyhow::Result<()> {
     let mut collisions = Vec::new();
@@ -238,7 +242,7 @@ fn starter_routes_clear_captions_and_do_not_share_segments() -> anyhow::Result<(
                     .iter()
                     .all(|e| e.rounded == Some(true) && !e.curved)
             );
-            let mut page = model.lower()?;
+            let page = model.lower()?;
             let mut segments = Vec::new();
             for (i, item) in page.items.iter().enumerate() {
                 if let Item::Connector { points, .. } = item {
@@ -267,41 +271,7 @@ fn starter_routes_clear_captions_and_do_not_share_segments() -> anyhow::Result<(
                     }
                 }
             }
-            // Compare actual glyphs against shafts and heads, including the gap
-            // under each connector label. Whitespace in a text box is harmless.
-            let w = page.width as u32;
-            let h = page.height as u32;
-            let ink = |p: &Page| {
-                rosoom_render::render_surface(
-                    p,
-                    w,
-                    h,
-                    Transform::identity(),
-                    &LocalText,
-                    &|| false,
-                    true,
-                )
-            };
-            let mut lines = page.clone();
-            lines.items.retain(|i| matches!(i, Item::Connector { .. }));
-            page.items.retain(|i| matches!(i, Item::Text(_)));
-            assert!(!page.items.is_empty() && !lines.items.is_empty());
-            let (text, arrows) = (ink(&page)?, ink(&lines)?);
-            assert!(!text.partial && !arrows.partial);
-            if let Some(k) = text
-                .pixmap
-                .pixels()
-                .iter()
-                .zip(arrows.pixmap.pixels())
-                .position(|(t, l)| t.alpha() > 12 && l.alpha() > 12)
-            {
-                collisions.push(format!(
-                    "{} caption touches connector at {},{}",
-                    model.name,
-                    k % w as usize,
-                    k / w as usize
-                ));
-            }
+            collisions.extend(labels::label_issues(&session));
         }
     }
     assert!(collisions.is_empty(), "{}", collisions.join("\n"));
