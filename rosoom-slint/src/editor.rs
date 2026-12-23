@@ -364,13 +364,12 @@ impl Editor {
     fn selection(&self) -> Selection {
         if let Some(n) = self.node() {
             let b = n.bounds;
-            let rotatable = if n.is_official_logo() {
+            let rotatable = if n.group || n.is_official_logo() {
                 let selected: std::collections::HashSet<_> =
                     self.cursor.nodes.iter().copied().collect();
-                self.active()
-                    .nodes
-                    .iter()
-                    .find(|node| selected.contains(&node.id) && !node.is_official_logo())
+                self.active().nodes.iter().find(|node| {
+                    selected.contains(&node.id) && !node.group && !node.is_official_logo()
+                })
             } else {
                 Some(n)
             };
@@ -547,7 +546,7 @@ impl Editor {
             }
             selection.mixed_angle = members
                 .iter()
-                .any(|n| !n.is_official_logo() && n.rotation_deg != selection.angle);
+                .any(|n| !n.group && !n.is_official_logo() && n.rotation_deg != selection.angle);
             selection.mixed_width = members.iter().any(|n| n.bounds.w != first.bounds.w);
             selection.mixed_height = members.iter().any(|n| n.bounds.h != first.bounds.h);
             if let Some(b) = page.selection_bounds(&self.cursor.nodes) {
@@ -1034,7 +1033,7 @@ impl Editor {
             if self.cursor.nodes.contains(&n.id) || self.active().layers[n.layer].hidden {
                 continue;
             }
-            let t = n.bounds;
+            let t = rosoom_core::edit::rotated_aabb(n.bounds, n.rotation_deg);
             for (i, (v, len, w, size)) in [(b.x, b.w, t.x, t.w), (b.y, b.h, t.y, t.h)]
                 .into_iter()
                 .enumerate()
@@ -1145,7 +1144,7 @@ impl Editor {
                         if !shift {
                             let bounds = self
                                 .active()
-                                .selection_bounds(&self.cursor.nodes)
+                                .visible_selection_bounds(&self.cursor.nodes)
                                 .context("selection")?;
                             self.cursor.drag = Some(Drag {
                                 origin: p,
@@ -2017,8 +2016,15 @@ fn editor_internal(
                 if let Some(d) = s.cursor.drag {
                     let b = s.guided(&w, d, (x, y));
                     let mut selection = w.get_selection();
-                    selection.left = b.x;
-                    selection.top = b.y;
+                    if d.handle == (0., 0.) {
+                        if let Some(bounds) = s.active().selection_bounds(&s.cursor.nodes) {
+                            selection.left = bounds.x + (b.x - d.bounds.x);
+                            selection.top = bounds.y + (b.y - d.bounds.y);
+                        }
+                    } else {
+                        selection.left = b.x;
+                        selection.top = b.y;
+                    }
                     w.set_selection(selection);
                     if d.handle == (0., 0.) {
                         if w.get_drag_box().w == 0. {

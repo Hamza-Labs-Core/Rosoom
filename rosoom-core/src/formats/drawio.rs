@@ -1429,7 +1429,11 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     cell_label(c).is_empty() && !st.contains_key("rotation"),
                     "unsupported group content"
                 );
-                if field(geom, "width").is_none() || field(geom, "height").is_none() {
+                if ["width", "height"].iter().any(|k| {
+                    field(geom, k)
+                        .and_then(|v| num(v).ok())
+                        .is_none_or(|x| x <= 0.)
+                }) {
                     simplified = true;
                     continue;
                 }

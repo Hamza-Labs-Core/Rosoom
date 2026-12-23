@@ -54,11 +54,17 @@ impl DiagramPage {
     }
 
     pub fn selection_bounds(&self, ids: &[u64]) -> Option<Box2> {
+        self.bounds_for(ids, |n| n.bounds)
+    }
+    pub fn visible_selection_bounds(&self, ids: &[u64]) -> Option<Box2> {
+        self.bounds_for(ids, |n| rotated_aabb(n.bounds, n.rotation_deg))
+    }
+    fn bounds_for(&self, ids: &[u64], bounds: impl Fn(&DiagramNode) -> Box2) -> Option<Box2> {
         let ids: HashSet<_> = ids.iter().copied().collect();
         self.nodes
             .iter()
             .filter(|n| ids.contains(&n.id))
-            .map(|n| n.bounds)
+            .map(bounds)
             .reduce(|a, b| {
                 let x = a.x.min(b.x);
                 let y = a.y.min(b.y);
@@ -75,6 +81,8 @@ impl DiagramPage {
         let mut keep = self.below(ids.to_vec());
         keep.extend(ids);
         let mut p = self.clone();
+        // Standalone fragments have no original XML overlay to restore pictures or HTML.
+        p.origin = Default::default();
         p.nodes.retain(|n| keep.contains(&n.id));
         ensure!(
             p.nodes.len() == keep.len()
@@ -174,12 +182,27 @@ impl DiagramSession {
         if ids.is_empty() {
             return Ok(());
         }
-        let fragment = self.pages.get(page).context("page")?.fragment(ids, None)?;
-        let edges: HashSet<_> = fragment.edges.iter().map(|e| e.id).collect();
-        self.delete_nodes(
-            page,
-            &fragment.nodes.iter().map(|n| n.id).collect::<Vec<_>>(),
-        )?;
+        let p = self.pages.get(page).context("page")?;
+        let mut removed: HashSet<_> = ids.iter().copied().collect();
+        let roots = p
+            .nodes
+            .iter()
+            .filter(|n| removed.contains(&n.id) && n.frame.is_none())
+            .map(|n| n.id)
+            .collect();
+        removed.extend(p.below(roots));
+        let edges: HashSet<_> = p
+            .edges
+            .iter()
+            .filter(|e| {
+                p.layers[e.layer].editable()
+                    && [e.from_node, e.to_node]
+                        .iter()
+                        .all(|v| v.is_some_and(|(id, _)| removed.contains(&id)))
+            })
+            .map(|e| e.id)
+            .collect();
+        self.delete_nodes(page, ids)?;
         self.pages[page].edges.retain(|e| !edges.contains(&e.id));
         Ok(())
     }
@@ -211,29 +234,56 @@ impl DiagramSession {
     }
 
     pub fn move_selection(&mut self, page: usize, ids: &[u64], dx: f32, dy: f32) -> Result<()> {
+        if let [id] = ids {
+            return self.move_node(page, *id, dx, dy);
+        }
         let p = self.pages.get(page).context("page")?;
-        let wanted: HashSet<_> = ids.iter().copied().collect();
-        let mut moves = Vec::new();
+        let mut moving: HashSet<_> = ids.iter().copied().collect();
+        ensure!(
+            !moving.is_empty() && moving.len() == ids.len(),
+            "invalid selection"
+        );
+        moving.extend(p.below(ids.to_vec()));
+        let positions: HashMap<_, _> = p
+            .nodes
+            .iter()
+            .filter(|n| moving.contains(&n.id))
+            .map(|n| (n.id, n.bounds))
+            .collect();
+        ensure!(positions.len() == moving.len(), "missing selection");
+        let mut delta = Movement::default();
+        let mut moves = HashMap::new();
         for (i, n) in p
             .nodes
             .iter()
             .enumerate()
-            .filter(|(_, n)| wanted.contains(&n.id))
+            .filter(|(_, n)| moving.contains(&n.id))
         {
             ensure!(!n.locked && p.layers[n.layer].editable(), "locked node");
             let mut b = n.bounds;
             b.x += dx;
             b.y += dy;
             validate_box(b)?;
-            moves.push((i, b));
+            let (parent, local) = if let Some(parent) = n.group_id.and_then(|id| positions.get(&id))
+            {
+                (n.group_id, Some(n.relative_to(*parent)))
+            } else {
+                let parent = if n
+                    .group_id
+                    .is_some_and(|id| p.nodes.iter().any(|v| v.id == id && v.frame.is_none()))
+                {
+                    n.group_id
+                } else {
+                    p.container_except(b, n.layer, &moving)
+                };
+                (parent, n.local_after_move(b, parent))
+            };
+            delta.nodes.push((i, b, parent, local));
+            moves.insert(n.id, (dx, dy));
         }
-        ensure!(
-            !moves.is_empty() && moves.len() == ids.len(),
-            "invalid selection"
-        );
-        let next = p.translated(&moves)?;
-        self.checkpoint();
-        self.pages[page] = next;
+        p.moved_edges(&mut delta, &moves, &positions)?;
+        let bytes = delta.swap(&mut self.pages[page]);
+        self.record(bytes, Some(Change::Move(page, delta)));
         Ok(())
     }
 

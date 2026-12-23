@@ -186,7 +186,7 @@ pub(crate) fn port_exit_dir(rx: f32, ry: f32, rot_deg: f32) -> Option<PortDir> {
 }
 
 /// Axis-aligned bounding box enclosing `b` after rotating by `rot_deg` around its center.
-pub(crate) fn rotated_aabb(b: Box2, rot_deg: f32) -> Box2 {
+pub fn rotated_aabb(b: Box2, rot_deg: f32) -> Box2 {
     if rot_deg.abs() <= 0.01 {
         return b;
     }
@@ -1903,7 +1903,7 @@ impl DiagramSession {
                     page.layers[n.layer].editable() && !n.locked,
                     "node is locked"
                 );
-                if !n.is_official_logo() {
+                if !n.group && !n.is_official_logo() {
                     positions.push(i);
                 }
             }
@@ -2655,6 +2655,16 @@ impl DiagramPage {
                 delta.nodes.push((i, b, n.group_id, local));
             }
         }
+        self.moved_edges(&mut delta, &moves, &positions)?;
+        Ok(delta)
+    }
+
+    fn moved_edges(
+        &self,
+        delta: &mut Movement,
+        moves: &HashMap<u64, (f32, f32)>,
+        positions: &HashMap<u64, Box2>,
+    ) -> Result<()> {
         for (i, e) in self.edges.iter().enumerate() {
             if ![e.group_id, e.from_node.map(|t| t.0), e.to_node.map(|t| t.0)]
                 .into_iter()
@@ -2664,12 +2674,12 @@ impl DiagramPage {
                 continue;
             }
             let mut updated = e.clone();
-            Self::translate_edge(&mut updated, &moves, &positions)?;
+            Self::translate_edge(&mut updated, moves, positions)?;
             if updated != *e {
                 delta.edges.push((i, updated));
             }
         }
-        Ok(delta)
+        Ok(())
     }
 
     /// Apply one coherent edit so selected frames and their descendants travel once.

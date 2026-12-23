@@ -1198,3 +1198,32 @@ fn right_click_preserves_selection_and_menu_availability() {
     assert!(!ui.invoke_action_enabled(4));
     assert!(ui.invoke_action_enabled(5));
 }
+
+#[test]
+fn rotated_guides_use_visible_edges_on_both_sides() {
+    let ui = window();
+    for (x, y) in [("20", "50"), ("150", "250")] {
+        ui.invoke_insert(0);
+        for (field, value) in [
+            (Field::X, x),
+            (Field::Y, y),
+            (Field::Width, "80"),
+            (Field::Height, "40"),
+        ] {
+            ui.invoke_edit(field, value.into());
+        }
+    }
+    ui.invoke_edit(Field::Rotation, "90".into());
+    ui.invoke_pointer(Gesture::Down, 60., 70., false);
+    ui.invoke_pointer(Gesture::Drag, 111., 70., false);
+    assert!(ui.get_guide_x() < 0.);
+    ui.invoke_pointer(Gesture::Drag, 129., 70., false);
+    assert!((ui.get_guide_x() - 170.).abs() < 0.01);
+    ui.invoke_pointer(Gesture::Up, 129., 70., false);
+    assert!((ui.get_selection().left - 90.).abs() < 0.01);
+    ui.invoke_pointer(Gesture::Down, 190., 270., false);
+    ui.invoke_pointer(Gesture::Drag, 191., 270., false);
+    assert!((ui.get_guide_x() - 170.).abs() < 0.01);
+    ui.invoke_pointer(Gesture::Up, 191., 270., false);
+    assert!((ui.get_selection().left - 150.).abs() < 0.01);
+}
