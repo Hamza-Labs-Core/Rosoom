@@ -1320,6 +1320,12 @@ fn direction(st: &Style) -> Option<bool> {
     }
 }
 
+/// What the file holds around its pages, for the writer.
+pub(crate) fn around(bytes: &[u8]) -> Result<crate::preserve::Around> {
+    let doc = document_xml(std::str::from_utf8(bytes)?)?;
+    crate::preserve::Around::capture(doc.root_element())
+}
+
 /// Reuse the bounded XML/decompression path, but retain cell IDs and attachments
 /// that would otherwise be lost when lowering to display items.
 pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {

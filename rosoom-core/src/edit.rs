@@ -857,6 +857,7 @@ struct Snapshot {
 #[derive(Clone, Debug)]
 pub struct DiagramSession {
     pages: Vec<DiagramPage>,
+    pub(crate) around: crate::preserve::Around,
     next_id: u64,
     revision: u64,
     next_revision: u64,
@@ -886,6 +887,7 @@ impl DiagramSession {
                 nodes: Vec::new(),
                 edges: Vec::new(),
             }],
+            around: Default::default(),
             next_id: 2,
             revision: 0,
             next_revision: 1,
@@ -950,6 +952,7 @@ impl DiagramSession {
             session.next_id += (page.nodes.len() + page.edges.len()) as u64;
         }
         session.import_simplified = simplified;
+        session.around = crate::formats::drawio::around(bytes)?;
         session.pages = pages;
         Ok(session)
     }
@@ -959,6 +962,17 @@ impl DiagramSession {
         self.pages.iter().any(|p| {
             p.nodes.iter().any(|n| n.lost_formatting) || p.edges.iter().any(|e| e.lost_formatting)
         })
+    }
+    /// The shapes and lines whose label lost its formatting to an edit.
+    pub fn plain_labels(&self) -> std::collections::HashSet<u64> {
+        let pages = self.pages.iter();
+        pages
+            .flat_map(|p| {
+                let nodes = p.nodes.iter().filter(|n| n.lost_formatting).map(|n| n.id);
+                let edges = p.edges.iter().filter(|e| e.lost_formatting).map(|e| e.id);
+                nodes.chain(edges)
+            })
+            .collect()
     }
     pub fn import_simplified(&self) -> bool {
         self.import_simplified

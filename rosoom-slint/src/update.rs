@@ -856,7 +856,10 @@ impl UpdateHost for EditorWindow {
         self.get_dirty()
     }
     fn has_open_dialog(&self) -> bool {
-        self.get_dialog_open() || self.get_confirm_close() || !self.get_link_prompt().is_empty()
+        self.get_dialog_open()
+            || self.get_confirm_close()
+            || !self.get_link_prompt().is_empty()
+            || !self.get_save_warning().is_empty()
     }
     fn has_save_dialog(&self) -> bool {
         self.get_dialog_open()
@@ -876,6 +879,7 @@ impl UpdateHost for EditorWindow {
     fn show_save_question(&self) {
         self.set_dialog_open(false);
         self.set_link_prompt(Default::default());
+        self.set_save_warning(Default::default());
         self.set_opening(false);
         self.set_asking_update(true);
         self.set_confirm_close(true);
