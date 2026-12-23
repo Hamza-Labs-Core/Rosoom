@@ -101,6 +101,23 @@ class CompareTests(unittest.TestCase):
         self.assertLess(metrics["colour"], 60.0)
         self.assertEqual(metrics["line_paths"], 100.0)
 
+    def test_resampled_thin_lines_keep_their_colour(self) -> None:
+        def lines(rows):
+            image = np.full((160, 260, 3), 255, dtype=np.uint8)
+            for top in range(20, 140, 24):
+                for i, color in enumerate(rows):
+                    image[top + i, 20:240] = color
+            return image
+
+        crisp = lines([(0, 0, 0)])
+        # One black pixel as draw.io's picture has it.
+        soft = lines([(237, 237, 237), (27, 27, 27), (237, 237, 237)])
+        red = lines([(255, 0, 0)])
+        metrics, _ = compare.score_pair(crisp, crisp, soft, soft, crisp, soft)
+        self.assertGreater(metrics["colour"], 85.0)
+        metrics, _ = compare.score_pair(red, red, soft, soft, red, soft)
+        self.assertLess(metrics["colour"], 65.0)
+
     def test_transform_drawio_xml_compressed_and_plain(self) -> None:
         model = (
             '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
