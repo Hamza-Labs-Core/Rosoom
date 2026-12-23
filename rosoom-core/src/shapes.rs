@@ -351,7 +351,8 @@ pub(crate) fn plain(raw: &str) -> bool {
             | "rounded=1;whiteSpace=wrap;html=1;"
     )
 }
-pub(crate) fn key(raw: &str) -> &str {
+/// Normalize a saved style to its library key.
+pub fn key(raw: &str) -> &str {
     let first = raw.split(';').next().unwrap_or("");
     match raw
         .rsplit(';')

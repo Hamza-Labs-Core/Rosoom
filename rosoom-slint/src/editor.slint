@@ -12,6 +12,7 @@ import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
 export { ViewerWindow } from "viewer-window.slint";
 
+export struct ShapeTile { key:string, label:string, art:image, top:int, col:int }
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
@@ -218,6 +219,97 @@ component Inspector inherits Rectangle {
     }
 }
 
+component ShapeShelf inherits Rectangle {
+    in property <[ShapeTile]> rows;
+    in property <[CloudGroup]> groups;
+    in property <int> total;
+    in property <bool> enabled;
+    in-out property <string> query;
+    private property <int> current: -1;
+    callback focused(bool);
+    callback search(string);
+    callback insert(string);
+    callback drop-shape(string,length,length);
+
+    function reveal(i:int) {
+        if root.rows.length == 0 {return;}
+        root.current = clamp(i,0,root.rows.length - 1);
+        let top = root.rows[root.current].top * 1px;
+        if top + grid.content-y < 0px {grid.content-y = -top;}
+        if top + grid.content-y + 80px > grid.height {grid.content-y = grid.height - top - 80px;}
+    }
+
+    Rectangle {
+        height:34px; background:Look.field; border-width:1px; border-radius:6px;
+        border-color:find.has-focus ? Tokens.focus : Look.field-border;
+        find := TextInput {
+            init => {self.focus();}
+            enabled:root.enabled; x:8px; width:parent.width - 16px;
+            color:Tokens.ink; font-size:13px; vertical-alignment:center;
+            text <=> root.query; horizontal-alignment:Tokens.rtl ? right : left;
+            accessible-label:Tokens.rtl ? "البحث في الأشكال" : "Search shapes";
+            edited => {root.current = -1;grid.content-y=0px;root.search(self.text);}
+            changed has-focus => {root.focused(self.has-focus);}
+            accepted => {if root.rows.length>0 {root.insert(root.rows[max(0,root.current)].key);root.current=-1;grid.content-y=0px;}}
+            key-pressed(e) => {
+                if e.text==Key.DownArrow {root.reveal(root.current + 1);return accept;}
+                if e.text==Key.UpArrow {root.reveal(root.current - 1);return accept;}
+                return reject;
+            }
+        }
+        if find.text=="": Text {
+            x:12px;width:parent.width - 24px;text:find.accessible-label;color:Tokens.ink-body;
+            horizontal-alignment:Tokens.rtl ? right : left;vertical-alignment:center;font-size:12px;
+        }
+    }
+    grid := Flickable {
+        y:42px;height:parent.height - self.y - 8px;content-width:self.width;content-height:max(self.height,root.total * 1px);
+        if root.rows.length==0: Caption {height:34px;text:Tokens.rtl ? "لا توجد نتائج" : "No matches";}
+        for g in root.groups: Caption {y:g.top * 1px;height:34px;width:grid.width;text:g.label;}
+        for row[i] in root.rows: Rectangle {
+            width:94px;height:80px;x:(Tokens.rtl ? 2 - row.col : row.col)*100px;y:row.top * 1px;
+            background:hit.has-hover ? Tokens.control : Look.field;
+            border-width:1px;border-radius:6px;
+            border-color:focus.has-focus || (find.has-focus && i==root.current) ? Tokens.focus : hit.has-hover ? Tokens.border-control : Look.field-border;
+            accessible-role:button;accessible-label:row.label;
+            accessible-action-default => {if root.enabled {root.insert(row.key);}}
+            Image {source:row.art;x:19px;y:4px;width:56px;height:42px;image-fit:contain;}
+            Text {x:3px;y:46px;width:parent.width - 6px;height:31px;text:row.label;
+                color:Tokens.ink;font-size:10.5px;wrap:word-wrap;horizontal-alignment:center;vertical-alignment:center;}
+            focus := FocusScope {
+                enabled:root.enabled;
+                changed has-focus => {if self.has-focus {root.reveal(i);}}
+                key-pressed(e) => {
+                    if e.text==Key.Return || e.text==" " {root.insert(row.key);return accept;}
+                    return reject;
+                }
+            }
+            hit := TouchArea {
+                enabled:root.enabled; mouse-cursor:pointer;
+                private property <bool> tracking;
+                pointer-event(e) => {
+                    if e.kind==PointerEventKind.down && e.button==PointerEventButton.left {self.tracking=true;}
+                    if e.kind==PointerEventKind.cancel {self.tracking=false;}
+                    if e.kind==PointerEventKind.up && e.button==PointerEventButton.left && self.tracking {
+                        self.tracking=false;
+                        if abs(self.mouse-x - self.pressed-x)<5px && abs(self.mouse-y - self.pressed-y)<5px {
+                            root.insert(row.key);
+                        } else {
+                            root.drop-shape(row.key,self.absolute-position.x+self.mouse-x,self.absolute-position.y+self.mouse-y);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if grid.content-height > grid.height: Rectangle {
+        x:Tokens.rtl ? -8px : parent.width + 4px; width:4px;
+        height:max(24px,grid.height * (grid.height / grid.content-height));
+        y:grid.y + (grid.height - self.height) * clamp(-grid.content-y / max(1px,grid.content-height - grid.height),0,1);
+        border-radius:2px;background:Tokens.border-control;
+    }
+}
+
 export component EditorWindow inherits Window {
     title: "رسوم · Rosoom";
     icon: @image-url("../../assets/logo.png");
@@ -353,6 +445,20 @@ export component EditorWindow inherits Window {
     private property <bool> page-tab;
     in-out property <int> picture-background;
     in-out property <bool> cloud-open;
+    in-out property <bool> library-open;
+    in-out property <string> shape-query;
+    in property <[ShapeTile]> shape-tiles;
+    in property <[CloudGroup]> shape-groups;
+    in property <int> shape-height;
+    callback search-shapes(string);
+    callback remember-shape(string);
+    callback place-shape(string,bool,float,float);
+    public function show-library(shapes:bool) {
+        root.page-tab=false;
+        root.library-open=shapes;
+        root.cloud-open=true;
+        if shapes {root.search-shapes(root.shape-query);} else {root.search-cloud(root.cloud-query);}
+    }
     private property <bool> has-cloud-focus;
     in-out property <string> cloud-query;
     in-out property <int> cloud-filter;
@@ -372,7 +478,7 @@ export component EditorWindow inherits Window {
     function close-cloud() {
         root.cancel-set();
         if root.provider < 0 {
-            root.cloud-open = false;
+            root.cloud-open = false;root.library-open=false;root.has-cloud-focus=false;
             root.focus-editor();
         } else {
             root.provider = -1;
@@ -390,7 +496,7 @@ export component EditorWindow inherits Window {
     callback write-file(string,bool);
     public function toggle-language() { root.rtl = !root.rtl; root.refresh-language(); }
     callback refresh-theme;
-    public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); if root.cloud-open {root.search-cloud(root.cloud-query);} }
+    public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); if root.cloud-open {root.show-library(root.library-open);} }
     public function toggle-rail() { root.rail-open = !root.rail-open; }
     public function toggle-inspector() { if !root.update-installing && root.flush() { root.inspector-open = !root.inspector-open; } }
     public function focus-editor() {
@@ -407,7 +513,7 @@ export component EditorWindow inherits Window {
         if !root.flush() { return false; }
         return !root.has-composition;
     }
-    changed rtl => { root.refresh-language(); if root.cloud-open {root.search-cloud(root.cloud-query);} }
+    changed rtl => { root.refresh-language(); if root.cloud-open {root.show-library(root.library-open);} }
     changed dialog-open => {
         if !self.dialog-open {
             root.dialog-composing = false;
@@ -749,8 +855,8 @@ export component EditorWindow inherits Window {
                                 x:root.rtl ? 48px : 12px; y:10px; width:126px; height:30px;
                                 text:root.rtl ? "الأشكال الهندسية" : "Shapes";
                                 accessible-role:button; accessible-label:root.rtl ? "مكتبة الأشكال" : "Shape library";
-                                accessible-action-default => {root.page-tab = false;}
-                                TouchArea { mouse-cursor:MouseCursor.pointer; clicked => {root.page-tab = false;} }
+                                accessible-action-default => {root.show-library(true);}
+                                TouchArea { mouse-cursor:MouseCursor.pointer; clicked => {root.show-library(true);} }
                             }
                             if !root.cloud-open: IconButton { x:root.rtl ? 12px : 144px; y:10px; checked:root.page-tab; icon:NavIcons.thumbnails; text:root.rtl ? "الصفحات" : "Pages"; clicked => {root.page-tab = !root.page-tab;} }
                             if !root.page-tab && !root.cloud-open: Flickable {
@@ -764,11 +870,10 @@ export component EditorWindow inherits Window {
                                 Preset { x:root.rtl ? 12px : 97px; y:180px; width:77px; index:7; label:root.rtl ? "رابط" : "Link"; selected:root.connecting; clicked => {root.command(Command.connect);} }
                                 Caption { x:12px; y:286px; width:162px; text:root.rtl ? "الطبقات" : "Layers"; }
                                 IconButton { x:root.rtl ? 12px : 144px; y:278px; size:30px; icon:DiagramIcons.add-layer; text:root.rtl ? "إضافة طبقة" : "Add layer"; clicked => {root.layer-action(root.layers.length,0,"");} }
-                                Tool {
-                                    x:12px; width:162px; y:240px;
-                                    label:root.rtl ? "رموز السحابة" : "Cloud signs"; ghost:true;
-                                    enabled:!root.update-installing;
-                                    clicked => { root.cloud-open = true; root.search-cloud(root.cloud-query); }
+                                for title[i] in [root.rtl ? "كل الأشكال" : "All shapes", root.rtl ? "السحابة" : "Cloud"]: Tool {
+                                    x:12px + (root.rtl ? 1 - i : i) * 85px; width:77px; y:240px;
+                                    label:title; quiet:true; ghost:true; enabled:!root.update-installing;
+                                    clicked => { root.show-library(i==0); }
                                 }
                                 for l[i] in root.layers: Rectangle {
                                     x:12px; y:316px + i * 40px; width:162px; height:32px;
@@ -806,10 +911,27 @@ export component EditorWindow inherits Window {
                             if root.cloud-open: Rectangle {
                                 x:12px; width:parent.width - 24px;
                                 for tab-name[i] in [root.rtl ? "الأشكال" : "Shapes",root.rtl ? "السحابة" : "Cloud"]: Tool {
-                                    y:10px;x:(root.rtl ? 1 - i : i)*148px;width:144px;tab:true;active:i==1;
-                                    label:tab-name;clicked => {if i==0 {root.close-cloud();}}
-                                    if i==1: Rectangle {height:2px;y:parent.height - 2px;background:Tokens.accent;}
+                                    y:10px;x:(root.rtl ? 32px : 0px) + (root.rtl ? 1 - i : i)*132px;width:128px;tab:true;active:(i==0)==root.library-open;
+                                    label:tab-name;clicked => {root.show-library(i==0);}
+                                    if (i==0)==root.library-open: Rectangle {height:2px;y:parent.height - 2px;background:Tokens.accent;}
                                 }
+                                IconButton { x:root.rtl ? 0px : parent.width - self.width; y:10px; icon:AppIcons.close; text:root.rtl ? "إغلاق المكتبة" : "Close library"; clicked => {root.close-cloud();} }
+                                if root.library-open: ShapeShelf {
+                                    y:50px; height:parent.height - self.y;
+                                    query <=> root.shape-query; rows:root.shape-tiles; groups:root.shape-groups; total:root.shape-height;
+                                    enabled:!root.update-installing;
+                                    search(text) => {root.search-shapes(text);}
+                                    focused(value) => {root.has-cloud-focus=value;}
+                                    insert(key) => {root.place-shape(key,false,0,0);}
+                                    drop-shape(key,x,y) => {
+                                        let dx=x - stage.absolute-position.x;
+                                        let dy=y - stage.absolute-position.y;
+                                        if dx>=0px && dx<stage.width && dy>=0px && dy<stage.height {
+                                            root.place-shape(key,true,(x - root.sheet-x)/1px/root.scale,(y - root.sheet-y)/1px/root.scale);
+                                        }
+                                    }
+                                }
+                                if !root.library-open: Rectangle {
                                 Rectangle {
                                     y:50px;height:34px;background:Look.field;border-width:1px;border-radius:6px;border-color:query.has-focus ? Tokens.focus : Look.field-border;
                                     query := TextInput {
@@ -874,6 +996,7 @@ export component EditorWindow inherits Window {
                                     y:signs.y + (signs.height - self.height) * clamp(-signs.content-y / max(1px,signs.content-height - signs.height),0,1);
                                     border-radius:2px; background:Tokens.border-control;
                                 }
+                            }
                             }
                             if root.page-tab: Flickable {
                                 y: 51px; height: parent.height - 101px; content-width: self.width; content-height: max(self.height,root.pages.length * 40px + 20px);

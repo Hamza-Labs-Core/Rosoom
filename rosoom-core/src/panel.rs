@@ -47,6 +47,21 @@ fn aliases(key: &str) -> &'static str {
         _ => "",
     }
 }
+pub fn group_name(group: &str, rtl: bool) -> &str {
+    if !rtl {
+        return group;
+    }
+    match group {
+        "General" => "عام",
+        "Flowchart" => "مخططات التدفق",
+        "Callouts" => "وسائل الشرح",
+        "Network" => "الشبكات",
+        "Containers" => "الحاويات",
+        "Tables" => "الجداول",
+        _ => group,
+    }
+}
+
 pub fn search<'a>(
     query: &str,
     group: Option<&str>,
@@ -71,7 +86,12 @@ pub fn search<'a>(
     let mut rows: Vec<_> = LIBRARY
         .iter()
         .filter(|e| !matches!(e.key, "tableRow" | "flexArrow"))
-        .filter(|e| matches(e.group, &[e.en, e.ar, e.key, e.group, aliases(e.key)]))
+        .filter(|e| {
+            matches(
+                e.group,
+                &[e.en, e.ar, e.key, group_name(e.group, true), aliases(e.key)],
+            )
+        })
         .map(Row::Shape)
         .collect();
     for &icon in icons {

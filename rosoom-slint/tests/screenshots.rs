@@ -8,7 +8,7 @@
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use rosoom_slint::{Gesture, editor, viewer};
 use slint::platform::WindowEvent;
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize};
+use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
 use std::{path::Path, time::Duration};
 
 fn save(ui: &impl ComponentHandle, path: &Path) {
@@ -346,4 +346,52 @@ fn cloud_panel() {
         std::fs::remove_file(path).unwrap();
     }
     std::fs::remove_dir(work).unwrap();
+}
+
+#[test]
+#[ignore = "writes bilingual shape library previews"]
+fn shape_library() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            if !dark {
+                file.push("light");
+            }
+            let ui = editor(Some(&file.join(name))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            ui.invoke_show_library(true);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-shapes-{theme}.png")),
+            );
+            let q = if rtl { "مخطط" } else { "flowchart" };
+            for c in q.chars() {
+                ui.window()
+                    .dispatch_event(WindowEvent::KeyPressed { text: c.into() });
+                ui.window()
+                    .dispatch_event(WindowEvent::KeyReleased { text: c.into() });
+            }
+            assert_eq!(ui.get_shape_query().as_str(), q);
+            assert!(ui.get_shape_tiles().row_count() >= 8);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-shapes-search-{theme}.png")),
+            );
+            ui.hide().unwrap();
+        }
+    }
 }
