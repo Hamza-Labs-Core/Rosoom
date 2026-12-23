@@ -131,6 +131,7 @@ jobs:
             ${{ runner.temp }}/website/editor-??-compact-*.png
             ${{ runner.temp }}/website/update-*.png
             ${{ runner.temp }}/website/dark-page-*.png
+            ${{ runner.temp }}/website/about-*.png
           if-no-files-found: error
 
       - name: Capture editor in Arabic and English
@@ -166,17 +167,18 @@ jobs:
           cp rosoom-slint/tests/speed.rs "$RUNNER_TEMP/before/rosoom-slint/tests/speed.rs"
           build() {
             cargo test --release --locked -p rosoom-slint --test speed --no-run --message-format=json \
-              | jq -r 'select(.reason == "compiler-artifact" and .target.name == "speed") | .executable'
+              | jq -r 'select(.reason == "compiler-artifact" and .target.name == "speed") | if .fresh then error("not built again") else .executable end'
           }
           set -o pipefail
-          after=$(build)
-          before=$(cd "$RUNNER_TEMP/before" && build)
-          echo "AFTER=$after" >> "$GITHUB_ENV"
-          echo "BEFORE=$before" >> "$GITHUB_ENV"
+          cp "$(build)" "$RUNNER_TEMP/speed-after"
+          # The libraries are the same, so build only Rosoom itself again.
+          cargo clean --release -p rosoom-core -p rosoom-render -p rosoom-sets -p rosoom-slint
+          export CARGO_TARGET_DIR="$PWD/target"
+          cp "$(cd "$RUNNER_TEMP/before" && build)" "$RUNNER_TEMP/speed-before"
       - name: Compare
         run: |
           set -o pipefail
-          python3 tools/speed/compare.py "$BEFORE" "$AFTER" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/speed/compare.py "$RUNNER_TEMP/speed-before" "$RUNNER_TEMP/speed-after" | tee -a "$GITHUB_STEP_SUMMARY"
 
   fuzz:
     runs-on: ubuntu-latest

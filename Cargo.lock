@@ -4338,7 +4338,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4361,7 +4361,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4374,7 +4374,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-sets"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "anyhow",
  "rosoom-core",
@@ -4386,7 +4386,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "anyhow",
  "arboard",
