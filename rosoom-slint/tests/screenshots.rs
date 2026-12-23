@@ -245,6 +245,9 @@ fn check_detail_pixels(ui: &rosoom_slint::EditorWindow) {
     );
 }
 
+#[path = "../../rosoom-core/tests/support/labels.rs"]
+mod labels;
+
 fn init_renderer() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
         i_slint_backend_testing::TestingBackendOptions {
@@ -304,6 +307,10 @@ fn cloud_panel() {
         ui.invoke_pointer(Gesture::Up, x, y, false);
         assert_eq!(ui.get_selection().label.as_str(), "Pod 01");
         ui.set_cloud_open(true);
+        // The editor registers its Alexandria faces at startup. Verify the actual
+        // capture document here as well as the unmodified files in render tests.
+        let issues = labels::label_issues(&doc);
+        assert!(issues.is_empty(), "{}", issues.join("\n"));
         // Keep both outer borders visible in the 900 px canvas.
         ui.set_zoom(0.75);
         for (theme, dark) in [("dark", true), ("light", false)] {

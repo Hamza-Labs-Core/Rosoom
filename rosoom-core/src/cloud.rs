@@ -280,7 +280,8 @@ fn cloud_panel() {
     assert!(reopened.to_document().is_ok());
 }
 
-pub(crate) fn from_style(raw: &str) -> Option<&'static Icon> {
+/// Resolve a bundled Kubernetes resource from its saved draw.io style.
+pub fn from_style(raw: &str) -> Option<&'static Icon> {
     let field = |prefix: &str| raw.split(';').rev().find_map(|kv| kv.strip_prefix(prefix));
     if let Some(path) = field("image=").and_then(|s| s.strip_prefix("img/lib/kubernetes/")) {
         let code = path.rsplit('/').next()?.strip_suffix(".svg")?;

@@ -384,6 +384,12 @@ impl Editor {
                 w: b.w,
                 h: b.h,
                 official_logo: rotatable.is_none(),
+                resource_type: n
+                    .cloud_style
+                    .as_deref()
+                    .and_then(rosoom_core::cloud::from_style)
+                    .map(|icon| format!("Kubernetes · {}", icon.en).into())
+                    .unwrap_or_default(),
                 angle: rotatable.map_or(0., |node| node.rotation_deg),
                 label: n.label.as_str().into(),
                 rtl: label_rtl(n.rtl, &n.label),

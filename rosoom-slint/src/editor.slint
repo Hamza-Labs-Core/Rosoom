@@ -25,7 +25,7 @@ export struct PointView { x: float, y: float, length: float, angle: float }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
     dark-preview:bool, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float, curved:bool, dashed:bool,
-    node: bool, edge: bool, text-box: bool, official-logo: bool, left: float, top: float, w: float, h: float, angle: float,
+    node: bool, edge: bool, text-box: bool, official-logo: bool, resource-type:string, left: float, top: float, w: float, h: float, angle: float,
     label: string, rtl: bool, fill: color, stroke: color, ink: color, weight: float,
     start-arrow: bool, end-arrow: bool, start-kind: int, end-kind: int
 }
@@ -121,7 +121,7 @@ component Inspector inherits Rectangle {
                 padding: 12px; spacing: 8px;
                 Caption { text:Tokens.rtl ? "الخصائص" : "Properties"; }
                 PropertyRow { caption:Tokens.rtl ? "النوع" : "Type";
-                    value:root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text"][root.item.kind]; }
+                    value:root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text"][root.item.kind]; }
                 outline-entry := Entry {
                     label:Tokens.rtl ? "لون الحد" : "Outline"; value:root.item.outline;
                     enabled:!root.frozen && !root.item.text-box && (root.item.node || root.item.edge);

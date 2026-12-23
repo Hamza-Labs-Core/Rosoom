@@ -964,6 +964,10 @@ fn only_official_logos_ignore_rotation_in_a_mixed_selection() {
     let ui = editor(Some(&path)).unwrap();
     click(&ui, x, y, false);
     assert!(ui.get_selection().official_logo);
+    assert_eq!(
+        ui.get_selection().resource_type.as_str(),
+        "Kubernetes · Pod"
+    );
     ui.invoke_edit(Field::Rotation, "30".into());
     assert_eq!(ui.get_selection().angle, 0.);
     click(&ui, a, b, false);
