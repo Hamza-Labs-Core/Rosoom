@@ -2551,7 +2551,7 @@ impl DiagramPage {
                 group_items.push(crate::cloud::place(
                     icon,
                     Box2::new(
-                        if rtl { b.x + b.w - 32. } else { b.x + 12. },
+                        if rtl { b.x + b.w - 31. } else { b.x + 11. },
                         b.y + 9.,
                         20.,
                         20.,
@@ -3326,7 +3326,10 @@ impl DiagramNode {
         let mut b =
             crate::cloud::caption(self.bounds, self.cloud_style.as_deref().unwrap_or_default());
         if b.y >= self.bounds.y && !self.label.trim().is_empty() {
-            b.y += self.font_size * 1.28;
+            b.y += crate::cloud::service_gap(
+                self.cloud_style.as_deref().unwrap_or_default(),
+                self.font_size,
+            );
         }
         b
     }
@@ -3340,7 +3343,7 @@ impl DiagramNode {
             let mut b = crate::cloud::caption(self.bounds, raw);
             if b.y < self.bounds.y && self.service_name().is_some() && !self.label.trim().is_empty()
             {
-                b.y -= self.font_size * 1.28;
+                b.y -= crate::cloud::service_gap(raw, self.font_size);
             }
             b
         } else if self.frame.is_some() {

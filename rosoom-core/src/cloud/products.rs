@@ -459,6 +459,16 @@ pub(crate) fn embedded_logo(raw: &str) -> bool {
         && raw.contains("image=data:image/")
         && product_key(raw).is_some_and(|(set, _)| set != "local")
 }
+// Rosoom placeholders stack the editable caption and the product name.
+// Leave room for Arabic marks while preserving imported stencil spacing.
+pub(crate) fn service_gap(raw: &str, size: f32) -> f32 {
+    if raw.contains("rosoomProduct=") {
+        size * 1.8
+    } else {
+        size * 1.28
+    }
+}
+
 pub(crate) fn service_name(raw: &str, label: &str) -> Option<String> {
     let (set, _) = product_key(raw)?;
     if has_product_picture(raw) || matches!(set, "kubernetes" | "local") {

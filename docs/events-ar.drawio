@@ -52,7 +52,7 @@
         <mxCell id="queue-dead" parent="1" edge="1" source="queue" target="dead" value="" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;dashed=1;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="dead-redrive" parent="1" edge="1" source="dead" target="redrive" value="فحص" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=rtl;dashed=1;">
+        <mxCell id="dead-redrive" parent="1" edge="1" source="dead" target="redrive" value="التحقق" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=rtl;dashed=1;">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="redrive-queue" parent="1" edge="1" source="redrive" target="queue" value="إعادة المحاولة" style="exitX=0.5;exitY=0;entryX=0.5;entryY=1;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=rtl;dashed=1;">

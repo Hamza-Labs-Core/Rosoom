@@ -721,7 +721,10 @@ fn model(
         };
         let mut service_bounds = bounds;
         if name.is_some() && !label.0.trim().is_empty() {
-            let gap = st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.) * 1.28;
+            let gap = crate::cloud::service_gap(
+                raw,
+                st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.),
+            );
             if bounds.y < b.y {
                 bounds.y -= gap;
             } else {

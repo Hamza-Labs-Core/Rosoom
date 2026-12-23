@@ -356,7 +356,7 @@ fn svg_view(
             let mut anchor = "middle";
             if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
                 let rtl = crate::edit::label_rtl(node.rtl, &node.label);
-                let x = if rtl { b.x + b.w - 32. } else { b.x + 12. };
+                let x = if rtl { b.x + b.w - 31. } else { b.x + 11. };
                 svg_logo(
                     &mut out,
                     &mut logos,
