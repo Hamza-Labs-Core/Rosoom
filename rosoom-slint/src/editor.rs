@@ -1315,6 +1315,7 @@ fn editor_internal(
         0,
     )?;
     install_chrome(&ui);
+    ui.set_kubernetes_license(include_str!("../../packaging/KUBERNETES-LICENSE.txt").into());
     ui.global::<TextOps>()
         .on_splice_preedit(|base, preedit, anchor, cursor| {
             splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()

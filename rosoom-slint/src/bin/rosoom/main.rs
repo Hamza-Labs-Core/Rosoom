@@ -116,6 +116,76 @@ fn document_read_limit() {
 fn read_file(path: &Path) -> Result<Vec<u8>> {
     rosoom_core::read_document(path)
 }
+
+/// What a start of the app asks for. The shortcut passes no argument, and a
+/// file opened from the desktop passes its path alone: both are for editing.
+#[derive(Debug, PartialEq)]
+enum Start {
+    Edit(Option<PathBuf>),
+    Snapshot {
+        file: PathBuf,
+        output: PathBuf,
+        dark: bool,
+    },
+}
+
+fn start(args: impl Iterator<Item = std::ffi::OsString>) -> Start {
+    let mut args = args.peekable();
+    let edit = args.next_if(|a| a == "edit" || a == "--edit").is_some();
+    let file = args.next().map(PathBuf::from);
+    match (file, args.next()) {
+        (Some(file), Some(output)) if !edit => Start::Snapshot {
+            file,
+            output: output.into(),
+            dark: args.next().is_some(),
+        },
+        (file, _) => Start::Edit(file),
+    }
+}
+
+/// The window a document is opened in.
+enum Opened {
+    Editor(rosoom_slint::EditorWindow),
+    /// Only for a drawing the editor cannot take, with the reason shown.
+    Viewer(rosoom_slint::ViewerWindow),
+}
+
+impl Opened {
+    fn run(self) -> Result<()> {
+        // The window outlives the terminal the app was started from.
+        console::detach();
+        match self {
+            Self::Editor(ui) => ui.run()?,
+            Self::Viewer(ui) => ui.run()?,
+        }
+        Ok(())
+    }
+}
+
+fn open(file: Option<&Path>) -> Result<Opened> {
+    let error = match rosoom_slint::editor(file) {
+        Ok(ui) => return Ok(Opened::Editor(ui)),
+        Err(error) => error,
+    };
+    let file = file.context("Unable to open Rosoom / تعذّر فتح رسوم")?;
+    let named = || format!("Unable to open {} / تعذّر فتح الملف", file.display());
+    // A drawing the editor cannot take is still shown.
+    let Ok(doc) = read_file(file).and_then(|bytes| rosoom_core::parse(&bytes)) else {
+        return Err(error).with_context(named);
+    };
+    tracing::warn!(%error, "the editor cannot take this drawing; showing it");
+    let ui = rosoom_slint::viewer_with_path(doc, Some(file.to_path_buf()))?;
+    ui.set_status(
+        if ui.get_rtl() {
+            "للعرض فقط: يحتوي هذا المخطط على أجزاء لا يستطيع رسوم تحريرها."
+        } else {
+            "View only: this diagram has parts Rosoom cannot edit."
+        }
+        .into(),
+    );
+    Ok(Opened::Viewer(ui))
+}
+
 fn run() -> Result<()> {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "--kubernetes-license") {
@@ -125,32 +195,14 @@ fn run() -> Result<()> {
         );
         return Ok(());
     }
-    if args.peek().is_some_and(|a| a == "edit" || a == "--edit") {
-        args.next();
-        let input = args.next().map(PathBuf::from);
-        let ui = rosoom_slint::editor(input.as_deref())
-            .context("Unable to open editable diagram / تعذّر فتح الرسم للتحرير")?;
-        if input.is_none() {
-            ui.invoke_open_templates();
-        }
-        // The window outlives the terminal the app was started from.
-        console::detach();
-        ui.run()?;
-        return Ok(());
-    }
-    let mut bytes = vec![];
-    let opened_file = if let Some(file) = args.next() {
-        let file = PathBuf::from(file);
-        let named = || format!("Unable to open {}", file.display());
-        bytes = read_file(&file).with_context(named)?;
-        Some(file)
-    } else {
-        bytes.extend_from_slice(include_bytes!("../../../../docs/example.drawio"));
-        None
+    let (file, picture, snapshot_dark) = match start(args) {
+        Start::Edit(file) => return open(file.as_deref())?.run(),
+        Start::Snapshot { file, output, dark } => (file, Some(output), dark),
     };
+    let named = || format!("Unable to open {}", file.display());
+    let bytes = read_file(&file).with_context(named)?;
+    let opened_file = Some(file.clone());
     let doc = rosoom_core::parse(&bytes)?;
-    let picture = args.next().map(PathBuf::from);
-    let snapshot_dark = args.next().is_some();
     let install_dir = maktab_kit::update::default_install_dir("Rosoom").ok();
     if let Some(output) = picture.as_deref() {
         validate_snapshot_output(output, install_dir.as_deref())?;
@@ -186,6 +238,69 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shortcut_and_an_opened_file_start_the_editor() {
+        let start = |args: &[&str]| start(args.iter().map(std::ffi::OsString::from));
+        // What the shortcut, the desktop and a restart after an update pass.
+        assert_eq!(start(&[]), Start::Edit(None));
+        assert_eq!(start(&["a.drawio"]), Start::Edit(Some("a.drawio".into())));
+        assert_eq!(start(&["edit"]), Start::Edit(None));
+        assert_eq!(
+            start(&["--edit", "a.drawio"]),
+            Start::Edit(Some("a.drawio".into()))
+        );
+        assert_eq!(
+            start(&["a.drawio", "b.png", "dark"]),
+            Start::Snapshot {
+                file: "a.drawio".into(),
+                output: "b.png".into(),
+                dark: true
+            }
+        );
+
+        i_slint_backend_testing::init_no_event_loop();
+        assert!(matches!(open(None).unwrap(), Opened::Editor(_)));
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/example.drawio");
+        assert!(matches!(open(Some(&example)).unwrap(), Opened::Editor(_)));
+    }
+
+    /// Every diagram of the repository that can be shown opens in the editor.
+    #[test]
+    fn diagrams_that_can_be_shown_can_be_edited() {
+        fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                let name = entry.file_name();
+                if path.is_dir() {
+                    if name != "target" && name != ".git" {
+                        walk(&path, found)
+                    }
+                } else if path.extension().is_some_and(|e| e == "drawio") {
+                    found.push(path)
+                }
+            }
+        }
+        let mut found = vec![];
+        walk(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join(".."),
+            &mut found,
+        );
+        let shown = found.iter().filter_map(|p| Some((p, read_file(p).ok()?)));
+        let shown: Vec<_> = shown
+            .filter(|(_, b)| rosoom_core::parse(b).is_ok())
+            .collect();
+        assert!(!shown.is_empty());
+        let refused: Vec<_> = shown
+            .iter()
+            .filter_map(|(p, b)| {
+                let error = rosoom_core::edit::DiagramSession::from_drawio(b).err()?;
+                Some(format!("{}: {error:#}", p.display()))
+            })
+            .collect();
+        println!("{} shown, {} view only", shown.len(), refused.len());
+        assert!(refused.is_empty(), "{refused:#?}");
+    }
 
     #[test]
     fn snapshot_output_rejects_install_dir_and_existing_files() {
