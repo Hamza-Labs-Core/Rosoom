@@ -2498,9 +2498,9 @@ fn editor_internal(
         .choose_head(start, index));
     {
         // Every letter, so that whatever comes next puts the text on the line.
-        let state = state.clone();
+        let typed = state.clone();
         ui.on_typed(move |text| {
-            if let Ok(mut s) = state.try_borrow_mut()
+            if let Ok(mut s) = typed.try_borrow_mut()
                 && let Some(typing) = &mut s.cursor.typing
             {
                 typing.text = text.into();

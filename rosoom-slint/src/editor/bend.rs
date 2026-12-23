@@ -421,22 +421,8 @@ impl Editor {
     }
 
     fn show_routes(ui: &EditorWindow, routes: &[Route]) {
-        let points = routes.iter().flat_map(|r| line(&r.points));
         ui.set_label_boxes(Default::default());
-        ui.set_route(model(points));
+        let lines: Vec<_> = routes.iter().map(|r| r.points.as_slice()).collect();
+        connect::show_route(ui, &lines);
     }
-}
-
-/// A line as the stage draws it. The last point has no length, so that nothing
-/// joins it to the next line.
-pub(super) fn line(points: &[Point]) -> impl Iterator<Item = PointView> + '_ {
-    points.iter().enumerate().map(|(i, &(x, y))| {
-        let &(u, v) = points.get(i + 1).unwrap_or(&(x, y));
-        PointView {
-            x,
-            y,
-            length: (u - x).hypot(v - y),
-            angle: (v - y).atan2(u - x).to_degrees(),
-        }
-    })
 }

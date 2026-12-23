@@ -129,9 +129,9 @@ fn cell<'a>(xml: &'a str, id: &str) -> &'a str {
 
 #[test]
 fn labels_of_another_app_are_written_back_as_they_were() {
-    let s = DiagramSession::from_drawio(FILE.as_bytes()).unwrap();
+    let mut s = DiagramSession::from_drawio(FILE.as_bytes()).unwrap();
     assert_eq!(write_drawio(&s).unwrap(), FILE);
-    let edge = &s.pages()[0].edges[0];
+    let edge = s.pages()[0].edges[0].clone();
     assert_eq!(edge.labels.len(), 2);
     let place = edge.labels[0].place;
     assert_eq!(
@@ -140,7 +140,6 @@ fn labels_of_another_app_are_written_back_as_they_were() {
     );
 
     // Moving one leaves the other, and the look of the moved one, alone.
-    let mut s = s;
     let (e, many) = (edge.id, edge.labels[0].id);
     s.move_label(
         0,
@@ -243,7 +242,8 @@ fn every_arrowhead_survives_a_file() {
             };
             s.restyle(0, &[e], &[head]).unwrap();
         }
-        let stroke = &reopen(&s).pages()[0].edges[0].stroke;
+        let opened = reopen(&s);
+        let stroke = &opened.pages()[0].edges[0].stroke;
         assert_eq!((stroke.start_kind, stroke.end_kind), (kind, kind));
     }
 }
