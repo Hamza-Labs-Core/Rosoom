@@ -141,14 +141,16 @@ jobs:
               | jq -r 'select(.reason == "compiler-artifact" and .target.name == "speed") | .executable'
           }
           set -o pipefail
-          after=$(build)
-          before=$(cd "$RUNNER_TEMP/before" && build)
-          echo "AFTER=$after" >> "$GITHUB_ENV"
-          echo "BEFORE=$before" >> "$GITHUB_ENV"
+          cp "$(build)" "$RUNNER_TEMP/speed-after"
+          # The libraries are the same, so build only Rosoom itself again.
+          cargo clean --release -p rosoom-core -p rosoom-render -p rosoom-sets -p rosoom-slint
+          export CARGO_TARGET_DIR="$PWD/target"
+          cp "$(cd "$RUNNER_TEMP/before" && build)" "$RUNNER_TEMP/speed-before"
+          ! cmp -s "$RUNNER_TEMP/speed-before" "$RUNNER_TEMP/speed-after"
       - name: Compare
         run: |
           set -o pipefail
-          python3 tools/speed/compare.py "$BEFORE" "$AFTER" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/speed/compare.py "$RUNNER_TEMP/speed-before" "$RUNNER_TEMP/speed-after" | tee -a "$GITHUB_STEP_SUMMARY"
 
   fuzz:
     runs-on: ubuntu-latest
