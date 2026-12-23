@@ -772,16 +772,38 @@ impl Editor {
         };
         let (dx, dy) = offer.dir;
         let page = self.active();
-        let b = Box2::new(
-            (offer.at.0 + dx * w / 2. - w / 2.)
-                .min(page.width - w)
-                .max(0.),
-            (offer.at.1 + dy * h / 2. - h / 2.)
-                .min(page.height - h)
-                .max(0.),
-            w,
-            h,
-        );
+        let around = source.map(|n| rotated_aabb(n.bounds, n.rotation_deg));
+        let clear = |b: &Box2| {
+            around.is_none_or(|o| {
+                b.x >= o.x + o.w || o.x >= b.x + b.w || b.y >= o.y + o.h || o.y >= b.y + b.h
+            })
+        };
+        let place = |(x, y): Point, (dx, dy): Point| {
+            Box2::new(x + (dx - 1.) * w / 2., y + (dy - 1.) * h / 2., w, h)
+        };
+        let on_page = |b: Box2| {
+            Box2::new(
+                b.x.min(page.width - w).max(0.),
+                b.y.min(page.height - h).max(0.),
+                w,
+                h,
+            )
+        };
+        let asked = place(offer.at, (dx, dy));
+        // At the border of the page there may be no room on that side of the
+        // shape it comes from. Then it goes to another side, not on top.
+        let others = around.into_iter().flat_map(|o| {
+            let (cx, cy) = o.center();
+            SIDES.map(|((dx, dy), _)| {
+                let at = (cx + dx * (o.w / 2. + 80.), cy + dy * (o.h / 2. + 80.));
+                place(at, (dx, dy))
+            })
+        });
+        let b = std::iter::once(asked)
+            .chain(others)
+            .map(on_page)
+            .find(clear)
+            .unwrap_or(asked);
         let like = source.map(|n| n.id);
         if let Some((_, revision)) = offer.drawn
             && self.session.revision() == revision
@@ -804,7 +826,9 @@ impl Editor {
     pub(super) fn give_up(&mut self) -> bool {
         let c = &mut self.cursor;
         c.pick = None;
-        c.link.take().is_some()
+        // One press leaves the connector tool, also after the first shape.
+        std::mem::take(&mut c.connecting)
+            | c.link.take().is_some()
             | c.bend.take().is_some()
             | c.grip.take().is_some()
             | c.offer.take().is_some()
