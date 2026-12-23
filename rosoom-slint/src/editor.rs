@@ -1698,7 +1698,7 @@ fn editor_internal(
     }
     shape_window::wire(&ui);
     bind!(on_place_shape, |s, w, key, drag, x, y| s.place_shape(
-        w,
+        &w,
         &key,
         drag.then_some((x, y))
     ));

@@ -230,6 +230,7 @@ component ShapeShelf inherits Rectangle {
     callback search(string);
     callback insert(string);
     callback drop-shape(string,length,length);
+    callback drag-preview(image,length,length,bool);
 
     function reveal(i:int) {
         if root.rows.length == 0 {return;}
@@ -240,7 +241,7 @@ component ShapeShelf inherits Rectangle {
     }
 
     Rectangle {
-        height:34px; background:Look.field; border-width:1px; border-radius:6px;
+        x:0px; y:0px; width:parent.width; height:34px; background:Look.field; border-width:1px; border-radius:6px;
         border-color:find.has-focus ? Tokens.focus : Look.field-border;
         find := TextInput {
             init => {self.focus();}
@@ -258,13 +259,21 @@ component ShapeShelf inherits Rectangle {
             }
         }
         if find.text=="": Text {
-            x:12px;width:parent.width - 24px;text:find.accessible-label;color:Tokens.ink-body;
+            x:12px;width:parent.width - 24px;text:find.accessible-label;accessible-role:none;color:Tokens.ink-body;
             horizontal-alignment:Tokens.rtl ? right : left;vertical-alignment:center;font-size:12px;
         }
     }
     grid := Flickable {
+        mouse-drag-pan-enabled:false;
         y:42px;height:parent.height - self.y - 8px;content-width:self.width;content-height:max(self.height,root.total * 1px);
-        if root.rows.length==0: Caption {height:34px;text:Tokens.rtl ? "لا توجد نتائج" : "No matches";}
+        if root.rows.length==0: VerticalLayout {
+            y:32px; height:90px; spacing:8px;
+            Caption {text:Tokens.rtl ? "لم نعثر على أشكال" : "No shapes found"; horizontal-alignment:center;}
+            Text {text:Tokens.rtl ? "جرّب اسمًا آخر بالعربية أو الإنجليزية." : "Try another name in English or Arabic.";
+                color:Tokens.ink-body; font-size:12px; horizontal-alignment:center;}
+            HorizontalLayout {alignment:center; Tool {label:Tokens.rtl ? "مسح البحث" : "Clear search"; quiet:true; ghost:true;
+                clicked => {root.query="";root.current=-1;root.search("");find.focus();}}}
+        }
         for g in root.groups: Caption {y:g.top * 1px;height:34px;width:grid.width;text:g.label;}
         for row[i] in root.rows: Rectangle {
             width:94px;height:80px;x:(Tokens.rtl ? 2 - row.col : row.col)*100px;y:row.top * 1px;
@@ -274,7 +283,7 @@ component ShapeShelf inherits Rectangle {
             accessible-role:button;accessible-label:row.label;
             accessible-action-default => {if root.enabled {root.insert(row.key);}}
             Image {source:row.art;x:19px;y:4px;width:56px;height:42px;image-fit:contain;}
-            Text {x:3px;y:46px;width:parent.width - 6px;height:31px;text:row.label;
+            Text {x:3px;y:46px;width:parent.width - 6px;height:31px;text:row.label;accessible-role:none;
                 color:Tokens.ink;font-size:10.5px;wrap:word-wrap;horizontal-alignment:center;vertical-alignment:center;}
             focus := FocusScope {
                 enabled:root.enabled;
@@ -287,11 +296,16 @@ component ShapeShelf inherits Rectangle {
             hit := TouchArea {
                 enabled:root.enabled; mouse-cursor:pointer;
                 private property <bool> tracking;
+                moved => {
+                    if self.tracking && abs(self.mouse-x - self.pressed-x)>5px {
+                        root.drag-preview(row.art,self.absolute-position.x+self.mouse-x,self.absolute-position.y+self.mouse-y,true);
+                    }
+                }
                 pointer-event(e) => {
                     if e.kind==PointerEventKind.down && e.button==PointerEventButton.left {self.tracking=true;}
-                    if e.kind==PointerEventKind.cancel {self.tracking=false;}
+                    if e.kind==PointerEventKind.cancel {self.tracking=false;root.drag-preview(row.art,0px,0px,false);}
                     if e.kind==PointerEventKind.up && e.button==PointerEventButton.left && self.tracking {
-                        self.tracking=false;
+                        self.tracking=false;root.drag-preview(row.art,0px,0px,false);
                         if abs(self.mouse-x - self.pressed-x)<5px && abs(self.mouse-y - self.pressed-y)<5px {
                             root.insert(row.key);
                         } else {
@@ -480,6 +494,10 @@ export component EditorWindow inherits Window {
     private property <bool> page-tab;
     in-out property <int> picture-background;
     in-out property <bool> cloud-open;
+    private property <bool> shape-drag;
+    private property <image> shape-ghost;
+    private property <length> ghost-x;
+    private property <length> ghost-y;
     in-out property <bool> library-open;
     in-out property <string> shape-query;
     in property <[ShapeTile]> shape-tiles;
@@ -513,7 +531,7 @@ export component EditorWindow inherits Window {
     function close-cloud() {
         root.cancel-set();
         if root.provider < 0 {
-            root.cloud-open = false;root.library-open=false;root.has-cloud-focus=false;
+            root.cloud-open = false;root.shape-drag=false;root.library-open=false;root.has-cloud-focus=false;
             root.focus-editor();
         } else {
             root.provider = -1;
@@ -972,6 +990,9 @@ export component EditorWindow inherits Window {
                                     search(text) => {root.search-shapes(text);}
                                     focused(value) => {root.has-cloud-focus=value;}
                                     insert(key) => {root.place-shape(key,false,0,0);}
+                                    drag-preview(art,x,y,show) => {
+                                        root.shape-ghost=art; root.ghost-x=x; root.ghost-y=y; root.shape-drag=show;
+                                    }
                                     drop-shape(key,x,y) => {
                                         let dx=x - stage.absolute-position.x;
                                         let dy=y - stage.absolute-position.y;
@@ -1284,6 +1305,11 @@ export component EditorWindow inherits Window {
                         Tool { primary:true; enabled:root.design-ready && !root.update-installing; label:root.rtl ? "تطبيق" : "Apply"; clicked => {root.apply-design();} }
                     }
                 }
+            }
+            if root.shape-drag && root.library-open: Rectangle {
+                x:root.ghost-x - 34px;y:root.ghost-y - 26px;width:68px;height:52px;
+                background:Tokens.panel;border-color:Tokens.accent-ink;border-width:1px;border-radius:6px;opacity:0.85;
+                Image {x:2px;y:2px;width:64px;height:48px;source:root.shape-ghost;image-fit:contain;}
             }
             if root.confirm-close: Rectangle {
                 background: Tokens.scrim;

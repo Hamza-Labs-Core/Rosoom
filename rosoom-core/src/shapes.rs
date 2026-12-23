@@ -105,8 +105,8 @@ pub static LIBRARY: &[Entry] = &[
     Entry {
         key: "mxgraph.flowchart.terminator",
         group: "Flowchart",
-        en: "Start end",
-        ar: "بداية نهاية",
+        en: "Start / End",
+        ar: "بداية / نهاية",
         preset: "flowChartTerminator",
     },
     Entry {
@@ -140,7 +140,7 @@ pub static LIBRARY: &[Entry] = &[
     Entry {
         key: "mxgraph.flowchart.off_page_connector",
         group: "Flowchart",
-        en: "Off page connector",
+        en: "Off-page connector",
         ar: "موصل صفحة",
         preset: "flowChartOffpageConnector",
     },

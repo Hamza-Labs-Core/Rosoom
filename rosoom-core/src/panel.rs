@@ -36,7 +36,7 @@ fn aliases(key: &str) -> &'static str {
         "star" => "mxgraph.basic.star",
         "rectangle" => "box square rounded",
         "ellipse" => "circle oval",
-        "rhombus" => "flowchart decision",
+        "rhombus" => "flowchart decision مخططات التدفق قرار",
         "cylinder3" => "db storage database قاعدة بيانات",
         "umlActor" => "uml actor user stickman",
         "callout" => "speech bubble",
@@ -165,7 +165,13 @@ impl Row<'_> {
             "mxgraph.bpmn.event" | "mxgraph.bpmn.gateway2" | "star" => Box2::new(14., 6., 36., 36.),
             _ => Box2::new(7., 8., 50., 32.),
         };
-        for mut layer in geometry(&style(e.key), b)?.layers {
+        // The thumbnail is only 50 px wide. Preserve the default 30 px fold
+        // on full-size notes and the saved size on imported drawings.
+        let mut preview = style(e.key);
+        if e.key == "note" {
+            preview.push_str("size=12;");
+        }
+        for mut layer in geometry(&preview, b)?.layers {
             layer.fill = None;
             if let Some(s) = &mut layer.stroke {
                 s.width = 1.5;
@@ -191,6 +197,24 @@ impl Row<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bilingual_flowchart_search() {
+        let keys = |q: &str| {
+            search(q, None, &[], &[])
+                .into_iter()
+                .filter_map(|row| {
+                    if let Row::Shape(e) = row {
+                        Some(e.key)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys("flowchart"), keys("مخطط"));
+        assert_eq!(keys("decision"), vec!["rhombus"]);
+        assert_eq!(keys("قَرَار"), keys("decision"));
+    }
     #[test]
     fn search_never_loads_artwork() {
         let icon = Icon {
