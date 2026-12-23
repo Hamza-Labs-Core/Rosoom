@@ -1,8 +1,7 @@
 //! A cell that leaves a style key out looks as it does in draw.io, and a save
 //! still leaves the key out.
 use rosoom_core::{
-    Align, Anchor, Arrow, Color, Fill, Item, Stroke, TextBox, edit::DiagramSession,
-    write::write_drawio,
+    Arrow, Color, Fill, Item, Stroke, TextBox, edit::DiagramSession, write::write_drawio,
 };
 
 const BLACK: Color = [0, 0, 0, 255];
@@ -116,19 +115,8 @@ fn values_and_named_styles_still_win() {
     for look in looks(&file(r#" style="ellipse;fillColor=none;""#, "")) {
         assert_eq!(look.fill, None);
     }
-    for (style, align, anchor) in [
-        ("text;", Align::Left, Anchor::Top),
-        (
-            "text;align=center;verticalAlign=middle;",
-            Align::Center,
-            Anchor::Middle,
-        ),
-    ] {
-        for look in looks(&file(&format!(r#" style="{style}""#), "")) {
-            assert!(look.fill.is_none() && look.border.is_none(), "{style}");
-            assert_eq!(look.shape_text.align, align, "{style}");
-            assert_eq!(look.shape_text.anchor, anchor, "{style}");
-        }
+    for look in looks(&file(r#" style="text;""#, "")) {
+        assert!(look.fill.is_none() && look.border.is_none());
     }
 }
 

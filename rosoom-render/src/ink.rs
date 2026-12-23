@@ -102,7 +102,9 @@ fn items_bounds(
                     .as_ref()
                     .filter(|st| st.width > 0. && st.color[3] > 0)
                 {
-                    pad_rect(r, st.width * 0.5 + 1.0)
+                    // draw.io leaves whole pixels for the border.
+                    let half = st.width * 0.5;
+                    pad_rect(r, if marker_margin { half.ceil() } else { half } + 1.)
                 } else {
                     (!matches!(s.fill, None | Some(Fill::Solid([_, _, _, 0])))).then_some(r)
                 }

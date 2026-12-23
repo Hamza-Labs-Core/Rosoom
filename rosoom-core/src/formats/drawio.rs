@@ -145,7 +145,8 @@ mod sheet {
     pub const SHAPE_TEXT: f32 = 12.;
     pub const LINE_TEXT: f32 = 11.;
 
-    /// The styles that a cell names without a value, such as `text;`.
+    /// The styles that a cell names without a value, such as `blue;`. Alignment
+    /// is not here: Rosoom's own files count on `text;` being centred.
     pub fn named(name: &str) -> &'static [(&'static str, &'static str)] {
         macro_rules! paint {
             ($fill:literal, $end:literal, $line:literal) => {
@@ -157,9 +158,8 @@ mod sheet {
             };
         }
         match name {
-            "text" => &[("align", "left"), ("verticalAlign", "top")],
             "swimlane" => &[("fontStyle", "1")],
-            "label" => &[("fontStyle", "1"), ("align", "left")],
+            "label" => &[("fontStyle", "1")],
             "line" => &[("strokeWidth", "4")],
             _ => match name.strip_prefix("plain-").unwrap_or(name) {
                 "gray" => paint!("#F5F5F5", "#B3B3B3", "#666666"),
@@ -1373,11 +1373,8 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             if let Some(id) = cell_id(c) {
                 ensure!(indexed.insert(id, c).is_none(), "duplicate cell id");
             }
-            let st = if field(c, "vertex") == Some("1") {
-                shape_style(field(c, "style").unwrap_or_default())
-            } else {
-                style(field(c, "style").unwrap_or_default())
-            };
+            let raw = field(c, "style").unwrap_or_default();
+            let st = style(raw);
             for object in [c, wrapper(c)] {
                 ensure!(
                     layer
@@ -1407,6 +1404,10 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     && st.get("strokeWidth") != Some(&"0"))
                 || st.get("html") == Some(&"1")
                 || st.keys().any(|k| matches!(*k, "gradientColor" | "shadow"))
+                || raw
+                    .split(';')
+                    .flat_map(sheet::named)
+                    .any(|(k, _)| *k == "gradientColor")
                 || (!st.contains_key("rosoomFrame")
                     && st.get("align").is_some_and(|v| *v != "center"))
                 || (!st.contains_key("rosoomFrame")
