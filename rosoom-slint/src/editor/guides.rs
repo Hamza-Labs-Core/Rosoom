@@ -47,14 +47,10 @@ struct Row {
 }
 
 impl Row {
-    fn of(b: Bar, others: &[Box2], down: bool) -> Self {
+    /// `row` has the shapes that are beside `b`.
+    fn of(b: Bar, row: &[Bar]) -> Self {
         let middle = b.at + b.len / 2.;
-        let bars = || {
-            others
-                .iter()
-                .map(|o| Bar::of(*o, down))
-                .filter(|o| o.beside(b))
-        };
+        let bars = || row.iter().copied();
         let last = |limit: f32| {
             bars()
                 .filter(|o| o.end() <= limit)
@@ -152,8 +148,17 @@ pub(super) fn moved(mut b: Box2, others: &[Box2], pull: f32) -> Found {
         let i = usize::from(down);
         let own = Bar::of(b, down);
         let mut best = pull;
+        let mut row = Vec::new();
         for o in others {
-            for to in stops(Bar::of(*o, down)) {
+            let bar = Bar::of(*o, down);
+            if bar.beside(own) {
+                row.push(bar);
+            }
+            // Too far away for any of its lines.
+            if bar.at > own.end() + pull || bar.end() < own.at - pull {
+                continue;
+            }
+            for to in stops(bar) {
                 for from in stops(own) {
                     if (to - from).abs() < best {
                         best = (to - from).abs();
@@ -163,7 +168,7 @@ pub(super) fn moved(mut b: Box2, others: &[Box2], pull: f32) -> Found {
                 }
             }
         }
-        let row = Row::of(own, others, down);
+        let row = Row::of(own, &row);
         for place in row.places(own.len).into_iter().flatten() {
             if (place - own.at).abs() < best {
                 best = (place - own.at).abs();
@@ -297,11 +302,11 @@ impl Editor {
             return b;
         }
         let pull = PULL / ui.get_scale().max(0.05);
-        let others = self.bystanders();
+        let others = self.cursor.others.get_or_init(|| self.bystanders());
         let found = if moving {
-            moved(b, &others, pull)
+            moved(b, others, pull)
         } else {
-            resized(&d, b, &others, pull)
+            resized(&d, b, others, pull)
         };
         let b = found.b;
         let reach = |line: Option<(f32, Box2)>| line.map_or(b, |(_, o)| o);

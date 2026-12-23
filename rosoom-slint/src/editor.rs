@@ -198,6 +198,9 @@ struct Cursor {
     /// The shape the keyboard points at while connecting.
     pick: Option<u64>,
     drag: Option<Drag>,
+    /// The shapes that the dragged one can line up with. They stay where they
+    /// are during a drag, so they are looked up once.
+    others: std::cell::OnceCell<Vec<Box2>>,
     /// The picture being cropped.
     crop: Option<picture::Cropping>,
     marquee: Option<Point>,
@@ -1360,6 +1363,7 @@ impl Editor {
         let scale = ui.get_scale().max(0.05);
         let tolerance = 6. / scale;
         self.cursor.marquee = None;
+        self.cursor.others.take();
         self.cursor.duplicate = ui.get_duplicate_drag();
         let hit = self.session.hit_test_node(page, p.0, p.1);
         // A line drawn across a shape or inside a container can be picked there.
