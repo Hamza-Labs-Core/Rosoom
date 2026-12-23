@@ -72,7 +72,7 @@ pub(super) fn install(
         let _ = s.sync(&w);
         w.set_error(match error {
             Ok(()) => Default::default(),
-            Err(Some(message)) => message.into(),
+            Err(Some(message)) => message,
             Err(None) => crate::store::failure(rtl).into(),
         });
     });
