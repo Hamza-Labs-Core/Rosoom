@@ -858,7 +858,7 @@ impl UpdateHost for EditorWindow {
     fn has_open_dialog(&self) -> bool {
         self.get_dialog_open()
             || self.get_confirm_close()
-            || !self.get_link_prompt().is_empty()
+            || self.get_asking()
             || !self.get_save_warning().is_empty()
     }
     fn has_save_dialog(&self) -> bool {
