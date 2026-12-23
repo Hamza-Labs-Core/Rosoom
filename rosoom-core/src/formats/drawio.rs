@@ -583,7 +583,8 @@ fn edge_label(
         h = h.max(th);
     }
     let bounds = if sized {
-        Box2::new(a - w / 2., b - h / 2., w, h)
+        // draw.io puts the corner of such a label there.
+        Box2::new(a, b, w, h)
     } else {
         hung(&mut st, (a, b), (w, h))
     };
