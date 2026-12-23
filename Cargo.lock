@@ -3952,7 +3952,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-sets"
-version = "0.1.13"
+version = "0.1.16"
 dependencies = [
  "anyhow",
  "rosoom-core",
