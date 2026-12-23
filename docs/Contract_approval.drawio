@@ -18,13 +18,13 @@
         <mxCell id="n3" parent="1" vertex="1" style="rounded=1;absoluteArcSize=1;arcSize=20;html=0;fillColor=#FFFFFF;fontStyle=1;fontFamily=Alexandria;fontSize=18;strokeWidth=1.5;strokeColor=#4B5563;textDirection=ltr;" value="Legal review&#10;2 business days">
           <mxGeometry x="402" y="229" width="206" height="76" as="geometry" />
         </mxCell>
-        <mxCell id="n4" parent="1" vertex="1" style="rounded=1;absoluteArcSize=1;arcSize=20;html=0;fillColor=#FFFFFF;fontStyle=1;fontFamily=Alexandria;fontSize=18;strokeWidth=1.5;strokeColor=#4B5563;textDirection=ltr;" value="Budget check&#10;Cost centre 42">
+        <mxCell id="n4" parent="1" vertex="1" style="rounded=1;absoluteArcSize=1;arcSize=20;html=0;fillColor=#FFFFFF;fontStyle=1;fontFamily=Alexandria;fontSize=18;strokeWidth=1.5;strokeColor=#4B5563;textDirection=ltr;" value="Budget check&#10;Cost center 42">
           <mxGeometry x="402" y="395" width="206" height="76" as="geometry" />
         </mxCell>
         <mxCell id="n5" parent="1" vertex="1" style="rhombus;html=0;fillColor=#FFFFFF;fontStyle=1;fontFamily=Alexandria;fontSize=18;strokeWidth=2.5;strokeColor=#698EFF;textDirection=ltr;" value="Approve?">
           <mxGeometry x="112" y="282" width="164" height="136" as="geometry" />
         </mxCell>
-        <mxCell id="n6" parent="1" vertex="1" style="rounded=1;absoluteArcSize=1;arcSize=20;html=0;fillColor=#FFFFFF;fontStyle=1;fontFamily=Alexandria;fontSize=18;strokeWidth=1.5;strokeColor=#4B5563;textDirection=ltr;" value="Sign agreement&#10;Authorised signer">
+        <mxCell id="n6" parent="1" vertex="1" style="rounded=1;absoluteArcSize=1;arcSize=20;html=0;fillColor=#FFFFFF;fontStyle=1;fontFamily=Alexandria;fontSize=18;strokeWidth=1.5;strokeColor=#4B5563;textDirection=ltr;" value="Sign agreement&#10;Authorized signer">
           <mxGeometry x="91" y="562" width="206" height="76" as="geometry" />
         </mxCell>
         <mxCell id="n7" parent="1" vertex="1" style="rounded=1;absoluteArcSize=1;arcSize=20;html=0;fillColor=#FFFFFF;fontStyle=1;fontFamily=Alexandria;fontSize=18;strokeWidth=1.5;strokeColor=#4B5563;textDirection=ltr;" value="Send copies&#10;Both parties">

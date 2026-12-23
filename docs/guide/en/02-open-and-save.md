@@ -6,7 +6,7 @@
 2. Type to search in English or Arabic. Or choose a group: **All**, **Business**, **Technology** or **Planning**.
 3. Each card shows a preview. Choose a card to open it, or move to it with the arrow keys and press <kbd>Enter</kbd>.
 
-The templates include a blank diagram, a three-tier web app, Kubernetes orders, event processing, a hybrid network, a data pipeline, an organisation chart, a UML diagram, a database, a swimlane diagram, a flowchart, a message sequence, a mind map, a floor plan and a timeline.
+The templates include a blank diagram, a three-tier web app, Kubernetes orders, event processing, a hybrid network, a data pipeline, an organization chart, a UML diagram, a database, a swimlane diagram, a flowchart, a message sequence, a mind map, a floor plan and a timeline.
 
 If you have unsaved changes, Rosoom asks: *Discard unsaved changes and open template?* Choose **Discard changes** to open the template, or **Keep editing** to go back to your diagram.
 
@@ -49,7 +49,7 @@ If the computer stops during a save, Rosoom tells you the next time you open the
 
 Rosoom writes your changes into the draw.io file you opened, and keeps everything else, also the parts it does not show.
 
-Only **the formatting of a label** can be lost, when you change its words. Bold parts, colours, lists and links then become plain text. <kbd>Ctrl+S</kbd> asks first: *The text you edited will lose its formatting.*
+Only **the formatting of a label** can be lost, when you change its words. Bold parts, colors, lists and links then become plain text. <kbd>Ctrl+S</kbd> asks first: *The text you edited will lose its formatting.*
 
 ## Export a copy
 

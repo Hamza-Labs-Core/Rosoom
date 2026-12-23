@@ -8,12 +8,12 @@ Choose **Appearance** in the title bar. The window changes between light and dar
 
 ### The dark page
 
-In dark, a diagram without a background colour of its own is shown on a dark page. White shapes are shown dark, and text and lines that would be hard to read are shown lighter. Shapes with other colours, logos and pictures look as they were made.
+In dark, a diagram without a background color of its own is shown on a dark page. White shapes are shown dark, and text and lines that would be hard to read are shown lighter. Shapes with other colors, logos and pictures look as they were made.
 
 To see the page in white, press <kbd>Ctrl+Shift+9</kbd> or choose **White page** on the toolbar. Press the keys again, or choose **Dark page**, to go back. In a view-only drawing, the button is next to **Open**.
 
-- Only the view changes. Saved files, exports and copies keep the real colours.
-- A page with its own background colour keeps it, so the button is not available there.
+- Only the view changes. Saved files, exports and copies keep the real colors.
+- A page with its own background color keeps it, so the button is not available there.
 - The button is shown only in dark.
 - Rosoom does not remember the white page the next time you open it.
 
@@ -60,4 +60,4 @@ Click a link. Rosoom shows its whole address and asks: *Open this link in your b
 
 ## About Rosoom
 
-Run **About Rosoom** from the command field. The window shows the version and the licences Rosoom uses. To copy the version, choose **Copy version** next to it. Choose **Close**.
+Run **About Rosoom** from the command field. The window shows the version and the licenses Rosoom uses. To copy the version, choose **Copy version** next to it. Choose **Close**.
