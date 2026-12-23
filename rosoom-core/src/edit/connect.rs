@@ -68,8 +68,9 @@ const QUARTERS: [(f32, f32); 8] = [
 ];
 
 /// The border draw.io clips a connector to.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Border {
+    #[default]
     Box,
     Ellipse,
     Diamond,
@@ -135,9 +136,14 @@ impl Site {
         let border = if plain {
             Border::Box
         } else if n.source_style.is_empty() {
-            Border::of(n.kind.drawio_style())
+            match n.kind {
+                NodeKind::Ellipse => Border::Ellipse,
+                NodeKind::Diamond => Border::Diamond,
+                NodeKind::Parallelogram => Border::Drawn,
+                _ => Border::Box,
+            }
         } else {
-            Border::of(&n.source_style)
+            n.source_style.border()
         };
         let drawn = (border == Border::Drawn)
             .then(|| n.outline().ok())
@@ -190,6 +196,15 @@ impl Site {
 
     /// The side that faces a direction on the page.
     fn facing(&self, d: Point) -> Port {
+        // Most shapes stand straight, and a longer way across or down settles it.
+        if self.turn.abs() <= 0.01 && d.0.abs() != d.1.abs() {
+            return match (d.0.abs() > d.1.abs(), d.0 > 0., d.1 > 0.) {
+                (true, true, _) => Port::East,
+                (true, false, _) => Port::West,
+                (false, _, true) => Port::South,
+                (false, _, false) => Port::North,
+            };
+        }
         let c = self.b.center();
         SIDES
             .into_iter()
