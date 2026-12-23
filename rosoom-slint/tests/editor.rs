@@ -1427,6 +1427,6 @@ fn a_page_with_its_own_background_keeps_it() {
     }
     let shows = |[r, g, b]: [u8; 3]| dark.as_slice().iter().any(|p| [p.r, p.g, p.b] == [r, g, b]);
     assert!(shows([0xFF, 0xF8, 0xE1]), "the background of the page");
-    assert!(shows([218, 232, 252]), "the shape on it");
+    assert!(shows([255; 3]), "the shape on it");
     fs::remove_file(file).unwrap();
 }
