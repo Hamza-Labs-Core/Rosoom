@@ -1058,8 +1058,10 @@ pub(crate) fn canonical_page(
             edge_style = edge_style.replace("html=0;", "html=1;");
         }
         escape_xml_attr(edge.html_label.as_deref().unwrap_or(&edge.label), &mut out);
+        out.push_str("\" style=\"");
+        escape_xml_attr(&edge_style, &mut out);
         out.push_str(&format!(
-            "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
+            "\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
                  <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
         ));
         if let (None, Some((sx, sy))) = (
