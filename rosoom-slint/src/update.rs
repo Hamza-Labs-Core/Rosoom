@@ -5,14 +5,16 @@
 //! - Manual "Check for updates" from the command field and the About dialog
 //! - Quiet background scheduled checks (~5s after startup, then respecting `maktab_kit::update::Recheck`)
 //! - Cooperative cancellation with generation invalidation so stale/cancelled completions never apply
-//! - Hardened install handoff that flushes active edits/IME, freezes all mutations and close requests,
-//!   protects user diagrams inside the managed install directory, and revalidates state before exit
+//! - "Update now", which updates every open window and brings its diagram back. The windows agree
+//!   through `maktab_kit::update::peers`: each one asks about its unsaved changes, and nothing closes
+//!   until all of them have agreed
 
 use crate::{EditorWindow, UpdatePhase};
 use maktab_kit::update::{
     AuthenticodePolicy, Gate, Lang, RECHECK_TICK, Recheck, StagedUpdate, StatusState,
     TransferCause, TransferError, UpdateConfig, UpdateError, Updater, awake, clock, decode_hex,
-    random_sample, recover_interrupted_install, verifying_key_from_bytes,
+    peers::{self, Answer, Handoff, Initiator, Progress, Request, Stopped},
+    random_sample, recover_interrupted_install, reopen, verifying_key_from_bytes,
 };
 pub use maktab_kit::update::{InstallDirSafety, path_is_inside_dir, scan_install_dir_safety};
 use slint::ComponentHandle;
@@ -63,24 +65,11 @@ pub enum ManualCheckAction {
     BlockedInstalling,
 }
 
-/// Why an update handoff was blocked before exit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BlockReason {
-    /// Active unsaved changes, pending edit, active IME composition, or open edit dialog.
-    Dirty,
-    /// Currently open diagram resides inside the managed installation directory.
-    InstallDir,
-}
-
 /// Outcome of requesting an install handoff for the currently staged update.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HandoffDecision {
-    /// Safe to hand off the staged update to the platform installer.
+    /// Ask every window, then install the staged update.
     Proceed(StagedUpdate),
-    /// The active diagram has unsaved edits, active IME, or an open edit dialog.
-    BlockedDirty,
-    /// The currently open diagram lives inside the managed installation directory.
-    BlockedInstallDir,
     /// A check or install handoff is already in progress.
     Busy,
     /// No verified staged update is currently available.
@@ -122,16 +111,22 @@ pub trait UpdateBackend: Send + Sync + 'static {
         cancelled: &AtomicBool,
     ) -> Result<Option<StagedUpdate>, TransferError>;
 
-    /// Executes the platform installer handoff for `staged`.
-    fn handoff(
+    /// Asks every window through `initiator`, then installs `staged`. Tests
+    /// call [`Initiator::update`] here with an installer of their own.
+    fn install(
         &self,
-        config: &UpdateConfig,
+        initiator: &Initiator,
         staged: &StagedUpdate,
         lang: Lang,
-    ) -> Result<(), UpdateError>;
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(Progress),
+        check: &dyn Fn() -> Result<(), UpdateError>,
+    ) -> Result<Handoff<()>, Stopped> {
+        initiator.install(staged, lang, Path::new("rosoom"), cancel, progress, check)
+    }
 
-    /// Returns `true` if [`Self::handoff`] replaces the installation directory
-    /// in place before relaunching (macOS / Linux archive swap), or `false`
+    /// Returns `true` if [`Self::install`] replaces the installation directory
+    /// in place before restarting (macOS / Linux archive swap), or `false`
     /// when an external setup process waits for this process to exit first
     /// (Windows `maktab-setup --wait-pid`).
     fn handoff_replaces_in_place(&self) -> bool {
@@ -139,19 +134,7 @@ pub trait UpdateBackend: Send + Sync + 'static {
     }
 }
 
-struct ProductionUpdateBackend {
-    #[cfg(windows)]
-    active_setup: Mutex<Option<(String, std::process::Child)>>,
-}
-
-impl ProductionUpdateBackend {
-    fn new() -> Self {
-        Self {
-            #[cfg(windows)]
-            active_setup: Mutex::new(None),
-        }
-    }
-}
+struct ProductionUpdateBackend;
 
 impl UpdateBackend for ProductionUpdateBackend {
     fn check_and_stage(
@@ -162,23 +145,6 @@ impl UpdateBackend for ProductionUpdateBackend {
     ) -> Result<Option<StagedUpdate>, TransferError> {
         let updater = Updater::new(config.clone());
         updater.check_and_stage_with_cancel(asked, cancelled)
-    }
-
-    fn handoff(
-        &self,
-        config: &UpdateConfig,
-        staged: &StagedUpdate,
-        lang: Lang,
-    ) -> Result<(), UpdateError> {
-        let updater = Updater::new(config.clone());
-        #[cfg(windows)]
-        {
-            self.handoff_windows(&updater, staged, lang)
-        }
-        #[cfg(not(windows))]
-        {
-            run_platform_handoff(&updater, staged, lang)
-        }
     }
 
     fn handoff_replaces_in_place(&self) -> bool {
@@ -339,16 +305,6 @@ pub fn install_dir_save_error(rtl: bool) -> &'static str {
     }
 }
 
-fn install_dir_blocked_message(lang: Lang) -> String {
-    match lang {
-        Lang::Ar => "انقل ملفاتك أو احفظها خارج مجلد تثبيت «رسوم» قبل التحديث.".to_owned(),
-        Lang::En => {
-            "Move or save your files outside the Rosoom installation folder before updating."
-                .to_owned()
-        }
-    }
-}
-
 fn relaunch_failed_after_replacement_message(lang: Lang) -> String {
     match lang {
         Lang::Ar => {
@@ -361,12 +317,6 @@ fn relaunch_failed_after_replacement_message(lang: Lang) -> String {
     }
 }
 
-fn is_install_dir_user_file_refusal(message: &str) -> bool {
-    // Matches both singular ("user or modified file") and plural ("user or modified files")
-    // refusal messages from `maktab_kit::update`.
-    message.contains("user or modified file")
-}
-
 // Setup carries unowned entries over without following nested links.
 fn unsafe_install_root(dir: &std::path::Path) -> bool {
     use maktab_kit::update::owned_tree::{is_symlink_or_reparse, normalize_root_path};
@@ -376,9 +326,13 @@ fn unsafe_install_root(dir: &std::path::Path) -> bool {
     }
 }
 
-fn inspect_install_dir_safety(install_dir: &Path) -> Result<(), String> {
+/// The last look at the install folder before it is replaced. Setup and the
+/// archive both keep the user's own files in it, so those block nothing.
+fn check_install_dir(install_dir: &Path) -> Result<(), UpdateError> {
     if unsafe_install_root(install_dir) {
-        Err("invalid installation folder".to_owned())
+        Err(UpdateError::UnsafePath(
+            "invalid installation folder".to_owned(),
+        ))
     } else {
         Ok(())
     }
@@ -402,15 +356,18 @@ pub fn status_to_phase(status: &StatusState) -> UpdatePhase {
 }
 
 /// Pure, deterministic state machine for in-app update checks, background
-/// scheduling, dirty-document & install-dir handoff guards, and bilingual
-/// banner formatting.
+/// scheduling, the update of every window, and bilingual banner formatting.
 #[derive(Debug)]
 pub struct UpdateModel {
     config: UpdateConfig,
     recheck: Recheck,
     status: StatusState,
-    blocked_reason: Option<BlockReason>,
-    blocked_filename: Option<String>,
+    /// What "Update now" waits for in this window.
+    step: Option<Progress>,
+    /// Why the last "Update now" in this window did not happen.
+    stopped: Option<Stopped>,
+    /// Another window updates the app and this one agreed to close.
+    leaving: bool,
     staged: Option<StagedUpdate>,
     in_flight: Option<CheckKind>,
     downloading: bool,
@@ -431,8 +388,9 @@ impl UpdateModel {
             config,
             recheck: Recheck::new(),
             status: StatusState::Idle,
-            blocked_reason: None,
-            blocked_filename: None,
+            step: None,
+            stopped: None,
+            leaving: false,
             staged: None,
             in_flight: None,
             downloading: false,
@@ -472,6 +430,12 @@ impl UpdateModel {
         self.installing || self.status == StatusState::Closing
     }
 
+    /// Returns whether "Update now" still waits for the windows. Once it
+    /// replaces files it cannot be cancelled.
+    pub fn can_cancel_install(&self) -> bool {
+        self.installing && self.step != Some(Progress::Installing)
+    }
+
     /// Returns whether this process's installation directory was already
     /// replaced in place (macOS / Linux archive swap), disabling further
     /// checks or handoffs from this superseded process.
@@ -506,6 +470,14 @@ impl UpdateModel {
 
     /// Projects the current state into `UpdateBanner` properties.
     pub fn banner_view(&self) -> BannerView {
+        if self.leaving {
+            return BannerView {
+                phase: UpdatePhase::Closing,
+                message: self.config.format_status(&StatusState::Closing, self.lang),
+                version: String::new(),
+                busy: true,
+            };
+        }
         if self.dismissed || self.status == StatusState::Idle {
             return BannerView::hidden();
         }
@@ -522,19 +494,10 @@ impl UpdateModel {
                     | StatusState::Waiting(_)
                     | StatusState::Closing
             );
-        let message = match (&self.status, self.blocked_reason) {
-            (StatusState::Blocked, Some(BlockReason::InstallDir)) => {
-                match (&self.blocked_filename, self.lang) {
-                    (Some(name), Lang::En) => format!(
-                        "Save “{name}” outside the Rosoom installation folder, then try again."
-                    ),
-                    (Some(name), Lang::Ar) => {
-                        format!("احفظ «{name}» خارج مجلد تثبيت «رسوم» ثم أعد المحاولة.")
-                    }
-                    (None, _) => install_dir_blocked_message(self.lang),
-                }
-            }
-            (StatusState::RelaunchFailed, _) if self.replaced_in_place => {
+        let message = match (&self.status, self.step, &self.stopped) {
+            (StatusState::Closing, Some(step), _) => step.message(&self.config, self.lang),
+            (StatusState::Blocked, _, Some(why)) => why.message(&self.config, self.lang),
+            (StatusState::RelaunchFailed, ..) if self.replaced_in_place => {
                 relaunch_failed_after_replacement_message(self.lang)
             }
             _ => self.config.format_status(&self.status, self.lang),
@@ -542,6 +505,8 @@ impl UpdateModel {
         // The superseded process can't retry, so show a dismiss-only notice.
         let phase = if self.replaced_in_place && self.status == StatusState::RelaunchFailed {
             UpdatePhase::Latest
+        } else if self.can_cancel_install() {
+            UpdatePhase::Waiting
         } else {
             status_to_phase(&self.status)
         };
@@ -573,14 +538,14 @@ impl UpdateModel {
             );
             self.dismissed = false;
             self.dismissed_version = None;
-            self.blocked_reason = None;
+            self.stopped = None;
             self.last_error = None;
             self.status = StatusState::Available(staged.version.clone());
             return ManualCheckAction::RestoredAvailable;
         }
         self.dismissed = false;
         self.dismissed_version = None;
-        self.blocked_reason = None;
+        self.stopped = None;
         self.startup_check_pending = false;
         self.recheck.record_manual(now);
 
@@ -667,7 +632,7 @@ impl UpdateModel {
         self.downloading = false;
         self.startup_check_pending = false;
         self.last_error = None;
-        self.blocked_reason = None;
+        self.stopped = None;
         self.dismissed = false;
         self.status = StatusState::Idle;
         self.recheck.plan(now, TransferCause::Settled, sample);
@@ -697,7 +662,7 @@ impl UpdateModel {
                 let already_dismissed = kind == CheckKind::Background
                     && self.dismissed_version.as_deref() == Some(version.as_str());
                 self.staged = Some(staged);
-                self.blocked_reason = None;
+                self.stopped = None;
                 self.last_error = None;
                 self.status = StatusState::Available(version);
                 self.dismissed = already_dismissed;
@@ -705,7 +670,7 @@ impl UpdateModel {
             Ok(None) => {
                 self.recheck.plan(now, TransferCause::Settled, sample);
                 self.staged = None;
-                self.blocked_reason = None;
+                self.stopped = None;
                 self.last_error = None;
                 self.dismissed_version = None;
                 match kind {
@@ -724,7 +689,7 @@ impl UpdateModel {
                     tracing::info!("update check cancelled cleanly");
                     self.recheck.plan(now, TransferCause::Settled, sample);
                     self.last_error = None;
-                    self.blocked_reason = None;
+                    self.stopped = None;
                     self.dismissed = false;
                     self.status = StatusState::Idle;
                     return;
@@ -732,7 +697,7 @@ impl UpdateModel {
                 self.recheck.plan(now, transfer_err.cause, sample);
                 if transfer_err.error == UpdateError::BackgroundPaused {
                     self.last_error = None;
-                    self.blocked_reason = None;
+                    self.stopped = None;
                     self.dismissed = false;
                     self.status = StatusState::Paused;
                     return;
@@ -740,13 +705,13 @@ impl UpdateModel {
                 match kind {
                     CheckKind::Manual => {
                         self.dismissed = false;
-                        self.blocked_reason = None;
+                        self.stopped = None;
                         self.status = StatusState::Failed(transfer_err.error.message(self.lang));
                         self.last_error = Some(transfer_err.error);
                     }
                     CheckKind::Background => {
                         self.last_error = None;
-                        self.blocked_reason = None;
+                        self.stopped = None;
                         self.dismissed = false;
                         self.status = StatusState::Idle;
                     }
@@ -755,10 +720,9 @@ impl UpdateModel {
         }
     }
 
-    /// Attempts to begin install handoff for the staged update, refusing safely
-    /// if the active diagram has unsaved edits/IME/open dialogs or resides
-    /// inside the managed installation directory.
-    pub fn begin_handoff(&mut self, dirty: bool, in_install_dir: bool) -> HandoffDecision {
+    /// Begins the update of every window with the staged release. Unsaved
+    /// changes are no concern here: each window, this one included, is asked.
+    pub fn begin_handoff(&mut self) -> HandoffDecision {
         if self.replaced_in_place {
             return HandoffDecision::NoStagedUpdate;
         }
@@ -768,54 +732,37 @@ impl UpdateModel {
         let Some(staged) = self.staged.clone() else {
             return HandoffDecision::NoStagedUpdate;
         };
-        if in_install_dir {
-            self.dismissed = false;
-            self.last_error = None;
-            self.blocked_reason = Some(BlockReason::InstallDir);
-            self.status = StatusState::Blocked;
-            return HandoffDecision::BlockedInstallDir;
-        }
-        if dirty {
-            self.dismissed = false;
-            self.last_error = None;
-            self.blocked_reason = Some(BlockReason::Dirty);
-            self.status = StatusState::Blocked;
-            return HandoffDecision::BlockedDirty;
-        }
         self.installing = true;
         self.dismissed = false;
-        self.blocked_reason = None;
+        self.step = None;
+        self.stopped = None;
         self.last_error = None;
         self.status = StatusState::Closing;
         HandoffDecision::Proceed(staged)
     }
 
-    /// Aborts an in-progress exit if final pre-exit revalidation detects unsaved
-    /// changes, active IME composition, open dialogs, or an open file inside
-    /// the managed installation directory.
-    pub fn handoff_aborted_blocked(&mut self, reason: BlockReason) {
-        self.installing = false;
-        self.dismissed = false;
-        self.last_error = None;
-        self.blocked_reason = Some(reason);
-        self.status = StatusState::Blocked;
+    /// Records what the running update waits for.
+    pub fn handoff_progress(&mut self, step: Progress) {
+        if self.installing {
+            self.step = Some(step);
+        }
     }
 
-    /// Records that an in-place update replacement succeeded in this process.
-    /// Clears any staged update and disables further update checks or handoffs
-    /// from this superseded process.
-    pub fn handoff_completed(&mut self) {
-        self.installing = false;
-        self.in_flight = None;
-        self.downloading = false;
-        self.startup_check_pending = false;
-        self.staged = None;
-        self.replaced_in_place = true;
-        self.dismissed = true;
-        self.dismissed_version = None;
-        self.blocked_reason = None;
-        self.last_error = None;
-        self.status = StatusState::Idle;
+    /// Records why the update did not happen. The staged release is kept, so
+    /// the user can try again, unless this process has been replaced.
+    pub fn handoff_stopped(&mut self, why: Stopped, replaced_in_place: bool) {
+        match why {
+            Stopped::Failed(error) => {
+                self.handoff_failed_with_replacement(error, replaced_in_place)
+            }
+            why => {
+                self.installing = false;
+                self.dismissed = false;
+                self.last_error = None;
+                self.stopped = Some(why);
+                self.status = StatusState::Blocked;
+            }
+        }
     }
 
     /// Records a pre-replacement handoff failure without losing user state so
@@ -832,7 +779,7 @@ impl UpdateModel {
     pub fn handoff_failed_with_replacement(&mut self, error: UpdateError, replaced_in_place: bool) {
         self.installing = false;
         self.dismissed = false;
-        self.blocked_reason = None;
+        self.stopped = None;
         match error {
             UpdateError::LaunchFailed(_) => {
                 self.last_error = None;
@@ -845,11 +792,6 @@ impl UpdateModel {
                     self.dismissed_version = None;
                 }
                 self.status = StatusState::RelaunchFailed;
-            }
-            UpdateError::UnsafePath(ref msg) if is_install_dir_user_file_refusal(msg) => {
-                self.last_error = None;
-                self.blocked_reason = Some(BlockReason::InstallDir);
-                self.status = StatusState::Blocked;
             }
             other => {
                 self.status = StatusState::Failed(other.message(self.lang));
@@ -867,7 +809,7 @@ impl UpdateModel {
             return;
         }
         self.dismissed = true;
-        self.blocked_reason = None;
+        self.stopped = None;
         match &self.status {
             StatusState::Available(v) => {
                 self.dismissed_version = Some(v.clone());
@@ -890,8 +832,12 @@ impl UpdateModel {
 trait UpdateHost: ComponentHandle + 'static {
     fn is_rtl(&self) -> bool;
     fn is_dirty(&self) -> bool;
-    fn is_composing(&self) -> bool;
     fn has_open_dialog(&self) -> bool;
+    fn has_save_dialog(&self) -> bool;
+    /// Where the user is in the diagram, for [`restore_view`].
+    fn view(&self) -> String;
+    fn show_save_question(&self);
+    fn hide_save_question(&self);
     fn flush_before_update(&self) -> bool;
     fn set_installing(&self, installing: bool);
     fn restore_focus(&self);
@@ -909,11 +855,46 @@ impl UpdateHost for EditorWindow {
     fn is_dirty(&self) -> bool {
         self.get_dirty()
     }
-    fn is_composing(&self) -> bool {
-        self.get_has_composition()
-    }
     fn has_open_dialog(&self) -> bool {
-        self.get_dialog_open() || self.get_confirm_close() || self.get_asking()
+        self.get_dialog_open()
+            || self.get_confirm_close()
+            || self.get_asking()
+            || !self.get_save_warning().is_empty()
+    }
+    fn has_save_dialog(&self) -> bool {
+        self.get_dialog_open()
+    }
+    fn view(&self) -> String {
+        format!(
+            "{} {} {} {} {} {}",
+            self.get_page(),
+            self.get_zoom(),
+            self.get_pan_x(),
+            self.get_pan_y(),
+            self.get_dark(),
+            self.get_rtl()
+        )
+    }
+    fn show_save_question(&self) {
+        self.set_dialog_open(false);
+        self.set_link_prompt(Default::default());
+        self.set_save_warning(Default::default());
+        self.set_opening(false);
+        self.set_asking_update(true);
+        self.set_confirm_close(true);
+        // The user is in another window of the app.
+        use slint::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
+        self.window().with_winit_window(|window| {
+            window.set_minimized(false);
+            window.focus_window();
+            window.request_user_attention(Some(UserAttentionType::Informational));
+        });
+    }
+    fn hide_save_question(&self) {
+        if self.get_asking_update() {
+            self.set_asking_update(false);
+            self.set_confirm_close(false);
+        }
     }
     fn flush_before_update(&self) -> bool {
         self.invoke_flush_composition()
@@ -944,81 +925,18 @@ impl UpdateHost for EditorWindow {
     }
 }
 
+/// What the updater needs to know about the document of a window.
 pub(crate) struct HostGuards {
-    pub(crate) open_file_in_install_dir: Rc<dyn Fn() -> Option<PathBuf>>,
-    pub(crate) has_pending_edit: Rc<dyn Fn() -> bool>,
-    pub(crate) session_is_dirty: Rc<dyn Fn() -> bool>,
+    pub(crate) current_file: Box<dyn Fn() -> Option<PathBuf>>,
+    pub(crate) has_unsaved_changes: Box<dyn Fn() -> bool>,
+    pub(crate) is_dragging: Box<dyn Fn() -> bool>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PreExitOutcome {
-    AllowExit,
-    Abort(BlockReason, &'static str),
-}
-
-fn evaluate_pre_exit_guards(
-    guards_snapshot: Option<(bool, bool, bool)>,
-    install_dir: &Path,
-    ui_dirty: bool,
-    ui_composing: bool,
-    ui_dialog_open: bool,
-) -> (PreExitOutcome, Option<String>) {
-    let Some((open_in_install_dir, has_pending, session_dirty)) = guards_snapshot else {
-        return (
-            PreExitOutcome::Abort(BlockReason::Dirty, "handoff_aborted_missing_guards"),
-            Some("missing UI guards at pre-exit revalidation; failing closed".to_owned()),
-        );
-    };
-    let scan_err = inspect_install_dir_safety(install_dir).err();
-    if open_in_install_dir || scan_err.is_some() {
-        let detail = scan_err.unwrap_or_else(|| {
-            "currently open diagram lives inside managed installation directory".to_owned()
-        });
-        return (
-            PreExitOutcome::Abort(BlockReason::InstallDir, "handoff_aborted_install_dir"),
-            Some(detail),
-        );
-    }
-    if has_pending || session_dirty || ui_dirty || ui_composing || ui_dialog_open {
-        return (
-            PreExitOutcome::Abort(BlockReason::Dirty, "handoff_aborted_dirty"),
-            Some(
-                "pre-exit revalidation detected unsafe state; aborting close and unfreezing"
-                    .to_owned(),
-            ),
-        );
-    }
-    (PreExitOutcome::AllowExit, None)
-}
-
-fn evaluate_post_replacement_guards(
-    guards_snapshot: Option<(bool, bool, bool)>,
-    ui_dirty: bool,
-    ui_composing: bool,
-    ui_dialog_open: bool,
-) -> (PreExitOutcome, Option<String>) {
-    let Some((_open_in_install_dir, has_pending, session_dirty)) = guards_snapshot else {
-        return (
-            PreExitOutcome::Abort(
-                BlockReason::Dirty,
-                "handoff_post_replacement_missing_guards",
-            ),
-            Some(
-                "missing UI guards after in-place replacement; keeping window open without retryable update"
-                    .to_owned(),
-            ),
-        );
-    };
-    if has_pending || session_dirty || ui_dirty || ui_composing || ui_dialog_open {
-        return (
-            PreExitOutcome::Abort(BlockReason::Dirty, "handoff_post_replacement_dirty"),
-            Some(
-                "in-place replacement completed while editor has active unsaved state; unfreezing without retryable update"
-                    .to_owned(),
-            ),
-        );
-    }
-    (PreExitOutcome::AllowExit, None)
+/// An update waits for this window's answer.
+struct Asked {
+    answer: Answer,
+    /// The user has been asked about unsaved changes.
+    question: bool,
 }
 
 struct UpdateState {
@@ -1027,6 +945,9 @@ struct UpdateState {
     active_asked: Option<Arc<AtomicBool>>,
     active_cancelled: Option<Arc<AtomicBool>>,
     shutdown: Arc<AtomicBool>,
+    /// Ends the "Update now" of this window.
+    cancel_install: Arc<AtomicBool>,
+    /// This window agreed to close: no edits until the update lets it go.
     installing_flag: Arc<AtomicBool>,
     backend: Arc<dyn UpdateBackend>,
 }
@@ -1034,8 +955,8 @@ struct UpdateState {
 impl UpdateState {
     fn sync_ui<W: UpdateHost>(&mut self, ui: &W) {
         self.model.set_lang(Lang::from_rtl(ui.is_rtl()));
-        ui.set_installing(self.model.is_installing());
         ui.apply_update_banner(&self.model.banner_view());
+        ui.set_installing(self.installing_flag.load(Ordering::SeqCst));
     }
 
     fn recover_check_spawn_failure<W: UpdateHost>(&mut self, ui: Option<&W>, err: &std::io::Error) {
@@ -1067,13 +988,12 @@ impl UpdateState {
         version: &str,
         err: &std::io::Error,
     ) {
-        self.installing_flag.store(false, Ordering::SeqCst);
         let log_file = self.model.config().log_file.clone();
         log_update_event(
             log_file.as_deref(),
             "ERROR",
             "handoff_spawn_failed",
-            &format!("version={version} error={err}; unfreezing editor"),
+            &format!("version={version} error={err}"),
         );
         self.model.handoff_failed(UpdateError::LaunchFailed(format!(
             "failed to spawn update handoff thread: {err}"
@@ -1087,6 +1007,10 @@ struct UpdateRuntime<W: UpdateHost> {
     window: slint::Weak<W>,
     state: Arc<Mutex<UpdateState>>,
     guards: HostGuards,
+    /// Keeps this window known to updates started in other windows.
+    watch: RefCell<Option<peers::Watch>>,
+    asked: RefCell<Option<Asked>>,
+    asked_timer: slint::Timer,
     startup_timer: RefCell<Option<slint::Timer>>,
     timer: RefCell<Option<slint::Timer>>,
 }
@@ -1100,6 +1024,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                 cancelled.store(true, Ordering::SeqCst);
             }
             state.active_asked = None;
+            state.cancel_install.store(true, Ordering::SeqCst);
             log_update_event(
                 state.model.config().log_file.as_deref(),
                 "INFO",
@@ -1109,6 +1034,134 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         }
         *self.startup_timer.borrow_mut() = None;
         *self.timer.borrow_mut() = None;
+        self.asked_timer.stop();
+        self.asked.take();
+        self.watch.take();
+    }
+
+    /// Register this window for updates of the app, once.
+    fn initiator(self: &Rc<Self>) -> Option<Initiator> {
+        let mut watch = self.watch.borrow_mut();
+        if watch.is_none() {
+            let config = self.state.lock().ok()?.model.config().clone();
+            let weak = Rc::downgrade(self);
+            *watch = Some(peers::watch(&config, move |request| {
+                if let Some(rt) = weak.upgrade() {
+                    rt.answer_update(request);
+                }
+            }));
+        }
+        watch.as_ref().map(peers::Watch::initiator)
+    }
+
+    /// An update, started here or in another window, wants to close this one.
+    fn answer_update(self: &Rc<Self>, request: Request) {
+        match request {
+            Request::Prepare(answer) => {
+                *self.asked.borrow_mut() = Some(Asked {
+                    answer,
+                    question: false,
+                });
+                self.consider();
+                if self.asked.borrow().is_some() {
+                    let weak = Rc::downgrade(self);
+                    let often = Duration::from_millis(100);
+                    self.asked_timer
+                        .start(slint::TimerMode::Repeated, often, move || {
+                            if let Some(rt) = weak.upgrade() {
+                                rt.consider();
+                            }
+                        });
+                }
+            }
+            Request::Release => {
+                self.refuse_update();
+                self.freeze(false);
+            }
+            Request::Close => self.leave("closing for an update started in another window"),
+        }
+    }
+
+    /// Answer the update as soon as the diagram is saved or the user decided.
+    fn consider(&self) {
+        let Some(ui) = self.window.upgrade() else {
+            return;
+        };
+        let Some(asked_before) = self.asked.borrow().as_ref().map(|a| a.question) else {
+            self.asked_timer.stop();
+            return;
+        };
+        let waiting = asked_before && ui.has_open_dialog();
+        if waiting || (self.guards.is_dragging)() {
+            return;
+        }
+        // Half-typed text joins the diagram first. The name in a save dialog
+        // is no part of it.
+        let flushed = ui.flush_before_update() || ui.has_save_dialog();
+        if flushed && !ui.is_dirty() && !(self.guards.has_unsaved_changes)() {
+            self.agree_to_update();
+        } else if asked_before {
+            self.refuse_update();
+        } else {
+            if let Some(asked) = self.asked.borrow_mut().as_mut() {
+                asked.question = true;
+            }
+            ui.show_save_question();
+        }
+    }
+
+    /// The window may close. Its diagram comes back as it is on disk.
+    fn agree_to_update(&self) {
+        let Some(ui) = self.window.upgrade() else {
+            return;
+        };
+        if let Some(asked) = self.asked.take() {
+            self.asked_timer.stop();
+            ui.hide_save_question();
+            self.freeze(true);
+            let document = (self.guards.current_file)().map(|file| (file, ui.view()));
+            asked.answer.ready(document);
+        }
+    }
+
+    /// The user cancelled, or the update ended while the question was open.
+    fn refuse_update(&self) {
+        self.asked_timer.stop();
+        if let Some(asked) = self.asked.take() {
+            asked.answer.refuse();
+            if let Some(ui) = self.window.upgrade() {
+                ui.hide_save_question();
+            }
+        }
+    }
+
+    fn freeze(&self, frozen: bool) {
+        if let Some(ui) = self.window.upgrade()
+            && let Ok(mut state) = self.state.lock()
+        {
+            state.installing_flag.store(frozen, Ordering::SeqCst);
+            state.model.leaving = frozen && !state.model.is_installing();
+            state.sync_ui(&ui);
+        }
+    }
+
+    fn is_frozen(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|state| state.installing_flag.load(Ordering::SeqCst))
+    }
+
+    /// Close the window without asking anything.
+    fn leave(&self, why: &str) {
+        if let Ok(state) = self.state.lock() {
+            let log_file = state.model.config().log_file.clone();
+            log_update_event(log_file.as_deref(), "INFO", "handoff_succeeded", why);
+            state.shutdown.store(true, Ordering::SeqCst);
+        }
+        if let Some(ui) = self.window.upgrade() {
+            let _ = ui.hide();
+        }
+        let _ = slint::quit_event_loop();
     }
 
     fn spawn_check(&self, kind: CheckKind) {
@@ -1343,107 +1396,42 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         let Some(ui) = self.window.upgrade() else {
             return;
         };
-        let install_dir = {
-            let Ok(state) = self.state.lock() else {
-                return;
-            };
-            if state.model.is_installing()
-                || state.model.is_replaced_in_place()
-                || state.model.in_flight().is_some()
-            {
-                return;
-            }
-            state.model.config().install_dir.clone()
+        // Another window's update is already waiting for this one.
+        if self.is_frozen() || self.asked.borrow().is_some() {
+            return;
+        }
+        let Some(initiator) = self.initiator() else {
+            return;
         };
-        let flushed = ui.flush_before_update();
-        let open_in_install_dir = (self.guards.open_file_in_install_dir)();
-        let scan_err = inspect_install_dir_safety(&install_dir).err();
-        let in_install_dir = open_in_install_dir.is_some() || scan_err.is_some();
-        let has_pending = (self.guards.has_pending_edit)();
-        let session_dirty = (self.guards.session_is_dirty)();
-        let dirty = !flushed
-            || has_pending
-            || session_dirty
-            || ui.is_dirty()
-            || ui.is_composing()
-            || ui.has_open_dialog();
         let lang = Lang::from_rtl(ui.is_rtl());
-        let decision = {
+        let (staged, config, cancel, shutdown, backend) = {
             let Ok(mut state) = self.state.lock() else {
                 return;
             };
             state.model.set_lang(lang);
-            state.model.blocked_filename = open_in_install_dir
-                .as_deref()
-                .and_then(Path::file_name)
-                .map(|s| s.to_string_lossy().into_owned());
-            let decision = state.model.begin_handoff(dirty, in_install_dir);
-            let log_file = state.model.config().log_file.clone();
-            match &decision {
-                HandoffDecision::BlockedInstallDir => {
-                    let detail = scan_err.as_deref().unwrap_or(
-                        "currently open diagram lives inside managed installation directory",
-                    );
-                    log_update_event(
-                        log_file.as_deref(),
-                        "WARN",
-                        "handoff_blocked_install_dir",
-                        detail,
-                    );
-                }
-                HandoffDecision::BlockedDirty => {
-                    log_update_event(
-                        log_file.as_deref(),
-                        "WARN",
-                        "handoff_blocked_dirty",
-                        "active diagram has unsaved edits, pending input, IME composition, or open edit dialog",
-                    );
-                }
-                HandoffDecision::Proceed(staged) => {
-                    state.installing_flag.store(true, Ordering::SeqCst);
-                    log_update_event(
-                        log_file.as_deref(),
-                        "INFO",
-                        "handoff_started",
-                        &format!("version={} editor_frozen=true", staged.version),
-                    );
-                }
-                HandoffDecision::Busy | HandoffDecision::NoStagedUpdate => {}
-            }
-            state.sync_ui(&ui);
-            decision
-        };
-
-        let HandoffDecision::Proceed(staged) = decision else {
-            if matches!(
-                decision,
-                HandoffDecision::BlockedDirty | HandoffDecision::BlockedInstallDir
-            ) && !ui.has_open_dialog()
-            {
-                ui.restore_focus();
-            }
-            return;
-        };
-
-        let (config, shutdown, backend, weak_win, weak_state) = {
-            let Ok(state) = self.state.lock() else {
-                ui.set_installing(false);
-                ui.restore_focus();
+            let HandoffDecision::Proceed(staged) = state.model.begin_handoff() else {
                 return;
             };
+            state.cancel_install = Arc::new(AtomicBool::new(false));
+            log_update_event(
+                state.model.config().log_file.as_deref(),
+                "INFO",
+                "handoff_started",
+                &format!("version={}", staged.version),
+            );
+            state.sync_ui(&ui);
             (
+                staged,
                 state.model.config().clone(),
+                state.cancel_install.clone(),
                 state.shutdown.clone(),
                 state.backend.clone(),
-                self.window.clone(),
-                Arc::downgrade(&self.state),
             )
         };
-        let rt_weak = Rc::downgrade(self);
-        // Safe to capture a thread-local check handle via the UI thread: we pass
-        // a Send token and look up `HostGuards` on the UI event loop only.
-        let ui_rt_key = rt_weak.as_ptr() as usize;
-        let staged_version = staged.version.clone();
+
+        let weak_win = self.window.clone();
+        let weak_state = Arc::downgrade(&self.state);
+        let version = staged.version.clone();
         let spawn_result = std::thread::Builder::new()
             .name("rosoom-update-handoff".into())
             .spawn(move || {
@@ -1453,168 +1441,65 @@ impl<W: UpdateHost> UpdateRuntime<W> {
                     target = %staged.target
                 )
                 .entered();
-                if shutdown.load(Ordering::SeqCst) {
-                    return;
-                }
-                let replaces_in_place = backend.handoff_replaces_in_place();
-                let outcome = backend.handoff(&config, &staged, lang);
-                let _ = weak_win.upgrade_in_event_loop(move |ui| match outcome {
-                    Ok(()) => {
-                        let guards_snapshot = with_ui_guards(ui_rt_key, |guards| {
-                            (
-                                (guards.open_file_in_install_dir)().is_some(),
-                                (guards.has_pending_edit)(),
-                                (guards.session_is_dirty)(),
-                            )
-                        });
-                        if replaces_in_place {
-                            let (pre_exit, detail) = evaluate_post_replacement_guards(
-                                guards_snapshot,
-                                ui.is_dirty(),
-                                ui.is_composing(),
-                                ui.has_open_dialog(),
-                            );
-                            if let Some(state_arc) = weak_state.upgrade()
-                                && let Ok(mut state) = state_arc.lock()
-                            {
-                                state.check_generation = state.check_generation.wrapping_add(1);
-                                if let Some(cancelled) = state.active_cancelled.take() {
-                                    cancelled.store(true, Ordering::SeqCst);
-                                }
-                                state.active_asked = None;
-                                state.model.handoff_completed();
-                                let log_file = state.model.config().log_file.clone();
-                                if let PreExitOutcome::Abort(_, event) = pre_exit {
-                                    state.installing_flag.store(false, Ordering::SeqCst);
-                                    log_update_event(
-                                        log_file.as_deref(),
-                                        "WARN",
-                                        event,
-                                        detail.as_deref().unwrap_or(
-                                            "in-place replacement completed while editor became dirty; unfreezing without retryable update",
-                                        ),
-                                    );
-                                    state.sync_ui(&ui);
-                                    drop(state);
-                                    if !ui.has_open_dialog() {
-                                        ui.restore_focus();
-                                    }
-                                    return;
-                                }
-                                log_update_event(
-                                    log_file.as_deref(),
-                                    "INFO",
-                                    "handoff_succeeded",
-                                    &format!(
-                                        "version={} replaced_in_place=true closing window cleanly",
-                                        staged.version
-                                    ),
-                                );
-                                state.shutdown.store(true, Ordering::SeqCst);
-                                drop(state);
-                                let _ = ui.hide();
-                                let _ = slint::quit_event_loop();
-                            } else {
-                                ui.set_installing(false);
-                                ui.restore_focus();
-                            }
-                            return;
+                let mut progress = |step| {
+                    let weak_state = weak_state.clone();
+                    let _ = weak_win.upgrade_in_event_loop(move |ui| {
+                        if let Some(state) = weak_state.upgrade()
+                            && let Ok(mut state) = state.lock()
+                        {
+                            state.model.handoff_progress(step);
+                            state.sync_ui(&ui);
                         }
-                        let (pre_exit, detail) = evaluate_pre_exit_guards(
-                            guards_snapshot,
-                            &config.install_dir,
-                            ui.is_dirty(),
-                            ui.is_composing(),
-                            ui.has_open_dialog(),
-                        );
-                        if let PreExitOutcome::Abort(reason, event) = pre_exit {
-                            if let Some(state_arc) = weak_state.upgrade()
-                                && let Ok(mut state) = state_arc.lock()
-                            {
-                                state.installing_flag.store(false, Ordering::SeqCst);
-                                state.model.handoff_aborted_blocked(reason);
-                                let log_file = state.model.config().log_file.clone();
-                                log_update_event(
-                                    log_file.as_deref(),
-                                    "WARN",
-                                    event,
-                                    detail.as_deref().unwrap_or(
-                                        "pre-exit revalidation failed; aborting close and unfreezing",
-                                    ),
-                                );
-                                state.sync_ui(&ui);
-                            } else {
-                                ui.set_installing(false);
-                            }
-                            if !ui.has_open_dialog() {
-                                ui.restore_focus();
-                            }
-                            return;
-                        }
-                        let Some(state_arc) = weak_state.upgrade() else {
-                            ui.set_installing(false);
-                            ui.restore_focus();
-                            return;
-                        };
-                        let Ok(state) = state_arc.lock() else {
-                            ui.set_installing(false);
-                            ui.restore_focus();
-                            return;
-                        };
-                        let log_file = state.model.config().log_file.clone();
+                    });
+                };
+                let result =
+                    backend.install(&initiator, &staged, lang, &cancel, &mut progress, &|| {
+                        check_install_dir(&config.install_dir)
+                    });
+                match result {
+                    Ok(handoff) => {
+                        // Setup waits for this process and opens the new version.
+                        handoff.accepted();
                         log_update_event(
-                            log_file.as_deref(),
+                            config.log_file.as_deref(),
                             "INFO",
                             "handoff_succeeded",
                             &format!("version={} closing window cleanly", staged.version),
                         );
-                        state.shutdown.store(true, Ordering::SeqCst);
-                        drop(state);
-                        let _ = ui.hide();
-                        let _ = slint::quit_event_loop();
+                        shutdown.store(true, Ordering::SeqCst);
+                        let _ = weak_win.upgrade_in_event_loop(|ui| {
+                            let _ = ui.hide();
+                            let _ = slint::quit_event_loop();
+                        });
                     }
-                    Err(err) => {
-                        if let Some(state_arc) = weak_state.upgrade()
-                            && let Ok(mut state) = state_arc.lock()
-                        {
-                            state.installing_flag.store(false, Ordering::SeqCst);
-                            let post_replacement =
-                                replaces_in_place && matches!(err, UpdateError::LaunchFailed(_));
-                            if post_replacement {
-                                state.check_generation = state.check_generation.wrapping_add(1);
-                                if let Some(cancelled) = state.active_cancelled.take() {
-                                    cancelled.store(true, Ordering::SeqCst);
-                                }
-                                state.active_asked = None;
+                    Err(why) => {
+                        log_update_event(
+                            config.log_file.as_deref(),
+                            "WARN",
+                            "handoff_stopped",
+                            &format!("version={} reason={why:?}", staged.version),
+                        );
+                        let in_place = backend.handoff_replaces_in_place();
+                        let _ = weak_win.upgrade_in_event_loop(move |ui| {
+                            if let Some(state) = weak_state.upgrade()
+                                && let Ok(mut state) = state.lock()
+                            {
+                                // Editing starts again when the update lets go
+                                // of this window, which is `Request::Release`.
+                                state.model.handoff_stopped(why, in_place);
+                                state.sync_ui(&ui);
                             }
-                            let log_file = state.model.config().log_file.clone();
-                            log_update_event(
-                                log_file.as_deref(),
-                                "WARN",
-                                "handoff_failed",
-                                &format!(
-                                    "version={} replaced_in_place={post_replacement} error={err}; unfreezing editor",
-                                    staged.version
-                                ),
-                            );
-                            state
-                                .model
-                                .handoff_failed_with_replacement(err, replaces_in_place);
-                            state.sync_ui(&ui);
-                        } else {
-                            ui.set_installing(false);
-                        }
-                        ui.restore_focus();
+                            if !ui.has_open_dialog() {
+                                ui.restore_focus();
+                            }
+                        });
                     }
-                });
+                }
             });
-        if let Err(err) = spawn_result {
-            if let Ok(mut state) = self.state.lock() {
-                state.recover_handoff_spawn_failure(&ui, &staged_version, &err);
-            } else {
-                ui.set_installing(false);
-                ui.restore_focus();
-            }
+        if let Err(err) = spawn_result
+            && let Ok(mut state) = self.state.lock()
+        {
+            state.recover_handoff_spawn_failure(&ui, &version, &err);
         }
     }
 
@@ -1622,6 +1507,10 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
+        if state.model.can_cancel_install() {
+            state.cancel_install.store(true, Ordering::SeqCst);
+            return;
+        }
         if state.model.is_installing() {
             log_update_event(
                 state.model.config().log_file.as_deref(),
@@ -1662,124 +1551,8 @@ impl<W: UpdateHost> UpdateRuntime<W> {
 
 impl<W: UpdateHost> Drop for UpdateRuntime<W> {
     fn drop(&mut self) {
-        unregister_ui_guards(self as *const Self as usize);
         self.shutdown();
     }
-}
-
-thread_local! {
-    static UI_GUARDS: RefCell<std::collections::HashMap<usize, HostGuards>> =
-        RefCell::new(std::collections::HashMap::new());
-}
-
-fn register_ui_guards(key: usize, guards: HostGuards) {
-    UI_GUARDS.with(|map| {
-        map.borrow_mut().insert(key, guards);
-    });
-}
-
-fn unregister_ui_guards(key: usize) {
-    UI_GUARDS.with(|map| {
-        map.borrow_mut().remove(&key);
-    });
-}
-
-fn with_ui_guards<R>(key: usize, f: impl FnOnce(&HostGuards) -> R) -> Option<R> {
-    UI_GUARDS.with(|map| map.borrow().get(&key).map(f))
-}
-
-#[cfg(windows)]
-fn check_or_spawn_windows_setup(
-    slot: &mut Option<(String, std::process::Child)>,
-    version: &str,
-    log_file: Option<&Path>,
-    spawn: impl FnOnce() -> Result<maktab_kit::update::WindowsHandoffResult, UpdateError>,
-) -> Result<(), UpdateError> {
-    if let Some((active_version, child)) = slot.as_mut() {
-        match child.try_wait() {
-            Ok(None) => {
-                if active_version == version {
-                    log_update_event(
-                        log_file,
-                        "INFO",
-                        "handoff_reusing_waiting_setup",
-                        &format!(
-                            "version={version} existing --wait-pid installer is still waiting for Rosoom to exit"
-                        ),
-                    );
-                    return Ok(());
-                }
-                return Err(UpdateError::LaunchFailed(format!(
-                    "an installer for version {active_version} is already waiting for Rosoom to exit"
-                )));
-            }
-            Ok(Some(status)) => {
-                log_update_event(
-                    log_file,
-                    "INFO",
-                    "previous_setup_exited",
-                    &format!("version={active_version} status={status}"),
-                );
-                *slot = None;
-            }
-            Err(err) => {
-                return Err(UpdateError::LaunchFailed(format!(
-                    "failed to inspect active installer process: {err}"
-                )));
-            }
-        }
-    }
-
-    let result = spawn()?;
-    tracing::info!(
-        version = %version,
-        ?result,
-        "launched Windows maktab-setup in-app installer"
-    );
-    if let maktab_kit::update::WindowsHandoffResult::Launched(child) = result {
-        *slot = Some((version.to_owned(), child));
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-impl ProductionUpdateBackend {
-    fn handoff_windows(
-        &self,
-        updater: &Updater,
-        staged: &StagedUpdate,
-        lang: Lang,
-    ) -> Result<(), UpdateError> {
-        let mut slot = self
-            .active_setup
-            .lock()
-            .map_err(|_| UpdateError::LaunchFailed("active setup tracker poisoned".into()))?;
-        check_or_spawn_windows_setup(
-            &mut slot,
-            &staged.version,
-            updater.config().log_file.as_deref(),
-            || updater.handoff_windows_in_app(staged, lang),
-        )
-    }
-}
-
-#[cfg(not(windows))]
-fn run_platform_handoff(
-    updater: &Updater,
-    staged: &StagedUpdate,
-    _lang: Lang,
-) -> Result<(), UpdateError> {
-    let installed_dir = updater.handoff_unix_archive(staged, Some(Path::new("rosoom")))?;
-    let exe = installed_dir.join("rosoom");
-    tracing::info!(
-        version = %staged.version,
-        exe = %exe.display(),
-        "installed Unix update archive; launching updated executable"
-    );
-    std::process::Command::new(&exe)
-        .spawn()
-        .map_err(|e| UpdateError::LaunchFailed(e.to_string()))?;
-    Ok(())
 }
 
 /// Non-owning handle held by window controllers to keep language in sync and
@@ -1787,6 +1560,9 @@ fn run_platform_handoff(
 pub(crate) struct UpdateHandle {
     refresh_lang: Box<dyn Fn(bool)>,
     shutdown: Box<dyn Fn()>,
+    may_close: Box<dyn Fn() -> bool>,
+    discard: Box<dyn Fn()>,
+    opened: Box<dyn Fn(&Path)>,
 }
 
 impl UpdateHandle {
@@ -1796,6 +1572,23 @@ impl UpdateHandle {
 
     pub(crate) fn shutdown(&self) {
         (self.shutdown)();
+    }
+
+    /// The user closes the window. That also answers an update that waits for
+    /// it. Only the window that runs the update has to stay until it is over.
+    pub(crate) fn may_close(&self) -> bool {
+        (self.may_close)()
+    }
+
+    /// The user lets the unsaved changes go for the update.
+    pub(crate) fn discard_for_update(&self) {
+        (self.discard)();
+    }
+
+    /// The user opened this file by hand: an earlier update must not open it
+    /// a second time.
+    pub(crate) fn opened(&self, file: &Path) {
+        (self.opened)(file);
     }
 }
 
@@ -1808,11 +1601,6 @@ fn attach_host_with_backend<W: UpdateHost>(
     backend: Arc<dyn UpdateBackend>,
 ) -> UpdateHandle {
     let lang = Lang::from_rtl(ui.is_rtl());
-    let guards_for_ui = HostGuards {
-        open_file_in_install_dir: guards.open_file_in_install_dir.clone(),
-        has_pending_edit: guards.has_pending_edit.clone(),
-        session_is_dirty: guards.session_is_dirty.clone(),
-    };
     let shared = Rc::new(UpdateRuntime {
         window: ui.as_weak(),
         state: Arc::new(Mutex::new(UpdateState {
@@ -1821,16 +1609,21 @@ fn attach_host_with_backend<W: UpdateHost>(
             active_asked: None,
             active_cancelled: None,
             shutdown: Arc::new(AtomicBool::new(false)),
+            cancel_install: Arc::new(AtomicBool::new(false)),
             installing_flag,
             backend,
         })),
         guards,
+        watch: RefCell::new(None),
+        asked: RefCell::new(None),
+        asked_timer: slint::Timer::default(),
         startup_timer: RefCell::new(None),
         timer: RefCell::new(None),
     });
-    register_ui_guards(Rc::as_ptr(&shared) as usize, guards_for_ui);
 
     if installed {
+        // Updates look only for windows started from the install folder.
+        let _ = shared.initiator();
         let startup = slint::Timer::default();
         let weak_rt = Rc::downgrade(&shared);
         startup.start(
@@ -1878,6 +1671,36 @@ fn attach_host_with_backend<W: UpdateHost>(
                 }
             }
         }),
+        may_close: {
+            let weak = Rc::downgrade(&shared);
+            Box::new(move || {
+                let Some(rt) = weak.upgrade() else {
+                    return true;
+                };
+                rt.refuse_update();
+                !rt.is_frozen()
+                    || rt.state.lock().is_ok_and(|s| !s.model.is_installing())
+                        && !(rt.guards.has_unsaved_changes)()
+            })
+        },
+        discard: {
+            let weak = Rc::downgrade(&shared);
+            Box::new(move || {
+                if let Some(rt) = weak.upgrade() {
+                    rt.agree_to_update();
+                }
+            })
+        },
+        opened: {
+            let weak = Rc::downgrade(&shared);
+            Box::new(move |file| {
+                if let Some(rt) = weak.upgrade()
+                    && let Ok(state) = rt.state.lock()
+                {
+                    reopen::opened(state.model.config(), file);
+                }
+            })
+        },
         shutdown: Box::new(move || {
             if let Some(rt) = weak_stop.upgrade() {
                 rt.shutdown();
@@ -1908,8 +1731,90 @@ fn attach_host<W: UpdateHost>(
         installed,
         installing_flag,
         guards,
-        Arc::new(ProductionUpdateBackend::new()),
+        Arc::new(ProductionUpdateBackend),
     ))
+}
+
+/// The window for a start of the app that names no file: the diagram an
+/// update closed, where the user was in it, or an empty window. `failed` says
+/// that some diagram did not come back.
+pub fn start_window(
+    window: Option<(PathBuf, String)>,
+    failed: bool,
+) -> anyhow::Result<EditorWindow> {
+    let Some((file, view)) = window else {
+        let ui = crate::editor(None)?;
+        if failed {
+            ui.set_error(not_reopened(None, ui.get_rtl()).into());
+        }
+        return Ok(ui);
+    };
+    match crate::editor(Some(&file)) {
+        Ok(ui) => {
+            restore_view(&ui, &view);
+            if failed {
+                ui.set_error(not_reopened(None, ui.get_rtl()).into());
+            }
+            Ok(ui)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not reopen a diagram after the update");
+            let ui = crate::editor(None)?;
+            // Same language and appearance as the window that closed.
+            restore_view(&ui, &view);
+            ui.set_error(not_reopened(Some(&file), ui.get_rtl()).into());
+            Ok(ui)
+        }
+    }
+}
+
+fn not_reopened(file: Option<&Path>, rtl: bool) -> String {
+    let name = file.and_then(Path::file_name).map(|n| n.to_string_lossy());
+    // Isolate the name so its own direction cannot reorder the sentence.
+    match (name, rtl) {
+        (Some(name), true) => {
+            format!("تعذّر فتح «\u{2068}{name}\u{2069}» من جديد بعد التحديث.")
+        }
+        (Some(name), false) => {
+            format!("Could not reopen “\u{2068}{name}\u{2069}” after the update.")
+        }
+        (None, true) => "تعذّر فتح بعض الرسوم من جديد بعد التحديث.".into(),
+        (None, false) => "Some diagrams could not be reopened after the update.".into(),
+    }
+}
+
+/// Bring back what [`UpdateHost::view`] saved: page, zoom, scroll position,
+/// appearance and language. What cannot be used is left as it is.
+fn restore_view(ui: &EditorWindow, view: &str) {
+    let mut parts = view.split(' ');
+    let mut number = || parts.next()?.parse().ok().filter(|v: &f32| v.is_finite());
+    let (Some(page), Some(zoom), Some(x), Some(y)) = (number(), number(), number(), number())
+    else {
+        return;
+    };
+    let mut flag = || parts.next()?.parse::<bool>().ok();
+    let (dark, rtl) = (flag(), flag());
+    if dark.is_some_and(|dark| dark != ui.get_dark()) {
+        ui.invoke_toggle_theme();
+    }
+    if rtl.is_some_and(|rtl| rtl != ui.get_rtl()) {
+        ui.invoke_toggle_language();
+    }
+    if page as i32 != ui.get_page() {
+        ui.set_page_keeps_view(page as i32);
+        ui.invoke_switch_page(page as i32);
+        if ui.get_page() != page as i32 {
+            ui.set_page_keeps_view(-1);
+        }
+    }
+    // Zero fits the page to the window.
+    ui.set_zoom(if zoom > 0. {
+        zoom.clamp(0.0001, 1000.)
+    } else {
+        0.
+    });
+    let scroll = |v: f32| v.clamp(-1e6, 1e6);
+    ui.invoke_pan_view(scroll(x), scroll(y));
 }
 
 pub(crate) fn attach_editor(
@@ -2058,56 +1963,47 @@ mod tests {
     }
 
     #[test]
-    fn available_handoff_blocks_dirty_or_install_dir_and_proceeds_when_safe() {
+    fn an_update_shows_its_steps_and_why_it_stopped() {
         let mut model = UpdateModel::new(test_config(), true, Lang::En);
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(5)),
-            ManualCheckAction::StartWorker
-        );
+        model.request_manual_check(Duration::from_secs(5));
         let staged = sample_staged("0.2.0");
         model.finish_check(Duration::from_secs(6), 0, Ok(Some(staged.clone())));
+        assert_eq!(model.begin_handoff(), HandoffDecision::Proceed(staged));
+        assert_eq!(model.begin_handoff(), HandoffDecision::Busy);
 
-        assert_eq!(
-            model.begin_handoff(false, true),
-            HandoffDecision::BlockedInstallDir
-        );
-        assert_eq!(model.banner_view().phase, UpdatePhase::Blocked);
-        assert!(
-            model
-                .banner_view()
-                .message
-                .contains("outside the Rosoom installation folder")
-        );
-
-        assert_eq!(
-            model.begin_handoff(true, false),
-            HandoffDecision::BlockedDirty
-        );
-        assert_eq!(
-            model.banner_view().message,
-            "Finish saving before updating."
-        );
-
-        // Palette check restores Available without auto-installing.
-        assert_eq!(
-            model.request_manual_check(Duration::from_secs(10)),
-            ManualCheckAction::RestoredAvailable
-        );
-        assert_eq!(model.banner_view().phase, UpdatePhase::Available);
-        assert!(!model.is_installing());
-
-        // Safe handoff proceeds cleanly.
-        assert_eq!(
-            model.begin_handoff(false, false),
-            HandoffDecision::Proceed(staged)
-        );
-        assert!(model.is_installing());
+        // It can be cancelled until files are replaced.
+        assert!(model.can_cancel_install());
+        for step in [Progress::Asking, Progress::CloseOthers] {
+            model.handoff_progress(step);
+            let banner = model.banner_view();
+            assert_eq!(banner.phase, UpdatePhase::Waiting);
+            assert_eq!(banner.message, step.message(model.config(), Lang::En));
+        }
+        model.handoff_progress(Progress::Installing);
+        assert!(!model.can_cancel_install());
+        assert_eq!(model.banner_view().phase, UpdatePhase::Closing);
         assert_eq!(
             model.request_manual_check(Duration::from_secs(11)),
             ManualCheckAction::BlockedInstalling
         );
         let later = Duration::from_secs(11) + RECHECK_FLOOR + Duration::from_secs(10);
         assert!(!model.request_background_check(later, later));
+
+        // The reason follows the language, and the release is kept for a retry.
+        model.handoff_stopped(Stopped::NoAnswer, false);
+        assert_eq!(model.banner_view().phase, UpdatePhase::Blocked);
+        for lang in [Lang::Ar, Lang::En] {
+            model.set_lang(lang);
+            let expected = Stopped::NoAnswer.message(model.config(), lang);
+            assert_eq!(model.banner_view().message, expected);
+        }
+        assert_eq!(
+            model.request_manual_check(Duration::from_secs(12)),
+            ManualCheckAction::RestoredAvailable
+        );
+        assert_eq!(model.banner_view().phase, UpdatePhase::Available);
+        assert!(!model.is_installing());
+        assert!(matches!(model.begin_handoff(), HandoffDecision::Proceed(_)));
     }
 
     #[test]
@@ -2175,59 +2071,19 @@ mod tests {
     }
 
     #[test]
-    fn pre_exit_guards_fail_closed_when_missing_or_session_dirty_or_install_dir_unsafe() {
-        let base =
-            std::env::temp_dir().join(format!("rosoom-pre-exit-guard-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        let install = base.join("install");
-        fs::create_dir_all(&install).unwrap();
-
-        // Missing UI guards MUST fail closed (never default to safe!).
-        let (outcome, detail) = evaluate_pre_exit_guards(None, &install, false, false, false);
-        assert_eq!(
-            outcome,
-            PreExitOutcome::Abort(BlockReason::Dirty, "handoff_aborted_missing_guards")
-        );
-        assert!(detail.unwrap_or_default().contains("missing UI guards"));
-
-        // Authoritative session_dirty blocks even if ui_dirty is false.
-        let (outcome, _) =
-            evaluate_pre_exit_guards(Some((false, false, true)), &install, false, false, false);
-        assert_eq!(
-            outcome,
-            PreExitOutcome::Abort(BlockReason::Dirty, "handoff_aborted_dirty")
-        );
-
-        // Clean install dir and all guards clean allows exit.
-        let (outcome, _) =
-            evaluate_pre_exit_guards(Some((false, false, false)), &install, false, false, false);
-        assert_eq!(outcome, PreExitOutcome::AllowExit);
-
-        // Setup preserves exports as well as modified program files.
-        let png = install.join("export.png");
-        fs::write(&png, b"fake-png").unwrap();
-        let (outcome, detail) =
-            evaluate_pre_exit_guards(Some((false, false, false)), &install, false, false, false);
-        assert_eq!(outcome, PreExitOutcome::AllowExit);
-        assert!(detail.is_none());
-
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    #[test]
     fn thread_spawn_failure_recovers_check_and_unfreezes_handoff() {
         i_slint_backend_testing::init_no_event_loop();
         let ui = EditorWindow::new().unwrap();
         ui.set_rtl(false);
-        let installing_flag = Arc::new(AtomicBool::new(false));
         let mut state = UpdateState {
             model: UpdateModel::new(test_config(), false, Lang::En),
             check_generation: 1,
             active_asked: Some(Arc::new(AtomicBool::new(true))),
             active_cancelled: Some(Arc::new(AtomicBool::new(false))),
             shutdown: Arc::new(AtomicBool::new(false)),
-            installing_flag: installing_flag.clone(),
-            backend: Arc::new(ProductionUpdateBackend::new()),
+            cancel_install: Arc::new(AtomicBool::new(false)),
+            installing_flag: Arc::new(AtomicBool::new(false)),
+            backend: Arc::new(ProductionUpdateBackend),
         };
 
         // 1. Check thread spawn failure transitions cleanly to Failed and clears in-flight state.
@@ -2243,20 +2099,18 @@ mod tests {
         assert_eq!(ui.get_update_phase(), UpdatePhase::Failed);
         assert!(!ui.get_update_busy());
 
-        // 2. Handoff thread spawn failure synchronously unfreezes editor and surfaces RelaunchFailed.
+        // 2. Handoff thread spawn failure surfaces RelaunchFailed.
         state
             .model
             .finish_check(Duration::from_secs(20), 0, Ok(Some(sample_staged("0.2.0"))));
         assert!(matches!(
-            state.model.begin_handoff(false, false),
+            state.model.begin_handoff(),
             HandoffDecision::Proceed(_)
         ));
-        installing_flag.store(true, Ordering::SeqCst);
         state.sync_ui(&ui);
-        assert!(ui.get_update_installing());
+        assert_eq!(ui.get_update_phase(), UpdatePhase::Waiting);
 
         state.recover_handoff_spawn_failure(&ui, "0.2.0", &spawn_err);
-        assert!(!installing_flag.load(Ordering::SeqCst));
         assert!(!state.model.is_installing());
         assert!(!ui.get_update_installing());
         assert!(!ui.get_update_busy());
@@ -2275,9 +2129,9 @@ mod tests {
         std::fs::write(install.join("Rosoom.ico"), b"icon").unwrap();
         std::fs::write(install.join("uninstall.exe"), b"uninst").unwrap();
         write_manifest(&install, DEFAULT_MAX_MANIFEST_BYTES).unwrap();
-        inspect_install_dir_safety(&install).unwrap();
+        check_install_dir(&install).unwrap();
         fs::write(install.join("Rosoom.exe"), b"changed").unwrap();
-        inspect_install_dir_safety(&install).unwrap();
+        check_install_dir(&install).unwrap();
 
         assert!(matches!(
             scan_install_dir_safety(&install),
@@ -2305,16 +2159,7 @@ mod tests {
                 }
             }
 
-            inspect_install_dir_safety(&install).unwrap();
-
-            let (outcome, _) = evaluate_pre_exit_guards(
-                Some((false, false, false)),
-                &install,
-                false,
-                false,
-                false,
-            );
-            assert_eq!(outcome, PreExitOutcome::AllowExit);
+            check_install_dir(&install).unwrap();
 
             fs::remove_file(&file).unwrap();
         }
@@ -2324,39 +2169,9 @@ mod tests {
     }
 
     #[test]
-    fn unix_completed_and_post_replacement_launch_failed_disable_further_checks_while_windows_preserves_retry()
-     {
-        // 1. Unix handoff_completed disables all subsequent checks and handoffs.
-        let mut unix_done = UpdateModel::new(test_config(), true, Lang::En);
-        assert_eq!(
-            unix_done.request_manual_check(Duration::from_secs(10)),
-            ManualCheckAction::StartWorker
-        );
-        unix_done.finish_check(Duration::from_secs(11), 0, Ok(Some(sample_staged("0.2.0"))));
-        assert!(matches!(
-            unix_done.begin_handoff(false, false),
-            HandoffDecision::Proceed(_)
-        ));
-        unix_done.handoff_completed();
-        assert!(unix_done.is_replaced_in_place());
-        assert!(!unix_done.is_installing());
-        assert!(unix_done.staged().is_none());
-        assert_eq!(*unix_done.status(), StatusState::Idle);
-        assert_eq!(
-            unix_done.request_manual_check(Duration::from_secs(20)),
-            ManualCheckAction::BlockedInstalling
-        );
+    fn unix_launch_failure_after_replacement_disables_checks_while_windows_can_retry() {
+        // 1. Unix post-replacement LaunchFailed clears staged and disables further checks/handoffs.
         let far_future = Duration::from_secs(100_000);
-        assert!(!unix_done.request_background_check(far_future, far_future));
-        assert_eq!(
-            unix_done.begin_handoff(false, false),
-            HandoffDecision::NoStagedUpdate
-        );
-        // Late check completion is discarded.
-        unix_done.finish_check(Duration::from_secs(21), 0, Ok(Some(sample_staged("0.3.0"))));
-        assert!(unix_done.staged().is_none());
-
-        // 2. Unix post-replacement LaunchFailed clears staged and disables further checks/handoffs.
         let mut unix_relaunch_err = UpdateModel::new(test_config(), true, Lang::En);
         assert_eq!(
             unix_relaunch_err.request_manual_check(Duration::from_secs(10)),
@@ -2368,7 +2183,7 @@ mod tests {
             Ok(Some(sample_staged("0.2.0"))),
         );
         assert!(matches!(
-            unix_relaunch_err.begin_handoff(false, false),
+            unix_relaunch_err.begin_handoff(),
             HandoffDecision::Proceed(_)
         ));
         unix_relaunch_err
@@ -2396,11 +2211,11 @@ mod tests {
         );
         assert!(!unix_relaunch_err.request_background_check(far_future, far_future));
         assert_eq!(
-            unix_relaunch_err.begin_handoff(false, false),
+            unix_relaunch_err.begin_handoff(),
             HandoffDecision::NoStagedUpdate
         );
 
-        // 3. Unix pre-replacement error (non-LaunchFailed) preserves staged & allows retry.
+        // 2. Unix pre-replacement error (non-LaunchFailed) preserves staged & allows retry.
         let mut unix_pre_err = UpdateModel::new(test_config(), true, Lang::En);
         assert_eq!(
             unix_pre_err.request_manual_check(Duration::from_secs(10)),
@@ -2408,27 +2223,15 @@ mod tests {
         );
         unix_pre_err.finish_check(Duration::from_secs(11), 0, Ok(Some(sample_staged("0.2.0"))));
         assert!(matches!(
-            unix_pre_err.begin_handoff(false, false),
+            unix_pre_err.begin_handoff(),
             HandoffDecision::Proceed(_)
         ));
-        unix_pre_err.handoff_failed_with_replacement(
-            UpdateError::UnsafePath("contains user or modified file diagram.odg".into()),
-            true,
-        );
+        unix_pre_err.handoff_failed_with_replacement(UpdateError::UnsafePath("link".into()), true);
         assert!(!unix_pre_err.is_replaced_in_place());
         assert!(unix_pre_err.staged().is_some());
-        assert_eq!(*unix_pre_err.status(), StatusState::Blocked);
-        assert!(
-            unix_pre_err
-                .banner_view()
-                .message
-                .contains("outside the Rosoom installation folder")
-        );
-        assert!(is_install_dir_user_file_refusal(
-            "contains 2 user or modified files (including a.mxfile)"
-        ));
+        assert!(matches!(unix_pre_err.status(), StatusState::Failed(_)));
 
-        // 4. Windows pre-replacement LaunchFailed preserves staged & allows retry.
+        // 3. Windows pre-replacement LaunchFailed preserves staged & allows retry.
         let mut win_err = UpdateModel::new(test_config(), true, Lang::En);
         assert_eq!(
             win_err.request_manual_check(Duration::from_secs(10)),
@@ -2436,7 +2239,7 @@ mod tests {
         );
         win_err.finish_check(Duration::from_secs(11), 0, Ok(Some(sample_staged("0.2.0"))));
         assert!(matches!(
-            win_err.begin_handoff(false, false),
+            win_err.begin_handoff(),
             HandoffDecision::Proceed(_)
         ));
         win_err.handoff_failed_with_replacement(
@@ -2447,75 +2250,8 @@ mod tests {
         assert!(win_err.staged().is_some());
         assert_eq!(*win_err.status(), StatusState::RelaunchFailed);
         assert!(matches!(
-            win_err.begin_handoff(false, false),
+            win_err.begin_handoff(),
             HandoffDecision::Proceed(_)
         ));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_setup_tracker_never_spawns_duplicate_while_wait_pid_child_is_alive() {
-        use maktab_kit::update::WindowsHandoffResult;
-        use std::os::windows::process::CommandExt;
-        use std::process::{Command, Stdio};
-
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let spawn_waiting_child = || {
-            Command::new("findstr.exe")
-                .arg("^$")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .expect("failed to spawn silent waiting child process")
-        };
-
-        let mut slot = None;
-        let mut spawn_count = 0usize;
-
-        // First handoff spawns installer and stores Child handle.
-        check_or_spawn_windows_setup(&mut slot, "0.2.0", None, || {
-            spawn_count += 1;
-            Ok(WindowsHandoffResult::Launched(spawn_waiting_child()))
-        })
-        .unwrap();
-        assert_eq!(spawn_count, 1);
-
-        // Retry while child is still alive reuses the waiting installer without spawning again.
-        check_or_spawn_windows_setup(&mut slot, "0.2.0", None, || {
-            spawn_count += 1;
-            Ok(WindowsHandoffResult::Launched(spawn_waiting_child()))
-        })
-        .unwrap();
-        assert_eq!(
-            spawn_count, 1,
-            "still-running --wait-pid installer must never be spawned twice"
-        );
-
-        // Different version while original installer is still alive is rejected fail-closed.
-        let conflict = check_or_spawn_windows_setup(&mut slot, "0.3.0", None, || {
-            spawn_count += 1;
-            Ok(WindowsHandoffResult::Launched(spawn_waiting_child()))
-        });
-        assert!(matches!(conflict, Err(UpdateError::LaunchFailed(_))));
-        assert_eq!(spawn_count, 1);
-
-        // Once the previous child exits, a new handoff spawns cleanly.
-        if let Some((_, child)) = slot.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        check_or_spawn_windows_setup(&mut slot, "0.2.0", None, || {
-            spawn_count += 1;
-            Ok(WindowsHandoffResult::Launched(spawn_waiting_child()))
-        })
-        .unwrap();
-        assert_eq!(spawn_count, 2);
-
-        if let Some((_, mut child)) = slot.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
     }
 }
