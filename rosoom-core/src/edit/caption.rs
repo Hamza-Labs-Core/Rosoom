@@ -112,7 +112,7 @@ pub struct EdgeLabel {
     pub(crate) size: (Option<f32>, Option<f32>),
 }
 
-fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
+pub(super) fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
     style
         .split(';')
         .filter_map(|part| part.split_once('='))
@@ -121,7 +121,7 @@ fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
         .next_back()
 }
 
-fn set_style(style: &mut String, key: &str, value: Option<&str>) {
+pub(super) fn set_style(style: &mut String, key: &str, value: Option<&str>) {
     let mut kept: Vec<String> = style
         .split(';')
         .filter(|part| !part.is_empty() && part.split_once('=').is_none_or(|(k, _)| k != key))

@@ -3858,7 +3858,7 @@ impl DiagramNode {
                 [4.; 4]
             },
             bounds,
-            bold: self.headline,
+            bold: self.font_bits() & 1 != 0,
             font: if self.headline && self.font_family.is_empty() {
                 "Alexandria".into()
             } else {
@@ -3873,6 +3873,29 @@ impl DiagramNode {
             ..TextBox::default()
         };
         let angle = crate::formats::drawio::edit_style(&mut text, style);
+        if self.cloud_style.is_some() {
+            let bits = self.font_bits();
+            text.italic = bits & 2 != 0;
+            text.underline = bits & 4 != 0;
+        }
+        if let Some(sub) = &mut subtitle {
+            // The second line follows the title to a side of the shape.
+            sub.align = text.align;
+            sub.insets = [text.insets[0], 0., text.insets[2], 0.];
+            match text.anchor {
+                Anchor::Top => {
+                    text.bounds.y = label_bounds.y;
+                    sub.bounds.y = label_bounds.y + text.insets[1] + text.size * 1.3;
+                    sub.anchor = Anchor::Top;
+                }
+                Anchor::Bottom => {
+                    text.bounds.y = label_bounds.y - sub.size * 1.4;
+                    sub.bounds.y = label_bounds.y - text.insets[3];
+                    sub.anchor = Anchor::Bottom;
+                }
+                Anchor::Middle => {}
+            }
+        }
         if self.frame.is_some() {
             text.align = if rtl { Align::Right } else { Align::Left };
             text.ellipsize = true;
@@ -4102,6 +4125,7 @@ mod connect;
 mod look;
 mod route;
 mod selection;
+mod typeface;
 pub use caption::{EdgeLabel, LabelSpot, Place};
 pub(crate) use caption::{label_line, letters};
 pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends, ways};
@@ -4111,3 +4135,4 @@ pub use look::{Look, Restyle};
 use route::Scene;
 pub(crate) use route::right_angled;
 pub use route::{Grip, RouteKind};
+pub use typeface::{Lettering, Retype, Typeface};

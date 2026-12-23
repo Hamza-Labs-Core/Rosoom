@@ -928,6 +928,9 @@ pub(crate) fn canonical_page(
         if !edge.font_family.is_empty() {
             edge_style.push_str(&format!("fontFamily={};", edge.font_family));
         }
+        if edge.font_style != 0 {
+            edge_style.push_str(&format!("fontStyle={};", edge.font_style));
+        }
         if let Some(lc) = edge.label_color {
             let (lh, _) = hex_rgba(lc);
             edge_style.push_str(&format!("fontColor={lh};"));

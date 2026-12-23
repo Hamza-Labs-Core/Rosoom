@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The letters of labels: one change for the label of a shape or a connector,
+//! or for many in one step.
+use super::caption::{set_style, style_value};
+use super::*;
+use crate::label::{self, Part};
+
+/// Whose text it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lettering {
+    Shape(u64),
+    /// A label of a connector: its own one, or the one with that number.
+    Line(u64, Option<u64>),
+}
+
+/// One change of the letters. It holds for the whole label.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Retype {
+    Font(String),
+    Size(f32),
+    Bold(bool),
+    Italic(bool),
+    Underline(bool),
+    Color(Color),
+    /// For labels inside a shape. Others stay where they are.
+    Align(Align),
+    Anchor(Anchor),
+}
+
+/// How the letters of a label look.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Typeface {
+    pub font: String,
+    pub size: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub color: Color,
+    /// None for a label that has its own place: under an icon, in the head of
+    /// a frame or on a connector.
+    pub align: Option<(Align, Anchor)>,
+}
+
+const BOLD: u8 = 1;
+const ITALIC: u8 = 2;
+const UNDERLINE: u8 = 4;
+
+impl Typeface {
+    fn of(text: &TextBox, align: bool) -> Self {
+        // Formatting inside the label counts when all of it has the same.
+        let runs = &text.runs;
+        let first = runs.first();
+        let same = |get: &dyn Fn(&label::Run) -> bool| !runs.is_empty() && runs.iter().all(get);
+        let font = first
+            .and_then(|r| r.font.clone())
+            .filter(|f| same(&|r| r.font.as_ref() == Some(f)));
+        let size = first
+            .and_then(|r| r.size)
+            .filter(|s| same(&|r| r.size == Some(*s)));
+        let color = first
+            .and_then(|r| r.color)
+            .filter(|c| same(&|r| r.color == Some(*c)));
+        Self {
+            font: font.unwrap_or_else(|| text.font.clone()),
+            size: size.unwrap_or(text.size),
+            bold: text.bold || same(&|r| r.bold),
+            italic: text.italic || same(&|r| r.italic),
+            underline: text.underline,
+            color: color.unwrap_or(text.color),
+            align: align.then_some((text.align, text.anchor)),
+        }
+    }
+}
+
+impl Retype {
+    fn check(&self) -> Result<()> {
+        match self {
+            Self::Font(name) => ensure!(
+                !name.trim().is_empty()
+                    && name.len() <= 96
+                    && !name.contains(|c: char| c.is_control() || ";=<>\"'&".contains(c)),
+                "invalid font"
+            ),
+            Self::Size(size) => ensure!((1.0..=256.).contains(size), "invalid text size"),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// What this replaces inside a formatted label.
+    fn part(&self) -> Option<Part> {
+        Some(match self {
+            Self::Font(_) => Part::Font,
+            Self::Size(_) => Part::Size,
+            Self::Bold(_) => Part::Bold,
+            Self::Italic(_) => Part::Italic,
+            Self::Underline(_) => Part::Underline,
+            Self::Color(_) => Part::Color,
+            Self::Align(_) | Self::Anchor(_) => return None,
+        })
+    }
+
+    fn bits(&self, bits: u8) -> Option<u8> {
+        let (bit, on) = match self {
+            Self::Bold(on) => (BOLD, on),
+            Self::Italic(on) => (ITALIC, on),
+            Self::Underline(on) => (UNDERLINE, on),
+            _ => return None,
+        };
+        Some(if *on { bits | bit } else { bits & !bit })
+    }
+
+    /// Drop the formatting inside a label that would hide this change.
+    fn clear(
+        &self,
+        html: &mut Option<std::sync::Arc<str>>,
+        runs: &mut std::sync::Arc<[label::Run]>,
+    ) -> Result<bool> {
+        let Some(part) = self.part() else {
+            return Ok(false);
+        };
+        let Some(plain) = html.as_deref().and_then(|raw| label::without(raw, part)) else {
+            return Ok(false);
+        };
+        ensure!(plain.len() <= 16384, "text limit");
+        let mut parsed = TextBox::default();
+        label::rich(&mut parsed, &plain);
+        *html = Some(plain.into());
+        *runs = parsed.runs.into();
+        Ok(true)
+    }
+}
+
+fn font_bits(style: &str) -> Option<u8> {
+    style_value(style, "fontStyle").map(|v| v.trim().parse().unwrap_or(0))
+}
+
+impl DiagramNode {
+    /// The style that its look is read from.
+    fn own_style(&self) -> &str {
+        if let Some(raw) = self.cloud_style.as_deref() {
+            raw
+        } else if self.source_style.is_empty() {
+            self.kind.drawio_style()
+        } else {
+            &self.source_style
+        }
+    }
+
+    /// Bold, italic and underlined, as draw.io writes them.
+    pub(super) fn font_bits(&self) -> u8 {
+        font_bits(self.own_style()).unwrap_or(u8::from(self.headline))
+    }
+
+    /// Its label can be moved to a side of the shape.
+    fn aligns(&self) -> bool {
+        self.frame.is_none() && self.cloud_style.is_none() && self.picture.is_none()
+    }
+
+    fn retype(&mut self, change: &Retype) -> Result<()> {
+        let cloud = self.cloud_style.is_some();
+        let mut style = self.own_style().to_owned();
+        let before = style.clone();
+        let bits = self.font_bits();
+        if let Some(bits) = change.bits(bits).filter(|new| *new != bits) {
+            set_style(&mut style, "fontStyle", Some(&bits.to_string()));
+            if !cloud {
+                // Bold alone marks a title with a second line. Say so when the
+                // two no longer go together.
+                let title = match (self.headline, bits == BOLD) {
+                    (true, false) => Some("1"),
+                    (false, true) => Some("0"),
+                    _ => None,
+                };
+                set_style(&mut style, "rosoomTitle", title);
+            }
+        }
+        match change {
+            Retype::Font(name) => {
+                self.font_family = name.trim().to_owned();
+                if style_value(&style, "fontFamily").is_some() {
+                    set_style(&mut style, "fontFamily", Some(name.trim()));
+                }
+            }
+            Retype::Size(size) => self.font_size = *size,
+            Retype::Color(color) => self.text_color = *color,
+            _ => {}
+        }
+        let side = match change {
+            Retype::Align(Align::Left) => Some(("align", "left", "center")),
+            Retype::Align(Align::Center) => Some(("align", "center", "center")),
+            Retype::Align(Align::Right) => Some(("align", "right", "center")),
+            Retype::Anchor(Anchor::Top) => Some(("verticalAlign", "top", "middle")),
+            Retype::Anchor(Anchor::Middle) => Some(("verticalAlign", "middle", "middle")),
+            Retype::Anchor(Anchor::Bottom) => Some(("verticalAlign", "bottom", "middle")),
+            _ => None,
+        };
+        if let Some((key, side, usual)) = side.filter(|_| self.aligns())
+            && style_value(&style, key).unwrap_or(usual) != side
+        {
+            set_style(&mut style, key, Some(side));
+            if !self.source_style.has_spacing() {
+                // The room at the border that a saved shape has.
+                set_style(&mut style, "spacing", Some("6"));
+            }
+        }
+        if change.clear(&mut self.html_label, &mut self.runs)? {
+            self.html_edited = true;
+        }
+        if style != before {
+            ensure!(style.len() <= crate::MAX_DOCUMENT_BYTES, "style limit");
+            if cloud {
+                self.cloud_style = Some(style.into());
+            } else {
+                self.source_style = style.into();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DiagramEdge {
+    fn retype(&mut self, label: Option<u64>, change: &Retype) -> Result<()> {
+        let Some(id) = label else {
+            if let Some(bits) = change.bits(self.font_style) {
+                self.font_style = bits;
+            }
+            match change {
+                Retype::Font(name) => self.font_family = name.trim().to_owned(),
+                Retype::Size(size) => self.font_size = Some(*size),
+                Retype::Color(color) => {
+                    self.label_color = Some(*color);
+                    self.label_color_explicit = true;
+                }
+                _ => {}
+            }
+            change.clear(&mut self.html_label, &mut self.runs)?;
+            return Ok(());
+        };
+        let l = self
+            .labels
+            .iter_mut()
+            .find(|l| l.id == id)
+            .context("label not found")?;
+        let bits = font_bits(&l.style).unwrap_or(0);
+        if let Some(bits) = change.bits(bits).filter(|new| *new != bits) {
+            set_style(&mut l.style, "fontStyle", Some(&bits.to_string()));
+        }
+        match change {
+            Retype::Font(name) => set_style(&mut l.style, "fontFamily", Some(name.trim())),
+            Retype::Size(size) => set_style(&mut l.style, "fontSize", Some(&size.to_string())),
+            Retype::Color([r, g, b, _]) => {
+                let color = format!("#{r:02X}{g:02X}{b:02X}");
+                set_style(&mut l.style, "fontColor", Some(&color));
+            }
+            _ => {}
+        }
+        change.clear(&mut l.html, &mut l.runs)?;
+        Ok(())
+    }
+}
+
+impl DiagramPage {
+    /// How a label looks. None when there is no such label, or it cannot have
+    /// one: a group.
+    pub fn typeface(&self, whose: Lettering) -> Option<Typeface> {
+        match whose {
+            Lettering::Shape(id) => {
+                let n = self.nodes.iter().find(|n| n.id == id && !n.group)?;
+                let (text, ..) = n.caption_text(n.bounds, &n.label);
+                Some(Typeface::of(&text, n.aligns()))
+            }
+            Lettering::Line(id, label) => {
+                let e = self.edges.iter().find(|e| e.id == id)?;
+                let text = match label {
+                    None => TextBox {
+                        runs: e.runs.to_vec(),
+                        size: e.label_size(),
+                        font: e.label_font(),
+                        bold: e.font_style & BOLD != 0,
+                        italic: e.font_style & ITALIC != 0,
+                        underline: e.font_style & UNDERLINE != 0,
+                        color: e.label_color.unwrap_or(INK),
+                        ..TextBox::default()
+                    },
+                    Some(id) => {
+                        let l = e.labels.iter().find(|l| l.id == id)?;
+                        l.text_box(e, (0., 0.)).0
+                    }
+                };
+                Some(Typeface::of(&text, false))
+            }
+        }
+    }
+}
+
+impl DiagramSession {
+    /// Change the letters of labels, all in one step to undo. False when that
+    /// changes nothing. Groups are left out, as they have no label.
+    pub fn retype(
+        &mut self,
+        page: usize,
+        labels: &[Lettering],
+        changes: &[Retype],
+    ) -> Result<bool> {
+        for change in changes {
+            change.check()?;
+        }
+        let sheet = self.pages.get(page).context("page index out of bounds")?;
+        let mut nodes = Vec::new();
+        let mut edges: Vec<(usize, DiagramEdge)> = Vec::new();
+        for whose in labels {
+            match *whose {
+                Lettering::Shape(id) => {
+                    let at = sheet
+                        .nodes
+                        .iter()
+                        .position(|n| n.id == id && sheet.layers[n.layer].editable())
+                        .context("node not found")?;
+                    if sheet.nodes[at].group {
+                        continue;
+                    }
+                    let mut node = sheet.nodes[at].clone();
+                    for change in changes {
+                        node.retype(change)?;
+                    }
+                    if node != sheet.nodes[at] {
+                        nodes.push((at, node));
+                    }
+                }
+                Lettering::Line(id, label) => {
+                    let at = self.edge_index(page, id)?;
+                    let known = edges.iter().position(|(i, _)| *i == at);
+                    let known = known.unwrap_or_else(|| {
+                        edges.push((at, sheet.edges[at].clone()));
+                        edges.len() - 1
+                    });
+                    for change in changes {
+                        edges[known].1.retype(label, change)?;
+                    }
+                }
+            }
+        }
+        edges.retain(|(at, e)| *e != sheet.edges[*at]);
+        if nodes.is_empty() && edges.is_empty() {
+            return Ok(false);
+        }
+        self.checkpoint();
+        for (at, node) in nodes {
+            self.pages[page].nodes[at] = node;
+        }
+        for (at, edge) in edges {
+            self.pages[page].edges[at] = edge;
+        }
+        Ok(true)
+    }
+}

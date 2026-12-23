@@ -1469,13 +1469,6 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     && st.get("strokeWidth") != Some(&"0"))
                 || st.get("html") == Some(&"1")
                 || st.keys().any(|k| matches!(*k, "gradientColor" | "shadow"))
-                || (!st.contains_key("rosoomFrame")
-                    && st.get("align").is_some_and(|v| *v != "center"))
-                || (!st.contains_key("rosoomFrame")
-                    && !st.contains_key("verticalLabelPosition")
-                    && st.get("verticalAlign").is_some_and(|v| *v != "middle"))
-                || st.get("fontFamily").is_some_and(|v| *v != "Alexandria")
-                || st.get("fontStyle").is_some_and(|v| *v != "1")
                 || (!layer
                     && field(c, "vertex") != Some("1")
                     && field(c, "edge") != Some("1")
@@ -1742,7 +1735,10 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     .get("rosoomFrame")
                     .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),
                 layer,
-                headline: st.get("fontStyle") == Some(&"1"),
+                headline: match st.get("rosoomTitle") {
+                    Some(v) => *v == "1",
+                    None => st.get("fontStyle") == Some(&"1"),
+                },
                 radius: if st.get("absoluteArcSize") == Some(&"1") {
                     Some(number("arcSize", 20.)?.max(0.) * 0.5)
                 } else {
@@ -1805,8 +1801,6 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     "verticalAlign",
                     "labelBackgroundColor",
                     "labelBorderColor",
-                    "fontStyle",
-                    "fontFamily",
                     "whiteSpace",
                     "overflow",
                 ]
@@ -1821,9 +1815,6 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     ]
                     .iter()
                     .any(|k| st.get(k).is_some_and(|v| num(v).ok() != Some(0.0)))
-                    || st
-                        .get("fontSize")
-                        .is_some_and(|v| num(v).ok() != Some(12.0))
                     || (!hidden_stroke && (eff_text_op - eff_stroke_op).abs() > 0.5)
                     || c.children()
                         .find(|n| tag(*n) == "mxGeometry")
