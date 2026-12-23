@@ -278,6 +278,8 @@ pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
     st.remove("opacity");
     apply_style(t, &st)
 }
+/// Marks, in memory only, a label that already stands where it belongs.
+const PLACED: &str = "\0placed";
 fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
     let b = t.bounds;
     t.align = match st.get("align").copied() {
@@ -338,8 +340,8 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
     };
     // Move the text down or up instead of shrinking its box, so a small label
     // keeps its lines.
-    // Rosoom's own frames place their title themselves.
-    if !st.contains_key("rosoomFrame") && !matches!(st.get("overflow"), Some(&("fill" | "width"))) {
+    // Rosoom's own frames and the captions of pictures place themselves.
+    if !st.contains_key("rosoomFrame") && !st.contains_key(PLACED) && !matches!(st.get("overflow"), Some(&("fill" | "width"))) {
         let spacing = if st.contains_key("spacing") {
             0.
         } else {
@@ -802,6 +804,7 @@ fn model(
             // The picture or cloud caption already positioned this label.
             st.remove("verticalLabelPosition");
             st.remove("labelPosition");
+            st.insert(PLACED, "1");
         }
         let value = if value.is_empty() {
             fallback.unwrap_or("")
