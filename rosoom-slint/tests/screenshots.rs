@@ -176,12 +176,12 @@ fn screenshots() {
                 "{extension} changed with the theme"
             );
         }
-        if hover(&ui, &["Undo (Ctrl+Z)", "Undo"]) {
+        if hover(&ui, &["Undo"]) {
             save(&ui, &dir.join("editor-en-light-tooltip.png"));
         }
         ui.window().dispatch_event(WindowEvent::PointerExited);
         ui.set_rtl(true);
-        if hover(&ui, &["توصيل (C)", "توصيل"]) {
+        if hover(&ui, &["موصل منحنٍ"]) {
             save(&ui, &dir.join("editor-ar-light-tooltip.png"));
         }
         ui.window().dispatch_event(WindowEvent::PointerExited);

@@ -1187,20 +1187,20 @@ export component EditorWindow inherits Window {
                                 text:root.page-white ? (root.rtl ? "صفحة داكنة" : "Dark page") : root.rtl ? "صفحة بيضاء" : "White page";
                                 clicked => {root.toggle-page-color();}
                             }
-                            Tool { label:root.rtl ? "فتح" : "Open"; hint:root.rtl ? "فتح ملف آخر (Ctrl+O)" : "Open another file (Ctrl+O)"; tip:self.hint; enabled:!root.update-installing; clicked => {root.open-document();} }
+                            IconButton { icon:DiagramIcons.open; text:root.rtl ? "فتح" : "Open"; enabled:!root.update-installing; clicked => {root.open-document();} }
                         }
                         if !root.view-only: FlexboxLayout {
                             flex-direction: root.rtl ? row-reverse : row; flex-wrap: no-wrap;
                             padding-left: 14px; padding-right: 14px; spacing: 4px; cross-axis-alignment: center; alignment: stretch;
-                            Tool { label:root.rtl ? "تحديد" : "Select"; hint:root.rtl ? "تحديد (V)" : "Select (V)"; tip:self.hint; active:!root.connecting; clicked => {root.command(Command.select);} }
-                            Tool { label:root.rtl ? "شكل" : "Shape"; hint:root.rtl ? "إضافة شكل (R)" : "Add shape (R)"; tip:self.hint; clicked => {root.insert(1);} }
-                            Tool { label:root.rtl ? "قرار" : "Decision"; clicked => {root.insert(3);} }
-                            Tool { label:root.rtl ? "موصل منحنٍ" : "Curved connector"; hint:root.rtl ? "توصيل (C)" : "Connect (C)"; tip:self.hint; active:root.connecting; clicked => {root.command(Command.connect);} }
+                            IconButton { icon:DiagramIcons.select; text:root.rtl ? "تحديد" : "Select"; primary:!root.connecting; clicked => {root.command(Command.select);} }
+                            IconButton { icon:InsertIcons.shape; text:root.rtl ? "شكل" : "Shape"; clicked => {root.insert(1);} }
+                            IconButton { icon:DiagramIcons.decision; text:root.rtl ? "قرار" : "Decision"; clicked => {root.insert(3);} }
+                            IconButton { icon:DiagramIcons.curve; directional:true; text:root.rtl ? "موصل منحنٍ" : "Curved connector"; primary:root.connecting; clicked => {root.command(Command.connect);} }
                             Divider {}
-                            IconButton { icon: EditIcons.undo; directional: true; text: root.rtl ? "تراجع" : "Undo"; shortcut: "Ctrl+Z"; enabled: !root.update-installing && root.can-undo; clicked => { root.command(Command.undo); } }
-                            IconButton { icon: EditIcons.redo; directional: true; text: root.rtl ? "إعادة" : "Redo"; shortcut: "Ctrl+Y"; enabled: !root.update-installing && root.can-redo; clicked => { root.command(Command.redo); } }
+                            IconButton { icon: EditIcons.undo; directional: true; text: root.rtl ? "تراجع" : "Undo"; enabled: !root.update-installing && root.can-undo; clicked => { root.command(Command.undo); } }
+                            IconButton { icon: EditIcons.redo; directional: true; text: root.rtl ? "إعادة" : "Redo"; enabled: !root.update-installing && root.can-redo; clicked => { root.command(Command.redo); } }
                             Divider {}
-                            IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف" : "Delete"; shortcut: "Delete"; enabled: !root.update-installing && (root.selection.node || root.selection.edge); clicked => { root.command(Command.remove); } }
+                            IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف" : "Delete"; enabled: !root.update-installing && (root.selection.node || root.selection.edge); clicked => { root.command(Command.remove); } }
                             Divider {}
                             IconButton { icon: DiagramIcons.bring-front; text: root.rtl ? "إحضار للأمام" : "Bring to front"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.front); } }
                             IconButton { icon: DiagramIcons.send-back; text: root.rtl ? "إرسال للخلف" : "Send to back"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.back); } }
@@ -1224,8 +1224,8 @@ export component EditorWindow inherits Window {
                             IconButton { icon:AppIcons.sidebar; text:root.rtl ? "الأشكال" : "Shapes"; clicked => {root.toggle-rail();} }
                             IconButton { icon:AppIcons.inspector; text:root.rtl ? "الخصائص" : "Inspector"; clicked => {root.toggle-inspector();} }
                             Rectangle { horizontal-stretch:1; }
-                            Tool { label:root.rtl ? "محاذاة ذكية" : "Smart guides"; hint:root.guides ? (root.rtl ? "تعطيل المحاذاة الذكية" : "Disable smart guides") : (root.rtl ? "تشغيل المحاذاة الذكية" : "Enable smart guides"); ghost:root.guides; clicked => { root.guides = !root.guides; } }
-                            Tool { label:root.rtl ? "تصدير" : "Export"; clicked => {keys.focus();root.file-dialog(true);} }
+                            IconButton { icon:DiagramIcons.guides; text:root.rtl ? "محاذاة ذكية" : "Smart guides"; checked:root.guides; clicked => { root.guides = !root.guides; } }
+                            IconButton { icon:AppIcons.export; text:root.rtl ? "تصدير" : "Export"; clicked => {keys.focus();root.file-dialog(true);} }
                         }
                     }
                     if root.compact-tools && root.more-tools && root.boxes.length > 1: AlignmentActions {
@@ -1944,7 +1944,7 @@ export component EditorWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment: end; spacing: 8px;
-                            IconButton { icon: AppIcons.close; text: root.rtl ? "إلغاء" : "Cancel"; shortcut: "Esc"; clicked => { root.dialog-open = false; root.error = ""; root.focus-editor(); } }
+                            IconButton { icon: AppIcons.close; text: root.rtl ? "إلغاء" : "Cancel"; clicked => { root.dialog-open = false; root.error = ""; root.focus-editor(); } }
                             Tool { primary: true; enabled: !root.update-installing; label: root.exporting ? (root.rtl ? "تصدير" : "Export") : (root.rtl ? "حفظ" : "Save"); clicked => { root.write-file(filename.text,root.exporting); } }
                         }
                     }
