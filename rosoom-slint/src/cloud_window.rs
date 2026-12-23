@@ -228,13 +228,18 @@ impl Catalog {
     }
 }
 
+/// Where the icon sets are kept. "Delete my data" in the Windows uninstaller
+/// deletes the whole `Rosoom` folder, so keep nothing outside it, and no drawing
+/// in it.
 fn store() -> Option<PathBuf> {
+    store_in(|name| std::env::var_os(name).map(PathBuf::from))
+}
+
+fn store_in(var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let root = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        var("LOCALAPPDATA")
     } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
+        var("XDG_DATA_HOME").or_else(|| var("HOME").map(|p| p.join(".local/share")))
     };
     root.filter(|p| p.is_absolute())
         .map(|p| p.join("Rosoom/cloud"))
@@ -477,6 +482,19 @@ pub fn wire(ui: &EditorWindow) -> SharedCatalog {
 mod tests {
     use super::*;
     use slint::Model;
+    #[test]
+    fn the_icon_sets_are_in_the_folder_that_delete_my_data_removes() {
+        let home = std::env::temp_dir();
+        let name = if cfg!(windows) {
+            "LOCALAPPDATA"
+        } else {
+            "XDG_DATA_HOME"
+        };
+        let kept = store_in(|var| (var == name).then(|| home.clone())).unwrap();
+        assert!(kept.starts_with(home.join("Rosoom")), "{kept:?}");
+        assert_eq!(store_in(|_| Some("not/absolute".into())), None);
+        assert_eq!(store_in(|_| None), None);
+    }
     #[test]
     fn search_consent_and_drop_offline() {
         i_slint_backend_testing::init_no_event_loop();

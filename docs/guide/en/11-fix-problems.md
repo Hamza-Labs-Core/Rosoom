@@ -15,6 +15,8 @@ If the update fails, the bar says **Update failed.** Choose **Try again**.
 
 On Windows, open **Settings** > **Apps** > **Installed apps**, choose Rosoom and uninstall it. Your drawings stay where you saved them.
 
+The cloud icon sets you added also stay on your computer. To delete them too, tick **Delete my data** before you uninstall. It is off at first. It deletes the whole folder `%LOCALAPPDATA%\Rosoom` and everything in it, and you cannot undo that.
+
 ## The app warns before it opens
 
 On macOS, the system may warn before the first launch. The archive is not signed for macOS.
