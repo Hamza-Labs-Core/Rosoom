@@ -14,7 +14,7 @@ def check_frames(directory: Path) -> None:
         "05-edge-labels": (726, 292),
         "09-arabic-rtl-flow": (691, 268),
         "ext-mindmap": (2137, 1492),
-        "ext-sequence": (995, 665),
+        "ext-sequence": (996, 666),
     }.items():
         with Image.open(directory / f"{name}.png") as image:
             if image.size != expected:

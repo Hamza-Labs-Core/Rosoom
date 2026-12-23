@@ -248,7 +248,8 @@ fn import_sample_and_edit_style() {
     let s = ui.get_selection();
     assert_eq!((s.fill, s.stroke, s.ink, s.weight), (ink, ink, ink, 3.5));
     ui.invoke_command(Command::Undo);
-    assert_eq!(ui.get_selection().weight, 1.5);
+    // The file gives no width, so it is draw.io's own.
+    assert_eq!(ui.get_selection().weight, 1.);
 }
 
 #[test]
