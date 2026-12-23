@@ -1,10 +1,11 @@
 [package]
 name="rosoom-core"
-version="0.1.12"
+version="0.1.23"
 edition="2024"
 license = "MPL-2.0"
 publish=false
 [dependencies]
+nosos-text={git="https://github.com/Hamza-Labs-Core/Nosos",rev="dd99505fecb474f29cdb7685ac7dfb56e2e451c0",default-features=false}
 html-escape="0.2.15"
 tiny-skia="0.12"
 zune-jpeg={version="0.5",default-features=false}
@@ -17,6 +18,11 @@ percent-encoding="2"
 zip={version="9.0.5",default-features=false,features=["deflate-flate2-zlib-rs"]}
 anyhow="1"
 crc32fast="1"
+png="0.18"
+serde_json="1"
+
+[target.'cfg(unix)'.dependencies]
+libc="0.2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 usvg = { version = "0.49", default-features = false, features = ["text"] }

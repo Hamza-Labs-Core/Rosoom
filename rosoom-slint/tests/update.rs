@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Single-lifecycle UI and controller integration tests for the hardened
-//! signed in-app self-updater in `EditorWindow` and `ViewerWindow`.
+//! signed in-app self-updater in `EditorWindow`.
 use i_slint_core::{
     accessibility::AccessibleStringProperty,
     input::{InternalKeyEvent, KeyEventType},
@@ -14,7 +14,6 @@ use maktab_kit::update::{
 use rosoom_slint::{
     Command, Field, Gesture, KitText, UpdatePhase, editor_with_updater,
     update::{RELEASE_PUB_HEX, UpdateBackend, parse_release_public_key, path_is_inside_dir},
-    viewer_from_session_with_updater, viewer_with_updater,
 };
 use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, SharedString,
@@ -31,6 +30,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+#[path = "support/view_only.rs"]
+mod view_only;
 
 type UiJob = Box<dyn FnOnce() + Send>;
 
@@ -378,85 +380,42 @@ fn editor_palette_and_banner_work_bilingually_through_single_lifecycle() {
 }
 
 #[test]
-fn viewer_about_dialog_keyboard_route_and_close_freeze_during_handoff() {
+fn editor_about_opens_from_the_command_field_and_checks_for_updates() {
     run_on_ui_thread(|| {
-        let dir = unique_test_dir("viewer-about");
-        let cfg = test_config(&dir);
-
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (release_tx, release_rx) = mpsc::channel::<Result<(), UpdateError>>();
-        let entered_tx = Mutex::new(Some(entered_tx));
-        let release_rx = Mutex::new(release_rx);
-
+        let dir = unique_test_dir("editor-about");
         let backend = ScriptedBackend::new(
-            move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| {
-                if let Some(tx) = entered_tx.lock().unwrap().take() {
-                    let _ = tx.send(());
-                }
-                release_rx.lock().unwrap().recv().unwrap()
-            },
+            move |_cfg, _asked, _cancelled| Ok(None),
+            move |_cfg, _staged, _lang| Ok(()),
         );
-
-        let doc = rosoom_core::parse(include_bytes!("../../docs/example.drawio")).unwrap();
-        let ui = viewer_with_updater(doc, None, cfg, false, backend.clone()).unwrap();
+        let ui = editor_with_updater(None, test_config(&dir), false, backend.clone()).unwrap();
         ui.show().unwrap();
-        ui.window().set_size(LogicalSize::new(960., 640.));
-        ui.set_rtl(false);
-
-        // Open About dialog and click Check for updates.
-        click(ui.window(), "حول رسوم");
-        pump();
-        let t = ui.global::<KitText>();
-        click(ui.window(), &t.get_check_for_updates());
-        wait_until(Duration::from_secs(5), || {
-            ui.get_update_phase() == UpdatePhase::Available
-        });
-        assert_eq!(backend.check_calls.load(Ordering::SeqCst), 1);
-
-        // Alt+U pumped BEFORE modifier release focuses banner immediately without race.
-        let alt: SharedString = Key::Alt.into();
-        let u: SharedString = "u".into();
-        ui.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: alt.clone() });
-        ui.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: u.clone() });
-        pump();
-        assert!(
-            ui.get_update_banner_has_focus(),
-            "Alt+U must focus viewer UpdateBanner before modifier release"
-        );
-        ui.window()
-            .dispatch_event(WindowEvent::KeyReleased { text: u });
-        ui.window()
-            .dispatch_event(WindowEvent::KeyReleased { text: alt });
-
-        // Escape restores focus to viewer.
-        key(ui.window(), Key::Escape);
-        assert!(ui.get_viewer_has_focus());
-        assert!(!ui.get_update_banner_has_focus());
-
-        // F6 -> Return starts delayed handoff; CloseRequested MUST return KeepWindowShown.
-        key(ui.window(), Key::F6);
-        assert!(ui.get_update_banner_has_focus());
-        key(ui.window(), Key::Return);
-        entered_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("viewer handoff worker should start");
-        assert!(ui.get_update_installing());
-        assert_eq!(ui.get_update_phase(), UpdatePhase::Closing);
-
-        ui.window().dispatch_event(WindowEvent::CloseRequested);
-        pump();
-        assert!(
-            ui.window().is_visible(),
-            "ViewerWindow CloseRequested must return KeepWindowShown while installing"
-        );
-
-        release_tx.send(Ok(())).unwrap();
-        wait_until(Duration::from_secs(5), || !ui.window().is_visible());
-        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
-
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        for (calls, rtl) in [(1, false), (2, true)] {
+            ui.set_rtl(rtl);
+            pump();
+            let t = ui.global::<KitText>();
+            click(ui.window(), &t.get_command_field_label());
+            type_text(
+                ui.window(),
+                if rtl {
+                    "حول رسوم"
+                } else {
+                    "About Rosoom"
+                },
+            );
+            key(ui.window(), Key::Return);
+            pump();
+            // The dialog's own button starts the check and closes the dialog.
+            click(ui.window(), &t.get_check_for_updates());
+            wait_until(Duration::from_secs(5), || {
+                ui.get_update_phase() == UpdatePhase::Latest
+            });
+            assert_eq!(backend.check_calls.load(Ordering::SeqCst), calls);
+            ui.invoke_dismiss_update();
+            pump();
+        }
+        assert!(!ui.get_kubernetes_license().is_empty());
+        let _ = ui.hide();
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
@@ -1005,6 +964,7 @@ fn install_dir_guard_protects_defaults_saves_exports_and_update_handoff() {
             "unexpected blocked message: {}",
             ui.get_update_message()
         );
+        assert!(ui.get_update_message().contains("user-diagram.drawio"));
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
         assert!(ui.window().is_visible());
 
@@ -1014,26 +974,13 @@ fn install_dir_guard_protects_defaults_saves_exports_and_update_handoff() {
             "log: {log_text}"
         );
 
-        // 4. Saving a copy outside install_dir MUST STILL BLOCK while the original
-        //    file remains inside install_dir!
+        // Saving a copy outside releases the active path. Setup preserves the original.
         let safe_copy = dir.join("relocated.drawio");
         ui.invoke_write_file(safe_copy.to_string_lossy().as_ref().into(), false);
         assert!(safe_copy.is_file());
         assert!(!ui.get_dirty());
 
-        click(ui.window(), &t.get_update_retry());
-        pump();
-        assert_eq!(
-            ui.get_update_phase(),
-            UpdatePhase::Blocked,
-            "saving a copy elsewhere must still block while original file remains inside install_dir"
-        );
-        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
-        assert!(ui.window().is_visible());
-
-        // 5. Once the original file is removed so install_dir is actually clean,
-        //    retrying update handoff proceeds cleanly.
-        std::fs::remove_file(&unsafe_file).unwrap();
+        assert!(unsafe_file.exists());
         click(ui.window(), &t.get_update_retry());
         wait_until(Duration::from_secs(5), || !ui.window().is_visible());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
@@ -1052,7 +999,7 @@ fn create_dir_link_or_junction(link: &Path, target: &Path) {
         if std::os::windows::fs::symlink_dir(target, link).is_ok() {
             return;
         }
-        let status = std::process::Command::new("cmd")
+        let status = maktab_kit::update::command_without_console("cmd")
             .args([
                 "/C",
                 "mklink",
@@ -1078,9 +1025,8 @@ fn remove_dir_link_or_junction(link: &Path) {
 }
 
 #[test]
-fn install_dir_scan_blocks_png_exports_and_root_or_nested_symlinks() {
+fn setup_handles_exports_and_nested_links_but_not_linked_roots() {
     run_on_ui_thread(|| {
-        // 1. PNG export residing inside install_dir blocks handoff even for a blank clean editor.
         let dir = unique_test_dir("install-dir-png-symlink");
         let cfg = test_config(&dir);
         let install_dir = cfg.install_dir.clone();
@@ -1101,12 +1047,6 @@ fn install_dir_scan_blocks_png_exports_and_root_or_nested_symlinks() {
         wait_until(Duration::from_secs(5), || {
             ui.get_update_phase() == UpdatePhase::Available
         });
-        ui.invoke_install_update();
-        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
-        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
-
-        // 2. Nested symlink / junction inside install_dir also blocks handoff.
-        std::fs::remove_file(&exported_png).unwrap();
         let outside_target = dir.join("outside-target");
         std::fs::create_dir_all(&outside_target).unwrap();
         let nested_sub = install_dir.join("sub");
@@ -1114,13 +1054,10 @@ fn install_dir_scan_blocks_png_exports_and_root_or_nested_symlinks() {
         let nested_link = nested_sub.join("linked");
         create_dir_link_or_junction(&nested_link, &outside_target);
 
-        ui.invoke_retry_update();
-        assert_eq!(
-            ui.get_update_phase(),
-            UpdatePhase::Blocked,
-            "nested symlink/junction in install_dir must block update handoff"
-        );
-        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+        ui.invoke_install_update();
+        wait_until(Duration::from_secs(5), || !ui.window().is_visible());
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
+        assert!(exported_png.exists());
         remove_dir_link_or_junction(&nested_link);
         let _ = std::fs::remove_dir(&nested_sub);
         let _ = ui.hide();
@@ -1144,7 +1081,7 @@ fn install_dir_scan_blocks_png_exports_and_root_or_nested_symlinks() {
             UpdatePhase::Blocked,
             "root symlink/junction at install_dir must block update handoff"
         );
-        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
 
         let _ = ui_root.hide();
         remove_dir_link_or_junction(&root_link_dir);
@@ -1153,12 +1090,17 @@ fn install_dir_scan_blocks_png_exports_and_root_or_nested_symlinks() {
 }
 
 #[test]
-fn pre_exit_revalidation_aborts_when_png_appears_in_install_dir_during_handoff() {
+fn late_export_allows_handoff() {
     run_on_ui_thread(|| {
         let dir = unique_test_dir("pre-exit-install-dir");
         let cfg = test_config(&dir);
         let install_dir = cfg.install_dir.clone();
-        let log_file = cfg.log_file.clone().unwrap();
+        use maktab_kit::update::owned_tree::{DEFAULT_MAX_MANIFEST_BYTES, write_manifest};
+        std::fs::create_dir_all(&install_dir).unwrap();
+        std::fs::write(install_dir.join("Rosoom.exe"), b"bin").unwrap();
+        std::fs::write(install_dir.join("Rosoom.ico"), b"icon").unwrap();
+        std::fs::write(install_dir.join("uninstall.exe"), b"uninst").unwrap();
+        write_manifest(&install_dir, DEFAULT_MAX_MANIFEST_BYTES).unwrap();
 
         let (entered_tx, entered_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<Result<(), UpdateError>>();
@@ -1187,21 +1129,9 @@ fn pre_exit_revalidation_aborts_when_png_appears_in_install_dir_during_handoff()
         entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(ui.get_update_installing());
 
-        // Contaminate install_dir with a PNG while handoff is in flight.
         std::fs::write(install_dir.join("late-export.png"), b"png").unwrap();
         release_tx.send(Ok(())).unwrap();
-        wait_until(Duration::from_secs(5), || {
-            ui.get_update_phase() == UpdatePhase::Blocked
-        });
-        assert!(ui.window().is_visible());
-        assert!(!ui.get_update_installing());
-        assert!(ui.get_editor_has_focus());
-
-        let log_text = std::fs::read_to_string(&log_file).unwrap_or_default();
-        assert!(
-            log_text.contains("handoff_aborted_install_dir"),
-            "log: {log_text}"
-        );
+        wait_until(Duration::from_secs(5), || !ui.window().is_visible());
 
         let _ = ui.hide();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1366,13 +1296,13 @@ fn authoritative_session_dirty_blocks_handoff_even_when_ui_dirty_lags() {
 }
 
 #[test]
-fn viewer_handoff_failure_restores_focus_and_viewer_path_guards_install_dir() {
+fn a_view_only_file_blocks_updates_in_the_install_folder_and_gets_focus_back() {
     run_on_ui_thread(|| {
-        let dir = unique_test_dir("viewer-focus-and-path");
+        let dir = unique_test_dir("view-only");
         let cfg = test_config(&dir);
         let install_dir = cfg.install_dir.clone();
 
-        // 1. Viewer handoff failure automatically restores keyboard focus to viewer canvas.
+        // 1. A failed handoff gives the keyboard back to the drawing.
         let (entered_tx, entered_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<Result<(), UpdateError>>();
         let entered_tx = Mutex::new(Some(entered_tx));
@@ -1388,8 +1318,10 @@ fn viewer_handoff_failure_restores_focus_and_viewer_path_guards_install_dir() {
             },
         );
 
-        let doc = rosoom_core::parse(sample_drawio_xml().as_bytes()).unwrap();
-        let ui = viewer_with_updater(doc, None, cfg.clone(), false, failing_backend).unwrap();
+        let file = dir.join("orders.drawio");
+        std::fs::write(&file, view_only::drawing(false, "")).unwrap();
+        let ui = editor_with_updater(Some(&file), cfg.clone(), false, failing_backend).unwrap();
+        assert!(ui.get_view_only());
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(960., 640.));
         ui.invoke_check_updates();
@@ -1400,7 +1332,7 @@ fn viewer_handoff_failure_restores_focus_and_viewer_path_guards_install_dir() {
         entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         pump();
         assert!(ui.get_update_installing());
-        assert!(!ui.get_viewer_has_focus());
+        assert!(!ui.get_editor_has_focus());
 
         release_tx
             .send(Err(UpdateError::LaunchFailed("spawn failed".into())))
@@ -1410,44 +1342,36 @@ fn viewer_handoff_failure_restores_focus_and_viewer_path_guards_install_dir() {
         });
         assert!(!ui.get_update_installing());
         assert!(
-            ui.get_viewer_has_focus(),
-            "ViewerWindow must automatically restore keyboard focus after handoff failure"
+            ui.get_editor_has_focus(),
+            "a failed handoff must give the keyboard back to a view-only drawing"
         );
         let _ = ui.hide();
 
-        // 2. viewer_from_session_with_updater propagates file path and blocks updates when inside install_dir.
+        // 2. A drawing inside the install folder blocks the update.
         let unsafe_file = install_dir.join("viewed-in-install.drawio");
-        std::fs::write(&unsafe_file, sample_drawio_xml()).unwrap();
-        let session =
-            rosoom_core::edit::DiagramSession::from_drawio(sample_drawio_xml().as_bytes()).unwrap();
+        std::fs::write(&unsafe_file, view_only::drawing(false, "")).unwrap();
         let ok_backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
             move |_cfg, _staged, _lang| Ok(()),
         );
-        let viewer_ui = viewer_from_session_with_updater(
-            &session,
-            Some(unsafe_file.clone()),
-            cfg,
-            false,
-            ok_backend.clone(),
-        )
-        .unwrap();
-        viewer_ui.show().unwrap();
-        viewer_ui.window().set_size(LogicalSize::new(960., 640.));
-        viewer_ui.invoke_check_updates();
+        let viewed =
+            editor_with_updater(Some(&unsafe_file), cfg, false, ok_backend.clone()).unwrap();
+        viewed.show().unwrap();
+        viewed.window().set_size(LogicalSize::new(960., 640.));
+        viewed.invoke_check_updates();
         wait_until(Duration::from_secs(5), || {
-            viewer_ui.get_update_phase() == UpdatePhase::Available
+            viewed.get_update_phase() == UpdatePhase::Available
         });
-        viewer_ui.invoke_install_update();
+        viewed.invoke_install_update();
         assert_eq!(
-            viewer_ui.get_update_phase(),
+            viewed.get_update_phase(),
             UpdatePhase::Blocked,
-            "viewer opened from a diagram inside install_dir must block update handoff"
+            "a view-only file inside install_dir must block update handoff"
         );
         assert_eq!(ok_backend.handoff_calls.load(Ordering::SeqCst), 0);
-        assert!(viewer_ui.window().is_visible());
+        assert!(viewed.window().is_visible());
 
-        let _ = viewer_ui.hide();
+        let _ = viewed.hide();
         let _ = std::fs::remove_dir_all(&dir);
     });
 }

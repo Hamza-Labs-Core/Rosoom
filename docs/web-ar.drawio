@@ -1,0 +1,127 @@
+<mxfile host="Rosoom">
+  <diagram name="تطبيق ويب من ثلاث طبقات">
+    <mxGraphModel pageWidth="1540" pageHeight="712">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="edge" parent="1" vertex="1" value="خدمات الحافة" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="1118" y="24" width="208" height="376" as="geometry" />
+        </mxCell>
+        <mxCell id="assets" parent="1" vertex="1" value="التخزين الإقليمي" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#599F82;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="1118" y="466" width="282" height="222" as="geometry" />
+        </mxCell>
+        <mxCell id="vpc" parent="1" vertex="1" value="شبكة التطبيق   ·   Amazon VPC   ·   10.20.0.0/16" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="24" y="24" width="1070" height="664" as="geometry" />
+        </mxCell>
+        <mxCell id="pub" parent="vpc" vertex="1" value="الشبكات العامة" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#599F82;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="832" y="56" width="218" height="588" as="geometry" />
+        </mxCell>
+        <mxCell id="a" parent="vpc" vertex="1" value="شبكة فرعية خاصة أ · منطقة التوافر أ" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="22" y="56" width="788" height="226" as="geometry" />
+        </mxCell>
+        <mxCell id="b" parent="vpc" vertex="1" value="شبكة فرعية خاصة ب · منطقة التوافر ب" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="22" y="454" width="788" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="user" parent="1" vertex="1" value="الزوار" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNOCA3QTQgNCAwIDEgMCAxNiA3QTQgNCAwIDEgMCA4IDdNNCAyMFE0IDE0IDEyIDE0VDIwIDIwWiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=User;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="1432" y="248" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="dns" parent="edge" vertex="1" value="Amazon Route 53" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyAxMkE5IDkgMCAxIDEgMjEgMTJBOSA5IDAgMSAxIDMgMTJNMyAxMkgyMU0xMiAzQzYgOCA2IDE2IDEyIDIxQzE4IDE2IDE4IDggMTIgMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=DNS;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="72" y="54" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="cdn" parent="edge" vertex="1" value="توزيع المحتوى" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNyAxOEE0IDQgMCAwIDEgNiAxMEE2IDYgMCAwIDEgMTggMTBBNCA0IDAgMCAxIDE3IDE4WiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=aws.cloudfront;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="72" y="224" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="obj" parent="assets" vertex="1" value="ملفات ثابتة" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA1SDIxTDE5IDIwSDVaTTMgNVExMiAxMSAyMSA1TTkgMTJIMTUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=aws.s3;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="92" y="78" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="lb" parent="pub" vertex="1" value="موازن الحمل" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMTIgM1Y5TTQgMThWMTNMMTIgOUwyMCAxM1YxOE0xLjggMTZMNCAxOUw3IDE2TTE3IDE2TDIwIDE5TDIyIDE2TTEyIDlWMjBNOSAxN0wxMiAyMEwxNSAxNyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=Load_balancer;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="90" y="168" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="app1" parent="a" vertex="1" value="خادم الويب أ" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNiA2SDE4VjE4SDZaTTEwIDEwSDE0VjE0SDEwWk05IDNWNk0xNSAzVjZNOSAxOFYyMU0xNSAxOFYyMU0zIDlINk0zIDE1SDZNMTggOUgyMU0xOCAxNUgyMSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=aws.ec2;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="634" y="102" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="app2" parent="b" vertex="1" value="خادم الويب ب" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNiA2SDE4VjE4SDZaTTEwIDEwSDE0VjE0SDEwWk05IDNWNk0xNSAzVjZNOSAxOFYyMU0xNSAxOFYyMU0zIDlINk0zIDE1SDZNMTggOUgyMU0xOCAxNUgyMSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=aws.ec2;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="362" y="54" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="cache" parent="vpc" vertex="1" value="Amazon ElastiCache" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMTQgM0w1IDE0SDExTDEwIDIxTDE5IDEwSDEzWiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=Cache;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="546" y="320" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="db" parent="a" vertex="1" value="الرئيسية" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNCA2QzQgMiAyMCAyIDIwIDZTNCAxMCA0IDZWMThDNCAyMiAyMCAyMiAyMCAxOFY2TTQgMTJDNCAxNiAyMCAxNiAyMCAxMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=aws.rds;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="272" y="102" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="rep" parent="b" vertex="1" value="الاحتياطية" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNCA2QzQgMiAyMCAyIDIwIDZTNCAxMCA0IDZWMThDNCAyMiAyMCAyMiAyMCAxOFY2TTQgMTJDNCAxNiAyMCAxNiAyMCAxMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomFallback=1;fillColor=none;strokeColor=none;rosoomProduct=aws.rds;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="156" y="54" width="64" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="user-dns" parent="1" edge="1" source="user" target="dns" value="DNS" style="exitX=0.5;exitY=0;entryX=1;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;dashed=1;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1464" y="110" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="user-cdn" parent="1" edge="1" source="user" target="cdn" value="HTTPS" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=ltr;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cdn-obj" parent="1" edge="1" source="cdn" target="obj" value="وسائط" style="exitX=0.5;exitY=1;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=rtl;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1222" y="368" />
+              <mxPoint x="1168" y="368" />
+              <mxPoint x="1168" y="576" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cdn-lb" parent="1" edge="1" source="cdn" target="lb" value="" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="lb-app1" parent="1" edge="1" source="lb" target="app1" value="" style="exitX=0.5;exitY=0;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="978" y="214" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="lb-app2" parent="1" edge="1" source="lb" target="app2" value="" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="890" y="280" />
+              <mxPoint x="890" y="564" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="app1-cache" parent="1" edge="1" source="app1" target="cache" value="" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="712" y="278" />
+              <mxPoint x="602" y="278" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="app2-cache" parent="1" edge="1" source="app2" target="cache" value="" style="exitX=0.5;exitY=0;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="440" y="376" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="app1-db" parent="1" edge="1" source="app1" target="db" value="" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="app2-db" parent="1" edge="1" source="app2" target="db" value="" style="exitX=0;exitY=0.5;entryX=0.5;entryY=1;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;rounded=1;html=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="350" y="564" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="db-rep" parent="1" edge="1" source="db" target="rep" value="نسخ متزامن" style="exitX=0;exitY=0.5;entryX=0.5;entryY=0;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;rounded=1;html=0;rosoomAutoCurve=1;textDirection=rtl;dashed=1;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="234" y="214" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

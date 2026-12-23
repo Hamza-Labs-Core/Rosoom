@@ -2,6 +2,8 @@
 //! Pixel-level verification of the 7 arrow & graphics quality guarantees across
 //! screen, PNG, SVG, and PDF pipelines.
 
+mod support;
+
 use rosoom_core::{
     Arrow, Box2, ConnectorCurve, Item, Page, Stroke, Transform,
     edit::{DiagramSession, NodeKind, Port},
@@ -279,6 +281,65 @@ fn centered_edge_label_cuts_transparent_gap_preserving_canvas_background() {
     );
 }
 
+fn check_connector_label_position() {
+    // An external-font host supplies a real bilingual face, just as the app does.
+    #[cfg(not(feature = "bundled-fonts"))]
+    rosoom_render::FontRegistry::default()
+        .register(
+            "Alexandria",
+            400,
+            false,
+            include_bytes!("../../assets/fonts/Alexandria.ttf"),
+            0,
+        )
+        .unwrap();
+
+    // Only the label is red. Compare the four sides of its painted bounds in
+    // identical viewports, independent of connector geometry or SVG attributes.
+    let ink = |pix: &rosoom_render::sk::Pixmap| {
+        let mut bounds = [pix.width(), pix.height(), 0, 0];
+        for (i, p) in pix.pixels().iter().enumerate() {
+            if p.red().saturating_sub(p.green()) > 64 && p.red().saturating_sub(p.blue()) > 64 {
+                let (x, y) = (i as u32 % pix.width(), i as u32 / pix.width());
+                bounds = [
+                    bounds[0].min(x),
+                    bounds[1].min(y),
+                    bounds[2].max(x),
+                    bounds[3].max(y),
+                ];
+            }
+        }
+        assert!(
+            bounds[0] < bounds[2] && bounds[1] < bounds[3],
+            "missing connector label"
+        );
+        bounds
+    };
+    for label in ["Approved", "موافق"] {
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+            <mxCell id="e" edge="1" parent="1" value="{label}" style="fontFamily=Alexandria;fontSize=18;fontColor=#ff0000;strokeColor=#2255ff;">
+            <mxGeometry relative="1" as="geometry"><mxPoint x="30" y="85" as="sourcePoint"/><mxPoint x="330" y="85" as="targetPoint"/></mxGeometry></mxCell>
+            </root></mxGraphModel>"#
+        );
+        let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let page = s.pages()[0].lower().unwrap();
+        let png = viewport_report(&page, 360, 160, Transform::identity(), &LocalText, &|| {
+            false
+        })
+        .unwrap();
+        assert!(!png.partial);
+        let svg =
+            rosoom_core::write::write_svg_region(&s, 0, Box2::new(0., 0., 360., 160.)).unwrap();
+        let rendered = support::render_svg(&svg, 360, 160).unwrap();
+        let (a, b) = (ink(&png.pixmap), ink(&rendered));
+        assert!(
+            a.into_iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1),
+            "{label}: PNG {a:?}, SVG {b:?}"
+        );
+    }
+}
+
 #[test]
 fn screen_png_svg_and_pdf_share_the_same_connector_geometry() {
     let mut s = DiagramSession::new_blank(360., 160.).unwrap();
@@ -329,7 +390,7 @@ fn screen_png_svg_and_pdf_share_the_same_connector_geometry() {
     // 3. SVG (`write_svg` -> re-parse via `rosoom_core::parse` -> render!)
     let svg_str = write_svg(&s, 0).unwrap();
     assert!(svg_str.contains("stroke-linecap=\"round\""));
-    assert!(svg_str.contains("dominant-baseline=\"central\""));
+    check_connector_label_position();
     let svg_doc = rosoom_core::parse(svg_str.as_bytes()).unwrap();
     let svg_pix = render(&svg_doc.pages[0], 360, 160, &LocalText).unwrap();
     // Check connector ink exists in screen, PNG, and SVG renders!

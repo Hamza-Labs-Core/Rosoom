@@ -155,7 +155,12 @@ fn validate(g: &usvg::Group, budget: &mut usize) -> Result<()> {
                     )
                 }
             }
-            usvg::Node::Image(_) => bail!("SVG image disabled"),
+            usvg::Node::Image(image) => {
+                ensure!(
+                    matches!(image.kind(), usvg::ImageKind::PNG(_)),
+                    "unsupported image"
+                );
+            }
         }
     }
     Ok(())
@@ -273,7 +278,7 @@ fn expansion<'a, 'b>(
 }
 pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFonts>) -> Result<()> {
     ensure!(
-        s.len() <= 32768 && root.descendants().count() <= 2000,
+        s.len() <= XML_LIMIT && root.descendants().count() <= 30000,
         "SVG size limit"
     );
     let mut ids = HashMap::new();
@@ -283,7 +288,30 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
         }
     }
     // Validate every reference before handing the document to usvg.
-    expansion(root, &ids, 0, &mut 4000, &mut 262144, &mut 16384)?;
+    // References inside a reusable group can multiply work recursively.
+    // Only allow the larger, still metered budget for one-level instances.
+    let mut references = false;
+    let mut flat_uses = true;
+    for n in root
+        .descendants()
+        .filter(|n| n.is_element() && field(*n, "href").is_some())
+    {
+        if matches!(tag(n), "use" | "linearGradient" | "radialGradient") {
+            references = true;
+            if tag(n) != "use" || n.ancestors().any(|a| field(a, "id").is_some()) {
+                flat_uses = false;
+                break;
+            }
+        }
+    }
+    let (mut nodes, mut bytes) = if references && flat_uses {
+        (30000, MAX)
+    } else if references {
+        (4000, crate::cloud::MAX_ART_BYTES)
+    } else {
+        (30000, XML_LIMIT)
+    };
+    expansion(root, &ids, 0, &mut nodes, &mut bytes, &mut 16384)?;
     if let Some(v) = field(root, "viewBox") {
         let values = v
             .split(|c: char| c == ',' || c.is_ascii_whitespace())
@@ -300,6 +328,8 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
         }
     }
     let mut p = Page::new("SVG", 1., 1.);
+    let embedded = root.attribute("data-rosoom-export") == Some("1");
+    let mut raster_budget = 32 * 1024 * 1024usize;
     let effect = |n: Node| matches!(tag(n), "clipPath" | "mask" | "pattern" | "marker");
     // Check and report the original tree: the effects removed below can hold
     // scripts and external references too.
@@ -409,6 +439,24 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
                     reference(d, page, Box2::new(0., 0., 24., 24.), url, false)?
                 }
             }
+            if a.name() == "href" && embedded && tag(n) == "image" {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                let payload = a
+                    .value()
+                    .strip_prefix("data:image/png;base64,")
+                    .context("only embedded PNG images")?;
+                // A vector definition elsewhere on the page may be reused,
+                // but the PNG itself must never be a use target or inside one.
+                ensure!(
+                    !inside && (!references || !n.ancestors().any(|a| field(a, "id").is_some())),
+                    "image references"
+                );
+                let png = crate::cloud::Raster::decode(&STANDARD.decode(payload)?)?;
+                raster_budget = raster_budget
+                    .checked_sub(png.memory())
+                    .context("image memory budget")?;
+                continue;
+            }
             if a.name() == "href" {
                 if matches!(tag(n), "use" | "linearGradient" | "radialGradient") {
                     continue;
@@ -496,7 +544,10 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
             }
         }
         let mut rewritten = s.to_owned();
+        let mut end = s.len();
         for (range, value) in edits.into_iter().rev() {
+            ensure!(range.end <= end, "overlapping SVG effects");
+            end = range.start;
             rewritten.replace_range(range, &value)
         }
         clean = rewritten;
@@ -505,10 +556,14 @@ pub(super) fn load(d: &mut Document, s: &str, root: Node, fonts: Option<&SvgFont
     } else {
         root.document()
     };
-    let opts = match fonts {
+    let mut opts = match fonts {
         Some(SvgFonts(db)) => svg_options(db, db.family_name(&Family::Serif)),
         None => options(),
     };
+    if embedded {
+        opts.image_href_resolver.resolve_data =
+            Box::new(|mime, bytes, _| (mime == "image/png").then_some(usvg::ImageKind::PNG(bytes)));
+    }
     let t = usvg::Tree::from_xmltree(source, &opts)?;
     ensure!(
         t.size().width() <= 10000.

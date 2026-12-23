@@ -39,7 +39,7 @@ fn over(c: Color, bg: Color) -> Color {
     out
 }
 
-fn contrast(ink: Color, paper: Color) -> f64 {
+pub(crate) fn contrast(ink: Color, paper: Color) -> f64 {
     let a = luminance(over(ink, paper)) + 0.05;
     let b = luminance(paper) + 0.05;
     a.max(b) / a.min(b)
@@ -368,8 +368,9 @@ impl DiagramPage {
                     }
                 }
             }
-            for b in
-                std::iter::once(n.bounds).chain((!n.label.is_empty()).then(|| n.caption_bounds()))
+            for b in std::iter::once(n.bounds)
+                .chain((!n.label.is_empty()).then(|| n.caption_bounds()))
+                .chain(n.service_name().map(|_| n.service_bounds()))
             {
                 let half = n.stroke_width * 0.5;
                 for x in [b.x, b.x + b.w] {

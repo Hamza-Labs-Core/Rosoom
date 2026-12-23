@@ -7,8 +7,8 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const MAX_STYLE_BYTES: usize = 12 * 1024;
-pub const MAX_ART_BYTES: usize = 32 * 1024;
+pub(crate) const MAX_STYLE_BYTES: usize = 24 * 1024;
+pub const MAX_ART_BYTES: usize = 256 * 1024;
 const PREVIEWS: usize = 24;
 #[derive(Clone)]
 pub enum Artwork {
@@ -25,19 +25,38 @@ impl Artwork {
             #[cfg(not(target_arch = "wasm32"))]
             Self::File(path) => {
                 use std::io::Read;
-                let meta = std::fs::symlink_metadata(path)?;
-                ensure!(
-                    meta.is_file() && meta.len() <= MAX_ART_BYTES as u64,
-                    "invalid icon file"
-                );
                 let mut bytes = Vec::new();
-                std::fs::File::open(path)?
+                open_regular(path)?
                     .take(MAX_ART_BYTES as u64 + 1)
                     .read_to_end(&mut bytes)?;
                 read_svg(&bytes)
             }
         }
     }
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn open_regular(path: &std::path::Path) -> Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let f = opts.open(path)?;
+    let metadata = f.metadata()?;
+    ensure!(metadata.is_file(), "expected regular file");
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        ensure!(metadata.file_attributes() & 0x400 == 0, "reparse point");
+    }
+    Ok(f)
 }
 pub fn read_svg(bytes: &[u8]) -> Result<SvgTree> {
     ensure!(bytes.len() <= MAX_ART_BYTES, "icon size limit");
@@ -50,6 +69,10 @@ pub fn read_svg(bytes: &[u8]) -> Result<SvgTree> {
             ..Default::default()
         },
     )?;
+    ensure!(
+        !xml.descendants().any(|n| n.is_pi()),
+        "SVG processing instruction"
+    );
     let root = xml.root_element();
     ensure!(
         root.tag_name().name() == "svg" && !root.attributes().any(|a| a.name() == "content"),
@@ -60,6 +83,24 @@ pub fn read_svg(bytes: &[u8]) -> Result<SvgTree> {
             .all(|n| n.attributes().all(|a| !a.name().starts_with("on")
                 && (!matches!(a.name(), "href" | "src") || a.value().starts_with('#')))),
         "active content"
+    );
+    // The general viewer simplifies these effects. Artwork must never be
+    // simplified because that can change the maker's mark.
+    ensure!(
+        !root.descendants().any(|n| matches!(
+            n.tag_name().name(),
+            "clipPath" | "mask" | "pattern" | "marker" | "style"
+        ) || n.attributes().any(|a| matches!(
+            a.name(),
+            "mask"
+                | "clip-path"
+                | "filter"
+                | "marker"
+                | "marker-start"
+                | "marker-mid"
+                | "marker-end"
+        ))),
+        "unsupported artwork effects"
     );
     let doc = parse(bytes)?;
     ensure!(
@@ -160,8 +201,20 @@ impl Registry {
 }
 mod kubernetes;
 pub use kubernetes::RESOURCES;
-pub(crate) use kubernetes::kubernetes_style;
+mod library;
 mod panel;
+mod products;
+mod starters;
+pub use starters::Starter;
+mod raster;
+mod stencil;
+pub use raster::Raster;
+#[cfg(not(target_arch = "wasm32"))]
+mod personal;
+pub use library::*;
+#[cfg(not(target_arch = "wasm32"))]
+pub use personal::*;
+pub use products::*;
 mod signs;
 use crate::{Box2, Transform};
 pub use panel::Panel;
@@ -255,10 +308,22 @@ fn cloud_panel() {
     assert!(reopened.to_document().is_ok());
 }
 
-pub(crate) fn from_style(raw: &str) -> Option<&'static Icon> {
+/// Resolve a bundled Kubernetes resource from its saved draw.io style.
+pub fn from_style(raw: &str) -> Option<&'static Icon> {
     let field = |prefix: &str| raw.split(';').rev().find_map(|kv| kv.strip_prefix(prefix));
-    if field("rosoomKube=") == Some("vpa") {
-        return resolve("mxgraph.kubernetes.vpa");
+    if let Some(path) = field("image=").and_then(|s| s.strip_prefix("img/lib/kubernetes/")) {
+        let code = path.rsplit('/').next()?.strip_suffix(".svg")?;
+        return resolve(&format!("mxgraph.kubernetes.{}", code.replace('_', "-")));
+    }
+    if let Some(code) = field("rosoomKube=") {
+        let icon = resolve(&format!("mxgraph.kubernetes.{code}"))?;
+        // A picture replaced in draw.io can retain the previous cell metadata.
+        if let Some(source) = crate::embedded::source(raw)
+            && Some(source.0) != crate::embedded::source(&icon.style).map(|s| s.0)
+        {
+            return None;
+        }
+        return Some(icon);
     }
     match field("shape=")? {
         "mxgraph.kubernetes.icon" | "mxgraph.kubernetes.icon2" => {

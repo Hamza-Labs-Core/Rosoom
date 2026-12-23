@@ -65,9 +65,6 @@ export component RosoomViewer inherits Rectangle {
     private property <length> dy;
     private property <color> ink: dark ? #e3eaf1 : #203448;
     background: dark ? #202a36 : #ffffff;
-    public function restore-view(z:float,x:float,y:float){
-        zoom=clamp(z,0.2,10); dx=x*1px; dy=y*1px; root.refresh();
-    }
     public function fit() { zoom = 1; dx = 0px; dy = 0px; root.refresh(); }
     VerticalLayout {
         HorizontalLayout {

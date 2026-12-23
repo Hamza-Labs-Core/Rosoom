@@ -141,23 +141,40 @@ fn svg_connector(
     Ok(())
 }
 
-fn svg_logo(out: &mut String, tree: &crate::SvgTree, b: crate::Box2, id: u64) -> Result<()> {
+fn svg_logo(
+    out: &mut String,
+    logos: &mut std::collections::HashMap<String, usize>,
+    tree: &crate::SvgTree,
+    b: crate::Box2,
+) -> Result<()> {
     let (cx, cy) = b.center();
     let size = tree.size();
     let scale = (b.w / size.width()).min(b.h / size.height());
     let x = cx - size.width() * scale / 2.;
     let y = cy - size.height() * scale / 2.;
-    let svg = tree.to_string(&usvg::WriteOptions {
-        id_prefix: Some(format!("logo{}_", id)),
-        ..Default::default()
-    });
-    let start = svg.find('>').context("invalid icon root")? + 1;
-    let end = svg.rfind("</svg>").context("missing icon root")?;
-    ensure!(
-        start <= end && out.len() + svg.len() <= crate::MAX_DOCUMENT_BYTES,
-        "SVG export budget"
-    );
-    out.push_str(&format!(r#"<g xmlns:xlink="http://www.w3.org/1999/xlink" transform="translate({x} {y}) scale({scale})">{}</g>"#,&svg[start..end]));
+    let key = tree.to_string(&Default::default());
+    let id = if let Some(&id) = logos.get(&key) {
+        id
+    } else {
+        let id = logos.len();
+        let svg = tree.to_string(&usvg::WriteOptions {
+            id_prefix: Some(format!("logo{id}_")),
+            ..Default::default()
+        });
+        let start = svg.find('>').context("invalid icon root")? + 1;
+        let end = svg.rfind("</svg>").context("missing icon root")?;
+        ensure!(
+            start <= end && out.len() + svg.len() <= crate::MAX_DOCUMENT_BYTES,
+            "SVG export budget"
+        );
+        out.push_str(&format!(
+            r#"<defs><g id="logo{id}" xmlns:xlink="http://www.w3.org/1999/xlink">{}</g></defs>"#,
+            &svg[start..end]
+        ));
+        logos.insert(key, id);
+        id
+    };
+    out.push_str(&format!(r##"<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#logo{id}" transform="translate({x} {y}) scale({scale})"/>"##));
     Ok(())
 }
 /// Serialize page `page_idx` of `session` into a sanitized standalone SVG 1.1 document
@@ -177,12 +194,190 @@ pub fn write_svg_with_options(
     svg_view(page, page.picture_bounds(), options)
 }
 pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
+    write_svg_region_with_options(session, page_idx, region, Default::default())
+}
+pub fn write_svg_region_with_options(
+    session: &DiagramSession,
+    page_idx: usize,
+    region: Box2,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
     let page = session
         .pages()
         .get(page_idx)
         .context("page index out of bounds")?;
-    svg_view(page, region, Default::default())
+    svg_view(page, region, options)
 }
+// Readers without the requested family need an explicit fallback, including
+// headless SVG engines that have only the application's bundled faces.
+fn svg_font(out: &mut String, family: &str) {
+    out.push_str(" font-family=\"");
+    if !family.is_empty() {
+        escape_xml_attr(family, out);
+        out.push_str(", ");
+    }
+    out.push_str("Carlito, Calibri, Arial, sans-serif\"");
+}
+
+fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
+    use crate::Align;
+    use std::fmt::Write;
+    let b = t.content_box();
+    let lines = t.shaped_lines().unwrap_or_default();
+    // A truncated line still contains exactly the visible range painted by PNG.
+    // Only fall back to explicit breaks when no fonts are available.
+    if b.w <= 0. || b.h <= 0. {
+        return Ok(());
+    }
+    let fallback = lines.is_empty();
+    let (ranges, sizes) = if fallback {
+        let mut start = 0;
+        let ranges: Vec<_> = t
+            .text
+            .split('\n')
+            .map(|line| {
+                let range = start..start + line.len();
+                start = range.end + 1;
+                range
+            })
+            .collect();
+        let sizes = ranges
+            .iter()
+            .map(|range| {
+                t.runs
+                    .iter()
+                    .filter(|r| r.range.start < range.end && r.range.end > range.start)
+                    .map(|r| r.size.unwrap_or(t.size))
+                    .reduce(f32::max)
+                    .unwrap_or(t.size)
+            })
+            .collect();
+        (ranges, sizes)
+    } else {
+        (
+            lines.iter().map(|l| l.range.clone()).collect(),
+            t.line_sizes(&lines),
+        )
+    };
+    let mut y = t.first_baseline(&sizes);
+    let (ink, alpha) = hex_rgba(t.color);
+    if angle != 0. {
+        let (cx, cy) = t.bounds.center();
+        write!(out, r#"<g transform="rotate({angle} {cx} {cy})">"#)?;
+    }
+    // The raster renderer clips overflowing outlines to the label box.
+    // Use local coordinates so rotated labels carry their clip with them.
+    let clip = lines
+        .iter()
+        .any(|line| line.truncated || line.width > t.bounds.w);
+    if clip {
+        let Box2 { x, y, w, h } = t.bounds;
+        let id = out.len();
+        write!(
+            out,
+            r#"<defs><clipPath id="caption{id}"><rect x="{x}" y="{y}" width="{w}" height="{h}"/></clipPath></defs><g clip-path="url(#caption{id})">"#
+        )?;
+    }
+    for (i, range) in ranges.into_iter().enumerate() {
+        if i > 0 {
+            y += sizes[i] * 1.3;
+        }
+        let line = t
+            .text
+            .get(range.clone())
+            .context("invalid label range")?
+            .trim_end_matches(['\r', '\n']);
+        let ellipsis = t.ellipsize && !fallback && lines[i].truncated;
+        if line.is_empty() && !ellipsis {
+            continue;
+        }
+        // Short words may have been scaled to fit by the shared shaper.
+        let font_size = |span: Option<usize>, original: f32| {
+            if fallback {
+                return original;
+            }
+            lines[i]
+                .glyphs
+                .iter()
+                .find(|g| g.span == span)
+                .map_or(original, |g| g.size)
+        };
+        let base_size = if t.runs.is_empty() {
+            font_size(Some(0), t.size)
+        } else {
+            t.size
+        };
+        let rtl = crate::edit::label_rtl(t.rtl, line);
+        let dir = if rtl { "rtl" } else { "ltr" };
+        // Some SVG readers interpret "start" as physical left even in RTL.
+        // Anchor a measured RTL line at its physical midpoint in both readers.
+        let (x, anchor) = match t.align {
+            Align::Right if rtl && !fallback => (b.x + b.w - lines[i].width / 2., "middle"),
+            Align::Left if rtl && !fallback => (b.x + lines[i].width / 2., "middle"),
+            Align::Left => (b.x, if rtl { "end" } else { "start" }),
+            Align::Right => (b.x + b.w, if rtl { "start" } else { "end" }),
+            Align::Center => (b.center().0, "middle"),
+        };
+        write!(
+            out,
+            r#"<text x="{x}" y="{y}" direction="{dir}" text-anchor="{anchor}" xml:space="preserve" font-size="{}" fill="{ink}" fill-opacity="{alpha:.3}""#,
+            base_size
+        )?;
+        svg_font(out, &t.font);
+        if !fallback && lines[i].width > 0. {
+            write!(
+                out,
+                r#" textLength="{}" lengthAdjust="spacingAndGlyphs""#,
+                lines[i].width
+            )?;
+        }
+        optional_attr("font-weight", t.bold.then_some("700"), out);
+        optional_attr("font-style", t.italic.then_some("italic"), out);
+        optional_attr("text-decoration", t.underline.then_some("underline"), out);
+        out.push('>');
+        let mut pos = range.start;
+        let end = pos + line.len();
+        for (index, run) in t.runs.iter().enumerate() {
+            let lo = run.range.start.max(pos);
+            let hi = run.range.end.min(end);
+            if lo >= hi {
+                continue;
+            }
+            escape_xml_text(&t.text[pos..lo], out);
+            out.push_str("<tspan");
+            if let Some(font) = &run.font {
+                svg_font(out, font);
+            }
+            optional_attr("font-weight", run.bold.then_some("700"), out);
+            optional_attr("font-style", run.italic.then_some("italic"), out);
+            let size = font_size(Some(index), run.size.unwrap_or(t.size));
+            if size != base_size {
+                write!(out, r#" font-size="{size}""#)?;
+            }
+            if let Some(color) = run.color {
+                write!(out, r#" fill="{}""#, hex_rgba(color).0)?;
+            }
+            out.push('>');
+            escape_xml_text(&t.text[lo..hi], out);
+            out.push_str("</tspan>");
+            pos = hi;
+        }
+        escape_xml_text(&t.text[pos..end], out);
+        if ellipsis {
+            out.push('…');
+        }
+        out.push_str("</text>\n");
+        ensure!(out.len() <= crate::MAX_DOCUMENT_BYTES, "SVG export budget");
+    }
+    if clip {
+        out.push_str("</g>");
+    }
+    if angle != 0. {
+        out.push_str("</g>");
+    }
+    Ok(())
+}
+
 fn svg_view(
     page: &crate::edit::DiagramPage,
     view: Box2,
@@ -199,7 +394,7 @@ fn svg_view(
     let mut out = String::with_capacity(2048);
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">\n",
+         <svg xmlns=\"http://www.w3.org/2000/svg\" data-rosoom-export=\"1\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">\n",
         view.w, view.h, view.x, view.y, view.w, view.h
     ));
 
@@ -208,6 +403,7 @@ fn svg_view(
         let (hex, a) = hex_rgba(color);
         out.push_str(&format!(r#"<rect id="page-background" x="{}" y="{}" width="{}" height="{}" fill="{hex}" fill-opacity="{a}"/>"#,view.x,view.y,view.w,view.h));
     }
+    let mut logos = std::collections::HashMap::new();
     let hidden = page.hidden();
     for node in page.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
         let b = node.bounds;
@@ -217,10 +413,26 @@ fn svg_view(
         } else {
             String::new()
         };
-        out.push_str(&format!("<g{tf}>"));
+        let family = if node.font_family == "Alexandria" {
+            r#" font-family="Alexandria""#
+        } else {
+            ""
+        };
+        out.push_str(&format!("<g{tf}{family}>"));
+        if !node.label.is_empty() {
+            out.push_str("<title>");
+            escape_xml_text(&node.label, &mut out);
+            out.push_str("</title>");
+        }
         let mut caption = node.caption_bounds();
         if let Some(tree) = node.logo()? {
-            svg_logo(&mut out, &tree, b, node.id)?;
+            svg_logo(&mut out, &mut logos, &tree, b)?;
+        } else if node.picture.is_none()
+            && let Some(raw) = node.cloud_style.as_deref()
+        {
+            let sign =
+                crate::cloud::colored_symbol(crate::cloud::category(raw), options.frame_ink(page))?;
+            svg_logo(&mut out, &mut logos, &sign, b)?;
         } else if node.kind != NodeKind::TextBox && node.picture.as_ref().is_none_or(|p| p.label) {
             use std::fmt::Write;
             use usvg::tiny_skia_path::PathSegment::*;
@@ -288,9 +500,9 @@ fn svg_view(
                         ));
                         svg_logo(
                             &mut out,
+                            &mut logos,
                             tree,
                             crate::Box2::new(0., 0., tree.size().width(), tree.size().height()),
-                            node.id,
                         )?;
                         out.push_str("</g>");
                     }
@@ -323,60 +535,26 @@ fn svg_view(
                     }
                 }
             }
-            let (mut cx, cy) = caption.center();
-            let mut anchor = "middle";
             if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
                 let rtl = crate::edit::label_rtl(node.rtl, &node.label);
-                let x = if rtl { b.x + b.w - 32. } else { b.x + 12. };
+                let x = if rtl { b.x + b.w - 31. } else { b.x + 11. };
                 svg_logo(
                     &mut out,
+                    &mut logos,
                     &crate::cloud::colored_symbol(node.frame_symbol(), options.frame_ink(page))?,
                     crate::Box2::new(x, b.y + 9., 20., 20.),
-                    node.id,
                 )?;
-                cx = if rtl { b.x + b.w - 38. } else { b.x + 38. };
-                anchor = "start";
             }
             if !node.label.is_empty() {
-                let (th, ta) = hex_rgba(node.text_color);
-                let dir = if crate::edit::label_rtl(node.rtl, &node.label) {
-                    " direction=\"rtl\""
-                } else {
-                    " direction=\"ltr\""
-                };
-                out.push_str(&format!(
-                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"{anchor}\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}>",
-                node.font_size
-            ));
-                if node.headline {
-                    let (title, sub) = node
-                        .label
-                        .split_once('\n')
-                        .map_or((node.label.as_str(), None), |(a, b)| (a, Some(b)));
-                    let shift = if sub.is_some() {
-                        -0.62 * node.font_size
-                    } else {
-                        0.
-                    };
-                    out.push_str(&format!(
-                        r#"<tspan font-family="Alexandria" font-weight="700" dy="{shift}">"#
-                    ));
-                    escape_xml_text(title, &mut out);
-                    out.push_str("</tspan>");
-                    if let Some(rest) = sub {
-                        out.push_str(&format!(
-                            r#"<tspan x="{cx}" dy="{}" font-family="Alexandria" font-size="{}">"#,
-                            1.37 * node.font_size,
-                            0.72 * node.font_size
-                        ));
-                        escape_xml_text(rest, &mut out);
-                        out.push_str("</tspan>");
-                    }
-                } else {
-                    escape_xml_text(&node.label, &mut out);
+                let (text, angle, subtitle) = node.caption_text(caption, &node.label);
+                svg_label(&mut out, &text, angle)?;
+                if let Some(sub) = subtitle {
+                    svg_label(&mut out, &sub, 0.)?;
                 }
-                out.push_str("</text>");
             }
+        }
+        if let Some(service) = node.service_text() {
+            svg_label(&mut out, &service, 0.)?;
         }
         out.push_str("</g>\n");
     }
@@ -390,32 +568,11 @@ fn svg_view(
             svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa)?;
         }
         if let Some(lbl) = conn.label {
-            let (mx, my) = lbl.bounds.center();
-            let (lh, la) = hex_rgba(lbl.color);
-            let dir = if crate::edit::label_rtl(lbl.rtl, &lbl.text) {
-                " direction=\"rtl\""
-            } else {
-                " direction=\"ltr\""
-            };
-            out.push_str(&format!(
-                r#"<text x="{mx}" y="{my}" text-anchor="middle" dominant-baseline="central" font-size="{}" fill="{lh}" fill-opacity="{la:.3}"{dir}"#,
-                lbl.size
-            ));
-            optional_attr(
-                "font-family",
-                (!lbl.font.is_empty()).then_some(lbl.font.as_str()),
-                &mut out,
-            );
-            optional_attr("font-weight", lbl.bold.then_some("700"), &mut out);
-            optional_attr("font-style", lbl.italic.then_some("italic"), &mut out);
-            optional_attr(
-                "text-decoration",
-                lbl.underline.then_some("underline"),
-                &mut out,
-            );
-            out.push('>');
+            out.push_str("<g><title>");
             escape_xml_text(&lbl.text, &mut out);
-            out.push_str("</text>\n");
+            out.push_str("</title>");
+            svg_label(&mut out, &lbl, 0.)?;
+            out.push_str("</g>");
         }
     }
 
@@ -424,7 +581,7 @@ fn svg_view(
     roxmltree::Document::parse_with_options(
         &out,
         roxmltree::ParsingOptions {
-            nodes_limit: 250000,
+            nodes_limit: 30000,
             allow_dtd: false,
             ..Default::default()
         },
@@ -438,10 +595,21 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
     let resource = crate::cloud::from_style(raw);
     let custom = sign.is_none() && resource.is_none();
     let mut out = String::new();
+    let fallback = raw.contains("rosoomProduct=") && crate::embedded::source(raw).is_none();
+    if fallback {
+        let svg = crate::cloud::symbol_svg(crate::cloud::category(raw), crate::cloud::SIGN_INK)?;
+        out.push_str(&format!("shape=image;aspect=fixed;image=data:image/svg+xml,{};rosoomFallback=1;fillColor=none;strokeColor=none;", STANDARD.encode(svg)));
+    }
     let mut seen = std::collections::HashSet::new();
     let mut kept = Vec::new();
     for field in raw.split(';').rev().filter(|s| !s.is_empty()) {
         let key = field.split('=').next().unwrap_or_default();
+        if matches!(
+            key,
+            "rosoomPadX" | "rosoomPadY" | "imageAspect" | "rosoomServiceLabel"
+        ) {
+            continue;
+        }
         if custom
             && !matches!(
                 key,
@@ -468,6 +636,7 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
                 | "prIcon"
                 | "rosoomSign"
                 | "rosoomKube"
+                | "aspect"
                 | "fillColor"
                 | "strokeColor"
                 | "strokeWidth"
@@ -486,11 +655,14 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
     }
     if let Some(name) = sign {
         let svg = crate::cloud::symbol_svg(name, node.stroke)?;
-        out.push_str(&format!("shape=image;image=data:image/svg+xml,{};rosoomSign={};fillColor=none;strokeColor=none;rosoomStroke={};",STANDARD.encode(svg),name.replace(' ', "_"),hex_rgba(node.stroke).0));
+        out.push_str(&format!("shape=image;aspect=fixed;image=data:image/svg+xml,{};rosoomSign={};fillColor=none;strokeColor=none;rosoomStroke={};",STANDARD.encode(svg),name.replace(' ', "_"),hex_rgba(node.stroke).0));
     } else if let Some(icon) = resource {
-        out.push_str(&crate::cloud::kubernetes_style(
-            icon.id.trim_start_matches("kubernetes."),
-        ));
+        out.push_str(
+            icon.style
+                .split("verticalLabelPosition=")
+                .next()
+                .unwrap_or_default(),
+        );
     }
     if custom && kept.last().is_some_and(|v| !v.contains('=')) {
         out.push_str(kept.pop().unwrap());
@@ -551,13 +723,15 @@ pub(crate) fn canonical_page(
             "node label exceeds reader 4,096-byte cap"
         );
         let mut style = String::new();
-        if node.source_style.is_empty() {
+        if node.group {
+            style.push_str("group;")
+        } else if node.source_style.is_empty() {
             style.push_str(node.kind.drawio_style())
         } else {
             style.push_str(&node.source_style)
         }
         if node.headline && !node.source_style.contains("fontStyle=") {
-            style.push_str("fontFamily=Alexandria;fontStyle=1;");
+            style.push_str("fontStyle=1;");
         }
         if let Some(radius) = node.radius {
             style = style
@@ -609,8 +783,9 @@ pub(crate) fn canonical_page(
                 "textDirection=ltr;"
             });
         }
-        if node.rotation_deg.abs() > 0.01 {
-            style.push_str(&format!("rotation={};", node.rotation_deg));
+        let rotation = node.saved_rotation();
+        if rotation.abs() > 0.01 {
+            style.push_str(&format!("rotation={rotation};"));
         }
         if let Some(fold) = node.frame {
             let align = if crate::edit::label_rtl(node.rtl, &node.label) {
@@ -624,9 +799,11 @@ pub(crate) fn canonical_page(
             ));
         }
         let mut escaped = String::new();
+        let mut b = node.bounds;
         // Source cells already retain the exact attribute. Newly pasted cells
         // have no such backing, even when the destination has its own Origin.
         if saving
+            && node.cloud_style.is_none()
             && let Some(pic) = &node.picture
             && !page.origin.contains_node(node.id)
         {
@@ -639,7 +816,41 @@ pub(crate) fn canonical_page(
         }
         if let Some(raw) = node.cloud_style.as_deref() {
             style = cloud_style(node, raw, &style)?;
+            // draw.io Desktop can stretch the bitmap to its cell, even with
+            // aspect=fixed. Fit the cell itself, retaining the editor's padding
+            // for captions, port positions and subsequent resizes.
+            let raster_ratio = node.picture.as_ref().and_then(|pic| match &pic.content {
+                crate::embedded::Content::Raster { ratio, .. } => Some(*ratio),
+                _ => None,
+            });
+            if (node.picture.is_none() || raster_ratio.is_some())
+                && style.contains("shape=image;")
+                && style.contains("image=data:image/")
+            {
+                let (w, h) = if let Some(ratio) = raster_ratio {
+                    (ratio, 1.)
+                } else if let Some(tree) = node.logo()? {
+                    (tree.size().width(), tree.size().height())
+                } else {
+                    (1., 1.)
+                };
+                let scale = (b.w / w).min(b.h / h);
+                let dx = ((b.w - w * scale) * 0.5).max(0.);
+                let dy = ((b.h - h * scale) * 0.5).max(0.);
+                style.push_str("imageAspect=1;");
+                if dx > 0.001 || dy > 0.001 {
+                    style.push_str(&format!("rosoomPadX={dx};rosoomPadY={dy};"));
+                    b = crate::Box2::new(b.x + dx, b.y + dy, w * scale, h * scale);
+                }
+            }
         }
+        if !node.font_family.is_empty() && !style.contains("fontFamily=") {
+            style.push_str(&format!("fontFamily={};", node.font_family));
+        }
+        ensure!(
+            out.len() + style.len() <= crate::MAX_DOCUMENT_BYTES,
+            "diagram exceeds expanded page limit"
+        );
         escape_xml_attr(&style, &mut escaped);
         let mut style = escaped;
         let collapsed = if node.frame == Some(true) {
@@ -648,13 +859,16 @@ pub(crate) fn canonical_page(
             ""
         };
         let mut parent = (node.layer + 1).to_string();
-        let mut b = node.bounds;
         if let Some(container) = node
             .group_id
             .and_then(|id| page.nodes.iter().find(|n| n.id == id))
         {
             parent = format!("n{}", container.id);
-            (b.x, b.y) = node.relative_to(container.bounds);
+            // The stored position belongs to the logical node. The fitted
+            // image inside it still needs the inset in parent coordinates.
+            let (x, y) = node.relative_to(container.bounds);
+            b.x = x + (b.x - node.bounds.x);
+            b.y = y + (b.y - node.bounds.y);
         }
         // Both snapshots omit the value of an untouched HTML label. The
         // overlay retains the original attribute, including its exact escaping.
@@ -671,6 +885,15 @@ pub(crate) fn canonical_page(
         {
             out.push_str(" value=\"");
             escape_xml_attr(node.html_label.as_deref().unwrap_or(&node.label), &mut out);
+            if node.html_label.is_none()
+                && style.contains("rosoomFallback=1;")
+                && let Some(service) = node.service_name()
+                && node.label.len() + 1 + service.len() <= crate::edit::MAX_LABEL_BYTES
+            {
+                style.push_str("rosoomServiceLabel=1;");
+                out.push_str("&#10;");
+                escape_xml_attr(&service, &mut out);
+            }
             out.push('"');
         }
         out.push_str(&format!(
@@ -701,6 +924,9 @@ pub(crate) fn canonical_page(
                 edge.stroke.width
             )
         };
+        if !edge.font_family.is_empty() {
+            edge_style.push_str(&format!("fontFamily={};", edge.font_family));
+        }
         if let Some(lc) = edge.label_color {
             let (lh, _) = hex_rgba(lc);
             edge_style.push_str(&format!("fontColor={lh};"));
@@ -713,6 +939,9 @@ pub(crate) fn canonical_page(
         let mut controls = edge.waypoints.clone();
         if edge.curved {
             edge_style.push_str("curved=1;");
+            if edge.sleek && !controls.is_empty() {
+                edge_style.push_str("rosoomAutoCurve=1;");
+            }
             if controls.is_empty() {
                 // diagrams.net needs explicit control points even for automatic curves.
                 let points = compute_edge_points(page, edge);
@@ -783,7 +1012,17 @@ pub(crate) fn canonical_page(
             edge_style.push_str(&format!("endSize={sz};"));
         }
         if !edge.stroke.dash.is_empty() {
-            edge_style.push_str("dashed=1;");
+            edge_style.push_str("dashed=1;fixDash=1;dashPattern=");
+            edge_style.push_str(
+                &edge
+                    .stroke
+                    .dash
+                    .iter()
+                    .map(f32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+            edge_style.push(';');
         }
         if edge.stroke.color[3] < 255 {
             let opacity = (sa * 100.0).round() as u32;
@@ -831,8 +1070,10 @@ pub(crate) fn canonical_page(
             edge_style = edge_style.replace("html=0;", "html=1;");
         }
         escape_xml_attr(edge.html_label.as_deref().unwrap_or(&edge.label), &mut out);
+        out.push_str("\" style=\"");
+        escape_xml_attr(&edge_style, &mut out);
         out.push_str(&format!(
-            "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
+            "\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
                  <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
         ));
         if let (None, Some((sx, sy))) = (
@@ -869,6 +1110,49 @@ pub(crate) fn canonical_page(
     out.push_str("      </root>\n    </mxGraphModel>\n  </diagram>\n");
     Ok(out)
 }
+/// draw.io stores encodeURIComponent(model) as raw DEFLATE and base64.
+/// Preserve the page wrapper, including imported IDs and extension attributes.
+fn compress_page(page: &mut String) -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use flate2::{Compression, write::DeflateEncoder};
+    use std::io::Write;
+    let doc = roxmltree::Document::parse(page)?;
+    let model = doc
+        .root_element()
+        .first_element_child()
+        .context("missing graph")?
+        .range();
+    let encoded =
+        percent_encoding::utf8_percent_encode(&page[model], percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+    ensure!(
+        encoded.len() <= crate::MAX_DOCUMENT_BYTES,
+        "encoded page exceeds expansion limit"
+    );
+    let deflate = |prefix: usize| -> Result<Vec<u8>> {
+        // Non-final stored blocks precede the compressed remainder. This
+        // keeps very repetitive pages within the same 150:1 reader limit.
+        let mut bytes = Vec::new();
+        for block in encoded.as_bytes()[..prefix].chunks(u16::MAX as usize) {
+            let len = block.len() as u16;
+            bytes.push(0);
+            bytes.extend(len.to_le_bytes());
+            bytes.extend((!len).to_le_bytes());
+            bytes.extend(block);
+        }
+        let mut stream = DeflateEncoder::new(bytes, Compression::default());
+        stream.write_all(&encoded.as_bytes()[prefix..])?;
+        Ok(stream.finish()?)
+    };
+    let mut data = deflate(0)?;
+    if encoded.len() > data.len() * 150 {
+        data = deflate(encoded.len().div_ceil(150))?;
+    }
+    let start = page.find('>').context("missing diagram")? + 1;
+    let end = page.rfind("</diagram>").context("missing diagram end")?;
+    page.replace_range(start..end, &STANDARD.encode(data));
+    Ok(())
+}
 /// Serialize all pages of `session` into a standards-compliant `.drawio` (`<mxfile>`) XML document.
 /// Fails closed if the output would exceed Rosoom's reader limits (4,096-byte label cap,
 /// 2 MiB structural XML limit plus picture data, 30,000 XML node limit, or 600,000 expanded scene budget).
@@ -878,8 +1162,19 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     let mut out = String::with_capacity(2048);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
     for (p_idx, page) in session.pages().iter().enumerate() {
-        page.origin
-            .write(&canonical_page(page, p_idx, true)?, &mut out)?;
+        let mut diagram = String::new();
+        let generated = canonical_page(page, p_idx, true)?;
+        if let Some(original) = page.origin.unchanged_compressed(&generated) {
+            out.push_str("  ");
+            out.push_str(original);
+            out.push('\n');
+        } else {
+            page.origin.write(&generated, &mut diagram)?;
+            if page.origin.should_compress(diagram.len()) {
+                compress_page(&mut diagram)?;
+            }
+            out.push_str(&diagram);
+        }
         ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     }
     out.push_str("</mxfile>\n");

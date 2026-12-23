@@ -91,7 +91,21 @@ fn check1_roundtrip_preservation() {
         .unwrap()
         .replace("x=\"300\" y=\"160\"", "x=\"315\" y=\"170\"");
     assert!(saved.contains(&expected), "{saved}");
-    assert!(saved.contains(inner_page2));
+    let untouched =
+        format!(r#"<diagram id="d-comp-2" name="CompressedPage">{compressed}</diagram>"#);
+    assert!(saved.contains(&untouched));
+    let mut edited = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    edited
+        .move_node(1, edited.pages()[1].nodes[0].id, 5., 7.)
+        .unwrap();
+    let changed = write_drawio(&edited).unwrap();
+    assert!(changed.contains(&inner_page2.replace(r#"x="20" y="20""#, r#"x="25" y="27""#)));
+    if let Some(dir) = std::env::var_os("ROSOOM_COMPARE_PAGES") {
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("original-compression.drawio"), &saved).unwrap();
+        std::fs::write(dir.join("after-edit.drawio"), changed).unwrap();
+    }
     let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
     let child = &again.pages()[0]
         .nodes
@@ -270,6 +284,117 @@ fn markup_and_visible_text_have_separate_limits() {
     assert!(DiagramSession::from_drawio(visible.as_bytes()).is_err());
     let oversized = xml.replace(&"x".repeat(14000), &"x".repeat(60000));
     assert!(DiagramSession::from_drawio(oversized.as_bytes()).is_err());
+}
+
+#[test]
+fn panel_queries() {
+    use rosoom_core::panel::search;
+    for q in [
+        "اطار",
+        "إِطَار",
+        "سحابه",
+        "قاعده",
+        "عمليه",
+        "ملاحظه",
+        "بوابه",
+        "مهمه",
+        "ٱطار",
+        "  مستطيل  ",
+        "box",
+        "square",
+        "circle",
+        "oval",
+        "db",
+        "storage",
+        "user",
+        "stickman",
+        "speech",
+        "bubble",
+        "sticky",
+        "pool",
+        "rounded",
+        "erd",
+        "uml actor",
+        "flowchart decision",
+    ] {
+        assert!(!search(q, None, &[], &[]).is_empty(), "{q}");
+    }
+}
+
+#[test]
+fn large_layouts_preserve_fixed_ports() -> anyhow::Result<()> {
+    use rosoom_core::{
+        edit::Port,
+        layout::{Layout, initial_bounds},
+    };
+    let star = initial_bounds("star", 0., 0.);
+    assert_eq!(star.w, star.h);
+    for chain in [false, true] {
+        let mut s = DiagramSession::new_blank(800., 600.)?;
+        let mut prev = None;
+        for _ in 0..1000 {
+            let id = s.add_node(0, NodeKind::Rectangle, initial_bounds("", 0., 0.), "")?;
+            if chain && let Some(p) = prev {
+                s.add_edge(0, (p, Port::South), (id, Port::North), false, "")?;
+            }
+            prev = Some(id);
+        }
+        let before = s.pages().to_vec();
+        s.auto_layout(0, Layout::RightToLeft)?;
+        let p = &s.pages()[0];
+        let coords: std::collections::HashSet<_> = p
+            .nodes
+            .iter()
+            .map(|n| (n.bounds.x.to_bits(), n.bounds.y.to_bits()))
+            .collect();
+        assert_eq!(coords.len(), 1000);
+        assert_eq!(p.edges, before[0].edges);
+        let xml = write_drawio(&s)?;
+        DiagramSession::from_drawio(xml.as_bytes())?;
+        assert!(s.undo());
+        assert_eq!(s.pages(), before);
+    }
+    Ok(())
+}
+#[test]
+fn hidden_background_and_dark_heading() -> anyhow::Result<()> {
+    use rosoom_core::{
+        edit::Layer,
+        layout::{Layout, Theme},
+    };
+    let mut s = DiagramSession::new_blank(800., 600.)?;
+    let frame = Box2::new(0., 0., 800., 600.);
+    s.add_node(0, NodeKind::Rectangle, frame, "Frame")?;
+    s.change_layer(
+        0,
+        1,
+        Layer {
+            name: "Title".into(),
+            hidden: false,
+            locked: false,
+        },
+    )?;
+    s.insert_node(
+        0,
+        1,
+        NodeKind::TextBox,
+        Box2::new(10., 10., 120., 40.),
+        "Heading",
+    )?;
+    s.change_layer(
+        0,
+        0,
+        Layer {
+            name: "Hidden".into(),
+            hidden: true,
+            locked: false,
+        },
+    )?;
+    s.auto_layout(0, Layout::Tree)?;
+    assert_eq!(s.pages()[0].nodes[0].bounds, frame);
+    s.apply_theme(0, Theme::Cyan, true)?;
+    assert_eq!(s.pages()[0].background.as_deref(), Some("#101820"));
+    Ok(())
 }
 
 #[cfg(feature = "bundled-fonts")]

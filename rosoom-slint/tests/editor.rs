@@ -100,6 +100,10 @@ fn connector_and_alignment() {
     assert_eq!(ui.get_boxes().row_count(), 2);
     ui.invoke_command(Command::Top);
     assert_eq!(ui.get_selection().top, a.top);
+    // Select just B before editing its individual position and label.
+    click(&ui, a.left + 30., a.top + 30., true);
+    assert_eq!(ui.get_boxes().row_count(), 1);
+    assert_eq!(ui.get_selection().top, a.top);
     ui.invoke_edit(Field::X, a.left.to_string().into());
     ui.invoke_edit(Field::Label, "B".into());
     ui.invoke_command(Command::Back);
@@ -578,9 +582,14 @@ fn title_bar_reaches_existing_commands() {
         click(&ui, 300., 300., false);
         take();
 
-        // Quick save opens Save As.
-        press(&ui, t("حفظ (Ctrl+S)", "Save (Ctrl+S)"));
-        assert!(ui.get_dialog_open(), "quick save, rtl={rtl}");
+        // File exposes both the template picker and Save As.
+        press(&ui, t("ملف", "File"));
+        assert!(present(
+            &ui,
+            t("جديد من قالب Ctrl+N", "New from template Ctrl+N")
+        ));
+        press(&ui, t("حفظ باسم Ctrl+S", "Save as Ctrl+S"));
+        assert!(ui.get_dialog_open(), "File → Save as, rtl={rtl}");
         ui.set_dialog_open(false);
 
         let nodes = ui.get_nodes();
@@ -785,7 +794,7 @@ fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
         assert_eq!(ui.get_zoom_percent(), percent);
         assert_eq!(ui.get_frame().size().width, raster_width);
         ui.invoke_step_zoom(0.1);
-        assert_eq!(ui.get_zoom_percent(), percent + 10);
+        assert!((ui.get_zoom_percent() as f32 - percent as f32 * 1.25).abs() < 2.);
         ui.invoke_step_zoom(-0.1);
         assert_eq!(ui.get_zoom_percent(), percent);
         send(
@@ -921,4 +930,419 @@ fn cached_pixels_follow_document_history_page_theme_language_and_scale() {
     replaced("switch page");
     ui.set_zoom(2.);
     replaced("scale");
+}
+
+#[test]
+fn cloud_panel_keeps_the_active_layer_and_rejects_locked_placement() {
+    let ui = window();
+    ui.invoke_layer_action(1, 0, "Operations".into());
+    assert_eq!(ui.get_layer(), 1);
+    ui.set_cloud_open(true);
+    for query in ["kubernetes pod", "s3"] {
+        ui.invoke_search_cloud(query.into());
+        assert!(ui.get_cloud_tiles().row_count() > 0);
+        ui.invoke_place_cloud(0);
+        assert!(ui.get_error().is_empty());
+        assert!(ui.get_cloud_open());
+        assert_eq!(ui.get_layer(), 1);
+    }
+    assert_eq!(ui.get_nodes(), 2);
+    ui.invoke_layer_action(1, 2, Default::default());
+    ui.invoke_place_cloud(0);
+    assert!(!ui.get_error().is_empty());
+    assert_eq!(ui.get_nodes(), 2);
+}
+
+#[test]
+fn only_official_logos_ignore_rotation_in_a_mixed_selection() {
+    i_slint_backend_testing::init_no_event_loop();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/orders-en.drawio");
+    let doc =
+        rosoom_core::edit::DiagramSession::from_drawio(&std::fs::read(&path).unwrap()).unwrap();
+    let point = |name: &str| {
+        doc.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.label == name)
+            .unwrap()
+            .bounds
+            .center()
+    };
+    let (x, y) = point("Pod 01");
+    let (a, b) = point("Customers");
+    let ui = editor(Some(&path)).unwrap();
+    click(&ui, x, y, false);
+    assert!(ui.get_selection().official_logo);
+    assert_eq!(
+        ui.get_selection().resource_type.as_str(),
+        "Kubernetes · Pod"
+    );
+    ui.invoke_edit(Field::Rotation, "30".into());
+    assert_eq!(ui.get_selection().angle, 0.);
+    click(&ui, a, b, false);
+    click(&ui, x, y, true);
+    assert!(!ui.get_selection().official_logo);
+    ui.invoke_edit(Field::Rotation, "30".into());
+    assert_eq!(ui.get_selection().angle, 30.);
+    click(&ui, x, y, false);
+    assert_eq!(ui.get_selection().angle, 0.);
+    click(&ui, a, b, false);
+    assert_eq!(ui.get_selection().angle, 30.);
+    ui.invoke_command(Command::Undo);
+    click(&ui, a, b, false);
+    assert_eq!(ui.get_selection().angle, 0.);
+}
+
+#[test]
+fn arrange_and_theme_commands_preview_cancel_and_undo() {
+    use slint::platform::Key;
+    let ui = window();
+    ui.set_rtl(false);
+    let key = |k: Key| keys(&ui, &String::from(char::from(k)));
+    run_command(&ui, "arrange", true);
+    assert!(ui.get_design_open() && ui.get_design_message().contains("Nothing to arrange"));
+    key(Key::Escape);
+    assert!(!ui.get_design_open() && !ui.get_dirty());
+    ui.invoke_insert(0);
+    ui.invoke_insert(1);
+    ui.invoke_command(Command::Select);
+    let dir = std::env::temp_dir().join(format!("rosoom-design-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let save = |name: &str| {
+        let file = dir.join(name);
+        ui.invoke_write_file(file.to_str().unwrap().into(), true);
+        let data = fs::read(&file).unwrap();
+        fs::remove_file(file).unwrap();
+        data
+    };
+    let initial = save("before.drawio");
+    for (theme, query) in [(false, "arrange"), (true, "diagram theme")] {
+        run_command(&ui, query, true);
+        assert!(
+            ui.get_design_open() && ui.get_design_message().is_empty(),
+            "{}",
+            ui.get_design_message()
+        );
+        assert_eq!(ui.get_design_theme(), theme);
+        key(Key::DownArrow);
+        assert_eq!(ui.get_design_index(), 1);
+        key(Key::Escape);
+        assert!(!ui.get_design_open());
+        assert_eq!(initial, save(&format!("cancel-{theme}.drawio")));
+        ui.invoke_open_design(theme);
+        key(Key::Return);
+        assert!(!ui.get_design_open(), "{}", ui.get_design_message());
+        assert_ne!(initial, save(&format!("after-{theme}.drawio")));
+        ui.invoke_command(Command::Undo);
+        assert_eq!(initial, save(&format!("undo-{theme}.drawio")));
+    }
+    ui.set_rtl(true);
+    run_command(&ui, "ترتيب الأشكال", true);
+    assert!(ui.get_design_open());
+    assert_eq!(ui.get_design_index(), 1);
+    key(Key::Escape);
+    run_command(&ui, "ألوان المخطط", true);
+    assert!(ui.get_design_theme() && ui.get_design_open());
+    key(Key::Escape);
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn template_picker_preserves_unsaved_changes_until_confirmed() {
+    let ui = window();
+    ui.set_rtl(false);
+    ui.invoke_insert(0);
+    ui.invoke_open_templates();
+    assert!(ui.get_templates_open());
+    assert!(ui.get_template_cards().row_count() >= 6);
+    assert_eq!(ui.get_template_cards().row_data(0).unwrap().index, 0);
+    ui.invoke_search_templates("شبكة هجينة".into(), 0);
+    let cards = ui.get_template_cards();
+    assert_eq!(cards.row_count(), 1);
+    let hybrid = cards.row_data(0).unwrap();
+    assert!(hybrid.art.size().width > 0);
+    ui.invoke_choose_template(hybrid.index, false);
+    assert!(ui.get_templates_open() && ui.get_can_undo());
+    ui.invoke_choose_template(hybrid.index, true);
+    assert!(!ui.get_templates_open() && ui.get_dirty() && !ui.get_can_undo());
+    assert!(ui.get_doc_name().is_empty());
+    ui.set_rtl(true);
+    ui.invoke_open_templates();
+    ui.invoke_search_templates("pipeline".into(), 1);
+    let c = ui.get_template_cards().row_data(0).unwrap();
+    assert_eq!(c.title, "مسار البيانات");
+    ui.invoke_search_templates("pipeline".into(), 2);
+    assert_eq!(ui.get_template_cards().row_count(), 0);
+}
+
+#[test]
+fn shape_library_search_insert_drop_and_recent() {
+    use slint::{
+        LogicalPosition, LogicalSize,
+        platform::{Key, PointerEventButton, WindowEvent},
+    };
+    let ui = window();
+    ui.set_rtl(false);
+    ui.window().set_size(LogicalSize::new(1440., 900.));
+    press(&ui, "All shapes");
+    let count = rosoom_core::panel::search("", None, &[], &[]).len();
+    assert_eq!(ui.get_shape_tiles().row_count(), count);
+    assert!(
+        ui.get_shape_tiles()
+            .iter()
+            .all(|tile| tile.art.size().width > 0)
+    );
+    assert!(ui.get_shape_groups().row_count() >= 8);
+    press(&ui, "Triangle");
+    assert_eq!(ui.get_selection().resource_type.as_str(), "Triangle");
+    assert_eq!(
+        ui.get_shape_tiles().row_data(0).unwrap().key.as_str(),
+        "triangle"
+    );
+    let e = element(&ui, "Ellipse");
+    let p = e.absolute_position();
+    let button = PointerEventButton::Left;
+    let position = LogicalPosition::new(p.x + 25., p.y + 24.);
+    send(&ui, WindowEvent::PointerMoved { position });
+    send(&ui, WindowEvent::PointerPressed { position, button });
+    let position = LogicalPosition::new(674., 454.);
+    send(&ui, WindowEvent::PointerMoved { position });
+    send(&ui, WindowEvent::PointerReleased { position, button });
+    let n = ui.get_selection();
+    assert_eq!(ui.get_nodes(), 2);
+    assert!((n.left + n.w / 2. - (position.x - ui.get_sheet_x()) / ui.get_scale()).abs() < 1.);
+    assert!((n.top + n.h / 2. - (position.y - ui.get_sheet_y()) / ui.get_scale()).abs() < 1.);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 1);
+    ui.set_rtl(true);
+    press(&ui, "البحث في الأشكال");
+    keys(&ui, "circle");
+    assert_eq!(
+        ui.get_shape_tiles().row_data(0).unwrap().key.as_str(),
+        "ellipse"
+    );
+    send(
+        &ui,
+        WindowEvent::KeyPressed {
+            text: Key::Return.into(),
+        },
+    );
+    send(
+        &ui,
+        WindowEvent::KeyReleased {
+            text: Key::Return.into(),
+        },
+    );
+    assert_eq!(ui.get_nodes(), 2);
+    ui.invoke_search_shapes("قاعده بيانات".into());
+    assert_eq!(
+        ui.get_shape_tiles().row_data(0).unwrap().key.as_str(),
+        "cylinder3"
+    );
+    ui.invoke_layer_action(0, 2, Default::default());
+    ui.invoke_place_shape("triangle".into(), false, 0., 0.);
+    assert!(!ui.get_error().is_empty());
+    assert_eq!(ui.get_nodes(), 2);
+}
+
+#[test]
+fn selection_rectangle_multimove_alt_drag_and_groups() {
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.set_guides(false);
+    for (x, y) in [("100", "100"), ("350", "100"), ("620", "350")] {
+        ui.invoke_insert(0);
+        ui.invoke_edit(Field::X, x.into());
+        ui.invoke_edit(Field::Y, y.into());
+    }
+    let select = |x, y, w, h, shift| {
+        ui.invoke_pointer(Gesture::Down, x, y, shift);
+        ui.invoke_pointer(Gesture::Drag, x + w, y + h, shift);
+        assert!(ui.get_marquee().w > 0.);
+        ui.invoke_pointer(Gesture::Up, x + w, y + h, shift);
+        assert_eq!(ui.get_marquee().w, 0.);
+    };
+    select(50., 50., 260., 180., false);
+    assert_eq!(ui.get_boxes().row_count(), 1);
+    select(320., 50., 240., 180., true);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.invoke_pointer(Gesture::Down, 150., 140., false);
+    ui.invoke_pointer(Gesture::Drag, 170., 160., false);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.invoke_pointer(Gesture::Up, 170., 160., false);
+    assert_eq!(ui.get_boxes().row_data(0).unwrap().left, 120.);
+    assert_eq!(ui.get_boxes().row_data(1).unwrap().left, 370.);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_boxes().row_data(0).unwrap().left, 100.);
+    ui.invoke_command(Command::Group);
+    assert_eq!(ui.get_boxes().row_count(), 1);
+    ui.invoke_command(Command::Ungroup);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.set_duplicate_drag(true);
+    ui.invoke_pointer(Gesture::Down, 150., 140., false);
+    ui.invoke_pointer(Gesture::Up, 150., 360., false);
+    ui.set_duplicate_drag(false);
+    assert_eq!(ui.get_nodes(), 5);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 3);
+    ui.invoke_command(Command::SelectAll);
+    assert_eq!(ui.get_boxes().row_count(), 3);
+    ui.invoke_command(Command::Duplicate);
+    assert_eq!(ui.get_nodes(), 6);
+    ui.invoke_command(Command::Undo);
+    assert_eq!(ui.get_nodes(), 3);
+}
+
+#[test]
+fn right_click_preserves_selection_and_menu_availability() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.on_can_paste(|| false);
+    for x in ["100", "350"] {
+        ui.invoke_insert(0);
+        ui.invoke_edit(Field::X, x.into());
+        ui.invoke_edit(Field::Y, "100".into());
+    }
+    ui.invoke_edit(Field::Outline, "#312345".into());
+    ui.invoke_command(Command::SelectAll);
+    assert!(ui.get_selection().multiple);
+    assert!(ui.get_selection().outline.is_empty());
+    ui.invoke_edit(Field::Outline, "#123456".into());
+    assert_eq!(ui.get_selection().outline.as_str(), "#123456");
+    ui.invoke_command(Command::Undo);
+    assert!(ui.get_selection().outline.is_empty());
+    ui.invoke_edit(Field::X, "110".into());
+    assert_eq!(ui.get_boxes().row_data(1).unwrap().left, 360.);
+    let position = slint::LogicalPosition::new(
+        ui.get_sheet_x() + 145. * ui.get_scale(),
+        ui.get_sheet_y() + 120. * ui.get_scale(),
+    );
+    let button = PointerEventButton::Right;
+    send(&ui, WindowEvent::PointerMoved { position });
+    send(&ui, WindowEvent::PointerPressed { position, button });
+    send(&ui, WindowEvent::PointerReleased { position, button });
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    assert!(!ui.invoke_action_enabled(2));
+    assert!(ui.invoke_action_enabled(4));
+    assert!(!ui.invoke_action_enabled(5));
+    keys(&ui, &String::from(char::from(slint::platform::Key::Escape)));
+    ui.invoke_command(Command::Group);
+    assert!(!ui.invoke_action_enabled(4));
+    assert!(ui.invoke_action_enabled(5));
+}
+
+#[test]
+fn rotated_guides_use_visible_edges_on_both_sides() {
+    let ui = window();
+    for (x, y) in [("20", "50"), ("150", "250")] {
+        ui.invoke_insert(0);
+        for (field, value) in [
+            (Field::X, x),
+            (Field::Y, y),
+            (Field::Width, "80"),
+            (Field::Height, "40"),
+        ] {
+            ui.invoke_edit(field, value.into());
+        }
+    }
+    ui.invoke_edit(Field::Rotation, "90".into());
+    ui.invoke_pointer(Gesture::Down, 60., 70., false);
+    ui.invoke_pointer(Gesture::Drag, 111., 70., false);
+    assert!(ui.get_guide_x() < 0.);
+    ui.invoke_pointer(Gesture::Drag, 129., 70., false);
+    assert!((ui.get_guide_x() - 170.).abs() < 0.01);
+    ui.invoke_pointer(Gesture::Up, 129., 70., false);
+    assert!((ui.get_selection().left - 90.).abs() < 0.01);
+    ui.invoke_pointer(Gesture::Down, 190., 270., false);
+    ui.invoke_pointer(Gesture::Drag, 191., 270., false);
+    assert!((ui.get_guide_x() - 170.).abs() < 0.01);
+    ui.invoke_pointer(Gesture::Up, 191., 270., false);
+    assert!((ui.get_selection().left - 150.).abs() < 0.01);
+}
+
+#[test]
+fn rotation_is_unavailable_for_mixed_groups() {
+    let ui = window();
+    ui.invoke_insert(0);
+    ui.invoke_insert(1);
+    ui.invoke_command(Command::SelectAll);
+    ui.invoke_command(Command::Group);
+    ui.invoke_insert(2);
+    ui.invoke_command(Command::SelectAll);
+    assert!(ui.get_selection().has_group);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.invoke_edit(Field::Rotation, "30".into());
+    assert_eq!(ui.get_selection().angle, 0.);
+    assert!(ui.get_boxes().iter().all(|b| b.angle == 0.));
+}
+
+#[test]
+fn open_template_from_shape_catalog_then_return_to_cloud() {
+    let ui = window();
+    ui.set_rtl(false);
+    ui.window().set_size(slint::LogicalSize::new(1440., 900.));
+    press(&ui, "All shapes");
+    assert!(ui.get_library_open() && ui.get_cloud_open());
+    press(&ui, "File");
+    press(&ui, "New from template Ctrl+N");
+    assert!(ui.get_templates_open());
+    assert!(!ui.get_library_open() && !ui.get_cloud_open());
+    ui.invoke_search_templates("Hybrid network".into(), 0);
+    let card = ui.get_template_cards().row_data(0).unwrap();
+    ui.invoke_choose_template(card.index, false);
+    assert!(!ui.get_templates_open());
+    assert!(ui.get_dirty() && ui.get_doc_name().is_empty());
+    let nodes = ui.get_nodes();
+    assert!(nodes > 0);
+    press(&ui, "Cloud");
+    assert!(ui.get_cloud_open() && !ui.get_library_open());
+    ui.invoke_search_cloud("kubernetes pod".into());
+    assert!(ui.get_cloud_tiles().row_count() > 0);
+    assert_eq!(ui.get_nodes(), nodes);
+}
+
+#[test]
+fn planning_starters_are_searchable_in_both_languages() {
+    let ui = window();
+    ui.set_rtl(true);
+    ui.invoke_open_templates();
+    assert!(ui.get_has_planning());
+    let titles = |group| {
+        ui.invoke_search_templates(Default::default(), group);
+        ui.get_template_cards()
+            .iter()
+            .map(|c| c.title.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        &titles(0)[1..10],
+        &[
+            "مخطط انسيابي",
+            "الهيكل التنظيمي",
+            "خريطة ذهنية",
+            "خط زمني",
+            "مسارات العمل",
+            "قاعدة بيانات",
+            "مخطط الفئات",
+            "مخطط التسلسل",
+            "مسقط أفقي"
+        ]
+    );
+    assert_eq!(titles(2)[0], "تطبيق ويب من ثلاث طبقات");
+    ui.invoke_search_templates("timeline".into(), 3);
+    let cards = ui.get_template_cards();
+    assert_eq!(cards.row_count(), 1);
+    let timeline = cards.row_data(0).unwrap();
+    assert_eq!(timeline.title, "خط زمني");
+    assert!(timeline.art.size().width > 0);
+    ui.invoke_search_templates("خط زمني".into(), 3);
+    assert_eq!(
+        ui.get_template_cards().row_data(0).unwrap().index,
+        timeline.index
+    );
+    ui.invoke_choose_template(timeline.index, false);
+    assert!(!ui.get_templates_open() && ui.get_dirty() && !ui.get_can_undo());
+    assert_eq!(ui.get_pages().row_count(), 1);
+    assert!(ui.get_nodes() > 0);
 }
