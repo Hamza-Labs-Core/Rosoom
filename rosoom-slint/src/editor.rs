@@ -947,7 +947,17 @@ impl Editor {
             Field::Y => b.y = num,
             Field::Width => b.w = num,
             Field::Height => b.h = num,
-            Field::Rotation => return self.session.rotate_nodes(page, &self.cursor.nodes, num),
+            Field::Rotation => {
+                ensure!(
+                    !self
+                        .active()
+                        .nodes
+                        .iter()
+                        .any(|n| n.group && self.cursor.nodes.contains(&n.id)),
+                    "ungroup before rotating"
+                );
+                return self.session.rotate_nodes(page, &self.cursor.nodes, num);
+            }
             Field::Weight => return self.session.set_node_style(page, id, None, None, Some(num)),
             _ => bail!("unknown field"),
         }

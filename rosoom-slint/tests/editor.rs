@@ -1227,3 +1227,19 @@ fn rotated_guides_use_visible_edges_on_both_sides() {
     ui.invoke_pointer(Gesture::Up, 191., 270., false);
     assert!((ui.get_selection().left - 150.).abs() < 0.01);
 }
+
+#[test]
+fn rotation_is_unavailable_for_mixed_groups() {
+    let ui = window();
+    ui.invoke_insert(0);
+    ui.invoke_insert(1);
+    ui.invoke_command(Command::SelectAll);
+    ui.invoke_command(Command::Group);
+    ui.invoke_insert(2);
+    ui.invoke_command(Command::SelectAll);
+    assert!(ui.get_selection().has_group);
+    assert_eq!(ui.get_boxes().row_count(), 2);
+    ui.invoke_edit(Field::Rotation, "30".into());
+    assert_eq!(ui.get_selection().angle, 0.);
+    assert!(ui.get_boxes().iter().all(|b| b.angle == 0.));
+}

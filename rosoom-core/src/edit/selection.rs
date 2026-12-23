@@ -128,8 +128,11 @@ impl DiagramPage {
     }
 
     pub fn clipboard_xml(&self, ids: &[u64], edge: Option<u64>) -> Result<String> {
-        let p = self.fragment(ids, edge)?;
-        let xml = crate::write::canonical_page(&p, 0, true)?;
+        self.fragment(ids, edge)?.fragment_xml()
+    }
+
+    fn fragment_xml(&self) -> Result<String> {
+        let xml = crate::write::canonical_page(self, 0, true)?;
         let start = xml.find("<mxGraphModel").context("model")?;
         let end = xml.rfind("</mxGraphModel>").context("model")? + "</mxGraphModel>".len();
         let text = &xml[start..end];
@@ -176,6 +179,26 @@ impl DiagramSession {
     ) -> Result<Vec<u64>> {
         let fragment = self.pages.get(page).context("page")?.fragment(ids, edge)?;
         self.paste_page(page, layer, &fragment, delta.0, delta.1)
+    }
+
+    /// Only remove the copied cells after the clipboard accepts the complete fragment.
+    pub fn cut_selection(
+        &mut self,
+        page: usize,
+        ids: &[u64],
+        edge: Option<u64>,
+        copy: impl FnOnce(String) -> Result<()>,
+    ) -> Result<()> {
+        let fragment = self.pages.get(page).context("page")?.fragment(ids, edge)?;
+        copy(fragment.fragment_xml()?)?;
+        if fragment.nodes.is_empty() {
+            return self.delete_edge(page, edge.context("missing edge")?);
+        }
+        let nodes = fragment.nodes.iter().map(|n| n.id).collect::<Vec<_>>();
+        let edges: HashSet<_> = fragment.edges.iter().map(|e| e.id).collect();
+        self.delete_nodes(page, &nodes)?;
+        self.pages[page].edges.retain(|e| !edges.contains(&e.id));
+        Ok(())
     }
 
     pub fn remove_selection(&mut self, page: usize, ids: &[u64]) -> Result<()> {

@@ -107,12 +107,10 @@ impl Editor {
         let ids = &self.cursor.nodes;
         let edge = self.cursor.edge;
         let nodes = match cmd {
-            Command::Copy | Command::Cut => {
-                let xml = self.active().clipboard_xml(ids, edge)?;
-                copy_text(xml)?;
-                if cmd == Command::Cut {
-                    self.command(Command::Remove)?;
-                }
+            Command::Copy => return copy_text(self.active().clipboard_xml(ids, edge)?),
+            Command::Cut => {
+                self.session.cut_selection(page, ids, edge, copy_text)?;
+                self.cursor = Cursor::default();
                 return Ok(());
             }
             Command::Paste => {

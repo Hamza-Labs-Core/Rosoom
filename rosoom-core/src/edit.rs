@@ -3458,7 +3458,7 @@ fn validate_size(w: f32, h: f32) -> Result<()> {
     Ok(())
 }
 
-fn validate_box(b: Box2) -> Result<()> {
+pub(crate) fn validate_box(b: Box2) -> Result<()> {
     if ![b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite())
         || !(0.00001..=100000.).contains(&(f64::from(b.w) / f64::from(b.h)))
         || b.w <= 0.0

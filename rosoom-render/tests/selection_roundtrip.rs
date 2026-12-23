@@ -246,3 +246,31 @@ fn selection_commands_reopen() {
     s.paste_page(0, 0, &p.pages()[0], 5., 7.).unwrap();
     roundtrip(&s);
 }
+
+#[test]
+fn cut_frame_transfers_contents_once() {
+    let mut s = three();
+    let f = s
+        .add_frame(0, rosoom_core::Box2::new(1., 1., 550., 300.), "F")
+        .unwrap();
+    let before = s.pages()[0].clone();
+    assert!(
+        s.cut_selection(0, &[f], None, |_| anyhow::bail!("clipboard unavailable"))
+            .is_err()
+    );
+    assert_eq!(s.pages()[0], before);
+    let mut clip = String::new();
+    s.cut_selection(0, &[f], None, |xml| {
+        clip = xml;
+        Ok(())
+    })
+    .unwrap();
+    assert!(s.pages()[0].nodes.is_empty());
+    assert!(s.undo());
+    assert_eq!(s.pages()[0], before);
+    assert!(s.redo());
+    let fragment = DiagramSession::from_drawio(clip.as_bytes()).unwrap();
+    s.paste_page(0, 0, &fragment.pages()[0], 0., 310.).unwrap();
+    assert_eq!(s.pages()[0].nodes.len(), 4);
+    roundtrip(&s);
+}
