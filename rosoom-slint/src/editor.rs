@@ -1872,6 +1872,9 @@ pub(crate) fn splice_preedit(base: &str, preedit: &str, anchor: i32, cursor: i32
 /// The files the picker offers. A flat .fodg drawing cannot be read.
 const OPEN_TYPES: &[&str] = &["drawio", "dio", "xml", "svg", "png", "vsdx", "odg"];
 
+/// Opens a file. The flag lets a file that is locked for reading be edited.
+type OpenFile = Rc<dyn Fn(&Path, bool)>;
+
 /// The system's file picker and the file it returns.
 fn wire_open(
     ui: &EditorWindow,
@@ -1881,7 +1884,7 @@ fn wire_open(
     updates: &Rc<Option<crate::update::UpdateHandle>>,
 ) {
     let updates = updates.clone();
-    let open: Rc<dyn Fn(&Path, bool)> = {
+    let open: OpenFile = {
         let weak = ui.as_weak();
         let (state, installing, catalog) = (state.clone(), installing.clone(), catalog.clone());
         Rc::new(move |path, edit| {
