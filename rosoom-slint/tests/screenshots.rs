@@ -684,3 +684,59 @@ fn gallery_window() {
         }
     }
 }
+
+/// What "Update now" shows with several windows open: the question about
+/// unsaved changes, what it waits for, and why it stopped.
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn update_windows() {
+    use maktab_kit::update::{
+        Lang,
+        peers::{Progress, Stopped},
+    };
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    let config = rosoom_slint::update::default_update_config().unwrap();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    for (locale, rtl, lang, file) in [
+        ("en", false, Lang::En, "Contract_approval.drawio"),
+        ("ar", true, Lang::Ar, "اعتماد_العقود.drawio"),
+    ] {
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            let folder = if dark {
+                docs.clone()
+            } else {
+                docs.join("light")
+            };
+            let ui = editor(Some(&folder.join(file))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |name: &str| dir.join(format!("update-{name}-{locale}-{mode}.png"));
+            let banner = |phase, message: String| {
+                ui.set_update_phase(phase);
+                ui.set_update_message(message.into());
+            };
+            use rosoom_slint::UpdatePhase;
+            banner(
+                UpdatePhase::Waiting,
+                Progress::CloseOthers.message(&config, lang),
+            );
+            capture(&ui, &shot("waiting"));
+            banner(
+                UpdatePhase::Blocked,
+                Stopped::Refused.message(&config, lang),
+            );
+            capture(&ui, &shot("stopped"));
+            banner(UpdatePhase::Idle, String::new());
+            ui.set_asking_update(true);
+            ui.set_confirm_close(true);
+            capture(&ui, &shot("question"));
+            ui.hide().unwrap();
+        }
+    }
+}

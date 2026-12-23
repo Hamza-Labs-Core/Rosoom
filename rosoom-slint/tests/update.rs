@@ -10,6 +10,8 @@ use i_slint_core::{
 use maktab_kit::update::{
     AuthenticodePolicy, Lang, ReleaseAsset, StagedUpdate, TransferCause, TransferError,
     UpdateConfig, UpdateError,
+    peers::{Handoff, Initiator, Progress, Stopped},
+    reopen,
 };
 use rosoom_slint::{
     Command, Field, Gesture, KitText, UpdatePhase, editor_with_updater,
@@ -80,6 +82,19 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) {
         pump();
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Wait for the installer to run, while the window goes on answering.
+fn wait_for(entered: &mpsc::Receiver<()>) {
+    wait_until(Duration::from_secs(10), || entered.try_recv().is_ok());
+    pump();
+}
+
+/// What the next plain start of `version` brings back.
+fn brought_back(config: &UpdateConfig, version: &str) -> Option<(PathBuf, String)> {
+    let mut config = config.clone();
+    config.current_version = version.into();
+    reopen::startup(&config, false)
 }
 
 fn find(window: &slint::Window, label: &str) -> Option<(f32, f32)> {
@@ -209,8 +224,7 @@ type CheckFn = Box<
         ) -> Result<Option<StagedUpdate>, TransferError>
         + Send,
 >;
-type HandoffFn =
-    Box<dyn FnMut(&UpdateConfig, &StagedUpdate, Lang) -> Result<(), UpdateError> + Send>;
+type HandoffFn = Box<dyn FnMut(&StagedUpdate, Lang) -> Result<(), UpdateError> + Send>;
 
 struct ScriptedBackend {
     check_calls: AtomicUsize,
@@ -229,9 +243,7 @@ impl ScriptedBackend {
         ) -> Result<Option<StagedUpdate>, TransferError>
         + Send
         + 'static,
-        handoff_fn: impl FnMut(&UpdateConfig, &StagedUpdate, Lang) -> Result<(), UpdateError>
-        + Send
-        + 'static,
+        handoff_fn: impl FnMut(&StagedUpdate, Lang) -> Result<(), UpdateError> + Send + 'static,
     ) -> Arc<Self> {
         Self::with_mode(false, check_fn, handoff_fn)
     }
@@ -244,9 +256,7 @@ impl ScriptedBackend {
         ) -> Result<Option<StagedUpdate>, TransferError>
         + Send
         + 'static,
-        handoff_fn: impl FnMut(&UpdateConfig, &StagedUpdate, Lang) -> Result<(), UpdateError>
-        + Send
-        + 'static,
+        handoff_fn: impl FnMut(&StagedUpdate, Lang) -> Result<(), UpdateError> + Send + 'static,
     ) -> Arc<Self> {
         Self::with_mode(true, check_fn, handoff_fn)
     }
@@ -260,9 +270,7 @@ impl ScriptedBackend {
         ) -> Result<Option<StagedUpdate>, TransferError>
         + Send
         + 'static,
-        handoff_fn: impl FnMut(&UpdateConfig, &StagedUpdate, Lang) -> Result<(), UpdateError>
-        + Send
-        + 'static,
+        handoff_fn: impl FnMut(&StagedUpdate, Lang) -> Result<(), UpdateError> + Send + 'static,
     ) -> Arc<Self> {
         Arc::new(Self {
             check_calls: AtomicUsize::new(0),
@@ -286,15 +294,29 @@ impl UpdateBackend for ScriptedBackend {
         f(config, asked, cancelled)
     }
 
-    fn handoff(
+    /// The windows are asked for real. Only the installer is scripted.
+    fn install(
         &self,
-        config: &UpdateConfig,
+        initiator: &Initiator,
         staged: &StagedUpdate,
         lang: Lang,
-    ) -> Result<(), UpdateError> {
-        self.handoff_calls.fetch_add(1, Ordering::SeqCst);
-        let mut f = self.handoff_fn.lock().unwrap();
-        f(config, staged, lang)
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(Progress),
+        check: &dyn Fn() -> Result<(), UpdateError>,
+    ) -> Result<Handoff<()>, Stopped> {
+        check()?;
+        let run = || {
+            self.handoff_calls.fetch_add(1, Ordering::SeqCst);
+            (self.handoff_fn.lock().unwrap())(staged, lang)
+        };
+        let in_place = self.replaces_in_place;
+        initiator.update(
+            &staged.version,
+            cancel,
+            progress,
+            || if in_place { Ok(()) } else { run() },
+            |()| if in_place { run() } else { Ok(()) },
+        )
     }
 
     fn handoff_replaces_in_place(&self) -> bool {
@@ -321,7 +343,7 @@ fn editor_palette_and_banner_work_bilingually_through_single_lifecycle() {
                     _ => Ok(Some(sample_staged("0.2.0"))),
                 }
             },
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
 
         let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
@@ -385,7 +407,7 @@ fn editor_about_opens_from_the_command_field_and_checks_for_updates() {
         let dir = unique_test_dir("editor-about");
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(None),
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
         let ui = editor_with_updater(None, test_config(&dir), false, backend.clone()).unwrap();
         ui.show().unwrap();
@@ -436,7 +458,7 @@ fn delayed_handoff_freezes_edits_ime_close_and_rejects_checks() {
 
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| {
+            move |_staged, _lang| {
                 if let Some(tx) = entered_tx.lock().unwrap().take() {
                     let _ = tx.send(());
                 }
@@ -468,9 +490,7 @@ fn delayed_handoff_freezes_edits_ime_close_and_rejects_checks() {
 
         // 2. Click "Update now" -> enters Closing and freezes editor & close.
         click(ui.window(), &t.get_update_now());
-        entered_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("handoff worker should start");
+        wait_for(&entered_rx);
         assert_eq!(ui.get_update_phase(), UpdatePhase::Closing);
         assert!(ui.get_update_busy());
         assert!(ui.get_update_installing());
@@ -551,7 +571,7 @@ fn handoff_failure_unfreezes_editor_and_restores_editing() {
 
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| {
+            move |_staged, _lang| {
                 if let Some(tx) = entered_tx.lock().unwrap().take() {
                     let _ = tx.send(());
                 }
@@ -569,7 +589,7 @@ fn handoff_failure_unfreezes_editor_and_restores_editing() {
         });
 
         ui.invoke_install_update();
-        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        wait_for(&entered_rx);
         assert!(ui.get_update_installing());
 
         // Fail handoff -> unfreezes cleanly, keeps window visible, shows RelaunchFailed,
@@ -580,7 +600,8 @@ fn handoff_failure_unfreezes_editor_and_restores_editing() {
         wait_until(Duration::from_secs(5), || {
             ui.get_update_phase() == UpdatePhase::RelaunchFailed
         });
-        assert!(!ui.get_update_installing());
+        wait_until(Duration::from_secs(5), || !ui.get_update_installing());
+        pump();
         assert!(!ui.get_update_busy());
         assert!(ui.window().is_visible());
         assert!(
@@ -602,74 +623,16 @@ fn handoff_failure_unfreezes_editor_and_restores_editing() {
 }
 
 #[test]
-fn handoff_pre_exit_revalidation_aborts_exit_when_dirty_or_dialog_open() {
-    run_on_ui_thread(|| {
-        let dir = unique_test_dir("pre-exit-revalidation");
-        let cfg = test_config(&dir);
-        let log_file = cfg.log_file.clone().unwrap();
-
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (release_tx, release_rx) = mpsc::channel::<Result<(), UpdateError>>();
-        let entered_tx = Mutex::new(Some(entered_tx));
-        let release_rx = Mutex::new(release_rx);
-
-        let backend = ScriptedBackend::new(
-            move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| {
-                if let Some(tx) = entered_tx.lock().unwrap().take() {
-                    let _ = tx.send(());
-                }
-                release_rx.lock().unwrap().recv().unwrap()
-            },
-        );
-
-        let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
-        ui.show().unwrap();
-        ui.window().set_size(LogicalSize::new(1360., 840.));
-
-        ui.invoke_check_updates();
-        wait_until(Duration::from_secs(5), || {
-            ui.get_update_phase() == UpdatePhase::Available
-        });
-
-        ui.invoke_install_update();
-        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(ui.get_update_installing());
-
-        // Simulate unexpected dirty mutation right before handoff completes.
-        ui.set_dirty(true);
-        release_tx.send(Ok(())).unwrap();
-        wait_until(Duration::from_secs(5), || {
-            ui.get_update_phase() == UpdatePhase::Blocked
-        });
-        assert!(
-            ui.window().is_visible(),
-            "pre-exit revalidation must abort close when diagram became dirty"
-        );
-        assert!(!ui.get_update_installing());
-        assert!(!ui.get_update_busy());
-
-        let log_text = std::fs::read_to_string(&log_file).unwrap_or_default();
-        assert!(
-            log_text.contains("handoff_aborted_dirty"),
-            "log: {log_text}"
-        );
-
-        let _ = ui.hide();
-        let _ = std::fs::remove_dir_all(&dir);
-    });
-}
-
-#[test]
-fn dirty_blocked_then_save_then_palette_check_stays_available_without_handoff() {
+fn unsaved_changes_are_asked_about_and_saving_goes_on_with_the_update() {
     run_on_ui_thread(|| {
         let dir = unique_test_dir("dirty-save-check");
         let cfg = test_config(&dir);
+        let saved_cfg = cfg.clone();
         let safe_doc = dir.join("saved.drawio");
 
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
 
         let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
@@ -683,41 +646,69 @@ fn dirty_blocked_then_save_then_palette_check_stays_available_without_handoff() 
             ui.get_update_phase() == UpdatePhase::Available
         });
 
-        // 2. Make an unsaved diagram edit -> Update now blocks cleanly.
+        // 2. With unsaved changes, Update now asks. Cancelling keeps everything.
         ui.invoke_insert(0);
         assert!(ui.get_dirty());
         let t = ui.global::<KitText>();
         click(ui.window(), &t.get_update_now());
-        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
+        wait_until(Duration::from_secs(5), || ui.get_confirm_close());
+        assert!(ui.get_asking_update());
+        pump();
+        click(ui.window(), "Cancel update");
+        wait_until(Duration::from_secs(5), || {
+            ui.get_update_phase() == UpdatePhase::Blocked
+        });
+        assert_eq!(ui.get_update_message(), "The update was cancelled.");
+        assert!(ui.get_dirty() && !ui.get_confirm_close() && !ui.get_asking_update());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
 
-        // 3. Save cleanly to a safe path.
-        ui.invoke_write_file(safe_doc.to_string_lossy().as_ref().into(), false);
-        assert!(!ui.get_dirty());
-        assert!(safe_doc.is_file());
-
-        // 4. Palette "Check for updates" restores Available and NEVER auto-installs/exits!
+        // 3. Palette "Check for updates" restores Available and NEVER auto-installs/exits!
         click(ui.window(), &t.get_command_field_label());
         type_text(ui.window(), &t.get_check_for_updates());
         key(ui.window(), Key::Return);
         pump();
-
         assert_eq!(ui.get_update_phase(), UpdatePhase::Available);
         assert_eq!(ui.get_update_version(), "0.2.0");
-        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
-        assert!(ui.window().is_visible());
 
-        // 5. Explicit "Update now" now proceeds cleanly.
+        // 4. Closing the save dialog, or the window, cancels too.
         click(ui.window(), &t.get_update_now());
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
+        pump();
+        click(ui.window(), "Save");
+        assert!(ui.get_dialog_open());
+        ui.set_dialog_open(false);
+        wait_until(Duration::from_secs(5), || {
+            ui.get_update_phase() == UpdatePhase::Blocked
+        });
+        click(ui.window(), &t.get_update_retry());
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
+        ui.window().dispatch_event(WindowEvent::CloseRequested);
+        assert!(ui.get_confirm_close() && !ui.get_asking_update());
+        wait_until(Duration::from_secs(5), || {
+            ui.get_update_phase() == UpdatePhase::Blocked
+        });
+        assert!(ui.get_confirm_close() && ui.window().is_visible());
+        ui.set_confirm_close(false);
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+        assert!(ui.get_dirty());
+
+        // 5. Saving goes on with the update, and the saved diagram comes back.
+        click(ui.window(), &t.get_update_retry());
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
+        pump();
+        click(ui.window(), "Save");
+        ui.invoke_write_file(safe_doc.to_string_lossy().as_ref().into(), false);
+        assert!(!ui.get_dirty() && safe_doc.is_file());
         wait_until(Duration::from_secs(5), || !ui.window().is_visible());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(brought_back(&saved_cfg, "0.2.0").unwrap().0, safe_doc);
 
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
 
 #[test]
-fn active_ime_composition_in_inspector_flushes_and_blocks_handoff() {
+fn active_ime_composition_in_inspector_flushes_and_is_asked_about() {
     run_on_ui_thread(|| {
         let dir = unique_test_dir("ime-flush-block");
         let cfg = test_config(&dir);
@@ -726,7 +717,7 @@ fn active_ime_composition_in_inspector_flushes_and_blocks_handoff() {
 
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
 
         let ui = editor_with_updater(Some(&input_path), cfg, false, backend.clone()).unwrap();
@@ -758,11 +749,10 @@ fn active_ime_composition_in_inspector_flushes_and_blocks_handoff() {
         );
         assert!(!ui.get_dirty());
 
-        // Clicking Update now must flush the IME preedit into the label, mark dirty, and block handoff.
+        // Clicking Update now must flush the IME preedit into the label, mark dirty, and ask.
         let t = ui.global::<KitText>();
         click(ui.window(), &t.get_update_now());
-
-        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
         assert!(
             ui.get_selection().label.as_str().contains('漢'),
@@ -820,7 +810,7 @@ fn queued_completion_before_dismiss_is_rejected_and_cooperative_cancel_works() {
                     })
                 }
             },
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
 
         let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
@@ -886,12 +876,11 @@ fn queued_completion_before_dismiss_is_rejected_and_cooperative_cancel_works() {
 }
 
 #[test]
-fn install_dir_guard_protects_defaults_saves_exports_and_update_handoff() {
+fn install_dir_guard_protects_defaults_saves_and_exports_but_blocks_no_update() {
     run_on_ui_thread(|| {
         let dir = unique_test_dir("install-dir-guard");
         let cfg = test_config(&dir);
         let install_dir = cfg.install_dir.clone();
-        let log_file = cfg.log_file.clone().unwrap();
 
         // Prepare a diagram living inside the managed installation directory.
         let unsafe_file = install_dir.join("user-diagram.drawio");
@@ -899,7 +888,7 @@ fn install_dir_guard_protects_defaults_saves_exports_and_update_handoff() {
 
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
 
         // 1. Blank editor defaults are absolute and outside install_dir.
@@ -943,8 +932,9 @@ fn install_dir_guard_protects_defaults_saves_exports_and_update_handoff() {
         }
         let _ = blank_ui.hide();
 
-        // 3. Opening a clean diagram inside install_dir blocks update handoff until saved outside!
-        let ui = editor_with_updater(Some(&unsafe_file), cfg, false, backend.clone()).unwrap();
+        // 3. Setup keeps the user's files, so a diagram in there updates and comes back.
+        let ui =
+            editor_with_updater(Some(&unsafe_file), cfg.clone(), false, backend.clone()).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -957,33 +947,10 @@ fn install_dir_guard_protects_defaults_saves_exports_and_update_handoff() {
 
         let t = ui.global::<KitText>();
         click(ui.window(), &t.get_update_now());
-        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
-        assert!(
-            ui.get_update_message()
-                .contains("outside the Rosoom installation folder"),
-            "unexpected blocked message: {}",
-            ui.get_update_message()
-        );
-        assert!(ui.get_update_message().contains("user-diagram.drawio"));
-        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
-        assert!(ui.window().is_visible());
-
-        let log_text = std::fs::read_to_string(&log_file).unwrap_or_default();
-        assert!(
-            log_text.contains("handoff_blocked_install_dir"),
-            "log: {log_text}"
-        );
-
-        // Saving a copy outside releases the active path. Setup preserves the original.
-        let safe_copy = dir.join("relocated.drawio");
-        ui.invoke_write_file(safe_copy.to_string_lossy().as_ref().into(), false);
-        assert!(safe_copy.is_file());
-        assert!(!ui.get_dirty());
-
-        assert!(unsafe_file.exists());
-        click(ui.window(), &t.get_update_retry());
         wait_until(Duration::from_secs(5), || !ui.window().is_visible());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
+        assert!(unsafe_file.exists());
+        assert_eq!(brought_back(&cfg, "0.2.0").unwrap().0, unsafe_file);
 
         let _ = std::fs::remove_dir_all(&dir);
     });
@@ -1035,7 +1002,7 @@ fn setup_handles_exports_and_nested_links_but_not_linked_roots() {
 
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
 
         let ui = editor_with_updater(None, cfg.clone(), false, backend.clone()).unwrap();
@@ -1076,11 +1043,9 @@ fn setup_handles_exports_and_nested_links_but_not_linked_roots() {
             ui_root.get_update_phase() == UpdatePhase::Available
         });
         ui_root.invoke_install_update();
-        assert_eq!(
-            ui_root.get_update_phase(),
-            UpdatePhase::Blocked,
-            "root symlink/junction at install_dir must block update handoff"
-        );
+        wait_until(Duration::from_secs(5), || {
+            ui_root.get_update_phase() == UpdatePhase::Failed
+        });
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
 
         let _ = ui_root.hide();
@@ -1109,7 +1074,7 @@ fn late_export_allows_handoff() {
 
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| {
+            move |_staged, _lang| {
                 if let Some(tx) = entered_tx.lock().unwrap().take() {
                     let _ = tx.send(());
                 }
@@ -1126,7 +1091,7 @@ fn late_export_allows_handoff() {
             ui.get_update_phase() == UpdatePhase::Available
         });
         ui.invoke_install_update();
-        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        wait_for(&entered_rx);
         assert!(ui.get_update_installing());
 
         std::fs::write(install_dir.join("late-export.png"), b"png").unwrap();
@@ -1148,7 +1113,7 @@ fn ime_composition_and_inspector_focus_block_banner_shortcuts_and_flush_at_caret
 
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
 
         let ui = editor_with_updater(Some(&input_path), cfg, false, backend.clone()).unwrap();
@@ -1228,7 +1193,7 @@ fn ime_composition_and_inspector_focus_block_banner_shortcuts_and_flush_at_caret
             .dispatch_event(WindowEvent::KeyReleased { text: alt });
 
         // Reset to clean "Box", place caret between "Bo" and "x", compose "漢", and verify
-        // Update now flushes preedit AT CARET ("Bo漢x", NOT appended "Box漢") and blocks handoff.
+        // Update now flushes preedit AT CARET ("Bo漢x", NOT appended "Box漢") and asks.
         send_ime(ui.window(), "", "");
         ui.invoke_edit(Field::Label, "Box".into());
         click(ui.window(), "Shape label");
@@ -1241,7 +1206,7 @@ fn ime_composition_and_inspector_focus_block_banner_shortcuts_and_flush_at_caret
 
         let t = ui.global::<KitText>();
         click(ui.window(), &t.get_update_now());
-        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
         assert_eq!(
             ui.get_selection().label.as_str(),
@@ -1256,14 +1221,14 @@ fn ime_composition_and_inspector_focus_block_banner_shortcuts_and_flush_at_caret
 }
 
 #[test]
-fn authoritative_session_dirty_blocks_handoff_even_when_ui_dirty_lags() {
+fn authoritative_session_dirty_is_asked_about_even_when_ui_dirty_lags() {
     run_on_ui_thread(|| {
         let dir = unique_test_dir("session-dirty-guard");
         let cfg = test_config(&dir);
 
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
 
         let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
@@ -1282,11 +1247,7 @@ fn authoritative_session_dirty_blocks_handoff_even_when_ui_dirty_lags() {
         assert!(!ui.get_dirty());
 
         ui.invoke_install_update();
-        assert_eq!(
-            ui.get_update_phase(),
-            UpdatePhase::Blocked,
-            "authoritative session.is_dirty() must block handoff even if UI dirty flag is false"
-        );
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
         assert!(ui.window().is_visible());
 
@@ -1296,11 +1257,10 @@ fn authoritative_session_dirty_blocks_handoff_even_when_ui_dirty_lags() {
 }
 
 #[test]
-fn a_view_only_file_blocks_updates_in_the_install_folder_and_gets_focus_back() {
+fn a_view_only_file_gets_focus_back_and_returns_after_the_update() {
     run_on_ui_thread(|| {
         let dir = unique_test_dir("view-only");
         let cfg = test_config(&dir);
-        let install_dir = cfg.install_dir.clone();
 
         // 1. A failed handoff gives the keyboard back to the drawing.
         let (entered_tx, entered_rx) = mpsc::channel::<()>();
@@ -1310,7 +1270,7 @@ fn a_view_only_file_blocks_updates_in_the_install_folder_and_gets_focus_back() {
 
         let failing_backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| {
+            move |_staged, _lang| {
                 if let Some(tx) = entered_tx.lock().unwrap().take() {
                     let _ = tx.send(());
                 }
@@ -1329,7 +1289,7 @@ fn a_view_only_file_blocks_updates_in_the_install_folder_and_gets_focus_back() {
             ui.get_update_phase() == UpdatePhase::Available
         });
         ui.invoke_install_update();
-        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        wait_for(&entered_rx);
         pump();
         assert!(ui.get_update_installing());
         assert!(!ui.get_editor_has_focus());
@@ -1340,36 +1300,34 @@ fn a_view_only_file_blocks_updates_in_the_install_folder_and_gets_focus_back() {
         wait_until(Duration::from_secs(5), || {
             ui.get_update_phase() == UpdatePhase::RelaunchFailed
         });
-        assert!(!ui.get_update_installing());
+        wait_until(Duration::from_secs(5), || !ui.get_update_installing());
+        pump();
         assert!(
             ui.get_editor_has_focus(),
             "a failed handoff must give the keyboard back to a view-only drawing"
         );
         let _ = ui.hide();
 
-        // 2. A drawing inside the install folder blocks the update.
-        let unsafe_file = install_dir.join("viewed-in-install.drawio");
-        std::fs::write(&unsafe_file, view_only::drawing(false, "")).unwrap();
+        // 2. The drawing is recorded with the page the user was on.
         let ok_backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
         let viewed =
-            editor_with_updater(Some(&unsafe_file), cfg, false, ok_backend.clone()).unwrap();
+            editor_with_updater(Some(&file), cfg.clone(), false, ok_backend.clone()).unwrap();
         viewed.show().unwrap();
         viewed.window().set_size(LogicalSize::new(960., 640.));
         viewed.invoke_check_updates();
         wait_until(Duration::from_secs(5), || {
             viewed.get_update_phase() == UpdatePhase::Available
         });
+        viewed.invoke_switch_page(1);
         viewed.invoke_install_update();
-        assert_eq!(
-            viewed.get_update_phase(),
-            UpdatePhase::Blocked,
-            "a view-only file inside install_dir must block update handoff"
-        );
-        assert_eq!(ok_backend.handoff_calls.load(Ordering::SeqCst), 0);
-        assert!(viewed.window().is_visible());
+        wait_until(Duration::from_secs(5), || !viewed.window().is_visible());
+        assert_eq!(ok_backend.handoff_calls.load(Ordering::SeqCst), 1);
+        let (path, view) = brought_back(&cfg, "0.2.0").unwrap();
+        assert_eq!(path, file);
+        assert!(view.starts_with("1 "), "{view}");
 
         let _ = viewed.hide();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1384,7 +1342,7 @@ fn keyboard_shortcuts_focus_banner_before_modifier_release_without_breaking_tab(
 
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
 
         let ui = editor_with_updater(None, cfg, false, backend.clone()).unwrap();
@@ -1452,7 +1410,7 @@ fn keyboard_shortcuts_focus_banner_before_modifier_release_without_breaking_tab(
 }
 
 #[test]
-fn invalid_numeric_ime_input_stays_blocked_across_repeated_update_clicks_without_losing_draft() {
+fn invalid_numeric_ime_input_stays_unsaved_across_repeated_update_clicks() {
     run_on_ui_thread(|| {
         let dir = unique_test_dir("invalid-numeric-ime");
         let cfg = test_config(&dir);
@@ -1461,7 +1419,7 @@ fn invalid_numeric_ime_input_stays_blocked_across_repeated_update_clicks_without
 
         let backend = ScriptedBackend::new(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| Ok(()),
+            move |_staged, _lang| Ok(()),
         );
 
         let ui = editor_with_updater(Some(&input_path), cfg, false, backend.clone()).unwrap();
@@ -1487,11 +1445,11 @@ fn invalid_numeric_ime_input_stays_blocked_across_repeated_update_clicks_without
         send_ime(ui.window(), "abc", "");
         assert!(ui.get_has_composition());
 
-        // Attempt 1: clicking "Update now" MUST fail flush, preserve the invalid draft, and block handoff.
+        // Attempt 1: clicking "Update now" MUST fail flush, preserve the invalid draft, and ask.
         let t = ui.global::<KitText>();
         click(ui.window(), &t.get_update_now());
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
         pump();
-        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
         assert!(ui.get_dirty(), "invalid draft must keep editor dirty");
         assert!(
@@ -1500,10 +1458,22 @@ fn invalid_numeric_ime_input_stays_blocked_across_repeated_update_clicks_without
         );
         assert!(ui.window().is_visible());
 
-        // Attempt 2 (Retry on Blocked banner): MUST STILL stay blocked without consuming the invalid draft!
+        // An invalid value cannot be saved: Save cancels the update and says why.
+        click(ui.window(), "Save");
+        assert!(!ui.get_dialog_open());
+        wait_until(Duration::from_secs(5), || {
+            ui.get_update_phase() == UpdatePhase::Blocked
+        });
+        assert!(!ui.get_error().is_empty());
+
+        // Attempt 2 (Retry): asks again without consuming the invalid draft!
         click(ui.window(), &t.get_update_retry());
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
         pump();
-        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
+        ui.set_confirm_close(false);
+        wait_until(Duration::from_secs(5), || {
+            ui.get_update_phase() == UpdatePhase::Blocked
+        });
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
         assert!(
             ui.get_dirty(),
@@ -1522,13 +1492,13 @@ fn invalid_numeric_ime_input_stays_blocked_across_repeated_update_clicks_without
         assert_eq!(ui.get_selection().w, 120.);
         assert!(!ui.invoke_flush());
 
-        // Attempt 3 (restore Available via manual check, then click Update now a second time): STILL blocked!
+        // Attempt 3 (restore Available via manual check, then click Update now a second time): STILL asks!
         ui.invoke_check_updates();
         pump();
         assert_eq!(ui.get_update_phase(), UpdatePhase::Available);
         click(ui.window(), &t.get_update_now());
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
         pump();
-        assert_eq!(ui.get_update_phase(), UpdatePhase::Blocked);
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
         assert!(ui.get_dirty());
         assert_eq!(
@@ -1543,14 +1513,14 @@ fn invalid_numeric_ime_input_stays_blocked_across_repeated_update_clicks_without
 }
 
 #[test]
-fn unix_in_place_handoff_disables_further_checks_and_skips_post_replacement_install_dir_scan() {
+fn unix_in_place_handoff_disables_further_checks_when_the_restart_fails() {
     run_on_ui_thread(|| {
         // Case 1: Unix post-replacement LaunchFailed disables further manual checks, retries, and handoffs.
         let dir1 = unique_test_dir("unix-relaunch-failed");
         let cfg1 = test_config(&dir1);
         let backend1 = ScriptedBackend::new_in_place(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| Err(UpdateError::LaunchFailed("exec failed".into())),
+            move |_staged, _lang| Err(UpdateError::LaunchFailed("exec failed".into())),
         );
         let ui1 = editor_with_updater(None, cfg1, false, backend1.clone()).unwrap();
         ui1.show().unwrap();
@@ -1565,7 +1535,8 @@ fn unix_in_place_handoff_disables_further_checks_and_skips_post_replacement_inst
         wait_until(Duration::from_secs(5), || {
             ui1.get_update_phase() == UpdatePhase::Latest
         });
-        assert!(!ui1.get_update_installing());
+        wait_until(Duration::from_secs(5), || !ui1.get_update_installing());
+        pump();
         assert!(ui1.get_editor_has_focus());
         assert!(ui1.get_update_message().contains("Close and reopen Rosoom"));
 
@@ -1588,7 +1559,7 @@ fn unix_in_place_handoff_disables_further_checks_and_skips_post_replacement_inst
         let install_dir2 = cfg2.install_dir.clone();
         let backend2 = ScriptedBackend::new_in_place(
             move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| {
+            move |_staged, _lang| {
                 // Simulate newly installed file inside install_dir after replacement.
                 std::fs::write(install_dir2.join("notice.txt"), b"updated").unwrap();
                 Ok(())
@@ -1605,44 +1576,5 @@ fn unix_in_place_handoff_disables_further_checks_and_skips_post_replacement_inst
         wait_until(Duration::from_secs(5), || !ui2.window().is_visible());
         assert_eq!(backend2.handoff_calls.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&dir2);
-
-        // Case 3: Unix Ok(()) when editor became dirty during replacement unfreezes and stays open
-        // WITHOUT a retryable staged update, and ignores further checks/installs.
-        let dir3 = unique_test_dir("unix-ok-dirty");
-        let cfg3 = test_config(&dir3);
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        let (release_tx, release_rx) = mpsc::channel::<Result<(), UpdateError>>();
-        let entered_tx = Mutex::new(Some(entered_tx));
-        let release_rx = Mutex::new(release_rx);
-        let backend3 = ScriptedBackend::new_in_place(
-            move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
-            move |_cfg, _staged, _lang| {
-                if let Some(tx) = entered_tx.lock().unwrap().take() {
-                    let _ = tx.send(());
-                }
-                release_rx.lock().unwrap().recv().unwrap()
-            },
-        );
-        let ui3 = editor_with_updater(None, cfg3, false, backend3.clone()).unwrap();
-        ui3.show().unwrap();
-        ui3.window().set_size(LogicalSize::new(1360., 840.));
-        ui3.invoke_check_updates();
-        wait_until(Duration::from_secs(5), || {
-            ui3.get_update_phase() == UpdatePhase::Available
-        });
-        ui3.invoke_install_update();
-        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        ui3.set_dirty(true);
-        release_tx.send(Ok(())).unwrap();
-        wait_until(Duration::from_secs(5), || !ui3.get_update_installing());
-        assert!(ui3.window().is_visible());
-        assert_eq!(ui3.get_update_phase(), UpdatePhase::Idle);
-        ui3.invoke_check_updates();
-        ui3.invoke_install_update();
-        pump();
-        assert_eq!(backend3.check_calls.load(Ordering::SeqCst), 1);
-        assert_eq!(backend3.handoff_calls.load(Ordering::SeqCst), 1);
-        let _ = ui3.hide();
-        let _ = std::fs::remove_dir_all(&dir3);
     });
 }
