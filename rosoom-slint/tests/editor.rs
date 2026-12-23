@@ -1549,7 +1549,7 @@ fn planning_starters_are_searchable_in_both_languages() {
 fn ctrl_s_saves_in_place_and_the_question_keeps_the_keyboard() {
     use slint::platform::{Key, WindowEvent};
     let key = |ui: &EditorWindow, key: Key| keys(ui, &String::from(char::from(key)));
-    let ctrl_s = |ui: &EditorWindow| {
+    let ctrl = |ui: &EditorWindow, letter: &str| {
         let control: slint::SharedString = Key::Control.into();
         send(
             ui,
@@ -1557,7 +1557,7 @@ fn ctrl_s_saves_in_place_and_the_question_keeps_the_keyboard() {
                 text: control.clone(),
             },
         );
-        keys(ui, "s");
+        keys(ui, letter);
         send(ui, WindowEvent::KeyReleased { text: control });
     };
     let ui = window();
@@ -1575,13 +1575,14 @@ fn ctrl_s_saves_in_place_and_the_question_keeps_the_keyboard() {
         ui.set_rtl(false);
         ui.show().unwrap();
         ui.invoke_insert(1);
-        ctrl_s(&ui);
+        // The same key on an Arabic keyboard.
+        ctrl(&ui, "س");
         assert!(!ui.get_dirty() && !ui.get_dialog_open(), "{name}");
         assert_eq!(ui.get_save_warning(), "", "{name}");
         assert_eq!(editor(Some(&path)).unwrap().get_nodes(), 2, "{name}");
         fs::write(&path, b"another program").unwrap();
         ui.invoke_insert(2);
-        ctrl_s(&ui);
+        ctrl(&ui, "s");
         assert!(ui.get_save_warning().contains("changed on disk"), "{name}");
         // Neither Delete nor the command field reaches the diagram.
         key(&ui, Key::Delete);
@@ -1591,7 +1592,7 @@ fn ctrl_s_saves_in_place_and_the_question_keeps_the_keyboard() {
         assert!(ui.get_dialog_open() && ui.get_save_warning().is_empty());
         key(&ui, Key::Escape);
         assert_eq!(fs::read(&path).unwrap(), b"another program");
-        ctrl_s(&ui);
+        ctrl(&ui, "s");
         key(&ui, Key::Tab);
         key(&ui, Key::Return);
         assert!(!ui.get_dirty(), "{name}: {}", ui.get_save_warning());

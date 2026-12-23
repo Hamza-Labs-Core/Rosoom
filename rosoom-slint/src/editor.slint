@@ -6,7 +6,7 @@ import {
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase, SaveDialog, SaveQuestion,
 } from "@maktab-kit/kit.slint";
-import { AboutSlint, TextEdit } from "std-widgets.slint";
+import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
 import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
@@ -535,6 +535,9 @@ export component EditorWindow inherits Window {
     in-out property <string> error;
     in property <string> doc-name;
     in property <string> kubernetes-license;
+    in property <string> app-version;
+    /// Copies the app name and version; false when the clipboard refuses.
+    callback copy-version() -> bool;
     in property <bool> simplified;
     in property <bool> label-formatting-lost;
     in-out property <string> default-save-path;
@@ -840,7 +843,12 @@ export component EditorWindow inherits Window {
         { id: 34, ar: "التحقق من وجود تحديثات", en: "Check for updates", keys: "" },
         { id: 39, ar: "حول رسوم", en: "About Rosoom", keys: "" },
     ];
-    public function open-about() { if !root.update-installing { about.show(); } }
+    public function open-about() {
+        if root.update-installing { return; }
+        // Slint's own widgets in there follow the computer unless told.
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+        about.show();
+    }
     public function open-palette() {
         if root.templates-open {search.focus();return;}
         if !root.design-open && !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing { titlebar.open-palette(); }
@@ -899,7 +907,9 @@ export component EditorWindow inherits Window {
     // Credits and licences.
     about := PopupWindow {
         x: (root.width - self.width)/2; y: (root.height - self.height)/2;
-        width: min(460px,root.width); height: min(420px,root.height);
+        width: min(460px,root.width); height: min(456px,root.height);
+        // Stays open after a click inside, to show that the version was copied.
+        close-policy: close-on-click-outside;
         Rectangle { background: Tokens.popover; border-width: 1px; border-color: Tokens.border-control; border-radius: 10px; }
         VerticalLayout {
             padding: 16px;
@@ -910,7 +920,35 @@ export component EditorWindow inherits Window {
                 horizontal-alignment: Tokens.rtl ? right : left;
                 color: Tokens.ink;
             }
-            AboutSlint {}
+            Rectangle {
+                property <string> copied;
+                height: 28px;
+                version := Text {
+                    x: Tokens.rtl ? parent.width - self.width : 0px;
+                    text: (Tokens.rtl ? "الإصدار " : "Version ") + root.app-version;
+                    color: Tokens.ink;
+                }
+                copy := IconButton {
+                    x: Tokens.rtl ? version.x - self.width - 4px : version.width + 4px;
+                    icon: EditIcons.copy;
+                    text: Tokens.rtl ? "نسخ رقم الإصدار" : "Copy version";
+                    clicked => {
+                        parent.copied = root.copy-version()
+                            ? (Tokens.rtl ? "تم النسخ" : "Copied")
+                            : (Tokens.rtl ? "تعذّر النسخ" : "Could not copy");
+                    }
+                }
+                Text {
+                    x: Tokens.rtl ? copy.x - self.width - 4px : copy.x + copy.width + 4px;
+                    text: parent.copied;
+                    color: Tokens.ink-body;
+                }
+            }
+            // Small enough to leave room for the licence.
+            Rectangle {
+                height: 140px;
+                AboutSlint { width: 200px; height: 100%; }
+            }
             Text {
                 text: Tokens.rtl ? "أيقونات Kubernetes · رخصة Apache 2.0" : "Kubernetes icons · Apache License 2.0";
                 horizontal-alignment: Tokens.rtl ? right : left;
@@ -961,7 +999,7 @@ export component EditorWindow inherits Window {
                     else if e.text == Key.Return {root.choose-file(root.file-row);}
                     else if e.text == "n" {root.choose-file(0);}
                     else if e.text == "o" || e.text == "O" {root.open-document();}
-                    else if (e.text == "s" || e.text == "S") && !root.view-only {root.choose-file(e.modifiers.shift ? 3 : 2);}
+                    else if (e.text == "s" || e.text == "S" || e.text == "س") && !root.view-only {root.choose-file(e.modifiers.shift ? 3 : 2);}
                     return accept;
                 }
                 if root.templates-open {
@@ -1157,7 +1195,7 @@ export component EditorWindow inherits Window {
                     // Shift+9 types a bracket on most keyboards.
                     if e.modifiers.shift && (e.text == "9" || e.text == "(" || e.text == ")" || e.text == "٩") { root.toggle-page-color(); return accept; }
                     if root.view-only { return reject; }
-                    if e.text == "s" || e.text == "S" { if e.modifiers.shift { root.save-as(); } else { root.quick-save(false); } return accept; }
+                    if e.text == "s" || e.text == "S" || e.text == "س" { if e.modifiers.shift { root.save-as(); } else { root.quick-save(false); } return accept; }
                     if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
                     if e.text == "z" || e.text == "Z" { root.command(Command.undo); return accept; }
                     return reject;
