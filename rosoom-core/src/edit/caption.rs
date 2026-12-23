@@ -233,7 +233,7 @@ impl EdgeLabel {
 
 /// The part of the page that the letters of a label take, without the empty
 /// room around them.
-pub(crate) fn letters(text: &TextBox) -> Box2 {
+pub(crate) fn ink(text: &TextBox) -> Box2 {
     let (_, h) = crate::arrow::estimate_label_size(&text.text, text.size);
     let mut w = text.natural_width();
     if !text.no_wrap {
@@ -245,8 +245,8 @@ pub(crate) fn letters(text: &TextBox) -> Box2 {
 /// The part of a line that its label hides. draw.io's own letters are often
 /// wider than the ones of the font that stands in for theirs, so its lines
 /// keep the usual room, or more if these letters need it.
-pub(crate) fn hides(text: &TextBox, sleek: bool) -> Box2 {
-    let b = letters(text);
+pub(crate) fn letters(text: &TextBox, sleek: bool) -> Box2 {
+    let b = ink(text);
     if sleek {
         return b;
     }
@@ -404,7 +404,7 @@ impl DiagramPage {
         Some(LabelSpot {
             edge,
             label,
-            bounds: rotated_aabb(letters(&text), turn),
+            bounds: rotated_aabb(ink(&text), turn),
         })
     }
 
@@ -455,7 +455,7 @@ impl ResolvedConnector {
             .map(|c| LabelSpot {
                 edge,
                 label: c.label,
-                bounds: rotated_aabb(letters(&c.text), c.angle),
+                bounds: rotated_aabb(ink(&c.text), c.angle),
             })
             .collect()
     }

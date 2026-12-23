@@ -611,7 +611,7 @@ fn edge_label(
         } else {
             1.0
         };
-        let b = crate::edit::hides(t, stroke.sleek);
+        let b = crate::edit::letters(t, stroke.sleek);
         let room = Box2::new(b.x - pad, b.y - pad, b.w + 2. * pad, b.h + 2. * pad);
         if cuts {
             stroke.label_gap = stroke.label_gap.map(|_| room);
