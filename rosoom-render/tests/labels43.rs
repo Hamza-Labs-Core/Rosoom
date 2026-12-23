@@ -164,3 +164,40 @@ fn picture_caption_reserves_the_icon_only_once() {
     assert_eq!(label.bounds.w, 136.);
     assert_eq!(label.insets[0], 0.);
 }
+
+#[test]
+fn svg_wraps_styled_words_at_the_same_offsets_as_local_text() -> anyhow::Result<()> {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+    <mxCell id="a" vertex="1" parent="1" style="html=1;align=left;whiteSpace=wrap;fontSize=15;" value="&lt;b&gt;First second third fourth fifth sixth&lt;/b&gt;"><mxGeometry width="90" height="220" as="geometry"/></mxCell>
+    </root></mxGraphModel>"#;
+    let s = DiagramSession::from_drawio(xml.as_bytes())?;
+    let doc = s.to_document()?;
+    fn label(items: &[Item]) -> Option<&TextBox> {
+        items.iter().find_map(|item| match item {
+            Item::Text(t) => Some(t),
+            Item::Group { items, .. } => label(items),
+            _ => None,
+        })
+    }
+    let t = label(&doc.pages[0].items).unwrap();
+    let lines = t.shaped_lines()?;
+    assert!(lines.len() > 1 && !lines.last().unwrap().truncated);
+    let svg = rosoom_core::write::write_svg(&s, 0)?;
+    let parsed = roxmltree::Document::parse(&svg)?;
+    let words: Vec<_> = parsed
+        .descendants()
+        .filter(|n| n.has_tag_name("tspan"))
+        .map(|n| {
+            assert_eq!(n.attribute("font-weight"), Some("700"));
+            n.text().unwrap().trim()
+        })
+        .collect();
+    assert_eq!(
+        words,
+        lines
+            .iter()
+            .map(|l| t.text[l.range.clone()].trim())
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}

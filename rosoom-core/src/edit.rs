@@ -2528,39 +2528,7 @@ impl DiagramPage {
                         ..Default::default()
                     }));
                 }
-                let mut text = TextBox {
-                    align: if node.frame.is_some() {
-                        if rtl { Align::Right } else { Align::Left }
-                    } else {
-                        Align::Center
-                    },
-                    anchor: Anchor::Middle,
-                    insets: if node.frame.is_some() {
-                        [38., 4., 38., 4.]
-                    } else {
-                        [4.; 4]
-                    },
-                    bounds,
-                    bold: node.headline,
-                    font: if node.headline {
-                        "Alexandria".into()
-                    } else {
-                        String::new()
-                    },
-                    eastern_digits: false,
-                    text: title.into(),
-                    size: node.font_size,
-                    color: node.text_color,
-                    rtl: node.rtl,
-                    ..TextBox::default()
-                };
-                text.runs = node.runs.to_vec();
-                let angle = crate::formats::drawio::edit_style(&mut text, style);
-                if node.frame.is_some() {
-                    text.align = if rtl { Align::Right } else { Align::Left };
-                    text.insets = [38., 4., 38., 4.];
-                    text.anchor = Anchor::Middle;
-                }
+                let (text, angle) = node.caption_text(bounds, title);
                 let (x, y) = text.bounds.center();
                 let item = Item::Text(text);
                 group_items.push(if angle == 0. {
@@ -3133,6 +3101,49 @@ impl DiagramEdge {
     }
 }
 impl DiagramNode {
+    pub(crate) fn caption_text(&self, bounds: Box2, title: &str) -> (TextBox, f32) {
+        let rtl = label_rtl(self.rtl, &self.label);
+        let style = if self.source_style.is_empty() {
+            self.kind.drawio_style()
+        } else {
+            &self.source_style
+        };
+        let mut text = TextBox {
+            align: if self.frame.is_some() {
+                if rtl { Align::Right } else { Align::Left }
+            } else {
+                Align::Center
+            },
+            anchor: Anchor::Middle,
+            insets: if self.frame.is_some() {
+                [38., 4., 38., 4.]
+            } else {
+                [4.; 4]
+            },
+            bounds,
+            bold: self.headline,
+            font: if self.headline {
+                "Alexandria".into()
+            } else {
+                String::new()
+            },
+            eastern_digits: false,
+            text: title.into(),
+            runs: self.runs.to_vec(),
+            size: self.font_size,
+            color: self.text_color,
+            rtl: self.rtl,
+            ..TextBox::default()
+        };
+        let angle = crate::formats::drawio::edit_style(&mut text, style);
+        if self.frame.is_some() {
+            text.align = if rtl { Align::Right } else { Align::Left };
+            text.insets = [38., 4., 38., 4.];
+            text.anchor = Anchor::Middle;
+        }
+        (text, angle)
+    }
+
     pub(crate) fn relative_to(&self, parent: Box2) -> (f32, f32) {
         self.local_position
             .unwrap_or((self.bounds.x - parent.x, self.bounds.y - parent.y))
