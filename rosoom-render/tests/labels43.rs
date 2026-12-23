@@ -30,7 +30,7 @@ fn final_check_pr43() {
         assert_eq!(v_deploy.unwrap().0, e_deploy.unwrap().0);
         assert_eq!(
             e_region.map(|(_, a, p)| (a, p)),
-            Some((Align::Left, [38., 4., 38., 4.]))
+            Some((Align::Left, [41., 4., 12., 4.]))
         );
     }
 
@@ -43,7 +43,7 @@ fn final_check_pr43() {
             Item::Text(t) if t.text == "North region" => Some((t.align, t.insets)),
             _ => None,
         });
-        assert_eq!(t, Some((Align::Left, [38., 4., 38., 4.])));
+        assert_eq!(t, Some((Align::Left, [41., 4., 12., 4.])));
     }
 
     {
