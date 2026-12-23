@@ -166,6 +166,49 @@ fn product_names_stay_ltr() {
 }
 
 #[test]
+fn png_variants_use_largest_before_spending_budget() {
+    let png = |side: u32| {
+        let mut bytes = vec![];
+        let mut encoder = png::Encoder::new(&mut bytes, side, side);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&vec![180; side as usize * side as usize * 4])
+            .unwrap();
+        bytes
+    };
+    let mut small = png(8);
+    small.resize(245000, 0);
+    let big = png(64);
+    let paths: Vec<_> = (0..70).map(|i| format!("folder{i}/s3_16.png")).collect();
+    let mut entries: Vec<_> = paths
+        .iter()
+        .map(|name| (name.as_str(), small.as_slice()))
+        .collect();
+    entries.push(("z/s3_64.png", &big));
+    let mut library = Library::from_zip("aws", &make_zip(&entries), |_, _| true).unwrap();
+    let style = "shape=mxgraph.aws4.s3;";
+    assert_eq!(
+        library.lookup_png(style, false).unwrap(),
+        rosoom_core::cloud::Raster::decode(&big).unwrap()
+    );
+    assert_eq!(library.missing_label(style, false), None);
+    let input = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" vertex="1" parent="1" value="Archive" style="shape=mxgraph.aws4.s3;"><mxGeometry x="32" y="20" width="64" height="64" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let mut doc = DiagramSession::from_drawio(input.as_bytes()).unwrap();
+    doc.apply_icons(&mut library, false);
+    let export = write_svg(&doc, 0).unwrap();
+    assert!(!export.contains("Amazon S3"));
+    assert!(export.contains("data:image/png;base64,"));
+    assert!(
+        rosoom_core::parse(export.as_bytes())
+            .unwrap()
+            .external
+            .is_empty()
+    );
+}
+
+#[test]
 fn portable_product_does_not_require_an_installed_set() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     const MARK:&[u8]=br##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><path fill="#ce3755" d="M0 0H40L20 40Z"/><circle fill="#1487be" cx="60" cy="20" r="20"/></svg>"##;

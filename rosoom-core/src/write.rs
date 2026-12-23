@@ -394,7 +394,7 @@ fn svg_view(
     let mut out = String::with_capacity(2048);
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">\n",
+         <svg xmlns=\"http://www.w3.org/2000/svg\" data-rosoom-export=\"1\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">\n",
         view.w, view.h, view.x, view.y, view.w, view.h
     ));
 
@@ -537,7 +537,7 @@ fn svg_view(
             }
             if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
                 let rtl = crate::edit::label_rtl(node.rtl, &node.label);
-                let x = if rtl { b.x + b.w - 32. } else { b.x + 12. };
+                let x = if rtl { b.x + b.w - 31. } else { b.x + 11. };
                 svg_logo(
                     &mut out,
                     &mut logos,
@@ -820,11 +820,17 @@ pub(crate) fn canonical_page(
             // draw.io Desktop can stretch the bitmap to its cell, even with
             // aspect=fixed. Fit the cell itself, retaining the editor's padding
             // for captions, port positions and subsequent resizes.
-            if node.picture.is_none()
+            let raster_ratio = node.picture.as_ref().and_then(|pic| match &pic.content {
+                crate::embedded::Content::Raster { ratio, .. } => Some(*ratio),
+                _ => None,
+            });
+            if (node.picture.is_none() || raster_ratio.is_some())
                 && style.contains("shape=image;")
                 && style.contains("image=data:image/")
             {
-                let (w, h) = if let Some(tree) = node.logo()? {
+                let (w, h) = if let Some(ratio) = raster_ratio {
+                    (ratio, 1.)
+                } else if let Some(tree) = node.logo()? {
                     (tree.size().width(), tree.size().height())
                 } else {
                     (1., 1.)
