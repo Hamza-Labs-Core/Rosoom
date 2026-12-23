@@ -15,6 +15,17 @@ fn background_paints_but_never_expands_a_crop() -> anyhow::Result<()> {
 }
 
 #[test]
+fn a_thin_border_falls_on_whole_pixels() {
+    let xml = br##"<mxGraphModel><root><mxCell vertex="1" style="strokeWidth=1;">
+        <mxGeometry x="30" y="40" width="100" height="50"/></mxCell></root></mxGraphModel>"##;
+    let p = parse(xml).unwrap().pages.remove(0);
+    let frame = rosoom_render::drawio_bounds(&p, &LocalText).unwrap();
+    // The centre of the border is half a pixel from the picture's grid.
+    assert_eq!((frame.left(), frame.top()), (28.5, 38.5));
+    assert_eq!((frame.width(), frame.height()), (103.5, 53.5));
+}
+
+#[test]
 fn arrow_extends_across_its_shaft() {
     let mut p = Page::new("", 500., 500.);
     p.items.push(Item::Connector {

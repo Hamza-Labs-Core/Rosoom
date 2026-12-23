@@ -861,3 +861,49 @@ fn the_next_connector_looks_like_the_last_one() {
     assert!(stroke.start_arrow);
     assert_eq!(stroke.start_kind, rosoom_core::Arrow::Diamond);
 }
+
+#[test]
+fn one_escape_leaves_the_connector_tool() {
+    let h = Hand::with_two();
+    h.click(220., 290.);
+    for chosen in [false, true] {
+        h.0.invoke_command(Command::Connect);
+        if chosen {
+            h.click(220., 290.);
+            assert!(h.0.get_awaiting_target());
+        }
+        h.key(Key::Escape);
+        assert!(!h.0.get_connecting() && !h.0.get_awaiting_target());
+    }
+    // From the keyboard too, and the shape is still selected.
+    h.click(220., 290.);
+    h.key("c");
+    h.key(Key::Escape);
+    assert!(!h.0.get_connecting() && h.0.get_selection().node);
+    h.click(670., 290.);
+    assert_eq!(h.0.get_edges(), 0);
+}
+
+#[test]
+fn a_shape_added_at_the_border_of_the_page_is_not_on_the_other() {
+    // Against the left border, then in the corner at the top.
+    for (x, y, side) in [("0", "250", 3), ("0", "0", 0)] {
+        let h = Hand::with_two();
+        h.click(220., 290.);
+        h.0.invoke_edit(Field::X, x.into());
+        h.0.invoke_edit(Field::Y, y.into());
+        let s = h.0.get_selection();
+        h.hover(s.left + s.w / 2., s.top + s.h / 2.);
+        let arrow = h.0.get_side_arrows().row_data(side).unwrap();
+        h.click(arrow.x, arrow.y);
+        assert!(h.0.get_offer_open());
+        h.key(Key::Return);
+        let n = h.0.get_selection();
+        let apart = n.left >= s.left + s.w
+            || s.left >= n.left + n.w
+            || n.top >= s.top + s.h
+            || s.top >= n.top + n.h;
+        assert!(apart, "{n:?} is on {s:?}");
+        assert!(n.left >= 0. && n.top >= 0.);
+    }
+}

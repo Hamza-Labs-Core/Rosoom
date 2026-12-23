@@ -7,7 +7,10 @@ use crate::{
     Transform,
 };
 use anyhow::{Context, Result, bail, ensure};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet, VecDeque},
+};
 
 /// Resolve automatic direction from the first alphabetic character.
 pub fn label_rtl(direction: Option<bool>, text: &str) -> bool {
@@ -758,6 +761,8 @@ pub struct DiagramEdge {
     pub place: Place,
     /// More labels, each with a place of its own.
     pub labels: Vec<EdgeLabel>,
+    /// Labels are measured along the curve (`curveGeometry` in the file).
+    pub(crate) along_curve: bool,
     pub rtl: Option<bool>,
     pub stroke: Stroke,
     pub orthogonal: bool,
@@ -768,12 +773,14 @@ pub struct DiagramEdge {
     /// Explicit draw.io `rounded` key (`None` = omitted -> rounded bends matching draw.io default,
     /// `Some(false)` = explicit `rounded=0` square bends, `Some(true)` = explicit `rounded=1`).
     pub rounded: Option<bool>,
-    /// Explicit label ink color (`None` = draw.io default ink `INK`, not the line color).
+    /// Label ink (`None` = Rosoom's own `INK`, not the line color). A line from draw.io
+    /// that names no ink gets draw.io's black.
     pub label_color: Option<Color>,
     /// True when `label_color` came explicitly from `fontColor=` in a loaded file (so recoloring
     /// the stroke alone does not overwrite the file's explicit label ink).
     pub label_color_explicit: bool,
     /// Explicit label font size from `fontSize=` (`None` = 14 px for sleek edges, 12 px otherwise).
+    /// A line from draw.io that names no size gets draw.io's 11 px.
     pub font_size: Option<f32>,
     pub font_family: String,
     /// draw.io fontStyle bitmask (bold, italic, underline).
@@ -2604,10 +2611,52 @@ impl DiagramSession {
     /// Lower the entire edited diagram into a paintable [`crate::Document`] ready for `rosoom-render`.
     pub fn to_document(&self) -> Result<Document> {
         let mut doc = Document::default();
-        for dp in &self.pages {
-            doc.pages.push(dp.lower()?);
+        for i in 0..self.pages.len() {
+            doc.pages.push(self.shown_page(i).lower()?);
         }
         Ok(doc)
+    }
+
+    /// Page `index` as people see it, with the values its `%name%` placeholders
+    /// stand for. Draw and export this one, and edit and save the page itself.
+    pub fn shown_page(&self, index: usize) -> Cow<'_, DiagramPage> {
+        let page = &self.pages[index];
+        let mut shown = Cow::Borrowed(page);
+        let Some(fields) = page.origin.fields() else {
+            return shown;
+        };
+        let place = crate::placeholders::Page::new(
+            &page.name,
+            index + 1,
+            self.pages.len(),
+            self.around.vars(),
+        );
+        for (i, node) in page.nodes.iter().enumerate() {
+            let label = node.html_label.as_deref().unwrap_or(&node.label);
+            if let Some(filled) = fields.fill(&format!("n{}", node.id), label, &place) {
+                let node = &mut shown.to_mut().nodes[i];
+                let html = node.html_label.is_some();
+                let (label, runs) = crate::formats::drawio::content(&filled, html);
+                (node.label, node.runs) = (label, runs.into());
+                node.html_label = html.then(|| filled.into());
+            }
+        }
+        for (i, edge) in page.edges.iter().enumerate() {
+            let label = edge.html_label.as_deref().unwrap_or(&edge.label);
+            if let Some(filled) = fields.fill(&format!("e{}", edge.id), label, &place) {
+                let edge = &mut shown.to_mut().edges[i];
+                let html = edge.html_label.is_some();
+                let (label, runs) = crate::formats::drawio::content(&filled, html);
+                (edge.label, edge.runs) = (label, runs.into());
+                edge.html_label = html.then(|| filled.into());
+            }
+        }
+        shown
+    }
+
+    /// The file asks to be opened for reading.
+    pub fn locked(&self) -> bool {
+        self.around.locked()
     }
 }
 
@@ -2786,7 +2835,7 @@ impl DiagramPage {
             }
             let mut updated = e.clone();
             Self::translate_edge(&mut updated, moves, positions)?;
-            if let Some(scene) = scene {
+            if let Some(scene) = scene.filter(|s| !s.carried(&updated)) {
                 let bends = scene.bends(&updated);
                 if bends != updated.waypoints {
                     updated.waypoints = bends;
@@ -3345,7 +3394,7 @@ fn resolve_connectors(
         let line = if with_labels
             && (!edge.labels.is_empty() || !edge.place.is_middle() && !edge.label.trim().is_empty())
         {
-            label_line(points, stroke)
+            label_line(edge, points, stroke)
         } else {
             Vec::new()
         };
@@ -4153,6 +4202,6 @@ use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 pub use look::{Look, Restyle};
 use route::Scene;
-pub(crate) use route::right_angled;
 pub use route::{Grip, RouteKind};
+pub(crate) use route::{is_route, right_angled, route_mark};
 pub use typeface::{Lettering, Retype, Typeface};

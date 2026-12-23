@@ -149,7 +149,7 @@ impl DiagramNode {
 
     /// Bold, italic and underlined, as draw.io writes them.
     pub(super) fn font_bits(&self) -> u8 {
-        font_bits(self.own_style()).unwrap_or(u8::from(self.headline))
+        crate::formats::drawio::font_bits(self.own_style()).unwrap_or(u8::from(self.headline))
     }
 
     /// Its label can be moved to a side of the shape.

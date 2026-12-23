@@ -700,3 +700,58 @@ fn open_asks_first_about_unsaved_changes() {
     assert_eq!(*count.borrow(), 1);
     assert!(!ui.window().is_visible());
 }
+
+#[test]
+fn a_locked_file_opens_for_reading_and_can_be_edited_after_asking() {
+    let dir = Folder::new("locked");
+    let cell = r#"<mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="A" vertex="1" parent="1"><mxGeometry x="20" y="20" width="90" height="40" as="geometry"/></mxCell>"#;
+    let xml = format!(
+        r#"<mxfile locked="1"><diagram name="P"><mxGraphModel><root>{cell}</root></mxGraphModel></diagram></mxfile>"#
+    );
+    let file = dir.file("plan.drawio", &xml);
+    let ui = start(Some(&file));
+    let text = "This file is locked for reading.";
+    assert!(ui.get_view_only() && ui.get_file_locked());
+    assert!(!shown(&ui, text).is_empty());
+    ctrl(&ui, "s");
+    assert!(ui.get_view_only() && fs::read_to_string(&file).unwrap() == xml);
+    // Escape and Cancel, which has the focus, leave it as it is.
+    for key in [Key::Escape, Key::Return] {
+        press(&ui, "Edit");
+        assert!(ui.get_asking() && !shown(&ui, "Edit this locked file?").is_empty());
+        keys(&ui, &[key.into()]);
+        assert!(!ui.get_asking() && ui.get_view_only());
+    }
+    // From the keyboard alone.
+    ctrl(&ui, "k");
+    for letter in "locked".chars() {
+        keys(&ui, &[letter.to_string().into()]);
+    }
+    keys(&ui, &[Key::Return.into()]);
+    assert!(ui.get_asking());
+    keys(&ui, &[Key::Tab.into()]);
+    keys(&ui, &[Key::Return.into()]);
+    assert!(!ui.get_asking() && !ui.get_view_only() && !ui.get_file_locked());
+    assert_eq!(ui.get_nodes(), 1);
+    ui.invoke_insert(0);
+    ctrl(&ui, "s");
+    assert!(
+        !ui.get_dirty(),
+        "{}{}",
+        ui.get_error(),
+        ui.get_save_warning()
+    );
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(saved.contains(r#"locked="1""#));
+    // The next time it asks again, and other files do not have the command.
+    open(&ui, &file);
+    assert!(ui.get_view_only() && ui.get_file_locked());
+    ui.set_rtl(true);
+    wait();
+    press(&ui, "تحرير");
+    press(&ui, "تحرير الملف");
+    assert!(!ui.get_view_only());
+    open(&ui, &dir.file("orders.drawio", drawing(false, "")));
+    assert!(ui.get_view_only() && !ui.get_file_locked());
+    assert!(shown(&ui, "تحرير").is_empty());
+}
