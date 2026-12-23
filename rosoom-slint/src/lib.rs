@@ -154,6 +154,7 @@ fn viewer_internal(
 ) -> Result<ViewerWindow> {
     doc.pages.first().context("no pages")?;
     let ui = ViewerWindow::new()?;
+    ui.set_kubernetes_license(include_str!("../../packaging/KUBERNETES-LICENSE.txt").into());
     let installing = Arc::new(AtomicBool::new(false));
     let resolved_open = open_path.map(update::resolve_against_cwd);
     if let Some(path) = &resolved_open {

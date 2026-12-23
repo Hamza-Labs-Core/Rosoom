@@ -7,7 +7,6 @@ use maktab_kit::console;
 use slint::ComponentHandle;
 use std::{
     cell::RefCell,
-    io::Read,
     path::{Path, PathBuf},
     process::ExitCode,
     rc::Rc,
@@ -94,6 +93,29 @@ fn main() -> ExitCode {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn document_read_limit() {
+    let path = std::env::temp_dir().join(format!(
+        "rosoom-size-{}-{}.drawio",
+        std::process::id(),
+        line!()
+    ));
+    let f = std::fs::File::create_new(&path).unwrap();
+    let size = rosoom_core::MAX_DOCUMENT_BYTES as u64;
+    f.set_len(size - 1).unwrap();
+    assert_eq!(read_file(&path).unwrap().len() as u64, size - 1);
+    f.set_len(size + 1).unwrap();
+    let err = read_file(&path).unwrap_err();
+    assert_eq!(err.to_string(), rosoom_core::FILE_TOO_LARGE);
+    assert_eq!(f.metadata().unwrap().len(), size + 1);
+    drop(f);
+    std::fs::remove_file(path).unwrap();
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    rosoom_core::read_document(path)
+}
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (resume, failed) =
@@ -114,6 +136,13 @@ fn run() -> Result<()> {
 }
 fn open_window(args: Vec<std::ffi::OsString>, resume: Option<&str>, failed: bool) -> Result<()> {
     let mut args = args.into_iter().peekable();
+    if args.peek().is_some_and(|a| a == "--kubernetes-license") {
+        println!(
+            "Kubernetes resource icons (kubernetes/community)\n{}",
+            include_str!("../../../../assets/kubernetes/LICENSE")
+        );
+        return Ok(());
+    }
     if args.peek().is_some_and(|a| a == "edit" || a == "--edit") {
         args.next();
         let input = args.next().map(PathBuf::from);
@@ -132,11 +161,7 @@ fn open_window(args: Vec<std::ffi::OsString>, resume: Option<&str>, failed: bool
     let opened_file = if let Some(file) = args.next() {
         let file = PathBuf::from(file);
         let named = || format!("Unable to open {}", file.display());
-        std::fs::File::open(&file)
-            .with_context(named)?
-            .take(8 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .with_context(named)?;
+        bytes = read_file(&file).with_context(named)?;
         Some(file)
     } else {
         bytes.extend_from_slice(include_bytes!("../../../../docs/example.drawio"));

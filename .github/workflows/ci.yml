@@ -13,6 +13,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev
       - run: cargo fmt --all --check
+      - name: Render the editable cloud samples
+        run: ROSOOM_SHEET="$RUNNER_TEMP/sheet.png" cargo test --locked -p rosoom-render --test cloud
+      - name: Check picture exports on four backgrounds
+        run: ROSOOM_EXPORT="$RUNNER_TEMP" cargo test --locked -p rosoom-render --lib picture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloud-diagrams
+          path: |
+            ${{ runner.temp }}/sheet.png
+            ${{ runner.temp }}/paste-*.png
+            ${{ runner.temp }}/region-*.png
+          if-no-files-found: error
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   wasm32-check:
@@ -57,7 +69,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-dejavu-core fonts-noto-core xvfb xauth libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev
       - run: cargo build --release --locked -j 4
       - run: cargo test --release --locked -j 4
-      - name: Render website samples at 1440x900
+      - name: Render website samples at 1x and 2x
         if: runner.os == 'Linux'
         env:
           SLINT_EMIT_DEBUG_INFO: "1"
@@ -70,6 +82,9 @@ jobs:
           path: |
             ${{ runner.temp }}/website/editor-??-dark.png
             ${{ runner.temp }}/website/editor-??-light.png
+            ${{ runner.temp }}/website/editor-??-*@2x.png
+            ${{ runner.temp }}/website/editor-??-detail-*.png
+            ${{ runner.temp }}/website/editor-??-compact-*.png
           if-no-files-found: error
 
       - name: Capture editor in Arabic and English
@@ -127,12 +142,19 @@ jobs:
             --in-dir tests/drawio-compare/fixtures \
             --in-dir "$WORK/external" \
             --extra-file docs/example.drawio \
+            --extra-file docs/orders-en.drawio \
+            --extra-file docs/orders-ar.drawio \
+            --extra-file docs/kubernetes-resources.drawio \
             --out-dir "$WORK/variants"
+      - name: Round-trip benchmark cells through the editor
+        run: ROSOOM_COMPARE_FIXTURES="${{ runner.temp }}/drawio-compare/variants/full" cargo test --release --locked -j 4 -p rosoom-render --test pr_review_audit comparison_files_survive_editing
       - name: Render diagrams with Rosoom
         run: |
           WORK="${{ runner.temp }}/drawio-compare"
           cargo run --release --locked -j 4 -p rosoom-render --example render_drawio -- \
             --batch "$WORK/variants/full" "$WORK/rosoom" --border 16 --scale 1
+      - name: Check tight export bounds
+        run: python3 tools/drawio-compare/test_frames.py "${{ runner.temp }}/drawio-compare/rosoom/full"
       - name: Render diagrams with official draw.io Desktop (headless)
         run: |
           WORK="${{ runner.temp }}/drawio-compare"

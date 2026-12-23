@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Deterministic, injection-safe `.svg` and multi-page `.drawio` (`<mxfile>`) serializers.
 
-use crate::Color;
 use crate::edit::{DiagramSession, NodeKind, compute_edge_points};
-use anyhow::{Context, Result, bail, ensure};
+use crate::{Box2, Color};
+use anyhow::{Context, Result, ensure};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs::{self, OpenOptions},
@@ -26,9 +26,19 @@ fn escape_xml_text(s: &str, out: &mut String) {
     }
 }
 
+fn optional_attr(name: &str, value: Option<&str>, out: &mut String) {
+    if let Some(value) = value {
+        out.push(' ');
+        out.push_str(name);
+        out.push_str("=\"");
+        escape_xml_attr(value, out);
+        out.push('"');
+    }
+}
+
 /// XML attribute escaping that also encodes `\n`, `\r`, `\t` as numeric character references
 /// so XML attribute-value normalization never collapses multiline labels.
-fn escape_xml_attr(s: &str, out: &mut String) {
+pub(crate) fn escape_xml_attr(s: &str, out: &mut String) {
     for ch in s.chars() {
         match ch {
             '&' => out.push_str("&amp;"),
@@ -52,8 +62,27 @@ fn hex_rgba(c: Color) -> (String, f32) {
     )
 }
 
-// Emit geometry directly. The viewer deliberately disables markers and
-// dashed strokes. Keep the dash phase continuous across bends.
+fn write_svg_path_d(path: &crate::Path, out: &mut String) {
+    use usvg::tiny_skia_path::PathSegment;
+    for segment in path.segments() {
+        match segment {
+            PathSegment::MoveTo(p) => out.push_str(&format!("M{:.2} {:.2} ", p.x, p.y)),
+            PathSegment::LineTo(p) => out.push_str(&format!("L{:.2} {:.2} ", p.x, p.y)),
+            PathSegment::QuadTo(a, b) => {
+                out.push_str(&format!("Q{:.2} {:.2} {:.2} {:.2} ", a.x, a.y, b.x, b.y))
+            }
+            PathSegment::CubicTo(a, b, c) => out.push_str(&format!(
+                "C{:.2} {:.2} {:.2} {:.2} {:.2} {:.2} ",
+                a.x, a.y, b.x, b.y, c.x, c.y
+            )),
+            PathSegment::Close => out.push_str("Z "),
+        }
+    }
+}
+
+// Emit connector & arrowhead geometry directly from `crate::arrow::build_connector`,
+// ensuring screen, PNG, SVG, and PDF share the exact same curves, fitted dashes,
+// arrowheads, diamond merges, and transparent label gaps.
 fn svg_connector(
     out: &mut String,
     pts: &[(f32, f32)],
@@ -61,111 +90,126 @@ fn svg_connector(
     color: &str,
     alpha: f32,
 ) -> Result<()> {
-    use usvg::tiny_skia_path::{PathSegment, StrokeDash};
+    let built = crate::arrow::build_geometry(pts, stroke, None, true)?;
+    let cap = match built.shaft_cap {
+        crate::LineCap::Round => "round",
+        crate::LineCap::Square => "square",
+        crate::LineCap::Butt => "butt",
+    };
+    let join = match built.shaft_join {
+        crate::LineJoin::Round => "round",
+        crate::LineJoin::Bevel => "bevel",
+        crate::LineJoin::Miter | crate::LineJoin::MiterClip => "miter",
+    };
     let line = format!(
-        r#"fill="none" stroke="{color}" stroke-opacity="{alpha:.3}" stroke-width="{}""#,
+        r#"fill="none" stroke="{color}" stroke-opacity="{alpha:.3}" stroke-width="{}" stroke-linecap="{cap}" stroke-linejoin="{join}""#,
         stroke.width
     );
     let fill = format!(r#"fill="{color}" fill-opacity="{alpha:.3}""#);
-    let mut path = crate::PathBuilder::new();
-    path.move_to(pts[0].0, pts[0].1);
-    for &(x, y) in &pts[1..] {
-        path.line_to(x, y);
-    }
-    let mut path = path.finish().context("invalid connector")?;
-    if !stroke.dash.is_empty() {
-        let length: f32 = pts
-            .windows(2)
-            .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
-            .sum();
-        ensure!(length <= 100_000. && out.len() <= 32_768, "SVG dash budget");
-        let dash =
-            StrokeDash::new(stroke.dash.clone(), stroke.dash_offset).context("invalid dash")?;
-        path = path.dash(&dash, 1.).context("invalid dashed path")?;
-    }
-    out.push_str("<path d=\"");
-    for segment in path.segments() {
-        match segment {
-            PathSegment::MoveTo(p) => out.push_str(&format!("M{} {} ", p.x, p.y)),
-            PathSegment::LineTo(p) => out.push_str(&format!("L{} {} ", p.x, p.y)),
-            _ => bail!("unexpected connector curve"),
-        }
-    }
-    out.push_str(&format!("\" {line}/>\n"));
 
-    let last = pts[pts.len() - 1];
-    for (enabled, kind, tip, neighbor) in [
-        (
-            stroke.start_arrow,
-            stroke.start_kind,
-            pts[0],
-            pts.iter().find(|&&p| p != pts[0]),
-        ),
-        (
-            stroke.end_arrow,
-            stroke.end_kind,
-            last,
-            pts.iter().rev().find(|&&p| p != last),
-        ),
-    ] {
-        if !enabled {
-            continue;
+    if !built.shaft_paths.is_empty() {
+        ensure!(out.len() <= 16 * 1024 * 1024, "SVG path budget");
+        out.push_str("<path d=\"");
+        for path in &built.shaft_paths {
+            write_svg_path_d(path, out);
         }
-        let Some(&(x, y)) = neighbor else { continue };
-        let (sin, cos) = (tip.1 - y).atan2(tip.0 - x).sin_cos();
-        let size = stroke.arrow_size.clamp(0.5, 32.) * stroke.width;
-        let at = |u: f32, v: f32| {
-            (
-                tip.0 + size * (u * cos - v * sin),
-                tip.1 + size * (u * sin + v * cos),
-            )
-        };
-        if kind == crate::Arrow::Oval {
-            let (cx, cy) = at(-0.5, 0.);
-            out.push_str(&format!(
-                "<circle cx=\"{cx}\" cy=\"{cy}\" r=\"{}\" {fill}/>\n",
-                size / 2.
-            ));
-            continue;
+        out.push_str(&format!("\" {line}"));
+        if !built.pre_dashed && !stroke.dash.is_empty() {
+            let pattern = stroke
+                .dash
+                .iter()
+                .map(f32::to_string)
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push_str(&format!(r#" stroke-dasharray="{pattern}""#));
         }
-        let (a, b) = at(-0.43f32.cos(), 0.43f32.sin());
-        let (c, d) = at(-0.43f32.cos(), -0.43f32.sin());
-        let mut points = format!("{a},{b} {},{} {c},{d}", tip.0, tip.1);
-        if matches!(kind, crate::Arrow::Diamond | crate::Arrow::Stealth) {
-            let (x, y) = at(
-                if kind == crate::Arrow::Diamond {
-                    -1.8
-                } else {
-                    -0.65
-                },
-                0.,
-            );
-            points.push_str(&format!(" {x},{y}"));
-        }
-        if kind == crate::Arrow::Open {
-            out.push_str(&format!("<polyline points=\"{points}\" {line}/>\n"));
-        } else {
-            out.push_str(&format!("<polygon points=\"{points}\" {fill}/>\n"));
-        }
+        out.push_str("/>\n");
+    }
+    for path in &built.head_fills {
+        out.push_str("<path d=\"");
+        write_svg_path_d(path, out);
+        out.push_str(&format!("\" {fill}/>\n"));
+    }
+    for path in &built.head_strokes {
+        out.push_str("<path d=\"");
+        write_svg_path_d(path, out);
+        out.push_str(&format!(
+            "\" fill=\"none\" stroke=\"{color}\" stroke-opacity=\"{alpha:.3}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
+            built.head_stroke_width
+        ));
     }
     Ok(())
 }
 
+fn svg_logo(out: &mut String, tree: &crate::SvgTree, b: crate::Box2, id: u64) -> Result<()> {
+    let (cx, cy) = b.center();
+    let size = tree.size();
+    let scale = (b.w / size.width()).min(b.h / size.height());
+    let x = cx - size.width() * scale / 2.;
+    let y = cy - size.height() * scale / 2.;
+    let svg = tree.to_string(&usvg::WriteOptions {
+        id_prefix: Some(format!("logo{}_", id)),
+        ..Default::default()
+    });
+    let start = svg.find('>').context("invalid icon root")? + 1;
+    let end = svg.rfind("</svg>").context("missing icon root")?;
+    ensure!(
+        start <= end && out.len() + svg.len() <= crate::MAX_DOCUMENT_BYTES,
+        "SVG export budget"
+    );
+    out.push_str(&format!(r#"<g xmlns:xlink="http://www.w3.org/1999/xlink" transform="translate({x} {y}) scale({scale})">{}</g>"#,&svg[start..end]));
+    Ok(())
+}
 /// Serialize page `page_idx` of `session` into a sanitized standalone SVG 1.1 document
 /// (zero scripts, zero external URLs, strictly escaped XML, explicit RTL direction on Arabic labels).
 pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
+    write_svg_with_options(session, page_idx, Default::default())
+}
+pub fn write_svg_with_options(
+    session: &DiagramSession,
+    page_idx: usize,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
     let page = session
         .pages()
         .get(page_idx)
         .ok_or_else(|| anyhow::anyhow!("page index out of bounds"))?;
+    svg_view(page, page.picture_bounds(), options)
+}
+pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
+    let page = session
+        .pages()
+        .get(page_idx)
+        .context("page index out of bounds")?;
+    svg_view(page, region, Default::default())
+}
+fn svg_view(
+    page: &crate::edit::DiagramPage,
+    view: Box2,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
+    ensure!(
+        view.w > 0.
+            && view.h > 0.
+            && [view.x, view.y, view.w, view.h]
+                .iter()
+                .all(|v| v.is_finite()),
+        "invalid SVG viewport"
+    );
     let mut out = String::with_capacity(2048);
     out.push_str(&format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">\n",
-        page.width, page.height, page.width, page.height
+         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"{} {} {} {}\">\n",
+        view.w, view.h, view.x, view.y, view.w, view.h
     ));
 
-    for node in &page.nodes {
+    let page = &options.prepare(page);
+    if let Some(color) = options.background(page) {
+        let (hex, a) = hex_rgba(color);
+        out.push_str(&format!(r#"<rect id="page-background" x="{}" y="{}" width="{}" height="{}" fill="{hex}" fill-opacity="{a}"/>"#,view.x,view.y,view.w,view.h));
+    }
+    let hidden = page.hidden();
+    for node in page.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
         let b = node.bounds;
         let (cx, cy) = b.center();
         let tf = if node.rotation_deg.abs() > 0.01 {
@@ -174,307 +218,654 @@ pub fn write_svg(session: &DiagramSession, page_idx: usize) -> Result<String> {
             String::new()
         };
         out.push_str(&format!("<g{tf}>"));
-        let fill_attr = match node.fill {
-            Some(c) => {
-                let (h, a) = hex_rgba(c);
-                format!("fill=\"{h}\" fill-opacity=\"{a:.3}\"")
+        let mut caption = node.caption_bounds();
+        if let Some(tree) = node.logo()? {
+            svg_logo(&mut out, &tree, b, node.id)?;
+        } else if node.kind != NodeKind::TextBox && node.picture.as_ref().is_none_or(|p| p.label) {
+            use std::fmt::Write;
+            use usvg::tiny_skia_path::PathSegment::*;
+            let g = node.outline()?;
+            if node.frame.is_none() && node.picture.is_none() {
+                caption = g.text_rect;
             }
-            None => "fill=\"none\"".to_string(),
-        };
-        let (sh, sa) = hex_rgba(node.stroke);
-        let stroke_attr = if node.stroke_width > 0.0 {
-            format!(
-                "stroke=\"{sh}\" stroke-opacity=\"{sa:.3}\" stroke-width=\"{}\"",
-                node.stroke_width
-            )
-        } else {
-            "stroke=\"none\"".to_string()
-        };
-        match node.kind {
-            NodeKind::Rectangle => {
-                out.push_str(&format!(
-                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {fill_attr} {stroke_attr}/>",
-                    b.x, b.y, b.w, b.h
-                ));
+            for layer in g.layers {
+                let mut attrs = String::new();
+                if let Some(crate::Fill::Solid(c)) = layer.fill {
+                    let (h, a) = hex_rgba(c);
+                    write!(attrs, r#"fill="{h}" fill-opacity="{a:.3}""#)?;
+                } else {
+                    attrs.push_str(r#"fill="none""#);
+                }
+                if layer.rule == crate::FillRule::EvenOdd {
+                    attrs.push_str(r#" fill-rule="evenodd""#);
+                }
+                if let Some(st) = layer.stroke {
+                    let (h, a) = hex_rgba(st.color);
+                    write!(
+                        attrs,
+                        r#" stroke="{h}" stroke-opacity="{a:.3}" stroke-width="{}""#,
+                        st.width
+                    )?;
+                }
+                if crate::shapes::key(&node.source_style) == "triangle" {
+                    let points = layer
+                        .path
+                        .points()
+                        .iter()
+                        .map(|p| format!("{},{}", p.x, p.y))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    write!(out, r#"<polygon points="{points}" {attrs}/>"#)?;
+                    continue;
+                }
+                out.push_str(r#"<path d=""#);
+                for segment in layer.path.segments() {
+                    match segment {
+                        MoveTo(p) => write!(out, "M{} {}", p.x, p.y)?,
+                        LineTo(p) => write!(out, "L{} {}", p.x, p.y)?,
+                        QuadTo(p, q) => write!(out, "Q{} {} {} {}", p.x, p.y, q.x, q.y)?,
+                        CubicTo(p, q, r) => {
+                            write!(out, "C{} {} {} {} {} {}", p.x, p.y, q.x, q.y, r.x, r.y)?
+                        }
+                        Close => out.push('Z'),
+                    }
+                }
+                write!(out, r#"" {attrs}/>"#)?;
             }
-            NodeKind::RoundedRect => {
-                let rx = (b.w.min(b.h) * 0.12).min(12.0);
-                out.push_str(&format!(
-                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{rx}\" ry=\"{rx}\" {fill_attr} {stroke_attr}/>",
-                    b.x, b.y, b.w, b.h
-                ));
-            }
-            NodeKind::Ellipse => {
-                out.push_str(&format!(
-                    "<ellipse cx=\"{cx}\" cy=\"{cy}\" rx=\"{}\" ry=\"{}\" {fill_attr} {stroke_attr}/>",
-                    b.w * 0.5,
-                    b.h * 0.5
-                ));
-            }
-            NodeKind::Diamond => {
-                out.push_str(&format!(
-                    "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
-                    cx,
-                    b.y,
-                    b.x + b.w,
-                    cy,
-                    cx,
-                    b.y + b.h,
-                    b.x,
-                    cy
-                ));
-            }
-            NodeKind::Parallelogram => {
-                let skew = b.w * 0.18;
-                out.push_str(&format!(
-                    "<polygon points=\"{},{} {},{} {},{} {},{}\" {fill_attr} {stroke_attr}/>",
-                    b.x + skew,
-                    b.y,
-                    b.x + b.w,
-                    b.y,
-                    b.x + b.w - skew,
-                    b.y + b.h,
-                    b.x,
-                    b.y + b.h
-                ));
-            }
-            NodeKind::Cylinder => {
-                let ry = (b.h * 0.14).min(18.0);
-                out.push_str(&format!(
-                    "<path d=\"M {} {} A {} {} 0 0 1 {} {} L {} {} A {} {} 0 0 1 {} {} Z\" {fill_attr} {stroke_attr}/>",
-                    b.x,
-                    b.y + ry,
-                    b.w * 0.5,
-                    ry,
-                    b.x + b.w,
-                    b.y + ry,
-                    b.x + b.w,
-                    b.y + b.h - ry,
-                    b.w * 0.5,
-                    ry,
-                    b.x,
-                    b.y + b.h - ry
-                ));
-            }
-            NodeKind::TextBox => {}
         }
-        if !node.label.is_empty() {
-            let (th, ta) = hex_rgba(node.text_color);
-            let dir = if crate::edit::label_rtl(node.rtl, &node.label) {
-                " direction=\"rtl\""
-            } else {
-                " direction=\"ltr\""
-            };
-            out.push_str(&format!(
-                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}>",
+        {
+            if let Some(pic) = &node.picture {
+                use crate::embedded::Content;
+                let r = pic.rect(b);
+                match &pic.content {
+                    Content::Svg(tree) => {
+                        out.push_str(&format!(
+                            r#"<g transform="translate({} {}) scale({} {})">"#,
+                            r.x,
+                            r.y,
+                            r.w / tree.size().width(),
+                            r.h / tree.size().height()
+                        ));
+                        svg_logo(
+                            &mut out,
+                            tree,
+                            crate::Box2::new(0., 0., tree.size().width(), tree.size().height()),
+                            node.id,
+                        )?;
+                        out.push_str("</g>");
+                    }
+                    Content::Raster {
+                        original: bytes,
+                        mime,
+                        ..
+                    } => {
+                        use base64::{Engine, engine::general_purpose::STANDARD};
+                        ensure!(
+                            out.len() + bytes.len().div_ceil(3) * 4 + 256
+                                <= crate::MAX_DOCUMENT_BYTES,
+                            "SVG image budget"
+                        );
+                        out.push_str(&format!(r#"<image x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="data:{mime};base64,{}"/>"#,r.x,r.y,r.w,r.h,STANDARD.encode(bytes)));
+                    }
+                    Content::Link(url) | Content::Unavailable(url) => {
+                        out.push_str(&format!(r##"<rect x="{}" y="{}" width="{}" height="{}" fill="#f0f3f7" stroke="#64748b"/>"##,r.x,r.y,r.w,r.h));
+                        let (x, y) = pic.message_bounds(r).center();
+                        let caption: String = url.chars().take(96).collect();
+                        let count = caption.lines().count() as f32;
+                        let size = if r.w >= 260. { 13. } else { 11. };
+                        for (i, line) in caption.lines().enumerate() {
+                            let baseline =
+                                y + (i as f32 - (count - 1.) / 2.) * size * 1.3 + size * 0.35;
+                            out.push_str(&format!(r#"<text x="{x}" y="{baseline}" text-anchor="middle" font-size="{size}">"#));
+                            escape_xml_text(line, &mut out);
+                            out.push_str("</text>");
+                        }
+                    }
+                }
+            }
+            let (mut cx, cy) = caption.center();
+            let mut anchor = "middle";
+            if node.frame.is_some() && b.w >= 54. && b.h >= 36. {
+                let rtl = crate::edit::label_rtl(node.rtl, &node.label);
+                let x = if rtl { b.x + b.w - 32. } else { b.x + 12. };
+                svg_logo(
+                    &mut out,
+                    &crate::cloud::colored_symbol(node.frame_symbol(), options.frame_ink(page))?,
+                    crate::Box2::new(x, b.y + 9., 20., 20.),
+                    node.id,
+                )?;
+                cx = if rtl { b.x + b.w - 38. } else { b.x + 38. };
+                anchor = "start";
+            }
+            if !node.label.is_empty() {
+                let (th, ta) = hex_rgba(node.text_color);
+                let dir = if crate::edit::label_rtl(node.rtl, &node.label) {
+                    " direction=\"rtl\""
+                } else {
+                    " direction=\"ltr\""
+                };
+                out.push_str(&format!(
+                "<text x=\"{cx}\" y=\"{cy}\" text-anchor=\"{anchor}\" dominant-baseline=\"central\" font-size=\"{}\" fill=\"{th}\" fill-opacity=\"{ta:.3}\"{dir}>",
                 node.font_size
             ));
-            escape_xml_text(&node.label, &mut out);
-            out.push_str("</text>");
+                if node.headline {
+                    let (title, sub) = node
+                        .label
+                        .split_once('\n')
+                        .map_or((node.label.as_str(), None), |(a, b)| (a, Some(b)));
+                    let shift = if sub.is_some() {
+                        -0.62 * node.font_size
+                    } else {
+                        0.
+                    };
+                    out.push_str(&format!(
+                        r#"<tspan font-family="Alexandria" font-weight="700" dy="{shift}">"#
+                    ));
+                    escape_xml_text(title, &mut out);
+                    out.push_str("</tspan>");
+                    if let Some(rest) = sub {
+                        out.push_str(&format!(
+                            r#"<tspan x="{cx}" dy="{}" font-family="Alexandria" font-size="{}">"#,
+                            1.37 * node.font_size,
+                            0.72 * node.font_size
+                        ));
+                        escape_xml_text(rest, &mut out);
+                        out.push_str("</tspan>");
+                    }
+                } else {
+                    escape_xml_text(&node.label, &mut out);
+                }
+                out.push_str("</text>");
+            }
         }
         out.push_str("</g>\n");
     }
 
-    for edge in &page.edges {
-        let pts = compute_edge_points(page, edge);
-        if pts.len() < 2 {
+    for conn in crate::edit::resolve_page_connectors(page) {
+        if conn.points.len() < 2 {
             continue;
         }
-        let (sh, sa) = hex_rgba(edge.stroke.color);
-        if edge.stroke.width > 0. {
-            svg_connector(&mut out, &pts, &edge.stroke, &sh, sa)?;
+        let (sh, sa) = hex_rgba(conn.stroke.color);
+        if conn.stroke.width > 0. {
+            svg_connector(&mut out, &conn.points, &conn.stroke, &sh, sa)?;
         }
-        if !edge.label.is_empty() {
-            let (mx, my) = crate::edit::polyline_midpoint(&pts);
-            let my = my - 6.0;
-            let dir = if crate::edit::label_rtl(edge.rtl, &edge.label) {
+        if let Some(lbl) = conn.label {
+            let (mx, my) = lbl.bounds.center();
+            let (lh, la) = hex_rgba(lbl.color);
+            let dir = if crate::edit::label_rtl(lbl.rtl, &lbl.text) {
                 " direction=\"rtl\""
             } else {
                 " direction=\"ltr\""
             };
             out.push_str(&format!(
-                "<text x=\"{mx}\" y=\"{my}\" text-anchor=\"middle\" font-size=\"12\" fill=\"{sh}\"{dir}>"
+                r#"<text x="{mx}" y="{my}" text-anchor="middle" dominant-baseline="central" font-size="{}" fill="{lh}" fill-opacity="{la:.3}"{dir}"#,
+                lbl.size
             ));
-            escape_xml_text(&edge.label, &mut out);
+            optional_attr(
+                "font-family",
+                (!lbl.font.is_empty()).then_some(lbl.font.as_str()),
+                &mut out,
+            );
+            optional_attr("font-weight", lbl.bold.then_some("700"), &mut out);
+            optional_attr("font-style", lbl.italic.then_some("italic"), &mut out);
+            optional_attr(
+                "text-decoration",
+                lbl.underline.then_some("underline"),
+                &mut out,
+            );
+            out.push('>');
+            escape_xml_text(&lbl.text, &mut out);
             out.push_str("</text>\n");
         }
     }
 
     out.push_str("</svg>\n");
-    crate::parse(out.as_bytes()).context("SVG exceeds viewer limits")?;
+    ensure!(out.len() <= crate::MAX_DOCUMENT_BYTES, "SVG export budget");
+    roxmltree::Document::parse_with_options(
+        &out,
+        roxmltree::ParsingOptions {
+            nodes_limit: 250000,
+            allow_dtd: false,
+            ..Default::default()
+        },
+    )?;
     Ok(out)
 }
 
+fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> Result<String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let sign = crate::cloud::style_sign(raw);
+    let resource = crate::cloud::from_style(raw);
+    let custom = sign.is_none() && resource.is_none();
+    let mut out = String::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut kept = Vec::new();
+    for field in raw.split(';').rev().filter(|s| !s.is_empty()) {
+        let key = field.split('=').next().unwrap_or_default();
+        if custom
+            && !matches!(
+                key,
+                "rotation"
+                    | "textDirection"
+                    | "fontSize"
+                    | "fontColor"
+                    | "textOpacity"
+                    | "strokeWidth"
+                    | "strokeOpacity"
+                    | "html"
+            )
+        {
+            if seen.insert(key) {
+                kept.push(field);
+            }
+            continue;
+        }
+        if matches!(
+            key,
+            "html"
+                | "shape"
+                | "image"
+                | "prIcon"
+                | "rosoomSign"
+                | "rosoomKube"
+                | "fillColor"
+                | "strokeColor"
+                | "strokeWidth"
+                | "strokeOpacity"
+                | "rotation"
+                | "textDirection"
+                | "fontSize"
+                | "fontColor"
+                | "textOpacity"
+                | "rosoomStroke"
+        ) || !seen.insert(key)
+        {
+            continue;
+        }
+        kept.push(field);
+    }
+    if let Some(name) = sign {
+        let svg = crate::cloud::symbol_svg(name, node.stroke)?;
+        out.push_str(&format!("shape=image;image=data:image/svg+xml,{};rosoomSign={};fillColor=none;strokeColor=none;rosoomStroke={};",STANDARD.encode(svg),name.replace(' ', "_"),hex_rgba(node.stroke).0));
+    } else if let Some(icon) = resource {
+        out.push_str(&crate::cloud::kubernetes_style(
+            icon.id.trim_start_matches("kubernetes."),
+        ));
+    }
+    if custom && kept.last().is_some_and(|v| !v.contains('=')) {
+        out.push_str(kept.pop().unwrap());
+        out.push(';');
+    }
+    out.push_str("html=0;");
+    for field in kept
+        .into_iter()
+        .rev()
+        .chain(generated.split(';').filter(|s| {
+            matches!(
+                s.split('=').next(),
+                Some(
+                    "rotation"
+                        | "textDirection"
+                        | "fontSize"
+                        | "fontColor"
+                        | "textOpacity"
+                        | "strokeWidth"
+                        | "strokeOpacity"
+                )
+            )
+        }))
+    {
+        out.push_str(field);
+        out.push(';');
+    }
+    Ok(out)
+}
+pub(crate) fn canonical_page(
+    page: &crate::edit::DiagramPage,
+    p_idx: usize,
+    saving: bool,
+) -> Result<String> {
+    let mut out = String::new();
+    out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
+    escape_xml_attr(&page.name, &mut out);
+    out.push_str("\">\n    <mxGraphModel");
+    optional_attr("background", page.background.as_deref(), &mut out);
+    out.push_str(&format!(
+        " pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
+             <mxCell id=\"0\"/>\n",
+        page.width, page.height
+    ));
+    for (i, l) in page.layers.iter().enumerate() {
+        out.push_str(&format!(
+            "<mxCell id=\"{}\" parent=\"0\" visible=\"{}\" style=\"locked={};\" value=\"",
+            i + 1,
+            u8::from(!l.hidden),
+            u8::from(l.locked)
+        ));
+        escape_xml_attr(&l.name, &mut out);
+        out.push_str("\"/>\n");
+    }
+    for node in page.parent_first()? {
+        ensure!(
+            node.label.len() <= crate::edit::MAX_LABEL_BYTES,
+            "node label exceeds reader 4,096-byte cap"
+        );
+        let mut style = String::new();
+        if node.source_style.is_empty() {
+            style.push_str(node.kind.drawio_style())
+        } else {
+            style.push_str(&node.source_style)
+        }
+        if node.headline && !node.source_style.contains("fontStyle=") {
+            style.push_str("fontFamily=Alexandria;fontStyle=1;");
+        }
+        if let Some(radius) = node.radius {
+            style = style
+                .split(';')
+                .filter(|s| {
+                    !s.is_empty()
+                        && !s.starts_with("arcSize=")
+                        && !s.starts_with("absoluteArcSize=")
+                })
+                .collect::<Vec<_>>()
+                .join(";");
+            style.push(';');
+            style.push_str(&format!("absoluteArcSize=1;arcSize={};", radius * 2.));
+        }
+        let inherited = node.source_style.has_opacity();
+        if let Some(fill) = node.fill {
+            let (h, a) = hex_rgba(fill);
+            style.push_str(&format!("fillColor={h};"));
+            if inherited || fill[3] < 255 {
+                style.push_str(&format!("fillOpacity={};", (a * 100.0).round() as u32));
+            }
+        } else {
+            style.push_str("fillColor=none;");
+        }
+        let (sh, sa) = hex_rgba(node.stroke);
+        style.push_str(&format!(
+            "strokeColor={sh};strokeWidth={};fontSize={};",
+            node.stroke_width, node.font_size
+        ));
+        if !node.source_style.has_spacing() {
+            style.push_str(if node.frame.is_some() {
+                "spacing=12;"
+            } else {
+                "spacing=6;"
+            });
+        }
+        if inherited || node.stroke[3] < 255 {
+            style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
+        }
+        let (th, ta) = hex_rgba(node.text_color);
+        style.push_str(&format!("fontColor={th};"));
+        if inherited || node.text_color[3] < 255 {
+            style.push_str(&format!("textOpacity={};", (ta * 100.0).round() as u32));
+        }
+        if let Some(rtl) = node.rtl {
+            style.push_str(if rtl {
+                "textDirection=rtl;"
+            } else {
+                "textDirection=ltr;"
+            });
+        }
+        if node.rotation_deg.abs() > 0.01 {
+            style.push_str(&format!("rotation={};", node.rotation_deg));
+        }
+        if let Some(fold) = node.frame {
+            let align = if crate::edit::label_rtl(node.rtl, &node.label) {
+                "right"
+            } else {
+                "left"
+            };
+            style.push_str(&format!(
+                "container=1;rosoomFrame={};verticalAlign=top;align={align};",
+                u8::from(fold)
+            ));
+        }
+        let mut escaped = String::new();
+        // Source cells already retain the exact attribute. Newly pasted cells
+        // have no such backing, even when the destination has its own Origin.
+        if saving
+            && let Some(pic) = &node.picture
+            && !page.origin.contains_node(node.id)
+        {
+            ensure!(
+                out.len() + pic.style.len() <= crate::MAX_DOCUMENT_BYTES,
+                crate::FILE_TOO_LARGE
+            );
+            escape_xml_attr(&pic.style, &mut escaped);
+            escaped.push(';');
+        }
+        if let Some(raw) = node.cloud_style.as_deref() {
+            style = cloud_style(node, raw, &style)?;
+        }
+        escape_xml_attr(&style, &mut escaped);
+        let style = escaped;
+        let collapsed = if node.frame == Some(true) {
+            r#" collapsed="1""#
+        } else {
+            ""
+        };
+        let mut parent = (node.layer + 1).to_string();
+        let mut b = node.bounds;
+        if let Some(container) = node
+            .group_id
+            .and_then(|id| page.nodes.iter().find(|n| n.id == id))
+        {
+            parent = format!("n{}", container.id);
+            (b.x, b.y) = node.relative_to(container.bounds);
+        }
+        out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
+        escape_xml_attr(&node.label, &mut out);
+        out.push_str(&format!(
+            "\" style=\"{style}\" vertex=\"1\" parent=\"{parent}\"{collapsed}>\n\
+                 <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
+                 </mxCell>\n",
+            b.x, b.y, b.w, b.h
+        ));
+    }
+    for edge in &page.edges {
+        ensure!(
+            edge.label.len() <= crate::edit::MAX_LABEL_BYTES,
+            "edge label exceeds reader 4,096-byte cap"
+        );
+        let (sh, sa) = hex_rgba(edge.stroke.color);
+        let stroke_color = if edge.stroke.width == 0. { "none" } else { &sh };
+        let font_size = edge
+            .font_size
+            .unwrap_or(if edge.sleek { 14.0 } else { 12.0 });
+        let mut edge_style = if edge.orthogonal {
+            format!(
+                "edgeStyle=orthogonalEdgeStyle;html=0;strokeColor={stroke_color};strokeWidth={};fontSize={font_size};",
+                edge.stroke.width
+            )
+        } else {
+            format!(
+                "html=0;strokeColor={stroke_color};strokeWidth={};fontSize={font_size};",
+                edge.stroke.width
+            )
+        };
+        if let Some(lc) = edge.label_color {
+            let (lh, _) = hex_rgba(lc);
+            edge_style.push_str(&format!("fontColor={lh};"));
+        }
+        match edge.rounded {
+            Some(true) => edge_style.push_str("rounded=1;"),
+            Some(false) => edge_style.push_str("rounded=0;"),
+            None => {}
+        }
+        let mut controls = edge.waypoints.clone();
+        if edge.curved {
+            edge_style.push_str("curved=1;");
+            if controls.is_empty() {
+                // diagrams.net needs explicit control points even for automatic curves.
+                let points = compute_edge_points(page, edge);
+                if let (Some(&a), Some(&b)) = (points.first(), points.last()) {
+                    controls.extend(crate::edit::curve_controls(
+                        a,
+                        b,
+                        edge.from_node.is_some_and(|(_, p)| p.is_vertical()),
+                        edge.to_node.is_some_and(|(_, p)| p.is_vertical()),
+                    ));
+                    edge_style.push_str("rosoomAutoCurve=1;");
+                }
+            }
+        }
+        let marker = |enabled: bool, kind: crate::Arrow| {
+            if !enabled {
+                "none"
+            } else {
+                match kind {
+                    crate::Arrow::Open => "open",
+                    crate::Arrow::OpenThin => "openThin",
+                    crate::Arrow::Diamond => "diamond",
+                    crate::Arrow::DiamondThin => "diamondThin",
+                    crate::Arrow::Oval => "oval",
+                    crate::Arrow::Stealth | crate::Arrow::Classic => "classic",
+                    crate::Arrow::ClassicThin => "classicThin",
+                    crate::Arrow::Triangle | crate::Arrow::Block => "block",
+                    crate::Arrow::BlockThin => "blockThin",
+                    crate::Arrow::Async => "async",
+                    crate::Arrow::OpenAsync => "openAsync",
+                    crate::Arrow::DoubleBlock => "doubleBlock",
+                    crate::Arrow::ErOne => "ERone",
+                    crate::Arrow::ErMandOne => "ERmandOne",
+                    crate::Arrow::ErMany => "ERmany",
+                    crate::Arrow::ErOneToMany => "ERoneToMany",
+                    crate::Arrow::ErZeroToOne => "ERzeroToOne",
+                    crate::Arrow::ErZeroToMany => "ERzeroToMany",
+                    crate::Arrow::Cross => "cross",
+                    crate::Arrow::Dash => "dash",
+                    crate::Arrow::CirclePlus => "circlePlus",
+                    crate::Arrow::HalfCircle => "halfCircle",
+                    crate::Arrow::Box => "box",
+                    crate::Arrow::BaseDash => "baseDash",
+                }
+            }
+        };
+        edge_style.push_str(&format!(
+            "startArrow={};endArrow={};",
+            marker(edge.stroke.start_arrow, edge.stroke.start_kind),
+            marker(edge.stroke.end_arrow, edge.stroke.end_kind)
+        ));
+        if !edge.stroke.start_fill {
+            edge_style.push_str("startFill=0;");
+        }
+        if !edge.stroke.end_fill {
+            edge_style.push_str("endFill=0;");
+        }
+        if let Some(sz) = edge.stroke.start_size {
+            edge_style.push_str(&format!("startSize={sz};"));
+        } else if edge.sleek && edge.stroke.start_arrow {
+            let sz = crate::arrow::sleek_drawio_marker_size(&edge.stroke, edge.stroke.start_kind);
+            edge_style.push_str(&format!("startSize={sz};"));
+        }
+        if let Some(sz) = edge.stroke.end_size {
+            edge_style.push_str(&format!("endSize={sz};"));
+        } else if edge.sleek && edge.stroke.end_arrow {
+            let sz = crate::arrow::sleek_drawio_marker_size(&edge.stroke, edge.stroke.end_kind);
+            edge_style.push_str(&format!("endSize={sz};"));
+        }
+        if !edge.stroke.dash.is_empty() {
+            edge_style.push_str("dashed=1;");
+        }
+        if edge.stroke.color[3] < 255 {
+            let opacity = (sa * 100.0).round() as u32;
+            if edge.stroke.width == 0. {
+                edge_style.push_str(&format!("textOpacity={opacity};"));
+            } else {
+                edge_style.push_str(&format!("strokeOpacity={opacity};textOpacity={opacity};"));
+            }
+        }
+        if let Some((_, port)) = edge.from_node {
+            let (ex, ey) = port.drawio_ratio();
+            edge_style.push_str(&format!("exitX={ex};exitY={ey};exitDx=0;exitDy=0;"));
+        }
+        if let Some((_, port)) = edge.to_node {
+            let (nx, ny) = port.drawio_ratio();
+            edge_style.push_str(&format!("entryX={nx};entryY={ny};entryDx=0;entryDy=0;"));
+        }
+        if let Some(rtl) = edge.rtl {
+            edge_style.push_str(if rtl {
+                "textDirection=rtl;"
+            } else {
+                "textDirection=ltr;"
+            });
+        }
+        let mut parent = (edge.layer + 1).to_string();
+        let mut origin = (0., 0.);
+        if let Some(n) = edge
+            .group_id
+            .and_then(|id| page.nodes.iter().find(|n| n.id == id))
+        {
+            parent = format!("n{}", n.id);
+            origin = (n.bounds.x, n.bounds.y);
+        }
+        let local = |(x, y): (f32, f32)| (x - origin.0, y - origin.1);
+        let src_attr = edge
+            .from_node
+            .map(|(nid, _)| format!(" source=\"n{nid}\""))
+            .unwrap_or_default();
+        let tgt_attr = edge
+            .to_node
+            .map(|(nid, _)| format!(" target=\"n{nid}\""))
+            .unwrap_or_default();
+        out.push_str(&format!("        <mxCell id=\"e{}\" value=\"", edge.id));
+        escape_xml_attr(&edge.label, &mut out);
+        out.push_str(&format!(
+            "\" style=\"{edge_style}\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
+                 <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
+        ));
+        if let (None, Some((sx, sy))) = (
+            edge.from_node,
+            edge.local_from.or_else(|| edge.from_point.map(local)),
+        ) {
+            out.push_str(&format!(
+                "          <mxPoint x=\"{sx}\" y=\"{sy}\" as=\"sourcePoint\"/>\n"
+            ));
+        }
+        if let (None, Some((tx, ty))) = (
+            edge.to_node,
+            edge.local_to.or_else(|| edge.to_point.map(local)),
+        ) {
+            out.push_str(&format!(
+                "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
+            ));
+        }
+        if !controls.is_empty() {
+            out.push_str("          <Array as=\"points\">\n");
+            for (index, point) in controls.into_iter().enumerate() {
+                let (wx, wy) = edge
+                    .local_waypoints
+                    .as_deref()
+                    .and_then(|points| points.get(index))
+                    .copied()
+                    .unwrap_or_else(|| local(point));
+                out.push_str(&format!("            <mxPoint x=\"{wx}\" y=\"{wy}\"/>\n"));
+            }
+            out.push_str("          </Array>\n");
+        }
+        out.push_str("        </mxGeometry>\n        </mxCell>\n");
+    }
+    out.push_str("      </root>\n    </mxGraphModel>\n  </diagram>\n");
+    Ok(out)
+}
 /// Serialize all pages of `session` into a standards-compliant `.drawio` (`<mxfile>`) XML document.
 /// Fails closed if the output would exceed Rosoom's reader limits (4,096-byte label cap,
-/// 2 MiB XML limit, 30,000 XML node limit, or 600,000 expanded scene budget).
+/// 2 MiB structural XML limit plus picture data, 30,000 XML node limit, or 600,000 expanded scene budget).
 pub fn write_drawio(session: &DiagramSession) -> Result<String> {
-    const MAX_DRAWIO_XML_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_DRAWIO_XML_BYTES: usize = crate::MAX_DOCUMENT_BYTES;
     ensure!(!session.pages().is_empty(), "diagram has no pages");
     let mut out = String::with_capacity(2048);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mxfile host=\"Rosoom\">\n");
     for (p_idx, page) in session.pages().iter().enumerate() {
-        out.push_str(&format!("  <diagram id=\"page-{}\" name=\"", p_idx + 1));
-        escape_xml_attr(&page.name, &mut out);
-        out.push_str(&format!(
-            "\">\n    <mxGraphModel pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
-             <mxCell id=\"0\"/>\n\
-             <mxCell id=\"1\" parent=\"0\"/>\n",
-            page.width, page.height
-        ));
-        for node in &page.nodes {
-            ensure!(
-                node.label.len() <= crate::edit::MAX_LABEL_BYTES,
-                "node label exceeds reader 4,096-byte cap"
-            );
-            let mut style = node.kind.drawio_style().to_string();
-            if let Some(fill) = node.fill {
-                let (h, a) = hex_rgba(fill);
-                style.push_str(&format!("fillColor={h};"));
-                if fill[3] < 255 {
-                    style.push_str(&format!("fillOpacity={};", (a * 100.0).round() as u32));
-                }
-            } else {
-                style.push_str("fillColor=none;");
-            }
-            let (sh, sa) = hex_rgba(node.stroke);
-            style.push_str(&format!(
-                "strokeColor={sh};strokeWidth={};fontSize={};spacing=6;",
-                node.stroke_width, node.font_size
-            ));
-            if node.stroke[3] < 255 {
-                style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
-            }
-            let (th, ta) = hex_rgba(node.text_color);
-            style.push_str(&format!("fontColor={th};"));
-            if node.text_color[3] < 255 {
-                style.push_str(&format!("textOpacity={};", (ta * 100.0).round() as u32));
-            }
-            if let Some(rtl) = node.rtl {
-                style.push_str(if rtl {
-                    "textDirection=rtl;"
-                } else {
-                    "textDirection=ltr;"
-                });
-            }
-            if node.rotation_deg.abs() > 0.01 {
-                style.push_str(&format!("rotation={};", node.rotation_deg));
-            }
-            out.push_str(&format!("        <mxCell id=\"n{}\" value=\"", node.id));
-            escape_xml_attr(&node.label, &mut out);
-            out.push_str(&format!(
-                "\" style=\"{style}\" vertex=\"1\" parent=\"1\">\n\
-                 <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
-                 </mxCell>\n",
-                node.bounds.x, node.bounds.y, node.bounds.w, node.bounds.h
-            ));
-        }
-        for edge in &page.edges {
-            ensure!(
-                edge.label.len() <= crate::edit::MAX_LABEL_BYTES,
-                "edge label exceeds reader 4,096-byte cap"
-            );
-            let (sh, sa) = hex_rgba(edge.stroke.color);
-            let stroke_color = if edge.stroke.width == 0. { "none" } else { &sh };
-            let mut edge_style = if edge.orthogonal {
-                format!(
-                    "edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;strokeColor={stroke_color};strokeWidth={};fontSize=12;fontColor={sh};",
-                    edge.stroke.width
-                )
-            } else {
-                format!(
-                    "html=0;strokeColor={stroke_color};strokeWidth={};fontSize=12;fontColor={sh};",
-                    edge.stroke.width
-                )
-            };
-            let marker = |enabled: bool, kind: crate::Arrow| {
-                if !enabled {
-                    "none"
-                } else {
-                    match kind {
-                        crate::Arrow::Open => "open",
-                        crate::Arrow::Diamond => "diamond",
-                        crate::Arrow::Oval => "oval",
-                        crate::Arrow::Stealth => "classic",
-                        crate::Arrow::Triangle => "block",
-                    }
-                }
-            };
-            edge_style.push_str(&format!(
-                "startArrow={};endArrow={};",
-                marker(edge.stroke.start_arrow, edge.stroke.start_kind),
-                marker(edge.stroke.end_arrow, edge.stroke.end_kind)
-            ));
-            if !edge.stroke.dash.is_empty() {
-                edge_style.push_str("dashed=1;");
-            }
-            if edge.stroke.color[3] < 255 {
-                let opacity = (sa * 100.0).round() as u32;
-                if edge.stroke.width == 0. {
-                    edge_style.push_str(&format!("textOpacity={opacity};"));
-                } else {
-                    edge_style.push_str(&format!("strokeOpacity={opacity};textOpacity={opacity};"));
-                }
-            }
-            if let Some((_, port)) = edge.from_node {
-                let (ex, ey) = port.drawio_ratio();
-                edge_style.push_str(&format!("exitX={ex};exitY={ey};exitDx=0;exitDy=0;"));
-            }
-            if let Some((_, port)) = edge.to_node {
-                let (nx, ny) = port.drawio_ratio();
-                edge_style.push_str(&format!("entryX={nx};entryY={ny};entryDx=0;entryDy=0;"));
-            }
-            if let Some(rtl) = edge.rtl {
-                edge_style.push_str(if rtl {
-                    "textDirection=rtl;"
-                } else {
-                    "textDirection=ltr;"
-                });
-            }
-            let src_attr = edge
-                .from_node
-                .map(|(nid, _)| format!(" source=\"n{nid}\""))
-                .unwrap_or_default();
-            let tgt_attr = edge
-                .to_node
-                .map(|(nid, _)| format!(" target=\"n{nid}\""))
-                .unwrap_or_default();
-            out.push_str(&format!("        <mxCell id=\"e{}\" value=\"", edge.id));
-            escape_xml_attr(&edge.label, &mut out);
-            out.push_str(&format!(
-                "\" style=\"{edge_style}\" edge=\"1\" parent=\"1\"{src_attr}{tgt_attr}>\n\
-                 <mxGeometry width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n"
-            ));
-            if let (None, Some((sx, sy))) = (edge.from_node, edge.from_point) {
-                out.push_str(&format!(
-                    "          <mxPoint x=\"{sx}\" y=\"{sy}\" as=\"sourcePoint\"/>\n"
-                ));
-            }
-            if let (None, Some((tx, ty))) = (edge.to_node, edge.to_point) {
-                out.push_str(&format!(
-                    "          <mxPoint x=\"{tx}\" y=\"{ty}\" as=\"targetPoint\"/>\n"
-                ));
-            }
-            if !edge.waypoints.is_empty() {
-                out.push_str("          <Array as=\"points\">\n");
-                for &(wx, wy) in &edge.waypoints {
-                    out.push_str(&format!("            <mxPoint x=\"{wx}\" y=\"{wy}\"/>\n"));
-                }
-                out.push_str("          </Array>\n");
-            }
-            out.push_str("        </mxGeometry>\n        </mxCell>\n");
-        }
-        out.push_str("      </root>\n    </mxGraphModel>\n  </diagram>\n");
-        ensure!(
-            out.len() <= MAX_DRAWIO_XML_BYTES,
-            "serialized .drawio exceeds reader 2 MiB XML limit"
-        );
+        page.origin
+            .write(&canonical_page(page, p_idx, true)?, &mut out)?;
+        ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     }
     out.push_str("</mxfile>\n");
-    ensure!(
-        out.len() <= MAX_DRAWIO_XML_BYTES,
-        "serialized .drawio exceeds reader 2 MiB XML limit"
-    );
+    ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
     // Validate reader compatibility (XML nodes <= 30,000 and expanded scene <= 600,000) before returning.
     crate::formats::parse(out.as_bytes())
         .context("serialized .drawio exceeds reader compatibility limits")?;
@@ -546,7 +937,7 @@ fn write_atomic(content: &[u8], target: &Path, protected_input: Option<&Path>) -
         }
     }
     let Some((temp, mut file)) = created else {
-        bail!("failed to allocate unique temporary diagram file");
+        anyhow::bail!("failed to allocate unique temporary diagram file");
     };
     let write_res = file.write_all(content).and_then(|_| file.sync_all());
     if let Err(err) = write_res {

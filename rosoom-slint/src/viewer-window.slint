@@ -3,7 +3,7 @@
 // can use the Maktab-Kit controls. Hosts embed RosoomViewer from viewer.slint.
 import { Palette as WidgetPalette } from "std-widgets.slint";
 import { RosoomViewer } from "viewer.slint";
-import { AboutSlint } from "std-widgets.slint";
+import { AboutSlint, TextEdit } from "std-widgets.slint";
 import {
     Tokens, Accents, KitText, IconButton, IconLabelButton, AppIcons, EditIcons,
     TooltipLayer, TooltipState, UpdateBanner, UpdatePhase,
@@ -14,6 +14,7 @@ export component ViewerWindow inherits Window {
     default-font-family: "Alexandria";
     preferred-width: 960px;
     preferred-height: 640px;
+    in property <string> kubernetes-license;
     in property <image> frame;
     in property <[string]> pages;
     in property <int> page;
@@ -204,6 +205,18 @@ export component ViewerWindow inherits Window {
                 color: Tokens.ink;
             }
             AboutSlint {}
+            Text {
+                text: Tokens.rtl ? "أيقونات Kubernetes · رخصة Apache 2.0" : "Kubernetes icons · Apache License 2.0";
+                horizontal-alignment: Tokens.rtl ? right : left;
+                color: Tokens.ink;
+            }
+            TextEdit {
+                accessible-label: "Kubernetes · Apache 2.0";
+                text: root.kubernetes-license;
+                read-only: true;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
             HorizontalLayout {
                 alignment: center;
                 spacing: 12px;

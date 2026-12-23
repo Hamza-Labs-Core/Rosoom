@@ -260,7 +260,12 @@ fn connector_style_survives_drawio_and_svg() {
         reopened.resolve_edge_points(0, edge.id)
     );
     let svg = write::write_svg(&reopened, 0).unwrap();
-    assert!(svg.contains("<polygon ") && svg.contains("<polyline ") && svg.contains("#2686eb"));
+    assert!(
+        !svg.contains("marker")
+            && svg.contains(r##"fill="#2686eb""##)
+            && svg.matches(r##"stroke="#2686eb""##).count() >= 2,
+        "expected filled diamond start head + stroked open end head & shaft in #2686eb: {svg}"
+    );
     rosoom_core::parse(svg.as_bytes()).unwrap();
     session.delete_node(0, a).unwrap();
     let detached = write::write_drawio(&session).unwrap();
@@ -287,23 +292,23 @@ fn window_pointer_mapping_tracks_the_mirrored_rails() {
         ui.window()
             .dispatch_event(WindowEvent::PointerReleased { position, button });
     };
-    drag(1200., 172., 0., 0.);
+    press(&ui, "مستدير");
     assert_eq!(ui.get_nodes(), 1);
     let scale = ui.get_scale();
     let node = ui.get_selection();
-    let cx = 666. + (node.left + node.w / 2. - 480.) * scale;
-    let cy = 449. + (node.top + node.h / 2. - 320.) * scale;
+    let cx = 697. + (node.left + node.w / 2. - 480.) * scale;
+    let cy = 444. + (node.top + node.h / 2. - 320.) * scale;
     drag(cx, cy, 50. * scale, 30. * scale);
     assert!((ui.get_selection().left - node.left - 50.).abs() < 0.01);
     assert!((ui.get_selection().top - node.top - 30.).abs() < 0.01);
-    drag(1336., 79., 0., 0.);
+    press(&ui, "الأشكال");
     assert!(!ui.get_rail_open());
     ui.invoke_toggle_language();
-    drag(24., 79., 0., 0.);
+    press(&ui, "Shapes");
     assert!(ui.get_rail_open());
-    drag(130., 216., 0., 0.);
+    press(&ui, "Ellipse");
     assert_eq!(ui.get_nodes(), 2);
-    drag(24., 163., 0., 0.);
+    press(&ui, "Inspector");
     assert!(!ui.get_inspector_open());
 }
 
@@ -681,4 +686,215 @@ fn title_bar_reaches_existing_commands() {
             "{query}"
         );
     }
+}
+
+#[test]
+fn guides_snap_preview_and_commit_and_can_be_disabled() {
+    let ui = window();
+    ui.invoke_insert(1);
+    ui.invoke_edit(Field::X, "100".into());
+    ui.invoke_edit(Field::Y, "110".into());
+    ui.invoke_insert(1);
+    ui.invoke_edit(Field::X, "300".into());
+    ui.invoke_edit(Field::Y, "290".into());
+    ui.invoke_pointer(Gesture::Down, 340., 330., false);
+    ui.invoke_pointer(Gesture::Drag, 142., 330., false);
+    assert!(ui.get_guide_x() >= 0.);
+    assert_eq!(ui.get_boxes().row_data(0).unwrap().left, 100.);
+    ui.invoke_pointer(Gesture::Up, 142., 330., false);
+    assert_eq!(ui.get_selection().left, 100.);
+    assert!(ui.get_guide_x() < 0.);
+    ui.set_guides(false);
+    ui.invoke_pointer(Gesture::Down, 140., 330., false);
+    ui.invoke_pointer(Gesture::Up, 142., 330., false);
+    assert_eq!(ui.get_selection().left, 102.);
+}
+
+#[test]
+fn layer_controls_and_two_line_labels() {
+    let ui = window();
+    ui.invoke_layer_action(1, 0, "Review".into());
+    assert_eq!(ui.get_layer(), 1);
+    ui.invoke_insert(1);
+    ui.invoke_edit(Field::Title, "Request".into());
+    ui.invoke_edit(Field::Subtitle, "Purchasing".into());
+    ui.invoke_edit(Field::Outline, "#238899".into());
+    ui.invoke_edit(Field::Radius, "12".into());
+    let original = ui.get_selection();
+    assert_eq!(original.label, "Request\nPurchasing");
+    assert_eq!(original.outline, "#238899");
+    assert_eq!(original.radius, 12.);
+    ui.invoke_layer_action(1, 2, "".into());
+    ui.invoke_insert(0);
+    assert_eq!(ui.get_nodes(), 1);
+    click(&ui, original.left + 30., original.top + 30., false);
+    assert!(!ui.get_selection().node);
+    ui.invoke_layer_action(1, 2, "".into());
+    ui.invoke_layer_action(1, 1, "".into());
+    click(&ui, original.left + 30., original.top + 30., false);
+    assert!(!ui.get_selection().node);
+    ui.invoke_command(Command::Undo);
+    click(&ui, original.left + 30., original.top + 30., false);
+    assert_eq!(ui.get_selection().label, original.label);
+}
+
+#[test]
+fn zoom_tracks_physical_raster_and_logical_diagram_scale() {
+    use slint::{
+        PhysicalSize,
+        platform::{Key, WindowEvent},
+    };
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(Some(std::path::Path::new(
+        "../docs/Contract_approval.drawio",
+    )))
+    .unwrap();
+    ui.show().unwrap();
+    for (width, height, percent, raster_width) in [(1440, 900, 95, 962), (1024, 700, 54, 546)] {
+        ui.window().set_size(PhysicalSize::new(width, height));
+        ui.invoke_fit();
+        // This backend has no event loop to deliver the asynchronous fit.
+        // Render the final geometry now. zoom_worker tests interactive delivery.
+        ui.set_zoom_preview(false);
+        ui.invoke_refresh_view();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+        assert_eq!(ui.get_zoom_percent(), percent);
+        assert_eq!(ui.get_frame().size().width, raster_width);
+        ui.invoke_step_zoom(0.1);
+        assert_eq!(ui.get_zoom_percent(), percent + 10);
+        ui.invoke_step_zoom(-0.1);
+        assert_eq!(ui.get_zoom_percent(), percent);
+        send(
+            &ui,
+            WindowEvent::KeyPressed {
+                text: Key::Control.into(),
+            },
+        );
+        keys(&ui, "0");
+        send(
+            &ui,
+            WindowEvent::KeyReleased {
+                text: Key::Control.into(),
+            },
+        );
+        assert_eq!(ui.get_zoom_percent(), 100);
+        assert_eq!(ui.get_scale(), 1.);
+    }
+}
+
+#[test]
+fn zoom_clips_at_native_resolution_across_monitors() {
+    use slint::{PhysicalSize, platform::WindowEvent};
+    i_slint_backend_testing::init_no_event_loop();
+    let path = std::env::temp_dir().join(format!("zoom-test-{}.drawio", std::process::id()));
+    fs::write(
+        &path,
+        r##"<mxGraphModel pageWidth="1010" pageHeight="700"><root>
+        <mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="2" parent="1" vertex="1" style="fillColor=#ff0000;strokeColor=none;">
+        <mxGeometry x="481" y="330" width="48" height="40" as="geometry"/>
+        </mxCell></root></mxGraphModel>"##,
+    )
+    .unwrap();
+    let ui = editor(Some(&path)).unwrap();
+    fs::remove_file(path).unwrap();
+    ui.show().unwrap();
+    click(&ui, 505., 350., false);
+    for dpi in [1., 1.25, 1.5, 2.] {
+        ui.window()
+            .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: dpi });
+        for (zoom, pan, width) in [
+            (0.1, 0., 1024.),
+            (1., 0., 1100.),
+            (1.924, 73.25, 1440.),
+            (8., -48.5, 1024.),
+            (8., 65., 1152.),
+        ] {
+            let size = PhysicalSize::new((width * dpi) as u32, (720. * dpi) as u32);
+            ui.window().set_size(size);
+            ui.window().dispatch_event(WindowEvent::Resized {
+                size: size.to_logical(dpi),
+            });
+            ui.set_zoom(zoom);
+            ui.set_pan_x(pan);
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+            let scale = dpi * zoom;
+            let page = (1010. * scale).round();
+            let stage = (width - 406.) * dpi;
+            let offset = ((stage - page) / 2. + pan * dpi).round();
+            let left = (-offset).max(0.);
+            let visible = page.min(stage.round() - offset) - left;
+            let tile = ui.get_tiles().row_data(0).unwrap();
+            let crop = ui.get_crop();
+            assert_eq!(crop.left, left as i32);
+            assert_eq!(crop.w, visible as i32);
+            assert!(tile.left <= crop.left && tile.top <= crop.top);
+            assert!(tile.left + tile.art.size().width as i32 >= crop.left + crop.w);
+            assert!(tile.top + tile.art.size().height as i32 >= crop.top + crop.h);
+            let selection = ui.get_boxes().row_data(0).unwrap();
+            // Measure the rendered shape independently of the overlay. Half
+            // coverage locates the edge to the nearest physical pixel.
+            let pixels = tile.art.to_rgba8_premultiplied().unwrap();
+            let row = pixels
+                .as_slice()
+                .chunks_exact(pixels.width() as usize)
+                .nth(pixels.height() as usize / 2)
+                .unwrap();
+            let start = row.iter().position(|p| p.a >= 128).unwrap();
+            let end = row.iter().rposition(|p| p.a >= 128).unwrap() + 1;
+            for (edge, actual) in [(selection.left, start), (selection.left + selection.w, end)] {
+                let frame = edge * ui.get_scale() * dpi;
+                assert!(
+                    (frame - (actual as f32 + tile.left as f32)).abs() <= 0.501,
+                    "zoom {zoom} at {dpi}: expected {frame}, got {actual} + {}",
+                    tile.left
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn pan_reuses_tiles_until_the_view_leaves_the_margin() {
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.set_zoom(8.);
+    let pan = |x| {
+        ui.set_pan_x(x);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(17));
+        ui.get_tiles()
+    };
+    let initial = pan(0.);
+    assert!(initial == pan(64.));
+    assert!(initial != pan(400.));
+}
+
+#[test]
+fn cached_pixels_follow_document_history_page_theme_language_and_scale() {
+    let ui = window();
+    ui.window().set_size(slint::PhysicalSize::new(1024, 700));
+    ui.invoke_refresh_view();
+    let mut last = ui.get_tiles();
+    let mut replaced = |label| {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(10));
+        let current = ui.get_tiles();
+        assert!(last != current, "stale pixels after {label}");
+        last = current;
+    };
+    ui.invoke_insert(0);
+    replaced("edit");
+    ui.invoke_command(Command::Undo);
+    replaced("undo");
+    ui.invoke_command(Command::Redo);
+    replaced("redo");
+    ui.invoke_toggle_theme();
+    replaced("theme");
+    ui.invoke_toggle_language();
+    replaced("language");
+    ui.invoke_command(Command::AddPage);
+    replaced("add page");
+    ui.invoke_switch_page(0);
+    replaced("switch page");
+    ui.set_zoom(2.);
+    replaced("scale");
 }

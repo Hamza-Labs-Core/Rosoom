@@ -2079,7 +2079,11 @@ fn decode_view(data: &str) -> Result<Place, serde_json::Error> {
     let pan = |v| finite(v, 0.).clamp(-1_000_000., 1_000_000.);
     Ok((
         page,
-        finite(z, 1.).clamp(0.2, 10.),
+        if selection.is_some() && z == 0. {
+            0.
+        } else {
+            finite(z, 1.).clamp(0.01, 10.)
+        },
         pan(x),
         pan(y),
         dark,
@@ -2087,6 +2091,9 @@ fn decode_view(data: &str) -> Result<Place, serde_json::Error> {
     ))
 }
 pub fn valid_restart_view(data: &str) -> bool {
+    if data.is_empty() {
+        return true;
+    }
     decode_view(data).is_ok()
 }
 pub fn editor_request(data: &str) -> bool {

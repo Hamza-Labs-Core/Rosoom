@@ -49,11 +49,11 @@ fn nested_wrappers_flatten_with_warning_and_keep_labels_and_attachments() {
           <mxGeometry><Array><mxPoint x="15" y="25"/></Array></mxGeometry>
         </mxCell></object>"#).unwrap();
     assert!(s.import_simplified());
-    assert!(
+    let layered =
         import(r#"<mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="0"/>"#)
-            .unwrap()
-            .import_simplified()
-    );
+            .unwrap();
+    assert!(!layered.import_simplified());
+    assert_eq!(reopen(&layered).pages()[0].layers.len(), 2);
     let restored = reopen(&s);
     let page = &restored.pages()[0];
     assert_eq!(page.nodes.len(), 2);
@@ -68,7 +68,6 @@ fn nested_wrappers_flatten_with_warning_and_keep_labels_and_attachments() {
     assert_eq!(page.edges[0].from_node.unwrap().0, page.nodes[0].id);
     assert_eq!(page.edges[0].to_node.unwrap().0, page.nodes[1].id);
     for attr in [
-        r#"link="https://example.org""#,
         r#"locked="1""#,
         r#"style="locked=1;""#,
         r#"parent="n""#,
@@ -81,7 +80,7 @@ fn nested_wrappers_flatten_with_warning_and_keep_labels_and_attachments() {
             .is_err()
         );
     }
-    assert!(import(r#"<object id="n" link="https://example.org"><mxCell vertex="1"><mxGeometry/></mxCell></object>"#).is_err());
+    assert!(import(r#"<object id="n" link="https://example.org"><mxCell vertex="1"><mxGeometry/></mxCell></object>"#).is_ok());
 }
 
 #[test]
@@ -156,8 +155,51 @@ fn dashed_arrows_use_viewer_geometry() {
     let s = connector("dashed=1;startArrow=diamond;endArrow=block;");
     let svg = write_svg(&s, 0).unwrap();
     assert!(!svg.contains("stroke-dasharray") && !svg.contains("marker"));
-    assert_eq!(svg.matches("<polygon ").count(), 2);
     assert!(svg.matches('M').count() > 10);
+    // Both heads (start diamond at (10,20), end block at (75,140)) are emitted as real filled
+    // vector paths in the prepared connector colour (`balanced_ink(INK)`), with zero SVG markers
+    // or stroke-dasharray.
+    let expected = rosoom_core::picture::balanced_ink(rosoom_core::INK);
+    let tree = rosoom_core::usvg::Tree::from_str(&svg, &rosoom_core::usvg::Options::default())
+        .expect("parse SVG");
+    let mut head_boxes = Vec::new();
+    fn collect_filled_heads(
+        group: &rosoom_core::usvg::Group,
+        expected: [u8; 4],
+        out: &mut Vec<rosoom_core::usvg::Rect>,
+    ) {
+        for node in group.children() {
+            match node {
+                rosoom_core::usvg::Node::Path(p) => {
+                    if let Some(fill) = p.fill()
+                        && p.stroke().is_none()
+                        && let rosoom_core::usvg::Paint::Color(c) = fill.paint()
+                        && (c.red, c.green, c.blue) == (expected[0], expected[1], expected[2])
+                    {
+                        out.push(p.data().bounds());
+                    }
+                }
+                rosoom_core::usvg::Node::Group(g) => collect_filled_heads(g, expected, out),
+                _ => {}
+            }
+        }
+    }
+    collect_filled_heads(tree.root(), expected, &mut head_boxes);
+    assert_eq!(
+        head_boxes.len(),
+        2,
+        "expected 2 filled vector arrowhead shapes (start diamond + end block), got {head_boxes:?}"
+    );
+    let has_start = head_boxes.iter().any(|b| {
+        (b.left() - 10.0).abs() <= 2.5 && ((b.top() + b.bottom()) * 0.5 - 20.0).abs() <= 2.5
+    });
+    let has_end = head_boxes.iter().any(|b| {
+        ((b.left() + b.right()) * 0.5 - 75.0).abs() <= 2.5 && (b.bottom() - 140.0).abs() <= 2.5
+    });
+    assert!(
+        has_start && has_end,
+        "heads must sit at start (10,20) and end (75,140): {head_boxes:?}"
+    );
     let doc = parse(svg.as_bytes()).unwrap();
     assert!(!doc.pages[0].items.is_empty());
 }

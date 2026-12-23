@@ -13,6 +13,47 @@ const MAX: usize = 8 * 1024 * 1024;
 const XML_LIMIT: usize = 2 * 1024 * 1024;
 fn xml(s: &str) -> Result<Xml<'_>> {
     ensure!(s.len() <= XML_LIMIT, "XML too large");
+    parse_xml(s)
+}
+fn document_xml(s: &str) -> Result<Xml<'_>> {
+    if s.len() <= XML_LIMIT {
+        return xml(s);
+    }
+    ensure!(s.len() <= crate::MAX_DOCUMENT_BYTES, crate::FILE_TOO_LARGE);
+    let d = parse_xml(s)?;
+    ensure!(
+        matches!(tag(d.root_element()), "mxfile" | "mxGraphModel"),
+        "XML too large"
+    );
+    // Only the encoded image bytes are exempt from the structural XML budget.
+    let pictures: usize = d
+        .descendants()
+        .filter(|n| tag(*n) == "mxCell")
+        .filter_map(|n| n.attribute("style"))
+        .filter_map(crate::embedded::source)
+        .filter(|(url, _)| url.starts_with("data:image/"))
+        .map(|(url, tail)| {
+            url.len()
+                + tail
+                    .strip_prefix("base64,")
+                    .map_or(0, |t| t.split(';').next().unwrap_or("").len())
+        })
+        .sum();
+    // Compressed draw.io pages are checked after expansion in visit_models.
+    let compressed: usize = d
+        .root_element()
+        .children()
+        .filter(|n| tag(*n) == "diagram" && n.first_element_child().is_none())
+        .filter_map(|n| n.text())
+        .map(str::len)
+        .sum();
+    ensure!(
+        s.len().saturating_sub(pictures + compressed) <= XML_LIMIT,
+        "XML too large"
+    );
+    Ok(d)
+}
+fn parse_xml(s: &str) -> Result<Xml<'_>> {
     let d = Xml::parse_with_options(
         s,
         roxmltree::ParsingOptions {
@@ -57,7 +98,7 @@ fn num(v: &str) -> Result<f32> {
 fn val(n: Node, k: &str, default: f32) -> Result<f32> {
     field(n, k).map(num).unwrap_or(Ok(default))
 }
-fn color(v: &str) -> Option<Color> {
+pub(crate) fn color(v: &str) -> Option<Color> {
     let s = v.trim_start_matches('#');
     if s.len() == 3 && s.is_ascii() {
         let v = u16::from_str_radix(s, 16).ok()?;
@@ -146,7 +187,13 @@ pub fn parse(bytes: &[u8]) -> Result<Document> {
 }
 
 fn parse_impl(bytes: &[u8], fonts: Option<&svg::SvgFonts>) -> Result<Document> {
-    ensure!(bytes.len() <= MAX, "attachment too large");
+    ensure!(
+        bytes.len() <= crate::MAX_DOCUMENT_BYTES,
+        crate::FILE_TOO_LARGE
+    );
+    if bytes.starts_with(b"PK") || bytes.starts_with(b"\x89PNG") {
+        ensure!(bytes.len() <= MAX, "attachment too large");
+    }
     let mut d = Document::default();
     if bytes.starts_with(b"PK") {
         office::package(&mut d, bytes)?
@@ -158,7 +205,7 @@ fn parse_impl(bytes: &[u8], fonts: Option<&svg::SvgFonts>) -> Result<Document> {
         } else {
             std::str::from_utf8(bytes)?
         };
-        let doc = xml(s)?;
+        let doc = document_xml(s)?;
         let root = doc.root_element();
         match tag(root) {
             "svg" => {

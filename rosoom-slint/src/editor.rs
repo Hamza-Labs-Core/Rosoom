@@ -9,8 +9,6 @@ use rosoom_core::{
 use slint::{ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 use std::{
     cell::RefCell,
-    fs,
-    io::Read,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -160,11 +158,108 @@ struct PendingEdit {
     value: slint::SharedString,
 }
 
+// Split only unusually large visible areas. Each render stays within the
+// renderer’s 8 Mi-pixel budget, regardless of the document size or zoom.
+const MAX_VIEW_PIXELS: i64 = 32 * 1024 * 1024;
+struct Pixels {
+    left: i32,
+    top: i32,
+    buffer: SharedPixelBuffer<slint::Rgba8Pixel>,
+}
+
+fn images(tiles: Vec<Pixels>) -> ModelRc<RasterTile> {
+    model(tiles.into_iter().map(|tile| RasterTile {
+        left: tile.left,
+        top: tile.top,
+        art: Image::from_rgba8_premultiplied(tile.buffer),
+    }))
+}
+
+fn raster_tiles(
+    page: &rosoom_core::Page,
+    scale: f32,
+    crop: &Crop,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<Pixels>> {
+    ensure!(
+        crop.w > 0 && crop.h > 0 && i64::from(crop.w) * i64::from(crop.h) <= MAX_VIEW_PIXELS,
+        "viewport too large"
+    );
+    let mut tiles = Vec::new();
+    let width = crop.w.min(8192);
+    let height = (8 * 1024 * 1024 / width).min(8192);
+    for y in (0..crop.h).step_by(height as usize) {
+        for x in (0..crop.w).step_by(width as usize) {
+            let left = crop.left + x;
+            let top = crop.top + y;
+            let w = width.min(crop.w - x) as u32;
+            let h = height.min(crop.h - y) as u32;
+            let frame = rosoom_render::render_surface(
+                page,
+                w,
+                h,
+                rosoom_core::Transform::from_row(
+                    scale,
+                    0.,
+                    0.,
+                    scale,
+                    -(left as f32),
+                    -(top as f32),
+                ),
+                &rosoom_render::LocalText,
+                cancel,
+                true,
+            )?;
+            ensure!(!frame.partial, "incomplete preview");
+            tiles.push(Pixels {
+                left,
+                top,
+                buffer: SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
+            });
+        }
+    }
+    Ok(tiles)
+}
+
+struct Rendered {
+    key: (u64, usize, bool, bool),
+    page: Arc<rosoom_core::Page>,
+    scale: f32,
+    area: Crop,
+}
+
+impl Rendered {
+    fn covers(&self, scale: f32, view: &Crop) -> bool {
+        let area = &self.area;
+        self.scale == scale
+            && area.left <= view.left
+            && area.top <= view.top
+            && area.left + area.w >= view.left + view.w
+            && area.top + area.h >= view.top + view.h
+    }
+}
+
+fn with_margin(view: Crop, page: &DiagramPage, scale: f32) -> Crop {
+    let dx = view.w / 4;
+    let dy = view.h / 4;
+    let left = (view.left - dx).max(0);
+    let top = (view.top - dy).max(0);
+    let right = (view.left + view.w + dx).min((page.width * scale).round().max(1.) as i32);
+    let bottom = (view.top + view.h + dy).min((page.height * scale).round().max(1.) as i32);
+    let w = right - left;
+    let h = bottom - top;
+    if i64::from(w) * i64::from(h) > MAX_VIEW_PIXELS {
+        view
+    } else {
+        Crop { left, top, w, h }
+    }
+}
+
 struct Editor {
     session: DiagramSession,
     page: usize,
     cursor: Cursor,
-    rendered: Option<(u64, usize, bool)>,
+    rendered: Option<Rendered>,
     /// Uncommitted inspector drafts, at most one per field, oldest first.
     pending: Vec<PendingEdit>,
     install_dir: Option<PathBuf>,
@@ -196,50 +291,42 @@ fn grid_step(ui: &EditorWindow) -> f32 {
     }
 }
 
-/// Apply the dark paper and contrast to the preview only. Keep user-selected
-/// colors and all exported pixels independent of the application theme.
-fn dark_paper(page: &mut rosoom_core::Page, source: &DiagramPage) -> Result<()> {
-    use rosoom_core::{INK, Item};
-    const LIGHT: Color = [233, 230, 223, 255];
-    let on_fill = source
-        .nodes
-        .iter()
-        .filter(|n| n.fill.is_some())
-        .map(|n| {
-            let b = n.bounds;
-            [b.x, b.y, b.w, b.h].map(f32::to_bits)
-        })
-        .collect::<std::collections::HashSet<_>>();
-    fn contrast(items: &mut [Item], filled: &std::collections::HashSet<[u32; 4]>) {
-        for item in items {
-            match item {
-                Item::Connector { stroke, .. } if stroke.color == INK => stroke.color = LIGHT,
-                Item::Text(t) if t.color == INK => {
-                    let b = t.bounds;
-                    if !filled.contains(&[b.x, b.y, b.w, b.h].map(f32::to_bits)) {
-                        t.color = LIGHT;
-                    }
-                }
-                Item::Shape(s) if s.fill.is_none() => {
-                    if let Some(stroke) = &mut s.stroke
-                        && stroke.color == INK
-                    {
-                        stroke.color = LIGHT;
-                    }
-                }
-                Item::Group { items, .. } => contrast(items, filled),
-                _ => {}
+fn outline([r, g, b, _]: Color) -> slint::SharedString {
+    format!("#{r:02X}{g:02X}{b:02X}").into()
+}
+
+// Theme only neutral defaults in the preview. Exports use the source page.
+fn dark_page(source: &DiagramPage) -> DiagramPage {
+    let mut page = source.clone();
+    let ink = [236, 241, 249, 255];
+    let quiet_border = [75, 85, 99, 255]; // #4B5563 so colored paths stand out
+    let neutral = |c| c == rosoom_core::INK || c == [0, 0, 0, 255];
+    let neutral_border =
+        |c| neutral(c) || c == [0x78, 0x87, 0x9A, 255] || c == [0x94, 0xA3, 0xB8, 255];
+    for n in &mut page.nodes {
+        if n.fill == Some([255; 4]) {
+            n.fill = Some([28, 31, 36, 255]);
+        }
+        if n.fill.is_none() || n.fill == Some([28, 31, 36, 255]) {
+            if neutral_border(n.stroke) {
+                n.stroke = quiet_border;
+            }
+            if neutral(n.text_color) {
+                n.text_color = ink;
             }
         }
     }
-    contrast(&mut page.items, &on_fill);
-    let mut paper = rosoom_core::preset("rect", Box2::new(0., 0., page.width, page.height), &[])?;
-    for shape in &mut paper {
-        shape.stroke = None;
-        shape.recolor([57, 58, 60, 255]);
+    for e in &mut page.edges {
+        if neutral(e.stroke.color) {
+            e.stroke.color = ink;
+        }
+        match e.label_color {
+            None => e.label_color = Some(ink),
+            Some(c) if neutral(c) => e.label_color = Some(ink),
+            _ => {}
+        }
     }
-    page.items.splice(0..0, paper.into_iter().map(Item::Shape));
-    Ok(())
+    page
 }
 
 impl Editor {
@@ -253,8 +340,15 @@ impl Editor {
     fn selection(&self) -> Selection {
         if let Some(n) = self.node() {
             let b = n.bounds;
+            let (first, sub) = n.label.split_once('\n').unwrap_or((&n.label, ""));
             Selection {
+                headline: n.headline,
+                first_line: first.into(),
+                subtitle: sub.into(),
                 node: true,
+                kind: n.kind as i32,
+                radius: n.radius.unwrap_or(n.bounds.h.min(n.bounds.w) / 6.),
+                outline: outline(n.stroke),
                 text_box: n.kind == NodeKind::TextBox,
                 left: b.x,
                 top: b.y,
@@ -277,6 +371,9 @@ impl Editor {
         {
             Selection {
                 edge: true,
+                curved: edge.curved,
+                dashed: !edge.stroke.dash.is_empty(),
+                outline: outline(edge.stroke.color),
                 label: edge.label.as_str().into(),
                 rtl: label_rtl(edge.rtl, &edge.label),
                 stroke: color(edge.stroke.color),
@@ -303,41 +400,63 @@ impl Editor {
     ) -> Result<()> {
         let target_page = self.page.min(self.session.pages().len() - 1);
         let page = &self.session.pages()[target_page];
-        let key = (self.session.revision(), target_page, ui.get_dark());
-        let new_frame = if self.rendered != Some(key) {
-            // Render the candidate page before mutating any UI page/selection state so
-            // failed switches or edits never pair old pixels with new page controls.
-            let mut p = lower(page)?;
-            if ui.get_dark() {
-                dark_paper(&mut p, page)?;
-            }
-            let scale = (2048. / page.width.max(page.height)).min(2.);
-            let w = (page.width * scale).round().max(1.) as u32;
-            let h = (page.height * scale).round().max(1.) as u32;
-            let frame = rosoom_render::viewport_report(
-                &p,
-                w,
-                h,
-                rosoom_core::Transform::from_scale(scale, scale),
-                &rosoom_render::LocalText,
-                &|| false,
-            )?;
-            ensure!(!frame.partial, "incomplete preview");
-            Some(Image::from_rgba8_premultiplied(
-                SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
-            ))
-        } else {
+        // Compute fit with the candidate dimensions before committing a page switch.
+        let raster_scale = ui.invoke_page_raster_scale(
+            page.width,
+            page.height,
+            ui.get_page() != target_page as i32,
+        );
+        let crop = ui.invoke_page_crop(page.width, page.height, raster_scale);
+        let key = (
+            self.session.revision(),
+            target_page,
+            ui.get_dark(),
+            ui.get_rtl(),
+        );
+        let cached = self.rendered.as_ref().filter(|r| r.key == key);
+        let new_frame = if cached.is_some_and(|r| r.covers(raster_scale, &crop)) {
             None
+        } else {
+            // Keep the last successful frame until both lowering and painting succeed.
+            let lowered = if let Some(r) = cached {
+                Arc::clone(&r.page)
+            } else if ui.get_dark() && page.background_color().is_none() {
+                Arc::new(lower(&dark_page(page))?)
+            } else {
+                Arc::new(lower(page)?)
+            };
+            let area = with_margin(crop, page, raster_scale);
+            let tiles = images(raster_tiles(&lowered, raster_scale, &area, &|| false)?);
+            Some((
+                tiles,
+                Rendered {
+                    key,
+                    page: lowered,
+                    scale: raster_scale,
+                    area,
+                },
+            ))
         };
         self.page = target_page;
         let page = &self.session.pages()[self.page];
-        self.cursor
-            .nodes
-            .retain(|id| page.nodes.iter().any(|n| n.id == *id));
-        self.cursor.edge = self
-            .cursor
-            .edge
-            .filter(|id| page.edges.iter().any(|e| e.id == *id));
+        self.cursor.nodes.retain(|id| {
+            page.nodes
+                .iter()
+                .any(|n| n.id == *id && page.layers[n.layer].editable())
+        });
+        self.cursor.edge = self.cursor.edge.filter(|id| {
+            page.edges
+                .iter()
+                .any(|e| e.id == *id && page.layers[e.layer].editable())
+        });
+        if ui.get_page() != self.page as i32 || ui.get_layer() as usize >= page.layers.len() {
+            ui.set_layer(0);
+        }
+        ui.set_layers(model(page.layers.iter().map(|l| LayerView {
+            name: l.name.as_str().into(),
+            hidden: l.hidden,
+            locked: l.locked,
+        })));
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);
         ui.set_edges(page.edges.len() as i32);
@@ -356,7 +475,11 @@ impl Editor {
                 .unwrap_or_default()
                 .into(),
         );
-        ui.set_selection(self.selection());
+        let mut selection = self.selection();
+        selection.dark_preview = ui.get_dark()
+            && page.background_color().is_none()
+            && self.node().is_some_and(|n| n.fill == Some([255; 4]));
+        ui.set_selection(selection);
         ui.set_boxes(model(
             page.nodes
                 .iter()
@@ -366,7 +489,7 @@ impl Editor {
         ui.set_ports(model(
             page.nodes
                 .iter()
-                .filter(|_| self.cursor.connecting)
+                .filter(|n| self.cursor.connecting && page.layers[n.layer].editable())
                 .flat_map(|n| {
                     PORTS.map(|port| {
                         let (x, y) = port.anchor_on_node(n);
@@ -392,17 +515,23 @@ impl Editor {
                 angle: (v - y).atan2(u - x).to_degrees(),
             }
         })));
-        if let Some(frame) = new_frame {
+        if let Some((frame, rendered)) = new_frame {
             ui.set_pages(model(
                 self.session.pages().iter().map(|p| p.name.as_str().into()),
             ));
-            ui.set_frame(frame);
-            self.rendered = Some(key);
+            ui.set_zoom_preview(false);
+            ui.set_painted_scale(raster_scale);
+            ui.set_tiles(frame);
+            self.rendered = Some(rendered);
         }
         Ok(())
     }
 
+    #[cfg(test)]
     fn insert(&mut self, index: i32, rtl: bool) -> Result<()> {
+        self.place(index, rtl, 0)
+    }
+    fn place(&mut self, index: i32, rtl: bool, layer: usize) -> Result<()> {
         let kind = *PRESETS.get(index as usize).context("unknown preset")?;
         let page = self.active();
         let w = 140f32.min(page.width * 0.3);
@@ -423,7 +552,7 @@ impl Editor {
         } else {
             ""
         };
-        let id = self.session.add_node(self.page, kind, b, label)?;
+        let id = self.session.insert_node(self.page, layer, kind, b, label)?;
         self.cursor = Cursor {
             nodes: vec![id],
             ..Default::default()
@@ -561,6 +690,29 @@ impl Editor {
     fn edit(&mut self, field: Field, value: &str) -> Result<()> {
         let page = self.page;
         let s = self.selection();
+        if field == Field::Outline {
+            let digits = value.trim().trim_start_matches('#');
+            ensure!(
+                digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()),
+                "outline colour"
+            );
+            let [_, r, g, b] = u32::from_str_radix(digits, 16)?.to_be_bytes();
+            return self.paint(Field::Stroke, [r, g, b, 255]);
+        }
+        if matches!(field, Field::Title | Field::Subtitle) {
+            let node = self.node().context("select node")?;
+            let (title, subtitle) = if field == Field::Title {
+                (value, s.subtitle.as_str())
+            } else {
+                (s.first_line.as_str(), value)
+            };
+            let label = if subtitle.is_empty() {
+                title.to_owned()
+            } else {
+                format!("{title}\n{subtitle}")
+            };
+            return self.session.set_node_label(page, node.id, label, node.rtl);
+        }
         if matches!(field, Field::Label | Field::Direction) {
             let (label, rtl) = if field == Field::Label {
                 let rtl = if let Some(n) = self.node() {
@@ -590,6 +742,12 @@ impl Editor {
         let num = value.trim().parse::<f32>()?;
         ensure!(num.is_finite(), "finite number required");
         if let Some(id) = self.cursor.edge {
+            if field == Field::Curve {
+                return self.session.set_curve(page, id, num != 0.);
+            }
+            if field == Field::Dash {
+                return self.session.toggle_dash(page, id);
+            }
             ensure!(field == Field::Weight, "invalid edge property");
             return self.session.set_edge_style(
                 page,
@@ -603,6 +761,7 @@ impl Editor {
         let id = n.id;
         let mut b = n.bounds;
         match field {
+            Field::Radius => return self.session.set_radius(page, id, num),
             Field::X => b.x = num,
             Field::Y => b.y = num,
             Field::Width => b.w = num,
@@ -643,6 +802,42 @@ impl Editor {
         }
     }
 
+    fn guided(&self, ui: &EditorWindow, d: Drag, p: Point) -> Box2 {
+        let mut b = d.preview(p, grid_step(ui));
+        if !ui.get_guides() || d.handle != (0., 0.) || d.origin == p {
+            return b;
+        }
+        let tolerance = 5. / ui.get_scale().max(0.05);
+        let mut best = [tolerance; 2];
+        let mut delta = [0.; 2];
+        let mut line = [-1.; 2];
+        for n in &self.active().nodes {
+            if self.cursor.nodes.contains(&n.id) || self.active().layers[n.layer].hidden {
+                continue;
+            }
+            let t = n.bounds;
+            for (i, (v, len, w, size)) in [(b.x, b.w, t.x, t.w), (b.y, b.h, t.y, t.h)]
+                .into_iter()
+                .enumerate()
+            {
+                for src in [v, v + len / 2., v + len] {
+                    for dst in [w, w + size / 2., w + size] {
+                        if (dst - src).abs() < best[i] {
+                            best[i] = (dst - src).abs();
+                            delta[i] = dst - src;
+                            line[i] = dst;
+                        }
+                    }
+                }
+            }
+        }
+        b.x += delta[0];
+        b.y += delta[1];
+        ui.set_guide_x(line[0]);
+        ui.set_guide_y(line[1]);
+        b
+    }
+
     fn pointer(&mut self, ui: &EditorWindow, phase: Gesture, p: Point, shift: bool) -> Result<()> {
         let page = self.page;
         let tolerance = 6. / ui.get_scale().max(0.05);
@@ -650,20 +845,33 @@ impl Editor {
             Gesture::Down => {
                 let hit = self.session.hit_test_node(page, p.0, p.1);
                 if self.cursor.connecting {
-                    let anchor = self.active().nodes.iter().rev().find_map(|n| {
-                        let (distance, port) = PORTS
-                            .into_iter()
-                            .map(|port| {
-                                let (x, y) = port.anchor_on_node(n);
-                                ((x - p.0).hypot(y - p.1), port)
-                            })
-                            .min_by(|a, b| a.0.total_cmp(&b.0))?;
-                        (distance <= tolerance || hit == Some(n.id)).then_some((n.id, port))
-                    });
+                    let anchor = self
+                        .active()
+                        .nodes
+                        .iter()
+                        .rev()
+                        .filter(|n| self.active().layers[n.layer].editable())
+                        .find_map(|n| {
+                            let (distance, port) = PORTS
+                                .into_iter()
+                                .map(|port| {
+                                    let (x, y) = port.anchor_on_node(n);
+                                    ((x - p.0).hypot(y - p.1), port)
+                                })
+                                .min_by(|a, b| a.0.total_cmp(&b.0))?;
+                            (distance <= tolerance || hit == Some(n.id)).then_some((n.id, port))
+                        });
                     if let Some(to) = anchor {
                         if let Some(from) = self.cursor.source {
                             if from.0 != to.0 {
-                                let edge = self.session.add_edge(page, from, to, true, "")?;
+                                let edge = self.session.insert_edge(
+                                    page,
+                                    ui.get_layer() as usize,
+                                    from,
+                                    to,
+                                    (false, true),
+                                    "",
+                                )?;
                                 self.cursor = Cursor {
                                     edge: Some(edge),
                                     ..Default::default()
@@ -705,6 +913,7 @@ impl Editor {
                         .edges
                         .iter()
                         .rev()
+                        .filter(|e| self.active().layers[e.layer].editable())
                         .find(|edge| {
                             self.session
                                 .resolve_edge_points(page, edge.id)
@@ -728,7 +937,7 @@ impl Editor {
                 if let Some(drag) = self.cursor.drag.take()
                     && let Some(&id) = self.cursor.nodes.last()
                 {
-                    let b = drag.preview(p, grid_step(ui));
+                    let b = self.guided(ui, drag, p);
                     if b != drag.bounds {
                         if drag.handle == (0., 0.) {
                             self.session.move_node(
@@ -774,19 +983,34 @@ impl Editor {
             .to_ascii_lowercase();
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
-            "svg" if export => write::write_svg(&self.session, self.page)?.into_bytes(),
-            "png" if export => {
+            "svg" | "png" if export => {
                 let p = self.active().lower()?;
-                let preview = rosoom_render::viewport_report(
-                    &p,
-                    p.width.ceil() as u32,
-                    p.height.ceil() as u32,
-                    rosoom_core::Transform::identity(),
-                    &rosoom_render::LocalText,
-                    &|| false,
-                )?;
-                ensure!(!preview.partial, "partial render");
-                preview.pixmap.encode_png()?
+                let region = rosoom_render::ink_bounds(&p, &rosoom_render::LocalText)
+                    .map(|r| {
+                        rosoom_core::Box2::new(
+                            r.left().floor(),
+                            r.top().floor(),
+                            (r.right().ceil() - r.left().floor()).max(1.),
+                            (r.bottom().ceil() - r.top().floor()).max(1.),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        rosoom_core::Box2::new(0., 0., p.width.ceil(), p.height.ceil())
+                    });
+                if extension == "svg" {
+                    write::write_svg_region(&self.session, self.page, region)?.into_bytes()
+                } else {
+                    let preview = rosoom_render::viewport_report(
+                        &p,
+                        region.w as u32,
+                        region.h as u32,
+                        rosoom_core::Transform::from_translate(-region.x, -region.y),
+                        &rosoom_render::LocalText,
+                        &|| false,
+                    )?;
+                    ensure!(!preview.partial, "partial render");
+                    preview.pixmap.encode_png()?
+                }
             }
             _ => bail!("unsupported extension"),
         };
@@ -816,12 +1040,28 @@ impl Editor {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn document_read_limit() {
+    let path = std::env::temp_dir().join(format!(
+        "rosoom-size-{}-{}.drawio",
+        std::process::id(),
+        line!()
+    ));
+    let f = std::fs::File::create_new(&path).unwrap();
+    let size = rosoom_core::MAX_DOCUMENT_BYTES as u64;
+    f.set_len(size - 1).unwrap();
+    assert_eq!(read_file(&path).unwrap().len() as u64, size - 1);
+    f.set_len(size + 1).unwrap();
+    let err = read_file(&path).unwrap_err();
+    assert_eq!(err.to_string(), rosoom_core::FILE_TOO_LARGE);
+    assert_eq!(f.metadata().unwrap().len(), size + 1);
+    drop(f);
+    std::fs::remove_file(path).unwrap();
+}
+
 fn read_file(path: &Path) -> Result<Vec<u8>> {
-    let mut bytes = vec![];
-    fs::File::open(path)?
-        .take(2 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
+    rosoom_core::read_document(path)
 }
 fn file_name(path: &Path) -> &str {
     path.file_name()
@@ -928,6 +1168,20 @@ fn editor_internal(
     custom_updater: Option<CustomUpdater>,
 ) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
+    rosoom_render::FontRegistry::default().register(
+        "Alexandria",
+        700,
+        false,
+        include_bytes!("../fonts/Alexandria-Bold.ttf"),
+        0,
+    )?;
+    rosoom_render::FontRegistry::default().register(
+        "Alexandria",
+        400,
+        false,
+        include_bytes!(concat!(env!("KIT_FONTS"), "/Alexandria-UI.ttf")),
+        0,
+    )?;
     install_chrome(&ui);
     ui.global::<TextOps>()
         .on_splice_preedit(|base, preedit, anchor, cursor| {
@@ -1000,10 +1254,11 @@ fn editor_internal(
         let weak = ui.as_weak();
         let handle = update_handle.clone();
         ui.on_refresh_language(move || {
-            if let Some(w) = weak.upgrade()
-                && let Some(h) = handle.as_ref()
-            {
-                h.refresh_language(w.get_rtl());
+            if let Some(w) = weak.upgrade() {
+                if let Some(h) = handle.as_ref() {
+                    h.refresh_language(w.get_rtl());
+                }
+                w.invoke_refresh_view();
             }
         });
     }
@@ -1147,6 +1402,107 @@ fn editor_internal(
         };
     }
     {
+        // One worker and one completion per window. Coalesce wheel events and
+        // discard obsolete pixels before touching the current page.
+        let (send, recv) = std::sync::mpsc::sync_channel::<(Rendered, Result<Vec<Pixels>>)>(1);
+        let busy = Rc::new(RefCell::new(None::<(Arc<AtomicBool>, f32)>));
+        let pending = busy.clone();
+        let weak = ui.as_weak();
+        let finish_state = state.clone();
+        ui.on_zoom_ready(move || {
+            let Ok((paint, result)) = recv.try_recv() else {
+                return;
+            };
+            let cancelled = pending
+                .borrow_mut()
+                .take()
+                .is_some_and(|(c, _)| c.load(Ordering::Acquire));
+            let Some(w) = weak.upgrade() else { return };
+            let mut s = finish_state.borrow_mut();
+            if !w.get_zoom_preview() {
+                return;
+            }
+            let current = s
+                .rendered
+                .as_ref()
+                .is_some_and(|old| Arc::ptr_eq(&old.page, &paint.page))
+                && paint.covers(w.get_raster_scale(), &w.get_crop());
+            if current && let Ok(tiles) = result {
+                w.set_tiles(images(tiles));
+                w.set_painted_scale(paint.scale);
+                s.rendered = Some(paint);
+                w.set_zoom_preview(false);
+                return;
+            }
+            if !cancelled && current {
+                // Do not retry a failed paint in an unbounded loop.
+                w.set_zoom_preview(false);
+                return;
+            }
+            drop(s);
+            w.invoke_refresh_view();
+        });
+
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_refresh_view(move || {
+            if let Some(w) = weak.upgrade()
+                && let Ok(mut s) = state.try_borrow_mut()
+            {
+                let scale = w.get_raster_scale();
+                let view = w.get_crop();
+                if let Some(r) = s
+                    .rendered
+                    .as_ref()
+                    .filter(|r| r.key == (s.session.revision(), s.page, w.get_dark(), w.get_rtl()))
+                {
+                    if r.covers(scale, &view) {
+                        w.set_zoom_preview(false);
+                        return;
+                    }
+                    if w.get_zoom_preview() {
+                        if let Some((cancel, active_scale)) = busy.borrow().as_ref() {
+                            if *active_scale != scale {
+                                cancel.store(true, Ordering::Release);
+                            }
+                            return;
+                        }
+                        let paint = Rendered {
+                            key: r.key,
+                            page: r.page.clone(),
+                            scale,
+                            area: with_margin(view, s.active(), scale),
+                        };
+                        let cancel = Arc::new(AtomicBool::new(false));
+                        *busy.borrow_mut() = Some((cancel.clone(), scale));
+                        let tx = send.clone();
+                        let weak = weak.clone();
+                        if std::thread::Builder::new()
+                            .spawn(move || {
+                                let pixels =
+                                    raster_tiles(&paint.page, paint.scale, &paint.area, &|| {
+                                        cancel.load(Ordering::Acquire)
+                                    });
+                                if tx.send((paint, pixels)).is_ok() {
+                                    let _ = weak.upgrade_in_event_loop(|ui| ui.invoke_zoom_ready());
+                                }
+                            })
+                            .is_ok()
+                        {
+                            return;
+                        }
+                        busy.borrow_mut().take();
+                    }
+                }
+                let _ = s.sync(&w);
+                if !s.pending.is_empty() {
+                    w.set_dirty(true);
+                    w.set_can_undo(true);
+                }
+            }
+        });
+    }
+    {
         let weak = ui.as_weak();
         let state = state.clone();
         ui.on_refresh_theme(move || {
@@ -1195,7 +1551,35 @@ fn editor_internal(
         }
         Ok(())
     });
-    bind!(on_insert, |s, w, index| s.insert(index, w.get_rtl()));
+    bind!(on_insert, |s, w, index| s.place(
+        index,
+        w.get_rtl(),
+        w.get_layer() as usize
+    ));
+    bind!(on_layer_action, |s, w, index, action, name| {
+        let i = index as usize;
+        let mut layer = s
+            .active()
+            .layers
+            .get(i)
+            .cloned()
+            .unwrap_or(rosoom_core::edit::Layer {
+                name: String::new(),
+                locked: false,
+                hidden: false,
+            });
+        match action {
+            1 => layer.hidden = !layer.hidden,
+            2 => layer.locked = !layer.locked,
+            _ => layer.name = name.to_string(),
+        }
+        let result = s.session.change_layer(s.page, i, layer);
+        if result.is_ok() {
+            s.cursor = Cursor::default();
+            w.set_layer(index);
+        }
+        result
+    });
     bind!(on_edit, |s, w, field, value| s.edit(field, &value));
     bind!(on_paint, |s, w, field, c| s.paint(field, rgba(c)));
     {
@@ -1289,7 +1673,7 @@ fn editor_internal(
             if phase == Gesture::Drag {
                 if let Some(d) = s.cursor.drag {
                     w.set_boxes(model(std::iter::once(box_view(
-                        d.preview((x, y), grid_step(&w)),
+                        s.guided(&w, d, (x, y)),
                         d.angle,
                     ))));
                 }
@@ -1297,6 +1681,8 @@ fn editor_internal(
             }
             w.set_error(Default::default());
             let result = s.flush().and_then(|()| s.pointer(&w, phase, (x, y), shift));
+            w.set_guide_x(-1.);
+            w.set_guide_y(-1.);
             if s.sync(&w).is_err() || result.is_err() {
                 w.set_error(
                     if w.get_rtl() {
