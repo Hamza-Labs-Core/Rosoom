@@ -84,6 +84,10 @@ fn several_shapes_change_in_one_step() {
     ui.invoke_edit(Field::TextAnchor, "0".into());
     let red = slint::Color::from_rgb_u8(200, 20, 30);
     ui.invoke_paint(Field::Ink, red);
+    // A new shape is bold already.
+    assert!(ui.get_selection().bold);
+    ui.invoke_command(Command::Bold);
+    assert!(!ui.get_selection().bold);
     for command in [Command::Bold, Command::Italic, Command::Underline] {
         ui.invoke_command(command);
     }
