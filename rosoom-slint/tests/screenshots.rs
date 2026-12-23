@@ -402,6 +402,26 @@ fn design_layout_labels_clear_ink() {
         for layout in [LeftToRight, RightToLeft, TopDown, Tree, Organization] {
             let mut doc = DiagramSession::from_drawio(bytes).unwrap();
             doc.auto_layout(0, layout).unwrap();
+            if matches!(layout, LeftToRight | RightToLeft) {
+                use rosoom_core::Item;
+                let mut layer = doc.pages()[0].lower().unwrap();
+                layer.background = None;
+                let items = std::mem::take(&mut layer.items);
+                for pair in items.windows(2) {
+                    if let [Item::Connector { stroke, .. }, Item::Text(t)] = pair
+                        && t.text == "نعم"
+                    {
+                        layer.items = vec![pair[1].clone()];
+                        let ink =
+                            rosoom_render::ink_bounds(&layer, &rosoom_render::LocalText).unwrap();
+                        let gap = stroke.label_gap.unwrap();
+                        assert!(
+                            ink.left() - gap.x >= 4. && gap.x + gap.w - ink.right() >= 4.,
+                            "{ink:?} {gap:?}"
+                        );
+                    }
+                }
+            }
             for issue in labels::label_issues(&doc) {
                 errors.push(format!("{layout:?} {issue}"));
             }

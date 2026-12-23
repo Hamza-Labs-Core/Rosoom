@@ -3048,6 +3048,10 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
             if edge.sleek
                 && let Some(g) = gap.as_mut()
             {
+                if label_rtl(edge.rtl, &edge.label) {
+                    g.x -= 5.;
+                    g.w += 10.;
+                }
                 g.y -= 3.;
                 g.h += 6.;
             }
