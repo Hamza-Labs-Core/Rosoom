@@ -7,7 +7,7 @@
         <mxCell id="sources" parent="1" vertex="1" value="مصادر الأحداث" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="1250" y="24" width="226" height="516" as="geometry" />
         </mxCell>
-        <mxCell id="stream" parent="1" vertex="1" value="معالجة التدفق" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
+        <mxCell id="stream" parent="1" vertex="1" value="معالجة البيانات المتدفقة" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="512" y="24" width="714" height="516" as="geometry" />
         </mxCell>
         <mxCell id="bi" parent="1" vertex="1" value="ذكاء الأعمال" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#8689C3;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;textDirection=rtl;html=0;fontSize=15;fontFamily=Alexandria;">
@@ -32,7 +32,7 @@
           <mxGeometry x="84" y="174" width="64" height="64" as="geometry" />
         </mxCell>
         <mxCell id="scheduler" parent="stream" vertex="1" value="تحميل يومي · Cloud Scheduler" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMTIgM0E5IDkgMCAxIDEgMTIgMjFBOSA5IDAgMSAxIDEyIDNaTTEyIDdWMTJMMTYgMTQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Clock;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="450" y="48" width="64" height="64" as="geometry" />
+          <mxGeometry x="84" y="48" width="64" height="64" as="geometry" />
         </mxCell>
         <mxCell id="monitor" parent="ops" vertex="1" value="Cloud Monitoring" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA0SDIxVjE3SDNaTTggMjFIMTZNMTIgMTdWMjFNNiAxM0wxMCA5TDEzIDEyTDE4IDciIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Monitor;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="156" y="54" width="64" height="64" as="geometry" />

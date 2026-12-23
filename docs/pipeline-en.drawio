@@ -32,7 +32,7 @@
           <mxGeometry x="566" y="174" width="64" height="64" as="geometry" />
         </mxCell>
         <mxCell id="scheduler" parent="stream" vertex="1" value="Cloud Scheduler · Daily load" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMTIgM0E5IDkgMCAxIDEgMTIgMjFBOSA5IDAgMSAxIDEyIDNaTTEyIDdWMTJMMTYgMTQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Clock;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="200" y="48" width="64" height="64" as="geometry" />
+          <mxGeometry x="566" y="48" width="64" height="64" as="geometry" />
         </mxCell>
         <mxCell id="monitor" parent="ops" vertex="1" value="Cloud Monitoring" style="shape=image;aspect=fixed;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA0SDIxVjE3SDNaTTggMjFIMTZNMTIgMTdWMjFNNiAxM0wxMCA5TDEzIDEyTDE4IDciIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Monitor;fillColor=none;strokeColor=none;rosoomStroke=#468ead;imageAspect=1;rosoomPadX=6;rosoomPadY=0;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="454" y="54" width="64" height="64" as="geometry" />
