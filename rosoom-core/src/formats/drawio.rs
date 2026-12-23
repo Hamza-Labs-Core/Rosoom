@@ -636,7 +636,7 @@ fn model(
             if let Some(id) = field(c, "id").or_else(|| field(wrapper, "id")) {
                 vertex_meta.insert(id, (effective_sw, crate::shapes::key(raw) == "rhombus"));
             }
-            for mut s in shapes {
+            for (i, mut s) in shapes.into_iter().enumerate() {
                 if let Some(v) = st.get("fillColor") {
                     if let Some(c) = color(v) {
                         s.recolor(apply_opacity(c, "fillOpacity"))
@@ -669,6 +669,7 @@ fn model(
                         stops: vec![(0., start), (1., end)],
                     })
                 }
+                crate::figures::tint(raw, i, &mut s);
                 if s.stroke.is_some() {
                     if stroke_w == 0.0 || st.get("strokeColor") == Some(&"none") {
                         s.stroke = None;

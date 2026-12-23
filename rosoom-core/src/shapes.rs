@@ -10,6 +10,21 @@ pub struct Entry {
     pub ar: &'static str,
     preset: &'static str,
 }
+/// One that has its own drawing code instead of an ECMA preset.
+const fn drawn(
+    key: &'static str,
+    group: &'static str,
+    en: &'static str,
+    ar: &'static str,
+) -> Entry {
+    Entry {
+        key,
+        group,
+        en,
+        ar,
+        preset: "",
+    }
+}
 pub static LIBRARY: &[Entry] = &[
     Entry {
         key: "rectangle",
@@ -88,6 +103,176 @@ pub static LIBRARY: &[Entry] = &[
         ar: "شبه منحرف",
         preset: "trapezoid",
     },
+    drawn("cube", "General", "Cube", "مكعب"),
+    drawn("step", "General", "Step", "خطوة"),
+    drawn("card", "General", "Card", "بطاقة"),
+    drawn("dataStorage", "General", "Data storage", "تخزين بيانات"),
+    drawn("datastore", "General", "Disks", "أقراص"),
+    drawn("ext", "General", "Double rectangle", "مستطيل مزدوج"),
+    drawn("doubleEllipse", "General", "Double ellipse", "بيضاوي مزدوج"),
+    drawn("lineEllipse", "General", "Divided ellipse", "بيضاوي مقسوم"),
+    drawn("actor", "General", "Person", "شخص"),
+    drawn("cross", "General", "Plus", "علامة زائد"),
+    drawn("corner", "General", "Corner", "زاوية"),
+    drawn("tee", "General", "T shape", "حرف T"),
+    drawn("switch", "General", "Switch", "مفتاح شبكة"),
+    drawn("or", "General", "AND gate", "بوابة AND"),
+    drawn("xor", "General", "OR gate", "بوابة OR"),
+    drawn("curlyBracket", "General", "Curly bracket", "قوس معقوف"),
+    drawn("line", "General", "Straight line", "خط مستقيم"),
+    drawn("singleArrow", "Arrows", "Block arrow", "سهم عريض"),
+    drawn(
+        "doubleArrow",
+        "Arrows",
+        "Double block arrow",
+        "سهم عريض مزدوج",
+    ),
+    drawn(
+        "mxgraph.arrows2.arrow",
+        "Arrows",
+        "Notched arrow",
+        "سهم مشقوق",
+    ),
+    drawn(
+        "mxgraph.basic.4_point_star_2",
+        "Basic",
+        "4-point star",
+        "نجمة رباعية",
+    ),
+    drawn(
+        "mxgraph.basic.6_point_star",
+        "Basic",
+        "6-point star",
+        "نجمة سداسية",
+    ),
+    drawn(
+        "mxgraph.basic.8_point_star",
+        "Basic",
+        "8-point star",
+        "نجمة ثمانية",
+    ),
+    drawn(
+        "mxgraph.basic.orthogonal_triangle",
+        "Basic",
+        "Right triangle",
+        "مثلث قائم",
+    ),
+    drawn(
+        "mxgraph.basic.acute_triangle",
+        "Basic",
+        "Acute triangle",
+        "مثلث حاد",
+    ),
+    drawn(
+        "mxgraph.basic.obtuse_triangle",
+        "Basic",
+        "Obtuse triangle",
+        "مثلث منفرج",
+    ),
+    drawn("mxgraph.basic.pentagon", "Basic", "Pentagon", "خماسي"),
+    drawn("mxgraph.basic.octagon2", "Basic", "Octagon", "ثماني"),
+    drawn("mxgraph.basic.cone2", "Basic", "Cone", "مخروط"),
+    drawn("mxgraph.basic.pyramid", "Basic", "Pyramid", "هرم"),
+    drawn(
+        "mxgraph.basic.isocube",
+        "Basic",
+        "Isometric cube",
+        "مكعب متساوي القياس",
+    ),
+    drawn(
+        "mxgraph.basic.half_circle",
+        "Basic",
+        "Half circle",
+        "نصف دائرة",
+    ),
+    drawn("mxgraph.basic.pie", "Basic", "Pie", "قطاع دائري"),
+    drawn(
+        "mxgraph.basic.partConcEllipse",
+        "Basic",
+        "Ring segment",
+        "جزء حلقة",
+    ),
+    drawn("mxgraph.basic.donut", "Basic", "Ring", "حلقة"),
+    drawn(
+        "mxgraph.basic.pointed_oval",
+        "Basic",
+        "Pointed oval",
+        "بيضاوي مدبب",
+    ),
+    drawn("mxgraph.basic.drop", "Basic", "Drop", "قطرة"),
+    drawn("mxgraph.basic.heart", "Basic", "Heart", "قلب"),
+    drawn("mxgraph.basic.moon", "Basic", "Moon", "هلال"),
+    drawn("mxgraph.basic.sun", "Basic", "Sun", "شمس"),
+    drawn("mxgraph.basic.smiley", "Basic", "Smiley", "وجه مبتسم"),
+    drawn("mxgraph.basic.flash", "Basic", "Lightning", "برق"),
+    drawn("mxgraph.basic.tick", "Basic", "Check mark", "علامة صح"),
+    drawn("mxgraph.basic.x", "Basic", "X mark", "علامة خطأ"),
+    drawn("mxgraph.basic.no_symbol", "Basic", "Not allowed", "ممنوع"),
+    drawn("mxgraph.basic.banner", "Basic", "Banner", "شريط زينة"),
+    drawn("mxgraph.basic.wave2", "Basic", "Wave", "موجة"),
+    drawn(
+        "mxgraph.basic.cloud_rect",
+        "Basic",
+        "Cloud rectangle",
+        "مستطيل سحابي",
+    ),
+    drawn("mxgraph.basic.document", "Basic", "Page", "صفحة"),
+    drawn(
+        "mxgraph.basic.layered_rect",
+        "Basic",
+        "Stacked pages",
+        "صفحات متراكمة",
+    ),
+    drawn(
+        "mxgraph.basic.diag_snip_rect",
+        "Basic",
+        "Snipped corners",
+        "زوايا مقصوصة",
+    ),
+    drawn(
+        "mxgraph.basic.corner_round_rect",
+        "Basic",
+        "One round corner",
+        "زاوية مستديرة واحدة",
+    ),
+    drawn(
+        "mxgraph.basic.diag_round_rect",
+        "Basic",
+        "Two round corners",
+        "زاويتان مستديرتان",
+    ),
+    drawn(
+        "mxgraph.basic.three_corner_round_rect",
+        "Basic",
+        "Three round corners",
+        "ثلاث زوايا مستديرة",
+    ),
+    drawn("mxgraph.basic.plaque", "Basic", "Plaque", "لوحة"),
+    drawn("mxgraph.basic.frame", "Basic", "Picture frame", "إطار صورة"),
+    drawn(
+        "mxgraph.basic.rounded_frame",
+        "Basic",
+        "Rounded frame",
+        "إطار مستدير",
+    ),
+    drawn(
+        "mxgraph.basic.plaque_frame",
+        "Basic",
+        "Plaque frame",
+        "إطار لوحة",
+    ),
+    drawn(
+        "mxgraph.basic.frame_corner",
+        "Basic",
+        "Frame corner",
+        "ركن إطار",
+    ),
+    drawn(
+        "mxgraph.basic.diag_stripe",
+        "Basic",
+        "Diagonal stripe",
+        "شريط مائل",
+    ),
     Entry {
         key: "process",
         group: "Flowchart",
@@ -138,12 +323,91 @@ pub static LIBRARY: &[Entry] = &[
         preset: "flowChartPreparation",
     },
     Entry {
-        key: "mxgraph.flowchart.off_page_connector",
+        key: "offPageConnector",
         group: "Flowchart",
         en: "Off-page connector",
         ar: "موصل صفحة",
-        preset: "flowChartOffpageConnector",
+        preset: "",
     },
+    drawn(
+        "internalStorage",
+        "Flowchart",
+        "Internal storage",
+        "تخزين داخلي",
+    ),
+    drawn(
+        "mxgraph.flowchart.multi-document",
+        "Flowchart",
+        "Documents",
+        "مستندات",
+    ),
+    drawn("tape", "Flowchart", "Punched tape", "شريط مثقوب"),
+    drawn("display", "Flowchart", "Display", "عرض"),
+    drawn("loopLimit", "Flowchart", "Loop limit", "حد التكرار"),
+    drawn(
+        "mxgraph.flowchart.manual_operation",
+        "Flowchart",
+        "Manual operation",
+        "عملية يدوية",
+    ),
+    drawn(
+        "mxgraph.flowchart.stored_data",
+        "Flowchart",
+        "Stored data",
+        "بيانات مخزنة",
+    ),
+    drawn(
+        "mxgraph.flowchart.direct_data",
+        "Flowchart",
+        "Direct data",
+        "بيانات مباشرة",
+    ),
+    drawn(
+        "mxgraph.flowchart.sequential_data",
+        "Flowchart",
+        "Sequential data",
+        "بيانات متسلسلة",
+    ),
+    drawn(
+        "mxgraph.flowchart.extract_or_measurement",
+        "Flowchart",
+        "Extract",
+        "استخراج",
+    ),
+    drawn(
+        "mxgraph.flowchart.merge_or_storage",
+        "Flowchart",
+        "Merge",
+        "دمج",
+    ),
+    drawn("collate", "Flowchart", "Collate", "ترتيب وتجميع"),
+    drawn("sortShape", "Flowchart", "Sort", "فرز"),
+    drawn("orEllipse", "Flowchart", "Or", "أو"),
+    drawn("sumEllipse", "Flowchart", "Summing junction", "نقطة جمع"),
+    drawn(
+        "mxgraph.flowchart.on-page_reference",
+        "Flowchart",
+        "On-page connector",
+        "موصل داخل الصفحة",
+    ),
+    drawn(
+        "mxgraph.flowchart.parallel_mode",
+        "Flowchart",
+        "Parallel mode",
+        "وضع التوازي",
+    ),
+    drawn(
+        "mxgraph.flowchart.annotation_1",
+        "Flowchart",
+        "Annotation",
+        "حاشية",
+    ),
+    drawn(
+        "mxgraph.flowchart.annotation_2",
+        "Flowchart",
+        "Annotation with line",
+        "حاشية بخط",
+    ),
     Entry {
         key: "umlActor",
         group: "UML",
@@ -207,6 +471,31 @@ pub static LIBRARY: &[Entry] = &[
         ar: "تعليق",
         preset: "wedgeRectCallout",
     },
+    drawn("wedgeCallout", "Callouts", "Speech bubble", "فقاعة كلام"),
+    drawn(
+        "mxgraph.basic.roundRectCallout",
+        "Callouts",
+        "Rounded callout",
+        "تعليق مستدير الزوايا",
+    ),
+    drawn(
+        "mxgraph.basic.oval_callout",
+        "Callouts",
+        "Oval callout",
+        "تعليق بيضاوي",
+    ),
+    drawn(
+        "mxgraph.basic.cloud_callout",
+        "Callouts",
+        "Thought bubble",
+        "فقاعة تفكير",
+    ),
+    drawn(
+        "mxgraph.basic.loud_callout",
+        "Callouts",
+        "Loud callout",
+        "تعليق صاخب",
+    ),
     Entry {
         key: "table",
         group: "Tables",
@@ -325,11 +614,12 @@ impl ShapeStyle {
 impl edit::DiagramNode {
     pub(crate) fn outline(&self) -> Result<PresetGeometry> {
         let mut g = self.source_style.at(self.kind, self.radius, self.bounds)?;
-        for sh in &mut g.layers {
+        for (i, sh) in g.layers.iter_mut().enumerate() {
             match self.fill {
                 Some(c) => sh.recolor(c),
                 None => sh.fill = None,
             }
+            figures::tint(&self.source_style, i, sh);
             if sh.stroke.is_some() {
                 sh.stroke = (self.stroke_width > 0.).then(|| Stroke {
                     color: self.stroke,
@@ -362,7 +652,10 @@ pub fn key(raw: &str) -> &str {
         "" | "rect" => "rectangle",
         "cylinder" => "cylinder3",
         "mxgraph.basic.star" => "star",
-        "mxgraph.er.entity" | "tableRow" => "rectangle",
+        "mxgraph.er.entity"
+        | "tableRow"
+        | "mxgraph.basic.rect"
+        | "mxgraph.basic.patternFillRect" => "rectangle",
         "mxgraph.er.attribute" => "ellipse",
         "mxgraph.er.relationship" | "mxgraph.flowchart.decision" => "rhombus",
         s if s.contains('=') => "rectangle",
@@ -371,7 +664,46 @@ pub fn key(raw: &str) -> &str {
 }
 pub fn unknown(raw: &str) -> Option<&str> {
     let k = key(raw);
-    (k != "text" && !LIBRARY.iter().any(|e| e.key == k)).then(|| &k[..k.floor_char_boundary(96)])
+    (k != "text" && !LIBRARY.iter().any(|e| e.key == k) && !figures::NAMES.contains(&k))
+        .then(|| &k[..k.floor_char_boundary(96)])
+}
+/// The shape of the library that a saved style shows. draw.io has several
+/// names for some of them.
+pub fn entry(raw: &str) -> Option<&'static Entry> {
+    let k = match key(raw) {
+        "delay" => "mxgraph.flowchart.delay",
+        "manualInput" => "mxgraph.flowchart.manual_input",
+        "tapeData" => "mxgraph.flowchart.sequential_data",
+        "mxgraph.flowchart.card" => "card",
+        "mxgraph.flowchart.collate" => "collate",
+        "mxgraph.flowchart.database" => "cylinder3",
+        "mxgraph.flowchart.display" => "display",
+        "mxgraph.flowchart.document" | "mxgraph.flowchart.document2" => "document",
+        "mxgraph.flowchart.internal_storage" => "internalStorage",
+        "mxgraph.flowchart.loop_limit" => "loopLimit",
+        "mxgraph.flowchart.off-page_reference" | "mxgraph.flowchart.off_page_connector" => {
+            "offPageConnector"
+        }
+        "mxgraph.flowchart.or_2" | "mxgraph.flowchart.summing_function" => "orEllipse",
+        "mxgraph.flowchart.or" | "mxgraph.flowchart.summing_junction" => "sumEllipse",
+        "mxgraph.flowchart.paper_tape" => "tape",
+        "mxgraph.flowchart.predefined_process" => "process",
+        "mxgraph.flowchart.process" => "rectangle",
+        "mxgraph.flowchart.sort" => "sortShape",
+        "mxgraph.flowchart.start_1" | "mxgraph.flowchart.start_2" => "ellipse",
+        "mxgraph.flowchart.transfer" => "singleArrow",
+        "mxgraph.basic.4_point_star" => "mxgraph.basic.4_point_star_2",
+        "mxgraph.basic.cone" => "mxgraph.basic.cone2",
+        "mxgraph.basic.cross" | "mxgraph.basic.cross2" => "cross",
+        "mxgraph.basic.octagon" => "mxgraph.basic.octagon2",
+        "mxgraph.basic.parallelepiped" => "parallelogram",
+        "mxgraph.basic.rectCallout" | "mxgraph.basic.rectangular_callout" => "callout",
+        "mxgraph.basic.rounded_rectangular_callout" => "mxgraph.basic.roundRectCallout",
+        "mxgraph.basic.trapezoid" => "trapezoid",
+        "mxgraph.basic.wave" => "mxgraph.basic.wave2",
+        k => k,
+    };
+    LIBRARY.iter().find(|e| e.key == k)
 }
 pub(crate) fn retain(raw: &str) -> Result<String> {
     ensure!(raw.len() <= 4096, "vertex style limit");
@@ -436,7 +768,10 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         }
     }
 
-    let mut g = preset_geometry(preset, b, &adj)?;
+    let mut g = match figures::draw(k, &get, b)? {
+        Some(g) => g,
+        None => preset_geometry(preset, b, &adj)?,
+    };
     let mut path = PathBuilder::new();
     let mut line = |pts: &[(f32, f32)]| {
         for (i, &(x, y)) in pts.iter().enumerate() {

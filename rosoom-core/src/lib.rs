@@ -4,6 +4,7 @@ pub mod arrow;
 pub mod cloud;
 pub mod edit;
 mod embedded;
+mod figures;
 mod formats;
 pub mod label;
 pub mod layout;

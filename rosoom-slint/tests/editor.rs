@@ -1344,6 +1344,30 @@ fn shape_library_search_insert_drop_and_recent() {
 }
 
 #[test]
+fn a_new_shape_has_its_own_size_and_name() {
+    let ui = window();
+    for (key, w, h, en, ar) in [
+        ("mxgraph.basic.heart", 100., 100., "Heart", "قلب"),
+        ("actor", 60., 80., "Person", "شخص"),
+        ("line", 160., 10., "Straight line", "خط مستقيم"),
+    ] {
+        ui.set_rtl(false);
+        ui.invoke_place_shape(key.into(), false, 0., 0.);
+        let s = ui.get_selection();
+        assert_eq!((s.w, s.h), (w, h), "{key}");
+        assert_eq!(s.resource_type.as_str(), en);
+        ui.invoke_command(Command::Undo);
+        ui.set_rtl(true);
+        ui.invoke_place_shape(key.into(), true, 300., 200.);
+        let s = ui.get_selection();
+        assert_eq!((s.w, s.h), (w, h), "{key}");
+        assert_eq!(s.resource_type.as_str(), ar);
+        ui.invoke_command(Command::Undo);
+    }
+    assert_eq!(ui.get_nodes(), 0);
+}
+
+#[test]
 fn selection_rectangle_multimove_alt_drag_and_groups() {
     let ui = window();
     ui.window().set_size(slint::PhysicalSize::new(1440, 900));

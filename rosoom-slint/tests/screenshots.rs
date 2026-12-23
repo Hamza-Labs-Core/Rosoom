@@ -543,6 +543,68 @@ fn design_layout_labels_clear_ink() {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
+/// Every shape of these groups in rows, as it is inserted, with its name.
+fn sheet(groups: &[&str], rtl: bool) -> rosoom_core::edit::DiagramSession {
+    use rosoom_core::{Box2, panel};
+    let entries: Vec<_> = rosoom_core::shapes::LIBRARY
+        .iter()
+        .filter(|e| groups.contains(&e.group) && !matches!(e.key, "tableRow" | "flexArrow"))
+        .collect();
+    let columns = 8;
+    let (cell_w, cell_h) = (170., 150.);
+    let rows = entries.len().div_ceil(columns);
+    let mut doc =
+        rosoom_core::edit::DiagramSession::new_blank(columns as f32 * cell_w, rows as f32 * cell_h)
+            .unwrap();
+    for (i, e) in entries.into_iter().enumerate() {
+        let (w, h) = panel::size(e.key).unwrap_or((130., 80.));
+        let x = (i % columns) as f32 * cell_w + (cell_w - w) / 2.;
+        let y = (i / columns) as f32 * cell_h + (cell_h - 25. - h) / 2.;
+        let row = panel::Row::Shape(e);
+        let label = if rtl { e.ar } else { e.en };
+        doc.insert_panel_node(0, 0, &row, Box2::new(x, y, w, h), label)
+            .unwrap();
+    }
+    doc
+}
+
+#[test]
+#[ignore = "writes every shape of the library"]
+fn all_shapes() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (name, groups) in [
+        ("general", &["General", "Arrows"][..]),
+        ("basic", &["Basic"]),
+        ("flowchart", &["Flowchart", "Callouts"]),
+    ] {
+        for (locale, rtl) in [("en", false), ("ar", true)] {
+            let file = std::env::temp_dir().join(format!("rosoom-all-{name}-{locale}.drawio"));
+            let doc = sheet(groups, rtl);
+            std::fs::write(&file, rosoom_core::write::write_drawio(&doc).unwrap()).unwrap();
+            for (theme, dark) in [("dark", true), ("light", false)] {
+                let ui = editor(Some(&file)).unwrap();
+                ui.window().set_size(PhysicalSize::new(1440, 900));
+                ui.show().unwrap();
+                ui.set_rtl(rtl);
+                if ui.get_dark() != dark {
+                    ui.invoke_toggle_theme();
+                }
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-all-{name}-{theme}.png")),
+                );
+                ui.hide().unwrap();
+            }
+            std::fs::remove_file(&file).unwrap();
+        }
+    }
+}
+
 #[test]
 #[ignore = "writes bilingual shape library previews"]
 fn shape_library() {
