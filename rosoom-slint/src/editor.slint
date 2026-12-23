@@ -945,7 +945,7 @@ export component EditorWindow inherits Window {
                     else if e.text == Key.Return {root.choose-file(root.file-row);}
                     else if e.text == "n" {root.choose-file(0);}
                     else if e.text == "o" || e.text == "O" {root.open-document();}
-                    else if (e.text == "s" || e.text == "S") && !root.view-only {root.choose-file(e.modifiers.shift ? 3 : 2);}
+                    else if (e.text == "s" || e.text == "S" || e.text == "س") && !root.view-only {root.choose-file(e.modifiers.shift ? 3 : 2);}
                     return accept;
                 }
                 if root.templates-open {
@@ -1141,7 +1141,7 @@ export component EditorWindow inherits Window {
                     // Shift+9 types a bracket on most keyboards.
                     if e.modifiers.shift && (e.text == "9" || e.text == "(" || e.text == ")" || e.text == "٩") { root.toggle-page-color(); return accept; }
                     if root.view-only { return reject; }
-                    if e.text == "s" || e.text == "S" { if e.modifiers.shift { root.save-as(); } else { root.quick-save(false); } return accept; }
+                    if e.text == "s" || e.text == "S" || e.text == "س" { if e.modifiers.shift { root.save-as(); } else { root.quick-save(false); } return accept; }
                     if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
                     if e.text == "z" || e.text == "Z" { root.command(Command.undo); return accept; }
                     return reject;
