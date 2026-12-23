@@ -79,13 +79,16 @@ pub(crate) enum Border {
 
 impl Border {
     pub fn of(style: &str) -> Self {
-        // A border that the style names, or that a style it names brings.
-        match super::caption::style_value(style, "perimeter") {
-            Some("ellipsePerimeter") => return Self::Ellipse,
-            Some("rhombusPerimeter") => return Self::Diamond,
-            Some("rectanglePerimeter") => return Self::Box,
-            None if style.split(';').any(|name| name == "ellipse") => return Self::Ellipse,
-            _ => {}
+        // A border that the style names, or that a style it names brings. Most
+        // name none, and this runs for every shape of a file.
+        if style.contains("perimeter=") || style.contains("ellipse") {
+            match super::caption::style_value(style, "perimeter") {
+                Some("ellipsePerimeter") => return Self::Ellipse,
+                Some("rhombusPerimeter") => return Self::Diamond,
+                Some("rectanglePerimeter") => return Self::Box,
+                None if style.split(';').any(|name| name == "ellipse") => return Self::Ellipse,
+                _ => {}
+            }
         }
         match crate::shapes::key(style) {
             // A cloud meets its connectors on the ellipse around it, there too.

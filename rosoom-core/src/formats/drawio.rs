@@ -943,6 +943,7 @@ fn model(
             };
             label_bounds = g.text_rect;
             fallback = crate::shapes::unknown(raw);
+            let form = crate::shapes::key(raw);
             let shapes = g.layers;
             let stroke_w = st
                 .get("strokeWidth")
@@ -955,7 +956,7 @@ fn model(
                 stroke_w
             };
             if let Some(id) = field(c, "id").or_else(|| field(wrapper, "id")) {
-                vertex_meta.insert(id, (effective_sw, crate::shapes::key(raw) == "rhombus"));
+                vertex_meta.insert(id, (effective_sw, form == "rhombus"));
                 let border = crate::edit::Border::of(raw);
                 let drawn = shapes
                     .first()
@@ -993,7 +994,7 @@ fn model(
                         stops: vec![(0., start), (1., end)],
                     })
                 }
-                crate::figures::tint(raw, i, &mut s);
+                crate::figures::tint(form, raw, i, &mut s);
                 if s.stroke.is_some() {
                     if stroke_w == 0.0 || st.get("strokeColor") == Some(&"none") {
                         s.stroke = None;
@@ -1006,7 +1007,7 @@ fn model(
                         });
                     }
                 }
-                crate::figures::dot(raw, &mut s);
+                crate::figures::dot(form, &mut s);
                 if let Some(border) = &mut s.stroke {
                     border.preserve_border = st.get("rounded") == Some(&"1");
                 }

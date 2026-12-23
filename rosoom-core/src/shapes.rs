@@ -625,12 +625,13 @@ impl ShapeStyle {
 impl edit::DiagramNode {
     pub(crate) fn outline(&self) -> Result<PresetGeometry> {
         let mut g = self.source_style.at(self.kind, self.radius, self.bounds)?;
+        let key = key(&self.source_style);
         for (i, sh) in g.layers.iter_mut().enumerate() {
             match self.fill {
                 Some(c) => sh.recolor(c),
                 None => sh.fill = None,
             }
-            figures::tint(&self.source_style, i, sh);
+            figures::tint(key, &self.source_style, i, sh);
             if sh.stroke.is_some() {
                 sh.stroke = (self.stroke_width > 0.).then(|| Stroke {
                     color: self.stroke,
@@ -638,7 +639,7 @@ impl edit::DiagramNode {
                     ..Stroke::default()
                 });
             }
-            figures::dot(&self.source_style, sh);
+            figures::dot(key, sh);
         }
         Ok(g)
     }

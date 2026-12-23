@@ -1429,15 +1429,16 @@ fn coordinates(raw: &str) -> Vec<Point> {
         .collect()
 }
 
-/// Colours of single parts, once the shape has its fill.
-pub(crate) fn tint(raw: &str, index: usize, layer: &mut Shape) {
+/// Colours of single parts, once the shape has its fill. `key` is the one of
+/// the style `raw`.
+pub(crate) fn tint(key: &str, raw: &str, index: usize, layer: &mut Shape) {
     let value = |name: &str| {
         raw.rsplit(';')
             .filter_map(|s| s.split_once('='))
             .find(|(n, _)| *n == name)
             .map(|(_, v)| v)
     };
-    match (shapes::key(raw), index) {
+    match (key, index) {
         ("cube", 1 | 2) => {
             // Two sides are darker, or lighter for a value below zero.
             let name = ["darkOpacity", "darkOpacity2"][index - 1];
@@ -1462,8 +1463,8 @@ pub(crate) fn tint(raw: &str, index: usize, layer: &mut Shape) {
 
 /// A waypoint is a dot in the colour of its line, whatever its fill is. The
 /// line goes around it twice as wide, as in draw.io.
-pub(crate) fn dot(raw: &str, layer: &mut Shape) {
-    if shapes::key(raw) == "waypoint" {
+pub(crate) fn dot(key: &str, layer: &mut Shape) {
+    if key == "waypoint" {
         layer.fill = layer.stroke.as_ref().map(|s| Fill::Solid(s.color));
         if let Some(line) = &mut layer.stroke {
             line.width *= 2.;
