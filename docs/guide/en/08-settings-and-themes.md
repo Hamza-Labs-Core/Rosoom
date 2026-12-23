@@ -48,7 +48,7 @@ Click a link. Rosoom shows its whole address and asks: *Open this link in your b
 - Rosoom looks for new versions by itself. When one is ready, a bar under the title bar offers **Update now**.
 - To look yourself, run **Check for updates** from the command field, or open **About Rosoom** and choose **Check for updates**.
 - Nothing is installed until you choose it.
-- Rosoom does not update while you have unsaved changes.
+- The update covers every open Rosoom window. If a diagram has unsaved changes, Rosoom asks: *Save your changes before Rosoom updates?* Choose **Save**, or choose **Cancel update** to keep every window open.
 
 ## About Rosoom
 
