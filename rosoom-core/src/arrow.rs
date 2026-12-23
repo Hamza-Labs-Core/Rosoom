@@ -2536,7 +2536,7 @@ mod tests {
     #[test]
     fn a_label_as_long_as_its_line_is_not_struck_through() {
         let placed = place_edge_label(
-            &[(0.0, 50.0), (60.0, 50.0)],
+            &[(0.0, 50.0), (44.0, 50.0)],
             &Stroke::default(),
             "Copy 2",
             14.0,
