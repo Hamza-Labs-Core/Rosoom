@@ -208,9 +208,12 @@ pub(crate) fn snap_orthogonal_line_in_device(
         tr.map_points(sub);
         let mut first_horiz = None;
         let mut last_horiz = false;
+        // Snapping moves the start of the next segment, so its direction is
+        // read from where the bend was.
+        let mut from = sub[0];
         for i in 0..sub.len() - 1 {
-            let dy = (sub[i + 1].y - sub[i].y).abs();
-            let horiz = dy <= 0.05;
+            let horiz = (sub[i + 1].y - from.y).abs() <= 0.05;
+            from = sub[i + 1];
             if first_horiz.is_none() {
                 first_horiz = Some(horiz);
             }
@@ -257,4 +260,30 @@ pub(crate) fn snap_orthogonal_line_in_device(
     }
     flush_sub(&mut sub, &mut pb);
     pb.finish().map(|p| (p, dev_w))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bend_in_a_straight_line_keeps_the_whole_line() {
+        for (points, tr) in [
+            ([(240., 200.), (210., 200.), (185., 200.)], 1.),
+            ([(50., 10.), (50., 40.), (50., 90.)], 1.25),
+        ] {
+            let mut pb = PathBuilder::new();
+            pb.move_to(points[0].0, points[0].1);
+            for (x, y) in &points[1..] {
+                pb.line_to(*x, *y);
+            }
+            let path = pb.finish().unwrap();
+            let tr = Transform::from_scale(tr, tr);
+            let (snapped, _) =
+                snap_orthogonal_line_in_device(&path, 1.5, LineCap::Butt, tr).unwrap();
+            let (was, now) = (path.bounds().transform(tr).unwrap(), snapped.bounds());
+            assert!((was.width() - now.width()).abs() <= 1.);
+            assert!((was.height() - now.height()).abs() <= 1.);
+        }
+    }
 }

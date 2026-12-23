@@ -1036,6 +1036,7 @@ fn model(
             points.extend_from_slice(&waypoints);
             points.push(end_pt);
         }
+        crate::edit::drop_repeats(&mut points);
 
         if is_auto_curve && points.len() >= 2 {
             let a = points[0];

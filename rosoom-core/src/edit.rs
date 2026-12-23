@@ -2998,15 +2998,29 @@ fn resolve_connectors(
         return Vec::new();
     }
 
-    let node_map: std::collections::HashMap<u64, &DiagramNode> =
-        dp.nodes.iter().map(|n| (n.id, n)).collect();
-    let met: Vec<[Option<End>; 2]> = visible
+    // Look each shape up once per end, and read its border once.
+    let places: std::collections::HashMap<u64, usize> = dp
+        .nodes
         .iter()
-        .map(|(_, edge)| ends(edge, |id| node_map.get(&id).copied()))
+        .enumerate()
+        .map(|(i, n)| (n.id, i))
         .collect();
-    let attach = |end: Option<End>| -> Option<crate::arrow::PortAttachment> {
-        let end = end?;
-        let node = node_map.get(&end.id)?;
+    let mut sites: Vec<Option<Site>> = Vec::new();
+    sites.resize_with(dp.nodes.len(), || None);
+    let met: Vec<[Option<(&DiagramNode, End)>; 2]> = visible
+        .iter()
+        .map(|(_, edge)| {
+            let at = [edge.from_node, edge.to_node]
+                .map(|t| t.and_then(|(id, _)| places.get(&id).copied()));
+            for i in at.into_iter().flatten() {
+                sites[i].get_or_insert_with(|| Site::of(&dp.nodes[i]));
+            }
+            let met = ends_on(edge, at.map(|i| i.and_then(|i| sites[i].as_ref())));
+            std::array::from_fn(|k| Some((&dp.nodes[at[k]?], met[k]?)))
+        })
+        .collect();
+    let attach = |end: Option<(&DiagramNode, End)>| -> Option<crate::arrow::PortAttachment> {
+        let (node, end) = end?;
         Some(crate::arrow::PortAttachment {
             node_id: end.id,
             is_diamond: node.kind == NodeKind::Diamond,
@@ -3037,8 +3051,7 @@ fn resolve_connectors(
         let mut stroke = edge.stroke.clone();
         stroke.sleek = edge.sleek;
 
-        let [start_node, end_node] =
-            met[vis_idx].map(|end| end.and_then(|e| Some((*node_map.get(&e.id)?, e.port, e.at))));
+        let [start_node, end_node] = met[vis_idx].map(|end| end.map(|(n, e)| (n, e.port, e.at)));
 
         let (start_pt, s_inset, suppress_s_arrow) =
             if let Some(&ov) = resolved.start_overrides.get(&vis_idx) {
@@ -3081,7 +3094,7 @@ fn resolve_connectors(
             stroke.end_arrow = false;
         }
 
-        let points = if let (Some(vertical), Some((a, ..)), Some((b, ..))) =
+        let mut points = if let (Some(vertical), Some((a, ..)), Some((b, ..))) =
             (edge.elbow_vertical, start_node, end_node)
             && !edge.curved
             && edge.waypoints.len() <= 1
@@ -3128,6 +3141,9 @@ fn resolve_connectors(
             pts.push(end_pt);
             pts
         };
+        if !edge.curved {
+            drop_repeats(&mut points);
+        }
         if !edge.curved && points.len() >= 3 && edge.rounded.unwrap_or(true) {
             stroke.curve = ConnectorCurve::Rounded { radius: 10.0 };
         }
@@ -3822,6 +3838,6 @@ mod tests {
 
 mod connect;
 mod selection;
-use connect::End;
-pub(crate) use connect::{Border, Fixing, Site, ends};
+pub(crate) use connect::{Border, Fixing, Site, drop_repeats, ends};
+use connect::{End, ends_on};
 pub use connect::{Route, Terminal};

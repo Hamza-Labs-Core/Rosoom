@@ -729,7 +729,7 @@ fn connector_states() {
             shot("points");
             let from = point(2);
             ui.invoke_pointer(Gesture::Down, from.0, from.1, false);
-            ui.invoke_pointer(Gesture::Drag, x(642.), 110., false);
+            ui.invoke_pointer(Gesture::Drag, x(560.), 110., false);
             assert!(ui.get_link_target().w > 0.);
             shot("floating");
             let to = point(2);

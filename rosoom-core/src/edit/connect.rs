@@ -130,7 +130,7 @@ pub(crate) struct Site {
 }
 
 impl Site {
-    fn of(n: &DiagramNode) -> Self {
+    pub fn of(n: &DiagramNode) -> Self {
         let plain = n.cloud_style.is_some() || n.picture.is_some() || n.frame.is_some() || n.group;
         let border = if plain {
             Border::Box
@@ -274,6 +274,21 @@ impl Site {
     }
 }
 
+/// Drop bends on the same place as the point before them, as draw.io does, so
+/// the corner there is still rounded. The two ends always stay.
+pub(crate) fn drop_repeats(points: &mut Vec<Point>) {
+    if points.len() < 3 {
+        return;
+    }
+    let same = |a: Point, b: Point| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01;
+    let Some(end) = points.pop() else { return };
+    points.dedup_by(|b, a| same(*a, *b));
+    if points.len() > 1 && points.last().is_some_and(|p| same(*p, end)) {
+        points.pop();
+    }
+    points.push(end);
+}
+
 /// The farthest place where a ray from `c` leaves a drawn outline, as a
 /// multiple of `d`.
 fn leaves(path: &crate::Path, c: Point, d: Point) -> Option<f32> {
@@ -361,21 +376,27 @@ pub(crate) fn ends<'a>(
     edge: &DiagramEdge,
     node: impl Fn(u64) -> Option<&'a DiagramNode>,
 ) -> [Option<End>; 2] {
+    let sites =
+        [edge.from_node, edge.to_node].map(|t| t.and_then(|(id, _)| node(id)).map(Site::of));
+    ends_on(edge, sites.each_ref().map(Option::as_ref))
+}
+
+/// Both ends of a connector on the shapes that hold them.
+pub(crate) fn ends_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> [Option<End>; 2] {
     let terminals = [edge.from_node, edge.to_node];
     let fixings = [edge.from_fixing, edge.to_fixing];
     let points = [edge.from_point, edge.to_point];
-    let sites = terminals.map(|t| t.and_then(|(id, _)| node(id)).map(Site::of));
     let look = (edge.orthogonal, edge.curved);
     std::array::from_fn(|i| {
         let (id, port) = terminals[i]?;
-        let site = sites[i].as_ref()?;
+        let site = sites[i]?;
         if port != Port::Floating {
             let at = site.fixed(port, fixings[i]);
             return Some(End { id, port, at });
         }
         let j = 1 - i;
         let dot = |(x, y): Point| Box2::new(x, y, 0., 0.);
-        let other = match (&sites[j], terminals[j]) {
+        let other = match (sites[j], terminals[j]) {
             (Some(m), Some((_, p))) if p != Port::Floating => Some(dot(m.fixed(p, fixings[j]))),
             (Some(m), _) => Some(m.around()),
             _ => points[j].map(dot),

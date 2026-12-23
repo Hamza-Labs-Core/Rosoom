@@ -287,3 +287,46 @@ fn draw_io_fixings_are_followed_and_kept() {
         cell(&xml, "held")
     );
 }
+
+#[test]
+fn a_repeated_bend_draws_like_a_single_one() {
+    let file = |bends: &str| {
+        format!(
+            r#"<mxfile><diagram id="p" name="P"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" style="html=0;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="20" y="20" as="sourcePoint"/><mxPoint x="200" y="200" as="targetPoint"/><Array as="points">{bends}</Array></mxGeometry></mxCell></root></mxGraphModel></diagram></mxfile>"#
+        )
+    };
+    let bend = r#"<mxPoint x="200" y="20"/>"#;
+    let end = r#"<mxPoint x="200" y="200"/>"#;
+    let one = file(bend);
+    for many in [bend.repeat(2), format!("{}{end}", bend.repeat(3))] {
+        let many = file(&many);
+        let drawn = |xml: &str| {
+            let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+            let page = &s.pages()[0];
+            route(page, page.edges[0].id).points
+        };
+        assert_eq!(drawn(&one), drawn(&many));
+        let seen = |xml: &str| {
+            let d = rosoom_core::parse(xml.as_bytes()).unwrap();
+            d.pages[0]
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    rosoom_core::Item::Connector { points, .. } => Some(points.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(seen(&one), seen(&many));
+        assert!(seen(&many).len() == 3);
+        // The file keeps the bends it came with.
+        let s = DiagramSession::from_drawio(many.as_bytes()).unwrap();
+        assert!(
+            write_drawio(&s)
+                .unwrap()
+                .matches(r#"x="200" y="20""#)
+                .count()
+                > 1
+        );
+    }
+}

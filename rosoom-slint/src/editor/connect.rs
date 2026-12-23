@@ -256,9 +256,11 @@ impl Editor {
             .filter_map(|e| Some((e.id, *near.get(&e.id)?)))
             // The nearest wins. Of two that cross, the one on top.
             .min_by(|a, b| {
-                ((a.1 - b.1).abs() > 1.)
-                    .then(|| a.1.total_cmp(&b.1))
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                if (a.1 - b.1).abs() > 1. {
+                    a.1.total_cmp(&b.1)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
             })
     }
 
