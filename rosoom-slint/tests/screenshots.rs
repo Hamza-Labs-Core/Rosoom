@@ -333,3 +333,43 @@ fn cloud_panel() {
     }
     std::fs::remove_dir(work).unwrap();
 }
+
+#[test]
+#[ignore = "writes bilingual layout and theme previews"]
+fn design45() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("ar", true, "اعتماد_العقود.drawio"),
+        ("en", false, "Contract_approval.drawio"),
+    ] {
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(if dark { "../docs" } else { "../docs/light" })
+                .join(name);
+            let ui = editor(Some(&path)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1110, 609));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            for (tool, theme) in [("arrange", false), ("theme", true)] {
+                ui.invoke_open_design(theme);
+                if theme {
+                    ui.invoke_preview_design(1, dark);
+                }
+                assert!(
+                    ui.get_design_message().is_empty(),
+                    "{}",
+                    ui.get_design_message()
+                );
+                capture(&ui, &dir.join(format!("{locale}-{mode}-{tool}.png")));
+                ui.invoke_close_design();
+            }
+            capture(&ui, &dir.join(format!("{locale}-{mode}-editor.png")));
+            ui.hide().unwrap();
+        }
+    }
+}

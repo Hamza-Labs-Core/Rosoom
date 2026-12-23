@@ -256,6 +256,40 @@ export component EditorWindow inherits Window {
     in-out property <bool> dialog-open;
     in-out property <bool> confirm-close;
     callback discard;
+    in property <image> design-preview;
+    in property <string> design-message;
+    out property <bool> design-open;
+    out property <bool> design-theme;
+    out property <int> design-index;
+    out property <bool> design-dark;
+    private property <bool> design-ready;
+    callback page-design(bool,int,bool,bool) -> bool;
+    public function preview-design(index:int, dark:bool) {
+        if !root.design-open || root.update-installing {return;}
+        root.design-index = index;
+        root.design-dark = dark;
+        root.design-ready = root.page-design(root.design-theme,index,dark,false);
+    }
+    public function open-design(theme:bool) {
+        if root.update-installing || root.dialog-open || root.confirm-close || !root.flush-composition() {return;}
+        keys.focus();
+        root.design-theme = theme;
+        root.design-open = true;
+        root.preview-design(!theme && root.rtl ? 1 : 0,root.dark);
+    }
+    public function close-design() {
+        root.design-open = false;
+        root.focus-editor();
+    }
+    public function apply-design() {
+        if root.design-open && root.design-ready && !root.update-installing {
+            if root.page-design(root.design-theme,root.design-index,root.design-dark,true) {
+                root.close-design();
+                if !root.design-theme {root.fit();}
+            } else {root.design-ready = false;}
+        }
+    }
+    changed confirm-close => {if root.confirm-close {root.design-open = false;}}
     in-out property <string> error;
     in property <string> doc-name;
     in property <bool> simplified;
@@ -473,11 +507,13 @@ export component EditorWindow inherits Window {
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
         { id: 36, ar: "الحجم الفعلي", en: "Actual size", keys: "Ctrl+0" },
+        { id: 37, ar: "ترتيب الأشكال", en: "Arrange", keys: "" },
+        { id: 38, ar: "ألوان المخطط", en: "Diagram theme", keys: "" },
         { id: 35, ar: "تبديل المحاذاة الذكية", en: "Toggle smart guides", keys: "" },
         { id: 34, ar: "التحقق من وجود تحديثات", en: "Check for updates", keys: "" },
     ];
     public function open-palette() {
-        if !root.confirm-close && !root.dialog-open && !root.update-installing { titlebar.open-palette(); }
+        if !root.design-open && !root.confirm-close && !root.dialog-open && !root.update-installing { titlebar.open-palette(); }
     }
     function palette-run(id: int) {
         if root.update-installing {
@@ -513,6 +549,8 @@ export component EditorWindow inherits Window {
         else if id == 34 { root.check-updates(); }
         else if id == 35 { root.guides = !root.guides; }
         else if id == 36 { root.actual-size(); }
+        else if id == 37 { root.open-design(false); }
+        else if id == 38 { root.open-design(true); }
     }
     changed page => { root.fit(); }
     forward-focus: keys;
@@ -524,6 +562,16 @@ export component EditorWindow inherits Window {
             capture-key-pressed(e) => {
                 if root.update-installing {
                     return reject;
+                }
+                if root.design-open {
+                    if e.text == Key.Escape {root.close-design();}
+                    else if e.text == Key.Return {root.apply-design();}
+                    else if e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.Tab {
+                        root.preview-design(mod(root.design-index + ((e.text == Key.UpArrow || e.modifiers.shift) ? (root.design-theme ? 2 : 4) : 1),root.design-theme ? 3 : 5),root.design-dark);
+                    } else if root.design-theme && (e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == " ") {
+                        root.preview-design(root.design-index,!root.design-dark);
+                    }
+                    return accept;
                 }
                 if root.cloud-open {
                     if e.text == Key.Escape { root.close-cloud(); return accept; }
@@ -875,7 +923,16 @@ export component EditorWindow inherits Window {
                                 IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف الصفحة" : "Delete page"; enabled: !root.update-installing && root.pages.length > 1; clicked => { root.command(Command.delete-page); } }
                             }
                         }
+                        VerticalLayout {
+                            visible: root.inspector-open;
+                            x: root.rtl ? 0px : parent.width - self.width; width:root.end-size;
+                            y:parent.height - 94px; height:94px; padding:10px; spacing:6px;
+                            Rule {}
+                            Tool { width:100%; ghost:true; enabled: !root.update-installing; label:root.rtl ? "ترتيب الأشكال" : "Arrange"; clicked => {root.open-design(false);} }
+                            Tool { width:100%; ghost:true; enabled: !root.update-installing; label:root.rtl ? "ألوان المخطط" : "Diagram theme"; clicked => {root.open-design(true);} }
+                        }
                         inspector := Inspector {
+                            y:0px; height:parent.height - 94px;
                             visible: root.inspector-open;
                             width: root.end-size;
                             clip: true;
@@ -1009,6 +1066,57 @@ export component EditorWindow inherits Window {
                             Rectangle { horizontal-stretch: 1; }
                             Text { color:Tokens.ink-body; font-size:11.5px; text:root.dirty ? (root.rtl ? "تغييرات غير محفوظة" : "Unsaved changes") : (root.rtl ? "محفوظ على جهازك" : "Saved locally"); }
                         }
+                    }
+                }
+            }
+            if root.design-open: Rectangle {
+                background:Tokens.scrim;
+                TouchArea {}
+                Rectangle {
+                    width: 740px; height: 404px; x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    background:Tokens.popover; border-radius:10px; border-color:Tokens.border-control; border-width:1px;
+                    Text {
+                        x:20px; y:16px; width:parent.width - 40px; height:24px; color:Tokens.ink;
+                        font-size:16px; font-weight:600; horizontal-alignment:root.rtl ? right : left;
+                        text:root.design-theme ? (root.rtl ? "ألوان المخطط" : "Diagram theme")
+                            : root.boxes.length > 0 || root.selection.edge ? (root.rtl ? "ترتيب التحديد" : "Arrange selection") : (root.rtl ? "ترتيب الصفحة" : "Arrange page");
+                    }
+                    Rectangle {
+                        x:root.rtl ? parent.width - self.width - 20px : 20px; y:60px; width:180px; height:260px;
+                        for i in (root.design-theme ? 3 : 5): Tool {
+                            y:i * 42px; width:parent.width; height:34px;
+                            active: root.design-index == i; ghost: !self.active;
+                            label:root.design-theme ? (root.rtl ? ["فيروزي","نيلي","زمردي"][i] : ["Cyan","Indigo","Emerald"][i])
+                              : (root.rtl ? ["من اليسار إلى اليمين","من اليمين إلى اليسار","من الأعلى إلى الأسفل","شجرة","هيكل تنظيمي"][i] : ["Left to right","Right to left","Top to bottom","Tree","Organization chart"][i]);
+                            clicked => {root.preview-design(i,root.design-dark);}
+                        }
+                        if root.design-theme: HorizontalLayout {
+                            y:144px; spacing:6px; height:32px;
+                            for i in 2: Tool {
+                                width:87px; active:root.design-dark == (i==1); ghost:!self.active;
+                                label:root.rtl ? ["فاتح","داكن"][i] : ["Light","Dark"][i];
+                                clicked => {root.preview-design(root.design-index,i==1);}
+                            }
+                        }
+                        Text {
+                            y:210px; height:50px; width:parent.width; font-size:11.5px; color:Tokens.ink-body;
+                            horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
+                            text:root.design-theme ? (root.rtl ? "↑ ↓ لاختيار الألوان · مسافة لتبديل الخلفية" : "↑ ↓ Choose colours · Space toggles the background") : (root.rtl ? "↑ ↓ لاختيار الترتيب" : "↑ ↓ Choose layout");
+                        }
+                    }
+                    Rectangle {
+                        x:root.rtl ? 20px : 220px; y:50px; width:500px; height:290px;
+                        background:Tokens.canvas; border-color:Tokens.border-card; border-width:1px; border-radius:6px; clip:true;
+                        if root.design-ready: Image { width:100%; height:100%; source:root.design-preview; image-fit:contain; }
+                        if !root.design-ready: Text {
+                            width:parent.width - 60px; x:30px; horizontal-alignment:center; vertical-alignment:center;
+                            color:Tokens.ink; wrap:word-wrap; font-size:14px; text:root.design-message;
+                        }
+                    }
+                    HorizontalLayout {
+                        x:20px; y:354px; width:parent.width - 40px; height:32px; alignment:root.rtl ? start : end; spacing:10px;
+                        Tool { label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-design();} }
+                        Tool { primary:true; enabled:root.design-ready && !root.update-installing; label:root.rtl ? "تطبيق" : "Apply"; clicked => {root.apply-design();} }
                     }
                 }
             }

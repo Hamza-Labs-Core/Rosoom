@@ -1369,6 +1369,37 @@ impl DiagramSession {
             "layout exceeds undo budget"
         );
         let mut updated = p.translated(&proposed)?;
+        // Point automatic curves along the new flow. Leave imported anchors,
+        // manual bends and connectors to shapes outside the move untouched.
+        let moved: HashMap<_, _> = proposed
+            .iter()
+            .map(|(i, b)| (p.nodes[*i].id, b.center()))
+            .collect();
+        for edge in &mut updated.edges {
+            if !edge.sleek
+                || !edge.curved
+                || !edge.waypoints.is_empty()
+                || !updated.layers[edge.layer].editable()
+            {
+                continue;
+            }
+            let (Some((a, from)), Some((b, to))) = (&mut edge.from_node, &mut edge.to_node) else {
+                continue;
+            };
+            let (Some(start), Some(end)) = (moved.get(a), moved.get(b)) else {
+                continue;
+            };
+            if a == b {
+                continue;
+            }
+            let ports = layout.ports();
+            (*from, *to) = match ports.0 {
+                Port::East if start.0 >= end.0 => (Port::North, Port::North),
+                Port::West if start.0 <= end.0 => (Port::North, Port::North),
+                Port::South if start.1 >= end.1 => (Port::West, Port::West),
+                _ => ports,
+            };
+        }
         updated.width = width;
         updated.height = height;
         self.checkpoint();

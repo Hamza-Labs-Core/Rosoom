@@ -321,11 +321,12 @@ mod tests {
             );
         }
         for i in 0..3 {
-            s.add_edge(
+            s.insert_edge(
+                0,
                 0,
                 (ids[i], Port::East),
                 (ids[(i + 1) % 3], Port::West),
-                true,
+                (false, true),
                 "",
             )
             .unwrap();
@@ -334,6 +335,10 @@ mod tests {
         s.auto_layout(0, Layout::for_language("ar-EG")).unwrap();
         let nodes = &s.pages()[0].nodes;
         assert!(nodes[0].bounds.x > nodes[1].bounds.x + nodes[1].bounds.w);
+        let edges = &s.pages()[0].edges;
+        assert_eq!(edges[0].from_node, Some((ids[0], Port::West)));
+        assert_eq!(edges[0].to_node, Some((ids[1], Port::East)));
+        assert_eq!(edges[2].from_node, Some((ids[2], Port::North)));
         assert!(s.undo());
         assert_eq!(s.pages(), original);
     }
