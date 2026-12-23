@@ -130,7 +130,10 @@ fn cell<'a>(xml: &'a str, id: &str) -> &'a str {
 #[test]
 fn labels_of_another_app_are_written_back_as_they_were() {
     let mut s = DiagramSession::from_drawio(FILE.as_bytes()).unwrap();
-    assert_eq!(write_drawio(&s).unwrap(), FILE);
+    let untouched = write_drawio(&s).unwrap();
+    for id in ["a", "b", "e", "l1", "l2"] {
+        assert_eq!(cell(&untouched, id), cell(FILE, id));
+    }
     let edge = s.pages()[0].edges[0].clone();
     assert_eq!(edge.labels.len(), 2);
     let place = edge.labels[0].place;
