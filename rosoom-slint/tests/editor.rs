@@ -1065,3 +1065,26 @@ fn template_picker_preserves_unsaved_changes_until_confirmed() {
     ui.invoke_search_templates("pipeline".into(), 2);
     assert_eq!(ui.get_template_cards().row_count(), 0);
 }
+
+#[test]
+fn planning_starters_are_searchable_in_both_languages() {
+    let ui = window();
+    ui.set_rtl(true);
+    ui.invoke_open_templates();
+    assert!(ui.get_has_planning());
+    ui.invoke_search_templates("timeline".into(), 3);
+    let cards = ui.get_template_cards();
+    assert_eq!(cards.row_count(), 1);
+    let timeline = cards.row_data(0).unwrap();
+    assert_eq!(timeline.title, "خط زمني");
+    assert!(timeline.art.size().width > 0);
+    ui.invoke_search_templates("خط زمني".into(), 3);
+    assert_eq!(
+        ui.get_template_cards().row_data(0).unwrap().index,
+        timeline.index
+    );
+    ui.invoke_choose_template(timeline.index, false);
+    assert!(!ui.get_templates_open() && ui.get_dirty() && !ui.get_can_undo());
+    assert_eq!(ui.get_pages().row_count(), 1);
+    assert!(ui.get_nodes() > 0);
+}

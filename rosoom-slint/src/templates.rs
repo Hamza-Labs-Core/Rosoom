@@ -64,6 +64,13 @@ fn registry() -> Vec<Template> {
             create: Box::new(move |ar, _| starter.create(ar)),
         });
     }
+    entries.extend(rosoom_core::templates::BUILTINS.iter().map(|t| Template {
+        id: t.id,
+        english: t.english,
+        arabic: t.arabic,
+        category: t.category,
+        create: Box::new(move |ar, dark| t.instantiate(ar, dark)),
+    }));
     entries
 }
 
