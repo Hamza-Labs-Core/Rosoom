@@ -235,8 +235,7 @@ impl EdgeLabel {
 /// room around them.
 pub(crate) fn ink(text: &TextBox) -> Box2 {
     let (_, h) = crate::arrow::estimate_label_size(&text.text, text.size);
-    let natural = text.natural();
-    let mut w = natural.width;
+    let mut w = text.drawn().width;
     if !text.no_wrap {
         w = w.min(text.bounds.w);
     }
@@ -246,11 +245,9 @@ pub(crate) fn ink(text: &TextBox) -> Box2 {
 /// The box of a text made as tall as its letters and this room around them.
 /// Arabic ones can go further down than the usual height of a line.
 fn reaching(mut b: Box2, text: &TextBox, room: f32) -> Box2 {
-    let natural = text.natural();
-    let first = text.first_baseline(&vec![text.size; natural.lines]);
-    let last = first + (natural.lines - 1) as f32 * text.size * 1.3;
-    let bottom = (b.y + b.h).max(last + natural.down + room);
-    b.y = b.y.min(first - natural.up - room);
+    let (top, end) = text.letters_reach();
+    let bottom = (b.y + b.h).max(end + room);
+    b.y = b.y.min(top - room);
     b.h = bottom - b.y;
     b
 }

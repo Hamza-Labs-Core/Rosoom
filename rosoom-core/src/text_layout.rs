@@ -11,19 +11,20 @@ thread_local! {
 }
 type Key = (String, String, u32, bool, bool, Option<bool>);
 
-/// The size of a text without wrapping, as it is drawn.
-#[derive(Clone, Copy)]
+/// The size of a text as it is drawn.
+#[derive(Clone)]
 pub(crate) struct Natural {
     /// The width of its longest line.
     pub width: f32,
-    pub lines: usize,
+    /// The largest letters of each line.
+    sizes: Vec<f32>,
     /// How far its letters go above the first baseline and below the last.
-    pub up: f32,
-    pub down: f32,
+    up: f32,
+    down: f32,
 }
 
 impl Natural {
-    fn of(lines: &[Line]) -> Option<Self> {
+    fn of(text: &TextBox, lines: &[Line]) -> Option<Self> {
         // The highest and the lowest place of the letters of a line.
         let reach = |line: &Line| {
             let mut reach = (0f32, 0f32);
@@ -43,7 +44,7 @@ impl Natural {
         let width = lines.iter().map(|l| l.width).reduce(f32::max)?;
         (width.is_finite() && width > 0.).then_some(Self {
             width,
-            lines: lines.len(),
+            sizes: text.line_sizes(lines),
             up: reach(lines.first()?).0,
             down: reach(lines.last()?).1,
         })
@@ -55,7 +56,26 @@ impl TextBox {
         self.natural().width
     }
 
-    pub(crate) fn natural(&self) -> Natural {
+    /// Its size with the lines that it is broken into.
+    pub(crate) fn drawn(&self) -> Natural {
+        let natural = self.natural();
+        if self.no_wrap || natural.width <= self.content_box().w {
+            return natural;
+        }
+        let lines = self.shaped_lines().unwrap_or_default();
+        Natural::of(self, &lines).unwrap_or(natural)
+    }
+
+    /// The highest and the lowest place of its letters.
+    pub(crate) fn letters_reach(&self) -> (f32, f32) {
+        let drawn = self.drawn();
+        let first = self.first_baseline(&drawn.sizes);
+        let last = first + drawn.sizes.iter().skip(1).sum::<f32>() * 1.3;
+        (first - drawn.up, last + drawn.down)
+    }
+
+    /// Its size without wrapping.
+    fn natural(&self) -> Natural {
         let measure = || {
             let free = TextBox {
                 bounds: Box2::new(0., 0., 100000., 100000.),
@@ -66,10 +86,10 @@ impl TextBox {
             };
             free.shaped_lines()
                 .ok()
-                .and_then(|lines| Natural::of(&lines))
+                .and_then(|lines| Natural::of(self, &lines))
                 .unwrap_or_else(|| Natural {
                     width: crate::arrow::estimate_label_size(&self.text, self.size).0,
-                    lines: 1,
+                    sizes: vec![self.size],
                     up: 0.,
                     down: 0.,
                 })
@@ -89,7 +109,7 @@ impl TextBox {
             if sizes.len() > 4096 {
                 sizes.clear();
             }
-            *sizes.entry(key).or_insert_with(measure)
+            sizes.entry(key).or_insert_with(measure).clone()
         })
     }
 
