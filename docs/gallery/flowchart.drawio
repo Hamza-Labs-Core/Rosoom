@@ -63,7 +63,7 @@
           <mxGeometry as="geometry" x="990" y="253" width="84" height="36" />
         </mxCell>
         <mxCell id="no" value="No" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
-          <mxGeometry as="geometry" x="877" y="452" width="80" height="36" />
+          <mxGeometry as="geometry" x="848" y="452" width="80" height="36" />
         </mxCell>
         <mxCell id="bar22" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="752" width="1288" height="1" />
@@ -137,7 +137,7 @@
           <mxGeometry as="geometry" x="366" y="253" width="84" height="36" />
         </mxCell>
         <mxCell id="no" value="لا" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
-          <mxGeometry as="geometry" x="483" y="452" width="80" height="36" />
+          <mxGeometry as="geometry" x="519" y="452" width="80" height="36" />
         </mxCell>
         <mxCell id="bar22" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="752" width="1288" height="1" />
@@ -211,7 +211,7 @@
           <mxGeometry as="geometry" x="990" y="253" width="84" height="36" />
         </mxCell>
         <mxCell id="no" value="No" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#2AD6EF;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
-          <mxGeometry as="geometry" x="877" y="452" width="80" height="36" />
+          <mxGeometry as="geometry" x="848" y="452" width="80" height="36" />
         </mxCell>
         <mxCell id="bar22" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#4D6076;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="752" width="1288" height="1" />
@@ -285,7 +285,7 @@
           <mxGeometry as="geometry" x="366" y="253" width="84" height="36" />
         </mxCell>
         <mxCell id="no" value="لا" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19.5;fontColor=#2AD6EF;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
-          <mxGeometry as="geometry" x="483" y="452" width="80" height="36" />
+          <mxGeometry as="geometry" x="519" y="452" width="80" height="36" />
         </mxCell>
         <mxCell id="bar22" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#4D6076;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F1F5FA;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="752" width="1288" height="1" />

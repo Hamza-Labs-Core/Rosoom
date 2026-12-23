@@ -578,9 +578,14 @@ fn title_bar_reaches_existing_commands() {
         click(&ui, 300., 300., false);
         take();
 
-        // Quick save opens Save As.
-        press(&ui, t("حفظ (Ctrl+S)", "Save (Ctrl+S)"));
-        assert!(ui.get_dialog_open(), "quick save, rtl={rtl}");
+        // File exposes both the template picker and Save As.
+        press(&ui, t("ملف", "File"));
+        assert!(present(
+            &ui,
+            t("جديد من قالب   Ctrl+N", "New from template   Ctrl+N")
+        ));
+        press(&ui, t("حفظ باسم   Ctrl+S", "Save as   Ctrl+S"));
+        assert!(ui.get_dialog_open(), "File → Save as, rtl={rtl}");
         ui.set_dialog_open(false);
 
         let nodes = ui.get_nodes();
@@ -1072,6 +1077,28 @@ fn planning_starters_are_searchable_in_both_languages() {
     ui.set_rtl(true);
     ui.invoke_open_templates();
     assert!(ui.get_has_planning());
+    let titles = |group| {
+        ui.invoke_search_templates(Default::default(), group);
+        ui.get_template_cards()
+            .iter()
+            .map(|c| c.title.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        &titles(0)[1..10],
+        &[
+            "مخطط انسيابي",
+            "الهيكل التنظيمي",
+            "خريطة ذهنية",
+            "خط زمني",
+            "مسارات العمل",
+            "قاعدة بيانات",
+            "مخطط الفئات",
+            "مخطط التسلسل",
+            "مسقط أفقي"
+        ]
+    );
+    assert_eq!(titles(2)[0], "تطبيق ويب من ثلاث طبقات");
     ui.invoke_search_templates("timeline".into(), 3);
     let cards = ui.get_template_cards();
     assert_eq!(cards.row_count(), 1);

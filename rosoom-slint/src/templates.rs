@@ -172,6 +172,28 @@ pub(super) fn wire(ui: &EditorWindow, state: Rc<RefCell<Editor>>) {
                 art: art.clone(),
             });
         }
+        if group == 0 {
+            // Sort only the combined view. Keep the registry index for opening
+            // a card and preserve the original order inside each category.
+            const FIRST: &[&str] = &[
+                "blank",
+                "flowchart",
+                "organization",
+                "mind-map",
+                "timeline",
+                "swimlanes",
+                "database",
+                "uml",
+                "sequence",
+                "floor-plan",
+            ];
+            cards.sort_by_key(|card| {
+                FIRST
+                    .iter()
+                    .position(|id| *id == list[card.index as usize].id)
+                    .unwrap_or(FIRST.len())
+            });
+        }
         w.set_template_cards(ModelRc::new(VecModel::from(cards)));
     });
     let weak = ui.as_weak();
