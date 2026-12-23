@@ -42,7 +42,51 @@ pub fn png(mut b: &[u8]) -> Result<String> {
     bail!("no draw.io PNG metadata")
 }
 pub fn load(d: &mut Document, root: Node) -> Result<()> {
-    visit_models(root, |m, name| model(d, m, name))
+    load_cached(d, root, &HashMap::new())
+}
+pub(super) fn load_cached(d: &mut Document, root: Node, cache: &HashMap<&str, &str>) -> Result<()> {
+    let mut images = crate::embedded::Budget::default();
+    visit_models(root, |m, name| model(d, m, name, &mut images, cache))
+}
+
+/// What the file holds outside its pages. The writer leaves it out, except the
+/// facts about the program that wrote the file, which it writes anew.
+pub(crate) fn details_outside_pages(input: &[u8]) -> Result<Vec<String>> {
+    let text = std::str::from_utf8(input)?;
+    let source = xml(text.trim_start_matches('\u{feff}'))?;
+    let root = source.root_element();
+    if tag(root) != "mxfile" {
+        return Ok(Vec::new());
+    }
+    let rewritten = [
+        "host",
+        "userAgent",
+        "version",
+        "editor",
+        "type",
+        "agent",
+        "modified",
+        "etag",
+        "compressed",
+        "pages",
+    ];
+    let mut names: Vec<String> = root
+        .attributes()
+        .map(|a| a.name())
+        .filter(|name| !rewritten.contains(name))
+        .map(Into::into)
+        .collect();
+    for child in root.children().filter(Node::is_element) {
+        if tag(child) != "diagram" {
+            names.push(tag(child).into());
+        } else {
+            let extra = child.children().filter(Node::is_element).skip(1);
+            names.extend(extra.map(|n| tag(n).to_owned()));
+        }
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
 }
 
 fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> Result<()> {
@@ -56,6 +100,8 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
 
         let name = field(n, "name").unwrap_or("Diagram");
         if let Some(m) = n.first_element_child() {
+            total += m.range().len();
+            ensure!(total <= crate::MAX_DOCUMENT_BYTES, "page expansion limit");
             visit(m, name)?
         } else {
             let text = n.text().context("empty diagram")?.trim();
@@ -65,7 +111,10 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
                 let z = STANDARD.decode(text.split_whitespace().collect::<String>())?;
                 {
                     let mut stream = DeflateDecoder::new(&z[..]);
-                    let data = expand(&mut stream, z.len())?;
+                    let data = read_limit(
+                        &mut stream,
+                        (crate::MAX_DOCUMENT_BYTES - total).min(z.len() * 150),
+                    )?;
                     ensure!(
                         data.len() as u64 <= stream.total_in() * 150,
                         "draw.io expansion ratio"
@@ -74,19 +123,43 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
                 }
             };
             total += source.len();
-            ensure!(total <= MAX, "page expansion limit");
-            visit(xml(&source)?.root_element(), name)?
+            ensure!(total <= crate::MAX_DOCUMENT_BYTES, "page expansion limit");
+            let expanded = document_xml(&source)?;
+            visit(expanded.root_element(), name)?
         }
     }
     Ok(())
 }
 fn bounds(n: Node) -> Result<Box2> {
-    Ok(Box2::new(
+    let mut b = Box2::new(
         val(n, "x", 0.)?,
         val(n, "y", 0.)?,
         val(n, "width", 80.)?,
         val(n, "height", 40.)?,
-    ))
+    );
+    if let Some(raw) = n.parent().and_then(|p| field(p, "style"))
+        && raw.contains("rosoomPad")
+        && raw.contains("image=data:image/")
+    {
+        let st = style(raw);
+        // Padding is optional metadata. Invalid hints must not hide the
+        // underlying picture or move otherwise valid geometry out of bounds.
+        let pad = |key, pos: f32, size: f32| {
+            st.get(key)
+                .and_then(|v| num(v).ok())
+                .filter(|v| {
+                    v.is_finite()
+                        && *v >= 0.
+                        && size + 2. * *v <= 100000.
+                        && (pos - *v).abs() <= 100000.
+                })
+                .unwrap_or(0.)
+        };
+        let dx = pad("rosoomPadX", b.x, b.w);
+        let dy = pad("rosoomPadY", b.y, b.h);
+        b = Box2::new(b.x - dx, b.y - dy, b.w + 2. * dx, b.h + 2. * dy);
+    }
+    Ok(b)
 }
 fn border(b: Box2, to: (f32, f32)) -> (f32, f32) {
     let (x, y) = b.center();
@@ -100,45 +173,41 @@ fn style(s: &str) -> Style<'_> {
         .filter_map(|pair| pair.split_once('='))
         .collect()
 }
-fn content(raw: &str, html: bool) -> String {
-    if !html {
-        return raw.to_owned();
+fn content(raw: &str, html: bool) -> (String, Vec<crate::label::Run>) {
+    if !html || (raw.len() <= 4096 && !raw.contains(['<', '&', '\n'])) {
+        return (raw.to_owned(), Vec::new());
     }
-    let mut out = String::new();
-    let mut rest = raw;
-    while let Some((head, tail)) = rest.split_once('<') {
-        out.push_str(head);
-        let Some((tag, tail)) = tail.split_once('>') else {
-            out.push('<');
-            out.push_str(tail);
-            rest = "";
-            break;
-        };
-        let tag = tag
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .trim_end_matches('/');
-        if tag.eq_ignore_ascii_case("br")
-            || ((tag.eq_ignore_ascii_case("div") || tag.eq_ignore_ascii_case("/div"))
-                && !out.is_empty()
-                && !out.ends_with('\n'))
-        {
-            out.push('\n')
-        }
-        rest = tail;
-    }
-    out.push_str(rest);
-    out.trim_end_matches('\n')
-        .replace("&nbsp;", "\u{a0}")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
+    let mut t = TextBox::default();
+    crate::label::rich(&mut t, raw);
+    (t.text, t.runs)
 }
-fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
-    let text = content(raw, st.get("html") == Some(&"1"));
+fn display_label(
+    raw: &str,
+    st: &Style,
+    cache: &HashMap<&str, &str>,
+) -> (String, Vec<crate::label::Run>) {
+    let html = st.get("html") == Some(&"1");
+    if html && let Some(text) = cache.get(raw) {
+        return ((*text).to_owned(), Vec::new());
+    }
+    content(raw, html)
+}
+fn caption(
+    p: &mut Page,
+    b: Box2,
+    raw: &str,
+    st: &Style,
+    cache: &HashMap<&str, &str>,
+) -> Result<()> {
+    caption_with_default_size(p, b, display_label(raw, st, cache), st, 16.)
+}
+fn caption_with_default_size(
+    p: &mut Page,
+    b: Box2,
+    (text, runs): (String, Vec<crate::label::Run>),
+    st: &Style,
+    default_size: f32,
+) -> Result<()> {
     if text.trim().is_empty() {
         return Ok(());
     }
@@ -146,42 +215,118 @@ fn caption(p: &mut Page, b: Box2, raw: &str, st: &Style) -> Result<()> {
         p,
         b,
         &text,
-        st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.),
+        st.get("fontSize")
+            .and_then(|s| num(s).ok())
+            .unwrap_or(default_size),
     )?;
     if let Some(Item::Text(t)) = p.items.last_mut() {
-        t.align = match st.get("align").copied() {
-            Some("left") => Align::Left,
-            Some("right") => Align::Right,
-            _ => Align::Center,
-        };
-        t.anchor = match st.get("verticalAlign").copied() {
-            Some("top") => Anchor::Top,
-            Some("bottom") => Anchor::Bottom,
-            _ => Anchor::Middle,
-        };
-        t.rtl = match st.get("textDirection").copied() {
-            Some("rtl") => Some(true),
-            Some("ltr") => Some(false),
-            _ => None,
-        };
-        t.font = st.get("fontFamily").copied().unwrap_or("").into();
-        let bits = st
-            .get("fontStyle")
-            .and_then(|s| s.parse::<u8>().ok())
-            .unwrap_or(0);
-        t.bold = bits & 1 != 0;
-        t.italic = bits & 2 != 0;
-        t.color = st.get("fontColor").and_then(|s| color(s)).unwrap_or(INK);
-        if let Some(pct) = st
-            .get("textOpacity")
-            .or_else(|| st.get("opacity"))
-            .and_then(|v| num(v).ok())
-        {
-            t.color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+        t.runs = runs;
+        let angle = apply_style(t, st);
+        if angle != 0. {
+            let (x, y) = t.bounds.center();
+            let item = p.items.pop().unwrap();
+            p.items.push(Item::Group {
+                items: vec![item],
+                opacity: 1.,
+                clip: None,
+                transform: Transform::from_rotate_at(angle, x, y),
+            });
         }
-        t.insets = [st.get("spacing").and_then(|s| num(s).ok()).unwrap_or(0.); 4];
     }
     Ok(())
+}
+pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
+    // Shape-only styles have no label properties. Avoid allocating a style
+    // table on every frame for the common unformatted shapes.
+    if source.is_empty()
+        || source.split(';').all(|v| {
+            !v.contains('=')
+                || v == "whiteSpace=wrap"
+                || v.starts_with("rounded=")
+                || v == "html=1"
+                || v.starts_with("shape=")
+        })
+    {
+        t.insets = [0.; 4];
+        return 0.;
+    }
+    let mut st = style(source);
+    // The editor's text_color already reflects textOpacity or its fallback.
+    st.remove("opacity");
+    apply_style(t, &st)
+}
+fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
+    let b = t.bounds;
+    t.align = match st.get("align").copied() {
+        Some("left") => Align::Left,
+        Some("right") => Align::Right,
+        _ => Align::Center,
+    };
+    t.anchor = match st.get("verticalAlign").copied() {
+        Some("top") => Anchor::Top,
+        Some("bottom") => Anchor::Bottom,
+        _ => Anchor::Middle,
+    };
+    t.rtl = match st.get("textDirection").copied() {
+        Some("rtl") => Some(true),
+        Some("ltr") => Some(false),
+        _ => t.rtl,
+    };
+    if let Some(font) = st.get("fontFamily") {
+        t.font = (*font).into();
+    }
+    let bits = st
+        .get("fontStyle")
+        .and_then(|s| s.parse::<u8>().ok())
+        .unwrap_or(0);
+    t.bold |= bits & 1 != 0;
+    t.italic = bits & 2 != 0;
+    t.underline = bits & 4 != 0;
+    t.color = st
+        .get("fontColor")
+        .and_then(|s| color(s))
+        .unwrap_or(t.color);
+    if let Some(pct) = st
+        .get("textOpacity")
+        .or_else(|| st.get("opacity"))
+        .and_then(|v| num(v).ok())
+    {
+        t.color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+    }
+
+    let n = |k: &str| {
+        st.get(k)
+            .and_then(|s| num(s).ok())
+            .unwrap_or(0.)
+            .clamp(-10000., 10000.)
+    };
+    t.insets =
+        ["spacingLeft", "spacingTop", "spacingRight", "spacingBottom"].map(|k| n("spacing") + n(k));
+    t.no_wrap = st.get("whiteSpace") == Some(&"nowrap");
+    t.bounds.x += match st.get("labelPosition").copied() {
+        Some("left") => -b.w,
+        Some("right") => b.w,
+        _ => 0.,
+    };
+    t.bounds.y += match st.get("verticalLabelPosition").copied() {
+        Some("top") => -b.h,
+        Some("bottom") => b.h,
+        _ => 0.,
+    };
+    if st.get("horizontal") == Some(&"0") {
+        // Lay out in the title's local axes before rotating its glyphs.
+        let (cx, cy) = t.bounds.center();
+        t.bounds = Box2::new(cx - b.h / 2., cy - b.w / 2., b.h, b.w);
+        let space = ((b.w - t.size).max(0.) / 2.).floor();
+        t.insets[1] = t.insets[1].min(space);
+        t.insets[3] = t.insets[3].min(space);
+    }
+    n("textRotation")
+        + if st.get("horizontal") == Some(&"0") {
+            -90.
+        } else {
+            0.
+        }
 }
 fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
     let length = |w: &[(f32, f32)]| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
@@ -199,33 +344,90 @@ fn edge_position(pts: &[(f32, f32)], fraction: f32, normal: f32) -> (f32, f32) {
     }
     pts[pts.len() - 1]
 }
-fn edge_label(p: &mut Page, c: Node, points: &[(f32, f32)]) -> Result<()> {
+fn edge_label(
+    p: &mut Page,
+    c: Node,
+    points: &[(f32, f32)],
+    stroke: &mut Stroke,
+    spatial: Option<&crate::arrow::SpatialIndex<'_>>,
+    self_edge_idx: Option<usize>,
+    cache: &HashMap<&str, &str>,
+) -> Result<()> {
     let Some(raw) = field(c, "value") else {
         return Ok(());
     };
+    let st = style(field(c, "style").unwrap_or(""));
+    let (text, runs) = display_label(raw, &st, cache);
+    if text.trim().is_empty() {
+        return Ok(());
+    }
     let g = c.children().find(|n| tag(*n) == "mxGeometry").unwrap_or(c);
     let rel = field(g, "relative") == Some("1");
     let (x, y) = (val(g, "x", 0.)?, val(g, "y", 0.)?);
-    let (mut a, mut b) = if rel {
-        edge_position(points, (x + 1.) / 2., y)
+    let offset = g.children().find(|n| field(*n, "as") == Some("offset"));
+    let (ox, oy) = if let Some(o) = offset {
+        (val(o, "x", 0.)?, val(o, "y", 0.)?)
+    } else {
+        (0., 0.)
+    };
+    let default_fs = if stroke.sleek { 14.0 } else { 12.0 };
+    let font_size = st
+        .get("fontSize")
+        .and_then(|s| num(s).ok())
+        .unwrap_or(default_fs);
+    let label_visible = st
+        .get("textOpacity")
+        .or_else(|| st.get("opacity"))
+        .and_then(|v| num(v).ok())
+        .is_none_or(|pct| pct > 0.0);
+    let centered_on_line = x.abs() < 0.01 && y.abs() < 0.01 && ox.abs() < 0.01 && oy.abs() < 0.01;
+    let (a, b) = if centered_on_line {
+        let placed = crate::arrow::place_edge_label_indexed(
+            points,
+            stroke,
+            &text,
+            font_size,
+            spatial,
+            self_edge_idx,
+        );
+        if label_visible && stroke.label_gap.is_none() {
+            stroke.label_gap = placed.gap;
+        }
+        placed.center
+    } else if rel {
+        let (a, b) = edge_position(points, (x + 1.) / 2., y);
+        (a + ox, b + oy)
     } else {
         let (a, b) = edge_position(points, 0.5, 0.);
-        (a + x, b + y)
+        (a + x + ox, b + y + oy)
     };
-    if let Some(o) = g.children().find(|n| field(*n, "as") == Some("offset")) {
-        a += val(o, "x", 0.)?;
-        b += val(o, "y", 0.)?
-    }
-    let (w, h) = (
-        val(g, "width", 100.)?.max(1.),
-        val(g, "height", 32.)?.max(1.),
+    let (mut w, mut h) = (
+        val(g, "width", 120.)?.max(1.),
+        val(g, "height", 28.)?.max(1.),
     );
-    caption(
+    if centered_on_line && stroke.sleek {
+        let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
+        w = w.max(tw + 12.0);
+        h = h.max(th + 8.0);
+    }
+    let before_len = p.items.len();
+    caption_with_default_size(
         p,
         Box2::new(a - w / 2., b - h / 2., w, h),
-        raw,
-        &style(field(c, "style").unwrap_or("")),
-    )
+        (text, runs),
+        &st,
+        default_fs,
+    )?;
+    if stroke.sleek {
+        for item in &mut p.items[before_len..] {
+            if let Item::Text(t) = item
+                && t.font.is_empty()
+            {
+                t.font = "Alexandria".into();
+            }
+        }
+    }
+    Ok(())
 }
 fn wrapper<'a, 'b>(cell: Node<'a, 'b>) -> Node<'a, 'b> {
     cell.parent_element()
@@ -238,86 +440,17 @@ fn cell_id<'a>(cell: Node<'a, '_>) -> Option<&'a str> {
 }
 
 fn cell_label<'a>(cell: Node<'a, '_>) -> &'a str {
-    field(cell, "value")
+    let label = field(cell, "value")
         .or_else(|| field(wrapper(cell), "label"))
-        .unwrap_or_default()
-}
-
-/// Compare against the last successful save, including compressed source pages.
-/// A simpler preview is harmless when the source overlay kept the original XML.
-#[derive(Default)]
-pub struct SaveLoss {
-    pub file_details: bool,
-    pub label_formatting: bool,
-}
-
-pub fn save_loss(
-    session: &crate::edit::DiagramSession,
-    input: &[u8],
-    output: &str,
-) -> Result<SaveLoss> {
-    let source = xml(std::str::from_utf8(input)?)?;
-    let root = source.root_element();
-    let mut loss = SaveLoss::default();
-    if tag(root) == "mxfile" {
-        // The writer regenerates the application and compression metadata.
-        loss.file_details = root.attributes().any(|a| {
-            !matches!(
-                a.name(),
-                "host"
-                    | "userAgent"
-                    | "version"
-                    | "editor"
-                    | "type"
-                    | "agent"
-                    | "modified"
-                    | "etag"
-                    | "compressed"
-                    | "pages"
-            )
-        }) || root.children().filter(Node::is_element).any(|page| {
-            tag(page) != "diagram" || page.children().filter(Node::is_element).count() > 1
-        });
+        .unwrap_or_default();
+    if let Some(raw) = field(cell, "style")
+        && raw.contains("rosoomServiceLabel=1;")
+        && let Some((title, caption)) = label.rsplit_once('\n')
+        && crate::cloud::display_name(raw).as_deref() == Some(caption)
+    {
+        return title;
     }
-    let saved = xml(output)?;
-    let pages: Vec<_> = saved
-        .root_element()
-        .children()
-        .filter(|n| tag(*n) == "diagram")
-        .collect();
-    let mut originals = session.saved_origins.iter();
-    visit_models(root, |model, _| {
-        let origin = originals.next().context("missing source page")?;
-        let Some(page) = session
-            .pages()
-            .iter()
-            .position(|p| p.origin.same_source(origin))
-            .and_then(|index| pages.get(index))
-        else {
-            return Ok(());
-        };
-        let cells: HashMap<_, _> = page
-            .descendants()
-            .filter(|c| tag(*c) == "mxCell")
-            .filter_map(|c| Some((cell_id(c)?, c)))
-            .collect();
-        for c in model.descendants().filter(|c| tag(*c) == "mxCell") {
-            let Some(next) = cell_id(c).and_then(|id| cells.get(id)) else {
-                continue;
-            };
-            let label = cell_label(c);
-            if label.contains('<')
-                && label.contains('>')
-                && style(c.attribute("style").unwrap_or_default()).get("html") == Some(&"1")
-                && (label != cell_label(*next)
-                    || style(next.attribute("style").unwrap_or_default()).get("html") != Some(&"1"))
-            {
-                loss.label_formatting = true;
-            }
-        }
-        Ok(())
-    })?;
-    Ok(loss)
+    label
 }
 
 type Endpoint = (
@@ -326,7 +459,22 @@ type Endpoint = (
     bool,
     Option<crate::edit::PortDir>,
 );
-fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
+fn artwork(raw: &str, key: &str) -> (Option<&'static crate::cloud::Icon>, Option<&'static str>) {
+    if crate::shapes::plain(raw) {
+        return (None, None);
+    }
+    (
+        crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key)),
+        crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key)),
+    )
+}
+fn model(
+    d: &mut Document,
+    m: Node,
+    name: &str,
+    images: &mut crate::embedded::Budget,
+    cache: &HashMap<&str, &str>,
+) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
     let mut p = Page::new(
         name,
@@ -342,7 +490,9 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         "cell limit"
     );
     let mut boxes = HashMap::new();
+    let mut viewer_outlines = HashMap::new();
     let mut rotations: HashMap<&str, f32> = HashMap::new();
+    let mut vertex_meta: HashMap<&str, (f32, bool)> = HashMap::new();
     let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
     // Resolve ancestors before painting. A parent may be later in z-order.
     let parents: HashMap<_, _> = cells
@@ -390,13 +540,7 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             .flatten()
             .any(|id| hidden.contains(id))
     });
-    if let Some(bg) = field(m, "background").and_then(color) {
-        for mut shape in preset("rect", Box2::new(0., 0., p.width, p.height), &[])? {
-            shape.stroke = None;
-            shape.recolor(bg);
-            p.items.push(Item::Shape(shape));
-        }
-    }
+    p.background = field(m, "background").and_then(color);
     let edge_ids: std::collections::HashSet<_> = cells
         .clone()
         .filter(|n| field(*n, "edge") == Some("1"))
@@ -429,9 +573,16 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             boxes.insert(id, b);
         }
         let raw = field(c, "style").unwrap_or("");
-        let st: HashMap<_, _> = raw.split(';').filter_map(|s| s.split_once('=')).collect();
+        let mut st: HashMap<_, _> = raw.split(';').filter_map(|s| s.split_once('=')).collect();
+        let key = st
+            .get("shape")
+            .copied()
+            .unwrap_or(raw.split(';').next().unwrap_or(""));
+        let (icon, sign) = artwork(raw, key);
+        let product = crate::cloud::display_name(raw);
         let rot = st
             .get("rotation")
+            .filter(|_| icon.is_none() && !crate::cloud::embedded_logo(raw))
             .and_then(|v| num(v).ok())
             .filter(|r| r.is_finite() && r.abs() > 0.01);
         if let (Some(id), Some(r)) = (field(c, "id").or_else(|| field(wrapper, "id")), rot) {
@@ -448,25 +599,17 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             }
             col
         };
-        let key = st
-            .get("shape")
-            .copied()
-            .unwrap_or(raw.split(';').next().unwrap_or(""));
-        let kind = match key {
-            "ellipse" => "ellipse",
-            "rhombus" => "diamond",
-            "triangle" => "triangle",
-            "hexagon" => "hexagon",
-            "cloud" => "cloud",
-            "cylinder" | "cylinder3" => "can",
-            "parallelogram" => "parallelogram",
-            "arrow" => "rightArrow",
-            _ if st.get("rounded") == Some(&"1") => "roundRect",
-            _ => "rect",
-        };
+        let mut label_bounds = b;
+        let mut fallback = None;
         let item_start = p.items.len();
-        let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
-        let sign = crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key));
+        let picture = if sign.is_none()
+            && icon.is_none()
+            && (product.is_none() || crate::cloud::has_product_picture(raw))
+        {
+            images.read(raw)
+        } else {
+            None
+        };
         if let Some(name) = sign {
             p.items.push(crate::cloud::place(
                 crate::cloud::colored_symbol(
@@ -482,29 +625,44 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
             ));
         } else if let Some(icon) = icon {
             p.items.push(crate::cloud::place(icon.light.load()?, b));
-        } else if let Some(url) = st.get("image") {
-            reference(d, &mut p, b, url, false)?
-        } else if key.starts_with("mxgraph.") || key.starts_with("stencil(") {
-            reference(d, &mut p, b, key, false)?
-        } else if key != "text" {
-            let radius = if st.get("absoluteArcSize") == Some(&"1") {
-                st.get("arcSize").and_then(|v| num(v).ok()).map(|v| v * 0.5)
-            } else if st.contains_key("rosoomFrame") {
-                Some(8.)
+        } else if picture.as_ref().is_some_and(|p| !p.label) {
+            // Placed below, after the optional label background.
+        } else if product.is_some() {
+            p.items
+                .push(crate::cloud::placeholder(raw, b, crate::cloud::SIGN_INK)?);
+        } else if key != "text" && key != "group" {
+            // Image data belongs to Picture. Only the label's background needs an outline.
+            let raw = if picture.is_some() {
+                if st.get("rounded") == Some(&"1") {
+                    "rounded=1;"
+                } else {
+                    "rounded=0;"
+                }
             } else {
-                None
+                raw
             };
-            let adj = radius
-                .filter(|_| kind == "roundRect")
-                .map(|v| [("adj", (100000. * v / b.w.min(b.h)).clamp(0., 50000.) as f64)]);
-            let Ok(shapes) = preset(kind, b, adj.as_slice().as_flattened()) else {
+            let outline = viewer_outlines
+                .entry((raw, b.w.to_bits(), b.h.to_bits()))
+                .or_insert_with(|| crate::shapes::ShapeStyle::from(raw.to_owned()));
+            let Ok(g) = outline.at(crate::edit::NodeKind::Rectangle, None, b) else {
                 continue;
             };
+            label_bounds = g.text_rect;
+            fallback = crate::shapes::unknown(raw);
+            let shapes = g.layers;
             let stroke_w = st
                 .get("strokeWidth")
                 .and_then(|v| num(v).ok())
                 .unwrap_or(1.5)
                 .clamp(0.0, 512.);
+            let effective_sw = if stroke_w == 0.0 || st.get("strokeColor") == Some(&"none") {
+                0.0
+            } else {
+                stroke_w
+            };
+            if let Some(id) = field(c, "id").or_else(|| field(wrapper, "id")) {
+                vertex_meta.insert(id, (effective_sw, crate::shapes::key(raw) == "rhombus"));
+            }
             for mut s in shapes {
                 if let Some(v) = st.get("fillColor") {
                     if let Some(c) = color(v) {
@@ -523,9 +681,18 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                         _ => [255; 4],
                     };
                     let end = apply_opacity(end, "fillOpacity");
+                    let origin = (b.x, b.y);
+                    let right = (b.x + b.w, b.y);
+                    let bottom = (b.x, b.y + b.h);
+                    let (from, to) = match st.get("gradientDirection").copied() {
+                        Some("north") => (bottom, origin),
+                        Some("west") => (right, origin),
+                        Some("east") => (origin, right),
+                        _ => (origin, bottom),
+                    };
                     s.fill = Some(Fill::Linear {
-                        start: (b.x, b.y),
-                        end: (b.x, b.y + b.h),
+                        start: from,
+                        end: to,
                         stops: vec![(0., start), (1., end)],
                     })
                 }
@@ -543,22 +710,74 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                         sk.color = apply_opacity(sk.color, "strokeOpacity");
                     }
                 }
+                if let Some(border) = &mut s.stroke {
+                    border.preserve_border = st.get("rounded") == Some(&"1");
+                }
                 p.items.push(Item::Shape(s))
             }
+        }
+        if let Some(image) = &picture {
+            if let crate::embedded::Content::Link(url) = &image.content
+                && d.external.len() < 1024
+            {
+                d.external.push(url.clone());
+            }
+            image.place(&mut p.items, b);
         }
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
         }
-        caption(
-            &mut p,
-            if icon.is_some() || sign.is_some() {
-                crate::cloud::caption(b, raw)
+        let value = cell_label(c);
+        if icon.is_some() || sign.is_some() || product.is_some() || picture.is_some() {
+            // Picture::caption reserves the image-side spacing already.
+            if picture.as_ref().is_some_and(|image| image.label) {
+                match st.get("imageAlign").copied() {
+                    Some("center") => {}
+                    Some("right") => {
+                        st.remove("spacingRight");
+                    }
+                    _ => {
+                        st.remove("spacingLeft");
+                    }
+                }
+            }
+            // The picture or cloud caption already positioned this label.
+            st.remove("verticalLabelPosition");
+            st.remove("labelPosition");
+        }
+        let value = if value.is_empty() {
+            fallback.unwrap_or("")
+        } else {
+            value
+        };
+        let label = display_label(value, &st, cache);
+        let name = crate::cloud::service_name(raw, &label.0);
+        let mut bounds = if icon.is_some() || sign.is_some() || product.is_some() {
+            crate::cloud::caption(b, raw)
+        } else if let Some(image) = &picture {
+            image.caption(b)
+        } else {
+            label_bounds
+        };
+        let mut service_bounds = bounds;
+        if name.is_some() && !label.0.trim().is_empty() {
+            let gap = crate::cloud::service_gap(
+                raw,
+                st.get("fontSize").and_then(|s| num(s).ok()).unwrap_or(16.),
+            );
+            if bounds.y < b.y {
+                bounds.y -= gap;
             } else {
-                b
-            },
-            cell_label(c),
-            &st,
-        )?;
+                service_bounds.y += gap;
+            }
+        }
+        caption_with_default_size(&mut p, bounds, label, &st, 16.)?;
+        if let Some(service) = name {
+            let mut service_style = st.clone();
+            service_style.insert("html", "0");
+            service_style.insert("textDirection", "ltr");
+            caption(&mut p, service_bounds, &service, &service_style, cache)?;
+        }
         if let Some(rot) = rot {
             let items = p.items.split_off(item_start);
             if !items.is_empty() {
@@ -573,6 +792,37 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         }
         ensure!(p.items.len() < 10000, "shape limit");
     }
+    let mut vertex_num_ids: HashMap<&str, u64> = HashMap::new();
+    for (next_vid, &id) in (1u64..).zip(boxes.keys()) {
+        vertex_num_ids.insert(id, next_vid);
+    }
+
+    let parse_port = |st: &Style, x_key: &str, y_key: &str| -> Option<crate::edit::Port> {
+        let rx = st.get(x_key).and_then(|v| num(v).ok())?;
+        let ry = st.get(y_key).and_then(|v| num(v).ok())?;
+        match (rx, ry) {
+            (0.5, 0.0) => Some(crate::edit::Port::North),
+            (0.5, 1.0) => Some(crate::edit::Port::South),
+            (0.0, 0.5) => Some(crate::edit::Port::West),
+            (1.0, 0.5) => Some(crate::edit::Port::East),
+            (0.5, 0.5) => Some(crate::edit::Port::Center),
+            _ => None,
+        }
+    };
+
+    struct RawEdge<'a, 'b> {
+        cell: Node<'a, 'b>,
+        st: Style<'a>,
+        src: Endpoint,
+        dst: Endpoint,
+        waypoints: Vec<(f32, f32)>,
+        stroke: Stroke,
+        is_auto_curve: bool,
+    }
+
+    let mut raw_edges: Vec<RawEdge> = Vec::new();
+    let mut multi_inputs: Vec<crate::arrow::MultiEdgeInput> = Vec::new();
+
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
         let st = style(field(c, "style").unwrap_or(""));
         let resolve_end = |key: &str, x_key: &str, y_key: &str| -> Result<Endpoint> {
@@ -619,11 +869,97 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 waypoints.push((x, y))
             }
         }
-        let clip_vertex = |v: Option<(Box2, f32)>,
-                           pinned: bool,
-                           pt: (f32, f32),
-                           toward: (f32, f32)|
-         -> (f32, f32) {
+        let mut stroke = edge_stroke(&st);
+        let is_sleek = st.get("rosoomAutoCurve") == Some(&"1");
+        let is_auto_curve = is_sleek && st.get("curved") == Some(&"1");
+        stroke.sleek = is_sleek;
+        if is_sleek {
+            if let Some(sz) = stroke.end_size {
+                let expected = crate::arrow::sleek_drawio_marker_size(&stroke, stroke.end_kind);
+                if (sz - expected).abs() <= 0.15 {
+                    stroke.end_size = None;
+                }
+            }
+            if let Some(sz) = stroke.start_size {
+                let expected = crate::arrow::sleek_drawio_marker_size(&stroke, stroke.start_kind);
+                if (sz - expected).abs() <= 0.15 {
+                    stroke.start_size = None;
+                }
+            }
+        }
+        let vertex_inset = |cell_key: &str, x_key: &str, y_key: &str| -> f32 {
+            let Some(id) = field(c, cell_key) else {
+                return 0.0;
+            };
+            let Some(&(sw, is_diamond)) = vertex_meta.get(id) else {
+                return 0.0;
+            };
+            if sw <= 0.0 {
+                return 0.0;
+            }
+            let half = sw * 0.5;
+            if is_diamond && let Some(&b) = boxes.get(id) {
+                let rx = st.get(x_key).and_then(|v| num(v).ok());
+                let ry = st.get(y_key).and_then(|v| num(v).ok());
+                let w = b.w.max(1.0);
+                let h = b.h.max(1.0);
+                let hyp = w.hypot(h);
+                if rx == Some(0.0) || rx == Some(1.0) {
+                    return (half * (hyp / h)).min(half * 4.0);
+                }
+                if ry == Some(0.0) || ry == Some(1.0) {
+                    return (half * (hyp / w)).min(half * 4.0);
+                }
+            }
+            half
+        };
+        stroke.start_inset = vertex_inset("source", "exitX", "exitY");
+        stroke.end_inset = vertex_inset("target", "entryX", "entryY");
+
+        let make_att = |cell_key: &str,
+                        x_key: &str,
+                        y_key: &str,
+                        ep: &Endpoint|
+         -> Option<crate::arrow::PortAttachment> {
+            let id = field(c, cell_key)?;
+            let &nid = vertex_num_ids.get(id)?;
+            let &(sw, is_diamond) = vertex_meta.get(id)?;
+            let (b, rot) = ep.1?;
+            let port = parse_port(&st, x_key, y_key)?;
+            Some(crate::arrow::PortAttachment {
+                node_id: nid,
+                is_diamond,
+                bounds: b,
+                rotation_deg: rot,
+                stroke_width: sw,
+                port,
+                anchor: ep.0,
+            })
+        };
+        multi_inputs.push(crate::arrow::MultiEdgeInput {
+            from: make_att("source", "exitX", "exitY", &src),
+            to: make_att("target", "entryX", "entryY", &dst),
+            from_point: src.1.is_none().then_some(src.0),
+            to_point: dst.1.is_none().then_some(dst.0),
+            stroke: stroke.clone(),
+            sleek: is_sleek,
+        });
+        raw_edges.push(RawEdge {
+            cell: c,
+            st,
+            src,
+            dst,
+            waypoints,
+            stroke,
+            is_auto_curve,
+        });
+    }
+
+    // Shared multi-port spreading & diamond-tip trunk merge (identical to `edit.rs`).
+    let resolved = crate::arrow::resolve_shared_endpoints(&multi_inputs);
+
+    let clip_vertex =
+        |v: Option<(Box2, f32)>, pinned: bool, pt: (f32, f32), toward: (f32, f32)| -> (f32, f32) {
             if pinned {
                 return pt;
             }
@@ -638,10 +974,54 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 border(b, toward)
             }
         };
+
+    struct StagedEdge<'a, 'b> {
+        cell: Node<'a, 'b>,
+        points: Vec<(f32, f32)>,
+        label_pts: Vec<(f32, f32)>,
+        stroke: Stroke,
+    }
+    let mut staged: Vec<StagedEdge> = Vec::with_capacity(raw_edges.len());
+    for (ei, raw) in raw_edges.into_iter().enumerate() {
+        let RawEdge {
+            cell: c,
+            st,
+            src,
+            dst,
+            waypoints,
+            mut stroke,
+            is_auto_curve,
+        } = raw;
+        let start_ov = resolved.start_overrides.get(&ei).copied();
+        let end_ov = resolved.end_overrides.get(&ei).copied();
+        if let Some((_, inset, suppress)) = start_ov {
+            stroke.start_inset = inset;
+            if suppress {
+                stroke.start_arrow = false;
+            }
+        }
+        if let Some((_, inset, suppress)) = end_ov {
+            stroke.end_inset = inset;
+            if suppress {
+                stroke.end_arrow = false;
+            }
+        }
         let mut points = Vec::new();
-        if waypoints.is_empty() && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle") {
-            let start_pt = clip_vertex(src.1, src.2, src.0, dst.0);
-            let end_pt = clip_vertex(dst.1, dst.2, dst.0, src.0);
+        if st.get("edgeStyle") == Some(&"elbowEdgeStyle")
+            && waypoints.len() <= 1
+            && !src.2
+            && !dst.2
+            && let (Some((a, 0.)), Some((b, 0.))) = (src.1, dst.1)
+        {
+            points =
+                crate::edit::drawio_elbow(a, b, st.get("elbow") == Some(&"vertical"), &waypoints);
+        } else if waypoints.is_empty() && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle") {
+            let start_pt = start_ov
+                .map(|o| o.0)
+                .unwrap_or_else(|| clip_vertex(src.1, src.2, src.0, dst.0));
+            let end_pt = end_ov
+                .map(|o| o.0)
+                .unwrap_or_else(|| clip_vertex(dst.1, dst.2, dst.0, src.0));
             let start_box = src.1.map(|(b, r)| crate::edit::rotated_aabb(b, r));
             let end_box = dst.1.map(|(b, r)| crate::edit::rotated_aabb(b, r));
             points.push(start_pt);
@@ -652,11 +1032,27 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
         } else {
             let first_toward = waypoints.first().copied().unwrap_or(dst.0);
             let last_toward = waypoints.last().copied().unwrap_or(src.0);
-            points.push(clip_vertex(src.1, src.2, src.0, first_toward));
+            let start_pt = start_ov
+                .map(|o| o.0)
+                .unwrap_or_else(|| clip_vertex(src.1, src.2, src.0, first_toward));
+            let end_pt = end_ov
+                .map(|o| o.0)
+                .unwrap_or_else(|| clip_vertex(dst.1, dst.2, dst.0, last_toward));
+            points.push(start_pt);
             points.extend_from_slice(&waypoints);
-            points.push(clip_vertex(dst.1, dst.2, dst.0, last_toward));
+            points.push(end_pt);
         }
-        if st.get("curved") == Some(&"1") {
+
+        if is_auto_curve && points.len() >= 2 {
+            let a = points[0];
+            let b = points[points.len() - 1];
+            let vs = st.get("exitX").and_then(|x| num(x).ok()) == Some(0.5);
+            let ve = st.get("entryX").and_then(|x| num(x).ok()) == Some(0.5);
+            let [c1, c2] = crate::arrow::curve_controls(a, b, vs, ve);
+            points = vec![a, c1, c2, b];
+            stroke.curve = crate::ConnectorCurve::SmoothCubic;
+            stroke.sleek = true;
+        } else if st.get("curved") == Some(&"1") {
             points = crate::edit::curve(
                 points[0],
                 points[points.len() - 1],
@@ -664,25 +1060,116 @@ fn model(d: &mut Document, m: Node, name: &str) -> Result<()> {
                 st.get("exitX").and_then(|x| num(x).ok()) == Some(0.5),
                 st.get("entryX").and_then(|x| num(x).ok()) == Some(0.5),
             );
+        } else if st.get("rounded") != Some(&"0") && points.len() >= 3 {
+            let radius = st
+                .get("arcSize")
+                .and_then(|v| num(v).ok())
+                .unwrap_or(10.0)
+                .clamp(1.0, 64.0);
+            stroke.curve = crate::ConnectorCurve::Rounded { radius };
         }
-        let stroke = edge_stroke(&st);
         let id = field(c, "id").unwrap_or("");
-        let (x, y) = edge_position(&points, 0.5, 0.);
+        let label_pts = if stroke.curve == crate::ConnectorCurve::SmoothCubic && points.len() == 4 {
+            crate::edit::curve(
+                points[0],
+                points[3],
+                &[],
+                st.get("exitX").and_then(|x| num(x).ok()) == Some(0.5),
+                st.get("entryX").and_then(|x| num(x).ok()) == Some(0.5),
+            )
+        } else {
+            points.clone()
+        };
+        let (x, y) = edge_position(&label_pts, 0.5, 0.);
         if !id.is_empty() {
             boxes.insert(id, Box2::new(x, y, 0.001, 0.001));
         }
+        staged.push(StagedEdge {
+            cell: c,
+            points,
+            label_pts,
+            stroke,
+        });
+    }
+
+    let need_spatial = staged.iter().any(|e| {
+        e.stroke.sleek
+            && (field(e.cell, "value").is_some_and(|v| !v.trim().is_empty())
+                || field(e.cell, "id").is_some_and(|id| labels.contains_key(id)))
+    });
+    let node_boxes: Vec<Box2> = if need_spatial {
+        boxes
+            .iter()
+            .filter(|(k, _)| !edge_ids.contains(*k))
+            .map(|(k, &b)| {
+                let rot = rotations.get(k).copied().unwrap_or(0.0);
+                crate::edit::rotated_aabb(b, rot)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let edge_slices: Vec<&[(f32, f32)]> = if need_spatial {
+        staged
+            .iter()
+            .map(|e| e.points.as_slice())
+            .chain(resolved.trunks.iter().map(|(pts, _)| pts.as_slice()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let spatial = need_spatial.then(|| crate::arrow::SpatialIndex::new(&node_boxes, &edge_slices));
+
+    let mut staged_captions: Vec<(Option<Box2>, Vec<Item>)> = Vec::with_capacity(staged.len());
+    for (idx, e) in staged.iter().enumerate() {
+        let id = field(e.cell, "id").unwrap_or("");
         let mut captions = Page::new("", 1., 1.);
-        let _ = edge_label(&mut captions, c, &points);
+        let mut st_tmp = e.stroke.clone();
+        let _ = edge_label(
+            &mut captions,
+            e.cell,
+            &e.points,
+            &mut st_tmp,
+            spatial.as_ref(),
+            Some(idx),
+            cache,
+        );
         if let Some(children) = labels.remove(id) {
-            ensure!(children.len() * points.len() < 100000, "edge label work");
+            ensure!(
+                children.len() * e.label_pts.len() < 100000,
+                "edge label work"
+            );
             for child in children {
-                let _ = edge_label(&mut captions, child, &points);
+                let _ = edge_label(
+                    &mut captions,
+                    child,
+                    &e.label_pts,
+                    &mut st_tmp,
+                    spatial.as_ref(),
+                    Some(idx),
+                    cache,
+                );
             }
         }
-        if stroke.width > 0.0 {
-            p.items.push(Item::Connector { points, stroke })
+        staged_captions.push((st_tmp.label_gap, captions.items));
+    }
+    drop(spatial);
+    drop(edge_slices);
+
+    for (mut e, (gap, caption_items)) in staged.into_iter().zip(staged_captions) {
+        e.stroke.label_gap = gap;
+        if e.stroke.width > 0.0 {
+            p.items.push(Item::Connector {
+                points: e.points,
+                stroke: e.stroke,
+            });
         }
-        p.items.extend(captions.items);
+        p.items.extend(caption_items);
+    }
+    for (points, stroke) in resolved.trunks {
+        if stroke.width > 0.0 {
+            p.items.push(Item::Connector { points, stroke });
+        }
     }
     push_page(d, p)?;
     Ok(())
@@ -710,29 +1197,83 @@ fn edge_stroke(st: &Style) -> Stroke {
     if let Some(pct) = opacity_pct {
         edge_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
     }
+    let width = if hidden_stroke {
+        0.
+    } else {
+        st.get("strokeWidth")
+            .and_then(|v| num(v).ok())
+            .unwrap_or(1.5)
+            .clamp(0.0, 512.)
+    };
+    let dash = if st.get("dashed") == Some(&"1") {
+        let fixed = st.get("fixDash") == Some(&"1");
+        let scale = if fixed { 1.0 } else { width.max(1.0) };
+        let parsed: Vec<f32> = st
+            .get("dashPattern")
+            .map(|raw| {
+                raw.split_whitespace()
+                    .filter_map(|t| num(t).ok())
+                    .filter(|v| *v > 0.0 && v.is_finite())
+                    .take(16)
+                    .map(|v| (v * scale).clamp(0.5, 128.0))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if parsed.is_empty() {
+            if st.get("rosoomAutoCurve") == Some(&"1") {
+                vec![6., 4.]
+            } else {
+                vec![3. * scale; 2]
+            }
+        } else {
+            parsed
+        }
+    } else {
+        vec![]
+    };
     let mut stroke = Stroke {
-        width: if hidden_stroke {
-            0.
-        } else {
-            st.get("strokeWidth")
-                .and_then(|v| num(v).ok())
-                .unwrap_or(1.5)
-                .clamp(0.0, 512.)
-        },
+        width,
         color: edge_color,
-        dash: if st.get("dashed") == Some(&"1") {
-            vec![6., 4.]
-        } else {
-            vec![]
-        },
+        dash,
         start_arrow: st.get("startArrow").is_some_and(|v| *v != "none"),
         end_arrow: st.get("endArrow") != Some(&"none"),
+        start_fill: st.get("startFill") != Some(&"0"),
+        end_fill: st.get("endFill") != Some(&"0"),
+        start_size: st
+            .get("startSize")
+            .and_then(|v| num(v).ok())
+            .map(|v| v.clamp(1.0, 64.0)),
+        end_size: st
+            .get("endSize")
+            .and_then(|v| num(v).ok())
+            .map(|v| v.clamp(1.0, 64.0)),
         ..Default::default()
     };
     let arrow = |k| match st.get(k).copied() {
         Some("open") => Arrow::Open,
+        Some("openThin") => Arrow::OpenThin,
         Some("diamond") => Arrow::Diamond,
+        Some("diamondThin") => Arrow::DiamondThin,
         Some("oval") => Arrow::Oval,
+        None if k == "endArrow" && st.get("edgeStyle") == Some(&"elbowEdgeStyle") => Arrow::Classic,
+        Some("classic") => Arrow::Classic,
+        Some("classicThin") => Arrow::ClassicThin,
+        Some("blockThin") => Arrow::BlockThin,
+        Some("async") => Arrow::Async,
+        Some("openAsync") => Arrow::OpenAsync,
+        Some("doubleBlock") => Arrow::DoubleBlock,
+        Some("circlePlus") => Arrow::CirclePlus,
+        Some("halfCircle") => Arrow::HalfCircle,
+        Some("box") => Arrow::Box,
+        Some("cross") => Arrow::Cross,
+        Some("dash") => Arrow::Dash,
+        Some("baseDash") => Arrow::BaseDash,
+        Some("ERone") => Arrow::ErOne,
+        Some("ERmandOne") => Arrow::ErMandOne,
+        Some("ERmany") => Arrow::ErMany,
+        Some("ERoneToMany") => Arrow::ErOneToMany,
+        Some("ERzeroToOne") => Arrow::ErZeroToOne,
+        Some("ERzeroToMany") => Arrow::ErZeroToMany,
         _ => Arrow::Triangle,
     };
     stroke.start_kind = arrow("startArrow");
@@ -753,9 +1294,14 @@ fn direction(st: &Style) -> Option<bool> {
 /// Reuse the bounded XML/decompression path, but retain cell IDs and attachments
 /// that would otherwise be lost when lowering to display items.
 pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
+    editable_groups(bytes, true)
+}
+
+fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>, bool)> {
+    let mut images = crate::embedded::Budget::default();
     let mut simplified = false;
     let mut remaining = SCENE_LIMIT;
-    let doc = xml(std::str::from_utf8(bytes)?)?;
+    let doc = document_xml(std::str::from_utf8(bytes)?)?;
     let mut diagrams = doc
         .root_element()
         .children()
@@ -804,10 +1350,6 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             let st = style(field(c, "style").unwrap_or_default());
             for object in [c, wrapper(c)] {
                 ensure!(
-                    field(object, "link").is_none() && !st.contains_key("link"),
-                    "links require the viewer"
-                );
-                ensure!(
                     layer
                         || !matches!(field(object, "locked"), Some("1" | "true"))
                             && !matches!(st.get("locked").copied(), Some("1" | "true"))
@@ -826,9 +1368,9 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 || (field(c, "edge") == Some("1")
                     && st.get("rounded") == Some(&"1")
                     && st.get("curved") != Some(&"1")
-                    && (st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
-                        || c.descendants()
-                            .any(|n| tag(n) == "mxPoint" && field(n, "as").is_none())))
+                    // Explicit waypoints now use the same rounded path in both views.
+                    // Automatic orthogonal routing can still differ from draw.io.
+                    && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"))
                 || (field(c, "vertex") == Some("1")
                     && st.get("dashed") == Some(&"1")
                     && st.get("strokeColor") != Some(&"none")
@@ -885,19 +1427,31 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             bail!("cyclic or deeply nested parents")
         };
         let mut ids = HashMap::new();
+        let mut last_style = None;
+        let mut outlines: HashMap<_, crate::shapes::ShapeStyle> = HashMap::new();
+
         for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
             let raw = field(c, "style").unwrap_or_default();
-            let st = style(raw);
+            // Adjacent vertices often use identical draw.io style declarations.
+            if last_style
+                .as_ref()
+                .is_none_or(|(previous, _)| *previous != raw)
+            {
+                last_style = Some((raw, style(raw)));
+            }
+            let st = &last_style.as_ref().unwrap().1;
             let key = st
                 .get("shape")
                 .copied()
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
-            let icon = crate::cloud::from_style(raw).or_else(|| crate::cloud::resolve(key));
-            let sign = crate::cloud::style_sign(raw).or_else(|| crate::cloud::sign_key(key));
-            ensure!(
-                icon.is_some() || sign.is_some() || !st.contains_key("image"),
-                "unsupported image"
-            );
+            if field(c, "parent")
+                .and_then(|id| indexed.get(id))
+                .is_some_and(|p| field(*p, "edge") == Some("1"))
+            {
+                // The edge label remains a child in the original XML.
+                simplified = true;
+                continue;
+            }
             if key == "group" {
                 let geom = c
                     .children()
@@ -912,10 +1466,35 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     cell_label(c).is_empty() && !st.contains_key("rotation"),
                     "unsupported group content"
                 );
-                simplified = true;
-                continue;
+                if !keep_groups
+                    || cell_id(c).is_none()
+                    || field(geom, "width").is_none()
+                    || field(geom, "height").is_none()
+                {
+                    simplified = true;
+                    continue;
+                }
             }
+            // A group is an invisible coordinate space. Ignore shape, label and
+            // artwork settings while the source overlay retains their exact XML.
+            let empty_style = Style::new();
+            let (raw, st) = if key == "group" {
+                ("", &empty_style)
+            } else {
+                (raw, st)
+            };
+            let (icon, sign) = artwork(raw, key);
+            let product = crate::cloud::display_name(raw);
+            let mut picture = if icon.is_none()
+                && sign.is_none()
+                && (product.is_none() || crate::cloud::has_product_picture(raw))
+            {
+                images.read(raw)
+            } else {
+                None
+            };
             let kind = match key {
+                "group" => NodeKind::Rectangle,
                 "text" => NodeKind::TextBox,
                 "ellipse" => NodeKind::Ellipse,
                 "rhombus" => NodeKind::Diamond,
@@ -923,8 +1502,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 "cylinder" | "cylinder3" => NodeKind::Cylinder,
                 "" | "rectangle" | "rect" => NodeKind::Rectangle,
                 s if s.contains('=') => NodeKind::Rectangle,
-                _ if icon.is_some() || sign.is_some() => NodeKind::Rectangle,
-                _ => bail!("unsupported shape"),
+                _ => NodeKind::Rectangle,
             };
             let kind = if kind == NodeKind::Rectangle && st.get("rounded") == Some(&"1") {
                 NodeKind::RoundedRect
@@ -936,20 +1514,25 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 .find(|n| tag(*n) == "mxGeometry")
                 .context("missing geometry")?;
             ensure!(field(geom, "relative") != Some("1"), "relative geometry");
-            let mut b = bounds(geom)?;
+            let mut b = match bounds(geom) {
+                Ok(b) => b,
+                Err(_) if key == "group" => {
+                    simplified = true;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
             let (dx, dy, layer) = parent_offset(c)?;
             b.x += dx;
             b.y += dy;
+            if key == "group" && crate::edit::validate_box(b).is_err() {
+                simplified = true;
+                continue;
+            }
             ensure!(
                 b.x.is_finite() && b.y.is_finite() && b.x.abs() <= 100000. && b.y.abs() <= 100000.,
                 "coordinate range"
             );
-            simplified |= field(c, "parent")
-                .and_then(|id| indexed.get(id))
-                .is_some_and(|p| {
-                    field(*p, "vertex") == Some("1")
-                        && !style(field(*p, "style").unwrap_or("")).contains_key("rosoomFrame")
-                });
             ids.insert(cell_id(c).context("missing id")?, (next_id, b));
             let paint = |key: &str, opacity: &str, default: Color| {
                 let mut rgba = st.get(key).and_then(|v| color(v)).unwrap_or(default);
@@ -964,13 +1547,58 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             };
             let number = |key: &str, default: f32| st.get(key).map_or(Ok(default), |v| num(v));
             keys.insert(key_offset(c), format!("n{next_id}"));
+            let art = if product.is_some()
+                && let Some(crate::embedded::Content::Svg(tree)) =
+                    picture.as_ref().map(|p| &p.content)
+            {
+                let tree = tree.clone();
+                picture = None;
+                Some(tree)
+            } else {
+                None
+            };
+            let (label, runs) = content(cell_label(c), st.get("html") == Some(&"1"));
             page.nodes.push(DiagramNode {
+                html_edited: false,
+                runs: runs.into(),
+                lost_formatting: false,
+                local_position: None,
                 id: next_id,
                 kind,
+                source_style: if icon.is_some()
+                    || sign.is_some()
+                    || product.is_some()
+                    || picture.is_some()
+                {
+                    Default::default()
+                } else {
+                    let key = (raw, b.w.to_bits(), b.h.to_bits());
+                    match outlines.entry(key) {
+                        std::collections::hash_map::Entry::Occupied(e) => e.get().clone(),
+                        std::collections::hash_map::Entry::Vacant(e) => e
+                            .insert(crate::shapes::ShapeStyle::from(
+                                if matches!(raw, "rounded=1;" | "rounded=0;" | "") {
+                                    raw.to_owned()
+                                } else {
+                                    crate::shapes::retain(raw)?
+                                },
+                            ))
+                            .clone(),
+                    }
+                },
+                html_label: if st.get("html") == Some(&"1") {
+                    Some(cell_label(c).into())
+                } else {
+                    None
+                },
                 bounds: b,
-                rotation_deg: number("rotation", 0.)?,
-                label: content(cell_label(c), st.get("html") == Some(&"1")),
-                rtl: direction(&st),
+                rotation_deg: if icon.is_some() || crate::cloud::embedded_logo(raw) {
+                    0.
+                } else {
+                    number("rotation", 0.)?
+                },
+                label,
+                rtl: direction(st),
                 fill: (kind != NodeKind::TextBox && st.get("fillColor") != Some(&"none"))
                     .then(|| paint("fillColor", "fillOpacity", [218, 232, 252, 255])),
                 stroke: paint(
@@ -993,11 +1621,15 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     number("strokeWidth", 1.5)?
                 },
                 font_size: number("fontSize", 16.)?,
+                font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
                 text_color: paint("fontColor", "textOpacity", INK),
                 locked: false,
+                group: key == "group",
                 group_id: None,
-                cloud_style: (icon.is_some() || sign.is_some()).then(|| raw.into()),
-                art: None,
+                cloud_style: (icon.is_some() || sign.is_some() || product.is_some())
+                    .then(|| raw.into()),
+                art,
+                picture,
                 frame: st
                     .get("rosoomFrame")
                     .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),
@@ -1009,6 +1641,12 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     None
                 },
             });
+            if key == "group" {
+                let n = page.nodes.last_mut().unwrap();
+                n.fill = None;
+                n.stroke_width = 0.;
+                n.stroke = [0; 4];
+            }
             next_id += 1;
         }
         // Bare draw.io groups have no editable shape. Keep the closest
@@ -1037,7 +1675,7 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
             simplified |= field(c, "parent")
                 .and_then(|id| indexed.get(id))
                 .is_some_and(|p| field(*p, "vertex") == Some("1"));
-            let edge_label_text = content(cell_label(c), st.get("html") == Some(&"1"));
+            let (edge_label_text, runs) = content(cell_label(c), st.get("html") == Some(&"1"));
             if !edge_label_text.trim().is_empty() {
                 let hidden_stroke = st.get("strokeColor") == Some(&"none");
                 let eff_text_op = st
@@ -1078,10 +1716,6 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                     || st
                         .get("fontSize")
                         .is_some_and(|v| num(v).ok() != Some(12.0))
-                    || (!hidden_stroke
-                        && st.get("fontColor").is_some_and(|v| {
-                            color(v) != st.get("strokeColor").and_then(|s| color(s))
-                        }))
                     || (!hidden_stroke && (eff_text_op - eff_stroke_op).abs() > 0.5)
                     || c.children()
                         .find(|n| tag(*n) == "mxGeometry")
@@ -1114,6 +1748,13 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                                 (0., 0.5) => Port::West,
                                 (1., 0.5) => Port::East,
                                 (0.5, 0.5) => Port::Center,
+                                // draw.io permits ports outside a shape, for example on a lifeline.
+                                (x, y)
+                                    if (x * b.w + b.x).abs() <= 100000.
+                                        && (y * b.h + b.y).abs() <= 100000. =>
+                                {
+                                    Port::Fraction(x.to_bits(), y.to_bits())
+                                }
                                 _ => bail!("unsupported anchor"),
                             }
                         } else if let Some((_, target)) = field(c, other).and_then(|v| ids.get(v)) {
@@ -1160,19 +1801,77 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 };
                 if let (Some(a), Some(b)) =
                     (anchor(from_node, from_point), anchor(to_node, to_point))
-                    && waypoints
-                        == crate::edit::curve_controls(
-                            a,
-                            b,
-                            from_node.is_some_and(|(_, p)| p.is_vertical()),
-                            to_node.is_some_and(|(_, p)| p.is_vertical()),
-                        )
                 {
-                    waypoints.clear();
+                    let vs = from_node.is_some_and(|(_, p)| p.is_vertical());
+                    let ve = to_node.is_some_and(|(_, p)| p.is_vertical());
+                    let cur = crate::edit::curve_controls(a, b, vs, ve);
+                    let legacy_c1 = if vs {
+                        (a.0, a.1 + (b.1 - a.1) * 0.5)
+                    } else {
+                        (a.0 + (b.0 - a.0) * 0.5, a.1)
+                    };
+                    let legacy_c2 = if ve {
+                        (b.0, b.1 - (b.1 - a.1) * 0.5)
+                    } else {
+                        (b.0 - (b.0 - a.0) * 0.5, b.1)
+                    };
+                    let near = |p: (f32, f32), q: (f32, f32)| {
+                        (p.0 - q.0).abs() <= 0.6 && (p.1 - q.1).abs() <= 0.6
+                    };
+                    if waypoints.len() == 2
+                        && ((near(waypoints[0], cur[0]) && near(waypoints[1], cur[1]))
+                            || (near(waypoints[0], legacy_c1) && near(waypoints[1], legacy_c2)))
+                    {
+                        waypoints.clear();
+                    }
                 }
             }
+            let rounded = match st.get("rounded").copied() {
+                Some("1") => Some(true),
+                Some("0") => Some(false),
+                _ => None,
+            };
+            let is_sleek = st.get("rosoomAutoCurve") == Some(&"1");
+            let mut st_stroke = edge_stroke(&st);
+            st_stroke.sleek = is_sleek;
+            if is_sleek {
+                if let Some(sz) = st_stroke.end_size {
+                    let expected =
+                        crate::arrow::sleek_drawio_marker_size(&st_stroke, st_stroke.end_kind);
+                    if (sz - expected).abs() <= 0.15 {
+                        st_stroke.end_size = None;
+                    }
+                }
+                if let Some(sz) = st_stroke.start_size {
+                    let expected =
+                        crate::arrow::sleek_drawio_marker_size(&st_stroke, st_stroke.start_kind);
+                    if (sz - expected).abs() <= 0.15 {
+                        st_stroke.start_size = None;
+                    }
+                }
+            }
+            let label_color = st.get("fontColor").and_then(|v| color(v)).map(|mut c| {
+                let op = st
+                    .get("textOpacity")
+                    .or_else(|| st.get("opacity"))
+                    .and_then(|v| num(v).ok());
+                if let Some(pct) = op {
+                    c[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+                }
+                c
+            });
+            let font_size = st
+                .get("fontSize")
+                .and_then(|v| num(v).ok())
+                .filter(|v| v.is_finite() && *v > 0.0 && *v <= 256.0);
             keys.insert(key_offset(c), format!("e{next_id}"));
             page.edges.push(DiagramEdge {
+                runs: runs.into(),
+                lost_formatting: false,
+                html_label: (st.get("html") == Some(&"1")).then(|| cell_label(c).into()),
+                local_from: None,
+                local_to: None,
+                local_waypoints: None,
                 group_id: editable_parent(c),
                 id: next_id,
                 from_node,
@@ -1182,10 +1881,24 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
                 waypoints,
                 label: edge_label_text,
                 rtl: direction(&st),
-                stroke: edge_stroke(&st),
+                label_color,
+                label_color_explicit: label_color.is_some(),
+                font_size,
+                font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
+                font_style: st
+                    .get("fontStyle")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0),
+                sleek: is_sleek,
+                stroke: st_stroke,
                 orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
+                elbow_vertical: (st.get("edgeStyle") == Some(&"elbowEdgeStyle")
+                    && !st.contains_key("exitX")
+                    && !st.contains_key("entryX"))
+                .then_some(st.get("elbow") == Some(&"vertical")),
                 layer,
                 curved: st.get("curved") == Some(&"1"),
+                rounded,
             });
             next_id += 1;
         }
@@ -1197,11 +1910,70 @@ pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
         page.origin = crate::preserve::Origin::capture(
             m,
             diagrams.next(),
-            crate::write::canonical_page(&page, pages.len())?,
+            crate::write::canonical_page(&page, pages.len(), false)?,
             keys,
         );
         pages.push(page);
         Ok(())
     })?;
     Ok((pages, simplified))
+}
+
+#[test]
+fn groups_accept_every_legacy_style_and_size() {
+    use crate::edit::DiagramSession;
+    let mut seed = 0xace5_u32;
+    let values = [
+        "0",
+        "-1",
+        "0.00000001",
+        "1",
+        "150",
+        "5000000",
+        "NaN",
+        "oops",
+        "99999999999",
+        "",
+    ];
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        values[(seed as usize >> 8) % values.len()]
+    };
+    let mut checked = 0;
+    for i in 0..256 {
+        let (w, h) = if i % 3 == 0 {
+            ("150", "150")
+        } else {
+            (next(), next())
+        };
+        let attrs = if i == 0 {
+            "fontSize=0;".to_owned()
+        } else {
+            format!(
+                "fontSize={};fontStyle={};strokeWidth={};rounded=1;absoluteArcSize=1;arcSize={};html={};opacity={};labelPosition={};",
+                next(),
+                next(),
+                next(),
+                next(),
+                next(),
+                next(),
+                next()
+            )
+        };
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="g" parent="1" style="group;{attrs}" vertex="1"><mxGeometry x="10" y="20" width="{w}" height="{h}" as="geometry"/></mxCell><mxCell id="child" parent="g" vertex="1" value="A"><mxGeometry x="30" y="15" width="60" height="40" as="geometry"/></mxCell></root></mxGraphModel>"#
+        );
+        if let Ok((legacy, _)) = editable_groups(xml.as_bytes(), false) {
+            checked += 1;
+            let current = DiagramSession::from_drawio(xml.as_bytes())
+                .unwrap_or_else(|e| panic!("{xml}: {e}"));
+            let page = &current.pages()[0];
+            let child = page.nodes.iter().find(|n| n.label == "A").unwrap();
+            assert_eq!(child.bounds, legacy[0].nodes[0].bounds);
+            if i % 3 == 0 {
+                assert!(page.nodes.iter().any(|n| n.group));
+            }
+        }
+    }
+    assert!(checked >= 200);
 }

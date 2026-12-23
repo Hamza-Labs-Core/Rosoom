@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: MPL-2.0
+use super::*;
+use arboard::{Clipboard, ImageData};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rosoom_core::{FILE_TOO_LARGE, MAX_DOCUMENT_BYTES};
+
+// Keep the native selection owner alive between copy and paste on Linux.
+thread_local! {static CLIPBOARD: RefCell<Option<Clipboard>> = const {RefCell::new(None)};}
+fn native<T>(op: impl FnOnce(&mut Clipboard) -> Result<T>) -> Result<T> {
+    CLIPBOARD.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            *slot = Some(Clipboard::new()?);
+        }
+        op(slot.as_mut().unwrap())
+    })
+}
+
+#[cfg(test)]
+thread_local! {static TEST_TEXT:RefCell<Option<String>>=const {RefCell::new(None)};}
+
+fn copy_text(xml: String) -> Result<()> {
+    #[cfg(test)]
+    if TEST_TEXT.with_borrow(Option::is_some) {
+        TEST_TEXT.set(Some(xml));
+        return Ok(());
+    }
+    native(|c| Ok(c.set_text(xml)?))
+}
+
+pub(super) fn can_paste() -> bool {
+    read_clipboard().is_ok_and(|doc| {
+        doc.pages()
+            .first()
+            .is_some_and(|p| !p.nodes.is_empty() || !p.edges.is_empty())
+    })
+}
+
+fn read_clipboard() -> Result<DiagramSession> {
+    #[cfg(test)]
+    if let Some(source) = TEST_TEXT.with_borrow(|text| text.as_deref().map(text_source)) {
+        return source;
+    }
+    native(|c| match c.get_text() {
+        Ok(s) if !s.is_empty() => text_source(&s),
+        _ => image_source(c.get_image()?),
+    })
+}
+
+fn text_source(input: &str) -> Result<DiagramSession> {
+    ensure!(input.len() <= MAX_DOCUMENT_BYTES, FILE_TOO_LARGE);
+    let text = input.trim();
+    let decoded;
+    let xml = if text.starts_with("%3C") || text.starts_with("%3c") {
+        decoded = percent_encoding::percent_decode_str(text).decode_utf8()?;
+        decoded.as_ref()
+    } else {
+        text
+    };
+    if xml.starts_with("<mxGraphModel") || xml.starts_with("<mxfile") || xml.starts_with("<?xml") {
+        return DiagramSession::from_drawio(xml.as_bytes());
+    }
+    ensure!(
+        !text.is_empty() && input.len() <= rosoom_core::edit::MAX_LABEL_BYTES,
+        "invalid clipboard text"
+    );
+    let mut doc = DiagramSession::new_blank(800., 600.)?;
+    let lines = input.lines().count().clamp(1, 24);
+    doc.add_node(
+        0,
+        NodeKind::TextBox,
+        Box2::new(0., 0., 240., (lines * 24 + 16) as f32),
+        input,
+    )?;
+    Ok(doc)
+}
+
+fn image_source(img: ImageData<'_>) -> Result<DiagramSession> {
+    let (w, h) = (img.width, img.height);
+    ensure!(
+        (1..=16384).contains(&w)
+            && (1..=16384).contains(&h)
+            && w * h <= 16_777_216
+            && img.bytes.len() == 4 * w * h,
+        "image limit"
+    );
+    let mut pix = rosoom_render::sk::Pixmap::new(w as u32, h as u32).context("picture")?;
+    for (dst, src) in pix
+        .pixels_mut()
+        .iter_mut()
+        .zip(img.bytes.as_chunks::<4>().0)
+    {
+        *dst = rosoom_render::sk::ColorU8::from_rgba(src[0], src[1], src[2], src[3]).premultiply();
+    }
+    let png = STANDARD.encode(pix.encode_png()?);
+    let scale = (480. / w.max(h) as f32).min(1.);
+    let (width, height) = ((w as f32 * scale).max(1.), (h as f32 * scale).max(1.));
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" vertex="1" parent="1" style="shape=image;aspect=fixed;image=data:image/png,{png};"><mxGeometry width="{width}" height="{height}" as="geometry"/></mxCell></root></mxGraphModel>"#
+    );
+    DiagramSession::from_drawio(xml.as_bytes())
+}
+
+impl Editor {
+    pub(super) fn transfer(&mut self, ui: &EditorWindow, cmd: Command) -> Result<()> {
+        ensure!(self.view.is_none(), "view only");
+        let page = self.page;
+        let layer = ui.get_layer() as usize;
+        let ids = &self.cursor.nodes;
+        let edge = self.cursor.edge;
+        let nodes = match cmd {
+            Command::Copy => return copy_text(self.active().clipboard_xml(ids, edge)?),
+            Command::Cut => {
+                self.session.cut_selection(page, ids, edge, copy_text)?;
+                self.cursor = Cursor::default();
+                return Ok(());
+            }
+            Command::Paste => {
+                let doc = read_clipboard()?;
+                let source = &doc.pages()[0];
+                let (x, y) = source
+                    .selection_bounds(&source.nodes.iter().map(|n| n.id).collect::<Vec<_>>())
+                    .map(|b| (b.x, b.y))
+                    .or_else(|| source.edges.first()?.from_point)
+                    .unwrap_or_default();
+                self.session.paste_page(
+                    page,
+                    layer,
+                    source,
+                    ui.get_paste_x() - x,
+                    ui.get_paste_y() - y,
+                )?
+            }
+            Command::Duplicate => {
+                self.session
+                    .duplicate_selection(page, layer, ids, edge, (20., 20.))?
+            }
+            Command::Group => vec![self.session.group_selection(page, ids)?],
+            Command::Ungroup => self.session.ungroup_selection(page, ids)?,
+            Command::SelectAll => self.active().selectable(),
+            _ => return self.command(cmd),
+        };
+        self.cursor = Cursor {
+            nodes,
+            ..Default::default()
+        };
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cut_paste_and_undo_between_windows_offline() {
+        i_slint_backend_testing::init_no_event_loop();
+        TEST_TEXT.set(Some(String::new()));
+        let a = editor(None).unwrap();
+        let b = editor(None).unwrap();
+        a.invoke_insert(0);
+        a.invoke_insert(1);
+        a.invoke_command(Command::SelectAll);
+        a.invoke_command(Command::Cut);
+        assert_eq!(a.get_nodes(), 0);
+        a.invoke_command(Command::Undo);
+        assert_eq!(a.get_nodes(), 2);
+        b.set_paste_x(37.);
+        b.set_paste_y(68.);
+        b.invoke_command(Command::Paste);
+        assert_eq!(b.get_nodes(), 2);
+        use slint::Model;
+        assert_eq!(
+            b.get_boxes().iter().map(|v| v.left).reduce(f32::min),
+            Some(37.)
+        );
+        b.invoke_command(Command::Undo);
+        assert_eq!(b.get_nodes(), 0);
+    }
+    #[test]
+    fn a_view_only_drawing_leaves_the_clipboard_alone() {
+        i_slint_backend_testing::init_no_event_loop();
+        let text = "Clipboard text";
+        TEST_TEXT.set(Some(text.into()));
+        assert!(editor(None).unwrap().invoke_can_paste());
+        let path = std::env::temp_dir().join(format!("rosoom-clip-{}.svg", std::process::id()));
+        std::fs::write(
+            &path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect width="40" height="30" fill="#123456"/></svg>"##,
+        )
+        .unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(ui.get_view_only());
+        assert!(!ui.invoke_can_paste());
+        for cmd in [
+            Command::SelectAll,
+            Command::Copy,
+            Command::Cut,
+            Command::Paste,
+            Command::Duplicate,
+            Command::Group,
+            Command::Ungroup,
+        ] {
+            ui.invoke_command(cmd);
+        }
+        assert_eq!(TEST_TEXT.with_borrow(Clone::clone).as_deref(), Some(text));
+        assert!(!ui.get_dirty() && ui.get_error().is_empty());
+        assert_eq!(ui.get_nodes(), 0);
+    }
+    #[test]
+    fn paste_raw_uri_text_and_picture_offline() {
+        let raw = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="طلب"><mxGeometry width="100" height="40" as="geometry"/></mxCell></root></mxGraphModel>"#;
+        let uri = percent_encoding::utf8_percent_encode(raw, percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+        for s in [raw, &uri] {
+            assert_eq!(text_source(s).unwrap().pages()[0].nodes[0].label, "طلب");
+        }
+        assert_eq!(
+            text_source("الطلب").unwrap().pages()[0].nodes[0].kind,
+            NodeKind::TextBox
+        );
+        let image = image_source(ImageData {
+            width: 8,
+            height: 8,
+            bytes: vec![255; 256].into(),
+        })
+        .unwrap();
+        let saved = write::write_drawio(&image).unwrap();
+        assert!(saved.contains("data:image/png,"));
+        assert_eq!(
+            DiagramSession::from_drawio(saved.as_bytes())
+                .unwrap()
+                .pages()[0]
+                .nodes
+                .len(),
+            1
+        );
+    }
+}

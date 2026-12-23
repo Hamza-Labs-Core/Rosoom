@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
-use nosos_text::{
-    Options, Span, Style,
-    ttf_parser::{GlyphId, OutlineBuilder},
-};
+use nosos_text::ttf_parser::{GlyphId, OutlineBuilder};
 
 /// Shared office text layout. Without `bundled-fonts`, register trusted font
 /// bytes with [`FontRegistry::register`] before laying out labels.
@@ -49,56 +46,13 @@ impl OutlineBuilder for Outline<'_> {
 }
 impl TextEngine for LocalText {
     fn layout(&self, t: &TextBox) -> Result<Vec<Item>> {
-        ensure!(t.size.is_finite() && t.size >= 1., "invalid text size");
-        let [l, top, r, bottom] = t.insets;
-        let b = Box2::new(
-            t.bounds.x + l,
-            t.bounds.y + top,
-            t.bounds.w - l - r,
-            t.bounds.h - top - bottom,
-        );
-        if b.w <= 0. || b.h <= 0. {
-            return Ok(vec![]);
-        }
-        let leading = t.size * 1.3;
-        let limit = (b.h / leading).ceil().clamp(1., 128.) as usize;
-        let source = &t.text[..t.text.floor_char_boundary(4096)];
-        let spans = [Span {
-            range: 0..source.len(),
-            style: Style {
-                size: t.size,
-                font: if t.font == "Alexandria" {
-                    nosos_text::FontRegistry::default().resolve(
-                        &t.font,
-                        if t.bold { 700 } else { 400 },
-                        t.italic,
-                    )
-                } else {
-                    nosos_text::Font::resolve(&t.font, t.bold, t.italic)
-                },
-                ..Default::default()
-            },
-        }];
-        let lines = nosos_text::layout(
-            source,
-            &spans,
-            Options {
-                max_lines: limit,
-                width: b.w,
-                eastern_digits: t.eastern_digits,
-                rtl: t.rtl,
-                ..Default::default()
-            },
-        )?;
-        let (cx, cy) = b.center();
-        let extra = (lines.len() as f32 - 1.) * leading;
-        let mut baseline = match t.anchor {
-            Anchor::Top => b.y + t.size,
-            Anchor::Middle => cy + t.size * 0.30 - extra * 0.5,
-            Anchor::Bottom => b.y + b.h - t.size * 0.25 - extra,
-        };
+        let lines = t.shaped_lines()?;
+        let b = t.content_box();
+        let cx = b.center().0;
+        let sizes = t.line_sizes(&lines);
+        let mut baseline = t.first_baseline(&sizes);
         let mut items = vec![];
-        for line in lines {
+        for (i, line) in lines.into_iter().enumerate() {
             let mut path = PathBuilder::new();
             let left = match t.align {
                 Align::Left => b.x,
@@ -108,18 +62,29 @@ impl TextEngine for LocalText {
             // One path for a whole line keeps hundreds of edges active on each
             // scanline. Split at spaces, and inside very long words.
             let mut count = 0;
-            let mut flush = |path: &mut PathBuilder| {
+            let mut ink = t.color;
+            let mut flush = |path: &mut PathBuilder, color| {
                 if let Some(path) = std::mem::replace(path, PathBuilder::new()).finish() {
                     items.push(Item::Shape(Shape {
                         role: PresetPathFill::Normal,
                         rule: rosoom_core::FillRule::Winding,
                         path,
-                        fill: Some(Fill::Solid(t.color)),
+                        fill: Some(Fill::Solid(color)),
                         stroke: None,
                     }))
                 }
             };
             for glyph in line.glyphs {
+                let mut color = glyph
+                    .span
+                    .and_then(|i| t.runs.get(i))
+                    .and_then(|r| r.color)
+                    .unwrap_or(t.color);
+                color[3] = t.color[3];
+                if color != ink {
+                    flush(&mut path, ink);
+                    ink = color;
+                }
                 let face = glyph.font.try_face().context("no fonts registered")?;
                 let mut outline = Outline {
                     path: &mut path,
@@ -133,11 +98,20 @@ impl TextEngine for LocalText {
                 count += 1;
                 if count >= 48 || (space && count >= 8) {
                     count = 0;
-                    flush(&mut path)
+                    flush(&mut path, ink)
                 }
             }
-            flush(&mut path);
-            baseline += leading;
+            flush(&mut path, ink);
+            if t.underline && line.width > 0. {
+                let y = baseline + t.size * 0.1;
+                path.move_to(left, y);
+                path.line_to(left + line.width, y);
+                path.line_to(left + line.width, y + t.size * 0.06);
+                path.line_to(left, y + t.size * 0.06);
+                path.close();
+                flush(&mut path, ink);
+            }
+            baseline += sizes.get(i + 1).copied().unwrap_or(t.size) * 1.3;
         }
         Ok(items)
     }

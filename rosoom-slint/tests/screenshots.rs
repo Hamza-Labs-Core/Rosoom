@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Screenshots of the editor and the viewer, drawn by the software renderer
+//! Screenshots of the window, drawn by the software renderer
 //! without opening a window:
 //!
 //! `ROSOOM_SHOTS=<folder> cargo test -p rosoom-slint --test screenshots -- --ignored`
 //!
 //! Arabic and English, dark and light, and a tooltip on a toolbar button.
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
-use rosoom_slint::{Gesture, editor, viewer};
+use rosoom_slint::{EditorWindow, Gesture, editor, finish_painting};
 use slint::platform::WindowEvent;
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize};
+use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
 use std::{path::Path, time::Duration};
 
-fn save(ui: &impl ComponentHandle, path: &Path) {
+fn save(ui: &EditorWindow, path: &Path) {
+    save_checked(ui, path, || {});
+}
+
+fn save_checked(ui: &EditorWindow, path: &Path, check: impl FnOnce()) {
     capture(ui, path);
     let name = path.file_stem().unwrap().to_str().unwrap();
     if name.starts_with("editor-") {
@@ -26,13 +30,15 @@ fn save(ui: &impl ComponentHandle, path: &Path) {
             size: double.to_logical(2.),
         });
         capture(ui, &path.with_file_name(format!("{name}@2x.png")));
+        check();
         window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1. });
         window.set_size(size);
     }
 }
 
-fn capture(ui: &impl ComponentHandle, path: &Path) {
+fn capture(ui: &EditorWindow, path: &Path) {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+    finish_painting(ui);
     let shot = ui.window().take_snapshot().expect("snapshot");
     assert_eq!(
         PhysicalSize::new(shot.width(), shot.height()),
@@ -81,14 +87,7 @@ fn screenshots() {
     };
     let dir = Path::new(&dir);
     std::fs::create_dir_all(dir).unwrap();
-    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions {
-            mock_time: true,
-            threading: false,
-            renderer_name: Some("software".into()),
-        },
-    )))
-    .unwrap();
+    init_renderer();
     // Tests run in the crate folder; the example drawing is in the repository.
     std::env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap();
 
@@ -135,9 +134,14 @@ fn screenshots() {
                 } else {
                     277.
                 });
-                save(
+                save_checked(
                     &ui,
                     &dir.join(format!("editor-{locale}{detail}-{theme}.png")),
+                    || {
+                        if detail_view && !dark && !rtl {
+                            check_detail_pixels(&ui);
+                        }
+                    },
                 );
             }
             ui.invoke_fit();
@@ -183,16 +187,527 @@ fn screenshots() {
         ui.window().dispatch_event(WindowEvent::PointerExited);
         ui.hide().unwrap();
     }
-    let doc = rosoom_core::parse(include_bytes!("../../docs/example.drawio")).unwrap();
-    let ui = viewer(doc).unwrap();
-    ui.window().set_size(PhysicalSize::new(1440, 900));
-    ui.show().unwrap();
-    for (name, dark) in [("ar-dark", true), ("ar-light", false)] {
-        ui.set_dark(dark);
-        save(&ui, &dir.join(format!("viewer-{name}.png")));
+}
+
+#[path = "support/view_only.rs"]
+mod view_only;
+
+/// A drawing that is view only, the question about its links, and opening
+/// another file.
+fn view_only_and_open(locale: &str, rtl: bool, file: &str, name: &str) {
+    let Some(dir) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&dir);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    let viewed = dir.join(name);
+    std::fs::write(&viewed, view_only::drawing(rtl, view_only::LINK)).unwrap();
+    for (theme, dark) in [("dark", true), ("light", false)] {
+        let shot = |ui: &rosoom_slint::EditorWindow, state: &str| {
+            save(
+                ui,
+                &dir.join(format!("editor-{state}-{locale}-{theme}.png")),
+            );
+        };
+        let window = |path: &Path| {
+            let ui = editor(Some(path)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if dark {
+                ui.invoke_toggle_theme();
+            }
+            ui
+        };
+        let ui = window(&viewed);
+        assert!(ui.get_view_only());
+        shot(&ui, "view-only");
+        ui.window().set_size(PhysicalSize::new(1024, 700));
+        shot(&ui, "view-only-compact");
+        ui.window().set_size(PhysicalSize::new(1440, 900));
+        ui.set_link_prompt(ui.invoke_link_at(100., 100.));
+        shot(&ui, "link");
+        ui.hide().unwrap();
+
+        let edited = if dark {
+            docs.clone()
+        } else {
+            docs.join("light")
+        };
+        let ui = window(&edited.join(file));
+        ElementHandle::find_by_accessible_label(&ui, if rtl { "ملف" } else { "File" })
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+        shot(&ui, "open-menu");
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Escape.into(),
+        });
+        ui.invoke_insert(1);
+        ui.invoke_open_document();
+        shot(&ui, "open-question");
+        ui.set_confirm_close(false);
+        let bad = dir.join(format!("letter-{locale}.drawio"));
+        std::fs::write(&bad, "not a drawing").unwrap();
+        ui.invoke_open_file(bad.to_str().unwrap().into());
+        std::fs::remove_file(bad).unwrap();
+        shot(&ui, "open-failed");
+        // The two questions of a save.
+        ui.set_error("".into());
+        ui.set_save_warning(
+            if rtl {
+                "سيفقد النص الذي عدّلته تنسيقه."
+            } else {
+                "The text you edited will lose its formatting."
+            }
+            .into(),
+        );
+        ui.invoke_focus_editor();
+        shot(&ui, "save-replace");
+        ui.set_save_warning("".into());
+        ui.hide().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(file);
+        let now = std::fs::read(edited.join(file)).unwrap();
+        maktab_kit::store::simulate_interrupted(&path, &now, b"before").unwrap();
+        let ui = window(&path);
+        // The window opens in Arabic. Ask again in the language of the picture.
+        let document = maktab_kit::store::Document::from_input(&path, now.clone());
+        std::fs::remove_dir_all(folder.path()).unwrap();
+        std::fs::create_dir(folder.path()).unwrap();
+        maktab_kit::store::simulate_interrupted(&path, &now, b"before").unwrap();
+        let found = document.take_recovery(rtl).unwrap();
+        ui.invoke_offer_recovered(found.message(rtl).into());
+        shot(&ui, "save-recovered");
+        ui.hide().unwrap();
     }
-    if hover(&ui, &["تكبير العرض", "+"]) {
-        save(&ui, &dir.join("viewer-ar-light-tooltip.png"));
+    std::fs::remove_file(viewed).unwrap();
+}
+
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn view_only_and_open_in_arabic() {
+    view_only_and_open("ar", true, "اعتماد_العقود.drawio", "الطلبات.drawio");
+}
+
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn view_only_and_open_in_english() {
+    view_only_and_open("en", false, "Contract_approval.drawio", "Orders.drawio");
+}
+
+// Compare the actual composited title and subtitle with a native-resolution
+// direct render. Exclude the selection overlay and rounded corners.
+fn check_detail_pixels(ui: &rosoom_slint::EditorWindow) {
+    use rosoom_core::{Transform, edit::DiagramSession};
+    let session =
+        DiagramSession::from_drawio(include_bytes!("../../docs/light/Contract_approval.drawio"))
+            .unwrap();
+    let page = session.pages()[0].lower().unwrap();
+    let scale = 1.924 * 2.;
+    let (left, top) = (
+        (412_f32 * scale).round() as i32,
+        (234_f32 * scale).round() as i32,
+    );
+    let (w, h) = (710, 250);
+    let direct = rosoom_render::render_surface(
+        &page,
+        w,
+        h,
+        Transform::from_row(scale, 0., 0., scale, -(left as f32), -(top as f32)),
+        &rosoom_render::LocalText,
+        &|| false,
+        true,
+    )
+    .unwrap();
+    let shot = ui.window().take_snapshot().unwrap();
+    let x = ((ui.get_sheet_x() * 2.).round() as i32 + left) as usize;
+    let y = ((ui.get_sheet_y() * 2.).round() as i32 + top) as usize;
+    let mut mismatches = 0;
+    let mut ink = 0;
+    for (i, pixel) in direct.pixmap.pixels().iter().enumerate() {
+        let index = (y + i / w as usize) * shot.width() as usize + x + i % w as usize;
+        let actual = shot.as_slice()[index];
+        ink += usize::from(pixel.red() < 180);
+        mismatches += usize::from(
+            actual.r.abs_diff(pixel.red()) > 3
+                || actual.g.abs_diff(pixel.green()) > 3
+                || actual.b.abs_diff(pixel.blue()) > 3,
+        );
     }
-    ui.hide().unwrap();
+    assert!(
+        ink > 1000 && mismatches < ink / 100,
+        "{mismatches} pixels differ for {ink} ink pixels"
+    );
+}
+
+#[path = "../../rosoom-core/tests/support/labels.rs"]
+mod labels;
+
+fn init_renderer() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
+    )))
+    .unwrap();
+}
+
+#[test]
+#[ignore = "writes the offline cloud panel previews"]
+fn cloud_panel() {
+    use rosoom_core::edit::DiagramSession;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    let work = dir.join(format!("cloud-{}", std::process::id()));
+    std::fs::create_dir(&work).unwrap();
+    init_renderer();
+    for (locale, rtl, file, source) in [
+        (
+            "ar",
+            true,
+            "الطلبات.drawio",
+            include_str!("../../docs/orders-ar.drawio"),
+        ),
+        (
+            "en",
+            false,
+            "Orders.drawio",
+            include_str!("../../docs/orders-en.drawio"),
+        ),
+    ] {
+        let drawing = source
+            .replace("value=\"بوابة الدخول\"", "value=\"Ingress\"")
+            .replace("value=\"خدمة الطلبات\"", "value=\"Service\"")
+            .replace("value=\"النشر\"", "value=\"Deployment\"");
+        let doc = DiagramSession::from_drawio(drawing.as_bytes()).unwrap();
+        let (x, y) = doc.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.label == "Pod 01")
+            .unwrap()
+            .bounds
+            .center();
+        let path = work.join(file);
+        std::fs::write(&path, drawing).unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        ui.window().set_size(PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
+        ui.set_rtl(rtl);
+        ui.invoke_pointer(Gesture::Down, x, y, false);
+        ui.invoke_pointer(Gesture::Up, x, y, false);
+        assert_eq!(ui.get_selection().label.as_str(), "Pod 01");
+        ui.set_cloud_open(true);
+        // The editor registers its Alexandria faces at startup. Verify the actual
+        // capture document here as well as the unmodified files in render tests.
+        let issues = labels::label_issues(&doc);
+        assert!(issues.is_empty(), "{}", issues.join("\n"));
+        // Keep both outer borders visible in the 900 px canvas.
+        ui.set_zoom(0.75);
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            for (view, filter, query, provider) in [
+                ("bundled", 0, "", -1),
+                ("search", 1, "kubernetes", -1),
+                ("aws", 2, "", -1),
+                ("terms", 2, "", 0),
+            ] {
+                ui.set_provider(provider);
+                ui.set_cloud_filter(filter);
+                ui.set_cloud_query(Default::default());
+                ui.invoke_search_cloud(Default::default());
+                if !query.is_empty() {
+                    for c in query.chars() {
+                        ui.window()
+                            .dispatch_event(WindowEvent::KeyPressed { text: c.into() });
+                        ui.window()
+                            .dispatch_event(WindowEvent::KeyReleased { text: c.into() });
+                    }
+                    assert_eq!(ui.get_cloud_query().as_str(), query);
+                }
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-cloud-{view}-{theme}.png")),
+                );
+            }
+        }
+        ui.hide().unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+    std::fs::remove_dir(work).unwrap();
+}
+
+#[test]
+#[ignore = "writes bilingual layout and theme previews"]
+fn design45() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("ar", true, "اعتماد_العقود.drawio"),
+        ("en", false, "Contract_approval.drawio"),
+    ] {
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(if dark { "../docs" } else { "../docs/light" })
+                .join(name);
+            let ui = editor(Some(&path)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1110, 609));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            for (theme, tools) in [
+                (false, &["ltr", "rtl", "top", "tree", "org"][..]),
+                (true, &["cyan", "indigo", "emerald"][..]),
+            ] {
+                ui.invoke_open_design(theme);
+                for (i, tool) in tools.iter().enumerate() {
+                    ui.invoke_preview_design(i as i32, dark);
+                    assert!(
+                        ui.get_design_message().is_empty(),
+                        "{}",
+                        ui.get_design_message()
+                    );
+                    capture(&ui, &dir.join(format!("{locale}-{mode}-{tool}.png")));
+                }
+                ui.invoke_close_design();
+            }
+            capture(&ui, &dir.join(format!("{locale}-{mode}-editor.png")));
+            ui.hide().unwrap();
+        }
+    }
+}
+
+#[test]
+fn design_layout_labels_clear_ink() {
+    use rosoom_core::{edit::DiagramSession, layout::Layout::*};
+    let mut errors = vec![];
+    for bytes in [
+        include_bytes!("../../docs/Contract_approval.drawio").as_slice(),
+        include_bytes!("../../docs/اعتماد_العقود.drawio").as_slice(),
+    ] {
+        for layout in [LeftToRight, RightToLeft, TopDown, Tree, Organization] {
+            let mut doc = DiagramSession::from_drawio(bytes).unwrap();
+            doc.auto_layout(0, layout).unwrap();
+            if matches!(layout, LeftToRight | RightToLeft) {
+                use rosoom_core::Item;
+                let mut layer = doc.pages()[0].lower().unwrap();
+                layer.background = None;
+                let items = std::mem::take(&mut layer.items);
+                for pair in items.windows(2) {
+                    if let [Item::Connector { stroke, .. }, Item::Text(t)] = pair
+                        && t.text == "نعم"
+                    {
+                        layer.items = vec![pair[1].clone()];
+                        let ink =
+                            rosoom_render::ink_bounds(&layer, &rosoom_render::LocalText).unwrap();
+                        let gap = stroke.label_gap.unwrap();
+                        assert!(
+                            ink.left() - gap.x >= 4. && gap.x + gap.w - ink.right() >= 4.,
+                            "{ink:?} {gap:?}"
+                        );
+                    }
+                }
+            }
+            for issue in labels::label_issues(&doc) {
+                errors.push(format!("{layout:?} {issue}"));
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+#[ignore = "writes bilingual shape library previews"]
+fn shape_library() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            if !dark {
+                file.push("light");
+            }
+            let ui = editor(Some(&file.join(name))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let x = if rtl { 816. } else { 194. };
+            ui.invoke_pointer(Gesture::Down, x, 100., false);
+            ui.invoke_pointer(Gesture::Up, x, 100., false);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-shapes-compact-{theme}.png")),
+            );
+            ui.invoke_show_library(true);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-shapes-{theme}.png")),
+            );
+            let q = if rtl { "مخطط" } else { "flowchart" };
+            for c in q.chars() {
+                ui.window()
+                    .dispatch_event(WindowEvent::KeyPressed { text: c.into() });
+                ui.window()
+                    .dispatch_event(WindowEvent::KeyReleased { text: c.into() });
+            }
+            assert_eq!(ui.get_shape_query().as_str(), q);
+            assert!(ui.get_shape_tiles().row_count() >= 8);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-shapes-search-{theme}.png")),
+            );
+            let miss = if rtl {
+                "خريطة القمر"
+            } else {
+                "Moon map"
+            };
+            ui.set_shape_query(miss.into());
+            ui.invoke_search_shapes(miss.into());
+            assert_eq!(ui.get_shape_tiles().row_count(), 0);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-shapes-empty-{theme}.png")),
+            );
+            ui.hide().unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "writes offline selection and clipboard previews"]
+fn selection_tools() {
+    use slint::platform::PointerEventButton;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            if !dark {
+                file.push("light");
+            }
+            let ui = editor(Some(&file.join(name))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let reflect = |x: f32| if rtl { 1010. - x } else { x };
+            ui.invoke_pointer(Gesture::Down, reflect(60.), 36., false);
+            ui.invoke_pointer(Gesture::Drag, reflect(642.), 166., false);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-marquee-{theme}.png")),
+            );
+            ui.invoke_pointer(Gesture::Up, reflect(642.), 166., false);
+            assert_eq!(ui.get_boxes().row_count(), 2);
+            ui.on_can_paste(|| false);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-multiple-{theme}.png")),
+            );
+            ui.invoke_pointer(Gesture::Down, reflect(194.), 100., false);
+            ui.invoke_pointer(Gesture::Drag, reflect(194.), 191., false);
+            assert!(ui.get_guide_y() >= 0.);
+            assert!(ui.get_drag_art().size().width > 0);
+            assert!(ui.get_selection().top > 140.);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-guides-{theme}.png")),
+            );
+            ui.invoke_pointer(Gesture::Cancel, 0., 0., false);
+            let position = LogicalPosition::new(
+                ui.get_sheet_x() + reflect(258.) * ui.get_scale(),
+                ui.get_sheet_y() + 121. * ui.get_scale(),
+            );
+            let button = PointerEventButton::Right;
+            ui.window()
+                .dispatch_event(WindowEvent::PointerMoved { position });
+            ui.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            ui.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            assert_eq!(ui.get_boxes().row_count(), 2);
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-clipboard-{theme}.png")),
+            );
+            ui.hide().unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "writes bilingual starter gallery previews at 2x"]
+fn gallery_window() {
+    use slint::Model;
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    for (locale, rtl) in [("en", false), ("ar", true)] {
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.show().unwrap();
+            let window = ui.window();
+            let size = PhysicalSize::new(2220, 1218);
+            window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+            window.set_size(size);
+            window.dispatch_event(WindowEvent::Resized {
+                size: size.to_logical(2.),
+            });
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            ui.invoke_open_templates();
+            capture(&ui, &dir.join(format!("{locale}-{mode}-picker.png")));
+            for t in rosoom_core::templates::BUILTINS {
+                let title = if rtl { t.arabic } else { t.english };
+                let card = ui
+                    .get_template_cards()
+                    .iter()
+                    .find(|c| c.title == title)
+                    .unwrap();
+                assert!(card.art.size().width > 0);
+                ui.invoke_choose_template(card.index, true);
+                assert!(!ui.get_templates_open() && ui.get_dirty());
+                assert_eq!(
+                    ui.get_nodes() as usize,
+                    t.instantiate(rtl, dark).unwrap().pages()[0].nodes.len()
+                );
+                capture(&ui, &dir.join(format!("{locale}-{mode}-{}.png", t.id)));
+                ui.invoke_open_templates();
+            }
+            ui.hide().unwrap();
+        }
+    }
 }

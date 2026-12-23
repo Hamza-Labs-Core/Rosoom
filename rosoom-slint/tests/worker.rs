@@ -1,65 +1,90 @@
 // SPDX-License-Identifier: MPL-2.0
-use rosoom_core::{Page, parse};
-use rosoom_slint::viewer;
-use slint::{ComponentHandle, Timer, TimerMode};
-use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
+//! The zoom worker of the window with a drawing that is view only.
+use rosoom_slint::{EditorWindow, editor};
+use slint::{ComponentHandle, Model, Timer, TimerMode};
+use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
-#[test]
-fn worker_keeps_previous_page_on_error_and_fits_on_success() {
-    i_slint_backend_testing::init_integration_test_with_system_time();
-    let mut d = parse(include_bytes!("../../docs/example.drawio")).unwrap();
-    d.pages.push(Page::new("bad", 0., 0.));
-    let window = viewer(d).unwrap();
-    assert_eq!(window.get_sheet_height(), 0.);
-    let phase = std::rc::Rc::new(Cell::new(0));
-    let state = phase.clone();
-    let weak = window.as_weak();
-    let timer = Timer::default();
-    let start = Instant::now();
+#[path = "support/view_only.rs"]
+mod view_only;
+
+/// Run the event loop until the picture on screen is the wanted one.
+fn painted(ui: &EditorWindow) {
+    let done = Rc::new(Cell::new(false));
+    let (seen, weak, timer) = (done.clone(), ui.as_weak(), Timer::default());
     timer.start(TimerMode::Repeated, Duration::from_millis(20), move || {
         let ui = weak.unwrap();
-        if start.elapsed() > Duration::from_secs(15) {
+        if !ui.get_zoom_preview() && ui.get_painted_scale() == ui.get_raster_scale() {
+            seen.set(true);
             slint::quit_event_loop().unwrap();
-            return;
-        }
-        match state.get() {
-            0 if ui.get_frame().size().width > 0 => {
-                ui.invoke_scroll(1., 0., 0.);
-                ui.set_status("old error".into());
-                ui.invoke_request_detail(0., 0., 900., 485., 500., 400.);
-                state.set(4);
-            }
-            4 if ui.get_detail().size().width > 0 => {
-                assert!(ui.get_status().is_empty(), "stale detail status");
-                ui.invoke_scroll(1., 0., 0.);
-                assert!(ui.get_detail().size().width > 0, "detail cleared on zoom");
-                ui.set_status("old detail error".into());
-                ui.invoke_fit();
-                assert!(ui.get_status().is_empty());
-                assert_eq!(ui.get_detail().size().width, 0);
-                ui.invoke_scroll(1., 0., 0.);
-                ui.invoke_request_page(2);
-                state.set(1);
-            }
-            1 if !ui.get_status().is_empty() => {
-                assert_eq!(ui.get_page(), 0);
-                assert_eq!(ui.get_zoom(), 1.25);
-                ui.invoke_request_page(0);
-                ui.invoke_request_page(1);
-                state.set(2);
-            }
-            2 if ui.get_page() == 1 => {
-                assert_eq!(ui.get_zoom(), 1.);
-                assert!(ui.get_status().is_empty());
-                state.set(3);
-                slint::quit_event_loop().unwrap();
-            }
-            _ => (),
         }
     });
-    window.run().unwrap();
-    assert_eq!(phase.get(), 3, "worker stalled");
+    let limit = Timer::default();
+    limit.start(TimerMode::SingleShot, Duration::from_secs(20), || {
+        let _ = slint::quit_event_loop();
+    });
+    slint::run_event_loop().unwrap();
+    assert!(done.get(), "worker stalled");
+}
+
+#[test]
+fn a_viewed_page_stays_on_screen_until_the_next_picture_is_ready() {
+    i_slint_backend_testing::init_integration_test_with_system_time();
+    let file = std::env::temp_dir().join(format!("rosoom-worker-{}.drawio", std::process::id()));
+    std::fs::write(&file, view_only::drawing(false, "")).unwrap();
+    let ui = editor(Some(&file)).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert!(ui.get_view_only());
+    ui.window().set_size(slint::PhysicalSize::new(1024, 700));
+    ui.show().unwrap();
+    // Opening does not wait for the picture, and the event loop delivers it.
+    assert_eq!(ui.get_tiles().row_count(), 0);
+    assert!(ui.get_zoom_preview());
+    painted(&ui);
+    assert!(ui.get_tiles().row_count() > 0);
+    // The jump keeps the old pixels, enlarged, until the sharp ones arrive.
+    ui.set_zoom(3.);
+    ui.invoke_refresh_view();
+    let old = ui.get_tiles();
+    ui.invoke_pan_view(-400., 0.);
+    assert!(ui.get_zoom_preview());
+    assert!(old == ui.get_tiles());
+    painted(&ui);
+    assert!(old != ui.get_tiles());
+    assert_eq!(ui.get_painted_scale(), ui.get_raster_scale());
+
+    // Another page fits the window.
+    let last = ui.get_tiles();
+    ui.invoke_switch_page(1);
+    assert_eq!(ui.get_page(), 1);
+    assert!(last == ui.get_tiles(), "the last picture stays meanwhile");
+    // Pages chosen quickly: only the picture of the last one is shown.
+    ui.invoke_switch_page(2);
+    ui.invoke_switch_page(1);
+    painted(&ui);
+    let second = ui.get_tiles();
+    assert!(last != second && ui.get_error().is_empty());
+    assert_eq!(ui.get_painted_scale(), ui.get_raster_scale());
+
+    // A new size of the window keeps the picture too.
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.invoke_refresh_view();
+    assert!(ui.get_zoom_preview() && second == ui.get_tiles());
+    painted(&ui);
+    assert!(second != ui.get_tiles());
+
+    // A picture that is late does not cover a diagram opened meanwhile.
+    ui.invoke_switch_page(0);
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/Contract_approval.drawio");
+    ui.invoke_open_file(example.to_str().unwrap().into());
+    assert!(!ui.get_view_only());
+    let diagram = ui.get_tiles();
+    let weak = ui.as_weak();
+    Timer::single_shot(Duration::from_secs(2), move || {
+        assert!(weak.unwrap().get_nodes() > 0);
+        slint::quit_event_loop().unwrap();
+    });
+    slint::run_event_loop().unwrap();
+    ui.set_zoom_preview(false);
+    assert!(diagram == ui.get_tiles());
+    ui.hide().unwrap();
 }

@@ -24,8 +24,10 @@ impl PartialEq for Origin {
 struct Source {
     model: String,
     diagram_attrs: String,
+    compressed: Option<String>,
     before: String,
     keys: HashMap<usize, String>,
+    node_ids: HashSet<u64>,
 }
 type Edits = Vec<(Range<usize>, String)>;
 fn apply(source: &str, mut changes: Edits) -> Result<String> {
@@ -78,6 +80,11 @@ fn style_parts(style: &str) -> BTreeMap<&str, &str> {
         .collect()
 }
 fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
+    if old.attribute("style") == new.attribute("style")
+        && old.attribute("value") == new.attribute("value")
+    {
+        return;
+    }
     let input = cell.attribute("style").unwrap_or_default();
     let a = style_parts(old.attribute("style").unwrap_or_default());
     let b = style_parts(new.attribute("style").unwrap_or_default());
@@ -87,6 +94,11 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
         .filter(|k| a.get(*k) != b.get(*k))
         .map(|&k| (k, b.get(k).copied()))
         .collect();
+    if cell.has_attribute("locked")
+        && let Some(&Some(v)) = delta.get("locked")
+    {
+        attribute(changes, cell, "locked", Some(v));
+    }
     if old.attribute("value") != new.attribute("value")
         && style_parts(input).get("html") == Some(&"1")
         && b.get("html") != Some(&"1")
@@ -209,10 +221,11 @@ fn append_children(changes: &mut Edits, n: Node, xml: &str) -> Result<()> {
     Ok(())
 }
 impl Origin {
-    pub(crate) fn same_source(&self, other: &Self) -> bool {
-        matches!((&self.0, &other.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+    pub(crate) fn contains_node(&self, id: u64) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|source| source.node_ids.contains(&id))
     }
-
     pub(crate) fn capture(
         model: Node,
         diagram: Option<Node>,
@@ -229,11 +242,32 @@ impl Origin {
         Self(Some(Arc::new(Source {
             model: raw(model).into(),
             diagram_attrs: attrs,
+            compressed: diagram
+                .filter(|d| {
+                    d.first_element_child().is_none()
+                        && d.text().is_some_and(|s| !s.trim_start().starts_with('<'))
+                })
+                .map(|d| raw(d).to_owned()),
             before,
+            node_ids: keys
+                .values()
+                .filter_map(|k| k.strip_prefix('n')?.parse().ok())
+                .collect(),
             keys,
         })))
     }
 
+    /// Preserve the entire original wrapper and payload without recompressing.
+    pub(crate) fn unchanged_compressed(&self, generated: &str) -> Option<&str> {
+        let source = self.0.as_ref()?;
+        source
+            .compressed
+            .as_deref()
+            .filter(|_| source.before == generated)
+    }
+    pub(crate) fn should_compress(&self, bytes: usize) -> bool {
+        bytes > 512 * 1024 && self.0.as_ref().is_none_or(|s| s.compressed.is_some())
+    }
     pub(crate) fn write(&self, generated: &str, out: &mut String) -> Result<()> {
         let Some(source) = self.0.as_ref() else {
             out.push_str(generated);
