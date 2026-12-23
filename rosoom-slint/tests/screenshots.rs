@@ -655,6 +655,118 @@ fn all_shapes() {
     }
 }
 
+/// A small sequence diagram as draw.io writes it.
+fn sequence(ar: bool) -> String {
+    let word = |en: &'static str, name: &'static str| if ar { name } else { en };
+    let life = "shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;outlineConnect=0;fillColor=#DAE8FC;strokeColor=#6C8EBF;";
+    let bar =
+        "html=1;points=[];perimeter=orthogonalPerimeter;fillColor=#FFFFFF;strokeColor=#6C8EBF;";
+    let call = "html=1;verticalAlign=bottom;endArrow=block;edgeStyle=sequenceEdgeStyle;curved=0;rounded=0;";
+    let answer = "html=1;verticalAlign=bottom;endArrow=open;dashed=1;endSize=8;edgeStyle=elbowEdgeStyle;elbow=vertical;";
+    let mut cells = String::new();
+    let mut shape = |id: &str, parent: &str, style: &str, name: &str, b: [i32; 4]| {
+        let [x, y, w, h] = b;
+        cells += &format!(
+            r#"<mxCell id="{id}" value="{name}" style="{style}" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+        );
+    };
+    shape(
+        "a",
+        "1",
+        life,
+        word("Customer", "العميل"),
+        [60, 40, 120, 440],
+    );
+    shape("b", "1", life, word("Shop", "المتجر"), [320, 40, 120, 440]);
+    shape("c", "1", life, word("Bank", "البنك"), [580, 40, 120, 440]);
+    // As draw.io 20 wrote it: the name stands below the figure.
+    let actor = "shape=umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=36;outlineConnect=0;fillColor=#DAE8FC;strokeColor=#6C8EBF;";
+    shape(
+        "d",
+        "1",
+        actor,
+        word("Web customer", "عميل الموقع"),
+        [730, 40, 20, 440],
+    );
+    shape("p", "a", bar, "", [55, 70, 10, 330]);
+    shape("q", "b", bar, "", [55, 90, 10, 290]);
+    shape("r", "c", bar, "", [55, 200, 10, 90]);
+    shape("s", "b", bar, "", [60, 145, 10, 35]);
+    for (id, style, ends, name, y) in [
+        (
+            "1",
+            call,
+            ("p", "q"),
+            word("Place order", "إرسال الطلب"),
+            Some(150),
+        ),
+        (
+            "2",
+            call,
+            ("q", "s"),
+            word("Check stock", "فحص المخزون"),
+            None,
+        ),
+        ("3", call, ("q", "r"), word("Pay", "الدفع"), Some(260)),
+        ("4", answer, ("r", "q"), word("Paid", "تم الدفع"), Some(310)),
+        (
+            "5",
+            answer,
+            ("q", "p"),
+            word("Confirmation", "تأكيد"),
+            Some(390),
+        ),
+    ] {
+        let at = match y {
+            Some(y) => format!(r#"<mxPoint x="250" y="{y}"/>"#),
+            None => r#"<mxPoint x="420" y="175"/><mxPoint x="420" y="195"/>"#.into(),
+        };
+        // The text of a loop stands beside it.
+        let side = if y.is_none() {
+            "align=left;verticalAlign=middle;"
+        } else {
+            ""
+        };
+        cells += &format!(
+            r#"<mxCell id="m{id}" value="{name}" style="{style}{side}" edge="1" parent="1" source="{}" target="{}"><mxGeometry relative="1" as="geometry"><Array as="points">{at}</Array></mxGeometry></mxCell>"#,
+            ends.0, ends.1
+        );
+    }
+    format!(
+        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="800" pageHeight="520"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+    )
+}
+
+#[test]
+#[ignore = "writes sequence diagrams"]
+fn sequence_diagram() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl) in [("en", false), ("ar", true)] {
+        let file = std::env::temp_dir().join(format!("rosoom-sequence-{locale}.drawio"));
+        std::fs::write(&file, sequence(rtl)).unwrap();
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(Some(&file)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            ui.set_rtl(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            save(
+                &ui,
+                &dir.join(format!("editor-{locale}-sequence-{theme}.png")),
+            );
+            ui.hide().unwrap();
+        }
+        std::fs::remove_file(&file).unwrap();
+    }
+}
+
 #[test]
 #[ignore = "writes bilingual shape library previews"]
 fn shape_library() {

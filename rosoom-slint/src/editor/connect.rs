@@ -1153,7 +1153,7 @@ impl Editor {
                 (if rtl {
                     "شكل بلا تسمية"
                 } else {
-                    "unlabelled shape"
+                    "unlabeled shape"
                 })
                 .into()
             })
