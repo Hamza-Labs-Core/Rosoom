@@ -25,6 +25,8 @@ export struct RasterTile { left:int, top:int, art:image }
 export struct Crop { left:int, top:int, w:int, h:int }
 export struct BoxView { left: float, top: float, w: float, h: float, angle: float }
 export struct PointView { x: float, y: float, length: float, angle: float }
+// A line on the page, and the box around it.
+export struct LineView { commands: string, box: BoxView }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
     multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
@@ -251,6 +253,31 @@ component Inspector inherits Rectangle {
             }
         }
     }
+}
+
+// A line of the page over the stage. A path is used because the software
+// renderer does not turn rectangles. It covers only the part that shows.
+component PageLine inherits Path {
+    in property <LineView> line;
+    in property <float> zoom;
+    in property <length> page-x;
+    in property <length> page-y;
+    in property <length> room-width;
+    in property <length> room-height;
+    property <length> left: self.page-x + self.line.box.left * self.zoom * 1px - 8px;
+    property <length> top: self.page-y + self.line.box.top * self.zoom * 1px - 8px;
+    property <length> right: self.left + self.line.box.w * self.zoom * 1px + 16px;
+    property <length> bottom: self.top + self.line.box.h * self.zoom * 1px + 16px;
+    visible: self.right > 4px && self.bottom > 4px && self.left < self.room-width - 4px && self.top < self.room-height - 4px;
+    x: max(0px,self.left); y: max(0px,self.top);
+    width: max(4px,min(self.room-width,self.right) - self.x);
+    height: max(4px,min(self.room-height,self.bottom) - self.y);
+    viewbox-x: (self.x - self.page-x + self.stroke-width / 2) / 1px / self.zoom;
+    viewbox-y: (self.y - self.page-y + self.stroke-width / 2) / 1px / self.zoom;
+    viewbox-width: (self.width - self.stroke-width) / 1px / self.zoom;
+    viewbox-height: (self.height - self.stroke-width) / 1px / self.zoom;
+    commands: self.line.commands;
+    stroke: Tokens.accent; stroke-width: 2px; fill: transparent;
 }
 
 component ShapeShelf inherits Rectangle {
@@ -618,6 +645,7 @@ export component EditorWindow inherits Window {
     }
     in property <[PointView]> ports;
     in property <[PointView]> route;
+    in property <LineView> route-line;
     // The point a connector would be fixed to, or -1.
     in property <int> hot-port: -1;
     // Both ends of the shown connector. A length of 1 marks an attached end.
@@ -628,6 +656,8 @@ export component EditorWindow inherits Window {
     in property <[PointView]> bends;
     in property <int> hot-bend: -1;
     in property <BoxView> link-target;
+    // Its outline when it is turned.
+    in property <LineView> target-line;
     // 1 crosshair, 2 move, 3 hand, 4 up-down, 5 sideways, 6 and 7 diagonal.
     in property <int> pointer-shape;
     in property <string> selection-text;
@@ -1600,18 +1630,19 @@ export component EditorWindow inherits Window {
                                 }
                             }
                             // Where the connector being drawn would attach.
-                            if root.link-target.w > 0: Rectangle {
+                            if root.link-target.w > 0 && root.link-target.angle == 0: Rectangle {
                                 x: sheet.x + root.link-target.left * root.scale * 1px - 4px;
                                 y: sheet.y + root.link-target.top * root.scale * 1px - 4px;
                                 width: root.link-target.w * root.scale * 1px + 8px; height: root.link-target.h * root.scale * 1px + 8px;
-                                transform-rotation: root.link-target.angle * 1deg;
                                 border-width: 2px; border-radius: 6px; border-color: Tokens.accent; background: Tokens.accent.with-alpha(0.1);
                             }
-                            for pt[i] in root.route: Rectangle {
-                                visible: i < root.route.length - 1;
-                                x: sheet.x + pt.x * root.scale * 1px; y: sheet.y + pt.y * root.scale * 1px - 1px;
-                                width: pt.length * root.scale * 1px; height: 2px; background: Tokens.accent;
-                                transform-origin: {x: 0px, y: 1px}; transform-rotation: pt.angle * 1deg;
+                            if root.link-target.w > 0 && root.link-target.angle != 0: PageLine {
+                                line: root.target-line; zoom: root.scale; page-x: sheet.x; page-y: sheet.y;
+                                room-width: stage.width; room-height: stage.height; fill: Tokens.accent.with-alpha(0.1);
+                            }
+                            if root.route.length > 1: PageLine {
+                                line: root.route-line; zoom: root.scale; page-x: sheet.x; page-y: sheet.y;
+                                room-width: stage.width; room-height: stage.height;
                             }
                             for pt[i] in root.ports: Rectangle {
                                 property <length> size: i == root.hot-port ? 14px : 8px;

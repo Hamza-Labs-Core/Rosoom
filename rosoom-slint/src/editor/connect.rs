@@ -25,6 +25,47 @@ pub(super) struct Link {
     side: Option<Point>,
 }
 
+/// Lines of the page as one path for the stage.
+fn page_line(lines: &[&[Point]]) -> LineView {
+    use std::fmt::Write;
+    let mut commands = String::new();
+    let (mut a, mut b) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+    for line in lines.iter().filter(|l| l.len() > 1) {
+        for (i, &(x, y)) in line.iter().enumerate() {
+            let step = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(commands, "{step}{x:.2} {y:.2} ");
+            a = (a.0.min(x), a.1.min(y));
+            b = (b.0.max(x), b.1.max(y));
+        }
+    }
+    if commands.is_empty() {
+        return LineView::default();
+    }
+    LineView {
+        commands: commands.into(),
+        r#box: box_view(
+            Box2 {
+                x: a.0,
+                y: a.1,
+                w: b.0 - a.0,
+                h: b.1 - a.1,
+            },
+            0.,
+        ),
+    }
+}
+
+/// Show connectors while they are being drawn or changed.
+pub(super) fn show_route(ui: &EditorWindow, routes: &[&[Point]]) {
+    let points = routes.iter().flat_map(|r| r.iter());
+    ui.set_route(model(points.map(|&(x, y)| PointView {
+        x,
+        y,
+        ..Default::default()
+    })));
+    ui.set_route_line(page_line(routes));
+}
+
 /// A place where a shape can be added at the end of a connector.
 #[derive(Clone, Copy)]
 pub(super) struct Offer {
@@ -307,7 +348,7 @@ impl Editor {
                 ..Default::default()
             }))
         };
-        ui.set_route(model(bend::line(&marks.route)));
+        show_route(ui, &[&marks.route]);
         ui.set_bends(model(marks.bends.iter().map(|&((x, y), look)| PointView {
             x,
             y,
@@ -338,6 +379,17 @@ impl Editor {
                 .target
                 .map_or_else(BoxView::default, |(b, angle)| box_view(b, angle)),
         );
+        ui.set_target_line(marks.target.map_or_else(LineView::default, |(b, angle)| {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            let (w, h) = (b.w / 2. + 4. / scale, b.h / 2. + 4. / scale);
+            let corners = [(-w, -h), (w, -h), (w, h), (-w, h), (-w, -h)].map(|(x, y)| {
+                (
+                    b.x + b.w / 2. + x * cos - y * sin,
+                    b.y + b.h / 2. + x * sin + y * cos,
+                )
+            });
+            page_line(&[&corners])
+        }));
         ui.set_pointer_shape(marks.pointer);
         self.shown = Some(marks);
     }
