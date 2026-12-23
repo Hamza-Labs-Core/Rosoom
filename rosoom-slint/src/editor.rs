@@ -1993,7 +1993,7 @@ fn wire_open(
         let dropped = w.get_dropped_file();
         if !dropped.is_empty() {
             w.set_dropped_file(Default::default());
-            open(Path::new(dropped.as_str()));
+            open(Path::new(dropped.as_str()), false);
             return;
         }
         let folder = state.borrow().current_file.clone();

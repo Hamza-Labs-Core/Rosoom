@@ -59,6 +59,8 @@ const LIMIT: &str = "Image limit exceeded / تجاوزت الصورة الحد �
 const INVALID: &str = "Damaged image / بيانات الصورة تالفة";
 /// All pictures of a file together, for the screen: 128 MB.
 const SHOWN_PIXELS: u64 = 32 * 1024 * 1024;
+/// Every picture gets this much, however many there are before it.
+const LEAST_PIXELS: u64 = 64 * 64;
 /// A small file can hold huge empty pictures, which take long to read.
 const READ_PIXELS: u64 = 256 * 1024 * 1024;
 const UNSUPPORTED: &str = "Unsupported format / تنسيق غير مدعوم";
@@ -196,22 +198,22 @@ impl Budget {
                 crate::cloud::read_svg(&bytes).context(UNSAFE)?,
             ));
         }
-        ensure!(
-            self.pixels < SHOWN_PIXELS && self.decoded < READ_PIXELS,
-            LIMIT
-        );
+        ensure!(self.decoded < READ_PIXELS, LIMIT);
         let original = raster(mime, &bytes)?;
         let (w, h) = (original.width(), original.height());
         self.decoded += u64::from(w) * u64::from(h);
         // With many pictures, the later ones are shown with fewer pixels.
-        let most = ((SHOWN_PIXELS - self.pixels) / 4).min(4_194_304) as f32;
+        let most = if self.pixels < SHOWN_PIXELS / 2 {
+            4_194_304
+        } else {
+            (SHOWN_PIXELS.saturating_sub(self.pixels) / 16).max(LEAST_PIXELS)
+        } as f32;
         let scale = (4096. / w.max(h) as f32)
             .min((most / (w * h) as f32).sqrt())
             .min(1.);
         let width = ((w as f32 * scale).floor() as u32).max(1);
         let height = ((h as f32 * scale).floor() as u32).max(1);
         self.pixels += u64::from(width) * u64::from(height);
-        ensure!(self.pixels <= SHOWN_PIXELS, LIMIT);
         let reduced = if scale < 1. {
             let mut out = tiny_skia::Pixmap::new(width, height).context(LIMIT)?;
             let paint = tiny_skia::PixmapPaint {
@@ -518,6 +520,10 @@ mod tests {
             .collect();
         assert_eq!(widths[..4], [2048; 4]);
         assert!(widths.iter().all(|w| *w >= 256), "{widths:?}");
+        assert!(budget.pixels <= SHOWN_PIXELS);
+        for _ in 0..20 {
+            budget.read(&raw).unwrap();
+        }
         assert!(budget.pixels <= SHOWN_PIXELS);
     }
     #[test]
