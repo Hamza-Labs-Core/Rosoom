@@ -122,6 +122,9 @@ pub(super) fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
 }
 
 pub(super) fn set_style(style: &mut String, key: &str, value: Option<&str>) {
+    if style_value(style, key) == value {
+        return;
+    }
     let mut kept: Vec<String> = style
         .split(';')
         .filter(|part| !part.is_empty() && part.split_once('=').is_none_or(|(k, _)| k != key))
