@@ -784,14 +784,20 @@ fn about_window() {
     for (locale, rtl) in [("en", false), ("ar", true)] {
         for (mode, dark) in [("dark", true), ("light", false)] {
             let ui = editor(None).unwrap();
-            ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
+            let window = ui.window();
+            let size = PhysicalSize::new(2880, 1800);
+            window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+            window.set_size(size);
+            window.dispatch_event(WindowEvent::Resized {
+                size: size.to_logical(2.),
+            });
             ui.set_rtl(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
             ui.invoke_open_about();
-            capture(&ui, &dir.join(format!("about-{locale}-{mode}.png")));
+            capture(&ui, &dir.join(format!("about-{locale}-{mode}@2x.png")));
             ui.hide().unwrap();
         }
     }
