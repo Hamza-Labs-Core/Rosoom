@@ -1237,26 +1237,26 @@ impl DiagramSession {
         dark: bool,
     ) -> Result<()> {
         ensure!(page < self.pages.len(), "missing page");
+        ensure!(
+            approx_pages_bytes(&self.pages) <= MAX_HISTORY_BYTES,
+            "theme exceeds undo budget"
+        );
         let palette = theme.palette(dark);
+        let paintable = |n: &DiagramNode| !n.locked && n.picture.is_none() && !n.is_official_logo();
         // Replacing named or short CSS colors can grow the original markup.
         // Validate all edits before recording the single theme undo step.
         let original = &self.pages[page];
+        let background = if dark { "#101820" } else { "#ffffff" };
+        let paper = if dark { [16, 24, 32, 255] } else { [255; 4] };
+        let bytes = session_text_bytes(&self.pages)
+            - original.background.as_ref().map_or(0, String::len)
+            + background.len();
+        ensure!(
+            bytes <= MAX_SESSION_TEXT_BYTES,
+            "session text budget exceeded"
+        );
         let mut edits = Vec::new();
-        let mut bytes = session_text_bytes(&self.pages);
-        for (i, node) in original.nodes.iter().enumerate() {
-            if node.locked || !original.layers[node.layer].editable() {
-                continue;
-            }
-            let Some(label) = node.html_label.as_deref() else {
-                continue;
-            };
-            let surface = if node.fill.is_some() {
-                palette.fill
-            } else if dark {
-                [16, 24, 32, 255]
-            } else {
-                [255; 4]
-            };
+        let mut recolor = |i, edge, label: &str, surface| -> Result<()> {
             if let Some(html) = crate::label::recolor(label, |c| {
                 if c[3] > 0 && crate::picture::contrast(c, surface) < 3. {
                     palette.text
@@ -1265,24 +1265,53 @@ impl DiagramSession {
                 }
             }) {
                 ensure!(html.len() <= 16384, "html label limit");
-                bytes = bytes.saturating_sub(label.len()).saturating_add(html.len());
-                edits.push((i, html));
+                edits.push((i, edge, html));
+            }
+            Ok(())
+        };
+        for (i, node) in original.nodes.iter().enumerate() {
+            if paintable(node)
+                && original.layers[node.layer].editable()
+                && let Some(label) = node.html_label.as_deref()
+            {
+                recolor(
+                    i,
+                    false,
+                    label,
+                    if node.fill.is_some() {
+                        palette.fill
+                    } else {
+                        paper
+                    },
+                )?;
             }
         }
-        ensure!(
-            bytes <= MAX_SESSION_TEXT_BYTES,
-            "session text budget exceeded"
-        );
+        for (i, edge) in original.edges.iter().enumerate() {
+            if original.layers[edge.layer].editable()
+                && let Some(label) = edge.html_label.as_deref()
+            {
+                recolor(i, true, label, paper)?;
+            }
+        }
         self.checkpoint();
         let p = &mut self.pages[page];
-        for (i, html) in edits {
-            p.nodes[i].html_label = Some(html);
+        for (i, edge, html) in edits {
+            let mut parsed = TextBox::default();
+            crate::label::rich(&mut parsed, &html);
+            if edge {
+                p.edges[i].runs = parsed.runs.into();
+                p.edges[i].html_label = Some(html);
+            } else {
+                p.nodes[i].runs = parsed.runs.into();
+                p.nodes[i].html_edited = true;
+                p.nodes[i].html_label = Some(html);
+            }
         }
-        p.background = Some(if dark { "#101820" } else { "#ffffff" }.into());
+        p.background = Some(background.into());
         for n in p
             .nodes
             .iter_mut()
-            .filter(|n| !n.locked && p.layers[n.layer].editable())
+            .filter(|n| paintable(n) && p.layers[n.layer].editable())
         {
             if n.fill.is_some() {
                 n.fill = Some(palette.fill);
@@ -1293,6 +1322,8 @@ impl DiagramSession {
         for edge in &mut p.edges {
             if p.layers[edge.layer].editable() {
                 edge.stroke.color = palette.border;
+                edge.label_color = Some(palette.text);
+                edge.label_color_explicit = true;
             }
         }
         Ok(())
@@ -1300,14 +1331,24 @@ impl DiagramSession {
     /// Relayout connected nodes atomically. Explicit waypoints are user data
     /// and are left untouched, as are detached connector terminals.
     pub fn auto_layout(&mut self, page: usize, layout: crate::layout::Layout) -> Result<()> {
+        self.arrange_nodes(page, layout, &[]).map(|_| ())
+    }
+    /// Arrange selected top-level shapes, or the page for an empty selection.
+    /// A no-op consumes no history and leaves the document clean.
+    pub fn arrange_nodes(
+        &mut self,
+        page: usize,
+        layout: crate::layout::Layout,
+        selection: &[u64],
+    ) -> Result<bool> {
         let p = self
             .pages
             .get(page)
             .ok_or_else(|| anyhow::anyhow!("missing page"))?;
-        let boxes = crate::layout::arrange(p, layout);
+        let boxes = crate::layout::arrange(p, layout, selection);
         let (mut width, mut height) = (p.width, p.height);
         for (&b, node) in boxes.iter().zip(&p.nodes) {
-            if node.locked || !p.layers[node.layer].editable() {
+            if b == node.bounds || node.locked || !p.layers[node.layer].editable() {
                 continue;
             }
             validate_box(b)?;
@@ -1320,12 +1361,19 @@ impl DiagramSession {
             .enumerate()
             .filter(|(i, b)| p.nodes[*i].bounds != *b)
             .collect();
+        if proposed.is_empty() {
+            return Ok(false);
+        }
+        ensure!(
+            approx_pages_bytes(&self.pages) <= MAX_HISTORY_BYTES,
+            "layout exceeds undo budget"
+        );
         let mut updated = p.translated(&proposed)?;
         updated.width = width;
         updated.height = height;
         self.checkpoint();
         self.pages[page] = updated;
-        Ok(())
+        Ok(true)
     }
     /// Add a new shape or text node onto `page_idx`, returning its stable node ID.
     pub fn add_node(

@@ -77,7 +77,7 @@ pub fn initial_bounds(key: &str, x: f32, y: f32) -> Box2 {
     };
     Box2::new(x, y, w, h)
 }
-pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
+pub(crate) fn arrange(page: &DiagramPage, layout: Layout, selection: &[u64]) -> Vec<Box2> {
     let horizontal = matches!(layout, Layout::LeftToRight | Layout::RightToLeft);
     let n = page.nodes.len();
     let ids: HashMap<_, _> = page
@@ -97,11 +97,37 @@ pub(crate) fn arrange(page: &DiagramPage, layout: Layout) -> Vec<Box2> {
         })
         .collect();
     // A locked child pins the whole container.
+    let selected: std::collections::HashSet<_> = selection.iter().copied().collect();
     let mut pinned = vec![false; n];
     for (i, node) in page.nodes.iter().enumerate() {
-        pinned[roots[i]] |= node.locked || !page.layers[node.layer].editable();
+        pinned[roots[i]] |= node.locked
+            || !page.layers[node.layer].editable()
+            || (!selected.is_empty() && !selected.contains(&page.nodes[roots[i]].id));
+    }
+    let movable = (0..n).filter(|&i| roots[i] == i && !pinned[i]);
+    if movable.clone().count() < 2 {
+        return page.nodes.iter().map(|node| node.bounds).collect();
     }
     let restore_children = |mut boxes: Vec<Box2>| {
+        // Keep the selection in its current part of the diagram.
+        if !selected.is_empty() {
+            let origin = |b: Box2| (b.x, b.y);
+            let minimum = |(x, y): (f32, f32), (a, b): (f32, f32)| (x.min(a), y.min(b));
+            let old = movable
+                .clone()
+                .map(|i| origin(page.nodes[i].bounds))
+                .reduce(minimum)
+                .unwrap();
+            let new = movable
+                .clone()
+                .map(|i| origin(boxes[i]))
+                .reduce(minimum)
+                .unwrap();
+            for i in movable.clone() {
+                boxes[i].x += old.0 - new.0;
+                boxes[i].y += old.1 - new.1;
+            }
+        }
         for (i, &root) in roots.iter().enumerate() {
             if pinned[root] {
                 boxes[i] = page.nodes[i].bounds;
