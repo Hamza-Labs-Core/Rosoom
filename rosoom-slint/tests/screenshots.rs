@@ -181,7 +181,7 @@ fn screenshots() {
         }
         ui.window().dispatch_event(WindowEvent::PointerExited);
         ui.set_rtl(true);
-        if hover(&ui, &["موصل منحنٍ"]) {
+        if hover(&ui, &["موصل"]) {
             save(&ui, &dir.join("editor-ar-light-tooltip.png"));
         }
         ui.window().dispatch_event(WindowEvent::PointerExited);

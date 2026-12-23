@@ -851,6 +851,12 @@ export component EditorWindow inherits Window {
         { id: 31, ar: "رأس سهم النهاية", en: "End arrowhead", keys: "" },
         { id: 60, ar: "عكس اتجاه الموصل", en: "Reverse connector", keys: "" },
         { id: 61, ar: "توصيل الأشكال المحددة", en: "Connect selected shapes", keys: "C" },
+        { id: 50, ar: "موصل مستقيم", en: "Straight connector", keys: "" },
+        { id: 51, ar: "موصل بزوايا قائمة", en: "Right-angled connector", keys: "" },
+        { id: 52, ar: "موصل منحنٍ", en: "Curved connector", keys: "" },
+        { id: 53, ar: "زوايا الموصل المستديرة", en: "Rounded connector corners", keys: "" },
+        { id: 54, ar: "قفز الموصل فوق الخطوط", en: "Connector line jumps", keys: "" },
+        { id: 55, ar: "إعادة ضبط مسار الموصل", en: "Reset connector route", keys: "" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 48, ar: root.page-white ? "صفحة داكنة" : "صفحة بيضاء", en: root.page-white ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
@@ -904,6 +910,9 @@ export component EditorWindow inherits Window {
         else if id == 31 { if root.selection.edge { root.command(Command.end-arrow); } }
         else if id == 60 { if root.selection.edge { root.command(Command.reverse); } }
         else if id == 61 { root.command(Command.link); }
+        else if id >= 50 && id <= 55 {
+            if root.selection.edge { root.command([Command.route-straight,Command.route-angled,Command.route-curved,Command.route-rounded,Command.route-jumps,Command.route-reset][id - 50]); }
+        }
         else if id == 32 { root.toggle-theme(); }
         else if id == 33 { root.toggle-language(); }
         else if id == 48 { root.toggle-page-color(); }

@@ -448,7 +448,7 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
     for gone in [
         "Select",
         "Shape",
-        "Curved connector",
+        "Connector",
         "Undo",
         "Delete",
         "Grid",
