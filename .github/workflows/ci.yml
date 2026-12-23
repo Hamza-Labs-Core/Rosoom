@@ -269,7 +269,7 @@ jobs:
             ${{ runner.temp }}/drawio-compare/rosoom/full/*.png
           if-no-files-found: warn
 
-  speed:
+  speed-connectors:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -278,7 +278,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
-      - name: Time 2,000 shapes on main and on this branch
+      - name: Time 2,000 shapes and connectors on main and on this branch
         run: |
           git fetch --depth 1 origin "${{ github.base_ref }}"
           git worktree add "$RUNNER_TEMP/main" FETCH_HEAD
