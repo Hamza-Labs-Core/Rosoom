@@ -50,6 +50,19 @@ Your original file does not change. Keep it until you have checked the new one.
 
 Exporting is not saving. If your diagram had unsaved changes, they are still unsaved.
 
+## Print or save as PDF
+
+1. Press <kbd>Ctrl+P</kbd>, click **Print** on the toolbar, or choose **File** > **Print**.
+2. Look at the sheets. They are the sheets that will come out.
+3. If the diagram has more than one page, choose **This page** or **All pages**.
+4. Under **Fit to**, choose **One sheet**, or up to **4 sheets across** to make a poster. **Overlap for gluing** repeats a strip at the edges, so the sheets are easy to join.
+5. Choose the printer, copies, paper, margins, sides and colour.
+6. Click **Print**, or click **Save as PDF** and choose a name.
+
+The PDF keeps the text, so you can search and copy it, in Arabic too. Text inside a picture becomes shapes. The colours are those of the drawing, also when the page on screen is dark.
+
+You can print a view-only drawing too.
+
 ## Close with unsaved changes
 
 When you close the window with changes that are not saved, Rosoom asks: *Discard unsaved changes?* Choose **Discard changes** to close, or **Keep editing** to go back.

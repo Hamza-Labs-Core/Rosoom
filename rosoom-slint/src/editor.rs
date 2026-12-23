@@ -2111,6 +2111,11 @@ fn editor_internal(
                 // A window that agreed to an update has nothing left to save.
                 let saved = is_update_installing(&installing_close, &w) || w.invoke_flush();
                 if !saved || w.get_dirty() || state_close.borrow().session.is_dirty() {
+                    // The question must not end up under the print window.
+                    let print = w.global::<crate::PrintState>();
+                    if print.get_open() {
+                        print.invoke_close();
+                    }
                     w.set_dialog_open(false);
                     w.set_link_prompt(Default::default());
                     w.set_opening(false);

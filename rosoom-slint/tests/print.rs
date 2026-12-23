@@ -265,6 +265,13 @@ fn ctrl_p_prints_and_saves() {
     std::fs::remove_file(saved_to()).unwrap();
     assert!(pdf.starts_with(b"%PDF-"));
     assert!(ui.get_told().starts_with("Saved as "));
+
+    // Closing with unsaved changes asks where the question can be seen.
+    ui.set_dirty(true);
+    ctrl_p(&ui);
+    assert!(state.get_open());
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(!state.get_open() && ui.get_confirm_close());
 }
 
 /// The print window at twice the size, in both languages and appearances.
@@ -305,7 +312,6 @@ fn print_window_captures() {
         });
         ui.invoke_focus_editor();
         ctrl_p(&ui);
-        let state = ui.global::<PrintState>();
         for (look, dark) in [("dark", true), ("light", false)] {
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
