@@ -138,7 +138,7 @@ jobs:
           cp rosoom-slint/tests/speed.rs "$RUNNER_TEMP/before/rosoom-slint/tests/speed.rs"
           build() {
             cargo test --release --locked -p rosoom-slint --test speed --no-run --message-format=json \
-              | jq -r 'select(.reason == "compiler-artifact" and .target.name == "speed") | .executable'
+              | jq -r 'select(.reason == "compiler-artifact" and .target.name == "speed") | if .fresh then error("not built again") else .executable end'
           }
           set -o pipefail
           cp "$(build)" "$RUNNER_TEMP/speed-after"
@@ -146,7 +146,6 @@ jobs:
           cargo clean --release -p rosoom-core -p rosoom-render -p rosoom-sets -p rosoom-slint
           export CARGO_TARGET_DIR="$PWD/target"
           cp "$(cd "$RUNNER_TEMP/before" && build)" "$RUNNER_TEMP/speed-before"
-          ! cmp -s "$RUNNER_TEMP/speed-before" "$RUNNER_TEMP/speed-after"
       - name: Compare
         run: |
           set -o pipefail
