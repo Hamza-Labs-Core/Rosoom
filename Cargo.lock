@@ -4025,6 +4025,7 @@ dependencies = [
  "slint",
  "slint-build",
  "tracing",
+ "webbrowser",
 ]
 
 [[package]]

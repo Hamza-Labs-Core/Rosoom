@@ -10,7 +10,7 @@ mod picture;
 mod sharp;
 mod text;
 pub use nosos_text::FontRegistry;
-pub use picture::picture;
+pub use picture::{picture, picture_region};
 pub use text::LocalText;
 const PIXELS: u64 = 8_388_608;
 fn rgba([r, g, b, a]: Color) -> sk::Color {

@@ -2541,11 +2541,8 @@ impl DiagramPage {
                         Align::Center
                     },
                     anchor: Anchor::Middle,
-                    insets: if node.frame.is_some() {
-                        [38., 4., 38., 4.]
-                    } else {
-                        [4.; 4]
-                    },
+                    ellipsize: node.frame.is_some(),
+                    insets: [4.; 4],
                     bounds,
                     bold: node.headline,
                     font: if node.headline {
@@ -2564,7 +2561,11 @@ impl DiagramPage {
                 let angle = crate::formats::drawio::edit_style(&mut text, style);
                 if node.frame.is_some() {
                     text.align = if rtl { Align::Right } else { Align::Left };
-                    text.insets = [38., 4., 38., 4.];
+                    text.insets = if rtl {
+                        [12., 4., 41., 4.]
+                    } else {
+                        [41., 4., 12., 4.]
+                    };
                     text.anchor = Anchor::Middle;
                 }
                 let (x, y) = text.bounds.center();

@@ -1,68 +1,68 @@
 <mxfile host="Rosoom">
   <diagram name="الطلبات">
-    <mxGraphModel pageWidth="1440" pageHeight="800">
+    <mxGraphModel pageWidth="1160" pageHeight="880">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
         <mxCell id="r" parent="1" vertex="1" value="المنطقة الشمالية" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5791DB;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="30" y="32" width="1260" height="736" as="geometry" />
+          <mxGeometry x="10" y="16" width="1007" height="848" as="geometry" />
         </mxCell>
         <mxCell id="v" parent="r" vertex="1" value="شبكة الطلبات   ·   10.20.0.0/16" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#1E9DA8;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="24" y="58" width="1212" height="654" as="geometry" />
+          <mxGeometry x="18" y="48" width="971" height="628" as="geometry" />
         </mxCell>
         <mxCell id="pub" parent="v" vertex="1" value="شبكة فرعية عامة" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#68A38A;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="983" y="58" width="205" height="572" as="geometry" />
+          <mxGeometry x="783" y="50" width="170" height="556" as="geometry" />
         </mxCell>
         <mxCell id="priv" parent="v" vertex="1" value="شبكة فرعية خاصة   ·   10.20.2.0/24" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#8689C3;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="24" y="58" width="935" height="572" as="geometry" />
+          <mxGeometry x="18" y="50" width="748" height="556" as="geometry" />
         </mxCell>
         <mxCell id="k" parent="priv" vertex="1" value="عنقود الطلبات" style="rounded=1;absoluteArcSize=1;arcSize=16;spacing=12;container=1;rosoomFrame=0;strokeColor=#5D8FCF;fillColor=#679FD2;fillOpacity=4;strokeWidth=1.25;verticalAlign=top;align=right;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="339" y="58" width="572" height="490" as="geometry" />
+          <mxGeometry x="262" y="52" width="468" height="480" as="geometry" />
         </mxCell>
         <mxCell id="u" parent="1" vertex="1" value="العملاء" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNOCA3QTQgNCAwIDEgMCAxNiA3QTQgNCAwIDEgMCA4IDdNNCAyMFE0IDE0IDEyIDE0VDIwIDIwWiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=User;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="1332" y="376" width="64" height="64" as="geometry" />
+          <mxGeometry x="1076" y="379" width="52" height="52" as="geometry" />
         </mxCell>
         <mxCell id="lb" parent="pub" vertex="1" value="موازن الحمل" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMTIgM1Y5TTQgMThWMTNMMTIgOUwyMCAxM1YxOE0xLjggMTZMNCAxOUw3IDE2TTE3IDE2TDIwIDE5TDIyIDE2TTEyIDlWMjBNOSAxN0wxMiAyMEwxNSAxNyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=Load_balancer;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="71" y="228" width="64" height="64" as="geometry" />
+          <mxGeometry x="59" y="265" width="52" height="52" as="geometry" />
         </mxCell>
         <mxCell id="in" parent="k" vertex="1" value="بوابة الدخول" style="shape=mxgraph.kubernetes.icon2;prIcon=ing;fillColor=#326ce5;strokeColor=#ffffff;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="457" y="170" width="64" height="64" as="geometry" />
+          <mxGeometry x="394" y="213" width="52" height="52" as="geometry" />
         </mxCell>
         <mxCell id="s" parent="k" vertex="1" value="خدمة الطلبات" style="shape=mxgraph.kubernetes.icon2;prIcon=svc;fillColor=#326ce5;strokeColor=#ffffff;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="309" y="170" width="64" height="64" as="geometry" />
+          <mxGeometry x="281" y="213" width="52" height="52" as="geometry" />
         </mxCell>
         <mxCell id="p1" parent="k" vertex="1" value="Pod 01" style="shape=mxgraph.kubernetes.icon2;prIcon=pod;fillColor=#326ce5;strokeColor=#ffffff;verticalLabelPosition=top;verticalAlign=bottom;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="85" y="54" width="64" height="64" as="geometry" />
+          <mxGeometry x="162" y="78" width="52" height="52" as="geometry" />
         </mxCell>
         <mxCell id="p2" parent="k" vertex="1" value="Pod 02" style="shape=mxgraph.kubernetes.icon2;prIcon=pod;fillColor=#326ce5;strokeColor=#ffffff;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="85" y="324" width="64" height="64" as="geometry" />
+          <mxGeometry x="162" y="356" width="52" height="52" as="geometry" />
         </mxCell>
         <mxCell id="d" parent="k" vertex="1" value="النشر" style="shape=mxgraph.kubernetes.icon2;prIcon=deploy;fillColor=#326ce5;strokeColor=#ffffff;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="85" y="187" width="64" height="64" as="geometry" />
+          <mxGeometry x="44" y="213" width="52" height="52" as="geometry" />
         </mxCell>
         <mxCell id="db" parent="priv" vertex="1" value="قاعدة البيانات" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNCA2QzQgMiAyMCAyIDIwIDZTNCAxMCA0IDZWMThDNCAyMiAyMCAyMiAyMCAxOFY2TTQgMTJDNCAxNiAyMCAxNiAyMCAxMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=Database;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="208" y="112" width="64" height="64" as="geometry" />
+          <mxGeometry x="168" y="130" width="52" height="52" as="geometry" />
         </mxCell>
         <mxCell id="rep" parent="priv" vertex="1" value="نسخة للقراءة" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNNCA2QzQgMiAyMCAyIDIwIDZTNCAxMCA0IDZWMThDNCAyMiAyMCAyMiAyMCAxOFY2TTQgMTJDNCAxNiAyMCAxNiAyMCAxMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNDY4ZWFkIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS42NSIvPjwvc3ZnPg==;rosoomSign=Database;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="58" y="112" width="64" height="64" as="geometry" />
+          <mxGeometry x="48" y="130" width="52" height="52" as="geometry" />
         </mxCell>
-        <mxCell id="storage" parent="priv" vertex="1" value="تخزين الكائنات" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA1SDIxTDE5IDIwSDVaTTMgNVExMiAxMSAyMSA1TTkgMTJIMTUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Storage;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="208" y="382" width="64" height="64" as="geometry" />
+        <mxCell id="storage" parent="r" vertex="1" value="تخزين الكائنات" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA1SDIxTDE5IDIwSDVaTTMgNVExMiAxMSAyMSA1TTkgMTJIMTUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Storage;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="204" y="730" width="52" height="52" as="geometry" />
         </mxCell>
-        <mxCell id="mon" parent="priv" vertex="1" value="المراقبة" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA0SDIxVjE3SDNaTTggMjFIMTZNMTIgMTdWMjFNNiAxM0wxMCA5TDEzIDEyTDE4IDciIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Monitor;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="58" y="382" width="64" height="64" as="geometry" />
+        <mxCell id="mon" parent="r" vertex="1" value="المراقبة" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA0SDIxVjE3SDNaTTggMjFIMTZNMTIgMTdWMjFNNiAxM0wxMCA5TDEzIDEyTDE4IDciIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Monitor;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="84" y="730" width="52" height="52" as="geometry" />
         </mxCell>
         <mxCell id="t0" parent="pub" vertex="1" value="HTTPS" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="112" y="221" width="86" height="32" as="geometry" />
+          <mxGeometry x="203" y="253" width="84" height="32" as="geometry" />
         </mxCell>
         <mxCell id="t1" parent="k" vertex="1" value="يدير" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="175" y="178" width="86" height="32" as="geometry" />
+          <mxGeometry x="102" y="202" width="84" height="32" as="geometry" />
         </mxCell>
-        <mxCell id="t2" parent="priv" vertex="1" value="مقاييس" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="123" y="375" width="86" height="32" as="geometry" />
+        <mxCell id="t2" parent="r" vertex="1" value="مقاييس" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
+          <mxGeometry x="128" y="718" width="84" height="32" as="geometry" />
         </mxCell>
         <mxCell id="t3" parent="priv" vertex="1" value="مزامنة" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
-          <mxGeometry x="122" y="104" width="86" height="32" as="geometry" />
+          <mxGeometry x="92" y="118" width="84" height="32" as="geometry" />
         </mxCell>
         <mxCell id="u-lb" edge="1" parent="1" source="u" target="lb" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
           <mxGeometry relative="1" as="geometry" />
@@ -76,34 +76,31 @@
         <mxCell id="s-p1" edge="1" parent="1" source="s" target="p1" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="678" y="408" />
-              <mxPoint x="678" y="292" />
+              <mxPoint x="545" y="405" />
+              <mxPoint x="545" y="270" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="d-p1" edge="1" parent="1" source="d" target="p1" style="exitX=1;exitY=0.5;entryX=0.5;entryY=1;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;">
+        <mxCell id="d-p1" edge="1" parent="1" source="d" target="p1" style="exitX=0.5;exitY=0;entryX=0.5;entryY=0;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="600" y="425" />
-              <mxPoint x="600" y="365" />
-              <mxPoint x="534" y="365" />
+              <mxPoint x="378" y="225" />
+              <mxPoint x="496" y="225" />
             </Array>
           </mxGeometry>
         </mxCell>
         <mxCell id="s-p2" edge="1" parent="1" source="s" target="p2" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="678" y="408" />
-              <mxPoint x="678" y="562" />
+              <mxPoint x="545" y="405" />
+              <mxPoint x="545" y="548" />
             </Array>
           </mxGeometry>
         </mxCell>
         <mxCell id="d-p2" edge="1" parent="1" source="d" target="p2" style="exitX=1;exitY=0.5;entryX=0.5;entryY=0;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="600" y="425" />
-              <mxPoint x="600" y="500" />
-              <mxPoint x="534" y="500" />
+              <mxPoint x="496" y="405" />
             </Array>
           </mxGeometry>
         </mxCell>
@@ -114,7 +111,12 @@
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="p2-storage" edge="1" parent="1" source="p2" target="storage" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">
-          <mxGeometry relative="1" as="geometry" />
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="363" y="548" />
+              <mxPoint x="363" y="772" />
+            </Array>
+          </mxGeometry>
         </mxCell>
         <mxCell id="storage-mon" edge="1" parent="1" source="storage" target="mon" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;">
           <mxGeometry relative="1" as="geometry" />
@@ -122,8 +124,8 @@
         <mxCell id="rep-mon" edge="1" parent="1" source="rep" target="mon" style="exitX=0;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#6D67AC;strokeWidth=1.8;endArrow=block;dashed=1;html=0;">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="92" y="292" />
-              <mxPoint x="92" y="562" />
+              <mxPoint x="62" y="270" />
+              <mxPoint x="62" y="772" />
             </Array>
           </mxGeometry>
         </mxCell>

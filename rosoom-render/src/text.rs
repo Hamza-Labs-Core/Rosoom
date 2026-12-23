@@ -47,8 +47,16 @@ impl OutlineBuilder for Outline<'_> {
         self.path.close()
     }
 }
-impl TextEngine for LocalText {
-    fn layout(&self, t: &TextBox) -> Result<Vec<Item>> {
+impl LocalText {
+    /// True if a label lost content to the input limit or the line budget.
+    pub fn is_truncated(&self, t: &TextBox) -> Result<bool> {
+        let (_, lines) = Self::lines(t)?;
+        Ok(t.text.len() > 4096
+            || (!t.text.trim().is_empty() && lines.is_empty())
+            || lines.iter().any(|line| line.truncated))
+    }
+
+    fn lines(t: &TextBox) -> Result<(Box2, Vec<nosos_text::Line>)> {
         ensure!(t.size.is_finite() && t.size >= 1., "invalid text size");
         let [l, top, r, bottom] = t.insets;
         let b = Box2::new(
@@ -58,9 +66,8 @@ impl TextEngine for LocalText {
             t.bounds.h - top - bottom,
         );
         if b.w <= 0. || b.h <= 0. {
-            return Ok(vec![]);
+            return Ok((b, vec![]));
         }
-
         let source = &t.text[..t.text.floor_char_boundary(4096)];
         let resolve = |font: &str, bold: bool, italic: bool| {
             if font == "Alexandria" {
@@ -133,13 +140,26 @@ impl TextEngine for LocalText {
             source,
             &spans,
             Options {
-                max_lines: limit,
-                width: if t.no_wrap { 100000. } else { b.w },
+                max_lines: if t.ellipsize { 1 } else { limit },
+                ellipsis: t.ellipsize,
+                width: if t.no_wrap && !t.ellipsize {
+                    100000.
+                } else {
+                    b.w
+                },
                 eastern_digits: t.eastern_digits,
                 rtl: t.rtl,
                 ..Default::default()
             },
         )?;
+        Ok((b, lines))
+    }
+}
+
+impl TextEngine for LocalText {
+    fn layout(&self, t: &TextBox) -> Result<Vec<Item>> {
+        let (b, lines) = Self::lines(t)?;
+
         let (cx, cy) = b.center();
         let sizes: Vec<_> = lines
             .iter()

@@ -194,11 +194,19 @@ pub fn write_svg_with_options(
     svg_view(page, page.picture_bounds(), options)
 }
 pub fn write_svg_region(session: &DiagramSession, page_idx: usize, region: Box2) -> Result<String> {
+    write_svg_region_with_options(session, page_idx, region, Default::default())
+}
+pub fn write_svg_region_with_options(
+    session: &DiagramSession,
+    page_idx: usize,
+    region: Box2,
+    options: crate::picture::PictureOptions,
+) -> Result<String> {
     let page = session
         .pages()
         .get(page_idx)
         .context("page index out of bounds")?;
-    svg_view(page, region, Default::default())
+    svg_view(page, region, options)
 }
 fn svg_view(
     page: &crate::edit::DiagramPage,

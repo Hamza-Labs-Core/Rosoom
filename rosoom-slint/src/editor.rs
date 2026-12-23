@@ -67,7 +67,11 @@ fn rotate((x, y): Point, angle: f32) -> Point {
 impl Drag {
     fn begin(n: &DiagramNode, origin: Point, tolerance: f32) -> Self {
         let bounds = n.bounds;
-        let angle = n.rotation_deg;
+        let angle = if n.is_official_logo() {
+            0.
+        } else {
+            n.rotation_deg
+        };
         let (cx, cy) = bounds.center();
         let (x, y) = rotate((origin.0 - cx, origin.1 - cy), -angle);
         let axis = |p: f32, size: f32| {
@@ -308,7 +312,8 @@ fn dark_page(source: &DiagramPage) -> DiagramPage {
     rosoom_core::cloud::brighten_signs(&mut page);
     for n in &mut page.nodes {
         // Cloud captions sit outside the artwork, directly on the canvas.
-        if n.cloud_style.is_some() && neutral(n.text_color) {
+        let faint_frame = n.frame.is_some() && n.fill.is_some_and(|fill| fill[3] < 32);
+        if (n.cloud_style.is_some() || faint_frame) && neutral(n.text_color) {
             n.text_color = ink;
         }
         if n.fill == Some([255; 4]) {
@@ -368,7 +373,12 @@ impl Editor {
                 top: b.y,
                 w: b.w,
                 h: b.h,
-                angle: n.rotation_deg,
+                official_logo: n.is_official_logo(),
+                angle: if n.is_official_logo() {
+                    0.
+                } else {
+                    n.rotation_deg
+                },
                 label: n.label.as_str().into(),
                 rtl: label_rtl(n.rtl, &n.label),
                 fill: color(n.fill.unwrap_or_default()),
@@ -491,7 +501,16 @@ impl Editor {
             page.nodes
                 .iter()
                 .filter(|n| self.cursor.nodes.contains(&n.id))
-                .map(|n| box_view(n.bounds, n.rotation_deg)),
+                .map(|n| {
+                    box_view(
+                        n.bounds,
+                        if n.is_official_logo() {
+                            0.
+                        } else {
+                            n.rotation_deg
+                        },
+                    )
+                }),
         ));
         ui.set_ports(model(
             page.nodes
@@ -773,6 +792,7 @@ impl Editor {
             Field::Y => b.y = num,
             Field::Width => b.w = num,
             Field::Height => b.h = num,
+            Field::Rotation if n.is_official_logo() => return Ok(()),
             Field::Rotation => return self.session.rotate_node(page, id, num),
             Field::Weight => return self.session.set_node_style(page, id, None, None, Some(num)),
             _ => bail!("unknown field"),
@@ -987,19 +1007,34 @@ impl Editor {
         let options = cloud_window::options(ui.get_picture_background());
         let bytes = match extension.as_str() {
             "drawio" => write::write_drawio(&self.session)?.into_bytes(),
-            "svg" if export => {
-                write::write_svg_with_options(&self.session, self.page, options)?.into_bytes()
-            }
-            "png" if export => {
-                let p = self.active();
-                rosoom_render::picture(
-                    p,
-                    options,
-                    p.width.ceil() as u32,
-                    p.height.ceil() as u32,
-                    &rosoom_render::LocalText,
-                )?
-                .encode_png()?
+            "svg" | "png" if export => {
+                let p = self.active().lower()?;
+                let region = rosoom_render::ink_bounds(&p, &rosoom_render::LocalText)
+                    .map(|r| {
+                        rosoom_core::Box2::new(
+                            r.left().floor(),
+                            r.top().floor(),
+                            (r.right().ceil() - r.left().floor()).max(1.),
+                            (r.bottom().ceil() - r.top().floor()).max(1.),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        rosoom_core::Box2::new(0., 0., p.width.ceil(), p.height.ceil())
+                    });
+                if extension == "svg" {
+                    write::write_svg_region_with_options(&self.session, self.page, region, options)?
+                        .into_bytes()
+                } else {
+                    rosoom_render::picture_region(
+                        self.active(),
+                        options,
+                        region,
+                        region.w as u32,
+                        region.h as u32,
+                        &rosoom_render::LocalText,
+                    )?
+                    .encode_png()?
+                }
             }
             _ => bail!("unsupported extension"),
         };

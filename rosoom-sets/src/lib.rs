@@ -17,7 +17,7 @@ pub struct Source {
 impl Source {
     pub fn attribution(&self, ar: bool) -> String {
         let (en, arabic) = match self.id {
-            "aws" => ("Amazon", "أمازون"),
+            "aws" => ("Amazon", "Amazon"),
             "azure" | "microsoft" => ("Microsoft", "مايكروسوفت"),
             "gcp" => ("Google", "جوجل"),
             "oci" => ("Oracle", "أوراكل"),

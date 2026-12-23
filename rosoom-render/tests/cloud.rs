@@ -164,3 +164,50 @@ fn regional_service() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(feature = "bundled-fonts")]
+#[path = "../../rosoom-core/tests/support/labels.rs"]
+mod labels;
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn orders_labels_fit_and_clear_routes() {
+    let mut issues = vec![];
+    for bytes in [
+        include_bytes!("../../docs/orders-en.drawio").as_slice(),
+        include_bytes!("../../docs/orders-ar.drawio").as_slice(),
+    ] {
+        let doc = edit::DiagramSession::from_drawio(bytes).unwrap();
+        issues.extend(labels::label_issues(&doc));
+    }
+    assert!(issues.is_empty(), "{}", issues.join("\n"));
+}
+
+#[cfg(feature = "bundled-fonts")]
+#[test]
+fn narrow_frame_marks_overflow_without_changing_the_saved_title() {
+    for title in [
+        "Public subnet with a very long name",
+        "شبكة فرعية عامة ذات اسم طويل",
+    ] {
+        let mut doc = edit::DiagramSession::new_blank(400., 250.).unwrap();
+        doc.add_frame(0, Box2::new(20., 20., 140., 160.), title)
+            .unwrap();
+        let page = doc.pages()[0].lower().unwrap();
+        let label = page
+            .items
+            .iter()
+            .find_map(|i| if let Item::Text(t) = i { Some(t) } else { None })
+            .unwrap();
+        assert!(label.ellipsize && LocalText.is_truncated(label).unwrap());
+        assert!(!LocalText.layout(label).unwrap().is_empty());
+        assert!(
+            labels::label_issues(&doc)
+                .iter()
+                .any(|issue| issue.contains("missing words"))
+        );
+        let xml = write::write_drawio(&doc).unwrap();
+        let saved = edit::DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        assert_eq!(saved.pages()[0].nodes[0].label, title);
+    }
+}
