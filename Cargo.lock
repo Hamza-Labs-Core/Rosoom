@@ -2779,7 +2779,7 @@ dependencies = [
 [[package]]
 name = "maktab-kit"
 version = "0.9.14"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=86edeff2d9013a04cdee33417bfdbc480664e50d#86edeff2d9013a04cdee33417bfdbc480664e50d"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=14871f105414905564c298d27b0731d92f171d24#14871f105414905564c298d27b0731d92f171d24"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -3977,7 +3977,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4000,7 +4000,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4013,7 +4013,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-sets"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "anyhow",
  "rosoom-core",
@@ -4025,7 +4025,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "anyhow",
  "arboard",
