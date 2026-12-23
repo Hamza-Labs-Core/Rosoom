@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Printing and "Save as PDF" from the editor. The printers only take notes.
+use maktab_kit::print::{
+    Cancel, Error, Printout, Result, Setup, Source,
+    preview::Preview,
+    session::Printers,
+    setup::{Margins, Orientation, Paper as Sized, Scale},
+    system::{JobOptions, Printer},
+};
+use rosoom_core::{
+    edit::DiagramSession,
+    picture::{Background, PictureOptions},
+};
+use rosoom_render::{LocalText, picture_region};
+use rosoom_slint::print::{self, Desktop, Paper};
+use rosoom_slint::{EditorWindow, PrintState, editor};
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, PhysicalSize};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[path = "support/view_only.rs"]
+mod view_only;
+
+fn sample(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs")
+        .join(name)
+}
+
+fn session(name: &str) -> DiagramSession {
+    DiagramSession::from_drawio(&std::fs::read(sample(name)).unwrap()).unwrap()
+}
+
+fn build(paper: &Paper, setup: &Setup) -> Printout {
+    paper.build(setup, &Cancel::default()).unwrap()
+}
+
+/// Keeps the file for other PDF readers, with the text they must find.
+fn keep(name: &str, job: &Printout, pages: &[&[&str]]) {
+    let Some(folder) = std::env::var_os("ROSOOM_PRINT_OUT") else {
+        return;
+    };
+    let folder = PathBuf::from(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(name).with_extension("pdf"), &job.pdf).unwrap();
+    let mut pages: Vec<String> = pages.iter().map(|lines| lines.join("\n")).collect();
+    pages.resize(job.sheets.len(), String::new());
+    let text = pages.join("\n\u{c}\n");
+    std::fs::write(folder.join(name).with_extension("txt"), text).unwrap();
+}
+
+/// A drawing is on paper what it is on screen, text and arrows included.
+#[test]
+fn a_page_is_the_drawing_on_screen() {
+    for (name, words) in [
+        ("orders-en", &["Orders cluster", "Load balancer"][..]),
+        ("orders-ar", &["عنقود الطلبات", "موازن الحمل"][..]),
+        ("web-ar", &[][..]),
+        ("example", &[][..]),
+    ] {
+        let drawing = session(&format!("{name}.drawio"));
+        let page = &drawing.pages()[0];
+        let paper = Paper::new(drawing.pages(), 0, name).unwrap();
+        // One sheet, as large as the drawing.
+        let mut setup = paper.config(false).setup;
+        setup.paper = Sized::Document;
+        setup.margins = Margins::Document;
+        setup.scale = Scale::Actual;
+        let job = build(&paper, &setup);
+        assert_eq!(job.sheets.len(), 1);
+        let pdf = Preview::open(Arc::new(job.pdf.clone())).unwrap();
+        let printed = pdf.page(0, 96. / 72., &Cancel::default()).unwrap();
+        let (w, h) = (printed.width, printed.height);
+        let options = PictureOptions {
+            target: Background::White,
+        };
+        let area = page.picture_bounds();
+        let shown = picture_region(page, options, area, w, h, &LocalText).unwrap();
+        // The picture has no paper of its own.
+        let shade = |x: u32, y: u32| {
+            let p = shown.pixel(x, y).unwrap();
+            let bare = 3 * (255 - i32::from(p.alpha()));
+            i32::from(p.red()) + i32::from(p.green()) + i32::from(p.blue()) + bare
+        };
+        let at = |x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            let rgb = &printed.rgba[i..i + 3];
+            rgb.iter().map(|&v| i32::from(v)).sum::<i32>()
+        };
+        let (mut far, mut ink) = (0, 0);
+        for y in 2..h - 2 {
+            for x in 2..w - 2 {
+                let here = shade(x, y);
+                ink += u32::from(here < 600);
+                let near = (y - 2..=y + 2)
+                    .flat_map(|y| (x - 2..=x + 2).map(move |x| (x, y)))
+                    .map(|(x, y)| (at(x, y) - here).abs())
+                    .min()
+                    .unwrap();
+                far += u32::from(near > 200);
+            }
+        }
+        assert!(ink > 500, "{name} is empty");
+        assert!(far * 300 < w * h, "{name}: {far} pixels of {}", w * h);
+        keep(name, &job, &[words]);
+    }
+}
+
+#[test]
+fn sheets_follow_the_choices() {
+    let drawing = session("orders-ar.drawio");
+    let paper = Paper::new(drawing.pages(), 0, "الطلبات").unwrap();
+    let mut setup = paper.config(true).setup;
+    setup.paper = Sized::A4;
+    assert_eq!(build(&paper, &setup).sheets.len(), 1);
+    setup.orientation = Orientation::Portrait;
+    setup.options.insert("sheets", 2);
+    setup.options.insert("overlap", 1);
+    let poster = build(&paper, &setup);
+    assert!(poster.sheets.len() >= 3 && poster.sheets.len().is_multiple_of(3));
+    assert!(poster.sheets.iter().all(|s| s.0 < s.1));
+    keep("poster-ar", &poster, &[]);
+    setup.pages = "999".into();
+    let cancel = Cancel::default();
+    assert_eq!(paper.build(&setup, &cancel), Err(Error::NoPages));
+    cancel.cancel();
+    setup.pages.clear();
+    assert_eq!(paper.build(&setup, &cancel), Err(Error::Cancelled));
+}
+
+/// A drawing Rosoom can only show prints all the same, with its links.
+#[test]
+fn a_viewed_drawing_prints_every_page() {
+    for (name, arabic, words) in [
+        ("viewed-en", false, ["Order", "Shipping"]),
+        ("viewed-ar", true, ["الطلب", "الشحن"]),
+    ] {
+        let file = view_only::drawing(arabic, view_only::LINK);
+        let pages: Vec<_> = rosoom_core::parse(file.as_bytes())
+            .unwrap()
+            .pages
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        let paper = Paper::viewed(&pages, 0, name).unwrap();
+        let mut setup = paper.config(arabic).setup;
+        assert_eq!(build(&paper, &setup).sheets.len(), 1);
+        setup.options.insert("what", 1);
+        let job = build(&paper, &setup);
+        assert_eq!(job.sheets.len(), 3);
+        assert!(!job.partial);
+        keep(name, &job, &[&words]);
+    }
+}
+
+static JOBS: Mutex<Vec<(usize, JobOptions)>> = Mutex::new(vec![]);
+struct Notes;
+impl Printers for Notes {
+    fn list(&self) -> Result<Vec<Printer>> {
+        Ok(vec![Printer {
+            name: "Office".into(),
+            title: "Office".into(),
+            default: true,
+            duplex: true,
+            color: true,
+        }])
+    }
+    fn print(&self, job: &Printout, options: &JobOptions, _: &Cancel) -> Result<()> {
+        let job = (job.sheets.len(), options.clone());
+        JOBS.lock().unwrap().push(job);
+        Ok(())
+    }
+}
+
+fn saved_to() -> PathBuf {
+    std::env::temp_dir().join(format!("rosoom-print-{}.pdf", std::process::id()))
+}
+
+fn ctrl_p(ui: &EditorWindow) {
+    let send = |event| ui.window().dispatch_event(event);
+    send(WindowEvent::KeyPressed {
+        text: Key::Control.into(),
+    });
+    send(WindowEvent::KeyPressed { text: "p".into() });
+    send(WindowEvent::KeyReleased { text: "p".into() });
+    send(WindowEvent::KeyReleased {
+        text: Key::Control.into(),
+    });
+}
+
+fn wait(ui: &EditorWindow, ready: impl Fn(&PrintState<'_>) -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    let state = ui.global::<PrintState>();
+    loop {
+        // The panel comes with the next turn of the event loop.
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(5));
+        state.invoke_refresh();
+        if ready(&state) {
+            return;
+        }
+        assert!(Instant::now() < end, "never ready");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn ctrl_p_prints_and_saves() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(Some(&sample("orders-en.drawio"))).unwrap();
+    ui.window().set_size(PhysicalSize::new(1360, 840));
+    ui.show().unwrap();
+    ui.set_rtl(false);
+    ui.invoke_focus_editor();
+    let state = ui.global::<PrintState>();
+    // As the app does it, up to the buttons.
+    ctrl_p(&ui);
+    assert!(state.get_open());
+    wait(&ui, |s| {
+        s.get_can_save() && s.get_preview().size().width > 0
+    });
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Escape.into(),
+    });
+    assert!(!state.get_open());
+
+    // From here with printers that only take notes.
+    let weak = ui.as_weak();
+    ui.on_print(move || {
+        let desktop = Desktop {
+            save_pdf: |suggested, arabic| {
+                assert_eq!(suggested.file_name().unwrap(), "Orders.pdf");
+                assert!(!arabic);
+                Some(saved_to())
+            },
+            printers: || Arc::new(Notes),
+        };
+        let drawing = session("orders-en.drawio");
+        let paper = Paper::new(drawing.pages(), 0, "Orders").unwrap();
+        print::open(&weak.unwrap(), paper, "Orders.pdf".into(), desktop);
+    });
+    ctrl_p(&ui);
+    wait(&ui, |s| {
+        !s.get_busy() && s.get_can_print() && s.get_preview().size().width > 0
+    });
+    // Typing goes to the window and not into the drawing.
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: "x".into() });
+    assert!(!ui.get_dirty());
+    state.invoke_write("copies".into(), "2".into());
+    state.invoke_print();
+    wait(&ui, |s| !s.get_open());
+    assert_eq!(ui.get_told(), "Sent to the printer.");
+    let jobs = JOBS.lock().unwrap();
+    assert_eq!((jobs.len(), jobs[0].0, jobs[0].1.copies), (1, 1, 2));
+    assert_eq!(jobs[0].1.title, "Orders");
+    drop(jobs);
+
+    ctrl_p(&ui);
+    wait(&ui, |s| s.get_can_save());
+    state.invoke_save();
+    wait(&ui, |s| !s.get_open());
+    let pdf = std::fs::read(saved_to()).unwrap();
+    std::fs::remove_file(saved_to()).unwrap();
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert!(ui.get_told().starts_with("Saved as "));
+}

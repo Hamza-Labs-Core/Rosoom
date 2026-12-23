@@ -19,9 +19,12 @@ use std::{
 
 // src/editor.slint, compiled by build.rs with the Maktab-Kit library.
 slint::include_modules!();
+maktab_kit::print_window!(EditorWindow);
 mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
+#[path = "print.rs"]
+pub mod print;
 #[path = "shape_window.rs"]
 mod shape_window;
 #[path = "templates.rs"]
@@ -1902,6 +1905,51 @@ fn wire_open(
     });
 }
 
+/// The print window, over the drawing as it is at that moment.
+fn wire_print(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &Arc<AtomicBool>) {
+    let weak = ui.as_weak();
+    let (state, installing) = (state.clone(), installing.clone());
+    ui.on_print(move || {
+        let Some(w) = weak.upgrade() else { return };
+        if is_update_installing(&installing, &w) {
+            return;
+        }
+        let (paper, suggested) = {
+            let s = state.borrow();
+            let file = s.current_file.as_deref();
+            let title = match file.and_then(Path::file_stem) {
+                Some(name) => name.to_string_lossy().into_owned(),
+                None if w.get_rtl() => "مخطط".into(),
+                None => "Diagram".into(),
+            };
+            let folder = crate::update::default_document_path(true, file, s.install_dir.as_deref());
+            let suggested = folder.with_file_name(format!("{title}.pdf"));
+            let paper = match &s.view {
+                Some(pages) => print::Paper::viewed(pages, s.page, title),
+                None => print::Paper::new(s.session.pages(), s.page, title),
+            };
+            (paper, suggested)
+        };
+        match paper {
+            Ok(paper) => print::open(&w, paper, suggested, Default::default()),
+            Err(error) => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "the drawing could not be laid out for printing"
+                );
+                w.set_error(
+                    if w.get_rtl() {
+                        "تعذّرت طباعة هذا المخطط."
+                    } else {
+                        "Could not print this diagram."
+                    }
+                    .into(),
+                );
+            }
+        }
+    });
+}
+
 /// Links of a viewed drawing. A click shows the whole address and asks; only
 /// the answer opens it, in the browser. Rosoom itself fetches nothing.
 fn wire_links(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
@@ -2358,6 +2406,7 @@ fn editor_internal(
     }
     wire_open(&ui, &state, &installing, &catalog, &update_handle);
     wire_links(&ui, &state);
+    wire_print(&ui, &state, &installing);
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(
             s.active()

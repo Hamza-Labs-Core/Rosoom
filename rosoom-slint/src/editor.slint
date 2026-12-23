@@ -4,13 +4,14 @@
 import {
     ChromeKeys, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
-    KitText, UpdateBanner, UpdatePhase,
+    KitText, UpdateBanner, UpdatePhase, MailIcons,
+    PrintState, PrintRow, PrintRowKind, PrintPanel,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, TextEdit } from "std-widgets.slint";
 import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, TextOps } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
-export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
+export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, PrintState, PrintRow, PrintRowKind }
 
 export struct TemplateCard { index:int, title:string, art:image }
 export struct ShapeTile { key:string, label:string, art:image, top:int, col:int }
@@ -429,13 +430,16 @@ export component EditorWindow inherits Window {
     out property <bool> templates-open;
     private property <bool> file-menu;
     private property <int> file-row;
-    private property <[string]> file-names: root.rtl ? ["جديد من قالب","فتح","حفظ باسم"] : ["New from template","Open","Save as"];
-    private property <int> file-rows: root.view-only ? 2 : 3;
+    private property <[string]> file-names: root.rtl ? ["جديد من قالب","فتح","حفظ باسم","طباعة"] : ["New from template","Open","Save as","Print"];
+    private property <int> file-rows: root.view-only ? 3 : 4;
+    // A drawing that is only shown is not saved.
+    pure function file-item(row:int) -> int { return root.view-only && row == 2 ? 3 : row; }
     changed file-menu => { root.file-row = 0; }
     function choose-file(i:int) {
         if i == 0 { root.open-templates(); }
         else if i == 1 { root.open-document(); }
-        else { root.file-menu = false; root.save-as(); }
+        else if i == 2 { root.file-menu = false; root.save-as(); }
+        else { root.request-print(); }
     }
     private property <int> template-group;
     private property <int> template-pending: -1;
@@ -537,6 +541,21 @@ export component EditorWindow inherits Window {
     out property <float> grid-spacing: 20;
     callback stage-edit(Field,string);
     callback flush() -> bool;
+    /// Open the print window over the drawing.
+    callback print();
+    /// What the last print or save as PDF did, until the drawing changes.
+    in-out property <string> told;
+    changed dirty => { root.told = ""; }
+    changed doc-name => { root.told = ""; }
+    function request-print() {
+        if root.templates-open || root.design-open || root.cloud-open || root.confirm-close || root.dialog-open || root.link-prompt != "" || root.update-installing || PrintState.open { return; }
+        if root.view-only || root.flush-composition() {
+            root.file-menu = false;
+            keys.focus();
+            root.told = "";
+            root.print();
+        }
+    }
     in-out property <bool> dirty;
     in property <bool> can-undo;
     in property <bool> can-redo;
@@ -766,6 +785,7 @@ export component EditorWindow inherits Window {
         { id: 40, ar: "فتح ملف", en: "Open file", keys: "Ctrl+O" },
         { id: 0, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+S" },
         { id: 1, ar: "تصدير نسخة (.drawio / .svg / .png)", en: "Export a copy (.drawio / .svg / .png)", keys: "" },
+        { id: 48, ar: "طباعة أو حفظ بصيغة PDF…", en: "Print or save as PDF…", keys: "Ctrl+P" },
         { id: 2, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 3, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
         { id: 4, ar: "أداة التحديد", en: "Select tool", keys: "V" },
@@ -815,7 +835,7 @@ export component EditorWindow inherits Window {
     public function open-about() { if !root.update-installing { about.show(); } }
     public function open-palette() {
         if root.templates-open {search.focus();return;}
-        if !root.design-open && !root.confirm-close && !root.dialog-open && root.link-prompt == "" && !root.update-installing { titlebar.open-palette(); }
+        if !root.design-open && !root.confirm-close && !root.dialog-open && root.link-prompt == "" && !root.update-installing && !PrintState.open { titlebar.open-palette(); }
     }
     function palette-run(id: int) {
         if root.update-installing {
@@ -856,6 +876,7 @@ export component EditorWindow inherits Window {
         else if id == 38 { root.open-design(true); }
         else if id == 39 { root.open-about(); }
         else if id == 40 { root.open-document(); }
+        else if id == 48 { root.request-print(); }
     }
     // This runs after the switch itself, so a zoom set together with the page
     // would be lost. The page named here keeps it, once.
@@ -915,7 +936,7 @@ export component EditorWindow inherits Window {
         window-keys := FocusScope {
             focus-on-click: false;
             capture-key-pressed(e) => {
-                if root.update-installing {
+                if root.update-installing || PrintState.open {
                     return reject;
                 }
                 if root.link-prompt != "" {
@@ -927,10 +948,11 @@ export component EditorWindow inherits Window {
                     if e.text == Key.Escape {root.file-menu = false;}
                     else if e.text == Key.DownArrow {root.file-row = mod(root.file-row + 1,root.file-rows);}
                     else if e.text == Key.UpArrow {root.file-row = mod(root.file-row + root.file-rows - 1,root.file-rows);}
-                    else if e.text == Key.Return {root.choose-file(root.file-row);}
+                    else if e.text == Key.Return {root.choose-file(root.file-item(root.file-row));}
                     else if e.text == "n" {root.choose-file(0);}
                     else if e.text == "o" || e.text == "O" {root.open-document();}
                     else if e.text == "s" && !root.view-only {root.choose-file(2);}
+                    else if e.text == "p" || e.text == "P" {root.choose-file(3);}
                     return accept;
                 }
                 if root.templates-open {
@@ -960,6 +982,7 @@ export component EditorWindow inherits Window {
                 }
                 if e.modifiers.control && (e.text == "n" || e.text == "N") {root.open-templates();return accept;}
                 if e.modifiers.control && (e.text == "o" || e.text == "O") {root.open-document();return accept;}
+                if e.modifiers.control && (e.text == "p" || e.text == "P" || e.text == "ح") {root.request-print();return accept;}
 
                 if root.design-open {
                     if e.text == Key.Escape {root.close-design();}
@@ -984,7 +1007,7 @@ export component EditorWindow inherits Window {
                 return reject;
             }
             key-pressed(e) => {
-                if root.templates-open || root.cloud-open || root.update-installing || root.confirm-close || root.dialog-open || root.link-prompt != "" || root.has-inline-focus || root.has-composition {
+                if PrintState.open || root.templates-open || root.cloud-open || root.update-installing || root.confirm-close || root.dialog-open || root.link-prompt != "" || root.has-inline-focus || root.has-composition {
                     return reject;
                 }
                 if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt {
@@ -1009,9 +1032,9 @@ export component EditorWindow inherits Window {
                 unsaved: root.dirty;
                 maximized: root.maximized;
                 installed: root.installed;
-                commands: root.templates-open || root.confirm-close || root.dialog-open || root.link-prompt != "" || root.update-installing ? [] : root.palette;
+                commands: PrintState.open || root.templates-open || root.confirm-close || root.dialog-open || root.link-prompt != "" || root.update-installing ? [] : root.palette;
                 chrome(action) => { root.chrome(action); }
-                save => { if !root.confirm-close && !root.dialog-open && root.link-prompt == "" && !root.update-installing { root.file-menu = !root.file-menu; } }
+                save => { if !PrintState.open && !root.confirm-close && !root.dialog-open && root.link-prompt == "" && !root.update-installing { root.file-menu = !root.file-menu; } }
                 toggle-theme => { root.toggle-theme(); if root.templates-open {root.filter-templates(root.template-group);} }
                 toggle-language => { root.toggle-language(); if root.templates-open {root.filter-templates(root.template-group);} }
                 launch(i) => { if !root.update-installing { root.launch(i); } }
@@ -1169,6 +1192,7 @@ export component EditorWindow inherits Window {
                                 text:root.rtl ? "للعرض فقط: يحتوي هذا المخطط على أجزاء لا يستطيع رسوم تحريرها." : "View only: this diagram has parts Rosoom cannot edit.";
                             }
                             Rectangle { horizontal-stretch:1; }
+                            IconButton { icon:MailIcons.print; text:root.rtl ? "طباعة" : "Print"; enabled:!root.update-installing; clicked => {root.request-print();} }
                             Tool { label:root.rtl ? "فتح" : "Open"; hint:root.rtl ? "فتح ملف آخر (Ctrl+O)" : "Open another file (Ctrl+O)"; tip:self.hint; enabled:!root.update-installing; clicked => {root.open-document();} }
                         }
                         if !root.view-only: FlexboxLayout {
@@ -1202,6 +1226,7 @@ export component EditorWindow inherits Window {
                             IconButton { icon:AppIcons.inspector; text:root.rtl ? "الخصائص" : "Inspector"; clicked => {root.toggle-inspector();} }
                             Rectangle { horizontal-stretch:1; }
                             Tool { label:root.rtl ? "محاذاة ذكية" : "Smart guides"; hint:root.guides ? (root.rtl ? "تعطيل المحاذاة الذكية" : "Disable smart guides") : (root.rtl ? "تشغيل المحاذاة الذكية" : "Enable smart guides"); ghost:root.guides; clicked => { root.guides = !root.guides; } }
+                            IconButton { icon:MailIcons.print; text:root.rtl ? "طباعة" : "Print"; enabled:!root.update-installing; clicked => {root.request-print();} }
                             Tool { label:root.rtl ? "تصدير" : "Export"; clicked => {keys.focus();root.file-dialog(true);} }
                         }
                     }
@@ -1607,7 +1632,7 @@ export component EditorWindow inherits Window {
                                 IconButton { icon: AppIcons.zoom-in; text: root.rtl ? "تكبير العرض" : "Zoom in"; clicked => { root.step-zoom(1); } }
                             }
                             Rectangle { horizontal-stretch: 1; }
-                            Text { color:Tokens.ink-body; font-size:11.5px; text:root.view-only ? (root.partial-preview ? (root.rtl ? "معاينة جزئية بسبب تعقيد الرسم" : "Partial preview: this drawing is very complex") : "") : root.dirty ? (root.rtl ? "تغييرات غير محفوظة" : "Unsaved changes") : (root.rtl ? "محفوظ على جهازك" : "Saved locally"); }
+                            Text { color:Tokens.ink-body; font-size:11.5px; text:root.told != "" ? root.told : root.view-only ? (root.partial-preview ? (root.rtl ? "معاينة جزئية بسبب تعقيد الرسم" : "Partial preview: this drawing is very complex") : "") : root.dirty ? (root.rtl ? "تغييرات غير محفوظة" : "Unsaved changes") : (root.rtl ? "محفوظ على جهازك" : "Saved locally"); }
                         }
                     }
                 }
@@ -1619,8 +1644,8 @@ export component EditorWindow inherits Window {
                     background:Tokens.popover; border-width:1px; border-color:Tokens.border-control; border-radius:10px;
                     for i in root.file-rows: MenuRow {
                         x:8px; y:8px + i * 32px; width:parent.width - 16px;
-                        label:root.file-names[i]; shortcut:["Ctrl+N","Ctrl+O","Ctrl+S"][i]; active:root.file-row == i;
-                        pointed => {root.file-row=i;} clicked => {root.choose-file(i);}
+                        label:root.file-names[root.file-item(i)]; shortcut:["Ctrl+N","Ctrl+O","Ctrl+S","Ctrl+P"][root.file-item(i)]; active:root.file-row == i;
+                        pointed => {root.file-row=i;} clicked => {root.choose-file(root.file-item(i));}
                     }
                 }
             }
@@ -1926,6 +1951,12 @@ export component EditorWindow inherits Window {
                         }
                     }
                 }
+            }
+            // Over the drawing and under the title bar, which still moves the window.
+            if PrintState.open: PrintPanel {
+                y: Tokens.titlebar-height;
+                width: parent.width;
+                height: parent.height - self.y;
             }
             // A hairline outline keeps the frameless window distinct from what is behind it.
             if !root.maximized: Rectangle { border-width: 1px; border-color: Tokens.border-control; }

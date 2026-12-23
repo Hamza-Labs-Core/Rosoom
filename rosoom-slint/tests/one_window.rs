@@ -610,8 +610,9 @@ fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
     assert_eq!(*count.borrow(), 3);
     assert_eq!(ui.get_nodes(), 0, "o alone in the menu adds no shape");
     press(&ui, "File");
-    keys(&ui, &[Key::UpArrow.into()]);
-    keys(&ui, &[Key::UpArrow.into()]);
+    for _ in 0..3 {
+        keys(&ui, &[Key::UpArrow.into()]);
+    }
     keys(&ui, &[Key::Return.into()]);
     assert_eq!(*count.borrow(), 4, "the arrow keys choose a line");
     ctrl(&ui, "k");
@@ -626,7 +627,12 @@ fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
 fn the_file_menu_is_a_list_of_full_width_lines() {
     let dir = Folder::new("menu");
     let ui = start(None);
-    let names = ["New from template Ctrl+N", "Open Ctrl+O", "Save as Ctrl+S"];
+    let names = [
+        "New from template Ctrl+N",
+        "Open Ctrl+O",
+        "Save as Ctrl+S",
+        "Print Ctrl+P",
+    ];
     let lines = |ui: &EditorWindow, names: &[&str]| -> Vec<_> {
         let line = |name: &&str| {
             let line = shown(ui, name).remove(0);
@@ -635,7 +641,12 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
         };
         names.iter().map(line).collect()
     };
-    let arabic = ["جديد من قالب Ctrl+N", "فتح Ctrl+O", "حفظ باسم Ctrl+S"];
+    let arabic = [
+        "جديد من قالب Ctrl+N",
+        "فتح Ctrl+O",
+        "حفظ باسم Ctrl+S",
+        "طباعة Ctrl+P",
+    ];
     for (rtl, file, names) in [(false, "File", names), (true, "ملف", arabic)] {
         ui.set_rtl(rtl);
         press(&ui, file);
@@ -651,7 +662,7 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
     ui.set_rtl(false);
     open(&ui, &dir.file("orders.drawio", drawing(false, "")));
     press(&ui, "File");
-    assert_eq!(lines(&ui, &names[..2]).len(), 2);
+    assert_eq!(lines(&ui, &[names[0], names[1], names[3]]).len(), 3);
     assert!(shown(&ui, names[2]).is_empty());
 }
 
