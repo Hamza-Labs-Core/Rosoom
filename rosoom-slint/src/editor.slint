@@ -1079,7 +1079,8 @@ export component EditorWindow inherits Window {
                     install-update => { root.install-update(); }
                     dismiss => { root.dismiss-update(); root.focus-editor(); }
                 }
-                if ((root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading) && !root.update-installing) || root.update-phase == UpdatePhase.waiting: IconButton {
+                // The question about unsaved changes covers it and cancels too.
+                if ((root.update-phase == UpdatePhase.checking || root.update-phase == UpdatePhase.downloading) && !root.update-installing) || (root.update-phase == UpdatePhase.waiting && !root.asking-update): IconButton {
                     x: Tokens.rtl ? 12px : parent.width - self.width - 12px;
                     y: (parent.height - self.height) / 2;
                     icon: AppIcons.close;

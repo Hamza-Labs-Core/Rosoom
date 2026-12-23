@@ -14,7 +14,7 @@ use maktab_kit::update::{
     reopen,
 };
 use rosoom_slint::{
-    Command, Field, Gesture, KitText, UpdatePhase, editor_with_updater,
+    Command, EditorWindow, Field, Gesture, KitText, UpdatePhase, editor_with_updater,
     update::{RELEASE_PUB_HEX, UpdateBackend, parse_release_public_key, path_is_inside_dir},
 };
 use slint::{
@@ -43,12 +43,22 @@ type UiJob = Box<dyn FnOnce() + Send>;
 /// isolated and thread-safe under `--test-threads=2`.
 fn run_on_ui_thread(f: impl FnOnce() + Send + 'static) {
     static UI_TX: OnceLock<mpsc::Sender<UiJob>> = OnceLock::new();
+    /// All output of the shared thread is filed under the first test, so the
+    /// test that failed prints the message itself.
+    static PANIC: Mutex<String> = Mutex::new(String::new());
     let tx = UI_TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<UiJob>();
         std::thread::Builder::new()
             .name("rosoom-update-test-ui".into())
             .spawn(move || {
                 i_slint_backend_testing::init_integration_test_with_system_time();
+                let print = std::panic::take_hook();
+                std::panic::set_hook(Box::new(move |info| {
+                    if std::thread::current().name() == Some("rosoom-update-test-ui") {
+                        *PANIC.lock().unwrap() = info.to_string();
+                    }
+                    print(info);
+                }));
                 while let Ok(job) = rx.recv() {
                     job();
                 }
@@ -63,15 +73,27 @@ fn run_on_ui_thread(f: impl FnOnce() + Send + 'static) {
     }))
     .expect("Slint test UI thread exited unexpectedly");
     if let Err(payload) = done_rx.recv().expect("Slint test UI thread panicked") {
+        eprintln!("{}", PANIC.lock().unwrap());
         resume_unwind(payload);
     }
 }
 
+/// Handle everything that is waiting. A window that closed for an update has
+/// asked the shared loop to quit, so one run may stop before that.
 fn pump() {
-    let _ = slint::quit_event_loop();
-    let _ = slint::run_event_loop();
+    let handled = Arc::new(AtomicBool::new(false));
+    let last = handled.clone();
+    slint::invoke_from_event_loop(move || {
+        last.store(true, Ordering::SeqCst);
+        slint::quit_event_loop().unwrap();
+    })
+    .unwrap();
+    while !handled.load(Ordering::SeqCst) {
+        slint::run_event_loop().unwrap();
+    }
 }
 
+#[track_caller]
 fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) {
     let started = Instant::now();
     while !pred() {
@@ -85,13 +107,21 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) {
 }
 
 /// Wait for the installer to run, while the window goes on answering.
+#[track_caller]
 fn wait_for(entered: &mpsc::Receiver<()>) {
     wait_until(Duration::from_secs(10), || entered.try_recv().is_ok());
     pump();
 }
 
-/// What the next plain start of `version` brings back.
-fn brought_back(config: &UpdateConfig, version: &str) -> Option<(PathBuf, String)> {
+/// What the next plain start of `version` brings back. The process of `closed`
+/// has exited by then, which here is dropping it: a window that is still
+/// registered keeps its diagram.
+fn brought_back(
+    closed: EditorWindow,
+    config: &UpdateConfig,
+    version: &str,
+) -> Option<(PathBuf, String)> {
+    drop(closed);
     let mut config = config.clone();
     config.current_version = version.into();
     reopen::startup(&config, false)
@@ -139,8 +169,11 @@ fn tap(window: &slint::Window, (x, y): (f32, f32)) {
     });
 }
 
+#[track_caller]
 fn click(window: &slint::Window, label: &str) {
-    let at = find(window, label).unwrap_or_else(|| panic!("no control labelled {label:?}"));
+    let Some(at) = find(window, label) else {
+        panic!("no control labelled {label:?}");
+    };
     tap(window, at);
 }
 
@@ -701,7 +734,7 @@ fn unsaved_changes_are_asked_about_and_saving_goes_on_with_the_update() {
         assert!(!ui.get_dirty() && safe_doc.is_file());
         wait_until(Duration::from_secs(5), || !ui.window().is_visible());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
-        assert_eq!(brought_back(&saved_cfg, "0.2.0").unwrap().0, safe_doc);
+        assert_eq!(brought_back(ui, &saved_cfg, "0.2.0").unwrap().0, safe_doc);
 
         let _ = std::fs::remove_dir_all(&dir);
     });
@@ -950,7 +983,7 @@ fn install_dir_guard_protects_defaults_saves_and_exports_but_blocks_no_update() 
         wait_until(Duration::from_secs(5), || !ui.window().is_visible());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
         assert!(unsafe_file.exists());
-        assert_eq!(brought_back(&cfg, "0.2.0").unwrap().0, unsafe_file);
+        assert_eq!(brought_back(ui, &cfg, "0.2.0").unwrap().0, unsafe_file);
 
         let _ = std::fs::remove_dir_all(&dir);
     });
@@ -1325,11 +1358,10 @@ fn a_view_only_file_gets_focus_back_and_returns_after_the_update() {
         viewed.invoke_install_update();
         wait_until(Duration::from_secs(5), || !viewed.window().is_visible());
         assert_eq!(ok_backend.handoff_calls.load(Ordering::SeqCst), 1);
-        let (path, view) = brought_back(&cfg, "0.2.0").unwrap();
+        let (path, view) = brought_back(viewed, &cfg, "0.2.0").unwrap();
         assert_eq!(path, file);
         assert!(view.starts_with("1 "), "{view}");
 
-        let _ = viewed.hide();
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
