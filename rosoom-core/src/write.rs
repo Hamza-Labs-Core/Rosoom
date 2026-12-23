@@ -922,7 +922,17 @@ pub(crate) fn canonical_page(
         if !edge.font_family.is_empty() {
             edge_style.push_str(&format!("fontFamily={};", edge.font_family));
         }
-        if let Some(lc) = edge.label_color {
+        // draw.io writes an unnamed ink in black, so name the one shown here.
+        let ink = edge
+            .label_color
+            .or(
+                (!edge.label.trim().is_empty()).then_some(if edge.stroke.width == 0. {
+                    edge.stroke.color
+                } else {
+                    crate::INK
+                }),
+            );
+        if let Some(lc) = ink {
             let (lh, _) = hex_rgba(lc);
             edge_style.push_str(&format!("fontColor={lh};"));
         }

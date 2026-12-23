@@ -592,7 +592,7 @@ fn viewer_editor_screen_png_svg_and_pdf_match_on_same_drawio_file() {
     let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
     let editor_page = session.pages()[0].lower().unwrap();
 
-    // Imported draw.io file without fontColor must keep default ink (INK), NOT take line color, in BOTH viewer & editor.
+    // Imported draw.io file without fontColor must use draw.io's black, NOT take line color, in BOTH viewer & editor.
     for (name, p) in [("viewer", &viewer_page), ("editor", &editor_page)] {
         let lbl = p
             .items
@@ -604,7 +604,7 @@ fn viewer_editor_screen_png_svg_and_pdf_match_on_same_drawio_file() {
             .unwrap();
         assert_eq!(
             lbl.color,
-            rosoom_core::INK,
+            [0, 0, 0, 255],
             "{name} must keep default draw.io ink for unlabeled fontColor"
         );
         let conn = p

@@ -765,12 +765,14 @@ pub struct DiagramEdge {
     /// Explicit draw.io `rounded` key (`None` = omitted -> rounded bends matching draw.io default,
     /// `Some(false)` = explicit `rounded=0` square bends, `Some(true)` = explicit `rounded=1`).
     pub rounded: Option<bool>,
-    /// Explicit label ink color (`None` = draw.io default ink `INK`, not the line color).
+    /// Label ink (`None` = Rosoom's own `INK`, not the line color). A line from draw.io
+    /// that names no ink gets draw.io's black.
     pub label_color: Option<Color>,
     /// True when `label_color` came explicitly from `fontColor=` in a loaded file (so recoloring
     /// the stroke alone does not overwrite the file's explicit label ink).
     pub label_color_explicit: bool,
     /// Explicit label font size from `fontSize=` (`None` = 14 px for sleek edges, 12 px otherwise).
+    /// A line from draw.io that names no size gets draw.io's 11 px.
     pub font_size: Option<f32>,
     pub font_family: String,
     /// draw.io fontStyle bitmask (bold, italic, underline).

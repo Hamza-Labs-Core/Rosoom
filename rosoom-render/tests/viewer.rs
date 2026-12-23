@@ -48,7 +48,7 @@ fn adjustment() {
             .any(|p| p.x == 0. && (p.y - 24.).abs() < 0.001)
     );
 }
-const MODEL: &str = "<mxGraphModel pageWidth='320' pageHeight='120'><root><mxCell id='a' vertex='1' style='rounded=1;fillColor=#def2ff;gradientColor=#55aadd'><mxGeometry x='10' y='30' width='100' height='60'/></mxCell><mxCell id='b' vertex='1' style='rhombus'><mxGeometry x='210' y='20' width='100' height='80'/></mxCell><mxCell edge='1' source='a' target='b' style='dashed=1;endArrow=classic'/></root></mxGraphModel>";
+const MODEL: &str = "<mxGraphModel pageWidth='320' pageHeight='120'><root><mxCell id='a' vertex='1' style='rounded=1;fillColor=#def2ff;gradientColor=#55aadd;strokeColor=#233952;strokeWidth=1.5'><mxGeometry x='10' y='30' width='100' height='60'/></mxCell><mxCell id='b' vertex='1' style='rhombus;fillColor=#d5e8fa;strokeColor=#233952;strokeWidth=1.5'><mxGeometry x='210' y='20' width='100' height='80'/></mxCell><mxCell edge='1' source='a' target='b' style='dashed=1;endArrow=classic;strokeColor=#233952;strokeWidth=1.5'/></root></mxGraphModel>";
 fn compressed() -> String {
     let mut z = flate2::write::DeflateEncoder::new(Vec::new(), Default::default());
     z.write_all(MODEL.replace("<", "%3C").as_bytes()).unwrap();
