@@ -4,6 +4,11 @@ pub fn render_svg(svg: &str, w: u32, h: u32) -> anyhow::Result<rosoom_render::sk
         font_family: "Carlito".into(),
         ..Default::default()
     };
+    #[cfg(not(feature = "bundled-fonts"))]
+    options
+        .fontdb_mut()
+        .load_font_data(include_bytes!("../../../assets/fonts/Alexandria.ttf").to_vec());
+    #[cfg(feature = "bundled-fonts")]
     for family in ["Carlito", "Noto Naskh Arabic", "Alexandria"] {
         for bold in [false, true] {
             let face = nosos_text::Font::resolve(family, bold, false)
