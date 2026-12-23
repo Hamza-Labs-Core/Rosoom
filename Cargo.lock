@@ -3975,6 +3975,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "html-escape",
+ "nosos-text",
  "percent-encoding",
  "roxmltree",
  "svgtypes",

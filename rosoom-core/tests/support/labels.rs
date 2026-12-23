@@ -55,7 +55,8 @@ pub fn label_issues(doc: &DiagramSession) -> Vec<String> {
                 issues.push(format!("{name}: no visible text"));
                 continue;
             };
-            if LocalText.is_truncated(t).unwrap()
+            if t.text.len() > 4096
+                || t.shaped_lines().unwrap().iter().any(|line| line.truncated)
                 || b.left() < 0.
                 || b.top() < 0.
                 || b.right() > page.width

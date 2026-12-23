@@ -1185,6 +1185,52 @@ impl DiagramSession {
         }
         Ok(())
     }
+    /// Add a catalog shape or an installed icon as a single undo step.
+    pub fn add_panel_node(
+        &mut self,
+        page: usize,
+        row: &crate::panel::Row<'_>,
+        bounds: Box2,
+        label: impl Into<String>,
+    ) -> Result<u64> {
+        let layer = self
+            .pages
+            .get(page)
+            .and_then(|p| p.layers.iter().position(Layer::editable))
+            .ok_or_else(|| anyhow::anyhow!("layer unavailable"))?;
+        self.insert_panel_node(page, layer, row, bounds, label)
+    }
+    /// Insert on the layer selected by the window.
+    pub fn insert_panel_node(
+        &mut self,
+        page: usize,
+        layer: usize,
+        row: &crate::panel::Row<'_>,
+        bounds: Box2,
+        label: impl Into<String>,
+    ) -> Result<u64> {
+        if let crate::panel::Row::Cloud(icon) = row {
+            ensure!(
+                icon.style.len() <= crate::cloud::MAX_STYLE_BYTES,
+                "icon style limit"
+            );
+            let art = icon.light.load()?;
+            let id = self.insert_node(page, layer, NodeKind::Rectangle, bounds, label)?;
+            let node = self.pages[page].nodes.last_mut().unwrap();
+            node.art = Some(art);
+            node.headline = false;
+            node.cloud_style = Some(crate::cloud::portable_style(&icon.style, Some(&icon.light)));
+            return Ok(id);
+        }
+        let style = row
+            .style()
+            .ok_or_else(|| anyhow::anyhow!("install the set first"))?;
+        let style = crate::shapes::retain(&style)?;
+        let id = self.insert_node(page, layer, NodeKind::Rectangle, bounds, label)?;
+        self.pages[page].nodes.last_mut().unwrap().source_style = style.into();
+        Ok(id)
+    }
+    /// Add a new shape or text node onto `page_idx`, returning its stable node ID.
     pub fn add_node(
         &mut self,
         page: usize,
@@ -2524,66 +2570,9 @@ impl DiagramPage {
                     &node.label
                 };
             if !label.trim().is_empty() {
-                let mut bounds = label_bounds;
-                let mut title = label;
-                if node.headline
-                    && node.html_label.is_none()
-                    && let Some((first, rest)) = title.split_once('\n')
-                {
-                    title = first;
-                    bounds.y -= node.font_size * 0.62;
-                    let mut sub = label_bounds;
-                    sub.y += node.font_size * 0.75;
-                    group_items.push(Item::Text(TextBox {
-                        align: Align::Center,
-                        anchor: Anchor::Middle,
-                        bounds: sub,
-                        text: rest.into(),
-                        font: "Alexandria".into(),
-                        size: (node.font_size * 0.72).max(1.),
-                        color: match (node.fill, node.text_color) {
-                            (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
-                            (Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
-                            _ => node.text_color,
-                        },
-                        rtl: node.rtl,
-                        eastern_digits: false,
-                        ..Default::default()
-                    }));
-                }
-                let mut text = TextBox {
-                    align: if node.frame.is_some() {
-                        if rtl { Align::Right } else { Align::Left }
-                    } else {
-                        Align::Center
-                    },
-                    anchor: Anchor::Middle,
-                    ellipsize: node.frame.is_some(),
-                    insets: [4.; 4],
-                    bounds,
-                    bold: node.headline,
-                    font: if node.headline {
-                        "Alexandria".into()
-                    } else {
-                        node.font_family.into()
-                    },
-                    eastern_digits: false,
-                    text: title.into(),
-                    size: node.font_size,
-                    color: node.text_color,
-                    rtl: node.rtl,
-                    ..TextBox::default()
-                };
-                text.runs = node.runs.to_vec();
-                let angle = crate::formats::drawio::edit_style(&mut text, style);
-                if node.frame.is_some() {
-                    text.align = if rtl { Align::Right } else { Align::Left };
-                    text.insets = if rtl {
-                        [12., 4., 41., 4.]
-                    } else {
-                        [41., 4., 12., 4.]
-                    };
-                    text.anchor = Anchor::Middle;
+                let (text, angle, subtitle) = node.caption_text(label_bounds, label);
+                if let Some(sub) = subtitle {
+                    group_items.push(Item::Text(sub));
                 }
                 let (x, y) = text.bounds.center();
                 let item = Item::Text(text);
@@ -2598,17 +2587,8 @@ impl DiagramPage {
                     }
                 });
             }
-            if let Some(name) = node.service_name() {
-                let bounds = node.service_bounds();
-                group_items.push(Item::Text(TextBox {
-                    bounds,
-                    text: name,
-                    font: node.font_family.into(),
-                    color: node.text_color,
-                    size: node.font_size,
-                    rtl: Some(false),
-                    ..Default::default()
-                }));
+            if let Some(text) = node.service_text() {
+                group_items.push(Item::Text(text));
             }
             if !group_items.is_empty() {
                 if node.rotation_deg.abs() > 0.01 {
@@ -3169,6 +3149,99 @@ impl DiagramEdge {
     }
 }
 impl DiagramNode {
+    pub(crate) fn service_text(&self) -> Option<TextBox> {
+        let name = self.service_name()?;
+        let bounds = self.service_bounds();
+        Some(TextBox {
+            bounds,
+            text: name,
+            font: self.font_family.into(),
+            color: self.text_color,
+            size: self.font_size,
+            rtl: Some(false),
+            ..Default::default()
+        })
+    }
+    pub(crate) fn caption_text(
+        &self,
+        label_bounds: Box2,
+        label: &str,
+    ) -> (TextBox, f32, Option<TextBox>) {
+        let mut subtitle = None;
+        let mut bounds = label_bounds;
+        let mut title = label;
+        if self.headline
+            && self.html_label.is_none()
+            && let Some((first, rest)) = title.split_once('\n')
+        {
+            title = first;
+            bounds.y -= self.font_size * 0.62;
+            let mut sub = label_bounds;
+            sub.y += self.font_size * 0.75;
+            subtitle = Some(TextBox {
+                align: Align::Center,
+                anchor: Anchor::Middle,
+                bounds: sub,
+                text: rest.into(),
+                font: "Alexandria".into(),
+                size: (self.font_size * 0.72).max(1.),
+                color: match (self.fill, self.text_color) {
+                    (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
+                    (Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
+                    _ => self.text_color,
+                },
+                rtl: self.rtl,
+                eastern_digits: false,
+                ..Default::default()
+            });
+        }
+        let rtl = label_rtl(self.rtl, &self.label);
+        let style = if self.source_style.is_empty() {
+            self.kind.drawio_style()
+        } else {
+            &self.source_style
+        };
+        let mut text = TextBox {
+            align: if self.frame.is_some() {
+                if rtl { Align::Right } else { Align::Left }
+            } else {
+                Align::Center
+            },
+            anchor: Anchor::Middle,
+            insets: if self.frame.is_some() {
+                [38., 4., 38., 4.]
+            } else {
+                [4.; 4]
+            },
+            bounds,
+            bold: self.headline,
+            font: if self.headline {
+                "Alexandria".into()
+            } else {
+                self.font_family.into()
+            },
+            eastern_digits: false,
+            text: title.into(),
+            runs: self.runs.to_vec(),
+            size: self.font_size,
+            color: self.text_color,
+            rtl: self.rtl,
+            ..TextBox::default()
+        };
+        let angle = crate::formats::drawio::edit_style(&mut text, style);
+        if self.frame.is_some() {
+            text.align = if rtl { Align::Right } else { Align::Left };
+            text.ellipsize = true;
+            text.insets = if rtl {
+                [12., 4., 41., 4.]
+            } else {
+                [41., 4., 12., 4.]
+            };
+            text.anchor = Anchor::Middle;
+        }
+        (text, angle, subtitle)
+    }
+
     pub(crate) fn relative_to(&self, parent: Box2) -> (f32, f32) {
         self.local_position
             .unwrap_or((self.bounds.x - parent.x, self.bounds.y - parent.y))

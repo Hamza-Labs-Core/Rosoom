@@ -5,6 +5,7 @@ use rosoom_core::{
     picture::PictureOptions,
 };
 use rosoom_render::{LocalText, ink_bounds};
+mod support;
 
 #[test]
 fn final_check_pr43() {
@@ -163,4 +164,147 @@ fn picture_caption_reserves_the_icon_only_once() {
     assert_eq!(label.bounds.x, 474.);
     assert_eq!(label.bounds.w, 136.);
     assert_eq!(label.insets[0], 0.);
+}
+
+#[test]
+fn svg_wraps_styled_words_at_the_same_offsets_as_local_text() -> anyhow::Result<()> {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+    <mxCell id="a" vertex="1" parent="1" style="html=1;align=left;whiteSpace=wrap;fontSize=15;" value="&lt;b&gt;First second third fourth fifth sixth&lt;/b&gt;"><mxGeometry width="90" height="220" as="geometry"/></mxCell>
+    </root></mxGraphModel>"#;
+    let s = DiagramSession::from_drawio(xml.as_bytes())?;
+    let doc = s.to_document()?;
+    fn label(items: &[Item]) -> Option<&TextBox> {
+        items.iter().find_map(|item| match item {
+            Item::Text(t) => Some(t),
+            Item::Group { items, .. } => label(items),
+            _ => None,
+        })
+    }
+    let t = label(&doc.pages[0].items).unwrap();
+    let lines = t.shaped_lines()?;
+    assert!(lines.len() > 1 && !lines.last().unwrap().truncated);
+    let svg = rosoom_core::write::write_svg(&s, 0)?;
+    let parsed = roxmltree::Document::parse(&svg)?;
+    let words: Vec<_> = parsed
+        .descendants()
+        .filter(|n| n.has_tag_name("tspan"))
+        .map(|n| {
+            assert_eq!(n.attribute("font-weight"), Some("700"));
+            n.text().unwrap().trim()
+        })
+        .collect();
+    assert_eq!(
+        words,
+        lines
+            .iter()
+            .map(|l| t.text[l.range.clone()].trim())
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+#[test]
+fn tight_svg_preserves_visible_lines_and_full_title() -> anyhow::Result<()> {
+    use rosoom_core::{Transform, edit::NodeKind, write::write_svg_region};
+    for (index, raw) in [
+        "<b>First second third fourth fifth sixth seventh eighth ninth</b>",
+        "<b>first</b><br>second<br>third<br>fourth",
+        "<b>الطلب الأول والثاني والثالث والرابع والخامس</b>",
+        "أول<br>ثاني<br>ثالث<br>رابع",
+        "Heading\nLine two\nLine three",
+        "العنوان\nالسطر الثاني\nالسطر الثالث",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let session = if index < 4 {
+            let value = raw.replace('<', "&lt;").replace('>', "&gt;");
+            let xml = format!(
+                r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" vertex="1" parent="1" style="html=1;whiteSpace=wrap;fontSize=16;" value="{value}"><mxGeometry x="50" y="50" width="110" height="30" as="geometry"/></mxCell></root></mxGraphModel>"#
+            );
+            DiagramSession::from_drawio(xml.as_bytes())?
+        } else {
+            let mut s = DiagramSession::new_blank(800., 500.)?;
+            s.add_node(
+                0,
+                NodeKind::Rectangle,
+                Box2::new(40., 40., 140., 160.),
+                *raw,
+            )?;
+            s
+        };
+        let page = &session.pages()[0];
+        let lowered = page.lower()?;
+        let bounds = ink_bounds(&lowered, &LocalText).unwrap();
+        let x = bounds.left().floor();
+        let y = bounds.top().floor();
+        let w = bounds.right().ceil() - x;
+        let h = bounds.bottom().ceil() - y;
+        let region = Box2::new(x, y, w, h);
+        let svg = write_svg_region(&session, 0, region)?;
+        let doc = roxmltree::Document::parse(&svg)?;
+        assert_eq!(
+            doc.descendants()
+                .find(|n| n.has_tag_name("title"))
+                .unwrap()
+                .text(),
+            Some(page.nodes[0].label.as_str())
+        );
+        let visible: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("text"))
+            .collect();
+        assert_eq!(visible.len(), if index < 4 { 2 } else { 3 }, "{svg}");
+        for line in visible {
+            assert!(
+                line.attribute("textLength").unwrap().parse::<f32>()? <= w,
+                "{svg}"
+            );
+            assert!((y..y + h).contains(&line.attribute("y").unwrap().parse::<f32>()?));
+        }
+        let png = rosoom_render::viewport(
+            &lowered,
+            w as u32,
+            h as u32,
+            Transform::from_translate(-x, -y),
+            &LocalText,
+        )?;
+        let raster = support::render_svg(&svg, w as u32, h as u32)?;
+        if let Ok(path) = std::env::var("ROSOOM_SHEET") {
+            let file = |ext: &str| {
+                std::path::Path::new(&path).with_file_name(format!("tight-{index}.{ext}"))
+            };
+            std::fs::write(file("svg"), &svg)?;
+            png.save_png(file("png"))?;
+            raster.save_png(file("svg.png"))?;
+        }
+        // Check the painted lines independently of the SVG markup.
+        let ink_rows = |pix: &rosoom_render::sk::Pixmap| -> Vec<_> {
+            pix.pixels()
+                .chunks_exact(w as usize)
+                .enumerate()
+                .filter_map(|(y, row)| {
+                    if y < 4 || y + 4 >= h as usize {
+                        return None;
+                    }
+                    row[4..row.len() - 4]
+                        .iter()
+                        .any(|p| {
+                            p.alpha() > 200 && p.red() < 96 && p.green() < 114 && p.blue() < 149
+                        })
+                        .then_some(y)
+                })
+                .collect()
+        };
+        let a = ink_rows(&png);
+        let b = ink_rows(&raster);
+        assert!(!a.is_empty() && !b.is_empty(), "{index}");
+        for row in &a {
+            assert!(
+                b.iter().any(|other| other.abs_diff(*row) <= 3),
+                "{index} {a:?} {b:?}"
+            );
+        }
+    }
+    Ok(())
 }

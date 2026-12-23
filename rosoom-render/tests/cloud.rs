@@ -4,6 +4,8 @@ use rosoom_core::{
     *,
 };
 use rosoom_render::{LocalText, render};
+#[cfg(feature = "bundled-fonts")]
+mod support;
 fn backdrop(page: &mut Page, x: f32, w: f32, c: Color) -> anyhow::Result<()> {
     let mut bg = preset("rect", Box2::new(x, 0., w, page.height), &[])?.remove(0);
     bg.recolor(c);
@@ -129,6 +131,55 @@ fn regional_service() -> anyhow::Result<()> {
             assert_eq!(after[0].0, before[0].0 + 12.);
             assert_eq!(after.last(), before.last());
             for dark in [false, true] {
+                use picture::{Background, PictureOptions};
+                let target = if dark {
+                    Background::Dark
+                } else {
+                    Background::Light
+                };
+                let svg = write::write_svg_with_options(&saved, 0, PictureOptions { target })?;
+                let doc = roxmltree::Document::parse(&svg)?;
+                let texts: Vec<_> = doc
+                    .descendants()
+                    .filter(|n| n.has_tag_name("text"))
+                    .collect();
+                assert!(texts.iter().any(|n| {
+                    n.attribute("font-family")
+                        .is_some_and(|f| f.starts_with("Alexandria,"))
+                        && n.attribute("direction")
+                            == Some(if lang == "ar" { "rtl" } else { "ltr" })
+                }));
+                assert!(texts.iter().all(|n| {
+                    n.attribute(("http://www.w3.org/XML/1998/namespace", "space"))
+                        == Some("preserve")
+                }));
+                if provider != "region" {
+                    let name = if provider == "aws" {
+                        "Amazon RDS"
+                    } else {
+                        "Azure SQL Database"
+                    };
+                    let service = texts
+                        .iter()
+                        .find(|n| n.text() == Some(name))
+                        .expect("service caption");
+                    assert_eq!(service.attribute("direction"), Some("ltr"));
+                    assert_eq!(service.attribute("text-anchor"), Some("middle"));
+                }
+                let refs: Vec<_> = doc
+                    .descendants()
+                    .filter(|n| n.has_tag_name("use"))
+                    .collect();
+                assert!(!refs.is_empty());
+                for instance in refs {
+                    let id = instance
+                        .attribute(("http://www.w3.org/1999/xlink", "href"))
+                        .unwrap()
+                        .strip_prefix('#')
+                        .unwrap();
+                    assert!(doc.descendants().any(|n| n.attribute("id") == Some(id)
+                        && n.descendants().any(|p| p.has_tag_name("path"))));
+                }
                 let mut model = page.clone();
                 if dark {
                     cloud::brighten_signs(&mut model);
@@ -154,6 +205,20 @@ fn regional_service() -> anyhow::Result<()> {
                         "{provider}-{lang}-{}.png",
                         if dark { "dark" } else { "light" }
                     );
+                    let base = std::path::Path::new(&path).with_file_name(&name);
+                    let view = page.picture_bounds();
+                    let (w, h) = (view.w.ceil() as u32, view.h.ceil() as u32);
+                    let raster = support::render_svg(&svg, w, h)?;
+                    let picture =
+                        rosoom_render::picture(page, PictureOptions { target }, w, h, &LocalText)?;
+                    raster.save_png(base.with_extension("svg.png"))?;
+                    picture.save_png(base.with_extension("picture.png"))?;
+                    std::fs::write(
+                        std::path::Path::new(&path)
+                            .with_file_name(&name)
+                            .with_extension("svg"),
+                        &svg,
+                    )?;
                     std::fs::write(
                         std::path::Path::new(&path).with_file_name(name),
                         pix.encode_png()?,
@@ -199,13 +264,14 @@ fn narrow_frame_marks_overflow_without_changing_the_saved_title() {
             .iter()
             .find_map(|i| if let Item::Text(t) = i { Some(t) } else { None })
             .unwrap();
-        assert!(label.ellipsize && LocalText.is_truncated(label).unwrap());
+        assert!(label.ellipsize && label.shaped_lines().unwrap()[0].truncated);
         assert!(!LocalText.layout(label).unwrap().is_empty());
         assert!(
             labels::label_issues(&doc)
                 .iter()
                 .any(|issue| issue.contains("missing words"))
         );
+        assert!(write::write_svg(&doc, 0).unwrap().contains('…'));
         let xml = write::write_drawio(&doc).unwrap();
         let saved = edit::DiagramSession::from_drawio(xml.as_bytes()).unwrap();
         assert_eq!(saved.pages()[0].nodes[0].label, title);
