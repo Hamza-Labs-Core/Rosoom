@@ -96,8 +96,13 @@ impl TextBox {
             source,
             &spans,
             Options {
-                max_lines: limit,
-                width: if self.no_wrap { 100000. } else { b.w },
+                max_lines: if self.ellipsize { 1 } else { limit },
+                ellipsis: self.ellipsize,
+                width: if self.no_wrap && !self.ellipsize {
+                    100000.
+                } else {
+                    b.w
+                },
                 eastern_digits: self.eastern_digits,
                 rtl: self.rtl,
                 ..Default::default()

@@ -1573,19 +1573,36 @@ impl DiagramSession {
 
     /// Rotate node `node_id` to `degrees` (normalized to `[0, 360)`).
     pub fn rotate_node(&mut self, page_idx: usize, node_id: u64, degrees: f32) -> Result<()> {
-        ensure!(page_idx < self.pages.len(), "page index out of bounds");
+        self.rotate_nodes(page_idx, &[node_id], degrees)
+    }
+
+    /// Set a common angle in a single edit. Official artwork stays upright.
+    pub fn rotate_nodes(&mut self, page_idx: usize, ids: &[u64], degrees: f32) -> Result<()> {
+        let page = self
+            .pages
+            .get(page_idx)
+            .context("page index out of bounds")?;
         ensure!(degrees.is_finite(), "rotation must be finite");
-        let pos = self.pages[page_idx]
-            .nodes
-            .iter()
-            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
-            .ok_or_else(|| anyhow::anyhow!("node not found"))?;
-        ensure!(!self.pages[page_idx].nodes[pos].locked, "node is locked");
-        if self.pages[page_idx].nodes[pos].is_official_logo() {
-            return Ok(());
+        let mut wanted: HashSet<_> = ids.iter().copied().collect();
+        let mut positions = Vec::new();
+        for (i, n) in page.nodes.iter().enumerate() {
+            if wanted.remove(&n.id) {
+                ensure!(
+                    page.layers[n.layer].editable() && !n.locked,
+                    "node is locked"
+                );
+                if !n.is_official_logo() {
+                    positions.push(i);
+                }
+            }
         }
-        self.checkpoint();
-        self.pages[page_idx].nodes[pos].rotation_deg = degrees.rem_euclid(360.0);
+        ensure!(wanted.is_empty(), "node not found");
+        if !positions.is_empty() {
+            self.checkpoint();
+            for i in positions {
+                self.pages[page_idx].nodes[i].rotation_deg = degrees.rem_euclid(360.);
+            }
+        }
         Ok(())
     }
 
@@ -3214,7 +3231,12 @@ impl DiagramNode {
         let angle = crate::formats::drawio::edit_style(&mut text, style);
         if self.frame.is_some() {
             text.align = if rtl { Align::Right } else { Align::Left };
-            text.insets = [38., 4., 38., 4.];
+            text.ellipsize = true;
+            text.insets = if rtl {
+                [12., 4., 41., 4.]
+            } else {
+                [41., 4., 12., 4.]
+            };
             text.anchor = Anchor::Middle;
         }
         (text, angle, subtitle)

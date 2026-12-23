@@ -86,14 +86,7 @@ fn screenshots() {
     };
     let dir = Path::new(&dir);
     std::fs::create_dir_all(dir).unwrap();
-    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
-        i_slint_backend_testing::TestingBackendOptions {
-            mock_time: true,
-            threading: false,
-            renderer_name: Some("software".into()),
-        },
-    )))
-    .unwrap();
+    init_renderer();
     // Tests run in the crate folder; the example drawing is in the repository.
     std::env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap();
 
@@ -250,4 +243,107 @@ fn check_detail_pixels(ui: &rosoom_slint::EditorWindow) {
         ink > 1000 && mismatches < ink / 100,
         "{mismatches} pixels differ for {ink} ink pixels"
     );
+}
+
+#[path = "../../rosoom-core/tests/support/labels.rs"]
+mod labels;
+
+fn init_renderer() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            mock_time: true,
+            threading: false,
+            renderer_name: Some("software".into()),
+        },
+    )))
+    .unwrap();
+}
+
+#[test]
+#[ignore = "writes the offline cloud panel previews"]
+fn cloud_panel() {
+    use rosoom_core::edit::DiagramSession;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    let work = dir.join(format!("cloud-{}", std::process::id()));
+    std::fs::create_dir(&work).unwrap();
+    init_renderer();
+    for (locale, rtl, file, source) in [
+        (
+            "ar",
+            true,
+            "الطلبات.drawio",
+            include_str!("../../docs/orders-ar.drawio"),
+        ),
+        (
+            "en",
+            false,
+            "Orders.drawio",
+            include_str!("../../docs/orders-en.drawio"),
+        ),
+    ] {
+        let drawing = source
+            .replace("value=\"بوابة الدخول\"", "value=\"Ingress\"")
+            .replace("value=\"خدمة الطلبات\"", "value=\"Service\"")
+            .replace("value=\"النشر\"", "value=\"Deployment\"");
+        let doc = DiagramSession::from_drawio(drawing.as_bytes()).unwrap();
+        let (x, y) = doc.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.label == "Pod 01")
+            .unwrap()
+            .bounds
+            .center();
+        let path = work.join(file);
+        std::fs::write(&path, drawing).unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        ui.window().set_size(PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
+        ui.set_rtl(rtl);
+        ui.invoke_pointer(Gesture::Down, x, y, false);
+        ui.invoke_pointer(Gesture::Up, x, y, false);
+        assert_eq!(ui.get_selection().label.as_str(), "Pod 01");
+        ui.set_cloud_open(true);
+        // The editor registers its Alexandria faces at startup. Verify the actual
+        // capture document here as well as the unmodified files in render tests.
+        let issues = labels::label_issues(&doc);
+        assert!(issues.is_empty(), "{}", issues.join("\n"));
+        // Keep both outer borders visible in the 900 px canvas.
+        ui.set_zoom(0.75);
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            for (view, filter, query, provider) in [
+                ("bundled", 0, "", -1),
+                ("search", 1, "kubernetes", -1),
+                ("aws", 2, "", -1),
+                ("terms", 2, "", 0),
+            ] {
+                ui.set_provider(provider);
+                ui.set_cloud_filter(filter);
+                ui.set_cloud_query(Default::default());
+                ui.invoke_search_cloud(Default::default());
+                if !query.is_empty() {
+                    for c in query.chars() {
+                        ui.window()
+                            .dispatch_event(WindowEvent::KeyPressed { text: c.into() });
+                        ui.window()
+                            .dispatch_event(WindowEvent::KeyReleased { text: c.into() });
+                    }
+                    assert_eq!(ui.get_cloud_query().as_str(), query);
+                }
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-cloud-{view}-{theme}.png")),
+                );
+            }
+        }
+        ui.hide().unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+    std::fs::remove_dir(work).unwrap();
 }

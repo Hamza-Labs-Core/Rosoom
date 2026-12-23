@@ -922,3 +922,64 @@ fn cached_pixels_follow_document_history_page_theme_language_and_scale() {
     ui.set_zoom(2.);
     replaced("scale");
 }
+
+#[test]
+fn cloud_panel_keeps_the_active_layer_and_rejects_locked_placement() {
+    let ui = window();
+    ui.invoke_layer_action(1, 0, "Operations".into());
+    assert_eq!(ui.get_layer(), 1);
+    ui.set_cloud_open(true);
+    for query in ["kubernetes pod", "s3"] {
+        ui.invoke_search_cloud(query.into());
+        assert!(ui.get_cloud_tiles().row_count() > 0);
+        ui.invoke_place_cloud(0);
+        assert!(ui.get_error().is_empty());
+        assert!(ui.get_cloud_open());
+        assert_eq!(ui.get_layer(), 1);
+    }
+    assert_eq!(ui.get_nodes(), 2);
+    ui.invoke_layer_action(1, 2, Default::default());
+    ui.invoke_place_cloud(0);
+    assert!(!ui.get_error().is_empty());
+    assert_eq!(ui.get_nodes(), 2);
+}
+
+#[test]
+fn only_official_logos_ignore_rotation_in_a_mixed_selection() {
+    i_slint_backend_testing::init_no_event_loop();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/orders-en.drawio");
+    let doc =
+        rosoom_core::edit::DiagramSession::from_drawio(&std::fs::read(&path).unwrap()).unwrap();
+    let point = |name: &str| {
+        doc.pages()[0]
+            .nodes
+            .iter()
+            .find(|n| n.label == name)
+            .unwrap()
+            .bounds
+            .center()
+    };
+    let (x, y) = point("Pod 01");
+    let (a, b) = point("Customers");
+    let ui = editor(Some(&path)).unwrap();
+    click(&ui, x, y, false);
+    assert!(ui.get_selection().official_logo);
+    assert_eq!(
+        ui.get_selection().resource_type.as_str(),
+        "Kubernetes · Pod"
+    );
+    ui.invoke_edit(Field::Rotation, "30".into());
+    assert_eq!(ui.get_selection().angle, 0.);
+    click(&ui, a, b, false);
+    click(&ui, x, y, true);
+    assert!(!ui.get_selection().official_logo);
+    ui.invoke_edit(Field::Rotation, "30".into());
+    assert_eq!(ui.get_selection().angle, 30.);
+    click(&ui, x, y, false);
+    assert_eq!(ui.get_selection().angle, 0.);
+    click(&ui, a, b, false);
+    assert_eq!(ui.get_selection().angle, 30.);
+    ui.invoke_command(Command::Undo);
+    click(&ui, a, b, false);
+    assert_eq!(ui.get_selection().angle, 0.);
+}
