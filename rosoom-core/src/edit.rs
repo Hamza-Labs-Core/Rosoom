@@ -771,6 +771,9 @@ pub struct DiagramEdge {
     pub label: String,
     /// Where the connector's own label is on it.
     pub place: Place,
+    /// The draw.io style that says how its own label hangs from that place.
+    /// Empty for one with its middle there.
+    pub(crate) hang: String,
     /// More labels, each with a place of its own.
     pub labels: Vec<EdgeLabel>,
     /// Labels are measured along the curve (`curveGeometry` in the file).
@@ -3430,21 +3433,33 @@ fn resolve_connectors(
                     Some(idx),
                 )
             } else {
-                let center = edge.place.on(&line);
-                let text_size = crate::arrow::estimate_label_size(&edge.label, font_size);
-                gaps.push(Box2::new(
-                    center.0 - text_size.0 / 2. - pad,
-                    center.1 - text_size.1 / 2. - pad,
-                    text_size.0 + 2. * pad,
-                    text_size.1 + 2. * pad,
-                ));
                 crate::arrow::PlacedLabel {
-                    center,
+                    center: edge.place.on(&line),
                     gap: None,
-                    text_size,
+                    text_size: crate::arrow::estimate_label_size(&edge.label, font_size),
                 }
             };
+            let hung = edge.own_box(placed.center);
+            // The line is cut where the letters are.
+            let seen = if edge.hang.is_empty() {
+                placed.center
+            } else {
+                letters(&hung).center()
+            };
+            if !edge.place.is_middle() {
+                let (w, h) = placed.text_size;
+                gaps.push(Box2::new(
+                    seen.0 - w / 2. - pad,
+                    seen.1 - h / 2. - pad,
+                    w + 2. * pad,
+                    h + 2. * pad,
+                ));
+            }
             let mut gap = placed.gap;
+            if let Some(g) = &mut gap {
+                g.x += seen.0 - placed.center.0;
+                g.y += seen.1 - placed.center.1;
+            }
             if edge.sleek
                 && let Some(g) = gap.as_mut()
             {
@@ -3456,28 +3471,20 @@ fn resolve_connectors(
                 g.h += 6.;
             }
             own_gap = gap;
-            let (mx, my) = placed.center;
             let text_color = edge.label_color.unwrap_or(if stroke.width == 0.0 {
                 edge.stroke.color
             } else {
                 INK
             });
-            let bw = (placed.text_size.0 + 12.0).max(120.0);
-            let bh = (placed.text_size.1 + 8.0).max(28.0);
             let text = TextBox {
-                align: Align::Center,
-                anchor: Anchor::Middle,
-                bounds: Box2::new(mx - bw * 0.5, my - bh * 0.5, bw, bh),
-                text: edge.label.clone(),
                 runs: edge.runs.to_vec(),
-                size: font_size,
                 font: edge.label_font(),
                 bold: edge.font_style & 1 != 0,
                 italic: edge.font_style & 2 != 0,
                 underline: edge.font_style & 4 != 0,
                 color: text_color,
                 rtl: edge.rtl,
-                ..TextBox::default()
+                ..hung
             };
             captions.push(Caption {
                 label: None,

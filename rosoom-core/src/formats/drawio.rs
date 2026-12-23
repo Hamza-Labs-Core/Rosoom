@@ -269,8 +269,78 @@ fn caption_with_default_size(
     Ok(())
 }
 /// Give a label of a connector the look its style asks for. Gives its turn.
-pub(crate) fn label_style(t: &mut TextBox, source: &str) -> f32 {
-    apply_style(t, &style(source))
+/// Without a size of its own it hangs from a point.
+pub(crate) fn label_style(t: &mut TextBox, source: &str, from: Option<(f32, f32)>) -> f32 {
+    let mut st = style(source);
+    if let Some(at) = from {
+        t.bounds = hung(&mut st, at, (t.bounds.w, t.bounds.h));
+    }
+    apply_style(t, &st)
+}
+/// The box of a label that hangs from a point on a line. As in draw.io the text
+/// begins there, ends there or has its middle there, as its alignment says.
+fn hung(st: &mut Style, (x, y): (f32, f32), (w, h): (f32, f32)) -> Box2 {
+    // A point has no sides for the text to stand at.
+    st.remove("labelPosition");
+    st.remove("verticalLabelPosition");
+    let (align, anchor) = if turned(st) {
+        Default::default()
+    } else {
+        alignment(st)
+    };
+    Box2::new(
+        match align {
+            Align::Left => x,
+            Align::Center => x - w / 2.,
+            Align::Right => x - w,
+        },
+        match anchor {
+            Anchor::Top => y,
+            Anchor::Middle => y - h / 2.,
+            Anchor::Bottom => y - h,
+        },
+        w,
+        h,
+    )
+}
+fn turned(st: &Style) -> bool {
+    st.get("horizontal") == Some(&"0")
+        || ["rotation", "textRotation"]
+            .iter()
+            .any(|k| st.get(k).is_some_and(|v| num(v).is_ok_and(|v| v != 0.)))
+}
+fn alignment(st: &Style) -> (Align, Anchor) {
+    (
+        match st.get("align").copied() {
+            Some("left") => Align::Left,
+            Some("right") => Align::Right,
+            _ => Align::Center,
+        },
+        match st.get("verticalAlign").copied() {
+            Some("top") => Anchor::Top,
+            Some("bottom") => Anchor::Bottom,
+            _ => Anchor::Middle,
+        },
+    )
+}
+/// The part of a connector's style that says how its own label hangs. Empty
+/// for one with its middle on the line.
+fn hang_style(st: &Style) -> String {
+    if turned(st) || alignment(st) == Default::default() {
+        return String::new();
+    }
+    [
+        "align",
+        "verticalAlign",
+        "spacing",
+        "spacingTop",
+        "spacingBottom",
+        "spacingLeft",
+        "spacingRight",
+    ]
+    .iter()
+    .filter_map(|k| Some(format!("{k}={};", st.get(k)?)))
+    .collect()
 }
 /// The size and ink of a further label of a connector that names none.
 pub(crate) fn label_defaults(source: &str, sleek: bool) -> (f32, Color) {
@@ -320,16 +390,7 @@ pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
 const PLACED: &str = "\0placed";
 fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
     let b = t.bounds;
-    t.align = match st.get("align").copied() {
-        Some("left") => Align::Left,
-        Some("right") => Align::Right,
-        _ => Align::Center,
-    };
-    t.anchor = match st.get("verticalAlign").copied() {
-        Some("top") => Anchor::Top,
-        Some("bottom") => Anchor::Bottom,
-        _ => Anchor::Middle,
-    };
+    (t.align, t.anchor) = alignment(st);
     t.rtl = match st.get("textDirection").copied() {
         Some("rtl") => Some(true),
         Some("ltr") => Some(false),
@@ -482,7 +543,7 @@ fn edge_label(
     cache: &HashMap<&str, &str>,
 ) -> Result<()> {
     let raw = filled.as_deref().unwrap_or_else(|| cell_label(c));
-    let st = style(field(c, "style").unwrap_or(""));
+    let mut st = style(field(c, "style").unwrap_or(""));
     let (text, runs) = display_label(raw, &st, cache);
     if text.trim().is_empty() {
         return Ok(());
@@ -515,6 +576,7 @@ fn edge_label(
         .and_then(|v| num(v).ok())
         .is_none_or(|pct| pct > 0.0);
     let centered_on_line = x.abs() < 0.01 && y.abs() < 0.01 && ox.abs() < 0.01 && oy.abs() < 0.01;
+    let mut cuts = false;
     let (a, b) = if centered_on_line {
         let placed = crate::arrow::place_edge_label_indexed(
             points,
@@ -526,6 +588,7 @@ fn edge_label(
         );
         if label_visible && stroke.label_gap.is_none() {
             stroke.label_gap = placed.gap;
+            cuts = true;
         }
         placed.center
     } else if rel {
@@ -546,14 +609,28 @@ fn edge_label(
     } else {
         h = h.max(th);
     }
+    // A further label can have a size. A connector's own never does.
+    let sized = field(c, "edge") != Some("1")
+        && ["width", "height"]
+            .iter()
+            .all(|k| val(g, k, 0.).is_ok_and(|v| v > 0.));
+    let bounds = if sized {
+        Box2::new(a - w / 2., b - h / 2., w, h)
+    } else {
+        hung(&mut st, (a, b), (w, h))
+    };
     let before_len = p.items.len();
-    caption_with_default_size(
-        p,
-        Box2::new(a - w / 2., b - h / 2., w, h),
-        (text, runs),
-        &st,
-        default_fs,
-    )?;
+    caption_with_default_size(p, bounds, (text, runs), &st, default_fs)?;
+    // The line is cut where the letters are.
+    if cuts
+        && let Some(Item::Text(t)) = p.items[before_len..].last()
+        && (t.align, t.anchor) != Default::default()
+        && let Some(gap) = &mut stroke.label_gap
+    {
+        let (x, y) = crate::edit::letters(t).center();
+        gap.x += x - a;
+        gap.y += y - b;
+    }
     // draw.io breaks a line's label only where the file says so.
     let wrap = stroke.sleek || st.get("whiteSpace") == Some(&"wrap");
     for item in &mut p.items[before_len..] {
@@ -2213,6 +2290,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 waypoints,
                 label: edge_label_text,
                 place: label_place(c).unwrap_or_default(),
+                hang: hang_style(&st),
                 labels: Vec::new(),
                 rtl: direction(&st),
                 label_color,
