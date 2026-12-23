@@ -1911,11 +1911,11 @@ export component EditorWindow inherits Window {
                                             self.origin-y = self.mouse-y - root.pan-y;
                                         } else if e.button == PointerEventButton.left {
                                             self.button = e.button;
+                                            self.press-x = self.mouse-x;
+                                            self.press-y = self.mouse-y;
                                             if root.view-only {
                                                 self.origin-x = self.mouse-x - root.pan-x;
                                                 self.origin-y = self.mouse-y - root.pan-y;
-                                                self.press-x = self.mouse-x;
-                                                self.press-y = self.mouse-y;
                                                 self.panned = false;
                                                 return;
                                             }
@@ -1946,7 +1946,11 @@ export component EditorWindow inherits Window {
                                         root.pointer(Gesture.cancel,0,0,false);
                                     }
                                 }
-                                double-clicked => { if !root.view-only && !root.update-installing { root.pointer(Gesture.double,self.px,self.py,false); } }
+                                double-clicked => {
+                                    // A click and a quick drag after it also count as a double click.
+                                    let still = abs(self.mouse-x - self.press-x) <= 4px && abs(self.mouse-y - self.press-y) <= 4px;
+                                    if still && !root.view-only && !root.update-installing { root.pointer(Gesture.double,self.px,self.py,false); }
+                                }
                                 moved => {
                                     if root.update-installing { return; }
                                     self.remember();
