@@ -4,8 +4,10 @@
 //! and removing bends by hand.
 use super::connect::{Met, met_on};
 use super::*;
+use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::rc::Rc;
 
 type Point = (f32, f32);
 
@@ -233,6 +235,8 @@ struct Exit {
     body: Option<Box2>,
     /// The line can slide along the sides of this box.
     slides: bool,
+    /// Its corners are so round that a line keeps farther from them.
+    round: bool,
     /// The least length of the leg at this end when the line has bends.
     far: f32,
     /// How far a longer search goes out before the first bend.
@@ -248,6 +252,7 @@ impl Exit {
                 from: vec![(point?, None)],
                 body: None,
                 slides: false,
+                round: false,
                 far: LEG,
                 stub: STUB,
                 strict: false,
@@ -264,6 +269,7 @@ impl Exit {
                     .to_vec(),
                 body,
                 slides: site.border.is_box() && site.turn.abs() < 0.01,
+                round: false,
                 far: LEG,
                 stub: STUB,
                 strict: false,
@@ -276,6 +282,7 @@ impl Exit {
             // From the middle of a shape the line has to cross it.
             body: body.filter(|_| dir.is_some()),
             slides: false,
+            round: false,
             far: LEG,
             stub: STUB,
             strict: false,
@@ -297,7 +304,7 @@ impl Exit {
             // Along the top and the bottom, x changes.
             let along = d.0 == 0.;
             let (low, long) = if along { (b.x, b.w) } else { (b.y, b.h) };
-            let inset = corner_room(long);
+            let inset = corner_room(long, false);
             for (p, exit) in toward {
                 let out = exit.map_or((0., 0.), vector);
                 let v = if along {
@@ -323,6 +330,7 @@ impl Exit {
             from,
             body: Some(b),
             slides: false,
+            round: false,
             far: LEG,
             stub: STUB,
             strict: true,
@@ -342,9 +350,16 @@ impl Exit {
 }
 
 /// How far from its corners a line can meet a side of this length. On a short
-/// one, as of a title alone, it goes nearly to the corner.
-fn corner_room(side: f32) -> f32 {
-    if side < 40. { (side / 4.).min(2.5) } else { 8. }
+/// one, as of a title alone, it goes nearly to the corner, but not to a `round`
+/// one: the line would end beside the shape.
+fn corner_room(side: f32, round: bool) -> f32 {
+    if side >= 40. {
+        8.
+    } else if round {
+        side / 4.
+    } else {
+        (side / 4.).min(2.5)
+    }
 }
 
 fn grown(b: Box2, by: f32) -> Box2 {
@@ -474,7 +489,7 @@ fn simple(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
         let range = |i: usize, level: bool| {
             let (r, at) = (if i == 0 { a } else { b }, ends[i].from[0].0);
             if ends[i].slides {
-                let inset = corner_room(if level { r.h } else { r.w });
+                let inset = corner_room(if level { r.h } else { r.w }, ends[i].round);
                 if level {
                     (r.y + inset, r.y + r.h - inset)
                 } else {
@@ -677,8 +692,15 @@ fn search(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
 
 /// The best route past `walls`, which are the boxes of everything else.
 fn around_walls(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
+    around_near(ends, walls, &mut Box2::default())
+}
+
+/// `around_walls`, which adds to `asked` where it looked for walls. One that is
+/// not there makes no difference to the route.
+fn around_near(ends: [&Exit; 2], walls: &[Box2], asked: &mut Box2) -> Option<Vec<Point>> {
     // A route with few bends stays between the two shapes.
     let around = union(ends[0].hull(), ends[1].hull());
+    *asked = union(*asked, around);
     let near: Vec<Box2> = walls
         .iter()
         .filter(|b| meets(around, **b))
@@ -691,6 +713,9 @@ fn around_walls(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
     let mut met: Vec<Box2> = Vec::new();
     for _ in 0..12 {
         let path = search(ends, &met)?;
+        for &(x, y) in &path {
+            *asked = union(*asked, Box2::new(x, y, 0., 0.));
+        }
         let found = met.len();
         for r in walls {
             if path.windows(2).any(|w| crosses(w[0], w[1], *r)) && !met.contains(r) {
@@ -709,10 +734,10 @@ fn around_walls(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
 
 /// The best route with room in every leg. The shortest one of all can lack
 /// that, so then each pair of places is tried.
-fn roomy_route(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
+fn roomy_route(ends: [&Exit; 2], walls: &[Box2], asked: &mut Box2) -> Option<Vec<Point>> {
     let fits = |path: &Vec<Point>| roomy(path, ends) && clean(path, ends, walls);
     // Without any route, no pair has one either.
-    let path = around_walls(ends, walls)?;
+    let path = around_near(ends, walls, asked)?;
     if fits(&path) {
         return Some(path);
     }
@@ -720,6 +745,7 @@ fn roomy_route(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
         from: vec![place],
         body: e.body,
         slides: false,
+        round: e.round,
         far: e.far,
         stub: e.stub,
         strict: e.strict,
@@ -732,7 +758,7 @@ fn roomy_route(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
                 continue;
             }
             let a = only(ends[0], *a);
-            let path = around_walls([&a, &only(ends[1], *b)], walls).filter(fits);
+            let path = around_near([&a, &only(ends[1], *b)], walls, asked).filter(fits);
             if let Some(path) = path
                 && best.as_ref().is_none_or(|b| cost(&path) < cost(b) - 0.5)
             {
@@ -745,8 +771,13 @@ fn roomy_route(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
 
 /// `roomy_route` to a folded shape. With `level`, a straight line also counts
 /// that does not leave from the middle of the other shape.
-fn folded_route(exits: &mut [Exit; 2], level: bool, walls: &[Box2]) -> Option<Vec<Point>> {
-    let path = roomy_route([&exits[0], &exits[1]], walls);
+fn folded_route(
+    exits: &mut [Exit; 2],
+    level: bool,
+    walls: &[Box2],
+    asked: &mut Box2,
+) -> Option<Vec<Point>> {
+    let path = roomy_route([&exits[0], &exits[1]], walls, asked);
     if !level || path.as_ref().is_some_and(|path| path.len() == 2) {
         return path;
     }
@@ -758,6 +789,171 @@ fn folded_route(exits: &mut [Exit; 2], level: bool, walls: &[Box2]) -> Option<Ve
         e.slides = false;
     }
     straight.or(path)
+}
+
+/// The most routes to folded shapes that are kept, and the most walls with them.
+const KEPT_ROUTES: usize = 16_000;
+const KEPT_WALLS: usize = 200_000;
+
+/// A route to a folded shape that was found before.
+struct Kept {
+    /// Where the search looked for walls, and those that it found there.
+    asked: Box2,
+    walls: Vec<Box2>,
+    path: Option<Vec<Point>>,
+    number: u64,
+    /// The last drawing of a whole page that used it, if any.
+    used: Option<u64>,
+}
+
+#[derive(Default)]
+struct KeptRoutes {
+    /// By the ends of the route.
+    routes: HashMap<Rc<[u32]>, VecDeque<Kept>>,
+    /// The oldest first, about: one that has to stay moves to the back. Some of
+    /// them can be gone already, and count until they get to the front.
+    order: VecDeque<(Rc<[u32]>, u64)>,
+    /// How many walls there are in all of `routes`.
+    walls: usize,
+    /// The number of the next route.
+    next: u64,
+    /// The number of this drawing of a whole page, or of the last one.
+    pass: u64,
+    /// The whole page is being drawn, not only some of its lines.
+    whole: bool,
+}
+
+impl KeptRoutes {
+    fn begin(&mut self, whole: bool) {
+        self.whole = whole;
+        self.pass += u64::from(whole);
+    }
+
+    fn find(&mut self, ends: &[u32], walls: &[Box2]) -> Option<Option<Vec<Point>>> {
+        let pass = self.whole.then_some(self.pass);
+        let same = |k: &&mut Kept| walls.iter().filter(|w| meets(k.asked, **w)).eq(&k.walls);
+        let kept = self.routes.get_mut(ends)?.iter_mut().find(same)?;
+        kept.used = pass.or(kept.used);
+        Some(kept.path.clone())
+    }
+
+    /// Keep a route, if there is room for it in these limits.
+    fn keep(
+        &mut self,
+        ends: Vec<u32>,
+        (asked, walls): (Box2, Vec<Box2>),
+        path: Option<Vec<Point>>,
+        limits: (usize, usize),
+    ) {
+        if !self.make_room(walls.len(), limits) {
+            return;
+        }
+        let ends: Rc<[u32]> = ends.into();
+        let number = self.next;
+        self.next += 1;
+        self.walls += walls.len();
+        self.order.push_back((ends.clone(), number));
+        let same_ends = self.routes.entry(ends).or_default();
+        same_ends.push_back(Kept {
+            asked,
+            walls,
+            path,
+            number,
+            used: self.whole.then_some(self.pass),
+        });
+        // With names in the way and without, before a drag and during it.
+        if same_ends.len() > 4
+            && let Some(old) = same_ends.pop_front()
+        {
+            self.walls -= old.walls.len();
+        }
+    }
+
+    /// Drop the oldest routes until there is room for one with `more` walls.
+    /// Those of the last drawing of the page stay: when a page needs more than
+    /// fits, dropping them would leave none that the next drawing can use. What a
+    /// drag needs for its own lines does not stay.
+    fn make_room(&mut self, more: usize, (routes, walls): (usize, usize)) -> bool {
+        let mut spared = 0;
+        while self.order.len() >= routes || self.walls + more > walls {
+            let Some((ends, number)) = self.order.pop_front() else {
+                return false;
+            };
+            let Some(same_ends) = self.routes.get_mut(&ends) else {
+                continue;
+            };
+            let Some(at) = same_ends.iter().position(|k| k.number == number) else {
+                continue;
+            };
+            if same_ends[at].used.is_some_and(|used| used + 1 >= self.pass) {
+                self.order.push_back((ends, number));
+                spared += 1;
+                if spared == 8 {
+                    return false;
+                }
+                continue;
+            }
+            if let Some(old) = same_ends.remove(at) {
+                self.walls -= old.walls.len();
+            }
+            if same_ends.is_empty() {
+                self.routes.remove(&ends);
+            }
+        }
+        true
+    }
+}
+
+thread_local! {
+    /// Pages are copied for a preview or for dark colors, so this is not in the
+    /// page.
+    static KEPT: RefCell<KeptRoutes> = RefCell::default();
+}
+
+/// Free the routes to folded shapes that are kept for the next drawing of a
+/// page. For when a file is closed.
+pub fn forget_routes() {
+    KEPT.take();
+}
+
+/// Lines to folded shapes are about to be routed: those of the `whole` page, or
+/// only some of them, as in a drag.
+pub(super) fn begin_routes(whole: bool) {
+    KEPT.with_borrow_mut(|kept| kept.begin(whole));
+}
+
+/// `folded_route`, or what it found before for the same ends, as long as
+/// nothing changed where it looked. That is always the route it would find now.
+fn kept_route(exits: &mut [Exit; 2], level: bool, walls: &[Box2]) -> Option<Vec<Point>> {
+    let mut key = vec![u32::from(level)];
+    for e in exits.iter() {
+        // The count keeps the places of one end apart from the other's.
+        key.push(e.from.len() as u32);
+        key.extend([e.slides, e.round, e.strict].map(u32::from));
+        key.extend([e.far, e.stub].map(f32::to_bits));
+        let body = e.body.map(|b| [b.x, b.y, b.w, b.h].map(f32::to_bits));
+        key.push(body.is_some().into());
+        key.extend(body.into_iter().flatten());
+        for ((x, y), dir) in &e.from {
+            let dir = dir.map_or(u32::MAX, |d| d as u32);
+            key.extend([x.to_bits(), y.to_bits(), dir]);
+        }
+    }
+    if let Some(path) = KEPT.with_borrow_mut(|kept| kept.find(&key, walls)) {
+        return path;
+    }
+    let mut asked = union(exits[0].hull(), exits[1].hull());
+    let path = folded_route(exits, level, walls, &mut asked);
+    // A little more, for what rounding takes off.
+    let asked = grown(asked, 1.);
+    let near = walls
+        .iter()
+        .filter(|w| meets(asked, **w))
+        .copied()
+        .collect();
+    let limits = (KEPT_ROUTES, KEPT_WALLS);
+    KEPT.with_borrow_mut(|kept| kept.keep(key, (asked, near), path.clone(), limits));
+    path
 }
 
 /// A level or upright line that a lane, a pool or another container draws.
@@ -1109,6 +1305,29 @@ impl<'a> Scene<'a> {
         })
     }
 
+    /// Does the outline of this shape, in the box `b`, stay away from its corners?
+    fn round(&self, id: u64, b: Box2) -> bool {
+        let Some(n) = self.index.get(&id).map(|i| &self.page.nodes[*i]) else {
+            return false;
+        };
+        let style = &n.source_style;
+        let rounded = if style.is_empty() {
+            match n.kind {
+                NodeKind::Rectangle | NodeKind::TextBox => false,
+                NodeKind::RoundedRect => true,
+                _ => return true,
+            }
+        } else {
+            match crate::shapes::key(style) {
+                "rectangle" | "text" | "partialRectangle" | "process" | "internalStorage"
+                | "swimlane" | "table" => style_value(style, "rounded") == Some("1"),
+                _ => return true,
+            }
+        };
+        // Up to here, a line close to the corner ends a pixel off at most.
+        rounded && n.corner_radius_in(b) > 6.
+    }
+
     /// Do lines meet this shape only on the left and on the right?
     fn sideways(&self, id: u64) -> bool {
         self.index.get(&id).is_some_and(|i| {
@@ -1165,6 +1384,9 @@ impl<'a> Scene<'a> {
         };
         let port = node.map_or(Port::Center, |(_, port)| port);
         let mut exit = Exit::of(site, port, fixing, point)?;
+        if let (true, Some((id, _)), Some(site)) = (exit.slides, node, site) {
+            exit.round = self.round(id, site.b);
+        }
         // A row of a table has others above and below it.
         if exit.from.len() > 1 && node.is_some_and(|(id, _)| self.sideways(id)) {
             exit.from
@@ -1358,7 +1580,7 @@ impl<'a> Scene<'a> {
                 exit.far = far;
                 exit.stub = if step == 0 { far.max(STUB) } else { far };
             }
-            let path = folded_route(&mut exits, level, walls)?;
+            let path = kept_route(&mut exits, level, walls)?;
             Some(self.off_borders(edge, [&exits[0], &exits[1]], walls, path))
         };
         if let Some(path) = around.iter().find_map(|walls| find(0, walls)) {
@@ -2124,5 +2346,124 @@ impl DiagramSession {
             .into_iter()
             .filter_map(ResolvedConnector::route)
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_route_is_kept_until_something_near_it_changes() {
+        let exit = |from, body, strict| Exit {
+            from,
+            body: Some(body),
+            slides: false,
+            round: false,
+            far: 22.,
+            stub: 22.,
+            strict,
+        };
+        let step = vec![((100., 50.), Some(PortDir::East))];
+        let lane = vec![
+            ((300., 165.), Some(PortDir::West)),
+            ((450., 150.), Some(PortDir::North)),
+        ];
+        let mut exits = [
+            exit(step, Box2::new(0., 20., 100., 60.), false),
+            exit(lane, Box2::new(300., 150., 300., 30.), true),
+        ];
+        let (near, far) = (
+            Box2::new(190., 40., 40., 60.),
+            Box2::new(900., 900., 50., 50.),
+        );
+        forget_routes();
+        let searches = || KEPT.with_borrow(|kept| kept.order.len());
+        for (walls, expected) in [
+            (vec![], 1),
+            (vec![], 1),
+            (vec![far], 1),
+            (vec![near], 2),
+            (vec![far, near], 2),
+            (vec![], 2),
+        ] {
+            let path = kept_route(&mut exits, false, &walls);
+            assert!(path.is_some());
+            assert_eq!(searches(), expected, "{walls:?}");
+            let new = folded_route(&mut exits, false, &walls, &mut Box2::default());
+            assert_eq!(path, new, "{walls:?}");
+        }
+        // The ends moved.
+        exits[0].far += 1.;
+        kept_route(&mut exits, false, &[]);
+        assert_eq!(searches(), 3);
+        forget_routes();
+        assert_eq!(searches(), 0);
+    }
+
+    #[test]
+    fn the_oldest_routes_make_room_but_not_those_of_the_last_pass() {
+        let wall = Box2::new(0., 0., 1., 1.);
+        let walls = |n: usize| vec![wall; n];
+        let keep = |kept: &mut KeptRoutes, ends: u32, n: usize| {
+            kept.keep(vec![ends], (wall, walls(n)), None, (6, 100));
+            let held = kept.routes.values().flatten();
+            assert_eq!(kept.walls, held.map(|k| k.walls.len()).sum::<usize>());
+            assert!(kept.walls <= 100 && kept.order.len() <= 6);
+        };
+        let has =
+            |kept: &mut KeptRoutes, ends: u32, n: usize| kept.find(&[ends], &walls(n)).is_some();
+        // Dragging: the ends are new in each pass, and the last ones stay.
+        let mut kept = KeptRoutes::default();
+        for i in 0..20 {
+            kept.begin(true);
+            keep(&mut kept, i, 30);
+            assert!(has(&mut kept, i, 30));
+        }
+        assert!(!has(&mut kept, 0, 30) && has(&mut kept, 18, 30));
+        // Without walls, their number has a limit.
+        for i in 100..120 {
+            kept.begin(true);
+            keep(&mut kept, i, 0);
+        }
+        assert!(!has(&mut kept, 18, 30) && !has(&mut kept, 100, 0));
+        assert!(has(&mut kept, 119, 0));
+        // More than fits, also with the pages drawn again and again.
+        let mut kept = KeptRoutes::default();
+        for pass in 0..5 {
+            kept.begin(true);
+            let mut found = 0;
+            for i in 0..5 {
+                if has(&mut kept, i, 30) {
+                    found += 1;
+                } else {
+                    keep(&mut kept, i, 30);
+                }
+            }
+            assert_eq!(found, if pass == 0 { 0 } else { 3 }, "pass {pass}");
+        }
+        // Drawing one line again and again, as in a drag, leaves the others.
+        let mut kept = KeptRoutes::default();
+        kept.begin(true);
+        for i in 0..3 {
+            keep(&mut kept, i, 30);
+        }
+        for i in 10..30 {
+            kept.begin(false);
+            keep(&mut kept, i, 5);
+            keep(&mut kept, i, 0);
+        }
+        assert!(has(&mut kept, 29, 0) && !has(&mut kept, 10, 0));
+        kept.begin(true);
+        assert!((0..3).all(|i| has(&mut kept, i, 30)));
+        // One that is larger than all the room, and several with the same ends.
+        let mut kept = KeptRoutes::default();
+        keep(&mut kept, 1, 101);
+        assert!(!has(&mut kept, 1, 101));
+        for n in 0..6 {
+            keep(&mut kept, 1, n);
+        }
+        assert_eq!(kept.routes.values().flatten().count(), 4);
+        assert!(!has(&mut kept, 1, 1) && has(&mut kept, 1, 5));
     }
 }

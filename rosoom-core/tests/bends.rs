@@ -284,6 +284,32 @@ fn a_straight_line_has_no_step_where_shapes_partly_face() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Where the ends are round, a line close to a corner would stop beside the
+/// shape. This one is 36 high, with half circles at its ends.
+#[test]
+fn a_line_stays_off_the_round_corners_of_a_low_shape() {
+    let mut straight = 0;
+    for y in (230..=350).step_by(5) {
+        let mut s = DiagramSession::new_blank(1200., 900.).unwrap();
+        let pill = Box2::new(300., 300., 300., 36.);
+        let pill = s.add_node(0, NodeKind::RoundedRect, pill, "").unwrap();
+        s.set_radius(0, pill, 18.).unwrap();
+        let other = Box2::new(660., y as f32, 100., 60.);
+        let other = s.add_node(0, NodeKind::Rectangle, other, "").unwrap();
+        let (from, to) = (floating(pill), floating(other));
+        s.connect(0, 0, from, to, RouteKind::RightAngled, "")
+            .unwrap();
+        for path in everywhere(&s) {
+            let level = path.iter().all(|p| (p.1 - path[0].1).abs() < 0.02);
+            straight += usize::from(level);
+            // It leaves the right side, or the middle of the top or the bottom.
+            let (x, y) = path[0];
+            assert!(x < 590. || (308.9..=327.1).contains(&y), "{path:?}");
+        }
+    }
+    assert!(straight >= 3, "some lines are straight");
+}
+
 #[test]
 fn a_part_that_gets_level_with_its_neighbours_keeps_the_other_corners() {
     let bends = [

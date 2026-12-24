@@ -576,6 +576,7 @@ impl DiagramPage {
         if lines.values().any(|e| e.auto_route) {
             let still = HashMap::new();
             let scene = super::route::Scene::unlabelled(self, &still);
+            super::route::begin_routes(only.is_none());
             for own in &self.edges {
                 if let Some(e) = lines.get_mut(&own.id) {
                     scene.route_to_folded(e, own.folded_ends(hidden));
@@ -589,6 +590,7 @@ impl DiagramPage {
     pub(crate) fn folded_line(&self, hidden: &Hidden, own: &DiagramEdge) -> Option<DiagramEdge> {
         let mut e = own.to_folded(hidden)?;
         let still = HashMap::new();
+        super::route::begin_routes(false);
         super::route::Scene::unlabelled(self, &still)
             .route_to_folded(&mut e, own.folded_ends(hidden));
         Some(e)

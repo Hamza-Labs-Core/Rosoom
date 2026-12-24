@@ -28,6 +28,9 @@ fn make_flat_xml(n: usize) -> String {
 #[test]
 #[ignore = "run in release mode with --test-threads=1"]
 fn large_drawing() {
+    // CI also counts the instructions of each of these alone.
+    let only = std::env::var("ROSOOM_ONLY").ok();
+    let wanted = |name: &str| only.as_deref().is_none_or(|o| o == name);
     // A connector between each shape and the next: of the three common kinds,
     // and then all with routes that Rosoom finds. An older version draws those
     // without looking for a way. These are first: the long drags below leave
@@ -38,11 +41,25 @@ fn large_drawing() {
         "html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;",
     ];
     let routed = ["edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;"];
-    linked_speed("LINKED", &kinds);
-    linked_speed("ROUTED", &routed);
-    moved_among_lanes();
-    folded_speed();
+    if wanted("LINKED") {
+        linked_speed("LINKED", &kinds);
+    }
+    if wanted("ROUTED") {
+        linked_speed("ROUTED", &routed);
+    }
+    if wanted("LANES") {
+        moved_among_lanes();
+    }
+    if only.is_none() {
+        folded_speed();
+    }
+    if wanted("PR42") {
+        flat_speed();
+    }
+}
 
+/// 2,000 shapes with no connectors, or with one.
+fn flat_speed() {
     let xml2k = make_flat_xml(2000);
     let mut open_v = vec![];
     let mut type_v = vec![];
@@ -272,7 +289,27 @@ fn folded_speed() {
             let _ = s.pages()[0].lower().unwrap();
             times.push(t.elapsed().as_secs_f64() * 1000.0);
         }
-        println!("LANES_SPEED: folded={folded}, draw_ms={:.2}", median(times));
+        // The first draw finds the routes, the others can use them again.
+        let first = times[0];
+        // Between two draws a shape without a line moves, or one with a line.
+        let moved = |label: &str| {
+            let mut s = s.clone();
+            let step = s.pages()[0].nodes.iter().find(|n| n.label == label);
+            let step = step.unwrap().id;
+            let mut times = vec![];
+            for _ in 0..15 {
+                s.move_node(0, step, 1., 0.).unwrap();
+                let t = Instant::now();
+                let _ = s.pages()[0].lower().unwrap();
+                times.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            median(times)
+        };
+        let (beside, at) = (moved("s2"), moved("s0"));
+        println!(
+            "LANES_SPEED: folded={folded}, first_ms={first:.2}, draw_ms={:.2}, beside_ms={beside:.2}, at_line_ms={at:.2}",
+            median(times)
+        );
     }
 }
 
