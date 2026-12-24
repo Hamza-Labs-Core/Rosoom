@@ -13,6 +13,7 @@ use rosoom_core::{
 use rosoom_render::sk::{Pixmap, Rect};
 use std::{
     collections::{HashMap, HashSet},
+    sync::LazyLock,
     time::{Duration, Instant},
 };
 
@@ -79,15 +80,20 @@ fn neutral(c: Color) -> bool {
     c == INK || c == [0, 0, 0, 255]
 }
 
-fn luminance([r, g, b, _]: Color) -> f32 {
-    let linear = |v: u8| {
-        let v = f32::from(v) / 255.;
+/// How bright each step of a channel is. Large drawings ask for it very often.
+static LINEAR: LazyLock<[f32; 256]> = LazyLock::new(|| {
+    std::array::from_fn(|v| {
+        let v = v as f32 / 255.;
         if v <= 0.04045 {
             v / 12.92
         } else {
             ((v + 0.055) / 1.055).powf(2.4)
         }
-    };
+    })
+});
+
+fn luminance([r, g, b, _]: Color) -> f32 {
+    let linear = |v: u8| LINEAR[usize::from(v)];
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
@@ -99,7 +105,8 @@ pub(crate) fn contrast(a: Color, b: Color) -> f32 {
 /// What `top` looks like when painted over the opaque `under`.
 fn over(top: Color, under: Color) -> Color {
     let a = f32::from(top[3]) / 255.;
-    let mix = |i: usize| (f32::from(top[i]) * a + f32::from(under[i]) * (1. - a)).round() as u8;
+    // Never below zero, so this rounds. `round` is much slower.
+    let mix = |i: usize| (f32::from(top[i]) * a + f32::from(under[i]) * (1. - a) + 0.5) as u8;
     [mix(0), mix(1), mix(2), 255]
 }
 
@@ -545,29 +552,48 @@ impl Painted {
         let (a, b) = (places[0], places[8]);
         let (left, right) = (a.0.min(b.0), a.0.max(b.0));
         let (top, bottom) = (a.1.min(b.1), a.1.max(b.1));
-        let (from, to) = (Self::square((left, top)), Self::square((right, bottom)));
-        let count = |a: i32, b: i32| i64::from(b) - i64::from(a) + 1;
-        if count(from.0, to.0).saturating_mul(count(from.1, to.1)) > 4 {
-            return places.map(|place| self.seen(place));
-        }
-        // Few squares: look once for what the line can meet.
-        let squares = (from.0..=to.0).flat_map(|x| (from.1..=to.1).map(move |y| (x, y)));
-        let near = squares.filter_map(|square| self.squares.get(&square));
-        let mut met: Vec<usize> = near
-            .flatten()
-            .chain(&self.large)
-            .copied()
-            .filter(|i| {
+        // Look once for what the line can meet.
+        let mut met: Vec<usize> = vec![];
+        let mut take = |list: &[usize]| {
+            met.extend(list.iter().copied().filter(|i| {
                 let b = self.all[*i].0;
                 b.x <= right && b.x + b.w >= left && b.y <= bottom && b.y + b.h >= top
-            })
-            .collect();
+            }));
+        };
+        take(&self.large);
+        let mut last = None;
+        for square in places.map(Self::square) {
+            if last.replace(square) != Some(square)
+                && let Some(near) = self.squares.get(&square)
+            {
+                take(near);
+            }
+        }
         met.sort_unstable();
         met.dedup();
+        // The places where the line comes into one of them or leaves it. Between
+        // them, the same is seen.
+        let mut changes = [false; 9];
+        changes[0] = true;
+        for i in &met {
+            let area = self.all[*i].0;
+            if area.contains(a.0, a.1) && area.contains(b.0, b.1) {
+                continue;
+            }
+            let inside = places.map(|(x, y)| area.contains(x, y));
+            for (change, pair) in changes[1..].iter_mut().zip(inside.windows(2)) {
+                *change |= pair[0] != pair[1];
+            }
+        }
         let mut clear = vec![];
-        places.map(|(x, y)| {
-            let here = met.iter().rev();
-            self.pile(here.filter(|i| self.all[**i].0.contains(x, y)), &mut clear)
+        let mut seen = Seen::Unknown;
+        std::array::from_fn(|at| {
+            if changes[at] {
+                let (x, y) = places[at];
+                let here = met.iter().rev();
+                seen = self.pile(here.filter(|i| self.all[**i].0.contains(x, y)), &mut clear);
+            }
+            seen
         })
     }
 
@@ -680,6 +706,7 @@ fn line_color(
         .iter()
         .filter_map(|(seen, long)| Some((luminance(seen.color()?), *long, is_page(seen))))
         .collect();
+    let whole: f32 = grounds.iter().filter(|g| g.2).map(|g| g.1).sum();
     let mut best = (c, -1f32, 0f32);
     for (tone, light) in known.entry(c).or_insert_with(|| tones(c, look)) {
         let (mut page, mut worst) = (0f32, LINE_RATIO);
@@ -693,6 +720,10 @@ fn line_color(
         }
         if page > best.1 + 0.01 || page > best.1 - 0.01 && worst > best.2 + 0.001 {
             best = (*tone, page, worst);
+        }
+        if page > whole - 0.01 && worst >= LINE_RATIO {
+            // Clear everywhere, and the ones after it change the line more.
+            break;
         }
     }
     best.0
@@ -2359,6 +2390,36 @@ mod tests {
                 look,
             );
             assert_eq!(line_colors(&page), [[0, 0, 0, 255]]);
+        }
+    }
+
+    #[test]
+    fn nine_places_of_a_line_show_what_each_of_them_shows() {
+        for look in looks() {
+            let mut painted = Painted::on(look);
+            for i in 0..60u8 {
+                let at = f32::from(i);
+                let color = [i * 4, 255 - i * 3, 90, if i % 3 == 0 { 255 } else { 50 }];
+                let (w, h) = if i % 7 == 0 {
+                    (2100., 2100.)
+                } else {
+                    (60. + at * 3., 40. + at)
+                };
+                let place = Box2::new(at * 37. % 900. - 50., at * 91. % 700., w, h);
+                painted.add(place, Seen::of(&Fill::Solid(color), look).unwrap());
+            }
+            assert!(!painted.large.is_empty() && !painted.squares.is_empty());
+            for i in 0..200u8 {
+                let at = f32::from(i);
+                let from = (at * 53. % 1000. - 80., at * 29. % 800. - 20.);
+                // Short, long, level, upright and backward ones.
+                let by = [(30., 0.), (1500., 0.), (0., -700.), (-900., 400.), (0., 0.)];
+                let by: (f32, f32) = by[usize::from(i) % 5];
+                let places = [0f32, 1., 2., 3., 4., 5., 6., 7., 8.]
+                    .map(|k| (from.0 + by.0 * k / 8., from.1 + by.1 * k / 8.));
+                let each = places.map(|place| painted.seen(place));
+                assert_eq!(painted.nine(places), each, "{from:?} {by:?}");
+            }
         }
     }
 
