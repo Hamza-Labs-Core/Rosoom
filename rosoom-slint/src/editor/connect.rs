@@ -1335,14 +1335,16 @@ impl Editor {
             } else if !ui.get_offer_open() || ui.get_offer_row() < 0 {
                 ui.set_offer_row(0);
             }
-            // Below the arrow under the new shape.
-            let at = copy.map_or(offer.at, |n| {
+            // Below the arrow under the new shape, or above the one over it.
+            let (x, y, above) = copy.map_or((offer.at.0, offer.at.1, offer.at.1), |n| {
                 let b = n.seen_bounds();
                 let gap = (ARROW_GAP + 6.) / ui.get_scale().max(0.05);
-                (b.center().0, b.y + b.h + gap)
+                (b.center().0, b.y + b.h + gap, b.y - gap)
             });
-            ui.set_offer_x(at.0);
-            ui.set_offer_y(at.1);
+            ui.set_offer_x(x);
+            ui.set_offer_y(y);
+            ui.set_offer_flips(copy.is_some());
+            ui.set_offer_above(above);
         }
         ui.set_offer_open(offer.is_some());
     }

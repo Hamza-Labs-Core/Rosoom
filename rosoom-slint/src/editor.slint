@@ -922,6 +922,9 @@ export component EditorWindow inherits Window {
     in-out property <bool> offer-open;
     in property <float> offer-x;
     in property <float> offer-y;
+    // Where the list ends when it has no room below, if it may go there.
+    in property <bool> offer-flips;
+    in property <float> offer-above;
     // None is chosen while the shape is there already and can become another.
     in-out property <int> offer-row;
     /// The next shape on one side of the selected one, with a list or without.
@@ -2336,7 +2339,10 @@ export component EditorWindow inherits Window {
                             }
                             if root.offer-open: Rectangle {
                                 x: clamp(sheet.x + root.offer-x * root.scale * 1px - self.width / 2,8px,max(8px,parent.width - self.width - 8px));
-                                y: clamp(sheet.y + root.offer-y * root.scale * 1px + 14px,8px,max(8px,parent.height - self.height - 8px));
+                                property <length> below: sheet.y + root.offer-y * root.scale * 1px + 14px;
+                                property <length> above: sheet.y + root.offer-above * root.scale * 1px - 14px - self.height;
+                                property <length> last: max(8px,parent.height - self.height - 8px);
+                                y: root.offer-flips && self.below > self.last && self.above >= 8px ? min(self.above,self.last) : clamp(self.below,8px,self.last);
                                 width: 6 * 34px + 10px; height: 42px;
                                 background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-strong;
                                 accessible-role: groupbox; accessible-label: root.offer-row < 0 ? (root.rtl ? "اختر شكلًا آخر" : "Choose another shape")

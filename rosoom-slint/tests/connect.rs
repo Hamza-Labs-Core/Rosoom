@@ -1078,7 +1078,8 @@ fn a_flow_grows_by_clicks_and_by_keys() {
     let h = Hand::with_two();
     h.click(220., 290.);
     // Three clicks downwards, each from the new shape. The arrow that would
-    // lead back is not there.
+    // lead back is not there. The last shape is at the end of the page, and the
+    // list must not cover its arrow.
     for n in 1..=3 {
         let s = h.0.get_selection();
         h.hover(s.left + s.w / 2., s.top + s.h / 2.);
@@ -1164,8 +1165,9 @@ fn a_lane_offers_shapes_and_the_arrows_have_names() {
     ] {
         let h = Hand::with_two();
         h.0.set_rtl(rtl);
-        h.0.invoke_navigate(rosoom_slint::Nav::Next, false);
+        h.click(220., 290.);
         let s = h.0.get_selection();
+        assert!(s.node);
         h.hover(s.left + s.w / 2., s.top + s.h / 2.);
         let arrow = ElementHandle::find_by_accessible_label(&h.0, name).next();
         arrow.expect(name).invoke_accessible_default_action();
