@@ -1578,9 +1578,8 @@ fn write_atomic(content: &[u8], target: &Path, protected_input: Option<&Path>) -
     }
     #[cfg(unix)]
     {
-        fs::File::open(parent)
-            .and_then(|dir| dir.sync_all())
-            .context("sync parent directory after save")?;
+        // The file is there, also on a drive that cannot flush a folder.
+        let _ = fs::File::open(parent).and_then(|dir| dir.sync_all());
     }
     Ok(())
 }
@@ -1611,6 +1610,45 @@ mod tests {
     use super::*;
     use crate::Box2;
     use crate::edit::{DiagramSession, NodeKind, Port};
+    use crate::new_name::stick;
+
+    /// USB sticks with exFAT or FAT32 refuse every hard link.
+    #[test]
+    fn a_new_file_is_saved_without_hard_links() {
+        let folder = std::env::temp_dir().join(format!("rosoom-stick-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir(&folder).unwrap();
+        let count = || fs::read_dir(&folder).unwrap().count();
+        let session = DiagramSession::new_blank(800., 600.).unwrap();
+        let (drawing, picture) = (folder.join("مخطط.drawio"), folder.join("مخطط.svg"));
+        stick::pretend(|| save_drawio_atomic(&session, &drawing, None)).unwrap();
+        stick::pretend(|| save_svg_atomic(&session, 0, &picture, None)).unwrap();
+        let saved = fs::read(&drawing).unwrap();
+        DiagramSession::from_drawio(&saved).unwrap();
+        assert!(fs::read_to_string(&picture).unwrap().contains("<svg"));
+        // One that is there stays, and nothing is left beside it.
+        assert!(stick::pretend(|| create_atomic(b"late", &drawing)).is_err());
+        assert_eq!(fs::read(&drawing).unwrap(), saved);
+        assert_eq!(count(), 2);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_new_file_is_saved_in_a_folder_with_a_long_path() {
+        let root = std::env::temp_dir().join(format!("rosoom-long-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = (0..6).fold(root.clone(), |path, _| {
+            path.join("long name ".repeat(5) + "x")
+        });
+        assert!(folder.as_os_str().len() > 300);
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("new.drawio");
+        create_atomic(b"whole", &file).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"whole");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn svg_and_drawio_writers_escape_xml_and_round_trip_through_parser() {
