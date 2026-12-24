@@ -687,10 +687,27 @@ def _avg(values: list[float | None]) -> float | None:
     return round(sum(nums) / len(nums), 1) if nums else None
 
 
+def measure_stamp(drawio_dir: Path) -> dict[str, str]:
+    """What the scores depend on besides Rosoom: this script with its libraries,
+    and the pixels of draw.io's pictures. Only equal stamps can be compared."""
+    import PIL
+
+    tool = hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n"))
+    tool.update(f"numpy {np.__version__} pillow {PIL.__version__}".encode())
+    reference = hashlib.sha256()
+    for path in sorted(drawio_dir.rglob("*.png")):
+        with Image.open(path) as picture:
+            pixels = picture.convert("RGBA")
+        reference.update(f"{path.relative_to(drawio_dir).as_posix()} {pixels.size}\n".encode())
+        reference.update(pixels.tobytes())
+    return {"tool": tool.hexdigest()[:12], "reference": reference.hexdigest()[:12]}
+
+
 def build_report_markdown(
     results: list[dict[str, Any]],
     summary: dict[str, Any],
     baseline: dict[str, Any] | None = None,
+    measure: dict[str, str] | None = None,
 ) -> str:
     base_by_name = {
         r["name"]: r for r in (baseline or {}).get("diagrams", [])
@@ -703,6 +720,12 @@ def build_report_markdown(
         "Text is scored by spatial occupancy of text-line bands, never glyph pixel-by-pixel.",
         "",
     ]
+    if measure:
+        lines += [
+            f"Measured with tool `{measure['tool']}` and reference `{measure['reference']}`. "
+            "Scores of two runs can be compared only when both are the same.",
+            "",
+        ]
     if has_base:
         lines.append(
             "| Diagram | Before | After | Delta | Shapes | Lines | Text | Colour |"
@@ -841,9 +864,10 @@ def cmd_score(args: argparse.Namespace) -> int:
     if args.baseline and Path(args.baseline).exists():
         baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
 
-    payload = {"summary": summary, "diagrams": results}
+    measure = measure_stamp(drawio_dir)
+    payload = {"measure": measure, "summary": summary, "diagrams": results}
     (out_dir / "scores.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    md = build_report_markdown(results, summary, baseline=baseline)
+    md = build_report_markdown(results, summary, baseline=baseline, measure=measure)
     (out_dir / "report.md").write_text(md, encoding="utf-8")
     print(md)
 

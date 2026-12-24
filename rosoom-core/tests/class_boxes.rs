@@ -355,3 +355,217 @@ fn a_line_keeps_the_distance_that_the_file_asks_for() {
         }
     }
 }
+
+const HEADS: [Arrow; 23] = [
+    Arrow::Triangle,
+    Arrow::BlockThin,
+    Arrow::Classic,
+    Arrow::ClassicThin,
+    Arrow::Open,
+    Arrow::OpenThin,
+    Arrow::Diamond,
+    Arrow::DiamondThin,
+    Arrow::Oval,
+    Arrow::Circle,
+    Arrow::CirclePlus,
+    Arrow::HalfCircle,
+    Arrow::Async,
+    Arrow::OpenAsync,
+    Arrow::DoubleBlock,
+    Arrow::Box,
+    Arrow::Cross,
+    Arrow::Dash,
+    Arrow::BaseDash,
+    Arrow::ErMandOne,
+    Arrow::ErOneToMany,
+    Arrow::ErZeroToOne,
+    Arrow::ErZeroToMany,
+];
+
+#[test]
+fn the_ends_of_a_short_line_of_rosoom_leave_a_gap() {
+    let area = |points: &[(f32, f32)], stroke: &Stroke| {
+        let built = build_connector(points, stroke).unwrap();
+        let paths = built.head_fills.iter().chain(&built.head_strokes);
+        let bounds = paths.map(|p| p.compute_tight_bounds().unwrap());
+        bounds
+            .map(|b| (b.left(), b.right()))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            .unwrap()
+    };
+    for start_kind in HEADS {
+        for end_kind in HEADS {
+            for (length, filled) in [(8., true), (8., false), (20., true), (20., false)] {
+                let both = Stroke {
+                    width: 1.,
+                    sleek: true,
+                    start_arrow: true,
+                    start_kind,
+                    start_fill: filled,
+                    end_arrow: true,
+                    end_kind,
+                    end_fill: filled,
+                    ..Stroke::default()
+                };
+                // As one line, and as one with a bend.
+                for points in [
+                    vec![(0., 0.), (length, 0.)],
+                    vec![(0., 0.), (length / 2., 0.), (length, 0.)],
+                ] {
+                    // Both ends, told apart by the side of the middle they start on.
+                    let built = build_connector(&points, &both).unwrap();
+                    let mut paths = built.head_fills.clone();
+                    paths.extend(built.head_strokes.clone());
+                    let bounds = |p: &rosoom_core::Path| p.compute_tight_bounds().unwrap();
+                    paths.sort_by(|a, b| {
+                        let middle = |p| bounds(p).left() + bounds(p).right();
+                        middle(a).total_cmp(&middle(b))
+                    });
+                    let start = (bounds(&paths[0]).left(), bounds(&paths[0]).right());
+                    let last = bounds(paths.last().unwrap());
+                    let case = format!("{start_kind:?} {end_kind:?} {length} {filled}");
+                    assert!(start.1 + 1. <= last.left(), "{case}: {start:?} {last:?}");
+                }
+            }
+        }
+    }
+    // One end alone stays on its line, and a long line has ends of full size.
+    for kind in HEADS {
+        let one = Stroke {
+            width: 1.,
+            sleek: true,
+            end_arrow: true,
+            end_kind: kind,
+            end_fill: false,
+            ..Stroke::default()
+        };
+        let (left, _) = area(&[(0., 0.), (9., 0.)], &one);
+        assert!(left >= 0., "{kind:?} {left}");
+        let (near, far) = (
+            area(&[(0., 0.), (60., 0.)], &one),
+            area(&[(0., 0.), (600., 0.)], &one),
+        );
+        assert!((near.1 - near.0 - far.1 + far.0).abs() < 0.01, "{kind:?}");
+    }
+}
+
+/// draw.io never makes the ends of a line smaller, also where they overlap.
+#[test]
+fn the_ends_of_a_short_line_of_a_file_keep_their_size() {
+    for kind in HEADS {
+        for (filled, bend) in [(true, false), (false, false), (true, true), (false, true)] {
+            let stroke = Stroke {
+                width: 1.,
+                start_arrow: true,
+                start_kind: kind,
+                start_fill: filled,
+                start_size: Some(6.),
+                end_arrow: true,
+                end_kind: kind,
+                end_fill: filled,
+                end_size: Some(6.),
+                ..Stroke::default()
+            };
+            // Where each part of the two ends begins and stops, from its own
+            // end of the line. The start comes first in each list.
+            let ends = |length: f32| {
+                let mut points = vec![(0., 0.), (length, 0.)];
+                if bend {
+                    points.insert(1, (length / 2., 0.));
+                }
+                let built = build_connector(&points, &stroke).unwrap();
+                let mut found = Vec::new();
+                for paths in [&built.head_fills, &built.head_strokes] {
+                    assert_eq!(paths.len() % 2, 0);
+                    for (i, path) in paths.iter().enumerate() {
+                        let b = path.compute_tight_bounds().unwrap();
+                        let from = if i < paths.len() / 2 { 0. } else { length };
+                        found.extend([b.left() - from, b.right() - from, b.height()]);
+                    }
+                }
+                found
+            };
+            let long = ends(600.);
+            assert!(!long.is_empty());
+            for length in [20., 30.] {
+                let short = ends(length);
+                assert_eq!(short.len(), long.len());
+                for (a, b) in short.iter().zip(&long) {
+                    assert!(
+                        (a - b).abs() < 0.01,
+                        "{kind:?} {length}: {short:?} {long:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The parts of a small hollow end stay apart.
+#[test]
+fn small_hollow_ends_of_rosoom_stay_open() {
+    let stroke = Stroke {
+        width: 2.,
+        sleek: true,
+        start_arrow: true,
+        start_kind: Arrow::ErZeroToMany,
+        start_fill: false,
+        end_arrow: true,
+        end_kind: Arrow::ErZeroToMany,
+        end_fill: false,
+        ..Stroke::default()
+    };
+    let end = |length| build_connector(&[(0., 0.), (length, 0.)], &stroke).unwrap();
+    let (short, long) = (end(20.), end(200.));
+    assert_eq!(long.head_stroke_width, 2.);
+    assert!(short.head_stroke_width < 1.2, "{}", short.head_stroke_width);
+}
+
+#[test]
+fn the_ring_of_a_zero_end_is_white_unless_the_file_empties_it() {
+    let xml = |ends: &str| {
+        format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" style="endArrow=ERzeroToMany;startArrow=ERzeroToOne;{ends}" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="20" y="40" as="sourcePoint"/><mxPoint x="220" y="40" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
+        )
+    };
+    let white = |ends: &str| {
+        let s = DiagramSession::from_drawio(xml(ends).as_bytes()).unwrap();
+        let svg = write_svg(&s, 0).unwrap();
+        svg.matches(r##"fill="#ffffff" fill-opacity="1.000""##)
+            .count()
+    };
+    for (ends, count) in [
+        ("", 2),
+        ("endFill=1;startFill=0;", 1),
+        ("endFill=0;startFill=0;", 0),
+    ] {
+        for page in pages(&xml(ends)) {
+            let Some(Item::Connector { points, stroke }) = page
+                .items
+                .iter()
+                .find(|i| matches!(i, Item::Connector { .. }))
+            else {
+                panic!("no line")
+            };
+            let built = build_connector(points, stroke).unwrap();
+            assert_eq!(built.head_blanks.iter().flatten().count(), count, "{ends}");
+            // The white is exactly inside the ring.
+            for blank in built.head_blanks.iter().flatten() {
+                let b = blank.bounds();
+                assert!((b.width() - b.height()).abs() < 0.01 && b.width() > 4.);
+                assert!(
+                    built
+                        .head_strokes
+                        .iter()
+                        .any(|p| (p.bounds().left() - b.left()).abs() < 0.01
+                            || (p.bounds().right() - b.right()).abs() < 0.01)
+                );
+            }
+        }
+        assert_eq!(
+            white(ends),
+            white("endFill=0;startFill=0;") + count,
+            "{ends}"
+        );
+    }
+}

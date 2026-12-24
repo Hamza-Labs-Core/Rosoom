@@ -2,11 +2,15 @@
 //! "Update now" with several windows open. Every window is a real process of
 //! its own, as in the app: this test program, copied into an install folder
 //! and drawn without a display. Only the installer is replaced.
-use maktab_kit::update::{
-    AuthenticodePolicy, Lang, ReleaseAsset, StagedUpdate, TransferError, UpdateConfig, UpdateError,
-    command_without_console,
-    peers::{Handoff, Initiator, Progress, Stopped},
-    reopen,
+use maktab_kit::{
+    settings,
+    shared::{Choices, Language, Theme},
+    update::{
+        AuthenticodePolicy, Lang, ReleaseAsset, StagedUpdate, TransferError, UpdateConfig,
+        UpdateError, command_without_console,
+        peers::{Handoff, Initiator, Progress, Stopped},
+        reopen,
+    },
 };
 use rosoom_slint::{
     EditorWindow, editor_with_updater,
@@ -143,6 +147,14 @@ fn window() {
     let version = if part == "new" { NEW } else { OLD };
     let config = config(&root, version);
     i_slint_backend_testing::init_integration_test_with_system_time();
+    // As in `main`, before the first window. Nothing here reads or changes the
+    // settings of the user.
+    let own = Choices {
+        language: Some(Language::English),
+        theme: Some(Theme::Light),
+        ..Choices::default()
+    };
+    settings::start_in(None, own);
 
     let ui = if part == "open" {
         let file = (!file.is_empty()).then(|| root.join(&file));
@@ -160,7 +172,6 @@ fn window() {
             None => start_window(window, failed).unwrap(),
         }
     };
-    ui.set_rtl(false);
     ui.show().unwrap();
     ui.window().set_size(LogicalSize::new(1360., 840.));
 

@@ -11,6 +11,8 @@ use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
 use std::{path::Path, time::Duration};
 
+include!("support/speak.rs");
+
 fn save(ui: &EditorWindow, path: &Path) {
     save_checked(ui, path, || {});
 }
@@ -98,7 +100,7 @@ fn screenshots() {
         let mut ui = editor(Some(Path::new(path))).unwrap();
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
-        ui.set_rtl(rtl);
+        speak(rtl);
         let start = if rtl { 816. } else { 194. };
         ui.invoke_pointer(Gesture::Down, start, 100., false);
         ui.invoke_pointer(Gesture::Up, start, 100., false);
@@ -110,7 +112,7 @@ fn screenshots() {
                 ui = editor(Some(&light)).unwrap();
                 ui.window().set_size(PhysicalSize::new(1440, 900));
                 ui.show().unwrap();
-                ui.set_rtl(rtl);
+                speak(rtl);
             }
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
@@ -180,7 +182,7 @@ fn screenshots() {
             save(&ui, &dir.join("editor-en-light-tooltip.png"));
         }
         ui.window().dispatch_event(WindowEvent::PointerExited);
-        ui.set_rtl(true);
+        speak(true);
         if hover(&ui, &["موصل"]) {
             save(&ui, &dir.join("editor-ar-light-tooltip.png"));
         }
@@ -215,8 +217,8 @@ fn view_only_and_open(locale: &str, rtl: bool, file: &str, name: &str) {
             let ui = editor(Some(path)).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
-            if dark {
+            speak(rtl);
+            if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
             ui
@@ -415,7 +417,7 @@ fn cloud_panel() {
         let ui = editor(Some(&path)).unwrap();
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
-        ui.set_rtl(rtl);
+        speak(rtl);
         ui.invoke_pointer(Gesture::Down, x, y, false);
         ui.invoke_pointer(Gesture::Up, x, y, false);
         assert_eq!(ui.get_selection().label.as_str(), "Pod 01");
@@ -478,7 +480,7 @@ fn design45() {
             let ui = editor(Some(&path)).unwrap();
             ui.window().set_size(PhysicalSize::new(1110, 609));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -640,7 +642,7 @@ fn all_shapes() {
                 let ui = editor(Some(&file)).unwrap();
                 ui.window().set_size(PhysicalSize::new(1440, 900));
                 ui.show().unwrap();
-                ui.set_rtl(rtl);
+                speak(rtl);
                 if ui.get_dark() != dark {
                     ui.invoke_toggle_theme();
                 }
@@ -679,8 +681,9 @@ fn sequence(ar: bool) -> String {
     );
     shape("b", "1", life, word("Shop", "المتجر"), [320, 40, 120, 440]);
     shape("c", "1", life, word("Bank", "البنك"), [580, 40, 120, 440]);
-    // As draw.io 20 wrote it: the name stands below the figure.
-    let actor = "shape=umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=36;outlineConnect=0;fillColor=#DAE8FC;strokeColor=#6C8EBF;";
+    // The name stands above the figure. Below it, where draw.io 20 put it, the
+    // line runs through the name, in draw.io as well.
+    let actor = "shape=umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=bottom;spacingBottom=42;outlineConnect=0;fillColor=#DAE8FC;strokeColor=#6C8EBF;";
     shape(
         "d",
         "1",
@@ -1001,10 +1004,66 @@ fn pools() {
     write_diagrams("pools", process);
 }
 
+/// Filled and empty rings of "zero" ends, on the page and on a colored shape,
+/// and lines too short for both of their ends.
+fn line_ends(_: bool) -> String {
+    let mut cells = String::from(
+        r##"<mxCell id="back" style="fillColor=#DAE8FC;strokeColor=none;" vertex="1" parent="1"><mxGeometry x="60" y="200" width="560" height="100" as="geometry"/></mxCell>"##,
+    );
+    let mut line = |id: usize, style: &str, x: i32, y: i32, length: i32| {
+        cells += &format!(
+            r#"<mxCell id="e{id}" style="html=1;strokeWidth=2;endSize=14;startSize=14;{style}" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{x}" y="{y}" as="sourcePoint"/><mxPoint x="{}" y="{y}" as="targetPoint"/></mxGeometry></mxCell>"#,
+            x + length
+        );
+    };
+    for (i, y) in [60, 100, 230, 270].into_iter().enumerate() {
+        let fill = ["", "startFill=0;endFill=0;"][i % 2];
+        let style = format!("startArrow=ERzeroToOne;endArrow=ERzeroToMany;{fill}");
+        line(i, &style, 100, y, 460);
+    }
+    for (i, kind) in [
+        "circle",
+        "cross",
+        "doubleBlock",
+        "ERzeroToMany",
+        "oval",
+        "circlePlus",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let style = format!("startArrow={kind};endArrow={kind};startFill=0;endFill=0;");
+        line(10 + i, &style, 80 + 90 * i as i32, 360, 40);
+        line(20 + i, &style, 80 + 90 * i as i32, 420, 20);
+    }
+    // The same ends on short lines that Rosoom drew.
+    for (i, kind) in ["classic", "doubleBlock", "ERzeroToMany", "circle"]
+        .into_iter()
+        .enumerate()
+    {
+        for (j, length) in [20, 40].into_iter().enumerate() {
+            let (x, y) = (80 + 90 * i as i32, 470 + 40 * j as i32);
+            cells += &format!(
+                r#"<mxCell id="r{i}{j}" style="html=1;strokeWidth=2;rosoomAutoCurve=1;startArrow={kind};endArrow={kind};startFill=0;endFill=0;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{x}" y="{y}" as="sourcePoint"/><mxPoint x="{}" y="{y}" as="targetPoint"/></mxGeometry></mxCell>"#,
+                x + length
+            );
+        }
+    }
+    format!(
+        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="680" pageHeight="560"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+    )
+}
+
 #[test]
 #[ignore = "writes entity tables"]
 fn entity_tables() {
     write_diagrams("tables", entities);
+}
+
+#[test]
+#[ignore = "writes line ends"]
+fn line_end_diagram() {
+    write_diagrams("ends", line_ends);
 }
 
 fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
@@ -1021,7 +1080,7 @@ fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
             let ui = editor(Some(&file)).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1105,7 +1164,7 @@ fn shape_library() {
             let ui = editor(Some(&file.join(name))).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1173,7 +1232,7 @@ fn selection_tools() {
             let ui = editor(Some(&file.join(name))).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1240,7 +1299,7 @@ fn gallery_window() {
             window.dispatch_event(WindowEvent::Resized {
                 size: size.to_logical(2.),
             });
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1292,7 +1351,7 @@ fn letter_states() {
             let ui = editor(Some(&file.join(name))).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1378,7 +1437,7 @@ fn picture_states() {
             let ui = editor(None).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1431,7 +1490,7 @@ fn arrange_states() {
             let ui = editor(None).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1523,7 +1582,7 @@ fn connector_states() {
             let ui = editor(Some(&file.join(name))).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1665,7 +1724,7 @@ fn update_windows() {
             let ui = editor(Some(&folder.join(file))).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1716,13 +1775,68 @@ fn dark_page() {
         window.dispatch_event(WindowEvent::Resized {
             size: size.to_logical(2.),
         });
-        ui.set_rtl(rtl);
+        speak(rtl);
         if !ui.get_dark() {
             ui.invoke_toggle_theme();
         }
         capture(&ui, &dir.join(format!("dark-page-{locale}@2x.png")));
         ui.invoke_toggle_page_color();
         capture(&ui, &dir.join(format!("dark-page-{locale}-white@2x.png")));
+        ui.invoke_toggle_page_color();
+        ui.hide().unwrap();
+    }
+}
+
+/// A cloud, a class and a sequence diagram and a floor plan on each dark page.
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn dark_page_colors() {
+    use maktab_kit::{settings, shared};
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    let cloud = std::fs::read_to_string(docs.join("orders-en.drawio")).unwrap();
+    // Dividers, an accent and a dark floor without a line, once they are not on
+    // the background of the page.
+    let plan = std::fs::read_to_string(docs.join("gallery/floor-plan.drawio")).unwrap();
+    let plan = plan.replace(r##"background="#191D23""##, "");
+    let dark = plan.match_indices("<diagram ").nth(2).unwrap().0;
+    let end = dark + plan[dark..].find("</diagram>").unwrap();
+    let plan = format!("<mxfile>{}</diagram></mxfile>", &plan[dark..end]);
+    for (name, rtl, text) in [
+        ("cloud", false, cloud),
+        ("classes", false, classes(false)),
+        ("sequence", true, sequence(true)),
+        ("shapes", false, plan),
+    ] {
+        let file = std::env::temp_dir().join(format!("rosoom-color-{name}.drawio"));
+        std::fs::write(&file, text).unwrap();
+        let ui = editor(Some(&file)).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        ui.show().unwrap();
+        let window = ui.window();
+        let size = PhysicalSize::new(2880, 1800);
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+        window.set_size(size);
+        window.dispatch_event(WindowEvent::Resized {
+            size: size.to_logical(2.),
+        });
+        speak(rtl);
+        for (color, page) in [
+            ("graphite", shared::DarkPage::Graphite),
+            ("slate", shared::DarkPage::Slate),
+            ("warm-charcoal", shared::DarkPage::WarmCharcoal),
+        ] {
+            settings::change(shared::Choices {
+                theme: Some(shared::Theme::Dark),
+                dark_page: Some(page),
+                dark_pages: Some(true),
+                ..Default::default()
+            });
+            assert!(ui.get_page_dark() && !ui.get_page_own_look(), "{name}");
+            capture(&ui, &dir.join(format!("dark-page-{color}-{name}@2x.png")));
+        }
         ui.hide().unwrap();
     }
 }
@@ -1745,7 +1859,7 @@ fn about_window() {
             window.dispatch_event(WindowEvent::Resized {
                 size: size.to_logical(2.),
             });
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1754,4 +1868,68 @@ fn about_window() {
             ui.hide().unwrap();
         }
     }
+}
+
+/// Settings, help and the question before help opens the website.
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn settings_and_help() {
+    use maktab_kit::settings;
+    use rosoom_slint::{HelpWindow, MaktabHelp, MaktabSettings, SettingsWindow};
+    fn large(window: &slint::Window, width: u32, height: u32) {
+        let size = PhysicalSize::new(width * 2, height * 2);
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+        window.set_size(size);
+        window.dispatch_event(WindowEvent::Resized {
+            size: size.to_logical(2.),
+        });
+    }
+    fn draw(window: &slint::Window, path: &Path) {
+        // Layout that depends on the size settles over a few frames.
+        for _ in 0..3 {
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+            window.take_snapshot().unwrap();
+        }
+        let shot = window.take_snapshot().unwrap();
+        let size = rosoom_render::sk::IntSize::from_wh(shot.width(), shot.height()).unwrap();
+        rosoom_render::sk::Pixmap::from_vec(shot.as_bytes().to_vec(), size)
+            .unwrap()
+            .save_png(path)
+            .unwrap();
+    }
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    let ui = editor(Some(&docs.join("example.drawio"))).unwrap();
+    ui.show().unwrap();
+    large(ui.window(), 1440, 900);
+    for (locale, rtl) in [("en", false), ("ar", true)] {
+        speak(rtl);
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let file = |what: &str| dir.join(format!("{what}-{locale}-{mode}@2x.png"));
+            ui.global::<MaktabSettings>().invoke_open();
+            let window = settings::window::<SettingsWindow>().unwrap();
+            // As tall as its sections, as on a real screen.
+            draw(window.window(), &file("settings"));
+            let height = window.global::<MaktabSettings>().get_needed();
+            large(window.window(), 560, height.ceil() as u32);
+            draw(window.window(), &file("settings"));
+            window.hide().unwrap();
+            ui.global::<MaktabHelp>()
+                .invoke_open("settings-and-themes".into());
+            let window = settings::window::<HelpWindow>().unwrap();
+            large(window.window(), 940, 640);
+            draw(window.window(), &file("help"));
+            window.global::<MaktabHelp>().invoke_online();
+            window.hide().unwrap();
+            assert!(!ui.get_link_prompt().is_empty(), "the question shows");
+            capture(&ui, &file("help-online"));
+            ui.set_link_prompt("".into());
+        }
+    }
+    ui.hide().unwrap();
 }

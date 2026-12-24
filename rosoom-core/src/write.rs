@@ -125,6 +125,14 @@ fn svg_connector(
         }
         out.push_str("/>\n");
     }
+    for (path, [r, g, b]) in built.head_blanks.iter().zip(stroke.paper) {
+        let Some(path) = path else { continue };
+        out.push_str("<path d=\"");
+        write_svg_path_d(path, out);
+        out.push_str(&format!(
+            "\" fill=\"#{r:02x}{g:02x}{b:02x}\" fill-opacity=\"{alpha:.3}\"/>\n"
+        ));
+    }
     for path in &built.head_fills {
         out.push_str("<path d=\"");
         write_svg_path_d(path, out);

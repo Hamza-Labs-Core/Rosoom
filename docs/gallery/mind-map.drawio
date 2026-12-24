@@ -17,7 +17,7 @@
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="core" value="&lt;b&gt;Workshop&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;Learning plan&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="core" value="&lt;b&gt;Workshop&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#00788F;font-size:18.5px&quot;&gt;Learning plan&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="582" y="445" width="276" height="112" />
         </mxCell>
         <mxCell id="topic0" value="Audience" style="rounded=1;absoluteArcSize=1;arcSize=24;html=0;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -172,7 +172,7 @@
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="core" value="&lt;b&gt;ورشة العمل&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;خطة التعلّم&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="core" value="&lt;b&gt;ورشة العمل&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#00788F;font-size:18.5px&quot;&gt;خطة التعلّم&lt;/span&gt;" style="rounded=1;arcSize=100;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="582" y="445" width="276" height="112" />
         </mxCell>
         <mxCell id="topic0" value="المشاركون" style="rounded=1;absoluteArcSize=1;arcSize=24;html=0;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">

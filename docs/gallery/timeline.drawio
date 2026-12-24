@@ -74,7 +74,7 @@
         <mxCell id="edge24" edge="1" parent="1" source="step04" target="step05" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
-        <mxCell id="card06" value="&lt;b&gt;Launch&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;Track adoption&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="card06" value="&lt;b&gt;Launch&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#00788F;font-size:18.5px&quot;&gt;Track adoption&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="1090" y="642" width="274" height="112" />
         </mxCell>
         <mxCell id="step06" value="06" style="ellipse;html=0;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -163,7 +163,7 @@
         <mxCell id="edge24" edge="1" parent="1" source="step04" target="step05" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;startArrow=none;endArrow=none;strokeColor=#008BA6;strokeWidth=2;">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
-        <mxCell id="card06" value="&lt;b&gt;الإطلاق&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;متابعة الاستخدام&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="card06" value="&lt;b&gt;الإطلاق&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#00788F;font-size:18.5px&quot;&gt;متابعة الاستخدام&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry as="geometry" x="76" y="642" width="274" height="112" />
         </mxCell>
         <mxCell id="step06" value="06" style="ellipse;html=0;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
