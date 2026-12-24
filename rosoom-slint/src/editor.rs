@@ -23,6 +23,7 @@ use std::{
 
 // src/editor.slint, compiled by build.rs with the Maktab-Kit library.
 slint::include_modules!();
+maktab_kit::print_window!(EditorWindow);
 mod bend;
 mod clipboard;
 #[path = "cloud_window.rs"]
@@ -30,12 +31,15 @@ mod cloud_window;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
+mod fonts;
 mod guides;
 mod label;
 mod lane;
 mod letters;
 mod look;
 mod picture;
+#[path = "print.rs"]
+pub mod print;
 mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
@@ -1912,7 +1916,7 @@ const EDIT_LOCKED: i32 = 102;
 /// The entries of the command field that do something for a view-only drawing:
 /// the pages panel, zoom, appearance, language, updates, About and Open.
 fn view_command(id: i32, pages: usize) -> bool {
-    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48) || (id == 24 && pages > 1)
+    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 200) || (id == 24 && pages > 1)
 }
 
 fn page_error(rtl: bool) -> &'static str {
@@ -2204,10 +2208,62 @@ fn wire_open(
     });
 }
 
+/// The print window, over the drawing as it is at that moment.
+fn wire_print(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &Arc<AtomicBool>) {
+    let weak = ui.as_weak();
+    let (state, installing) = (state.clone(), installing.clone());
+    ui.on_print(move || {
+        let Some(w) = weak.upgrade() else { return };
+        if is_update_installing(&installing, &w) {
+            return;
+        }
+        let (paper, suggested) = {
+            let s = state.borrow();
+            let file = s.current_file.as_deref();
+            let title = match file.and_then(Path::file_stem) {
+                Some(name) => name.to_string_lossy().into_owned(),
+                None if w.get_rtl() => "مخطط".into(),
+                None => "Diagram".into(),
+            };
+            let folder = crate::update::default_document_path(true, file, s.install_dir.as_deref());
+            let suggested = folder.with_file_name(format!("{title}.pdf"));
+            let paper = match &s.view {
+                Some(pages) => {
+                    // The colours of the file, also in the dark appearance.
+                    let unshown = pages.iter().map(|p| p.unshown.clone()).collect();
+                    let pages: Vec<_> = pages.iter().map(|p| p.page.clone()).collect();
+                    let paper = print::Paper::viewed(&pages, s.page, title);
+                    paper.map(|paper| paper.leaving_out(unshown))
+                }
+                None => print::Paper::new(&s.session, s.page, title),
+            };
+            (paper, suggested)
+        };
+        match paper {
+            Ok(paper) => print::open(&w, paper, suggested, Default::default()),
+            Err(error) => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "the drawing could not be laid out for printing"
+                );
+                w.set_error(
+                    if w.get_rtl() {
+                        "تعذّرت طباعة هذا المخطط."
+                    } else {
+                        "Could not print this diagram."
+                    }
+                    .into(),
+                );
+            }
+        }
+    });
+}
+
 /// Show the whole address and ask, for a link that is not in the drawing. A
 /// question the window already asks comes first. Either way it comes forward.
 pub(crate) fn ask_to_open(ui: &EditorWindow, url: &str) {
-    let busy = ui.get_dialog_open()
+    let busy = ui.global::<crate::PrintState>().get_open()
+        || ui.get_dialog_open()
         || ui.get_confirm_close()
         || ui.get_asking()
         || ui.get_update_installing()
@@ -2259,20 +2315,7 @@ fn editor_internal(
     custom_updater: Option<CustomUpdater>,
 ) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
-    rosoom_render::FontRegistry::default().register(
-        "Alexandria",
-        700,
-        false,
-        include_bytes!("../fonts/Alexandria-Bold.ttf"),
-        0,
-    )?;
-    rosoom_render::FontRegistry::default().register(
-        "Alexandria",
-        400,
-        false,
-        include_bytes!(concat!(env!("KIT_FONTS"), "/Alexandria-UI.ttf")),
-        0,
-    )?;
+    fonts::use_fonts()?;
     install_chrome(&ui);
     crate::shared::install(&ui);
     ui.set_kubernetes_license(include_str!("../../packaging/KUBERNETES-LICENSE.txt").into());
@@ -2320,6 +2363,7 @@ fn editor_internal(
     let installing = Arc::new(AtomicBool::new(false));
     let guards = {
         let (file, unsaved, dragging) = (state.clone(), state.clone(), state.clone());
+        let window = ui.as_weak();
         crate::update::HostGuards {
             current_file: Box::new(move || file.borrow().current_file.clone()),
             has_unsaved_changes: Box::new(move || {
@@ -2329,7 +2373,10 @@ fn editor_internal(
                     || s.cursor.typing.is_some()
                     || s.crop_is_new()
             }),
-            is_dragging: Box::new(move || dragging.borrow().cursor.drag.is_some()),
+            is_busy: Box::new(move || {
+                let printing = window.upgrade().is_some_and(|ui| print_window::busy(&ui));
+                printing || dragging.borrow().cursor.drag.is_some()
+            }),
         }
     };
     let update_handle = match custom_updater {
@@ -2376,7 +2423,13 @@ fn editor_internal(
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
                 // A window that agreed to an update has nothing left to save.
-                let saved = is_update_installing(&installing_close, &w) || w.invoke_flush();
+                let agreed = is_update_installing(&installing_close, &w);
+                // A job on its way to the printer: the print window asks first. So
+                // does the window that asks where to save the PDF.
+                if !agreed && (print_window::hold_close(&w) || print_window::busy(&w)) {
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+                let saved = agreed || w.invoke_flush();
                 if !saved || w.get_dirty() || state_close.borrow().session.is_dirty() {
                     w.invoke_ask_unsaved(false);
                     return slint::CloseRequestResponse::KeepWindowShown;
@@ -2741,6 +2794,7 @@ fn editor_internal(
     picture::wire(&ui, &state, &installing);
     unsaved::wire(&ui, &state);
     wire_links(&ui, &state);
+    wire_print(&ui, &state, &installing);
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(
             s.active()
