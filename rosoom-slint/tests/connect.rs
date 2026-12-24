@@ -1761,6 +1761,122 @@ fn the_arrows_go_to_their_side_in_an_arabic_label() {
     assert_eq!(h.0.get_selection().label, "مابوحر");
 }
 
+/// The mark of a row goes as a whole, as without Ctrl, or Option on a Mac.
+#[test]
+fn by_words_the_mark_of_a_row_is_deleted_whole() {
+    let held = if cfg!(target_os = "macos") {
+        Key::Alt
+    } else {
+        Key::Control
+    };
+    let shown = |html: &str| html.replace('<', "&lt;").replace('>', "&gt;");
+    for (tag, one, two) in [("ol", "1. ", "2. "), ("ul", "• ", "• ")] {
+        for inspector in [false, true] {
+            let what = format!("{tag}, inspector: {inspector}");
+            // At the end of the label, and then so many letters back.
+            let open = |html: &str, back: usize| {
+                let h = labeled(&shown(html), "html=1;");
+                if inspector {
+                    h.click(300., 260.);
+                    click_field(&h, "Shape label");
+                    for _ in 0..30 {
+                        h.key(Key::RightArrow);
+                    }
+                } else {
+                    h.double(300., 260.);
+                    h.key(Key::End);
+                }
+                for _ in 0..back {
+                    h.key(Key::LeftArrow);
+                }
+                h
+            };
+            let markup = |h: &Hand| {
+                let html = h.saved().pages()[0].nodes[0].html_label.clone();
+                html.as_deref().map(str::to_owned)
+            };
+            let undone = |h: &Hand, html: &str| {
+                h.0.invoke_command(Command::Undo);
+                assert_eq!(markup(h).as_deref(), Some(html), "{what}");
+            };
+
+            let html = format!("<{tag}><li>One</li><li>Two</li></{tag}>");
+            // Before "Two".
+            let h = open(&html, 3);
+            assert_eq!(h.0.get_selection().label, format!("{one}One\n{two}Two"));
+            hold(&h, held, Key::Backspace);
+            assert_eq!(
+                h.0.get_selection().label,
+                format!("{one}One\nTwo"),
+                "{what}"
+            );
+            undone(&h, &html);
+
+            // After "One".
+            let h = open(&html, "Two\n".len() + two.chars().count());
+            hold(&h, held, Key::Delete);
+            let joined = format!("<{tag}><li>OneTwo</li></{tag}>");
+            assert_eq!(markup(&h), Some(joined), "{what}");
+            undone(&h, &html);
+
+            // A row without words.
+            let html = format!("<{tag}><li>One</li><li></li></{tag}>");
+            let h = open(&html, 0);
+            assert_eq!(h.0.get_selection().label, format!("{one}One\n{two}"));
+            hold(&h, held, Key::Backspace);
+            let label = h.0.get_selection().label;
+            assert_eq!(label.trim_end(), format!("{one}One"), "{what}");
+            undone(&h, &html);
+        }
+    }
+}
+
+/// The rules are the kit's, and tested there.
+#[test]
+fn by_words_the_arrows_follow_an_arabic_label() {
+    let mac = cfg!(target_os = "macos");
+    let held = if mac { Key::Alt } else { Key::Control };
+    let h = labeled("Old", "html=1;textDirection=rtl;");
+    h.double(300., 260.);
+    h.keys("بحر بر");
+    h.key(Key::Home);
+    hold(&h, held, Key::LeftArrow);
+    h.keys("م");
+    // On a Mac at the end of the word, else at the start of the next one.
+    let label = if mac {
+        "بحرم بر"
+    } else {
+        "بحر مبر"
+    };
+    assert_eq!(h.0.get_selection().label, label);
+    if !mac {
+        h.key(Key::End);
+        hold(&h, held, Key::Backspace);
+        assert_eq!(h.0.get_selection().label, "بحر ");
+        // The number of a row in a list is one word with its dot.
+        let list = "&lt;ol&gt;&lt;li&gt;One&lt;/li&gt;&lt;/ol&gt;";
+        let h = labeled(list, "html=1;");
+        h.double(300., 260.);
+        h.key(Key::Home);
+        hold(&h, held, Key::RightArrow);
+        h.keys("x");
+        assert_eq!(h.0.get_selection().label, "1. xOne");
+    }
+    // The end of a row is a step of its own.
+    let h = labeled("ab", "html=0;");
+    h.double(300., 260.);
+    h.keys("one two");
+    h.key(Key::Return);
+    h.keys("six");
+    h.key(Key::UpArrow);
+    h.key(Key::Home);
+    for _ in 0..3 {
+        hold(&h, held, Key::RightArrow);
+    }
+    h.keys("!");
+    assert_eq!(h.0.get_selection().label, "one two\n!six");
+}
+
 #[test]
 fn escape_drops_only_what_its_own_field_waits_with() {
     let h = labeled("Old", "html=1;");

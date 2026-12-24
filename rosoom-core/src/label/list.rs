@@ -8,7 +8,7 @@ use crate::TextBox;
 use std::ops::Range;
 
 /// How long the mark is that a row starts with.
-pub(super) fn mark(row: &str) -> Option<usize> {
+pub fn mark(row: &str) -> Option<usize> {
     let bullet = "• ";
     if row.starts_with(bullet) {
         return Some(bullet.len());

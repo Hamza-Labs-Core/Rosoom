@@ -9,7 +9,7 @@ mod list;
 mod rewrite;
 mod rows;
 pub(crate) use format::put_look;
-pub use list::{ListKey, list_key};
+pub use list::{ListKey, list_key, mark};
 pub(crate) use list::{marks, toggle_list};
 
 #[derive(Clone, Debug, Default, PartialEq)]
