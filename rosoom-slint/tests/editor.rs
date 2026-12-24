@@ -560,6 +560,38 @@ fn clicks_on_an_empty_place_leave_the_keys_to_the_drawing() {
     }
 }
 
+/// What is written in a field of the side panel goes on there after such a click.
+#[test]
+fn clicks_on_an_empty_place_leave_the_keys_to_a_field() {
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    speak(false);
+    let ui = window();
+    ui.window().set_size(slint::LogicalSize::new(1360., 840.));
+    ui.invoke_insert(0);
+    for (place, x, y) in [
+        ("toolbar", 700., 60.),
+        ("rail", 90., 700.),
+        ("caption", 32., 455.),
+    ] {
+        // The caption above the field has the same words.
+        let field = ElementHandle::find_by_accessible_label(&ui, "Shape label")
+            .find(|e| e.accessible_role() != Some(AccessibleRole::None))
+            .expect("the field");
+        let (p, s) = (field.absolute_position(), field.size());
+        tap(&ui, p.x + s.width / 2., p.y + s.height / 2.);
+        keys(&ui, "ab");
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+        for _ in 0..2 {
+            tap(&ui, x, y);
+        }
+        keys(&ui, "cd");
+        let label = ui.get_selection().label;
+        assert!(label.contains("abcd"), "{place}: {label:?}");
+        assert_eq!(ui.get_nodes(), 1, "{place}");
+        ui.invoke_edit(Field::Label, "A".into());
+    }
+}
+
 /// The one element with this accessible label.
 fn element(ui: &EditorWindow, label: &str) -> i_slint_backend_testing::ElementHandle {
     let found: Vec<_> =
