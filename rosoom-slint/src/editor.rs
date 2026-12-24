@@ -1808,9 +1808,10 @@ impl Editor {
             self.session.mark_saved();
             self.saving.saved(resolved.clone(), bytes, &self.session);
             ui.set_can_replace(true);
-            // Labels can show the name of the file.
-            self.session.show_as(data::shown(Some(&resolved)));
-            self.rendered = None;
+            // Draw the page again only if a label shows the name of the file.
+            if self.session.show_as(data::shown(Some(&resolved))) {
+                self.rendered = None;
+            }
             self.current_file = Some(resolved.clone());
             ui.set_doc_name(file_name(path).into());
             let save_default = crate::update::default_document_path(

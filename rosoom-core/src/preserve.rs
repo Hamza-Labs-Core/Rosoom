@@ -232,7 +232,11 @@ fn update_data(changes: &mut Edits, cell: Node, old: Node, new: Node) {
         if relabelled {
             escape_xml_attr(label(new).unwrap_or_default(), &mut open);
         } else if let Some(value) = cell.attribute_node("value") {
-            open.push_str(&source[value.range_value()]);
+            // As it was, unless a quote in it would end it here.
+            match &source[value.range_value()] {
+                raw if raw.contains('"') => escape_xml_attr(value.value(), &mut open),
+                raw => open.push_str(raw),
+            }
         }
         open.push('"');
         for (name, value) in now {
@@ -266,22 +270,18 @@ fn update_data(changes: &mut Edits, cell: Node, old: Node, new: Node) {
     for (name, _) in was.iter().filter(|(name, _)| !find(&now, name)) {
         attribute(changes, around, name, None);
     }
-    let mut added = String::new();
-    for &(name, value) in now.iter().filter(|entry| !was.contains(entry)) {
-        if around.has_attribute(name) {
+    // A new one goes after the one before it, so that the list keeps its order.
+    let mut place = around.range().start + 1 + around.tag_name().name().len();
+    for (name, value) in now {
+        if let Some(there) = around.attribute_node(name) {
             attribute(changes, around, name, Some(value));
+            place = there.range().end;
         } else {
-            added.push_str(&format!(" {name}=\""));
+            let mut added = format!(" {name}=\"");
             escape_xml_attr(value, &mut added);
             added.push('"');
+            changes.push((place..place, added));
         }
-    }
-    if !added.is_empty() {
-        // After the others, so that the list keeps its order.
-        let start = around.range().start + 1 + around.tag_name().name().len();
-        let end = around.attributes().map(|a| a.range().end).max();
-        let end = end.unwrap_or(start);
-        changes.push((end..end, added));
     }
 }
 fn style_parts(style: &str) -> BTreeMap<&str, &str> {

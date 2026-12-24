@@ -3,7 +3,7 @@
 //! undone, copied, saved, and shown in labels.
 use rosoom_core::{
     Box2, Now, Shown,
-    edit::{BadData, CellData, DataChange, DiagramSession, NodeKind},
+    edit::{BadData, CellData, DataChange, DiagramSession, NodeKind, PoolText, RouteKind},
     write::{write_drawio, write_svg},
 };
 
@@ -200,14 +200,16 @@ fn a_new_drawing_holds_data() {
             "%owner% / %page% / %date%",
         )
         .unwrap();
-    s.show_as(Shown {
-        file_name: Some("plan.drawio".into()),
+    let shown = |name: &str| Shown {
+        file_name: Some(name.into()),
         now: Some(|| Now {
             date: "2027-01-02".into(),
             time: "10:30".into(),
             both: "2027-01-02 10:30".into(),
         }),
-    });
+    };
+    // No label shows the name yet, so nothing needs to be drawn again.
+    assert!(!s.show_as(shown("plan.drawio")));
     let change = DataChange {
         cell: Some((id, data(true, &[("owner", "سارة")]))),
         page: Some(data(false, &[("client", "Acme")])),
@@ -223,6 +225,9 @@ fn a_new_drawing_holds_data() {
         s.shown_page(0).nodes[0].label,
         "plan.drawio 10:30 2027-01-02 10:30 %id% X Acme"
     );
+    assert!(!s.show_as(shown("plan.drawio")));
+    assert!(s.show_as(shown("new.drawio")));
+    assert!(s.shown_page(0).nodes[0].label.starts_with("new.drawio "));
     let saved = write_drawio(&s).unwrap();
     let again = open(&saved);
     let node = &again.pages()[0].nodes[0];
@@ -305,6 +310,186 @@ fn a_list_that_no_file_can_hold_changes_nothing() {
     let error = s.set_data(0, change).unwrap_err();
     assert_eq!(error.downcast::<BadData>().unwrap(), BadData::Unreadable);
     assert!(write_drawio(&s).unwrap().contains("vars=\"[&quot;year"));
+}
+
+#[test]
+fn a_new_empty_shape_holds_no_data() {
+    let mut s = open(FILE);
+    let a = s.pages()[0].nodes[0].id;
+    let next = s.pages()[0].next_to(a, (1., 0.), false).unwrap();
+    let (_, new) = s.add_next(0, a, next, RouteKind::Straight).unwrap();
+    assert_ne!(new, a);
+    assert_eq!(s.cell_data(0, new), Some(CellData::default()));
+    let saved = write_drawio(&s).unwrap();
+    assert_eq!(saved.matches("SN-1").count(), 1);
+    assert_eq!(saved.matches("https://example.com").count(), 1);
+
+    // Words that stay still show the name of the page.
+    let text = FILE
+        .replacen("%serial% %zone%", "%serial% %page%", 1)
+        .replacen("rounded=0;custom=1;", "text;html=0;", 1);
+    let mut s = open(&text);
+    let next = s.pages()[0].next_to(a, (1., 0.), false).unwrap();
+    let (_, new) = s.add_next(0, a, next, RouteKind::Straight).unwrap();
+    assert_eq!(s.cell_data(0, new), Some(data(true, &[])));
+    let shown = s.shown_page(0);
+    let new = shown.nodes.iter().find(|n| n.id == new).unwrap();
+    assert_eq!(new.label, "%serial% One Acme 2027");
+}
+
+#[test]
+fn a_new_row_and_a_new_lane_hold_no_data() {
+    let list = open(
+        r#"<mxGraphModel pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="t" value="T" style="swimlane;childLayout=stackLayout;horizontal=1;startSize=26;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="52" as="geometry"/></mxCell>
+        <object id="r" label="+ name" serial="SN-1" link="https://example.com"><mxCell style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=4;spacingRight=4;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;" vertex="1" parent="t"><mxGeometry y="26" width="160" height="26" as="geometry"/></mxCell></object>
+        </root></mxGraphModel>"#,
+    );
+    let row = list.pages()[0].nodes[1].id;
+    let mut pool = DiagramSession::new_blank(1200., 900.).unwrap();
+    let text = PoolText {
+        title: "Order",
+        lanes: &["Sales", "Stock"],
+        down: false,
+        rtl: false,
+    };
+    let id = pool.insert_pool(0, 0, (100., 80.), &text).unwrap();
+    let first_lane = pool.pages()[0].pool_lanes(id)[0];
+    let held = data(
+        false,
+        &[("serial", "SN-1"), ("link", "https://example.com")],
+    );
+    pool.set_data(0, cell(first_lane, held)).unwrap();
+    for (mut s, first, lane) in [(list, row, false), (pool, first_lane, true)] {
+        let new = if lane {
+            s.add_lane(0, first, true, "New").unwrap()
+        } else {
+            s.add_table_row(0, first, true, false).unwrap()
+        };
+        assert_eq!(s.cell_data(0, new), Some(CellData::default()));
+        assert_eq!(s.cell_data(0, first).unwrap().entries.len(), 2);
+        assert_eq!(write_drawio(&s).unwrap().matches("SN-1").count(), 1);
+        if !lane {
+            let copy = s.add_table_row(0, first, true, true).unwrap();
+            assert_eq!(s.cell_data(0, copy), s.cell_data(0, first));
+        }
+    }
+}
+
+#[test]
+fn quotes_in_a_label_and_renamed_entries_are_saved() {
+    let quoted = FILE.replacen(
+        r#"id="c" value="C""#,
+        r#"id="c" value='say "hi" &amp;amp; it&apos;s'"#,
+        1,
+    );
+    let mut s = open(&quoted);
+    let [a, c] = [0, 2].map(|i| s.pages()[0].nodes[i].id);
+    let label = s.pages()[0].nodes[2].label.clone();
+    s.set_data(0, cell(c, data(false, &[("rack", "4")])))
+        .unwrap();
+    // A new name keeps the place of the old one, and one can come first.
+    let new = [
+        ("floor", "2"),
+        ("number", "SN-1"),
+        ("owner", "منى"),
+        ("link", "https://example.com"),
+        ("room", "7"),
+    ];
+    s.set_data(0, cell(a, data(true, &new))).unwrap();
+    let again = open(&write_drawio(&s).unwrap());
+    assert_eq!(again.pages()[0].nodes[2].label, label);
+    assert_eq!(again.cell_data(0, c), Some(data(false, &[("rack", "4")])));
+    assert_eq!(again.cell_data(0, a), Some(data(true, &new)));
+}
+
+#[test]
+fn names_of_the_file_can_have_spaces() {
+    let mut s = open(FILE);
+    let file = pairs(&[("year", "2027"), ("project name", "ألفا \"1\"")]);
+    let change = DataChange {
+        file: Some(file.clone()),
+        ..Default::default()
+    };
+    assert!(s.set_data(0, change).unwrap());
+    let again = open(&write_drawio(&s).unwrap());
+    assert_eq!(again.file_data(), Some(file));
+}
+
+#[test]
+fn data_that_would_make_the_file_too_large_is_refused() {
+    let mut s = open(FILE);
+    let c = s.pages()[0].nodes[2].id;
+    let long = "x".repeat(16 * 1024);
+    let many = |count: usize| CellData {
+        fills: false,
+        entries: (0..count)
+            .map(|i| (format!("n{i}"), long.clone()))
+            .collect(),
+    };
+    let error = s.set_data(0, cell(c, many(130))).unwrap_err();
+    assert_eq!(error.downcast::<BadData>().unwrap(), BadData::TooLarge);
+    assert_eq!(s.cell_data(0, c), Some(CellData::default()));
+    assert!(!s.is_dirty() && !s.can_undo());
+    assert!(s.set_data(0, cell(c, many(100))).unwrap());
+    write_drawio(&s).unwrap();
+}
+
+/// draw.io opens this file in CI, and shows what is only in the data.
+#[test]
+fn a_file_for_drawio_has_new_data() {
+    let mut s = open(FILE);
+    let [a, _, c] = [0, 1, 2].map(|i| s.pages()[0].nodes[i].id);
+    let new = [("serial", "SN-2048"), ("owner", "منى"), ("room", "R12")];
+    let change = DataChange {
+        cell: Some((a, data(true, &new))),
+        page: Some(data(false, &[("client", "Acme9")])),
+        file: Some(pairs(&[("year", "2031"), ("project name", "ألفا")])),
+    };
+    s.set_data(0, change).unwrap();
+    // This one had no data.
+    s.set_node_label(0, c, "%rack%", None).unwrap();
+    s.set_data(0, cell(c, data(true, &[("rack", "Rack77")])))
+        .unwrap();
+    let xml = write_drawio(&s).unwrap();
+    let shown = open(&xml).shown_page(0).into_owned();
+    assert_eq!(shown.nodes[0].label, "SN-2048 A Acme9 2031");
+    assert_eq!(shown.nodes[2].label, "Rack77");
+    if let Some(path) = std::env::var_os("ROSOOM_DATA_FILE") {
+        std::fs::write(path, xml).unwrap();
+    }
+}
+
+/// Every edit draws the page again, so its values must not be what one waits for.
+#[test]
+fn two_thousand_labels_with_values_are_quick() {
+    let page = |fills: u8| {
+        let mut xml = String::from(
+            r#"<mxfile vars="{&quot;year&quot;:2027}"><diagram id="p"><mxGraphModel pageWidth="4000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
+        );
+        for i in 0..2000 {
+            let (x, y) = (i % 50 * 75, i / 50 * 50);
+            xml.push_str(&format!(
+                r#"<object id="v{i}" label="%serial% %year%" placeholders="{fills}" serial="SN-{i}"><mxCell style="html=0;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="64" height="36" as="geometry"/></mxCell></object>"#
+            ));
+        }
+        open(&(xml + "</root></mxGraphModel></diagram></mxfile>"))
+    };
+    let time = |s: &DiagramSession| {
+        let once = || {
+            let start = std::time::Instant::now();
+            std::hint::black_box(s.shown_page(0).lower().unwrap());
+            start.elapsed()
+        };
+        (0..5).map(|_| once()).min().unwrap()
+    };
+    let (plain, filled) = (page(0), page(1));
+    assert_eq!(filled.shown_page(0).nodes[1999].label, "SN-1999 2027");
+    let (without, with) = (time(&plain), time(&filled));
+    println!("2,000 shapes: {without:?} without values, {with:?} with values");
+    // Far from the usual time, so that a busy computer does not fail it.
+    let most = without * 4 + std::time::Duration::from_millis(100);
+    assert!(with < most, "{with:?}, but {without:?} without values");
 }
 
 #[test]
