@@ -105,7 +105,7 @@ fn a_change_touches_only_its_own_entry() {
     assert!(!s.set_data(0, cell(a, new.clone())).unwrap());
     let saved = write_drawio(&s).unwrap();
     let start = r#"<object id="a" label="%serial% %zone% %client% %year%" placeholders="1" serial="SN-2 &quot;&lt;&amp;&#10;سطر" "#;
-    let end = r#" link="https://example.com" xmlns:x="urn:x" x:kept="yes" رقم_الجهاز="٤٢"><mxCell style="rounded=0;custom=1;" vertex="1" parent="1">"#;
+    let end = r#" link="https://example.com" رقم_الجهاز="٤٢" xmlns:x="urn:x" x:kept="yes"><mxCell style="rounded=0;custom=1;" vertex="1" parent="1">"#;
     assert!(saved.contains(start), "{saved}");
     assert!(saved.contains(end), "{saved}");
     assert!(saved.contains("<!-- kept -->") && !saved.contains("منى"));

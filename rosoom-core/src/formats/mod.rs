@@ -13,8 +13,9 @@ mod visio;
 mod weight;
 const MAX: usize = 8 * 1024 * 1024;
 pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
+pub(crate) const XML_TOO_LARGE: &str = "XML too large";
 fn xml(s: &str) -> Result<Xml<'_>> {
-    ensure!(s.len() <= XML_LIMIT, "XML too large");
+    ensure!(s.len() <= XML_LIMIT, XML_TOO_LARGE);
     parse_xml(s)
 }
 fn document_xml(s: &str) -> Result<Xml<'_>> {
@@ -25,7 +26,7 @@ fn document_xml(s: &str) -> Result<Xml<'_>> {
     let d = parse_xml(s)?;
     ensure!(
         matches!(tag(d.root_element()), "mxfile" | "mxGraphModel"),
-        "XML too large"
+        XML_TOO_LARGE
     );
     // Only the encoded image bytes are exempt from the structural XML budget.
     let pictures: usize = d
@@ -51,7 +52,7 @@ fn document_xml(s: &str) -> Result<Xml<'_>> {
         .sum();
     ensure!(
         s.len().saturating_sub(pictures + compressed) <= XML_LIMIT,
-        "XML too large"
+        XML_TOO_LARGE
     );
     Ok(d)
 }
