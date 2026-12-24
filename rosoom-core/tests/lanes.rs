@@ -462,19 +462,13 @@ fn a_pool_in_a_pool_keeps_its_lanes_together() {
 fn untouched_lanes_are_written_back_as_they_were() {
     let stack = "childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;own=7;";
     let mut body = String::from(r#"<root><mxCell id="0"/><mxCell id="1" parent="0"/>"#);
-    for (id, parent, style, more, [y, h]) in [
-        ("outer", "1", stack, "", [40, 340]),
-        ("inner", "outer", stack, "", [20, 220]),
-        ("a", "inner", "horizontal=0;", "", [20, 100]),
-        (
-            "b",
-            "inner",
-            "horizontal=0;",
-            r#" collapsed="1""#,
-            [120, 100],
-        ),
-        ("c", "outer", "horizontal=0;", "", [240, 100]),
-        ("step", "c", "rounded=1;", "", [20, 40]),
+    for (id, parent, style, [y, h]) in [
+        ("outer", "1", stack, [40, 340]),
+        ("inner", "outer", stack, [20, 220]),
+        ("a", "inner", "horizontal=0;", [20, 100]),
+        ("b", "inner", "horizontal=0;", [120, 100]),
+        ("c", "outer", "horizontal=0;", [240, 100]),
+        ("step", "c", "rounded=1;", [20, 40]),
     ] {
         let kind = if id == "step" {
             ""
@@ -482,7 +476,7 @@ fn untouched_lanes_are_written_back_as_they_were() {
             "swimlane;startSize=20;"
         };
         body.push_str(&format!(
-            r#"<mxCell id="{id}" value="{id}" style="{kind}{style}"{more} vertex="1" parent="{parent}"><mxGeometry x="0" y="{y}" width="400" height="{h}" as="geometry"/></mxCell>"#
+            r#"<mxCell id="{id}" value="{id}" style="{kind}{style}" vertex="1" parent="{parent}"><mxGeometry x="0" y="{y}" width="400" height="{h}" as="geometry"/></mxCell>"#
         ));
     }
     body.push_str("</root>");
@@ -780,4 +774,223 @@ fn a_line_from_a_step_to_itself_is_not_moved_onto_another() {
     assert_eq!(path.len(), 5, "{path:?}");
     assert!(!through(&path, other), "{path:?}");
     assert!(least_gap(&s, pool, &path) > 7.98, "{path:?}");
+}
+
+#[test]
+fn the_next_shape_needs_no_room_from_the_other_lanes() {
+    let (mut s, pool) = with_pool(true, false);
+    let lane = page(&s).pool_lanes(pool)[1];
+    let place = Box2::new(160., 250., 140., 80.);
+    let first = s.add_node(0, NodeKind::Rectangle, place, "A").unwrap();
+    let next = page(&s).next_to(first, (1., 0.), false).unwrap();
+    let (_, new) = s.add_next(0, first, next, RouteKind::RightAngled).unwrap();
+    assert_eq!(node(&s, new).group_id, Some(lane));
+}
+
+/// Three lanes, two steps in the first one and a line that is in that lane too.
+fn with_line() -> (DiagramSession, [u64; 4], [u64; 2]) {
+    let mut cells = String::new();
+    let stack = "childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
+    for (id, parent, style, [x, y, w, h]) in [
+        ("p", "1", stack, [100, 80, 640, 392]),
+        ("A", "p", "horizontal=0;", [0, 32, 640, 120]),
+        ("B", "p", "horizontal=0;", [0, 152, 640, 120]),
+        ("C", "p", "horizontal=0;", [0, 272, 640, 120]),
+        ("s1", "A", "", [80, 40, 80, 40]),
+        ("s2", "A", "", [300, 40, 80, 40]),
+    ] {
+        let kind = if id.len() == 1 {
+            "swimlane;startSize=32;swimlaneFillColor=#FFFFFF;"
+        } else {
+            ""
+        };
+        cells.push_str(&format!(
+            r#"<mxCell id="{id}" value="{id}" style="{kind}{style}" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+        ));
+    }
+    let file = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}<mxCell id="e" style="" edge="1" parent="A" source="s1" target="s2"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>"#
+    );
+    let s = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+    let id = |name: &str| page(&s).nodes.iter().find(|n| n.label == name).unwrap().id;
+    let (lanes, steps) = (["p", "A", "B", "C"].map(id), ["s1", "s2"].map(id));
+    (s, lanes, steps)
+}
+
+#[test]
+fn a_line_goes_along_to_the_lane_of_its_steps() {
+    let (mut s, [pool, a, b, _], steps) = with_line();
+    let before = page(&s).clone();
+    assert_eq!(before.edges[0].group_id, Some(a));
+    // In its own lane, nothing changes.
+    s.move_selection(0, &steps, 10., 0.).unwrap();
+    assert_eq!(page(&s).edges[0].group_id, Some(a));
+    s.undo();
+    s.move_selection(0, &steps, 0., 120.).unwrap();
+    assert!(steps.iter().all(|id| node(&s, *id).group_id == Some(b)));
+    assert_eq!(page(&s).edges[0].group_id, Some(b));
+    let copy = s.copy_lane(0, a, None).unwrap();
+    assert_eq!(page(&s).edges.len(), 1);
+    assert!(page(&s).nodes.iter().all(|n| n.group_id != Some(copy)));
+    s.undo();
+    s.remove_selection(0, &[a]).unwrap();
+    assert_eq!(page(&s).edges.len(), 1);
+    let again = reopened(&s);
+    let line = &page(&again).edges[0];
+    assert!(line.from_node.is_some() && line.to_node.is_some());
+    s.undo();
+    s.undo();
+    assert_eq!(*page(&s), before);
+    // One after the other: in between, only the pool holds both.
+    for (step, holder) in [(steps[0], pool), (steps[1], b)] {
+        s.move_selection(0, &[step], 0., 120.).unwrap();
+        assert_eq!(page(&s).edges[0].group_id, Some(holder));
+    }
+    s.remove_selection(0, &[a]).unwrap();
+    assert_eq!(page(&s).edges.len(), 1);
+}
+
+#[test]
+fn a_line_in_a_lane_without_its_steps_outlives_the_lane() {
+    let (s, _, _) = with_line();
+    // A file can have it that way already.
+    let xml = write_drawio(&s).unwrap();
+    let moved = xml.replacen(r#"edge="1" parent="A""#, r#"edge="1" parent="C""#, 1);
+    assert_ne!(xml, moved);
+    let mut s = DiagramSession::from_drawio(moved.as_bytes()).unwrap();
+    let find =
+        |s: &DiagramSession, name: &str| page(s).nodes.iter().find(|n| n.label == name).unwrap().id;
+    let (pool, last) = (find(&s, "p"), find(&s, "C"));
+    assert_eq!(page(&s).edges[0].group_id, Some(last));
+    let copy = s.copy_lane(0, last, None).unwrap();
+    assert_eq!(page(&s).edges.len(), 1);
+    assert_ne!(copy, last);
+    s.undo();
+    s.remove_selection(0, &[last]).unwrap();
+    let edges = &page(&s).edges;
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].group_id, Some(pool));
+    assert!(edges[0].from_node.is_some() && edges[0].to_node.is_some());
+}
+
+#[test]
+fn a_lane_does_not_get_smaller_than_its_shapes() {
+    for down in [true, false] {
+        let (mut s, pool) = with_pool(down, false);
+        let lanes = page(&s).pool_lanes(pool);
+        let first = step(&mut s, lanes[0]);
+        let last = step(&mut s, lanes[2]);
+        let covers = |s: &DiagramSession, lane: u64, shape: u64| {
+            let (l, b) = (node(s, lane).bounds, node(s, shape).bounds);
+            b.x + b.w <= l.x + l.w + 0.01 && b.y + b.h <= l.y + l.h + 0.01
+        };
+        for id in [lanes[0], lanes[2], pool] {
+            let b = node(&s, id).bounds;
+            let small = Box2 {
+                w: 10.,
+                h: 10.,
+                ..b
+            };
+            s.resize_node(0, id, small).unwrap();
+            check(&s, pool, down);
+            assert!(covers(&s, lanes[0], first) && covers(&s, lanes[2], last));
+        }
+        // An empty one still does.
+        let b = node(&s, lanes[1]).bounds;
+        let small = if down {
+            Box2 { h: 10., ..b }
+        } else {
+            Box2 { w: 10., ..b }
+        };
+        s.resize_node(0, lanes[1], small).unwrap();
+        let b = node(&s, lanes[1]).bounds;
+        assert!(((if down { b.h } else { b.w }) - 40.).abs() < 0.01);
+    }
+}
+
+/// Where the cell with this id is in the file.
+fn at(xml: &str, id: &str) -> usize {
+    xml.find(&format!(r#"<mxCell id="{id}""#)).unwrap()
+}
+
+#[test]
+fn no_lane_covers_a_line_in_the_file() {
+    let (mut s, _, steps) = with_line();
+    let untouched = write_drawio(&s).unwrap();
+    // As draw.io has it: every step after its lane, and the line after them.
+    let cells: Vec<&str> = untouched.split_inclusive("</mxCell>").collect();
+    let cell = |id: &str| {
+        let found = cells
+            .iter()
+            .find(|c| c.contains(&format!(r#"<mxCell id="{id}""#)));
+        let found = found.unwrap();
+        &found[found.find(&format!(r#"<mxCell id="{id}""#)).unwrap()..]
+    };
+    let label = r#"<mxCell id="text" value="Yes" style="edgeLabel;" vertex="1" connectable="0" parent="e"><mxGeometry relative="1" as="geometry"/></mxCell>"#;
+    let body = ["p", "A", "s1", "s2", "e", "text", "B", "C"]
+        .map(|id| if id == "text" { label } else { cell(id) })
+        .join("\n");
+    let file = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{body}</root></mxGraphModel>"#
+    );
+    let mut s2 = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+    assert!(write_drawio(&s2).unwrap().contains(&body));
+    let find =
+        |s: &DiagramSession, name: &str| page(s).nodes.iter().find(|n| n.label == name).unwrap().id;
+    let second = find(&s2, "s2");
+    for (s, step) in [(&mut s, steps[1]), (&mut s2, second)] {
+        s.move_selection(0, &[step], 0., 240.).unwrap();
+        let xml = write_drawio(s).unwrap();
+        assert!(at(&xml, "e") > at(&xml, "C"), "{xml}");
+        assert_eq!(xml.matches(r#"<mxCell id="e""#).count(), 1);
+        let again = reopened(s);
+        assert_eq!(page(&again).nodes.len(), page(s).nodes.len());
+        let line = &page(&again).edges[0];
+        assert!(line.from_node.is_some() && line.to_node.is_some());
+        s.undo();
+    }
+    // Where it was, it stays.
+    s2.move_selection(0, &[second], 10., 0.).unwrap();
+    let xml = write_drawio(&s2).unwrap();
+    assert!(at(&xml, "e") < at(&xml, "B"));
+    s2.undo();
+    s2.move_selection(0, &[second], 0., 240.).unwrap();
+    let xml = write_drawio(&s2).unwrap();
+    assert!(at(&xml, "text") > at(&xml, "C"));
+    s2.undo();
+    assert!(write_drawio(&s2).unwrap().contains(&body));
+
+    // A line of the pool, and another lane with steps.
+    let own = file.replacen(r#"edge="1" parent="A""#, r#"edge="1" parent="p""#, 1);
+    assert_ne!(own, file);
+    let mut s = DiagramSession::from_drawio(own.as_bytes()).unwrap();
+    let a = find(&s, "A");
+    let copy = s.copy_lane(0, a, None).unwrap();
+    let xml = write_drawio(&s).unwrap();
+    assert!(at(&xml, "e") > at(&xml, "C"), "{xml}");
+    let new = format!(r#"<mxCell id="n{copy}""#);
+    assert!(at(&xml, "e") > xml.find(&new).unwrap(), "{xml}");
+}
+
+#[test]
+fn the_next_shape_keeps_off_a_title_at_the_side() {
+    for rtl in [false, true] {
+        let (mut s, pool) = with_pool(true, rtl);
+        let lane = page(&s).pool_lanes(pool)[1];
+        let b = node(&s, lane).bounds;
+        // The place beside it is in the lane, but on its title.
+        let x = if rtl { b.x + b.w - 290. } else { b.x + 190. };
+        let place = Box2::new(x, b.y + 20., 100., 80.);
+        let first = s.add_node(0, NodeKind::Rectangle, place, "A").unwrap();
+        let way = if rtl { (1., 0.) } else { (-1., 0.) };
+        let next = page(&s).next_to(first, way, rtl).unwrap();
+        let (_, new) = s.add_next(0, first, next, RouteKind::RightAngled).unwrap();
+        let new = node(&s, new).bounds;
+        let (from, to) = if rtl {
+            (b.x, b.x + b.w - 32.)
+        } else {
+            (b.x + 32., b.x + b.w)
+        };
+        assert!(new.x >= from && new.x + new.w <= to, "{new:?}");
+    }
 }

@@ -215,18 +215,28 @@ impl DiagramPage {
         Ok((start.context("no lanes")?, sizes))
     }
 
-    /// How small this lane can get. The lanes of a pool in it need their place.
+    /// How small this lane can get. The lanes of a pool in it need their place,
+    /// and the next lane must not cover a shape in it.
     fn least(&self, id: u64, down: bool) -> f32 {
         let Some(n) = self.boxed(id) else {
             return LEAST;
         };
-        let now = along(n.bounds, down).1;
+        let (start, now) = along(n.bounds, down);
+        let inner = self.pool_lanes(id);
+        let shapes = self
+            .nodes
+            .iter()
+            .filter(|n| n.group_id == Some(id) && !inner.contains(&n.id))
+            .map(|n| along(n.seen_bounds(), down))
+            .map(|(at, len)| at + len - start)
+            .fold(0., f32::max)
+            .min(now);
         let spare = |id: u64| {
             let len = self.boxed(id).map_or(0., |n| along(n.bounds, down).1);
             (len - self.least(id, down)).max(0.)
         };
-        let lanes = self.pool_lanes(id).into_iter().map(spare);
-        match n.source_style.lanes() {
+        let lanes = inner.iter().copied().map(spare);
+        let least = match n.source_style.lanes() {
             Lanes::Stack { down: own } if lanes.len() > 0 => {
                 now - if own == down {
                     lanes.sum()
@@ -235,7 +245,8 @@ impl DiagramPage {
                 }
             }
             _ => LEAST.min(now),
-        }
+        };
+        least.max(shapes)
     }
 
     fn lane_gap(&self, pool: u64) -> f32 {
