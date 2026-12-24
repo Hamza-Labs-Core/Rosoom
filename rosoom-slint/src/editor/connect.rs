@@ -629,6 +629,11 @@ impl Editor {
             marks.route = self.chosen_lines(scale);
             marks.shaded = true;
         }
+        if self.brush.is_some() {
+            let hit = self.at.is_some_and(|p| self.brush_hits(p, scale));
+            marks.pointer = if hit { 3 } else { 0 };
+            return marks;
+        }
         if self.cursor.connecting {
             marks.pointer = 1;
             if let Some(n) = self.cursor.pick.and_then(|id| self.shape(id)) {

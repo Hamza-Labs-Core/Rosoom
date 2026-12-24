@@ -1685,6 +1685,11 @@ fn style_states() {
             let last = find("Edit style", "تحرير النمط");
             assert!(last.absolute_position().y + last.size().height < 868.);
             shot("row");
+            ui.invoke_command(Command::KeepPainting);
+            assert_eq!(ui.get_painting(), 2);
+            shot("painter");
+            ui.invoke_command(Command::Cancel);
+            assert!(ui.get_painting() == 0 && ui.get_selection().can_edit_style);
 
             let position = LogicalPosition::new(
                 ui.get_sheet_x() + shape.0 * ui.get_scale(),

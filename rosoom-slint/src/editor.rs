@@ -28,6 +28,7 @@ mod bend;
 mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
+pub(crate) use cloud_window::kept;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
@@ -47,6 +48,7 @@ mod saving;
 mod shape_window;
 mod state;
 mod style;
+pub use style::share_styles;
 mod table;
 #[path = "templates.rs"]
 mod templates;
@@ -448,6 +450,8 @@ struct Editor {
     shown: Option<connect::Marks>,
     /// The kind of the next connector: the one chosen last.
     kind: rosoom_core::edit::RouteKind,
+    /// The format painter, while it is on.
+    brush: Option<style::Brush>,
     /// Not before then are the lines of dragged shapes worked out again.
     next_follow: Option<std::time::Instant>,
     install_dir: Option<PathBuf>,
@@ -563,6 +567,7 @@ impl Editor {
             lines: None,
             shown: None,
             kind: Default::default(),
+            brush: None,
             next_follow: None,
             install_dir,
             current_file,
@@ -972,6 +977,7 @@ impl Editor {
         ui.set_can_redo(false);
         ui.set_dirty(false);
         ui.set_connecting(false);
+        ui.set_painting(0);
         ui.set_awaiting_target(false);
         ui.set_selection(Selection::default());
         let found = self.cursor.found.filter(|(page, _)| *page == target);
@@ -1206,6 +1212,7 @@ impl Editor {
                 }
             }
             Select | Connect => {
+                self.brush = None;
                 self.cursor = Cursor {
                     connecting: cmd == Connect,
                     ..Default::default()
@@ -1623,6 +1630,9 @@ impl Editor {
     }
 
     fn pointer(&mut self, ui: &EditorWindow, phase: Gesture, p: Point, shift: bool) -> Result<()> {
+        if self.brush_pointer(ui, phase, p)? {
+            return Ok(());
+        }
         let page = self.page;
         match phase {
             Gesture::Down => {
@@ -3097,6 +3107,13 @@ fn editor_internal(
     let weak = ui.as_weak();
     let installing_ptr = installing.clone();
     let (can_paste_ui, can_paste_installing) = (ui.as_weak(), installing.clone());
+    // Focus can move while the editor is at work, so this leaves it alone.
+    let looking = ui.as_weak();
+    ui.on_look_for_style(move || {
+        if let Some(w) = looking.upgrade() {
+            w.set_style_copied(style::look_for_style());
+        }
+    });
     // The clipboard is read only where something can be pasted.
     ui.on_can_paste(move || {
         can_paste_ui
@@ -3332,6 +3349,7 @@ mod tests {
             lines: None,
             shown: None,
             kind: rosoom_core::edit::RouteKind::Curved,
+            brush: None,
             next_follow: None,
             rendered: None,
             install_dir: None,
@@ -3376,6 +3394,7 @@ mod tests {
             lines: None,
             shown: None,
             kind: rosoom_core::edit::RouteKind::Curved,
+            brush: None,
             next_follow: None,
             rendered: None,
             install_dir: None,
@@ -3560,6 +3579,7 @@ mod tests {
             lines: None,
             shown: None,
             kind: rosoom_core::edit::RouteKind::Curved,
+            brush: None,
             next_follow: None,
             install_dir: None,
             current_file: None,

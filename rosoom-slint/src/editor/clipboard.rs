@@ -196,6 +196,10 @@ impl Editor {
             }
             Command::Cancel => {
                 clear_drag(ui);
+                // The selection stays when the format painter goes off.
+                if self.brush.take().is_some() {
+                    return Ok(());
+                }
                 if !self.give_up() && !self.leave_part() && !self.leave_lane() {
                     self.cursor = Cursor::default();
                 }
@@ -226,6 +230,9 @@ impl Editor {
             | Command::Fold => return self.state_command(cmd),
             Command::CopyStyle
             | Command::PasteStyle
+            | Command::PaintStyle
+            | Command::KeepPainting
+            | Command::GiveStyle
             | Command::DefaultStyle
             | Command::ResetDefault
             | Command::ClearStyle
@@ -280,6 +287,26 @@ mod tests {
         );
         b.invoke_command(Command::Undo);
         assert_eq!(b.get_nodes(), 0);
+    }
+    #[test]
+    fn a_style_leaves_the_clipboard_alone() {
+        i_slint_backend_testing::init_no_event_loop();
+        TEST_TEXT.set(Some("Clipboard text".into()));
+        let ui = editor(None).unwrap();
+        ui.invoke_insert(0);
+        for cmd in [
+            Command::CopyStyle,
+            Command::PasteStyle,
+            Command::PaintStyle,
+            Command::KeepPainting,
+            Command::GiveStyle,
+            Command::Cancel,
+        ] {
+            ui.invoke_command(cmd);
+            assert_eq!(ui.get_error(), "", "{cmd:?}");
+        }
+        let text = TEST_TEXT.with_borrow(Clone::clone);
+        assert_eq!(text.as_deref(), Some("Clipboard text"));
     }
     #[test]
     fn a_cut_row_is_pasted_in_its_table() {

@@ -65,6 +65,38 @@ impl Hand {
         self.send(WindowEvent::PointerReleased { position, button });
         wait(1);
     }
+    /// Press a button so many times in a row, as with a mouse.
+    fn tap(&self, label: &str, times: usize) {
+        wait(2000);
+        let e = self.button(label);
+        let (at, size) = (e.absolute_position(), e.size());
+        let position = LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.);
+        let button = PointerEventButton::Left;
+        self.send(WindowEvent::PointerMoved { position });
+        for _ in 0..times {
+            self.send(WindowEvent::PointerPressed { position, button });
+            self.send(WindowEvent::PointerReleased { position, button });
+        }
+        wait(1);
+    }
+    /// The shape of the pointer there.
+    fn pointer(&self, (x, y): (f32, f32)) -> i32 {
+        let ui = &self.0;
+        let position = LogicalPosition::new(
+            ui.get_sheet_x() + x * ui.get_scale(),
+            ui.get_sheet_y() + y * ui.get_scale(),
+        );
+        self.send(WindowEvent::PointerMoved { position });
+        wait(1);
+        ui.get_pointer_shape()
+    }
+    /// How many shapes and connectors have the thick line of the red shape.
+    fn thick(&self) -> usize {
+        let page = self.page();
+        let shapes = page.nodes.iter().filter(|n| n.stroke_width == 3.);
+        let lines = page.edges.iter().filter(|e| e.stroke.width == 3.);
+        shapes.count() + lines.count()
+    }
     fn click(&self, p: (f32, f32)) {
         self.press(p, PointerEventButton::Left);
     }
@@ -338,4 +370,130 @@ fn the_text_of_a_style_works_in_arabic_with_the_buttons() {
     assert!(problem.contains("fillColor=reddish"), "{problem}");
     hand.button("إلغاء").invoke_accessible_default_action();
     assert!(!hand.0.get_style_open() && !hand.0.get_dirty());
+}
+
+#[test]
+fn the_format_painter_gives_a_style_to_what_is_clicked_next() {
+    let on = [
+        "Format painter is on: click a shape or connector, or select it and press Enter. Esc stops it.",
+        "ناسخ التنسيق: انقر شكلًا أو موصلًا، أو حدده واضغط Enter. ولإيقافه اضغط Esc.",
+    ];
+    let stays = [
+        "Format painter stays on: click each shape or connector, or select it and press Enter. Esc stops it.",
+        "ناسخ التنسيق مستمر: انقر كل شكل أو موصل تريده، أو حدده واضغط Enter. ولإيقافه اضغط Esc.",
+    ];
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        let at = usize::from(rtl);
+        let name = ["Format painter", "ناسخ التنسيق"][at];
+        let says = |text: &str| hand.find(text, AccessibleRole::Text).is_some();
+        let checked = || hand.button(name).accessible_checked();
+        hand.click(RED);
+        assert_eq!(checked(), Some(false));
+
+        // One click is for one shape. A click beside all of them is for none.
+        hand.tap(name, 1);
+        assert_eq!((hand.0.get_painting(), checked()), (1, Some(true)));
+        assert!(says(on[at]));
+        assert_eq!((hand.pointer(A), hand.pointer((500., 400.))), (3, 0));
+        hand.click((500., 400.));
+        assert_eq!(hand.0.get_painting(), 1);
+        hand.click(A);
+        assert_eq!((hand.0.get_painting(), checked()), (0, Some(false)));
+        assert!(!says(on[at]));
+        assert_eq!(hand.shape("A").fill, hand.shape("Red").fill);
+        hand.click(B);
+        assert_eq!(hand.thick(), 2, "it is off");
+
+        // After a double click it goes on until Esc.
+        hand.click(RED);
+        hand.tap(name, 2);
+        assert_eq!((hand.0.get_painting(), checked()), (2, Some(true)));
+        assert!(says(stays[at]));
+        hand.click(B);
+        hand.click(LINE);
+        assert_eq!((hand.thick(), hand.0.get_painting()), (4, 2));
+        hand.with(&[], Key::Escape);
+        assert_eq!(hand.0.get_painting(), 0);
+        assert!(hand.0.get_selection().edge, "the selection stays");
+        // Each one is a step of its own.
+        hand.ctrl("z");
+        assert_eq!(hand.thick(), 3);
+        assert_eq!(hand.0.get_error(), "");
+    }
+}
+
+#[test]
+fn the_format_painter_works_with_the_keys() {
+    let hand = Hand::new(false);
+    hand.click(RED);
+    hand.ctrl_shift("P");
+    assert_eq!(hand.0.get_painting(), 1);
+    // The shape that the style is from does not use it up.
+    hand.with(&[], Key::Return);
+    assert_eq!(hand.0.get_painting(), 1);
+    hand.with(&[], Key::Tab);
+    hand.with(&[], Key::Return);
+    assert_eq!((hand.0.get_painting(), hand.thick()), (0, 2));
+
+    // Twice, here with the Arabic letter of the key, and it stays on.
+    hand.ctrl_shift("ح");
+    hand.ctrl_shift("ح");
+    assert_eq!(hand.0.get_painting(), 2);
+    for count in [3, 4] {
+        hand.with(&[], Key::Tab);
+        hand.with(&[], " ");
+        assert_eq!((hand.0.get_painting(), hand.thick()), (2, count));
+    }
+    hand.ctrl_shift("P");
+    assert_eq!(hand.0.get_painting(), 0);
+    assert_eq!(hand.0.get_nodes(), 3);
+}
+
+/// The folder in which the test below and its other process share a style.
+const SHARED: &str = "ROSOOM_TEST_SHARED_STYLE";
+
+/// Only does something in the process that the next test starts.
+#[test]
+fn another_window_copies_a_style() {
+    let Some(folder) = std::env::var_os(SHARED) else {
+        return;
+    };
+    rosoom_slint::share_styles(folder.as_ref());
+    let hand = Hand::new(false);
+    hand.click(RED);
+    hand.ctrl_shift("C");
+}
+
+#[test]
+fn a_style_copied_in_another_process_can_be_pasted() {
+    let folder = tempfile::tempdir().unwrap();
+    rosoom_slint::share_styles(folder.path());
+    let hand = Hand::new(false);
+    hand.click(A);
+    assert!(!hand.0.get_style_copied());
+    let other = |count: usize| {
+        let done = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "another_window_copies_a_style"])
+            .env(SHARED, folder.path())
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+        let files = std::fs::read_dir(folder.path()).unwrap();
+        assert_eq!(files.count(), count);
+    };
+    other(1);
+    hand.ctrl_shift("V");
+    let (red, a) = (hand.shape("Red"), hand.shape("A"));
+    assert_eq!((a.fill, a.stroke), (red.fill, red.stroke));
+    assert_eq!((a.stroke_width, a.font_size), (3., 20.));
+    // The one that was copied last counts, wherever that was.
+    hand.click(LINE);
+    hand.ctrl_shift("C");
+    hand.click(B);
+    hand.ctrl_shift("V");
+    assert_eq!(hand.shape("B").stroke_width, 4.);
+    other(1);
+    hand.ctrl_shift("V");
+    assert_eq!(hand.shape("B").stroke_width, 3.);
 }

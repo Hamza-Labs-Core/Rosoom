@@ -30,6 +30,7 @@
 | <kbd>Ctrl+Shift+E</kbd> | تحديد كل الموصلات |
 | <kbd>Ctrl+Shift+L</kbd> | قفل التحديد أو إلغاء قفله |
 | <kbd>Ctrl+Shift+C</kbd>، <kbd>Ctrl+Shift+V</kbd> | نسخ النمط، لصق النمط |
+| <kbd>Ctrl+Shift+P</kbd> | ناسخ التنسيق لشكل واحد، ومرة أخرى ليستمر حتى <kbd>Esc</kbd>. ويعطي <kbd>Enter</kbd> النمط للمحدد |
 | <kbd>Ctrl+Shift+D</kbd>، <kbd>Ctrl+Shift+R</kbd> | جعل النمط افتراضيًا، إلغاء النمط الافتراضي |
 | <kbd>Ctrl+E</kbd> | تحرير النمط كنص، و<kbd>Ctrl+Enter</kbd> لتطبيقه |
 | <kbd>Ctrl+F</kbd> | البحث عن الأشكال والموصلات بتسمياتها وبياناتها |

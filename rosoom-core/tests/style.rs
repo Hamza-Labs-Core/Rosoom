@@ -4,8 +4,8 @@
 use rosoom_core::{
     Arrow, Box2,
     edit::{
-        BadStyle, Cell, DiagramEdge, DiagramNode, DiagramSession, NodeKind, RouteKind, Terminal,
-        Unworn,
+        BadStyle, Cell, CellStyle, DiagramEdge, DiagramNode, DiagramSession, NodeKind, RouteKind,
+        Terminal, Unworn,
     },
     write::write_drawio,
 };
@@ -588,5 +588,86 @@ fn a_group_has_no_color_to_inherit() {
         let then = shape(&again, "in");
         assert_eq!((then.fill, then.stroke), (now.fill, now.stroke));
         assert!(then.stroke_width > 0.);
+    }
+}
+
+/// A style as another window gets it.
+fn passed_on(style: &CellStyle) -> CellStyle {
+    let text = style.to_text().unwrap();
+    assert!(text.starts_with("rosoom-style 1\n"), "{text}");
+    CellStyle::from_text(&text).unwrap_or_else(|| panic!("not read: {text}"))
+}
+
+#[test]
+fn a_style_from_another_window_does_the_same() {
+    let mut made = session();
+    let b = Box2::new(40., 400., 120., 60.);
+    for (kind, label) in [
+        (NodeKind::Rectangle, "Box"),
+        (NodeKind::RoundedRect, "Soft"),
+        (NodeKind::Ellipse, "Oval"),
+        (NodeKind::TextBox, "Note"),
+    ] {
+        made.insert_shape(0, 0, kind, b, label).unwrap();
+    }
+    let all = [
+        "Red", "شكل", "Round", "Words", "Box", "Soft", "Oval", "Note", "Thick", "Thin",
+    ];
+    for from in all {
+        let style = made.pages()[0].style_of(cell(&made, from)).unwrap();
+        let to: Vec<Cell> = all.iter().map(|label| cell(&made, label)).collect();
+        let (mut here, mut there) = (made.clone(), made.clone());
+        here.paste_style(0, &to, &style).unwrap();
+        there.paste_style(0, &to, &passed_on(&style)).unwrap();
+        for label in all {
+            assert_eq!(text(&here, label), text(&there, label), "{from} on {label}");
+        }
+    }
+}
+
+#[test]
+fn a_style_for_another_window_has_nothing_of_the_drawing() {
+    let mut s = session();
+    let red = cell(&s, "Red");
+    let given = s.pages()[0].style_of(red).unwrap().to_text().unwrap();
+    assert!(!given.contains("Red"), "{given}");
+    assert_eq!(given.lines().count(), 3, "{given}");
+
+    // An icon gives its letters alone, also there.
+    let icon = r##"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Logo" style="shape=image;html=0;fontSize=22;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz48L3N2Zz4=;" vertex="1" parent="1"><mxGeometry width="80" height="80" as="geometry"/></mxCell></root></mxGraphModel>"##;
+    let other = DiagramSession::from_drawio(icon.as_bytes()).unwrap();
+    let logo = other.pages()[0].style_of(cell(&other, "Logo")).unwrap();
+    let given = logo.to_text().unwrap();
+    assert!(!given.contains("image"), "{given}");
+    let before = shape(&s, "Red").clone();
+    s.paste_style(0, &[red], &passed_on(&logo)).unwrap();
+    let after = shape(&s, "Red");
+    assert_eq!(after.font_size, 22.);
+    assert_eq!(
+        (after.fill, after.stroke, after.stroke_width),
+        (before.fill, before.stroke, before.stroke_width)
+    );
+}
+
+#[test]
+fn other_text_is_no_style() {
+    let s = session();
+    let good = s.pages()[0].style_of(cell(&s, "Red")).unwrap();
+    let good = good.to_text().unwrap();
+    let long = format!("rosoom-style 1\nshape 9 9\n{}\n", "a=b;".repeat(9000));
+    for bad in [
+        "",
+        "fillColor=#FF0000;",
+        "rosoom-style 1",
+        "rosoom-style 1\nshape 10 10",
+        "rosoom-style 1\nshape 10\nrounded=0;\n",
+        "rosoom-style 1\nshape NaN 10\nrounded=0;\n",
+        "rosoom-style 1\nshape -5 1e30\nrounded=0;\n",
+        "rosoom-style 1\nshape 10 10\ngroup;\n",
+        "rosoom-style 1\npage 10 10\nrounded=0;\n",
+        &good.replace("rosoom-style 1", "rosoom-style 2"),
+        &long,
+    ] {
+        assert!(CellStyle::from_text(bad).is_none(), "{bad:.60}");
     }
 }

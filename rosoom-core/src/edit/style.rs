@@ -89,6 +89,102 @@ enum Model {
     Line(Box<DiagramEdge>),
 }
 
+/// The first line of a style that is passed on as text.
+const PASSED: &str = "rosoom-style 1";
+
+/// The place of the shape whose letters are passed on.
+const SPOT: Box2 = Box2 {
+    x: 0.,
+    y: 0.,
+    w: 100.,
+    h: 100.,
+};
+
+impl CellStyle {
+    /// The same style for another program that runs, such as a second window.
+    /// It has the look alone: no label, no data and no picture.
+    pub fn to_text(&self) -> Result<String> {
+        let letters = match &self.0 {
+            Model::Shape(n) => {
+                if n.is_plain() {
+                    let mut n = n.clone();
+                    (n.bounds.x, n.bounds.y) = (0., 0.);
+                    let Box2 { w, h, .. } = n.bounds;
+                    let text = n.style_text(1000., 1000.).map(|mut style| {
+                        if !n.source_style.has_spacing() {
+                            // The writer adds one for draw.io, which others
+                            // would take over.
+                            set_style(&mut style, "spacing", None);
+                        }
+                        format!("{PASSED}\nshape {w} {h}\n{style}\n")
+                    });
+                    if let Some(text) = text.ok().filter(|t| Self::from_text(t).is_some()) {
+                        return Ok(text);
+                    }
+                }
+                n.letters()
+            }
+            Model::Line(e) => {
+                let mut page = blank(1000., 1000.)?;
+                let (a, b) = (Terminal::Point(0., 0.), Terminal::Point(90., 90.));
+                let mut plain = page.draft(0, a, b, e.route_kind());
+                plain.wear_style(self)?;
+                plain.rounded = e.rounded;
+                plain.id = 2;
+                page.edges.push(plain);
+                let style = written(&page, "edge")?;
+                return Ok(format!("{PASSED}\nline 0 0\n{style}\n"));
+            }
+        };
+        // A picture or an icon gives nothing else.
+        let mut n = DiagramNode::fresh(2, NodeKind::TextBox, SPOT, String::new(), 0);
+        n.set_letters(&letters)?;
+        let style = n.style_text(1000., 1000.)?;
+        Ok(format!("{PASSED}\nletters 0 0\n{style}\n"))
+    }
+
+    /// Read it again. None when it is no such text.
+    pub fn from_text(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        if lines.next()? != PASSED {
+            return None;
+        }
+        let mut about = lines.next()?.split(' ');
+        let what = about.next()?;
+        let mut side = || about.next()?.parse::<f32>().ok();
+        let (w, h) = (side()?, side()?);
+        let style = lines.next().filter(|s| s.len() <= 2 * MAX_STYLE)?;
+        let shape = |bounds: Box2| {
+            let page = read(&vertex(1, bounds, style)).ok()?;
+            let n = page.nodes.into_iter().next()?;
+            n.is_plain().then_some(n)
+        };
+        Some(Self(match what {
+            "shape" => {
+                let fits = |v: f32| v > 0. && v <= MAX_COORD;
+                let bounds = (fits(w) && fits(h)).then(|| Box2::new(0., 0., w, h))?;
+                Model::Shape(Box::new(shape(bounds)?))
+            }
+            "letters" => {
+                let mut n = shape(SPOT)?;
+                // Nothing with a look of its own, so only the letters count.
+                (n.kind, n.group) = (NodeKind::Rectangle, true);
+                Model::Shape(Box::new(n))
+            }
+            "line" => {
+                let mut cell = r#"<mxCell id="line" parent="1" edge="1" style=""#.to_owned();
+                crate::write::escape_xml_attr(style, &mut cell);
+                cell += r#""><mxGeometry relative="1" as="geometry">"#;
+                cell += r#"<mxPoint x="0" y="0" as="sourcePoint"/>"#;
+                cell += r#"<mxPoint x="90" y="90" as="targetPoint"/>"#;
+                cell += "</mxGeometry></mxCell>";
+                Model::Line(Box::new(read(&cell).ok()?.edges.pop()?))
+            }
+            _ => return None,
+        }))
+    }
+}
+
 /// The styles that new shapes, text boxes and connectors get.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Defaults {

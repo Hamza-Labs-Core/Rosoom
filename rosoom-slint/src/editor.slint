@@ -11,7 +11,7 @@ import {
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, SettingsSwitch, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
-import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, HeadButton, PickButton, TextOps, ListEdit, Part } from "controls.slint";
+import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, HeadButton, PickButton, BrushButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, PrintState, PrintRow, PrintRowKind }
@@ -28,7 +28,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
 export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
@@ -126,6 +126,7 @@ component Inspector inherits Rectangle {
     in property <bool> has-hidden;
     in property <bool> has-locked;
     in property <bool> style-copied;
+    in property <int> painting;
     in property <bool> data-copied;
     in property <bool> has-default-style;
     /// The list of arrowheads that is open: 1 for the start, 2 for the end.
@@ -525,7 +526,13 @@ component Inspector inherits Rectangle {
             Rule {}
             VerticalLayout {
                 padding: 12px; spacing: 8px;
-                Caption { text: Tokens.rtl ? "النمط" : "Style"; accessible-role: none; }
+                Rectangle {
+                    height: 28px;
+                    Caption { x: Tokens.rtl ? 28px : 0px; width: parent.width - 28px; height: parent.height; vertical-alignment: center; text: Tokens.rtl ? "النمط" : "Style"; accessible-role: none; }
+                    BrushButton { x: Tokens.rtl ? 0px : parent.width - 28px; icon: DiagramIcons.style-paint; text: Tokens.rtl ? "ناسخ التنسيق" : "Format painter";
+                        enabled: !root.waiting && (root.item.can-copy-style || root.painting > 0); checked: root.painting > 0;
+                        clicked => { root.command(Command.paint-style); } double-clicked => { root.command(Command.keep-painting); } }
+                }
                 Rectangle {
                     height: 28px;
                     for kind[i] in [Command.copy-style,Command.paste-style,Command.clear-style,Command.default-style,Command.reset-default,Command.edit-style]: IconButton {
@@ -1019,6 +1026,10 @@ export component EditorWindow inherits Window {
     }
     /// A style was copied and can be pasted.
     in property <bool> style-copied;
+    /// Another window may have copied one since.
+    callback look-for-style();
+    /// The format painter: 1 for the next shape or connector, 2 until Esc.
+    in property <int> painting;
     /// Where the pressed key is: "c", "v" or "d", as on an English keyboard. With
     /// Shift these type brackets in Arabic, which other keyboards have elsewhere.
     in property <string> key-place;
@@ -1445,6 +1456,7 @@ export component EditorWindow inherits Window {
     }
     function show-actions(x:length,y:length) {
         if root.view-only { return; }
+        root.look-for-style();
         root.paste-ready=root.can-paste();
         root.menu-row = root.action-enabled(0) ? 0 : root.selection.locked > 0 ? 7 : root.paste-ready ? 2 : 6;
         root.menu-x = clamp(x,0px,max(0px,stage.width - 218px));
@@ -1830,6 +1842,7 @@ export component EditorWindow inherits Window {
         { id: 88, ar: root.selection.folded ? "توسيع" : "طي", en: root.selection.folded ? "Unfold" : "Fold", keys: root.selection.folded ? "Ctrl+End" : "Ctrl+Home" },
         { id: 89, ar: "نسخ النمط", en: "Copy style", keys: "Ctrl+Shift+C" },
         { id: 90, ar: "لصق النمط", en: "Paste style", keys: "Ctrl+Shift+V" },
+        { id: 103, ar: "ناسخ التنسيق", en: "Format painter", keys: "Ctrl+Shift+P" },
         { id: 91, ar: "جعله النمط الافتراضي", en: "Set as default style", keys: "Ctrl+Shift+D" },
         { id: 92, ar: "إلغاء النمط الافتراضي", en: "Clear default style", keys: "Ctrl+Shift+R" },
         { id: 93, ar: "مسح التنسيق", en: "Clear formatting", keys: "" },
@@ -1920,7 +1933,12 @@ export component EditorWindow inherits Window {
         else if id == 87 { if root.has-hidden { root.command(Command.show-hidden); } }
         else if id == 88 { if root.selection.can-fold { root.command(Command.fold); } }
         else if id == 89 { if root.action-enabled(10) { root.command(Command.copy-style); } }
-        else if id == 90 { if root.action-enabled(11) { root.command(Command.paste-style); } }
+        else if id == 90 { root.look-for-style(); if root.action-enabled(11) { root.command(Command.paste-style); } }
+        else if id == 103 {
+            // The keys go through the same as the clicks: on, until Esc, off.
+            if root.painting == 1 { root.command(Command.keep-painting); }
+            else if root.painting == 2 || root.selection.can-copy-style { root.command(Command.paint-style); }
+        }
         else if id == 91 { if root.selection.can-copy-style { root.command(Command.default-style); } }
         else if id == 92 { if root.has-default-style { root.command(Command.reset-default); } }
         else if id == 93 { if root.selection.node || root.selection.edge { root.command(Command.clear-style); } }
@@ -2112,7 +2130,7 @@ export component EditorWindow inherits Window {
                 }
                 if e.modifiers.control && (e.text == "n" || e.text == "N") {root.open-templates();return accept;}
                 if e.modifiers.control && (e.text == "o" || e.text == "O") {root.open-document();return accept;}
-                if e.modifiers.control && (e.text == "p" || e.text == "P" || e.text == "ح") {root.request-print();return accept;}
+                if e.modifiers.control && !e.modifiers.shift && (e.text == "p" || e.text == "P" || e.text == "ح") {root.request-print();return accept;}
 
                 if root.design-open {
                     if e.text == Key.Escape {root.close-design();}
@@ -2256,7 +2274,7 @@ export component EditorWindow inherits Window {
                 // The same goes for the label in the inspector: its next letter would
                 // count as a shortcut and could add a shape.
                 property <int> label-left;
-                focus-gained(reason) => { self.label-left = reason == FocusReason.pointer-click && root.inspector-shown && (root.writing == 1 || root.writing == 2) ? root.writing : 0; }
+                focus-gained(reason) => { root.look-for-style(); self.label-left = reason == FocusReason.pointer-click && root.inspector-shown && (root.writing == 1 || root.writing == 2) ? root.writing : 0; }
                 changed has-focus => {
                     if self.has-focus && !root.confirm-close && !root.dialog-open {
                         root.back-to-words();
@@ -2330,6 +2348,7 @@ export component EditorWindow inherits Window {
                             if e.modifiers.control && !e.modifiers.alt && e.modifiers.shift {
                                 if e.text == "c" || e.text == "C" || e.text == "ؤ" || (e.text == "}" && root.key-place == "c") { root.palette-run(89); return accept; }
                                 if e.text == "v" || e.text == "V" || e.text == "ر" || (e.text == "{" && root.key-place == "v") { root.palette-run(90); return accept; }
+                                if e.text == "p" || e.text == "P" || e.text == "ح" || e.text == "؛" { root.palette-run(103); return accept; }
                                 if e.text == "d" || e.text == "D" || e.text == "ي" || (e.text == "]" && root.key-place == "d") { root.palette-run(91); return accept; }
                                 if e.text == "r" || e.text == "R" || e.text == "ق" || e.text == "ٌ" { root.palette-run(92); return accept; }
                             }
@@ -2377,6 +2396,7 @@ export component EditorWindow inherits Window {
                     }
                     if root.confirm-close || root.dialog-open || e.modifiers.control { return reject; }
                     if root.view-only || root.typing-open || root.text-open { return reject; }
+                    if self.has-focus && root.painting > 0 && !root.cropping && !e.modifiers.alt && !e.modifiers.meta && (e.text == Key.Return || e.text == " ") { root.command(Command.give-style); return accept; }
                     if self.has-focus && root.offer-open && root.offer-row >= 0 {
                         if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.Tab || e.text == Key.Backtab {
                             let back = e.text == Key.Backtab || (e.text != Key.Tab && (e.text == Key.LeftArrow) != root.rtl);
@@ -2398,7 +2418,7 @@ export component EditorWindow inherits Window {
                     }
                     // A connector or a cell takes what is typed as its text, before any
                     // letter counts as a shortcut.
-                    if self.has-focus && (root.selection.edge || root.selection.writable) && !e.modifiers.alt && !e.modifiers.meta {
+                    if self.has-focus && root.painting == 0 && (root.selection.edge || root.selection.writable) && !e.modifiers.alt && !e.modifiers.meta {
                         if (e.text == Key.F2 || e.text == Key.Return) && root.start-typing("") { return accept; }
                         if e.text != Key.F2 && e.text != Key.Return && root.start-typing(e.text) { return accept; }
                     }
@@ -2698,7 +2718,7 @@ export component EditorWindow inherits Window {
                             width: root.end-size;
                             clip: true;
                             x: root.rtl ? 0px : parent.width - self.width;
-                            waiting: root.update-installing || !root.inspector-shown; has-hidden: root.has-hidden; has-locked: root.has-locked; style-copied: root.style-copied; data-copied: root.data-copied; has-default-style: root.has-default-style;
+                            waiting: root.update-installing || !root.inspector-shown; has-hidden: root.has-hidden; has-locked: root.has-locked; style-copied: root.style-copied; painting: root.painting; data-copied: root.data-copied; has-default-style: root.has-default-style;
                             item: root.selection; count:root.boxes.length; heads-open: root.heads-open; fonts-open: root.fonts-open; cropping: root.cropping;
                             frozen: root.update-installing || !root.inspector-shown || root.selection.kind == 7;
                             edit(f,v) => { root.edit(f,v); }
@@ -2710,8 +2730,8 @@ export component EditorWindow inherits Window {
                             command(c) => {
                                 root.command(c);
                                 if c == Command.bold || c == Command.italic || c == Command.underline || c == Command.bullets || c == Command.numbers { root.back-to-words(); }
-                                // The keys go on with the picture, not with the button.
-                                if c == Command.crop { root.focus-editor(); }
+                                // The keys go on with the drawing, not with the button.
+                                if c == Command.crop || c == Command.paint-style || c == Command.keep-painting { root.focus-editor(); }
                             }
                         }
                         stage := Rectangle {
@@ -2937,7 +2957,7 @@ export component EditorWindow inherits Window {
                                 property <bool> panned;
                                 // A drag reports no modifier keys, so remember them from the event before it.
                                 property <bool> shifted;
-                                changed has-hover => { if !self.has-hover && !root.view-only { root.pointer(Gesture.leave,0,0,false); } }
+                                changed has-hover => { if self.has-hover { root.look-for-style(); } if !self.has-hover && !root.view-only { root.pointer(Gesture.leave,0,0,false); } }
                                 mouse-cursor: !root.view-only ? [MouseCursor.default,MouseCursor.crosshair,MouseCursor.move,MouseCursor.pointer,MouseCursor.ns-resize,MouseCursor.ew-resize,MouseCursor.nwse-resize,MouseCursor.nesw-resize][root.pointer-shape] : root.link-at(self.px,self.py) != "" ? MouseCursor.pointer : MouseCursor.grab;
                                 pointer-event(e) => {
                                     if root.update-installing { return; }
@@ -2976,7 +2996,7 @@ export component EditorWindow inherits Window {
                                             keys.focus();
                                             self.remember();
                                             root.duplicate-drag=false;
-                                            if !root.connecting {
+                                            if !root.connecting && root.painting == 0 {
                                                 root.pointer(Gesture.down,self.px,self.py,false);
                                                 // Right-click keeps an existing multi-selection intact.
                                                 root.pointer(Gesture.cancel,self.px,self.py,false);
@@ -3015,6 +3035,12 @@ export component EditorWindow inherits Window {
                                     root.zoom-at(pow(1.25,clamp(e.delta-y / 60px,-3,3)),self.mouse-x,self.mouse-y);
                                     return accept;
                                 }
+                            }
+                            // No system has a pointer for this, so a brush goes with it.
+                            if root.painting > 0 && canvas.has-hover && !root.view-only: Rectangle {
+                                x: canvas.mouse-x + 12px; y: canvas.mouse-y + 14px; width: 22px; height: 22px;
+                                border-radius: 6px; background: Tokens.popover; border-width: 1px; border-color: Tokens.accent;
+                                Icon { x: 3px; y: 3px; width: 16px; height: 16px; icon: DiagramIcons.style-paint; color: Tokens.accent-ink; }
                             }
                             // Only on the screen: the file, a print and an export do not have them.
                             for mark[i] in root.fold-signs: Rectangle {
@@ -3169,6 +3195,19 @@ export component EditorWindow inherits Window {
                                     icon: root.offer-icons[i]; text: name; checked: i == root.offer-row;
                                     clicked => { root.choose-offer(i); keys.focus(); }
                                 }
+                            }
+                            if root.painting > 0 && root.error == "": Rectangle {
+                                x: 12px; y: 8px; width: parent.width - 24px; height: 30px;
+                                border-radius: 6px; background: Tokens.accent-soft;
+                                Text {
+                                    x: 12px; width: parent.width - 24px; height: 100%;
+                                    color: Tokens.accent-ink; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+                                    text: root.painting == 2
+                                        ? (root.rtl ? "ناسخ التنسيق مستمر: انقر كل شكل أو موصل تريده، أو حدده واضغط Enter. ولإيقافه اضغط Esc." : "Format painter stays on: click each shape or connector, or select it and press Enter. Esc stops it.")
+                                        : (root.rtl ? "ناسخ التنسيق: انقر شكلًا أو موصلًا، أو حدده واضغط Enter. ولإيقافه اضغط Esc." : "Format painter is on: click a shape or connector, or select it and press Enter. Esc stops it.");
+                                    accessible-role: AccessibleRole.text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite;
+                                }
+                                TouchArea { }
                             }
                             if root.connecting || root.error != "": Rectangle {
                                 x: 12px; y: 8px; width: parent.width - 24px; height: 30px;
