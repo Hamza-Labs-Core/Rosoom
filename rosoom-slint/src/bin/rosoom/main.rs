@@ -50,7 +50,7 @@ fn snapshot_outcome(outcome: Option<Result<(), String>>) -> Result<()> {
     match outcome {
         Some(Ok(())) => Ok(()),
         Some(Err(err)) => anyhow::bail!("{err}"),
-        None => anyhow::bail!("snapshot cancelled before output was written"),
+        None => anyhow::bail!("snapshot canceled before output was written"),
     }
 }
 
@@ -353,7 +353,7 @@ mod tests {
         let err = snapshot_outcome(None).expect_err("closing before snapshot output must fail");
         assert!(
             err.to_string()
-                .contains("snapshot cancelled before output was written"),
+                .contains("snapshot canceled before output was written"),
             "unexpected error: {err}"
         );
         assert!(snapshot_outcome(Some(Err("encode failed".into()))).is_err());
@@ -394,7 +394,7 @@ mod tests {
         let err = res.expect_err("cancelled snapshot must return Err (non-zero exit)");
         assert!(
             err.to_string()
-                .contains("snapshot cancelled before output was written"),
+                .contains("snapshot canceled before output was written"),
             "unexpected cancellation error: {err}"
         );
 

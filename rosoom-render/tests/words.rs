@@ -49,6 +49,44 @@ fn a_word_wider_than_its_shape_stays_whole() {
 }
 
 #[test]
+fn a_long_label_of_a_line_is_not_cut() {
+    for (text, style) in [
+        ("ERmandOne / ERzeroToMany and more", ""),
+        (
+            "ERmandOne / ERzeroToMany and more",
+            "fontStyle=1;align=left;",
+        ),
+        ("يصل الطلب إلى المخزن بعد موافقة المدير", ""),
+    ] {
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="{text}" style="html=1;fontSize=14;strokeColor=none;{style}" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="20" y="60" as="sourcePoint"/><mxPoint x="580" y="60" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
+        );
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let editor = session.pages()[0].lower().unwrap();
+        let viewer = rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0);
+        for (name, page) in [("editor", editor), ("viewer", viewer)] {
+            let label = page
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Text(t) => Some(t),
+                    _ => None,
+                })
+                .expect("the label");
+            let lines = label.shaped_lines().unwrap();
+            assert_eq!(lines.len(), 1, "{name}: {text}");
+            assert!(lines[0].width > 120., "longer than the usual box");
+            assert!(
+                lines[0].width <= label.content_box().w,
+                "{name}: {text} is {} wide in {:?}",
+                lines[0].width,
+                label.content_box()
+            );
+        }
+    }
+}
+
+#[test]
 fn the_name_of_an_actor_shows_below_the_figure() {
     let shown = |style: &str| {
         let xml = format!(
@@ -80,6 +118,25 @@ fn the_name_of_an_actor_shows_below_the_figure() {
     let middle = life.replace("verticalAlign=top;", "size=10;");
     let whole = shown("text;whiteSpace=wrap;html=1;verticalAlign=middle;");
     assert_eq!(shown(&middle), whole);
+}
+
+#[test]
+fn an_upright_name_stays_at_its_side_when_its_box_grows() {
+    let left = |width: u32| {
+        let xml = format!(
+            r#"<mxGraphModel pageWidth="400" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="w" value="Shop" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;horizontal=0;verticalAlign=top;size=60;strokeColor=none;fillColor=none;" vertex="1" parent="1"><mxGeometry x="100" y="100" width="{width}" height="200" as="geometry"/></mxCell></root></mxGraphModel>"#
+        );
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let page = session.pages()[0].lower().unwrap();
+        let map = rosoom_render::render(&page, 400, 400, &rosoom_render::LocalText).unwrap();
+        (0..map.pixels().len())
+            .filter(|i| map.pixels()[*i].red() < 128)
+            .map(|i| i % 400)
+            .min()
+            .expect("the name")
+    };
+    // Its top is at the left side, with and without room for the name.
+    assert_eq!(left(4), left(100));
 }
 
 fn label(style: &str, height: u32) -> rosoom_core::Page {

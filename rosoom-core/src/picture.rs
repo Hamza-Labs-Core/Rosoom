@@ -400,17 +400,7 @@ impl DiagramPage {
                 let arrow = (i == 0 && conn.stroke.start_arrow)
                     || (i + 1 == conn.points.len() && conn.stroke.end_arrow);
                 let d = if arrow {
-                    let kind = if i == 0 {
-                        conn.stroke.start_kind
-                    } else {
-                        conn.stroke.end_kind
-                    };
-                    let size = if i == 0 {
-                        conn.stroke.start_size
-                    } else {
-                        conn.stroke.end_size
-                    };
-                    let (hl, hw) = crate::arrow::head_dimensions(kind, size, &conn.stroke);
+                    let (hl, hw) = crate::arrow::head_size(&conn.stroke, i == 0);
                     half + hl.max(hw)
                 } else {
                     half

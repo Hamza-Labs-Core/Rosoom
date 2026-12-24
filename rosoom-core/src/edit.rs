@@ -3092,17 +3092,20 @@ impl DiagramPage {
                     group_items.push(Item::Text(sub));
                 }
                 let (x, y) = text.bounds.center();
-                let item = Item::Text(text);
-                group_items.push(if angle == 0. {
-                    item
+                let items = match node.sections(&text) {
+                    Some(sections) => sections.into_items(),
+                    None => vec![Item::Text(text)],
+                };
+                if angle == 0. {
+                    group_items.extend(items);
                 } else {
-                    Item::Group {
+                    group_items.push(Item::Group {
                         opacity: 1.,
                         transform: Transform::from_rotate_at(angle, x, y),
                         clip: None,
-                        items: vec![item],
-                    }
-                });
+                        items,
+                    });
+                }
             }
             if let Some(text) = node.service_text() {
                 group_items.push(Item::Text(text));
@@ -3317,11 +3320,22 @@ fn resolve_connectors(
 
         stroke.start_inset = s_inset;
         stroke.end_inset = e_inset;
+        // draw.io leaves room only where a line finds its own place.
+        for (end, space) in [
+            (edge.from_node, &mut stroke.start_space),
+            (edge.to_node, &mut stroke.end_space),
+        ] {
+            if !matches!(end, Some((_, Port::Floating))) {
+                *space = 0.;
+            }
+        }
         if suppress_s_arrow {
             stroke.start_arrow = false;
+            stroke.start_space = 0.;
         }
         if suppress_e_arrow {
             stroke.end_arrow = false;
+            stroke.end_space = 0.;
         }
 
         let elbow = edge.elbow_vertical.and_then(|_| {
@@ -3881,6 +3895,14 @@ impl DiagramNode {
             rtl: Some(false),
             ..Default::default()
         })
+    }
+    /// The parts of its label `text`, if there are lines between them.
+    pub(crate) fn sections(&self, text: &TextBox) -> Option<crate::sections::Sections> {
+        let html = self
+            .html_label
+            .as_deref()
+            .filter(|_| self.frame.is_none())?;
+        crate::formats::drawio::sections(text, html, &self.source_style)
     }
     pub(crate) fn caption_text(
         &self,
