@@ -219,7 +219,7 @@ component Inspector inherits Rectangle {
                 padding: 12px; spacing: 8px;
                 Caption { text: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label"); accessible-role: none; }
                 label-entry := Entry {
-                    live: true;
+                    live: true; multi-line: !root.item.headline;
                     accessible-name: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label");
                     value: root.item.headline ? root.item.first-line : root.item.label; rtl: root.item.rtl;
                     enabled: !root.frozen && (root.item.node || root.item.edge);

@@ -5,7 +5,10 @@
 from __future__ import annotations
 
 import base64
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -101,6 +104,23 @@ class CompareTests(unittest.TestCase):
         self.assertLess(metrics["colour"], 60.0)
         self.assertEqual(metrics["line_paths"], 100.0)
 
+    def test_resampled_thin_lines_keep_their_colour(self) -> None:
+        def lines(rows):
+            image = np.full((160, 260, 3), 255, dtype=np.uint8)
+            for top in range(20, 140, 24):
+                for i, color in enumerate(rows):
+                    image[top + i, 20:240] = color
+            return image
+
+        crisp = lines([(0, 0, 0)])
+        # One black pixel as draw.io's picture has it.
+        soft = lines([(237, 237, 237), (27, 27, 27), (237, 237, 237)])
+        red = lines([(255, 0, 0)])
+        metrics, _ = compare.score_pair(crisp, crisp, soft, soft, crisp, soft)
+        self.assertGreater(metrics["colour"], 85.0)
+        metrics, _ = compare.score_pair(red, red, soft, soft, red, soft)
+        self.assertLess(metrics["colour"], 65.0)
+
     def test_transform_drawio_xml_compressed_and_plain(self) -> None:
         model = (
             '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
@@ -148,6 +168,38 @@ class CompareTests(unittest.TestCase):
             )
             for cell in ("n", "b"):
                 self.assertIn("textOpacity=0;labelBackgroundColor=none;", cells[cell]["style"])
+
+    def test_scores_are_compared_only_when_measured_alike(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "full").mkdir()
+            picture = Image.new("RGB", (4, 4), (255, 255, 255))
+            picture.save(root / "full" / "a.png")
+            first = compare.measure_stamp(root)
+            # The same pixels in another file are the same reference.
+            picture.save(root / "full" / "a.png", compress_level=1)
+            self.assertEqual(first, compare.measure_stamp(root))
+            picture.putpixel((1, 1), (254, 255, 255))
+            picture.save(root / "full" / "a.png")
+            moved = compare.measure_stamp(root)
+            self.assertNotEqual(first["reference"], moved["reference"])
+            self.assertEqual(first["tool"], moved["tool"])
+
+            def scores(name: str, measure: dict[str, str], overall: float) -> str:
+                path = root / name
+                diagrams = [{"name": "a", "overall": overall}]
+                path.write_text(json.dumps({"measure": measure, "diagrams": diagrams}))
+                return str(path)
+
+            before = scores("before.json", first, 90.0)
+            for after, code in (
+                (scores("same.json", first, 90.0), 0),
+                (scores("lower.json", first, 89.0), 1),
+                (scores("moved.json", moved, 90.0), 1),
+            ):
+                script = Path(compare.__file__).with_name("against.py")
+                run = subprocess.run([sys.executable, script, before, after], capture_output=True)
+                self.assertEqual(run.returncode, code, run.stderr)
 
 
 if __name__ == "__main__":

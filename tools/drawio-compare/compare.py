@@ -315,6 +315,18 @@ def sobel_magnitude(rgb: np.ndarray) -> np.ndarray:
     return np.hypot(gx, gy)
 
 
+def nearby_mean(rgb: np.ndarray) -> np.ndarray:
+    """The mean color of each pixel and its eight neighbors.
+
+    draw.io's pictures are resampled: a black line of one pixel is spread over
+    two gray ones, while Rosoom draws it on one. With the pixels around it, the
+    same ink has the same color, and ink of another color still differs.
+    """
+    p = np.pad(rgb.astype(np.float32), ((1, 1), (1, 1), (0, 0)), mode="edge")
+    p = (p[:-2] + p[1:-1] + p[2:]) / 3.0
+    return (p[:, :-2] + p[:, 1:-1] + p[:, 2:]) / 3.0
+
+
 def dilate_rect(mask: np.ndarray, rx: int, ry: int) -> np.ndarray:
     """Separable rectangular binary dilation in O(H*W*(rx+ry))."""
     if rx == 0 and ry == 0:
@@ -546,7 +558,8 @@ def score_pair(
         edge_fringe = dilate_rect(e_d | e_r, 1, 1)
         interior = union_fg & ~edge_fringe
         sample_mask = interior if int(interior.sum()) >= 50 else union_fg
-        diff_rgb = rnt[sample_mask].astype(np.float32) - dnt[sample_mask].astype(np.float32)
+        near_r, near_d = nearby_mean(rnt), nearby_mean(dnt)
+        diff_rgb = near_r[sample_mask] - near_d[sample_mask]
         dist = np.linalg.norm(diff_rgb, axis=1) / (255.0 * math.sqrt(3.0))
         spatial_sim = float(np.clip(1.0 - np.mean(dist), 0.0, 1.0))
 
@@ -554,13 +567,15 @@ def score_pair(
         def color_hist(img_rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
             if int(mask.sum()) == 0:
                 return np.zeros(4096, dtype=np.float64)
-            px = img_rgb[mask] >> 4
-            bins = (px[:, 0].astype(np.int32) << 8) | (px[:, 1].astype(np.int32) << 4) | px[:, 2].astype(np.int32)
+            px = img_rgb[mask].astype(np.int32) >> 4
+            bins = (px[:, 0] << 8) | (px[:, 1] << 4) | px[:, 2]
             hvec = np.bincount(bins, minlength=4096).astype(np.float64)
             return hvec / hvec.sum()
 
-        h_r = color_hist(rnt, fg_r)
-        h_d = color_hist(dnt, fg_d)
+        # The same places in both, so that ink spread over more pixels weighs
+        # no more than crisp ink.
+        h_r = color_hist(near_r, union_fg)
+        h_d = color_hist(near_d, union_fg)
         hist_sim = float(np.minimum(h_r, h_d).sum())
         colour_score = round(100.0 * (0.65 * spatial_sim + 0.35 * hist_sim), 1)
 
@@ -672,10 +687,27 @@ def _avg(values: list[float | None]) -> float | None:
     return round(sum(nums) / len(nums), 1) if nums else None
 
 
+def measure_stamp(drawio_dir: Path) -> dict[str, str]:
+    """What the scores depend on besides Rosoom: this script with its libraries,
+    and the pixels of draw.io's pictures. Only equal stamps can be compared."""
+    import PIL
+
+    tool = hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n"))
+    tool.update(f"numpy {np.__version__} pillow {PIL.__version__}".encode())
+    reference = hashlib.sha256()
+    for path in sorted(drawio_dir.rglob("*.png")):
+        with Image.open(path) as picture:
+            pixels = picture.convert("RGBA")
+        reference.update(f"{path.relative_to(drawio_dir).as_posix()} {pixels.size}\n".encode())
+        reference.update(pixels.tobytes())
+    return {"tool": tool.hexdigest()[:12], "reference": reference.hexdigest()[:12]}
+
+
 def build_report_markdown(
     results: list[dict[str, Any]],
     summary: dict[str, Any],
     baseline: dict[str, Any] | None = None,
+    measure: dict[str, str] | None = None,
 ) -> str:
     base_by_name = {
         r["name"]: r for r in (baseline or {}).get("diagrams", [])
@@ -688,6 +720,12 @@ def build_report_markdown(
         "Text is scored by spatial occupancy of text-line bands, never glyph pixel-by-pixel.",
         "",
     ]
+    if measure:
+        lines += [
+            f"Measured with tool `{measure['tool']}` and reference `{measure['reference']}`. "
+            "Scores of two runs can be compared only when both are the same.",
+            "",
+        ]
     if has_base:
         lines.append(
             "| Diagram | Before | After | Delta | Shapes | Lines | Text | Colour |"
@@ -826,9 +864,10 @@ def cmd_score(args: argparse.Namespace) -> int:
     if args.baseline and Path(args.baseline).exists():
         baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
 
-    payload = {"summary": summary, "diagrams": results}
+    measure = measure_stamp(drawio_dir)
+    payload = {"measure": measure, "summary": summary, "diagrams": results}
     (out_dir / "scores.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    md = build_report_markdown(results, summary, baseline=baseline)
+    md = build_report_markdown(results, summary, baseline=baseline, measure=measure)
     (out_dir / "report.md").write_text(md, encoding="utf-8")
     print(md)
 

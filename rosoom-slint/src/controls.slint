@@ -201,6 +201,9 @@ export component Entry inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> live;
     in property <bool> read-only: false;
+    /// The text can have several lines. Shift+Enter begins a new one.
+    in property <bool> multi-line;
+    private property <length> scrolled;
     out property <bool> has-composition: input.preedit-text != "";
     out property <bool> input-has-focus: input.has-focus;
     callback submit(string);
@@ -232,14 +235,16 @@ export component Entry inherits Rectangle {
         }
         return true;
     }
-    height: 32px;
+    height: root.multi-line ? clamp(input.preferred-height + 14px, 32px, 134px) : 32px;
     background: root.disabled-reason != "" ? Tokens.surface : Look.field; border-radius: 6px;
     border-width: 1px; border-color: root.disabled-reason != "" ? transparent : input.has-focus ? Tokens.focus : field-hover.has-hover ? Tokens.border-control : Look.field-border;
     changed value => { if input.text != root.value { input.text = root.value; } }
     field-hover := TouchArea { }
     if root.disabled-reason != "": Tooltip { width:100%; height:100%; text:root.disabled-reason; hovered:field-hover.has-hover; }
-    Rectangle {
+    box := Rectangle {
         x: 8px; width: parent.width - 16px;
+        y: root.multi-line ? 6px : 0px; height: parent.height - 2 * self.y;
+        clip: root.multi-line;
         caption := Text {
             x: Tokens.rtl ? parent.width - self.width : 0px;
             width: root.label == "" ? 0px : self.preferred-width;
@@ -249,6 +254,18 @@ export component Entry inherits Rectangle {
         input := TextInput {
             x: Tokens.rtl ? 0px : parent.width - self.width;
             width: max(0px, parent.width - caption.width - (root.label == "" ? 0px : 5px));
+            y: root.multi-line ? -clamp(root.scrolled, 0px, max(0px, self.height - box.height)) : 0px;
+            height: root.multi-line ? max(box.height, self.preferred-height) : box.height;
+            single-line: !root.multi-line; wrap: root.multi-line ? word-wrap : no-wrap;
+            cursor-position-changed(at) => {
+                // A long text moves so that the cursor stays in view.
+                root.scrolled = clamp(root.scrolled, at.y + 18px - box.height, max(at.y, at.y + 18px - box.height));
+            }
+            key-pressed(e) => {
+                // Enter ends a line of its own only with Shift, as on the page.
+                if root.multi-line && e.text == Key.Return && !e.modifiers.shift { return accept; }
+                return reject;
+            }
             text: root.value; font-size: 12px; color: root.disabled-reason != "" ? Tokens.ink-secondary : Tokens.ink;
             enabled: root.enabled && !root.read-only;
             read-only: root.read-only;

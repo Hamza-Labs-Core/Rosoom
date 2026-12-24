@@ -206,10 +206,14 @@ jobs:
           cargo +nightly fuzz run attachment -- -max_total_time=45 -timeout=10 -max_len=65536
 
   drawio-compare:
-    runs-on: ubuntu-latest
+    # Not "latest": the fonts of the system are in the reference pictures.
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+        with:
+          # The merge and the main it was made with.
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install draw.io Desktop and comparison dependencies
@@ -280,8 +284,9 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           WORK="${{ runner.temp }}/drawio-compare"
-          git fetch --depth 1 origin "${{ github.base_ref }}"
-          git worktree add "${{ runner.temp }}/main" FETCH_HEAD
+          # The main that this branch was merged into for the test. A newer one
+          # can have drawings, or a comparison, that this merge does not have yet.
+          git worktree add --detach "${{ runner.temp }}/main" HEAD^1
           # One build folder, so the dependencies are compiled once.
           export CARGO_TARGET_DIR="$PWD/target"
           (cd "${{ runner.temp }}/main" && cargo run --release --locked -j 4 -p rosoom-render --example render_drawio -- \
@@ -299,6 +304,8 @@ jobs:
           path: |
             ${{ runner.temp }}/drawio-compare/report/report.md
             ${{ runner.temp }}/drawio-compare/report/scores.json
+            ${{ runner.temp }}/drawio-compare/report-main/report.md
+            ${{ runner.temp }}/drawio-compare/report-main/scores.json
             ${{ runner.temp }}/drawio-compare/report/side-by-side/*.png
             ${{ runner.temp }}/drawio-compare/drawio/full/*.png
             ${{ runner.temp }}/drawio-compare/drawio/notext/*.png
@@ -312,13 +319,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - name: Time 2,000 shapes and connectors on main and on this branch
         run: |
-          git fetch --depth 1 origin "${{ github.base_ref }}"
-          git worktree add "$RUNNER_TEMP/main" FETCH_HEAD
+          git worktree add --detach "$RUNNER_TEMP/main" HEAD^1
           cp rosoom-core/tests/perf.rs "$RUNNER_TEMP/main/rosoom-core/tests/perf.rs"
           time_it() { cargo test --release --locked -p rosoom-core --test perf -- --ignored --nocapture --test-threads=1 | grep -E 'SPEED|SAVE'; }
           # Twice in turns, so a slow moment of the runner shows.

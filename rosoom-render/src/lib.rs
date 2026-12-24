@@ -1179,7 +1179,7 @@ impl Painter<'_> {
                 width: built.head_stroke_width,
                 dash: None,
                 line_cap: LineCap::Round,
-                line_join: LineJoin::Round,
+                line_join: built.head_stroke_join,
                 miter_limit: 4.0,
             };
             self.stroke(path, &paint, px, &st, tr, mask)?;
@@ -1529,8 +1529,8 @@ impl ConnectorStrokeKey {
         Self {
             width: s.width.to_bits(),
             dash_offset: s.dash_offset.to_bits(),
-            start_inset: s.start_inset.to_bits(),
-            end_inset: s.end_inset.to_bits(),
+            start_inset: (s.start_inset + s.start_space).to_bits(),
+            end_inset: (s.end_inset + s.end_space).to_bits(),
             start_size: s.start_size.map(f32::to_bits),
             end_size: s.end_size.map(f32::to_bits),
             label_gap: s
@@ -1546,8 +1546,8 @@ impl ConnectorStrokeKey {
     fn matches_stroke(&self, s: &Stroke) -> bool {
         if self.width != s.width.to_bits()
             || self.dash_offset != s.dash_offset.to_bits()
-            || self.start_inset != s.start_inset.to_bits()
-            || self.end_inset != s.end_inset.to_bits()
+            || self.start_inset != (s.start_inset + s.start_space).to_bits()
+            || self.end_inset != (s.end_inset + s.end_space).to_bits()
             || self.start_size != s.start_size.map(f32::to_bits)
             || self.end_size != s.end_size.map(f32::to_bits)
             || self.dash.len() != s.dash.len()
@@ -1643,8 +1643,8 @@ fn hash_connector(points: &[(f32, f32)], s: &Stroke, clip: Option<[u32; 4]>) -> 
     }
     h = fnv_u32(h, s.width.to_bits());
     h = fnv_u32(h, s.dash_offset.to_bits());
-    h = fnv_u32(h, s.start_inset.to_bits());
-    h = fnv_u32(h, s.end_inset.to_bits());
+    h = fnv_u32(h, (s.start_inset + s.start_space).to_bits());
+    h = fnv_u32(h, (s.end_inset + s.end_space).to_bits());
     h = fnv_u32(h, s.start_size.map_or(0, f32::to_bits));
     h = fnv_u32(h, s.end_size.map_or(0, f32::to_bits));
     h = fnv_u32(

@@ -11,6 +11,8 @@ Select a shape or a connector. The inspector shows its properties. If nothing is
 
 Labels update as you type.
 
+The boxes of a class diagram from draw.io have lines between the name, the fields and the methods. To change a row, change its text in the label. To add a row, press <kbd>Shift+Enter</kbd> at the end of the row above it. To remove one, delete its text and its line break. The lines stay, and move with the rows.
+
 ## Text
 
 Under **Text**, choose how the letters look. It works for one shape or connector, and for all that are selected:

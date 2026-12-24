@@ -241,7 +241,7 @@ impl Walker<'_> {
         };
         let head = Pen {
             cap: LineCap::Round,
-            join: LineJoin::Round,
+            join: built.head_stroke_join,
             ..Pen::new(built.head_stroke_width)
         };
         // The parts lie over each other: a see-through line is one shape.
