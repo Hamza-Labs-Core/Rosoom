@@ -211,13 +211,19 @@ pub fn parse(bytes: &[u8]) -> Result<Document> {
     parse_impl(bytes, None)
 }
 
+/// [`parse`], with what a label shows for the name of the file and the time.
+pub fn parse_as(bytes: &[u8], shown: &crate::Shown) -> Result<Document> {
+    parse_cached(bytes, None, &HashMap::new(), shown)
+}
+
 fn parse_impl(bytes: &[u8], fonts: Option<&svg::SvgFonts>) -> Result<Document> {
-    parse_cached(bytes, fonts, &HashMap::new())
+    parse_cached(bytes, fonts, &HashMap::new(), &Default::default())
 }
 pub(crate) fn parse_cached(
     bytes: &[u8],
     fonts: Option<&svg::SvgFonts>,
     cache: &HashMap<&str, &str>,
+    shown: &crate::Shown,
 ) -> Result<Document> {
     ensure!(
         bytes.len() <= crate::MAX_DOCUMENT_BYTES,
@@ -244,12 +250,12 @@ pub(crate) fn parse_cached(
         match tag(root) {
             "svg" => {
                 if let Some(content) = field(root, "content") {
-                    drawio::load(&mut d, xml(content)?.root_element())?
+                    drawio::load(&mut d, xml(content)?.root_element(), shown)?
                 } else {
                     svg::load(&mut d, s, root, fonts)?
                 }
             }
-            "mxfile" | "mxGraphModel" => drawio::load_cached(&mut d, root, cache)?,
+            "mxfile" | "mxGraphModel" => drawio::load_cached(&mut d, root, cache, shown)?,
             "sp" | "cxnSp" | "spPr" | "prstGeom" | "grpSp" | "wsDr" | "spTree" | "pic" => {
                 office::drawing(&mut d, root)?
             }
