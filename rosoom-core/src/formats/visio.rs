@@ -18,9 +18,11 @@ use std::{
 #[cfg(test)]
 mod budget;
 mod outline;
+mod shade;
 mod sheet;
 mod theme;
 use outline::{Outline, P};
+use shade::{Cast, Shadow};
 use sheet::{Book, Kept, Links, Masters, Names, Sheet, Styles};
 use theme::{Scope, Themes};
 
@@ -125,6 +127,7 @@ struct PageInfo<'a> {
     behind: Option<String>,
     hidden: HashSet<u32>,
     scope: Scope,
+    cast: Cast,
 }
 impl<'a> PageInfo<'a> {
     /// A page that nothing is said about: a letter page.
@@ -141,6 +144,7 @@ impl<'a> PageInfo<'a> {
             behind: None,
             hidden: HashSet::new(),
             scope: Scope::default(),
+            cast: Cast::default(),
         }
     }
 }
@@ -151,6 +155,8 @@ struct Holder<'a> {
     size: P,
     ids: Vec<&'a str>,
     scope: Scope,
+    /// It has a shadow for all that is in it.
+    shaded: bool,
 }
 
 /// Where a shape is.
@@ -186,12 +192,21 @@ struct State {
     full: bool,
     /// It was said that this page lacks colors of a theme.
     plain: bool,
+    /// It was said that this page lacks shadows.
+    unshaded: bool,
     page: usize,
     items: Vec<Item>,
+    /// How many of them are shadows, and what all shadows of the file took.
+    shades: usize,
+    shade_cost: usize,
 }
 impl State {
+    /// The things to draw on this page. Its shadows have room of their own.
+    fn count(&self) -> usize {
+        self.items.len() - self.shades
+    }
     fn name(&mut self, part: Part, name: &str) {
-        if self.unshown.len() < NAMED || part == Part::Rest {
+        if self.unshown.len() < NAMED || matches!(part, Part::Rest | Part::Shadows) {
             self.unshown.push(Unshown {
                 page: self.page,
                 part,
@@ -212,6 +227,7 @@ struct Reader<'r, 'a, 'b> {
     loose: bool,
     scale: f64,
     hidden: &'r HashSet<u32>,
+    cast: Cast,
 }
 
 /// The one page of a `PageContents` part that is not in a package.
@@ -236,6 +252,7 @@ pub(super) fn part(d: &mut Document, root: Node, name: &str) -> Result<()> {
         loose: true,
         scale: DPI,
         hidden: &info.hidden,
+        cast: info.cast,
     };
     reader.page(root, &info, info.height);
     let mut page = Page::new(name, info.width as f32, info.height as f32);
@@ -531,6 +548,7 @@ fn page_info<'a>(
         behind: field(page, "BackPage").map(str::to_owned),
         hidden,
         scope: Scope::new(Scope::default(), said),
+        cast: Cast::of_page(cell),
     }
 }
 
@@ -569,7 +587,7 @@ fn draw(d: &mut Document, file: &File, left: &mut Left) -> Result<State> {
             continue;
         }
         state.page = count;
-        (state.full, state.plain) = (false, false);
+        (state.full, state.plain, state.unshaded) = (false, false, false);
         count += 1;
         let mut layers = vec![at];
         while let Some(next) = behind(&pages[layers[layers.len() - 1]])
@@ -623,6 +641,7 @@ fn draw(d: &mut Document, file: &File, left: &mut Left) -> Result<State> {
                         loose: file.loose,
                         scale: DPI,
                         hidden: &info.hidden,
+                        cast: info.cast,
                     };
                     reader.page(doc.root_element(), info, page.height);
                     continue;
@@ -634,6 +653,7 @@ fn draw(d: &mut Document, file: &File, left: &mut Left) -> Result<State> {
         }
         let mut out = Page::new(&page.name, page.width as f32, page.height as f32);
         out.items = std::mem::take(&mut state.items);
+        state.shades = 0;
         push_page(d, out)?;
     }
     d.unshown.append(&mut state.unshown);
@@ -656,6 +676,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             size: (page.width / self.scale, page.height / self.scale),
             ids: vec![],
             scope: page.scope,
+            shaded: false,
         };
         for shape in sheet::shapes(root) {
             self.shape(shape, page.rels, false, &holder, 0);
@@ -668,7 +689,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         let room = state.shapes < SHAPES
             && state.work < WORK
             && state.cost < COST
-            && state.items.len() < ITEMS;
+            && state.count() < ITEMS;
         if !room {
             self.say_full();
         }
@@ -748,6 +769,9 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         } else {
             1.
         };
+        let start = self.state.items.len();
+        let shadow = self.book.shadow(&sheet, depth == 0, &self.cast);
+        let shadow = shadow.filter(|_| !holder.shaded);
         if mode == 1. {
             self.show(node, &sheet, &place);
         }
@@ -757,6 +781,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             size: (w, h),
             ids: sheet.ids.clone(),
             scope: sheet.scope,
+            shaded: holder.shaded || shadow.as_ref().is_some_and(|shadow| shadow.alone),
         };
         let children = self.book.children(&sheet, &mut self.state.work);
         for (child, rels, taken) in children {
@@ -764,6 +789,9 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         }
         if mode == 2. {
             self.show(node, &sheet, &place);
+        }
+        if let Some(shadow) = shadow {
+            self.shade(start, &shadow);
         }
     }
 
@@ -797,7 +825,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
     /// It takes little time: only what the shape says itself is read, not its
     /// master.
     fn boxed(&mut self, node: Node<'a, 'b>, holder: &Holder) {
-        if self.state.boxes >= BOXES || self.state.items.len() >= TOP {
+        if self.state.boxes >= BOXES || self.state.count() >= TOP {
             return;
         }
         self.state.boxes += 1;

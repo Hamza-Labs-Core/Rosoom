@@ -34,6 +34,7 @@ fn kind(part: &Part, rtl: bool) -> String {
         ),
         Part::Theme => ("theme colors", "ألوان السمة"),
         Part::Rest => ("shapes over the limit", "أشكال زائدة على الحد"),
+        Part::Shadows => ("shadows over the limit", "ظلال زائدة على الحد"),
     };
     if rtl { ar } else { en }.into()
 }
@@ -52,7 +53,7 @@ pub(super) fn line(parts: &[&Unshown], rtl: bool) -> String {
         .into_iter()
         .map(|(part, names)| {
             let kind = kind(part, rtl);
-            if matches!(part, Part::Rest | Part::Theme) {
+            if matches!(part, Part::Rest | Part::Shadows | Part::Theme) {
                 kind
             } else if names.len() > 2 || names.iter().any(|name| name.trim().is_empty()) {
                 format!("{kind} ({})", names.len())
@@ -100,6 +101,12 @@ mod tests {
         let theme = one(Part::Theme, "");
         assert_eq!(line(&[&theme], false), "Not shown: theme colors");
         assert_eq!(line(&[&theme], true), "لا يظهر هنا: ألوان السمة");
+        let shadows = one(Part::Shadows, "");
+        assert_eq!(
+            line(&[&shadows], false),
+            "Not shown: shadows over the limit"
+        );
+        assert_eq!(line(&[&shadows], true), "لا يظهر هنا: ظلال زائدة على الحد");
         assert_eq!(line(&[], true), "");
     }
 }

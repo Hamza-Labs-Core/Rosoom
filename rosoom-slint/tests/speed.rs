@@ -21,6 +21,7 @@ fn ms(start: Instant) -> f64 {
 
 /// Move six shapes of the row at this height, and take it back.
 fn moves(ui: &EditorWindow, top: f32) -> f64 {
+    assert!(!ui.get_view_only(), "the file opened as view only");
     // Another shape each time, far from the last one: a selected shape is
     // so small here that its resize handles cover it. It goes half a
     // column on, or the guides would pull it back into its place.
@@ -103,6 +104,18 @@ fn with_lanes(lines: bool) -> String {
     xml
 }
 
+/// 2,000 shapes with the same label.
+fn with_labels(label: &str) -> String {
+    let mut session = DiagramSession::new_blank(5000., 4000.).unwrap();
+    for i in 0..2000 {
+        let (x, y) = ((i % 50) as f32 * 98. + 10., (i / 50) as f32 * 98. + 10.);
+        session
+            .add_node(0, NodeKind::Rectangle, Box2::new(x, y, 70., 50.), label)
+            .unwrap();
+    }
+    write::write_drawio(&session).unwrap()
+}
+
 /// 2,000 shapes, a line from each to the next in its row, some long lines, and
 /// below them 200 large areas that can be seen through.
 fn with_areas() -> String {
@@ -141,6 +154,22 @@ fn with_areas() -> String {
     xml
 }
 
+/// 2,000 shapes with a hatch, close together.
+fn with_hatches() -> String {
+    let px = |v: usize| v * 9525;
+    let shapes: String = (0..2000)
+        .map(|i| {
+            let (x, y) = (px(i % 50 * 28 + 10), px(i / 50 * 22 + 10));
+            format!(
+                "<sp><spPr><xfrm><off x='{x}' y='{y}'/><ext cx='{}' cy='{}'/></xfrm><prstGeom prst='rect'/><pattFill/><ln><noFill/></ln></spPr></sp>",
+                px(24),
+                px(18)
+            )
+        })
+        .collect();
+    format!("<wsDr>{shapes}</wsDr>")
+}
+
 #[test]
 #[ignore = "measures time; run by tools/speed/compare.py"]
 fn everyday_actions_in_a_large_drawing() {
@@ -148,14 +177,7 @@ fn everyday_actions_in_a_large_drawing() {
     let dir = std::env::temp_dir().join(format!("rosoom-speed-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("large.drawio");
-    let mut session = DiagramSession::new_blank(5000., 4000.).unwrap();
-    for i in 0..2000 {
-        let (x, y) = ((i % 50) as f32 * 98. + 10., (i / 50) as f32 * 98. + 10.);
-        session
-            .add_node(0, NodeKind::Rectangle, Box2::new(x, y, 70., 50.), "Box")
-            .unwrap();
-    }
-    std::fs::write(&file, write::write_drawio(&session).unwrap()).unwrap();
+    std::fs::write(&file, with_labels("Box")).unwrap();
 
     let open = best(5, || {
         let start = Instant::now();
@@ -195,27 +217,33 @@ fn everyday_actions_in_a_large_drawing() {
     });
     println!("speed save {save:.3}");
     drop(ui);
-    std::fs::write(&file, with_areas()).unwrap();
-    let ui = editor(Some(&file)).unwrap();
-    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
-    ui.show().unwrap();
-    let was_dark = ui.get_dark();
-    let frame = best(5, || {
-        if ui.get_dark() {
+    // The boxes of a title and of the line under it reach out of the shape, so
+    // on a dark page it takes longer to find what they lie on. The words are
+    // short, because 0.1.74 and earlier open 2,000 longer ones as view only.
+    let titles = with_labels("Ab\nCd");
+    for (name, content) in [("areas", with_areas()), ("titles", titles)] {
+        std::fs::write(&file, content).unwrap();
+        let ui = editor(Some(&file)).unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
+        let was_dark = ui.get_dark();
+        let frame = best(5, || {
+            if ui.get_dark() {
+                ui.invoke_toggle_theme();
+            }
+            let start = Instant::now();
+            ui.invoke_toggle_theme();
+            ms(start)
+        });
+        assert!(ui.get_dark());
+        println!("speed frame-{name} {frame:.3}");
+        println!("speed move-{name} {:.3}", moves(&ui, 990.));
+        // The next files are timed on the page that they had before.
+        if !was_dark {
             ui.invoke_toggle_theme();
         }
-        let start = Instant::now();
-        ui.invoke_toggle_theme();
-        ms(start)
-    });
-    assert!(ui.get_dark());
-    println!("speed frame-areas {frame:.3}");
-    println!("speed move-areas {:.3}", moves(&ui, 990.));
-    // The next files are timed on the page that they had before.
-    if !was_dark {
-        ui.invoke_toggle_theme();
+        drop(ui);
     }
-    drop(ui);
     for (name, lines) in [("lanes", false), ("lane-lines", true)] {
         std::fs::write(&file, with_lanes(lines)).unwrap();
         let ui = editor(Some(&file)).unwrap();
@@ -223,5 +251,16 @@ fn everyday_actions_in_a_large_drawing() {
         ui.show().unwrap();
         println!("speed move-{name} {:.3}", moves(&ui, 998.));
     }
+    // A drawing that is only shown is drawn away from the window, so this is
+    // the drawing alone.
+    let hatches = rosoom_core::parse(with_hatches().as_bytes()).unwrap();
+    let frame = best(10, || {
+        let there = rosoom_core::Transform::identity();
+        let start = Instant::now();
+        let text = &rosoom_render::LocalText;
+        rosoom_render::viewport(&hatches.pages[0], 1440, 900, there, text).unwrap();
+        ms(start)
+    });
+    println!("speed frame-hatches {frame:.3}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

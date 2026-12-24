@@ -576,6 +576,104 @@ fn a_hatched_look_is_between_its_colors() {
 }
 
 #[test]
+fn a_hatched_look_with_a_number_has_that_pattern() {
+    let look = "<a:pattFill prst='ltDnDiag'><a:fgClr><a:prstClr val='black'/></a:fgClr><a:bgClr><a:prstClr val='white'/></a:bgClr></a:pattFill>";
+    let first = "<a:ext><vt:fmtConnectorScheme>";
+    let pattern = "<a:ext><vt:fillStyles><vt:fillProps pattern='5'/></vt:fillStyles></a:ext>";
+    let theme = THEME.replacen(FIRST_FILL, look, 1);
+    let theme = theme.replacen(first, &format!("{pattern}{first}"), 1);
+    let own = [
+        ("QuickStyleFillColor", "2"),
+        ("QuickStyleFillMatrix", "1"),
+        ("FillBkgnd", "Themed"),
+    ];
+    let fill = |theme: &str| first_fill(&with_theme(theme, &own, ""));
+    let hatch = |foreground| {
+        Some(Fill::Hatch {
+            foreground,
+            background: [255; 4],
+            tile: [0x10, 0x08, 0x04, 0x02, 0x01, 0x80, 0x40, 0x20],
+        })
+    };
+    assert_eq!(fill(&theme), hatch([0, 0, 0, 255]));
+    // A look with one color says nothing about the other one.
+    assert_eq!(fill(&theme.replacen(look, FIRST_FILL, 1)), hatch(BLUE));
+}
+fn first_fill(doc: &Document) -> Option<Fill> {
+    first(&doc.pages[0].items).fill.clone()
+}
+
+#[test]
+fn a_shadow_comes_from_the_look_of_the_theme() {
+    let end = "</a:lnStyleLst>\n</a:fmtScheme>";
+    assert_eq!(THEME.matches(end).count(), 1);
+    // A tenth of an inch down.
+    let looks = "<a:effectStyleLst>
+        <a:effectStyle><a:effectLst><a:outerShdw blurRad='0' dist='91440' dir='5400000'><a:schemeClr val='phClr'><a:alpha val='25000'/></a:schemeClr></a:outerShdw></a:effectLst></a:effectStyle>
+        <a:effectStyle><a:effectLst/></a:effectStyle>
+        </a:effectStyleLst>";
+    let theme = THEME.replacen(end, &format!("</a:lnStyleLst>{looks}</a:fmtScheme>"), 1);
+    let themed = [
+        "ShdwPattern",
+        "ShdwForegnd",
+        "ShdwForegndTrans",
+        "ShapeShdwType",
+        "ShapeShdwOffsetX",
+        "ShapeShdwOffsetY",
+        "ShapeShdwScaleFactor",
+        "ShapeShdwBlur",
+    ]
+    .map(|name| (name, "Themed"));
+    let look = |theme: &str, matrix: &str, own: &[(&str, &str)]| {
+        let quick = [
+            ("QuickStyleShadowColor", "2"),
+            ("QuickStyleEffectsMatrix", matrix),
+        ];
+        let themed = themed.iter().copied();
+        let themed: Vec<_> = themed
+            .filter(|(name, _)| own.iter().all(|(other, _)| name != other))
+            .collect();
+        let doc = with_theme(theme, &[&themed[..], &quick, own].concat(), "");
+        doc.pages[0].items.clone()
+    };
+    let items = |theme: &str, matrix: &str| look(theme, matrix, &[]);
+    // The first choice of the variant is this look too.
+    for matrix in ["1", "100"] {
+        let all = items(&theme, matrix);
+        let [Item::Shadow(layers), Item::Shape(shape)] = &all[..] else {
+            panic!("{matrix}: {all:?}")
+        };
+        let [Item::Shape(layer)] = &layers[..] else {
+            panic!("{matrix}: {layers:?}")
+        };
+        let [r, g, b, _] = BLUE;
+        assert_eq!(layer.fill, Some(Fill::Solid([r, g, b, 64])));
+        let (a, b) = (layer.path.bounds(), shape.path.bounds());
+        assert!(near((a.x(), a.y()), (b.x(), b.y() + 9.6)), "{a:?}");
+    }
+    assert_eq!(items(&theme, "2").len(), 1);
+    assert_eq!(items(&theme, "0").len(), 1);
+    // A shape can have one of its own and leave the other to the theme.
+    let [r, g, b, _] = BLUE;
+    for (own, color) in [
+        (("ShdwForegnd", "#102030"), [0x10, 0x20, 0x30, 64]),
+        (("ShdwForegndTrans", "0.2"), [r, g, b, 204]),
+    ] {
+        let all = look(&theme, "1", &[own]);
+        let Item::Shadow(layers) = &all[0] else {
+            panic!("{own:?}: {all:?}")
+        };
+        let Item::Shape(layer) = &layers[0] else {
+            panic!("{own:?}: {layers:?}")
+        };
+        assert_eq!(layer.fill, Some(Fill::Solid(color)), "{own:?}");
+    }
+    // A theme that says nothing about shadows.
+    let other = THEME.replace("Cambria", "Georgia");
+    assert_eq!(items(&other, "1").len(), 1);
+}
+
+#[test]
 fn a_text_without_a_color_fits_the_fill_of_the_theme() {
     let theme = THEME.replace("fontStylesGroup", "other");
     for (fill, light) in [("0", true), ("100", true), ("1", false), ("8", false)] {

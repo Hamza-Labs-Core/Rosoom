@@ -508,6 +508,7 @@ fn shapes(d: &mut Document, root: Node, rels: &HashMap<&str, &str>) -> Result<()
                         s.fill = Some(Fill::Hatch {
                             foreground: INK,
                             background: [255; 4],
+                            tile: crate::hatch::FALLING,
                         })
                     } else if let Some(c) = solid {
                         s.recolor(c)

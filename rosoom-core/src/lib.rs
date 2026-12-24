@@ -7,6 +7,7 @@ pub mod edit;
 mod embedded;
 mod figures;
 mod formats;
+pub mod hatch;
 pub mod label;
 pub mod layout;
 #[cfg(not(target_arch = "wasm32"))]
@@ -169,9 +170,12 @@ pub enum Fill {
         rgba: Arc<[u8]>,
         repeat: bool,
     },
+    /// A tile of page pixels that repeats, laid from the corner of the page.
+    /// The foreground is painted over the background.
     Hatch {
         foreground: Color,
         background: Color,
+        tile: hatch::Tile,
     },
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -366,6 +370,9 @@ pub enum Item {
         items: Vec<Item>,
     },
     Svg(SvgTree),
+    /// The shadow of the shape after it. A page with too much to draw can go
+    /// without it, so it never takes the room of a shape.
+    Shadow(Vec<Item>),
     Placeholder {
         bounds: Box2,
         reference: String,
@@ -440,6 +447,8 @@ pub enum Part {
     Theme,
     /// The other shapes of a page that has too many.
     Rest,
+    /// The other shadows of a page, or of a file, that has too many.
+    Shadows,
 }
 
 /// Resolve a DrawingML prstGeom into paintable layers. Adjustments use raw

@@ -233,3 +233,24 @@ fn zero_width_drawio_connector_renders_cleanly() {
     render(&doc.pages[0], 256, 192, &LocalText)
         .expect("page with zero-width connector must render without invalid stroke error");
 }
+#[test]
+fn a_page_that_must_be_whole_gets_more_room() {
+    let cells: String = (0..2000)
+        .map(|i| {
+            let (x, y) = (i % 50 * 98 + 10, i / 50 * 98 + 10);
+            format!("<mxCell id='c{i}' vertex='1' parent='1' value='Order&#10;Paid in full today' style='fillColor=#ffffff;'><mxGeometry x='{x}' y='{y}' width='70' height='50' as='geometry'/></mxCell>")
+        })
+        .collect();
+    let mut page = parse(format!("<mxGraphModel pageWidth='5000' pageHeight='4000'><root><mxCell id='0'/><mxCell id='1' parent='0'/>{cells}</root></mxGraphModel>").as_bytes())
+        .unwrap()
+        .pages
+        .remove(0);
+    page.background = None;
+    let there = Transform::from_scale(0.2, 0.2);
+    let seen = viewport_report(&page, 1000, 800, there, &LocalText, &|| false).unwrap();
+    assert!(seen.partial, "the usual room is enough for this page");
+    let whole = render_whole(&page, 1000, 800, there, &LocalText, &|| false).unwrap();
+    // The last shape is there too, and nothing lies under the page.
+    assert_eq!(whole.pixel(970, 773).unwrap().alpha(), 255);
+    assert_eq!(whole.pixel(999, 799).unwrap().alpha(), 0);
+}

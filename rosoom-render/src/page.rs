@@ -77,27 +77,44 @@ pub trait Surface {
     fn pixels(&mut self, rgba: &Arc<[u8]>, size: (u32, u32), bounds: Box2);
 }
 
-/// Draw the page without its paper. `true` when something could not be drawn.
-/// What lies outside `view` may be left out.
+/// What a page on paper does not have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Drawn {
+    /// Something could not be drawn.
+    pub partial: bool,
+    /// There are so many hatches that some became one color.
+    pub flat: bool,
+}
+
+/// Draw the page without its paper. What lies outside `view` may be left out.
 pub fn draw_page(
     page: &Page,
     view: Option<Box2>,
     surface: &mut dyn Surface,
     cancel: &dyn Fn() -> bool,
-) -> Result<bool> {
+) -> Result<Drawn> {
     let mut walker = Walker {
         on: surface,
         cancel,
         // Room for the arrowheads, which reach over the end of their line.
         view: view.and_then(|v| box_rect(v)?.outset(64., 64.)),
-        partial: false,
+        hatches: HATCHES,
+        drawn: Drawn::default(),
     };
     walker.items(&page.items, Transform::identity(), 0)?;
-    Ok(walker.partial)
+    ensure!(!cancel(), "cancelled");
+    Ok(walker.drawn)
 }
 
-/// A pattern or a dash with more parts than this is not worth its file size.
+/// A line with more dashes than this is not worth its file size.
 const PARTS: f32 = 16384.;
+/// What all hatches of a page have together. A line is up to 70 bytes of a file
+/// before it is packed, so these are 9 MB. A whole A0 sheet of bricks has 4,700
+/// lines with 6 million dashes.
+const HATCHES: hatch::Room = hatch::Room {
+    lines: 131_072.,
+    dashes: 8_000_000.,
+};
 /// The edge of the picture that a repeated picture is put together to.
 const BLOCK: u32 = 1024;
 
@@ -105,7 +122,9 @@ struct Walker<'a> {
     on: &'a mut dyn Surface,
     cancel: &'a dyn Fn() -> bool,
     view: Option<sk::Rect>,
-    partial: bool,
+    /// What is left of [`HATCHES`].
+    hatches: hatch::Room,
+    drawn: Drawn,
 }
 
 impl Walker<'_> {
@@ -132,16 +151,24 @@ impl Walker<'_> {
 
     fn item(&mut self, item: &Item, tr: Transform, depth: u8) -> Result<()> {
         match item {
-            Item::Shape(s) => self.shape(&s.path, s.fill.as_ref(), s.stroke.as_ref(), s.rule),
+            Item::Shape(s) => {
+                self.shape(&s.path, s.fill.as_ref(), s.stroke.as_ref(), s.rule, tr);
+            }
             Item::Connector { points, stroke } => self.connector(points, stroke)?,
             Item::Text(t) => self.text(t),
+            Item::Shadow(items) => {
+                // The page is whole without it.
+                let drawn = self.drawn;
+                self.items(items, tr, depth + 1)?;
+                self.drawn = drawn;
+            }
             Item::Svg(t) => {
                 if !(t.patterns().is_empty()
                     && t.filters().is_empty()
                     && t.masks().is_empty()
                     && t.clip_paths().is_empty())
                 {
-                    self.partial = true;
+                    self.drawn.partial = true;
                     return Ok(());
                 }
                 self.svg(t.root(), depth)?;
@@ -150,9 +177,10 @@ impl Walker<'_> {
                 let hatch = Fill::Hatch {
                     foreground: [176, 185, 196, 255],
                     background: [240, 243, 247, 255],
+                    tile: rosoom_core::hatch::FALLING,
                 };
                 for s in preset("rect", *bounds, &[])? {
-                    self.shape(&s.path, Some(&hatch), s.stroke.as_ref(), s.rule);
+                    self.shape(&s.path, Some(&hatch), s.stroke.as_ref(), s.rule, tr);
                 }
             }
             Item::Group {
@@ -188,7 +216,7 @@ impl Walker<'_> {
     fn text(&mut self, t: &TextBox) {
         let place = |lines| Some((lines, box_rect(t.clip_box())?));
         let Some((lines, bounds)) = t.shaped_lines().ok().and_then(place) else {
-            self.partial |= !t.text.trim().is_empty();
+            self.drawn.partial |= !t.text.trim().is_empty();
             return;
         };
         let sizes = t.line_sizes(&lines);
@@ -271,13 +299,14 @@ impl Walker<'_> {
         fill: Option<&Fill>,
         stroke: Option<&Stroke>,
         rule: rosoom_core::FillRule,
+        tr: Transform,
     ) {
         if let Some(fill) = fill {
-            self.fill(path, fill, rule == rosoom_core::FillRule::EvenOdd);
+            self.fill(path, fill, rule == rosoom_core::FillRule::EvenOdd, tr);
         }
         let Some(s) = stroke else { return };
         if !valid(s) {
-            self.partial = true;
+            self.drawn.partial = true;
             return;
         }
         let points = path.points();
@@ -304,7 +333,15 @@ impl Walker<'_> {
         }
     }
 
-    fn fill(&mut self, path: &Path, fill: &Fill, even_odd: bool) {
+    /// The part of an area that can be seen on the sheet.
+    fn on_sheet(&self, area: sk::Rect, tr: Transform) -> Option<sk::Rect> {
+        let Some(view) = self.view else {
+            return Some(area);
+        };
+        area.intersect(&view.transform(tr.invert()?)?)
+    }
+
+    fn fill(&mut self, path: &Path, fill: &Fill, even_odd: bool, tr: Transform) {
         let b = path.bounds();
         // A straight line has no inside.
         if b.width() == 0. || b.height() == 0. {
@@ -335,25 +372,34 @@ impl Walker<'_> {
             Fill::Hatch {
                 foreground,
                 background,
+                tile,
             } => {
-                self.on.fill(path, &Ink::Solid(*background), even_odd);
-                // The falling lines of an 8 pixel tile, one pixel thick.
-                let from = ((b.left() - b.bottom()) / 8.).ceil();
-                let to = ((b.right() - b.top()) / 8.).floor();
-                if to - from > PARTS {
-                    self.partial = true;
+                let Some(area) = self.on_sheet(b, tr) else {
                     return;
-                }
-                let mut lines = PathBuilder::new();
-                for i in from as i32..=to as i32 {
-                    let x = i as f32 * 8.;
-                    lines.move_to(x + b.top(), b.top());
-                    lines.line_to(x + b.bottom(), b.bottom());
-                }
-                let Some(lines) = lines.finish() else { return };
-                let pen = Pen::new(std::f32::consts::FRAC_1_SQRT_2);
+                };
+                let Some((lines, left)) = hatch::lines(tile, area, self.hatches) else {
+                    self.drawn.flat = true;
+                    let mean = rosoom_core::hatch::mean(*foreground, *background, tile);
+                    self.on.fill(path, &Ink::Solid(mean), even_odd);
+                    return;
+                };
+                self.hatches = left;
+                self.on.fill(path, &Ink::Solid(*background), even_odd);
+                let ink = Ink::Solid(*foreground);
                 self.on.push_clip(path, even_odd);
-                self.on.stroke(&lines, &Ink::Solid(*foreground), &pen);
+                match lines {
+                    hatch::Lines::Bars(bars) => self.on.fill(&bars, &ink, false),
+                    hatch::Lines::Dashes(list) => {
+                        for hatch::Dashes { path, width, dash } in list {
+                            // The page ends with an error then.
+                            if (self.cancel)() {
+                                break;
+                            }
+                            self.on
+                                .stroke(&path, &ink, &Pen::new(width).dashed(&dash, 0.));
+                        }
+                    }
+                }
                 self.on.pop();
             }
             Fill::Image {
@@ -365,7 +411,7 @@ impl Walker<'_> {
                 let size = (*width, *height);
                 let bytes = u64::from(*width) * u64::from(*height) * 4;
                 if bytes == 0 || bytes > 4 * 4194304 || rgba.len() as u64 != bytes {
-                    self.partial = true;
+                    self.drawn.partial = true;
                     return;
                 }
                 self.on.push_clip(path, even_odd);
@@ -402,7 +448,7 @@ impl Walker<'_> {
         let (x0, x1) = ((area.left() / fw).floor(), (area.right() / fw).ceil());
         let (y0, y1) = ((area.top() / fh).floor(), (area.bottom() / fh).ceil());
         if (x1 - x0) * (y1 - y0) > 1024. {
-            self.partial = true;
+            self.drawn.partial = true;
             return;
         }
         for y in y0 as i32..y1 as i32 {
@@ -470,7 +516,7 @@ impl Walker<'_> {
             .and_then(|i| self.item(&i, Transform::identity(), 0))
             .is_err()
         {
-            self.partial = true;
+            self.drawn.partial = true;
         }
     }
 
@@ -526,7 +572,7 @@ impl Walker<'_> {
             usvg::Paint::LinearGradient(g) => (&***g as &usvg::BaseGradient, g.transform()),
             usvg::Paint::RadialGradient(g) => (&***g as &usvg::BaseGradient, g.transform()),
             usvg::Paint::Pattern(_) => {
-                self.partial = true;
+                self.drawn.partial = true;
                 return;
             }
         };

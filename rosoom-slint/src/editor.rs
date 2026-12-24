@@ -296,28 +296,26 @@ fn raster_tiles(
             let top = crop.top + y;
             let w = width.min(crop.w - x) as u32;
             let h = height.min(crop.h - y) as u32;
-            let frame = rosoom_render::render_surface(
-                page,
-                w,
-                h,
-                rosoom_core::Transform::from_row(
-                    scale,
-                    0.,
-                    0.,
-                    scale,
-                    -(left as f32),
-                    -(top as f32),
-                ),
-                &rosoom_render::LocalText,
-                cancel,
-                true,
-            )?;
-            ensure!(allow_partial || !frame.partial, "incomplete preview");
-            partial |= frame.partial;
+            let there = rosoom_core::Transform::from_row(
+                scale,
+                0.,
+                0.,
+                scale,
+                -(left as f32),
+                -(top as f32),
+            );
+            let text = &rosoom_render::LocalText;
+            let pixmap = if allow_partial {
+                let frame = rosoom_render::render_surface(page, w, h, there, text, cancel, true)?;
+                partial |= frame.partial;
+                frame.pixmap
+            } else {
+                rosoom_render::render_whole(page, w, h, there, text, cancel)?
+            };
             tiles.push(Pixels {
                 left,
                 top,
-                buffer: SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), w, h),
+                buffer: SharedPixelBuffer::clone_from_slice(pixmap.data(), w, h),
             });
         }
     }
