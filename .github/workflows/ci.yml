@@ -75,7 +75,7 @@ jobs:
           if grep '^nosos-text ' <<< "$parents"; then
             exit 1
           fi
-      - run: cargo test -p rosoom-core -p rosoom-render --no-default-features --locked
+      - run: cargo test -p rosoom-core -p rosoom-render --no-default-features --locked --no-fail-fast
 
   viewer:
     strategy:
