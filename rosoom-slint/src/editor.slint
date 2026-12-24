@@ -968,6 +968,9 @@ export component EditorWindow inherits Window {
     }
     /// A style was copied and can be pasted.
     in property <bool> style-copied;
+    /// Where the pressed key is: "c", "v" or "d", as on an English keyboard. With
+    /// Shift these type brackets in Arabic, which other keyboards have elsewhere.
+    in property <string> key-place;
     /// New shapes or connectors get a style that someone has set.
     in property <bool> has-default-style;
     /// The style of the selected shape or connector is open as text.
@@ -2082,9 +2085,9 @@ export component EditorWindow inherits Window {
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && root.selection.can-fold && e.text == (root.selection.folded ? Key.End : Key.Home) { root.palette-run(88); return accept; }
                             if e.modifiers.control && !e.modifiers.alt && e.modifiers.shift && (e.text == "l" || e.text == "L" || e.text == "م" || e.text == "/") { root.palette-run(84); return accept; }
                             if e.modifiers.control && !e.modifiers.alt && e.modifiers.shift {
-                                if e.text == "c" || e.text == "C" || e.text == "ؤ" || e.text == "}" { root.palette-run(89); return accept; }
-                                if e.text == "v" || e.text == "V" || e.text == "ر" || e.text == "{" { root.palette-run(90); return accept; }
-                                if e.text == "d" || e.text == "D" || e.text == "ي" || e.text == "]" { root.palette-run(91); return accept; }
+                                if e.text == "c" || e.text == "C" || e.text == "ؤ" || (e.text == "}" && root.key-place == "c") { root.palette-run(89); return accept; }
+                                if e.text == "v" || e.text == "V" || e.text == "ر" || (e.text == "{" && root.key-place == "v") { root.palette-run(90); return accept; }
+                                if e.text == "d" || e.text == "D" || e.text == "ي" || (e.text == "]" && root.key-place == "d") { root.palette-run(91); return accept; }
                                 if e.text == "r" || e.text == "R" || e.text == "ق" || e.text == "ٌ" { root.palette-run(92); return accept; }
                             }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "e" || e.text == "E" || e.text == "ث") { root.palette-run(94); return accept; }

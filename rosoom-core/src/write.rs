@@ -794,6 +794,24 @@ fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> R
     }
     Ok(out)
 }
+/// The style of a shape from a file that has an opacity as a whole.
+fn whole_opacity(node: &crate::edit::DiagramNode) -> Option<&str> {
+    let raw: &str = if let Some(raw) = node.cloud_style.as_deref() {
+        raw
+    } else if let Some(pic) = node.picture.as_deref() {
+        &pic.style
+    } else if node.source_style.has_opacity() {
+        &node.source_style
+    } else {
+        return None;
+    };
+    // `fillOpacity` and the others have a capital letter there.
+    if !raw.contains("opacity=") {
+        return None;
+    }
+    let whole = crate::edit::style_value(raw, "opacity")?;
+    crate::formats::num(whole).is_ok().then_some(raw)
+}
 pub(crate) fn canonical_page(
     page: &crate::edit::DiagramPage,
     p_idx: usize,
@@ -848,17 +866,34 @@ pub(crate) fn canonical_page(
             style.push(';');
             style.push_str(&format!("absoluteArcSize=1;arcSize={};", radius * 2.));
         }
-        let inherited = node.source_style.has_opacity();
+        let whole = whole_opacity(node);
+        let inherited = whole.is_some();
+        // A color goes on being inherited until it is another one.
+        let [fill_from, stroke_from, text_from] = {
+            let keys = ["fillColor", "strokeColor", "fontColor"];
+            let source: &str = &node.source_style;
+            let inks = node.inks();
+            if source.contains("=inherit") {
+                for key in keys {
+                    crate::edit::set_style(&mut style, key, None);
+                }
+            }
+            [0, 1, 2].map(|i| page.inherits(source, keys[i], node.group_id, inks[i]))
+        };
         if let Some(fill) = node.fill {
             let (h, a) = hex_rgba(fill);
+            let h = if fill_from { "inherit" } else { &h };
             style.push_str(&format!("fillColor={h};"));
             if inherited || fill[3] < 255 {
                 style.push_str(&format!("fillOpacity={};", (a * 100.0).round() as u32));
             }
+        } else if fill_from {
+            style.push_str("fillColor=inherit;");
         } else {
             style.push_str("fillColor=none;");
         }
         let (sh, sa) = hex_rgba(node.stroke);
+        let sh = if stroke_from { "inherit" } else { &sh };
         style.push_str(&format!(
             "strokeColor={sh};strokeWidth={};fontSize={};",
             node.stroke_width, node.font_size
@@ -874,6 +909,7 @@ pub(crate) fn canonical_page(
             style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
         }
         let (th, ta) = hex_rgba(node.text_color);
+        let th = if text_from { "inherit" } else { &th };
         style.push_str(&format!("fontColor={th};"));
         if inherited || node.text_color[3] < 255 {
             style.push_str(&format!("textOpacity={};", (ta * 100.0).round() as u32));
@@ -913,11 +949,15 @@ pub(crate) fn canonical_page(
                 out.len() + pic.style.len() <= crate::MAX_DOCUMENT_BYTES,
                 crate::FILE_TOO_LARGE
             );
-            if crate::edit::CellState::locks(&pic.style) {
-                escape_xml_attr(&crate::edit::unlocked(&pic.style), &mut escaped);
-            } else {
-                escape_xml_attr(&pic.style, &mut escaped);
+            let mut own = std::borrow::Cow::Borrowed(&*pic.style);
+            if crate::edit::CellState::locks(&own) {
+                own = crate::edit::unlocked(&own).into();
             }
+            if whole.is_some() {
+                // The parts of it follow.
+                crate::edit::set_style(own.to_mut(), "opacity", None);
+            }
+            escape_xml_attr(&own, &mut escaped);
             escaped.push(';');
         } else if node.cloud_style.is_none()
             && let Some(pic) = &node.picture
@@ -969,6 +1009,9 @@ pub(crate) fn canonical_page(
             style.push_str(&format!("fontFamily={};", node.font_family));
         }
         style.push_str(node.state.style());
+        if let Some(from) = whole {
+            crate::edit::split_opacity(&mut style, from);
+        }
         ensure!(
             out.len() + style.len() <= crate::MAX_DOCUMENT_BYTES,
             "diagram exceeds expanded page limit"
@@ -1038,7 +1081,15 @@ pub(crate) fn canonical_page(
             "edge label exceeds reader 4,096-byte cap"
         );
         let (sh, sa) = hex_rgba(edge.stroke.color);
-        let stroke_color = if edge.stroke.width == 0. { "none" } else { &sh };
+        let marks = edge.extra.as_deref().unwrap_or_default();
+        let inherits = |key, own| page.inherits(marks, key, None, Some(own));
+        let stroke_color = if edge.stroke.width == 0. {
+            "none"
+        } else if inherits("strokeColor", edge.stroke.color) {
+            "inherit"
+        } else {
+            &sh
+        };
         let font_size = edge
             .font_size
             .unwrap_or(if edge.sleek { 14.0 } else { 12.0 });
@@ -1066,7 +1117,15 @@ pub(crate) fn canonical_page(
             )
         };
         if let Some(extra) = edge.extra.as_deref() {
-            edge_style.push_str(extra);
+            if extra.contains("=inherit") {
+                let mut extra = extra.to_owned();
+                for key in ["strokeColor", "fontColor"] {
+                    crate::edit::set_style(&mut extra, key, None);
+                }
+                edge_style.push_str(&extra);
+            } else {
+                edge_style.push_str(extra);
+            }
         }
         if !edge.font_family.is_empty() {
             edge_style.push_str(&format!("fontFamily={};", edge.font_family));
@@ -1084,7 +1143,9 @@ pub(crate) fn canonical_page(
                     crate::INK
                 }),
             );
-        if let Some(lc) = ink {
+        if edge.label_color.is_some_and(|c| inherits("fontColor", c)) {
+            edge_style.push_str("fontColor=inherit;");
+        } else if let Some(lc) = ink {
             let (lh, _) = hex_rgba(lc);
             edge_style.push_str(&format!("fontColor={lh};"));
         }

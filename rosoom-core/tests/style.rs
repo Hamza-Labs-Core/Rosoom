@@ -44,7 +44,9 @@ fn cell(s: &DiagramSession, label: &str) -> Cell {
 fn paste(s: &mut DiagramSession, from: &str, to: &[&str]) -> bool {
     let style = s.pages()[0].style_of(cell(s, from)).unwrap();
     let to: Vec<Cell> = to.iter().map(|label| cell(s, label)).collect();
-    s.paste_style(0, &to, &style).unwrap()
+    let done = s.paste_style(0, &to, &style).unwrap();
+    assert_eq!(done.skipped, 0);
+    done.changed
 }
 
 fn text(s: &DiagramSession, label: &str) -> String {
@@ -110,7 +112,7 @@ fn a_connector_gives_its_look_and_not_its_way() {
     assert_eq!(thin.stroke.width, 4.);
     assert_eq!(
         (thin.stroke.end_kind, thin.stroke.end_fill),
-        (Arrow::Block, false)
+        (Arrow::Triangle, false)
     );
     assert_eq!(thin.route_kind(), RouteKind::RightAngled);
     assert_eq!(thick.route_kind(), RouteKind::Straight);
@@ -141,9 +143,11 @@ fn what_was_pasted_is_the_same_when_the_file_opens_again() {
     paste(&mut s, "Red", &["شكل", "Round"]);
     paste(&mut s, "Thick", &["Thin"]);
     let again = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
-    // The file keeps the order that it had.
+    // The file keeps the order that it had. It says nothing about wrapping, and
+    // a style does not change that.
     let parts = |s: &DiagramSession, label: &str| {
         let mut parts: Vec<String> = text(s, label).split(';').map(str::to_owned).collect();
+        parts.retain(|p| p != "whiteSpace=wrap");
         parts.sort();
         parts
     };
@@ -205,7 +209,7 @@ fn clearing_leaves_a_shape_as_a_new_one() {
     let (a, b) = (Box2::new(0., 300., 9., 9.), NodeKind::Rectangle);
     s.insert_shape(0, 0, b, a, "new").unwrap();
     let all = [cell(&s, "Red"), cell(&s, "Thick")];
-    assert!(s.clear_style(0, &all).unwrap());
+    assert!(s.clear_style(0, &all).unwrap().changed);
     let (red, new) = (shape(&s, "Red"), shape(&s, "new"));
     assert_eq!((red.fill, red.stroke), (new.fill, new.stroke));
     assert_eq!(red.stroke_width, new.stroke_width);
@@ -219,7 +223,7 @@ fn clearing_leaves_a_shape_as_a_new_one() {
     assert!(style.contains("rounded=1"), "{style}");
     assert_eq!(line(&s, "Thick").route_kind(), RouteKind::Straight);
     assert_ne!(line(&s, "Thick").stroke.width, 4.);
-    assert!(!s.clear_style(0, &all).unwrap());
+    assert!(!s.clear_style(0, &all).unwrap().changed);
     assert!(s.undo());
     assert_eq!(shape(&s, "Red").stroke_width, 3.);
 }
@@ -310,6 +314,228 @@ fn a_group_or_a_picture_has_no_text() {
     assert!(page.style_of(group).is_none() && page.style_text(group).is_none());
     // Pasted on the group, a style is for the shapes in it.
     let style = page.style_of(cell(&s, "B")).unwrap();
-    assert!(s.paste_style(0, &[group], &style).unwrap());
+    assert!(s.paste_style(0, &[group], &style).unwrap().changed);
     assert_eq!(shape(&s, "A").fill, shape(&s, "B").fill);
+}
+
+/// A file with one page of these cells.
+fn open(cells: &str) -> DiagramSession {
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
+    );
+    DiagramSession::from_drawio(xml.as_bytes()).unwrap()
+}
+
+fn boxed(label: &str, x: u32, style: &str) -> String {
+    format!(
+        r#"<mxCell id="{label}" value="{label}" style="{style}" vertex="1" parent="1"><mxGeometry x="{x}" y="40" width="120" height="60" as="geometry"/></mxCell>"#
+    )
+}
+
+/// Has it one opacity for all, or one for each part, but not both?
+fn said_once(style: &str) -> bool {
+    let whole = style.split(';').any(|p| p.starts_with("opacity="));
+    let parts = ["fillOpacity=", "strokeOpacity=", "textOpacity="];
+    !(whole && parts.iter().any(|p| style.contains(p)))
+}
+
+#[test]
+fn opacity_is_not_said_twice() {
+    let cells = boxed("half", 0, "html=0;opacity=50;fillColor=#FF0000;custom=1;")
+        + &boxed("bare", 200, "html=0;opacity=50;fillColor=none;")
+        + &boxed("plain", 400, "html=0;");
+    let start = open(&cells);
+    let id = shape(&start, "half").id;
+
+    // Another color: the one opacity still holds.
+    let mut s = start.clone();
+    s.set_node_style(0, id, Some(Some([0, 255, 0, 128])), None, None)
+        .unwrap();
+    let style = saved(&s, "half");
+    assert!(
+        style.contains(";opacity=50;") && said_once(&style),
+        "{style}"
+    );
+    // The other shape is as it was, word for word.
+    assert_eq!(saved(&s, "bare"), "html=0;opacity=50;fillColor=none;");
+
+    // Another opacity for one part: each part has its own.
+    let mut s = start.clone();
+    s.set_node_style(0, id, Some(Some([0, 255, 0, 255])), None, None)
+        .unwrap();
+    let style = saved(&s, "half");
+    assert!(said_once(&style), "{style}");
+    for part in [
+        "fillOpacity=100;",
+        "strokeOpacity=50;",
+        "textOpacity=50;",
+        "custom=1;",
+    ] {
+        assert!(style.contains(part), "{part}: {style}");
+    }
+
+    // As text, for a shape from the file and for a new one.
+    let mut s = start.clone();
+    let bounds = Box2::new(0., 300., 90., 50.);
+    s.insert_shape(0, 0, NodeKind::Rectangle, bounds, "new")
+        .unwrap();
+    for label in ["plain", "new"] {
+        let half = format!("{}opacity=50;", text(&s, label));
+        assert!(set_text(&mut s, label, &half).unwrap());
+        assert_eq!(shape(&s, label).fill.unwrap()[3], 128);
+        assert!(text(&s, label).contains("opacity=50;"));
+        let style = saved(&s, label);
+        assert!(said_once(&style), "{style}");
+    }
+    let again = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+    for label in ["half", "bare", "plain", "new"] {
+        let (a, b) = (shape(&again, label), shape(&s, label));
+        assert_eq!((a.fill, a.stroke), (b.fill, b.stroke), "{label}");
+        assert_eq!(a.text_color, b.text_color, "{label}");
+    }
+    // Taken out again.
+    let whole = text(&s, "half").replace("opacity=50;", "");
+    assert!(set_text(&mut s, "half", &whole).unwrap());
+    assert!(!saved(&s, "half").contains("pacity="));
+
+    // Pasted, also on and from one with an opacity.
+    for (from, to) in [("half", "plain"), ("plain", "half"), ("plain", "bare")] {
+        let mut s = start.clone();
+        paste(&mut s, from, &[to]);
+        let style = saved(&s, to);
+        assert!(said_once(&style), "{from} to {to}: {style}");
+    }
+}
+
+#[test]
+fn a_copy_in_another_drawing_has_its_opacity_once() {
+    const SVG: &str = "image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz48L3N2Zz4=;";
+    let cells = boxed("half", 0, "html=0;opacity=50;")
+        + &boxed(
+            "picture",
+            200,
+            &format!("shape=image;html=0;opacity=50;{SVG}"),
+        );
+    let from = open(&cells);
+    let mut to = DiagramSession::new_blank(800., 600.).unwrap();
+    to.paste_nodes(0, 0, &from.pages()[0].nodes, 0., 0.)
+        .unwrap();
+    for label in ["half", "picture"] {
+        let style = saved(&to, label);
+        assert!(said_once(&style), "{style}");
+        assert!(style.contains("fillOpacity=50;"), "{style}");
+    }
+}
+
+#[test]
+fn formatting_inside_a_label_stays_until_it_is_cleared() {
+    let rich = "Pay &lt;b&gt;before&lt;/b&gt; &lt;font face=&quot;Arial&quot; color=&quot;#00FF00&quot;&gt;Friday&lt;/font&gt;";
+    let cells = format!(
+        r#"<mxCell id="rich" value="{rich}" style="html=1;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="line" value="{rich}" style="html=1;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="0" y="200" as="sourcePoint"/><mxPoint x="300" y="200" as="targetPoint"/></mxGeometry></mxCell>"#
+    ) + &boxed("red", 300, "html=0;fontColor=#CC0000;fontSize=20;");
+    let mut s = open(&cells);
+    let (node, edge) = (
+        shape(&s, "Pay before Friday"),
+        line(&s, "Pay before Friday"),
+    );
+    let both = [Cell::Shape(node.id), Cell::Line(edge.id)];
+    let markup = node.html_label.clone();
+    assert!(markup.is_some() && edge.html_label == markup);
+    let style = s.pages()[0].style_of(cell(&s, "red")).unwrap();
+    assert!(s.paste_style(0, &both, &style).unwrap().changed);
+    let page = &s.pages()[0];
+    let node = page.nodes.iter().find(|n| n.html_label.is_some()).unwrap();
+    assert_eq!((node.font_size, node.text_color), (20., [204, 0, 0, 255]));
+    assert_eq!(node.html_label, markup);
+    assert_eq!(page.edges[0].html_label, markup);
+    assert!(s.clear_style(0, &both).unwrap().changed);
+    let page = &s.pages()[0];
+    let node = page.nodes.iter().find(|n| n.html_label.is_some()).unwrap();
+    for html in [&node.html_label, &page.edges[0].html_label] {
+        let html = html.as_deref().unwrap();
+        for gone in ["<b>", "Arial", "00FF00"] {
+            assert!(!html.contains(gone), "{html}");
+        }
+    }
+}
+
+#[test]
+fn a_turn_as_text_takes_the_connectors_along() {
+    let cells = boxed("a", 0, "html=0;")
+        + &boxed("b", 400, "html=0;")
+        + r#"<mxCell id="t" value="t" style="shape=table;startSize=0;container=1;childLayout=tableLayout;html=0;" vertex="1" parent="1"><mxGeometry x="0" y="300" width="200" height="80" as="geometry"/></mxCell>
+<mxCell id="r" value="r" style="shape=tableRow;horizontal=0;startSize=0;html=0;" vertex="1" parent="t"><mxGeometry width="200" height="80" as="geometry"/></mxCell>
+<mxCell id="c" value="c" style="shape=partialRectangle;html=0;" vertex="1" parent="r"><mxGeometry width="200" height="80" as="geometry"/></mxCell>"#;
+    let mut s = open(&cells);
+    let ends = ["a", "b"].map(|label| shape(&s, label).id);
+    let [from, to] = ends.map(|id| Terminal::Node(id, rosoom_core::edit::Port::South));
+    s.connect(0, 0, from, to, RouteKind::RightAngled, "way")
+        .unwrap();
+    let mut other = s.clone();
+    let turned = format!("{}rotation=90;", text(&s, "a"));
+    assert!(set_text(&mut s, "a", &turned).unwrap());
+    other.rotate_node(0, ends[0], 90.).unwrap();
+    assert_eq!(shape(&s, "a").rotation_deg, 90.);
+    assert_eq!(line(&s, "way").waypoints, line(&other, "way").waypoints);
+    // A table does not turn, and neither do its parts.
+    for label in ["t", "r", "c"] {
+        let turned = format!("{}rotation=30;", text(&s, label));
+        let error = set_text(&mut s, label, &turned).unwrap_err();
+        let part = error.downcast_ref::<BadStyle>().expect(label);
+        assert_eq!(part.0, "rotation=30");
+        assert_eq!(shape(&s, label).rotation_deg, 0.);
+    }
+}
+
+#[test]
+fn a_color_can_be_inherited() {
+    let cells = r##"<mxCell id="box" value="box" style="html=0;container=1;strokeColor=#CC0000;fillColor=#FFCCCC;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="400" height="300" as="geometry"/></mxCell>
+<mxCell id="in" value="in" style="html=0;strokeColor=#0000FF;" vertex="1" parent="box"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="line" value="line" style="html=0;strokeColor=#0000FF;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="0" y="400" as="sourcePoint"/><mxPoint x="300" y="400" as="targetPoint"/></mxGeometry></mxCell>"##;
+    let mut s = open(cells);
+    for label in ["in", "line"] {
+        let style = text(&s, label).replace("strokeColor=#0000ff", "strokeColor=inherit");
+        assert!(set_text(&mut s, label, &style).unwrap(), "{label}");
+        let kept = text(&s, label);
+        assert!(kept.contains("strokeColor=inherit;"), "{kept}");
+        assert!(!set_text(&mut s, label, &kept).unwrap());
+        let style = saved(&s, label);
+        assert!(style.contains("strokeColor=inherit;"), "{style}");
+    }
+    let red = [204, 0, 0, 255];
+    assert_eq!(shape(&s, "in").stroke, red);
+    let again = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+    assert_eq!(shape(&again, "in").stroke, red);
+    let color = line(&s, "line").stroke.color;
+    assert_eq!(line(&again, "line").stroke.color, color);
+    // A color of its own goes before it.
+    let id = shape(&s, "in").id;
+    s.set_node_style(0, id, None, Some([0, 128, 0, 255]), None)
+        .unwrap();
+    let style = saved(&s, "in");
+    assert!(
+        style.contains("strokeColor=#008000;") && !style.contains("inherit"),
+        "{style}"
+    );
+}
+
+#[test]
+fn a_style_that_would_be_too_long_is_left_out() {
+    let long = format!("html=0;note={};", "x".repeat(3750));
+    let cells = boxed("long", 0, &long)
+        + &boxed("short", 200, "html=0;")
+        + &boxed(
+            "from",
+            400,
+            "html=0;shadow=1;dashed=1;dashPattern=8 8;labelBackgroundColor=#FFFFFF;labelBorderColor=#000000;",
+        );
+    let mut s = open(&cells);
+    let before = shape(&s, "long").clone();
+    let style = s.pages()[0].style_of(cell(&s, "from")).unwrap();
+    let to = [cell(&s, "long"), cell(&s, "short")];
+    let done = s.paste_style(0, &to, &style).unwrap();
+    assert_eq!((done.changed, done.skipped), (true, 1));
+    assert_eq!(*shape(&s, "long"), before);
+    assert!(saved(&s, "short").contains("shadow=1;"));
 }

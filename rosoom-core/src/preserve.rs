@@ -2,6 +2,7 @@
 //! Draw.io source overlay. A comparison between two outputs of the same
 //! writer identifies edits without treating implicit defaults as user edits.
 //! Original XML, including extensions, is immutable and shared by undo states.
+use crate::edit::SHARES;
 use crate::write::escape_xml_attr;
 use anyhow::{Context, Result, ensure};
 use roxmltree::{Document, Node};
@@ -229,6 +230,20 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
             }
         } else if delta.get("textOpacity") == Some(&None) {
             delta.insert("textOpacity", Some("100"));
+        }
+    }
+    // The same for a shape: once one part has its own, all of them do.
+    if cell.attribute("vertex") == Some("1")
+        && let Some(&whole) = source.get("opacity")
+        && SHARES.iter().any(|key| delta.contains_key(key))
+    {
+        delta.insert("opacity", None);
+        for key in SHARES {
+            if let Some(&v) = b.get(key) {
+                delta.insert(key, Some(v));
+            } else if !a.contains_key(key) && !source.contains_key(key) {
+                delta.insert(key, Some(whole));
+            }
         }
     }
     // An end that was moved drops all that the file said about its old place,

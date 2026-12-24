@@ -158,6 +158,20 @@ impl DiagramNode {
     }
 
     pub(super) fn retype(&mut self, change: &Retype) -> Result<()> {
+        self.set_type(change)?;
+        self.clear_inside(change)
+    }
+
+    /// Drop the formatting inside the label that would hide this change.
+    pub(super) fn clear_inside(&mut self, change: &Retype) -> Result<()> {
+        if change.clear(&mut self.html_label, &mut self.runs)? {
+            self.html_edited = true;
+        }
+        Ok(())
+    }
+
+    /// The change for the label as a whole. Formatting inside it stays.
+    pub(super) fn set_type(&mut self, change: &Retype) -> Result<()> {
         let cloud = self.cloud_style.is_some();
         let mut style = self.own_style().to_owned();
         let before = style.clone();
@@ -204,9 +218,6 @@ impl DiagramNode {
                 set_style(&mut style, "spacing", Some("6"));
             }
         }
-        if change.clear(&mut self.html_label, &mut self.runs)? {
-            self.html_edited = true;
-        }
         if style != before {
             ensure!(style.len() <= crate::MAX_DOCUMENT_BYTES, "style limit");
             if cloud {
@@ -220,22 +231,32 @@ impl DiagramNode {
 }
 
 impl DiagramEdge {
+    /// Drop the formatting inside its own label that would hide this change.
+    pub(super) fn clear_inside(&mut self, change: &Retype) -> Result<()> {
+        change.clear(&mut self.html_label, &mut self.runs)?;
+        Ok(())
+    }
+
+    /// The change for its own label as a whole. Formatting inside it stays.
+    pub(super) fn set_type(&mut self, change: &Retype) {
+        if let Some(bits) = change.bits(self.font_style) {
+            self.font_style = bits;
+        }
+        match change {
+            Retype::Font(name) => self.font_family = name.trim().to_owned(),
+            Retype::Size(size) => self.font_size = Some(*size),
+            Retype::Color(color) => {
+                self.label_color = Some(*color);
+                self.label_color_explicit = true;
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn retype(&mut self, label: Option<u64>, change: &Retype) -> Result<()> {
         let Some(id) = label else {
-            if let Some(bits) = change.bits(self.font_style) {
-                self.font_style = bits;
-            }
-            match change {
-                Retype::Font(name) => self.font_family = name.trim().to_owned(),
-                Retype::Size(size) => self.font_size = Some(*size),
-                Retype::Color(color) => {
-                    self.label_color = Some(*color);
-                    self.label_color_explicit = true;
-                }
-                _ => {}
-            }
-            change.clear(&mut self.html_label, &mut self.runs)?;
-            return Ok(());
+            self.set_type(change);
+            return self.clear_inside(change);
         };
         let l = self
             .labels

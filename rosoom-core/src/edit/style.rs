@@ -63,6 +63,12 @@ const LINE_PAINT: [&str; 13] = [
 /// the label has inside, a frame, and bends that Rosoom finds.
 const APART: [&str; 3] = ["html", "rosoomFrame", "rosoomRoute"];
 
+/// The colors that `inherit` can stand for: the ones of the holder.
+const INKS: [&str; 3] = ["fillColor", "strokeColor", "fontColor"];
+
+/// The parts that `opacity` is for.
+pub(crate) const SHARES: [&str; 3] = ["fillOpacity", "strokeOpacity", "textOpacity"];
+
 /// More would not be read back from a file.
 const MAX_STYLE: usize = 3800;
 
@@ -102,6 +108,30 @@ impl std::fmt::Display for BadStyle {
 }
 impl std::error::Error for BadStyle {}
 
+/// What came of giving shapes and connectors a style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Worn {
+    pub changed: bool,
+    /// How many stay as they were, because their style would be too long.
+    pub skipped: usize,
+}
+
+/// Say the opacity of each part, and not of the whole as well: draw.io
+/// multiplies the two. What the new style leaves out is as in the old one.
+pub(crate) fn split_opacity(style: &mut String, from: &str) {
+    for key in SHARES {
+        if style_value(style, key).is_none() {
+            let own = style_value(from, key).or_else(|| style_value(from, "opacity"));
+            set_style(style, key, own);
+        }
+    }
+    set_style(style, "opacity", None);
+}
+
+fn rgb(color: Option<Color>) -> Option<[u8; 3]> {
+    color.map(|[r, g, b, _]| [r, g, b])
+}
+
 struct Letters {
     font: String,
     size: f32,
@@ -120,6 +150,15 @@ impl Letters {
         ];
         if !self.font.is_empty() {
             all.push(Retype::Font(self.font.clone()));
+        }
+        all
+    }
+
+    /// Also the font when it has none of its own, to clear one.
+    fn all(&self) -> Vec<Retype> {
+        let mut all = self.changes();
+        if self.font.is_empty() {
+            all.push(Retype::Font(String::new()));
         }
         all
     }
@@ -149,6 +188,12 @@ impl DiagramNode {
         !self.group && self.cloud_style.is_none() && self.picture.is_none() && self.art.is_none()
     }
 
+    /// The colors that show, in the order of [`INKS`].
+    pub(crate) fn inks(&self) -> [Option<Color>; 3] {
+        let stroke = (self.stroke_width > 0.).then_some(self.stroke);
+        [self.fill, stroke, Some(self.text_color)]
+    }
+
     /// Does it have an outline and a fill of its own?
     fn painted(&self) -> bool {
         self.kind != NodeKind::TextBox && self.is_plain()
@@ -165,7 +210,7 @@ impl DiagramNode {
 
     fn set_letters(&mut self, letters: &Letters) -> Result<()> {
         for change in letters.changes() {
-            self.retype(&change)?;
+            self.set_type(&change)?;
         }
         if letters.font.is_empty() {
             self.font_family.clear();
@@ -205,7 +250,7 @@ impl DiagramNode {
             self.stroke = n.stroke;
             self.stroke_width = n.stroke_width;
             copy_keys(&mut style, theirs, PAINT);
-            // The colours have it, and draw.io would count it twice.
+            // The colors have it.
             set_style(&mut style, "opacity", None);
             if corners && crate::shapes::key(&style) == crate::shapes::key(theirs) {
                 copy_keys(&mut style, theirs, ["rounded", "arcSize"]);
@@ -242,6 +287,9 @@ impl DiagramNode {
         }
         // The name of an icon or a picture is no title.
         plain.headline = self.painted() || self.kind == NodeKind::TextBox;
+        for change in plain.letters().all() {
+            self.clear_inside(&change)?;
+        }
         self.wear(&CellStyle(Model::Shape(Box::new(plain))), false)
     }
 }
@@ -256,14 +304,13 @@ impl DiagramEdge {
         }
     }
 
-    fn set_letters(&mut self, letters: &Letters) -> Result<()> {
+    fn set_letters(&mut self, letters: &Letters) {
         for change in letters.changes() {
-            self.retype(None, &change)?;
+            self.set_type(&change);
         }
         if letters.font.is_empty() {
             self.font_family.clear();
         }
-        Ok(())
     }
 
     /// Take over the look, not the route, the texts or their direction.
@@ -271,7 +318,7 @@ impl DiagramEdge {
         let e = match &from.0 {
             Model::Line(e) => e,
             Model::Shape(n) => {
-                self.set_letters(&n.letters())?;
+                self.set_letters(&n.letters());
                 if n.painted() && n.stroke_width > 0. {
                     self.stroke.color = n.stroke;
                     self.stroke.width = n.stroke_width;
@@ -280,7 +327,7 @@ impl DiagramEdge {
                 return Ok(());
             }
         };
-        self.set_letters(&e.letters())?;
+        self.set_letters(&e.letters());
         // A label in the colour of its line goes on doing so.
         self.label_color = e.label_color;
         self.label_color_explicit = e.label_color_explicit;
@@ -306,6 +353,7 @@ impl DiagramEdge {
         let mut extra = self.extra.as_deref().unwrap_or_default().to_owned();
         let theirs = e.extra.as_deref().unwrap_or_default();
         copy_keys(&mut extra, theirs, LINE_PAINT);
+        ensure!(extra.len() <= MAX_STYLE, "style limit");
         self.extra = (!extra.trim_matches(';').is_empty()).then(|| extra.into());
         Ok(())
     }
@@ -349,13 +397,60 @@ impl DiagramPage {
         }))
     }
 
+    /// The color that `inherit` stands for in a shape or a connector with this
+    /// holder. None for no color at all.
+    fn passed_on(&self, key: &str, holder: Option<u64>) -> Option<Color> {
+        let Some(n) = holder.and_then(|id| self.nodes.iter().find(|n| n.id == id)) else {
+            return Some(drawio::unsaid_color(key));
+        };
+        match key {
+            "fillColor" => n.fill,
+            "strokeColor" => (n.stroke_width > 0.).then_some(n.stroke),
+            _ => Some(n.text_color),
+        }
+    }
+
+    /// Is this color still the one it was told to inherit?
+    pub(crate) fn inherits(
+        &self,
+        style: &str,
+        key: &str,
+        holder: Option<u64>,
+        own: Option<Color>,
+    ) -> bool {
+        style.contains("=inherit")
+            && style_value(style, key) == Some("inherit")
+            && rgb(self.passed_on(key, holder)) == rgb(own)
+    }
+
+    /// The same style with the colors themselves where it says `inherit`.
+    fn with_colors(&self, style: &str, holder: Option<u64>) -> String {
+        let mut out = style.to_owned();
+        for key in INKS {
+            if style_value(style, key) == Some("inherit") {
+                let color = match rgb(self.passed_on(key, holder)) {
+                    Some([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}"),
+                    None => "none".into(),
+                };
+                set_style(&mut out, key, Some(&color));
+            }
+        }
+        out
+    }
+
     /// The style as draw.io's text, without what is not part of the look. None
     /// for a group, and for a picture or an icon: theirs is the picture itself.
     pub fn style_text(&self, cell: Cell) -> Option<String> {
         match cell {
             Cell::Shape(id) => {
                 let n = self.nodes.iter().find(|n| n.id == id)?;
-                n.style_text(self.width, self.height).ok()
+                let mut text = n.style_text(self.width, self.height).ok()?;
+                for (key, own) in INKS.into_iter().zip(n.inks()) {
+                    if self.inherits(&n.source_style, key, n.group_id, own) {
+                        set_style(&mut text, key, Some("inherit"));
+                    }
+                }
+                Some(text)
             }
             Cell::Line(id) => {
                 let e = self.edges.iter().find(|e| e.id == id)?;
@@ -401,6 +496,14 @@ impl DiagramNode {
         n.local_position = None;
         n.layer = 0;
         n.state = CellState::default();
+        if n.source_style.contains("=inherit") {
+            // Without its holder these would be other colors.
+            let mut style = n.source_style.to_string();
+            for key in INKS {
+                set_style(&mut style, key, None);
+            }
+            n.source_style = style.into();
+        }
         page.nodes.push(n);
         written(&page, "vertex")
     }
@@ -421,12 +524,13 @@ fn written(page: &DiagramPage, role: &str) -> Result<String> {
     let style = cell.and_then(|n| n.attribute("style")).context("cell")?;
     let mut text = tidy(style);
     // One opacity for all of it says the same as three.
-    if let Some(all) = style_value(&text, "opacity").map(str::to_owned) {
-        for key in ["fillOpacity", "strokeOpacity", "textOpacity"] {
-            if style_value(&text, key) == Some(all.as_str()) {
-                set_style(&mut text, key, None);
-            }
+    let [fill, stroke, label] = SHARES.map(|key| style_value(&text, key));
+    if fill.is_some() && fill == stroke && stroke == label {
+        let whole = fill.map(str::to_owned);
+        for key in SHARES {
+            set_style(&mut text, key, None);
         }
+        set_style(&mut text, "opacity", whole.as_deref());
     }
     Ok(text)
 }
@@ -488,7 +592,8 @@ fn check(text: &str, before: &str) -> Result<()> {
             | "swimlaneFillColor"
             | "labelBackgroundColor"
             | "labelBorderColor" => {
-                matches!(value, "none" | "default") || crate::formats::color(value).is_some()
+                matches!(value, "none" | "default" | "inherit")
+                    || crate::formats::color(value).is_some()
             }
             "fontSize" => within(1., 256.),
             "strokeWidth" => within(0., 64.),
@@ -553,9 +658,10 @@ macro_rules! take {
 }
 
 impl DiagramNode {
-    fn read_style(&mut self, before: &str, text: &str) -> Result<()> {
+    fn read_style(&mut self, sheet: &DiagramPage, before: &str, text: &str) -> Result<()> {
         let one = |style: &str| -> Result<DiagramNode> {
-            let page = read(&vertex(1, self.bounds, style))?;
+            let style = sheet.with_colors(style, self.group_id);
+            let page = read(&vertex(1, self.bounds, &style))?;
             page.nodes.into_iter().next().context("no shape")
         };
         let (old, new) = (one(before)?, one(text)?);
@@ -575,8 +681,25 @@ impl DiagramNode {
                 }
             }
         }
+        if new.rotation_deg != old.rotation_deg {
+            // A table would turn without its rows.
+            if sheet.in_table(self) {
+                let part = text.split(';').find(|p| p.starts_with("rotation="));
+                bail!(BadStyle(part.unwrap_or("rotation=0").into()));
+            }
+            self.rotation_deg = new.rotation_deg.rem_euclid(360.);
+        }
         take!(self, old, new: kind, source_style, fill, stroke, stroke_width, font_size,
-            font_family, text_color, radius, headline, rtl, rotation_deg);
+            font_family, text_color, radius, headline, rtl);
+        let mut style = self.own_style().to_owned();
+        for key in INKS {
+            // The writer says it for as long as the color is still that one.
+            let asked = style_value(text, key).filter(|v| *v == "inherit");
+            if asked.is_some() || style_value(&style, key) == Some("inherit") {
+                set_style(&mut style, key, asked);
+            }
+        }
+        self.set_source(style)?;
         ensure!(self.source_style.len() <= MAX_STYLE, "style limit");
         Ok(())
     }
@@ -621,6 +744,12 @@ impl DiagramEdge {
         take!(self, old, new: stroke, orthogonal, elbow_vertical, sequence, entity, segment,
             jetty, curved, rounded, label_color, label_color_explicit, font_size, font_family,
             font_style, sleek, hang, rtl, along_curve, extra, from_fixing, to_fixing);
+        let mut extra = self.extra.as_deref().unwrap_or_default().to_owned();
+        for key in &INKS[1..] {
+            let asked = style_value(text, key).filter(|v| *v == "inherit");
+            set_style(&mut extra, key, asked);
+        }
+        self.extra = (!extra.trim_matches(';').is_empty()).then(|| extra.into());
         if turned {
             if self.auto_route {
                 // These bends were never drawn by hand.
@@ -635,9 +764,9 @@ impl DiagramEdge {
 }
 
 impl DiagramSession {
-    /// Give shapes and connectors a style, all in one step to undo. False when
-    /// that changes nothing.
-    pub fn paste_style(&mut self, page: usize, cells: &[Cell], style: &CellStyle) -> Result<bool> {
+    /// Give shapes and connectors a style, all in one step to undo. Formatting
+    /// inside their labels stays.
+    pub fn paste_style(&mut self, page: usize, cells: &[Cell], style: &CellStyle) -> Result<Worn> {
         self.change_looks(
             page,
             cells,
@@ -646,14 +775,18 @@ impl DiagramSession {
         )
     }
 
-    /// Make shapes and connectors look as new ones do in Rosoom.
-    pub fn clear_style(&mut self, page: usize, cells: &[Cell]) -> Result<bool> {
+    /// Make shapes and connectors look as new ones do in Rosoom, also inside
+    /// their labels.
+    pub fn clear_style(&mut self, page: usize, cells: &[Cell]) -> Result<Worn> {
         let blank = blank(100., 100.)?;
         self.change_looks(page, cells, DiagramNode::clear_look, |e| {
             let (a, b) = (Terminal::Point(0., 0.), Terminal::Point(9., 9.));
             let mut plain = blank.draft(0, a, b, e.route_kind());
             // Rounded corners are part of the route a file asks for.
             plain.rounded = e.rounded;
+            for change in plain.letters().all() {
+                e.clear_inside(&change)?;
+            }
             e.wear_style(&CellStyle(Model::Line(Box::new(plain))))
         })
     }
@@ -664,7 +797,7 @@ impl DiagramSession {
         cells: &[Cell],
         shape: impl Fn(&mut DiagramNode) -> Result<()>,
         line: impl Fn(&mut DiagramEdge) -> Result<()>,
-    ) -> Result<bool> {
+    ) -> Result<Worn> {
         let sheet = self.pages.get(page).context("page index out of bounds")?;
         let mut shapes = HashSet::new();
         let mut lines = HashSet::new();
@@ -680,14 +813,17 @@ impl DiagramSession {
         let inside = sheet.below(groups.map(|n| n.id).collect());
         shapes.extend(inside);
         let open = |layer: usize| sheet.layers[layer].editable();
+        // A style that would be too long does not keep it from the others.
+        let mut skipped = 0;
         let mut nodes = Vec::new();
         for (at, n) in sheet.nodes.iter().enumerate() {
             if n.group || n.locked || !shapes.contains(&n.id) || !open(n.layer) {
                 continue;
             }
             let mut new = n.clone();
-            shape(&mut new)?;
-            if new != *n {
+            if shape(&mut new).is_err() {
+                skipped += 1;
+            } else if new != *n {
                 nodes.push((at, new));
             }
         }
@@ -697,22 +833,23 @@ impl DiagramSession {
                 continue;
             }
             let mut new = e.clone();
-            line(&mut new)?;
-            if new != *e {
+            if line(&mut new).is_err() {
+                skipped += 1;
+            } else if new != *e {
                 edges.push((at, new));
             }
         }
-        if nodes.is_empty() && edges.is_empty() {
-            return Ok(false);
+        let changed = !nodes.is_empty() || !edges.is_empty();
+        if changed {
+            self.checkpoint();
         }
-        self.checkpoint();
         for (at, node) in nodes {
             self.pages[page].nodes[at] = node;
         }
         for (at, edge) in edges {
             self.pages[page].edges[at] = edge;
         }
-        Ok(true)
+        Ok(Worn { changed, skipped })
     }
 
     /// New shapes, text boxes or connectors get this style, whichever it is of.
@@ -798,12 +935,21 @@ impl DiagramSession {
                     !node.locked && sheet.layers[node.layer].editable(),
                     "node not found"
                 );
-                node.read_style(&before, &text)?;
-                if node == sheet.nodes[at] {
+                node.read_style(sheet, &before, &text)?;
+                let old = &sheet.nodes[at];
+                if node == *old {
                     return Ok(false);
                 }
+                // Its connectors may meet it elsewhere.
+                let turned = node.rotation_deg != old.rotation_deg
+                    || node.kind != old.kind
+                    || node.source_style.border() != old.source_style.border()
+                    || node.source_style.pose() != old.source_style.pose();
                 self.checkpoint();
                 self.pages[page].nodes[at] = node;
+                if turned {
+                    self.pages[page].settle(&[id]);
+                }
             }
             Cell::Line(id) => {
                 let at = self.edge_index(page, id)?;

@@ -45,7 +45,8 @@ impl Hand {
         std::fs::remove_file(path).unwrap();
         ui.set_rtl(rtl);
         ui.show().unwrap();
-        ui.window().set_size(LogicalSize::new(1360., 840.));
+        // Tall enough for all of the inspector.
+        ui.window().set_size(LogicalSize::new(1360., 2000.));
         Self(ui)
     }
     fn send(&self, event: WindowEvent) {
@@ -156,6 +157,33 @@ fn a_style_is_copied_once_and_pasted_again_and_again_with_the_keys() {
 }
 
 #[test]
+fn brackets_count_only_on_the_keys_of_the_arabic_letters() {
+    let hand = Hand::new(false);
+    hand.click(RED);
+    hand.ctrl_shift("C");
+    hand.click(A);
+    // An English keyboard has them beside P.
+    for key in ["{", "}"] {
+        hand.ctrl_shift(key);
+    }
+    assert!(!hand.0.get_dirty());
+    hand.ctrl_shift("V");
+    assert_eq!(
+        hand.shape("A").stroke_width,
+        3.,
+        "the style of Red is still copied"
+    );
+    // In Arabic, C and V type them with Shift.
+    hand.click(LINE);
+    hand.0.set_key_place("c".into());
+    hand.ctrl_shift("}");
+    hand.click(B);
+    hand.0.set_key_place("v".into());
+    hand.ctrl_shift("{");
+    assert_eq!(hand.shape("B").stroke_width, 4.);
+}
+
+#[test]
 fn new_shapes_get_the_style_that_was_set() {
     let hand = Hand::new(false);
     hand.click(RED);
@@ -246,14 +274,17 @@ fn a_style_is_edited_as_text_with_the_keys() {
     hand.click(RED);
     hand.ctrl("e");
     assert!(hand.0.get_style_open() && hand.0.get_asking());
-    let field = hand.field("Style").expect("the text field");
+    let field = hand.field("Edit style").expect("the text field");
     let text = field.accessible_value().unwrap().to_string();
     assert!(text.contains("strokeWidth=3;"), "{text}");
     // What is typed goes into the text, and no key reaches the drawing.
     hand.with(&[Key::Control], "a");
     hand.with(&[], "x");
     assert_eq!(
-        hand.field("Style").unwrap().accessible_value().unwrap(),
+        hand.field("Edit style")
+            .unwrap()
+            .accessible_value()
+            .unwrap(),
         "x"
     );
     hand.with(&[], Key::Delete);
@@ -280,7 +311,7 @@ fn a_style_is_edited_as_text_with_the_keys() {
 
     // Escape leaves everything as it was.
     hand.ctrl("ث");
-    let field = hand.field("Style").unwrap();
+    let field = hand.field("Edit style").unwrap();
     field.set_accessible_value("ellipse;");
     hand.with(&[], Key::Escape);
     assert!(!hand.0.get_style_open());
@@ -300,7 +331,7 @@ fn the_text_of_a_style_works_in_arabic_with_the_buttons() {
     hand.button("تحرير النمط")
         .invoke_accessible_default_action();
     wait(1);
-    let field = hand.field("النمط").expect("the text field");
+    let field = hand.field("تحرير النمط").expect("the text field");
     field.set_accessible_value("fillColor=reddish;");
     hand.button("تطبيق").invoke_accessible_default_action();
     let problem = hand.0.get_style_problem();

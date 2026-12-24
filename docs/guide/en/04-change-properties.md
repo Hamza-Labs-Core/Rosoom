@@ -57,11 +57,11 @@ The style is the whole look: colors, line, letters, shadow and arrowheads. The b
 
 - **Copy style** (<kbd>Ctrl+Shift+C</kbd>) takes the style of the selected shape or connector. What is on the clipboard stays there.
 - **Paste style** (<kbd>Ctrl+Shift+V</kbd>) gives it to everything that is selected. You can paste it as often as you like, also after you open another drawing in the same window.
-- **Clear formatting** makes the selection look like new shapes and connectors.
+- **Clear formatting** makes the selection look like new shapes and connectors, also inside the labels.
 - **Set as default style** (<kbd>Ctrl+Shift+D</kbd>) gives the style to the shapes or connectors you add next. Shapes, text boxes and connectors each have their own. It holds until you open another drawing or close the window.
 - **Clear default style** (<kbd>Ctrl+Shift+R</kbd>) goes back to the look of Rosoom.
 
-Text, its direction, the kind of shape and the way a connector runs stay as they are. Between a shape and a connector go the letters, the color, the width and the dash of the line. Text boxes, pictures and icons take only the letters from a shape. Locked shapes do not change.
+Text, the formatting of single words in it, its direction, the kind of shape and the way a connector runs stay as they are. Between a shape and a connector go the letters, the color, the width and the dash of the line. Text boxes, pictures and icons take only the letters from a shape. Locked shapes do not change. If the style of a shape would become too long, that shape stays as it was and Rosoom tells you.
 
 **Copy style** and **Paste style** are also in the menu of the right mouse button.
 

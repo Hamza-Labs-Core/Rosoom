@@ -2,11 +2,28 @@
 //! The style of shapes and connectors by hand: copied and pasted, cleared, set
 //! for new ones, and edited as text.
 use super::*;
-use rosoom_core::edit::{BadStyle, Cell, CellStyle, RouteKind};
+use rosoom_core::edit::{BadStyle, Cell, CellStyle, RouteKind, Worn};
 
 // It stays when another drawing opens in the window. The clipboard keeps what
 // is on it.
 thread_local! {static COPIED: RefCell<Option<CellStyle>> = const {RefCell::new(None)};}
+
+fn tell_skipped(ui: &EditorWindow, done: Worn) {
+    let count = done.skipped;
+    if count == 0 {
+        return;
+    }
+    ui.set_error(
+        if ui.get_rtl() {
+            format!("لم يتغير بعض ما حددته (العدد: {count}) لأن نمطه سيصبح أطول من المسموح.")
+        } else if count == 1 {
+            "Skipped 1 of the selected items: its style would be too long.".into()
+        } else {
+            format!("Skipped {count} of the selected items: their styles would be too long.")
+        }
+        .into(),
+    );
+}
 
 impl Editor {
     /// The shape or the connector whose style is copied: the first one selected
@@ -45,12 +62,14 @@ impl Editor {
             Command::PasteStyle => {
                 if let Some(style) = COPIED.with_borrow(Clone::clone) {
                     let cells = self.style_targets();
-                    self.session.paste_style(page, &cells, &style)?;
+                    let done = self.session.paste_style(page, &cells, &style)?;
+                    tell_skipped(ui, done);
                 }
             }
             Command::ClearStyle => {
                 let cells = self.style_targets();
-                self.session.clear_style(page, &cells)?;
+                let done = self.session.clear_style(page, &cells)?;
+                tell_skipped(ui, done);
             }
             Command::DefaultStyle => {
                 let cell = self.style_source().context("nothing with a style")?;

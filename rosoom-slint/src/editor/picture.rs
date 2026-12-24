@@ -514,10 +514,12 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
     hear_window(ui);
 }
 
-/// Whether the window has the keyboard, and files dropped on it. They arrive
-/// one by one and are taken together.
+/// Whether the window has the keyboard, which key is pressed, and files dropped
+/// on it. They arrive one by one and are taken together.
 fn hear_window(ui: &EditorWindow) {
-    use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+    use slint::winit_030::winit::event::WindowEvent;
+    use slint::winit_030::winit::keyboard::{KeyCode, PhysicalKey};
+    use slint::winit_030::{EventResult, WinitWindowAccessor};
     let weak = ui.as_weak();
     let waiting: Rc<RefCell<Vec<slint::SharedString>>> = Rc::default();
     ui.window().on_winit_window_event(move |window, event| {
@@ -525,6 +527,19 @@ fn hear_window(ui: &EditorWindow) {
             && let Some(w) = weak.upgrade()
         {
             w.set_window_active(*active);
+        }
+        if let WindowEvent::KeyboardInput { event, .. } = event
+            && event.state.is_pressed()
+            && let Some(w) = weak.upgrade()
+        {
+            // The window hears of the key after this.
+            let place = match event.physical_key {
+                PhysicalKey::Code(KeyCode::KeyC) => "c",
+                PhysicalKey::Code(KeyCode::KeyV) => "v",
+                PhysicalKey::Code(KeyCode::KeyD) => "d",
+                _ => "",
+            };
+            w.set_key_place(place.into());
         }
         if let WindowEvent::DroppedFile(path) = event {
             let mut files = waiting.borrow_mut();

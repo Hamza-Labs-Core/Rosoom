@@ -207,6 +207,14 @@ pub(crate) fn shape_style(raw: &str) -> Style<'_> {
     }
     st
 }
+/// The color that draw.io uses for a key that a style leaves out.
+pub(crate) fn unsaid_color(key: &str) -> Color {
+    if key == "fillColor" {
+        sheet::FILL
+    } else {
+        sheet::INK
+    }
+}
 /// `inherit` stands for what the holder of a cell has.
 fn inherit<'a>(st: &mut Style<'a>, cell: Node<'a, '_>, cells: &HashMap<&'a str, Node<'a, '_>>) {
     let asked: Vec<&str> = st
