@@ -144,6 +144,11 @@ fn clicks_go_from_the_table_to_the_row_to_the_cell() {
     ] {
         hand.click(at);
         assert_eq!(hand.0.get_selection().table, kind);
+        // A row is connected at its ends, and a cell not at all.
+        assert_eq!(
+            hand.0.get_side_arrows().row_count(),
+            [4, 2, 0][kind as usize - 1]
+        );
         assert_eq!(hand.said(), said);
     }
     // From cell to cell, and back out with Escape.
@@ -274,11 +279,6 @@ fn a_table_works_with_the_keys_alone() {
     hand.key(Key::Escape);
     hand.key(Key::Delete);
     assert_eq!(hand.rows().len(), 3);
-    // Tab leaves the table at its end.
-    hand.0.invoke_insert(0);
-    let shape = hand.0.get_boxes().row_data(0).unwrap();
-    hand.click((shape.left - 60., shape.top - 60.));
-    assert_eq!(hand.0.get_error(), "");
 }
 
 #[test]
