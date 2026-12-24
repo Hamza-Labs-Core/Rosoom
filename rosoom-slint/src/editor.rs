@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Desktop editor. The UI owns view preferences, the session owns all saved data.
 use anyhow::{Context, Result, bail, ensure};
-use dark::dark_page;
+use dark::{Dark, dark_page};
 use rosoom_core::{
     Arrow, Box2, Color,
     edit::{
@@ -282,9 +282,23 @@ fn raster_tiles(
     Ok((tiles, partial))
 }
 
+/// The revision, the page, the dark page it is on, and whether it is in Arabic.
+type PaintKey = (u64, usize, Option<Dark>, bool);
+
+/// The dark page chosen in Settings, while pages are shown on one.
+fn dark_look(ui: &EditorWindow) -> Option<Dark> {
+    ui.get_page_dark().then(|| Dark::of(ui.get_dark_page()))
+}
+
+/// Show pages on the dark page with this number in Settings.
+pub(crate) fn set_dark_page(ui: &EditorWindow, number: i32) {
+    ui.set_dark_page(number);
+    ui.set_dark_paper(color(Dark::of(number).paper));
+}
+
 #[derive(Clone)]
 struct Rendered {
-    key: (u64, usize, bool, bool),
+    key: PaintKey,
     page: Arc<rosoom_core::Page>,
     scale: f32,
     area: Crop,
@@ -434,7 +448,8 @@ struct Viewed {
     page: Arc<rosoom_core::Page>,
     /// It has a background of its own, so it stays as it is.
     own_look: bool,
-    dark: std::cell::OnceCell<Arc<rosoom_core::Page>>,
+    /// As it was last shown on a dark page, and on which.
+    dark: std::cell::RefCell<Option<(Dark, Arc<rosoom_core::Page>)>>,
 }
 
 impl Viewed {
@@ -447,11 +462,19 @@ impl Viewed {
             dark: Default::default(),
         }
     }
-    fn shown(&self, dark: bool) -> &Arc<rosoom_core::Page> {
-        if !dark || self.own_look {
-            return &self.page;
+    fn shown(&self, dark: Option<Dark>) -> Arc<rosoom_core::Page> {
+        let Some(look) = dark.filter(|_| !self.own_look) else {
+            return self.page.clone();
+        };
+        let mut kept = self.dark.borrow_mut();
+        match &*kept {
+            Some((of, page)) if *of == look => page.clone(),
+            _ => {
+                let page = Arc::new(dark::viewed(&self.page, look));
+                *kept = Some((look, page.clone()));
+                page
+            }
         }
-        self.dark.get_or_init(|| Arc::new(dark::viewed(&self.page)))
     }
 }
 
@@ -493,10 +516,10 @@ impl Editor {
             .as_ref()
             .map_or(self.session.pages().len(), Vec::len)
     }
-    /// Whether a page is shown on the dark page. One with a background of its
-    /// own never is.
-    fn is_dark(&self, ui: &EditorWindow, page: usize) -> bool {
-        ui.get_page_dark() && !self.has_own_look(page)
+    /// The dark page that a page is shown on. One with a background of its own
+    /// never is.
+    fn dark_look(&self, ui: &EditorWindow, page: usize) -> Option<Dark> {
+        dark_look(ui).filter(|_| !self.has_own_look(page))
     }
     fn has_own_look(&self, page: usize) -> bool {
         match &self.view {
@@ -506,11 +529,11 @@ impl Editor {
     }
     /// What the painted pixels depend on. A viewed page does not depend on
     /// the language.
-    fn paint_key(&self, ui: &EditorWindow, page: usize) -> (u64, usize, bool, bool) {
+    fn paint_key(&self, ui: &EditorWindow, page: usize) -> PaintKey {
         (
             self.session.revision(),
             page,
-            self.is_dark(ui, page),
+            self.dark_look(ui, page),
             self.view.is_none() && ui.get_rtl(),
         )
     }
@@ -548,6 +571,7 @@ impl Editor {
             };
             let (first, sub) = n.label.split_once('\n').unwrap_or((&n.label, ""));
             Selection {
+                subject: format!("shape {} {}", self.page, n.id).into(),
                 headline: n.headline,
                 first_line: first.into(),
                 subtitle: sub.into(),
@@ -584,6 +608,7 @@ impl Editor {
         {
             let label = edge.label_text(self.shown_label()).unwrap_or_default();
             Selection {
+                subject: format!("line {} {} {:?}", self.page, edge.id, self.shown_label()).into(),
                 edge: true,
                 route: match edge.route_kind() {
                     rosoom_core::edit::RouteKind::Straight => 0,
@@ -637,9 +662,9 @@ impl Editor {
             // Keep the last successful frame until both lowering and painting succeed.
             let lowered = if let Some(r) = cached {
                 Arc::clone(&r.page)
-            } else if key.2 {
-                let mut page = lower(&dark_page(&self.session.shown_page(target_page)))?;
-                dark::readable(&mut page);
+            } else if let Some(look) = key.2 {
+                let mut page = lower(&dark_page(&self.session.shown_page(target_page), look))?;
+                dark::readable(&mut page, look);
                 Arc::new(page)
             } else {
                 Arc::new(lower(&self.session.shown_page(target_page))?)
@@ -680,11 +705,15 @@ impl Editor {
         if ui.get_page() != self.page as i32 || ui.get_layer() as usize >= page.layers.len() {
             ui.set_layer(0);
         }
-        ui.set_layers(model(page.layers.iter().map(|l| LayerView {
+        let layers = page.layers.iter().map(|l| LayerView {
             name: l.name.as_str().into(),
             hidden: l.hidden,
             locked: l.locked,
-        })));
+        });
+        // A new list would end the writing of a name in the old one.
+        if !ui.get_layers().iter().eq(layers.clone()) {
+            ui.set_layers(model(layers));
+        }
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);
         ui.set_edges(page.edges.len() as i32);
@@ -714,9 +743,10 @@ impl Editor {
             }
         }
         ui.set_page_own_look(page.background_color().is_some());
-        selection.dark_preview = ui.get_page_dark()
-            && page.background_color().is_none()
-            && self.node().is_some_and(|n| n.fill == Some([255; 4]));
+        let look = dark_look(ui).filter(|_| page.background_color().is_none());
+        selection.dark_preview =
+            look.is_some() && self.node().is_some_and(|n| n.fill == Some([255; 4]));
+        selection.dark_white = color(look.map_or([255; 4], |look| look.panel));
         let selected: std::collections::HashSet<_> = self.cursor.nodes.iter().copied().collect();
         let members: Vec<_> = page
             .nodes
@@ -791,7 +821,7 @@ impl Editor {
     fn sync_view(&mut self, ui: &EditorWindow) -> Result<()> {
         let pages = self.view.as_ref().context("nothing to view")?;
         let target = self.page.min(pages.len() - 1);
-        let page = pages[target].shown(ui.get_page_dark()).clone();
+        let page = pages[target].shown(dark_look(ui));
         let size = (page.width, page.height);
         let scale = ui.invoke_page_raster_scale(size.0, size.1, ui.get_page() != target as i32);
         let crop = ui.invoke_page_crop(size.0, size.1, scale);
@@ -890,7 +920,7 @@ impl Editor {
             .view
             .as_ref()
             .and_then(|pages| pages.get(self.page))
-            .is_some_and(|page| Arc::ptr_eq(page.shown(ui.get_page_dark()), &paint.page));
+            .is_some_and(|page| Arc::ptr_eq(&page.shown(dark_look(ui)), &paint.page));
         if !wanted || (cancelled && pixels.is_err()) {
             return true;
         }
@@ -1005,30 +1035,19 @@ impl Editor {
                         .iter()
                         .any(|n| !n.label.is_empty() && n.font_size * fit < 10.),
             );
-            let mut page = if ui.get_page_dark() && page.background_color().is_none() {
-                dark_page(page)
-            } else {
-                page.clone()
+            let look = dark_look(ui).filter(|_| page.background_color().is_none());
+            let pix = match look {
+                Some(look) => dark::picture(page, look, 1536, 840)?,
+                None => rosoom_render::picture(
+                    page,
+                    rosoom_core::picture::PictureOptions {
+                        target: rosoom_core::picture::Background::White,
+                    },
+                    1536,
+                    840,
+                    &rosoom_render::LocalText,
+                )?,
             };
-            if page.background_color().is_none() {
-                page.background = Some(
-                    if ui.get_page_dark() {
-                        "#1b1e24"
-                    } else {
-                        "#ffffff"
-                    }
-                    .into(),
-                );
-            }
-            let pix = rosoom_render::picture(
-                &page,
-                rosoom_core::picture::PictureOptions {
-                    target: rosoom_core::picture::Background::White,
-                },
-                1536,
-                840,
-                &rosoom_render::LocalText,
-            )?;
             ui.set_design_preview(Image::from_rgba8_premultiplied(
                 SharedPixelBuffer::clone_from_slice(pix.data(), pix.width(), pix.height()),
             ));
@@ -1328,14 +1347,14 @@ impl Editor {
             .session
             .shown_page(self.page)
             .fragment(&self.cursor.nodes, None)?;
-        let dark = ui.get_page_dark() && page.background_color().is_none();
-        if dark {
-            page = dark_page(&page);
+        let dark = dark_look(ui).filter(|_| page.background_color().is_none());
+        if let Some(look) = dark {
+            page = dark_page(&page, look);
         }
         page.background = None;
         let mut page = page.lower()?;
-        if dark {
-            dark::readable(&mut page);
+        if let Some(look) = dark {
+            dark::readable(&mut page, look);
         }
         let scale = ui.get_raster_scale().min(2048. / (b.w.max(b.h) + 8.));
         let width = ((b.w + 8.) * scale).ceil() as u32;
@@ -2020,6 +2039,24 @@ fn wire_open(
     });
 }
 
+/// Show the whole address and ask, for a link that is not in the drawing. A
+/// question the window already asks comes first. Either way it comes forward.
+pub(crate) fn ask_to_open(ui: &EditorWindow, url: &str) {
+    let busy = ui.get_dialog_open()
+        || ui.get_confirm_close()
+        || ui.get_asking()
+        || ui.get_update_installing()
+        || !ui.get_save_warning().is_empty();
+    if let Some(url) = web_link(url).filter(|_| !busy) {
+        ui.set_link_prompt(url.into());
+    }
+    use slint::winit_030::WinitWindowAccessor;
+    ui.window().with_winit_window(|window| {
+        window.set_minimized(false);
+        window.focus_window();
+    });
+}
+
 /// Links of a viewed drawing. A click shows the whole address and asks; only
 /// the answer opens it, in the browser. Rosoom itself fetches nothing.
 fn wire_links(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
@@ -2072,6 +2109,7 @@ fn editor_internal(
         0,
     )?;
     install_chrome(&ui);
+    crate::shared::install(&ui);
     ui.set_kubernetes_license(include_str!("../../packaging/KUBERNETES-LICENSE.txt").into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.on_copy_version(|| clipboard::copy_version().is_ok());
@@ -2837,13 +2875,18 @@ mod tests {
             _ => unreachable!(),
         };
         let plain = Viewed::new(page.clone());
-        assert_eq!(plain.shown(false).background, Some([255; 4]));
-        assert_eq!(ink(plain.shown(false)), [0, 0, 0, 255]);
-        assert_eq!(plain.shown(true).background, None);
-        assert!(dark::contrast(ink(plain.shown(true)), dark::PAPER) >= 4.5);
+        assert_eq!(plain.shown(None).background, Some([255; 4]));
+        assert_eq!(ink(&plain.shown(None)), [0, 0, 0, 255]);
+        for look in [1, 2, 3].map(Dark::of) {
+            let dark = plain.shown(Some(look));
+            assert_eq!(dark.background, None);
+            assert!(dark::contrast(ink(&dark), look.paper) >= 4.5);
+            assert!(Arc::ptr_eq(&dark, &plain.shown(Some(look))), "kept");
+        }
         page.background = Some([255, 248, 225, 255]);
         let own = Viewed::new(page);
-        assert!(own.own_look && Arc::ptr_eq(own.shown(true), own.shown(false)));
+        let look = Some(Dark::of(1));
+        assert!(own.own_look && Arc::ptr_eq(&own.shown(look), &own.shown(None)));
     }
 
     #[test]
@@ -2895,8 +2938,8 @@ mod tests {
         let bytes = write::write_drawio(&doc).unwrap();
         let reopened = DiagramSession::from_drawio(bytes.as_bytes()).unwrap();
         let page = &reopened.pages()[0];
-        let preview = dark_page(page);
-        assert_eq!(preview.nodes[0].text_color, [236, 241, 249, 255]);
+        let preview = dark_page(page, Dark::of(1));
+        assert_eq!(preview.nodes[0].text_color, [233, 230, 223, 255]);
         assert_eq!(page.nodes[0].text_color, rosoom_core::INK);
     }
 

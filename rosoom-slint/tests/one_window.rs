@@ -17,6 +17,8 @@ use std::{
 mod view_only;
 use view_only::{LINK, drawing};
 
+include!("support/speak.rs");
+
 const VIEW_EN: &str = "View only: this diagram has parts Rosoom cannot edit.";
 const VIEW_AR: &str = "للعرض فقط: يحتوي هذا المخطط على أجزاء لا يستطيع رسوم تحريرها.";
 
@@ -51,7 +53,7 @@ fn start(file: Option<&Path>) -> EditorWindow {
     let ui = editor(file).unwrap();
     ui.window().set_size(PhysicalSize::new(1360, 840));
     ui.show().unwrap();
-    ui.set_rtl(false);
+    speak(false);
     wait();
     finish_painting(&ui);
     ui
@@ -152,7 +154,7 @@ fn a_drawing_the_editor_cannot_take_is_shown_view_only() {
     assert!(ui.get_dark());
     press(&ui, "Fit to window");
     assert_eq!((ui.get_scale(), ui.get_pan_x()), (fit, 0.));
-    ui.set_rtl(true);
+    speak(true);
     wait();
     assert_eq!(shown(&ui, VIEW_AR).len(), 1);
     press(&ui, "Notes");
@@ -573,7 +575,7 @@ fn a_file_that_cannot_be_read_keeps_the_diagram() {
         ),
         (true, "تعذّر فتح «", "». بقي المخطط الحالي كما هو."),
     ] {
-        ui.set_rtl(rtl);
+        speak(rtl);
         for path in [&bad, &missing] {
             open(&ui, path);
             let name = path.file_name().unwrap().to_str().unwrap();
@@ -656,7 +658,7 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
         "حفظ باسم Ctrl+Shift+S",
     ];
     for (rtl, file, names) in [(false, "File", names), (true, "ملف", arabic)] {
-        ui.set_rtl(rtl);
+        speak(rtl);
         press(&ui, file);
         let found = lines(&ui, &names);
         for pair in found.windows(2) {
@@ -667,7 +669,7 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
         keys(&ui, &[Key::Escape.into()]);
     }
     // Nothing can be saved in a view-only drawing.
-    ui.set_rtl(false);
+    speak(false);
     open(&ui, &dir.file("orders.drawio", drawing(false, "")));
     press(&ui, "File");
     assert_eq!(lines(&ui, &names[..2]).len(), 2);
@@ -746,7 +748,7 @@ fn a_locked_file_opens_for_reading_and_can_be_edited_after_asking() {
     // The next time it asks again, and other files do not have the command.
     open(&ui, &file);
     assert!(ui.get_view_only() && ui.get_file_locked());
-    ui.set_rtl(true);
+    speak(true);
     wait();
     press(&ui, "تحرير");
     press(&ui, "تحرير الملف");

@@ -3,6 +3,8 @@ use rosoom_slint::{Command, EditorWindow, Field, Gesture, editor};
 use slint::{ComponentHandle, Model};
 use std::fs;
 
+include!("support/speak.rs");
+
 fn window() -> EditorWindow {
     // Once per thread, so that one test can open several windows.
     thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
@@ -20,7 +22,7 @@ fn click(ui: &EditorWindow, x: f32, y: f32, shift: bool) {
 #[test]
 fn formatting_warning_follows_output_format_in_both_dialogs() {
     let ui = window();
-    ui.set_rtl(false);
+    speak(false);
     for (export, path, warn) in [
         (false, "save.drawio", true),
         (true, "copy.DrAwIo", true),
@@ -262,7 +264,7 @@ fn import_sample_and_edit_style() {
     let copy = dir.path().join("رسم.drawio");
     fs::copy(&file, &copy).unwrap();
     let imported = editor(Some(&copy)).unwrap();
-    imported.set_rtl(false);
+    speak(false);
     imported.invoke_quick_save(false);
     assert!(imported.get_save_warning().is_empty());
     assert!(imported.get_error().is_empty());
@@ -613,7 +615,7 @@ fn title_bar_reaches_existing_commands() {
     ui.on_launch(move |i| log.borrow_mut().push(format!("launch{i}")));
     let take = || std::mem::take(&mut *actions.borrow_mut());
     for rtl in [true, false] {
-        ui.set_rtl(rtl);
+        speak(rtl);
         let t = |ar: &'static str, en: &'static str| if rtl { ar } else { en };
         // Start from the canvas, like a user returning to the title bar.
         click(&ui, 300., 300., false);
@@ -648,19 +650,18 @@ fn title_bar_reaches_existing_commands() {
         assert_eq!(ui.get_nodes(), nodes + 1, "palette command, rtl={rtl}");
         assert!(!present(&ui, t("اكتب أمرًا…", "Type a command…")));
 
-        // Theme and language pills.
-        let dark = ui.get_dark();
-        press(
-            &ui,
-            t(
-                "تبديل المظهر الداكن والفاتح",
-                "Switch dark and light appearance",
-            ),
-        );
-        assert_eq!(ui.get_dark(), !dark, "theme pill, rtl={rtl}");
-        press(&ui, t("Switch to English", "التبديل إلى العربية"));
-        assert_eq!(ui.get_rtl(), !rtl, "language pill, rtl={rtl}");
-        ui.set_rtl(rtl);
+        // Settings and Help stand where the theme and language buttons were.
+        for old in ["المظهر", "Appearance", "عربي", "English"] {
+            assert!(!present(&ui, old), "{old}, rtl={rtl}");
+        }
+        press(&ui, t("الإعدادات", "Settings"));
+        let settings = maktab_kit::settings::window::<rosoom_slint::SettingsWindow>().unwrap();
+        assert!(settings.window().is_visible(), "gear, rtl={rtl}");
+        settings.hide().unwrap();
+        press(&ui, t("المساعدة", "Help"));
+        let help = maktab_kit::settings::window::<rosoom_slint::HelpWindow>().unwrap();
+        assert!(help.window().is_visible(), "help, rtl={rtl}");
+        help.hide().unwrap();
 
         // The app button opens the suite switcher; a pick goes to launch.
         let app = t(
@@ -788,7 +789,7 @@ fn save_corpus_round_trip_or_warning() {
                 println!("refused {name}");
                 continue;
             };
-            ui.set_rtl(false);
+            speak(false);
             ui.invoke_quick_save(false);
             let warning = ui.get_save_warning();
             if matches!(
@@ -871,7 +872,7 @@ fn only_warn_when_edited_formatting_would_be_lost() {
     let bytes = br#"<mxfile custom="data"><diagram name="Plan"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="&lt;b&gt;Risk&lt;/b&gt; tail" style="html=1;"><mxGeometry x="100" y="100" width="90" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
     fs::write(&path, bytes).unwrap();
     let ui = editor(Some(&path)).unwrap();
-    ui.set_rtl(false);
+    speak(false);
     ui.invoke_quick_save(false);
     assert!(ui.get_save_warning().is_empty() && ui.get_error().is_empty());
     let baseline = fs::read_to_string(&path).unwrap();
@@ -882,7 +883,7 @@ fn only_warn_when_edited_formatting_would_be_lost() {
     ui.invoke_quick_save(false);
     assert!(ui.get_save_warning().contains("formatting"));
     assert!(ui.get_dirty());
-    ui.set_rtl(true);
+    speak(true);
     ui.invoke_quick_save(false);
     assert!(ui.get_save_warning().contains("تنسيقه"));
     assert_eq!(fs::read_to_string(&path).unwrap(), baseline);
@@ -1198,7 +1199,7 @@ fn only_official_logos_ignore_rotation_in_a_mixed_selection() {
 fn arrange_and_theme_commands_preview_cancel_and_undo() {
     use slint::platform::Key;
     let ui = window();
-    ui.set_rtl(false);
+    speak(false);
     let key = |k: Key| keys(&ui, &String::from(char::from(k)));
     run_command(&ui, "arrange", true);
     assert!(ui.get_design_open() && ui.get_design_message().contains("Nothing to arrange"));
@@ -1237,7 +1238,7 @@ fn arrange_and_theme_commands_preview_cancel_and_undo() {
         ui.invoke_command(Command::Undo);
         assert_eq!(initial, save(&format!("undo-{theme}.drawio")));
     }
-    ui.set_rtl(true);
+    speak(true);
     run_command(&ui, "ترتيب الأشكال", true);
     assert!(ui.get_design_open());
     assert_eq!(ui.get_design_index(), 1);
@@ -1251,7 +1252,7 @@ fn arrange_and_theme_commands_preview_cancel_and_undo() {
 #[test]
 fn template_picker_preserves_unsaved_changes_until_confirmed() {
     let ui = window();
-    ui.set_rtl(false);
+    speak(false);
     ui.invoke_insert(0);
     ui.invoke_open_templates();
     assert!(ui.get_templates_open());
@@ -1267,7 +1268,7 @@ fn template_picker_preserves_unsaved_changes_until_confirmed() {
     ui.invoke_choose_template(hybrid.index, true);
     assert!(!ui.get_templates_open() && ui.get_dirty() && !ui.get_can_undo());
     assert!(ui.get_doc_name().is_empty());
-    ui.set_rtl(true);
+    speak(true);
     ui.invoke_open_templates();
     ui.invoke_search_templates("pipeline".into(), 1);
     let c = ui.get_template_cards().row_data(0).unwrap();
@@ -1283,7 +1284,7 @@ fn shape_library_search_insert_drop_and_recent() {
         platform::{Key, PointerEventButton, WindowEvent},
     };
     let ui = window();
-    ui.set_rtl(false);
+    speak(false);
     ui.window().set_size(LogicalSize::new(1440., 900.));
     press(&ui, "All shapes");
     let count = rosoom_core::panel::search("", None, &[], &[]).len();
@@ -1315,7 +1316,7 @@ fn shape_library_search_insert_drop_and_recent() {
     assert!((n.top + n.h / 2. - (position.y - ui.get_sheet_y()) / ui.get_scale()).abs() < 1.);
     ui.invoke_command(Command::Undo);
     assert_eq!(ui.get_nodes(), 1);
-    ui.set_rtl(true);
+    speak(true);
     press(&ui, "البحث في الأشكال");
     keys(&ui, "circle");
     assert_eq!(
@@ -1354,13 +1355,13 @@ fn a_new_shape_has_its_own_size_and_name() {
         ("actor", 60., 80., "Person", "شخص"),
         ("line", 160., 10., "Straight line", "خط مستقيم"),
     ] {
-        ui.set_rtl(false);
+        speak(false);
         ui.invoke_place_shape(key.into(), false, 0., 0.);
         let s = ui.get_selection();
         assert_eq!((s.w, s.h), (w, h), "{key}");
         assert_eq!(s.resource_type.as_str(), en);
         ui.invoke_command(Command::Undo);
-        ui.set_rtl(true);
+        speak(true);
         ui.invoke_place_shape(key.into(), true, 300., 200.);
         let s = ui.get_selection();
         assert_eq!((s.w, s.h), (w, h), "{key}");
@@ -1505,7 +1506,7 @@ fn rotation_is_unavailable_for_mixed_groups() {
 #[test]
 fn open_template_from_shape_catalog_then_return_to_cloud() {
     let ui = window();
-    ui.set_rtl(false);
+    speak(false);
     ui.window().set_size(slint::LogicalSize::new(1440., 900.));
     press(&ui, "All shapes");
     assert!(ui.get_library_open() && ui.get_cloud_open());
@@ -1530,7 +1531,7 @@ fn open_template_from_shape_catalog_then_return_to_cloud() {
 #[test]
 fn planning_starters_are_searchable_in_both_languages() {
     let ui = window();
-    ui.set_rtl(true);
+    speak(true);
     ui.invoke_open_templates();
     assert!(ui.get_has_planning());
     let titles = |group| {
@@ -1599,7 +1600,7 @@ fn ctrl_s_saves_in_place_and_the_question_keeps_the_keyboard() {
             fs::copy(&first, &path).unwrap();
         }
         let ui = editor(Some(&path)).unwrap();
-        ui.set_rtl(false);
+        speak(false);
         ui.show().unwrap();
         ui.invoke_insert(1);
         // The same key on an Arabic keyboard.
