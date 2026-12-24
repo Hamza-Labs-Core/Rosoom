@@ -9,6 +9,8 @@ use std::{
 pub(crate) mod drawio;
 pub(crate) mod office;
 pub(crate) mod svg;
+mod visio;
+mod weight;
 const MAX: usize = 8 * 1024 * 1024;
 pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
 fn xml(s: &str) -> Result<Xml<'_>> {
@@ -54,6 +56,10 @@ fn document_xml(s: &str) -> Result<Xml<'_>> {
     Ok(d)
 }
 fn parse_xml(s: &str) -> Result<Xml<'_>> {
+    ensure!(
+        weight::can_be_parsed(s),
+        "too many XML attributes or namespaces"
+    );
     let d = Xml::parse_with_options(
         s,
         roxmltree::ParsingOptions {
@@ -217,7 +223,9 @@ pub(crate) fn parse_cached(
         bytes.len() <= crate::MAX_DOCUMENT_BYTES,
         crate::FILE_TOO_LARGE
     );
-    if bytes.starts_with(b"PK") || bytes.starts_with(b"\x89PNG") {
+    // A package can be as large as any other file: only what is needed of it
+    // is unpacked.
+    if bytes.starts_with(b"\x89PNG") {
         ensure!(bytes.len() <= MAX, "attachment too large");
     }
     let mut d = Document::default();
@@ -246,7 +254,7 @@ pub(crate) fn parse_cached(
                 office::drawing(&mut d, root)?
             }
             "document-content" => office::odf(&mut d, root)?,
-            "PageContents" => office::visio(&mut d, root, "Page")?,
+            "PageContents" => visio::part(&mut d, root, "Page")?,
             _ => bail!("unsupported drawing"),
         }
     }

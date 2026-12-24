@@ -45,6 +45,7 @@ mod table;
 #[path = "templates.rs"]
 mod templates;
 mod unsaved;
+mod unshown;
 mod writing;
 
 /// This app in the Maktab suite.
@@ -485,6 +486,8 @@ struct Viewed {
     page: Arc<rosoom_core::Page>,
     /// It has a background of its own, so it stays as it is.
     own_look: bool,
+    /// What it leaves out, in English and in Arabic.
+    unshown: [String; 2],
     /// As it was last shown on a dark page, and on which.
     dark: std::cell::RefCell<Option<(Dark, Arc<rosoom_core::Page>)>>,
 }
@@ -496,6 +499,7 @@ impl Viewed {
         Self {
             page: Arc::new(page),
             own_look,
+            unshown: Default::default(),
             dark: Default::default(),
         }
     }
@@ -931,6 +935,13 @@ impl Editor {
             }
         }
         self.page = target;
+        let [en, ar] = self
+            .view
+            .as_ref()
+            .map(|pages| pages[target].unshown.clone())
+            .unwrap_or_default();
+        ui.set_unshown(en.into());
+        ui.set_unshown_ar(ar.into());
         ui.set_page_own_look(self.has_own_look(target));
         ui.set_page(target as i32);
         ui.set_doc_width(size.0.max(1.));
@@ -1914,8 +1925,10 @@ fn page_error(rtl: bool) -> &'static str {
 
 /// Why a file was not opened, for the person who chose it.
 fn open_error(error: &anyhow::Error, path: &Path, rtl: bool) -> String {
-    if error.to_string() == rosoom_core::FILE_TOO_LARGE
-        && let Some((en, ar)) = rosoom_core::FILE_TOO_LARGE.split_once(" / ")
+    let error = error.to_string();
+    let limits = [rosoom_core::FILE_TOO_LARGE, rosoom_core::TOO_MANY_PARTS];
+    if limits.contains(&error.as_str())
+        && let Some((en, ar)) = error.split_once(" / ")
     {
         return if rtl { ar } else { en }.into();
     }
@@ -2033,12 +2046,18 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) ->
         ui.set_can_replace(saving::replaceable(file));
         return Ok(());
     };
-    let pages = match rosoom_core::parse(&bytes) {
-        Ok(doc) if !doc.pages.is_empty() => doc.pages,
+    let (pages, unshown) = match rosoom_core::parse(&bytes) {
+        Ok(doc) if !doc.pages.is_empty() => (doc.pages, doc.unshown),
         _ => return Err(error),
     };
     tracing::warn!(%error, "the editor cannot take this drawing; showing it");
-    let pages = pages.into_iter().map(Viewed::new);
+    let pages = pages.into_iter().enumerate().map(|(at, page)| {
+        let parts: Vec<_> = unshown.iter().filter(|part| part.page == at).collect();
+        Viewed {
+            unshown: [false, true].map(|rtl| unshown::line(&parts, rtl)),
+            ..Viewed::new(page)
+        }
+    });
     let stand_in = DiagramSession::new_blank(1., 1.)?;
     replace_document(ui, editor, stand_in, Some(pages.collect()), Some(file))?;
     ui.set_file_locked(locked);
