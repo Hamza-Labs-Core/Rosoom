@@ -182,7 +182,7 @@ fn style(key: &str) -> String {
         "swimlane" => return "swimlane;startSize=23;container=1;whiteSpace=wrap;".into(),
         // Placed as a title with lanes of its own. This is its picture.
         "pool" => return "swimlane;startSize=12;horizontal=0;container=1;whiteSpace=wrap;".into(),
-        "poolVertical" => return "swimlane;startSize=12;container=1;whiteSpace=wrap;".into(),
+        "poolVertical" => return "swimlane;startSize=16;container=1;whiteSpace=wrap;".into(),
         "star" => return "shape=mxgraph.basic.star;whiteSpace=wrap;".into(),
         "partialRectangle" => "left=0;right=0;",
         "cube" => "boundedLbl=1;darkOpacity=0.05;darkOpacity2=0.1;",
