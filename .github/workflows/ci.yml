@@ -318,3 +318,8 @@ jobs:
             done
           done | tee "$RUNNER_TEMP/speed.txt"
           { echo '```'; cat "$RUNNER_TEMP/speed.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare
+        run: |
+          set -o pipefail
+          python3 tools/speed/test_connectors.py
+          python3 tools/speed/connectors.py "$RUNNER_TEMP/speed.txt" | tee -a "$GITHUB_STEP_SUMMARY"
