@@ -138,6 +138,24 @@ impl DiagramPage {
         }
     }
 
+    /// Whether `hidden` has this shape, without looking at all the others.
+    pub(crate) fn is_hidden(&self, node: &DiagramNode) -> bool {
+        if node.state.hidden || self.layers[node.layer].hidden {
+            return true;
+        }
+        let mut next = node.group_id;
+        for _ in 0..=64 {
+            let Some(around) = next.and_then(|id| self.nodes.iter().find(|n| n.id == id)) else {
+                return false;
+            };
+            if around.state.hidden || around.state.folded() || around.frame == Some(true) {
+                return true;
+            }
+            next = around.group_id;
+        }
+        false
+    }
+
     /// Lock what is in a locked shape with it, and nothing else.
     pub(crate) fn relock(&mut self) {
         if !self.nodes.iter().any(|n| n.state.locked || n.locked)
@@ -270,7 +288,8 @@ impl DiagramPage {
     }
 
     /// A lane in something folded, or on a hidden layer, waits until that is seen:
-    /// only then its pool can make room.
+    /// only then its pool can make room. One in a locked pool waits until that is
+    /// unlocked.
     fn can_show(&self, n: &DiagramNode) -> bool {
         if !n.state.hidden || self.layers[n.layer].locked {
             return false;
@@ -286,7 +305,7 @@ impl DiagramPage {
             let Some(around) = next.and_then(|id| self.nodes.iter().find(|n| n.id == id)) else {
                 break;
             };
-            if around.state.folded() || around.frame == Some(true) {
+            if around.locked || around.state.folded() || around.frame == Some(true) {
                 return false;
             }
             next = around.group_id;

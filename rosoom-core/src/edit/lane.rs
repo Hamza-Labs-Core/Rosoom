@@ -163,7 +163,8 @@ impl DiagramPage {
         if !down {
             return !inside.any(lane);
         }
-        if style("container") == Some("1") && style("collapsible") == Some("0") {
+        // No list that draw.io makes is a container without the marks of a list.
+        if style("container") == Some("1") {
             // Rows fill the width.
             let width = self.pool_room(n.id).map_or(n.bounds.w, |b| b.w);
             return !inside.any(|c| lane(c) || c.bounds.w >= width - 1.);
@@ -184,7 +185,6 @@ impl DiagramPage {
         if empty && !is_list_style(&n.source_style) && !self.is_empty_pool(n) {
             let mut style = self.nodes[at].source_style.to_string();
             set_style(&mut style, "container", Some("1"));
-            set_style(&mut style, "collapsible", Some("0"));
             self.nodes[at].source_style = style.into();
         }
     }
@@ -470,10 +470,12 @@ impl DiagramPage {
     ) -> Result<Self> {
         let stack: Vec<u64> = lanes.iter().map(|l| l.0).collect();
         let on = self.riders(part.pool, &stack);
-        self.laid_with(part, start, lanes, &on, (longer, wider))
+        self.laid_with(part, start, lanes, &on, (longer, wider), false)
     }
 
-    /// The same, when it is known already which shapes lie `on` the lanes.
+    /// The same, when it is known already which shapes lie `on` the lanes. To
+    /// `keep` the lanes beside a pool that gets narrower leaves room next to it,
+    /// so that all is as before when it gets its size back.
     fn laid_with(
         &self,
         mut part: PoolPart,
@@ -481,6 +483,7 @@ impl DiagramPage {
         lanes: &[(u64, f32)],
         on: &[(usize, u64)],
         (longer, wider): (f32, f32),
+        keep: bool,
     ) -> Result<Self> {
         let mut page = self.placed(part, start, lanes, on, (longer, wider), None)?;
         for _ in 0..64 {
@@ -497,7 +500,22 @@ impl DiagramPage {
             let stack = self.stack_of(outer.pool);
             let on = self.riders(outer.pool, &stack);
             let (start, lanes) = page.sizes_of(&stack, outer)?;
-            let more = (more(outer.down), more(!outer.down));
+            // How wide the lanes around it are. It can be narrower itself.
+            let width = |id: u64| {
+                let b = self.boxed(id).map(|n| n.bounds);
+                b.map_or(0., |b| along(b, !outer.down).1)
+            };
+            let room = self.pool_room(outer.pool).context("pool")?;
+            let full = stack.iter().map(|id| width(*id));
+            let full = full.fold(along(room, !outer.down).1, f32::max);
+            let wider = if more(!outer.down) > 0. {
+                (along(now, !outer.down).1 - full).max(0.)
+            } else if keep || width(inner) < full - 0.5 {
+                0.
+            } else {
+                more(!outer.down)
+            };
+            let more = (more(outer.down), wider);
             page = page.placed(outer, start, &lanes, &on, more, Some(inner))?;
             part = outer;
         }
@@ -613,7 +631,7 @@ impl DiagramPage {
     /// parts of it, as if they were dropped there. When the lanes close up they
     /// would lie on another one.
     pub(super) fn adopt(&mut self, lane: u64) {
-        let containers = self.containers(&self.hidden());
+        let containers = self.containers();
         let mut joined = HashMap::new();
         for id in self.pool_path(lane) {
             let Some(part) = self.pool_part(id).filter(|p| p.lane.is_some()) else {
@@ -665,7 +683,9 @@ impl DiagramPage {
             n.context("lane")?.state.hidden = true;
             // Without lanes the pool keeps its size.
             if !page.pool_lanes(part.pool).is_empty() {
-                page = page.laid(part, start, &lanes, -shorter, 0.)?;
+                let stack: Vec<u64> = lanes.iter().map(|l| l.0).collect();
+                let on = page.riders(part.pool, &stack);
+                page = page.laid_with(part, start, &lanes, &on, (-shorter, 0.), true)?;
             }
         }
         Ok(page)
@@ -698,7 +718,7 @@ impl DiagramPage {
         let room = self.pool_room(pool).context("pool")?;
         let gap = self.lane_gap(pool);
         let there = self.pool_lanes(pool);
-        let (start, mut lanes, side) = match there.first() {
+        let (mut start, mut lanes, side) = match there.first() {
             Some(first) => {
                 let (start, lanes) = self.lane_sizes(part)?;
                 (start, lanes, self.boxed(*first).context("lane")?.bounds)
@@ -737,14 +757,17 @@ impl DiagramPage {
             longer += len + gap;
         }
         if there.is_empty() {
-            // The pool has kept its size. The last lane fills it.
-            longer -= gap + along(room, down).1;
-            if let Some(last) = lanes.last_mut().filter(|_| longer < 0.) {
-                last.1 -= longer;
-                longer = 0.;
+            // The pool has kept its size, with any room there was beside the lanes.
+            let (from, len) = along(room, down);
+            let long = longer - gap;
+            let first = lanes.first().and_then(|l| self.boxed(l.0));
+            let at = first.map_or(from, |n| along(n.bounds, down).0);
+            if at >= from && at + long <= from + len {
+                start = at;
             }
+            longer = (long - len).max(0.);
         }
-        page.laid_with(part, start, &lanes, &on, (longer, 0.))
+        page.laid_with(part, start, &lanes, &on, (longer, 0.), true)
     }
 
     /// This page with these loose lanes at this place in the pool.
@@ -864,7 +887,10 @@ impl DiagramPage {
         let own = lanes.iter_mut().find(|l| l.0 == id).context("lane")?;
         let longer = along(b, part.down).1 - own.1;
         own.1 += longer;
-        self.laid(part, start, &lanes, longer, 0.).map(Some)
+        let stack: Vec<u64> = lanes.iter().map(|l| l.0).collect();
+        let on = self.riders(part.pool, &stack);
+        self.laid_with(part, start, &lanes, &on, (longer, 0.), true)
+            .map(Some)
     }
 
     /// Which place a lane takes when it is let go this much farther. It passes

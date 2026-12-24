@@ -362,7 +362,7 @@ impl DiagramSession {
             .map(|n| (n.id, n.bounds))
             .collect();
         ensure!(positions.len() == moving.len(), "missing selection");
-        let containers = p.containers(&p.hidden());
+        let containers = p.containers();
         let mut delta = Movement::default();
         let mut moves = HashMap::new();
         for (i, n) in p

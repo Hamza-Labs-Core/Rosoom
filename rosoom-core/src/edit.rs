@@ -2767,16 +2767,24 @@ impl DiagramPage {
         self.container_except(b, layer, &HashSet::new())
     }
     fn container_except(&self, b: Box2, layer: usize, excluded: &HashSet<u64>) -> Option<u64> {
-        self.container_among(&self.containers(&self.hidden()), b, layer, excluded)
+        self.container_among(&self.containers(), b, layer, excluded)
     }
     /// Where the shapes are that others can be dropped in. Work this out once for
     /// a move, however many shapes it moves.
-    fn containers(&self, hidden: &HashSet<u64>) -> Vec<usize> {
+    fn containers(&self) -> Vec<usize> {
         let nodes = self.nodes.iter().enumerate();
-        nodes
-            .filter(|(_, n)| n.takes_shapes() && !hidden.contains(&n.id))
+        let mut found: Vec<usize> = nodes
+            .filter(|(_, n)| n.takes_shapes())
             .map(|(i, _)| i)
-            .collect()
+            .collect();
+        // Looking at every shape pays only for many of them.
+        if found.len() > 4 {
+            let hidden = self.hidden();
+            found.retain(|&i| !hidden.contains(&self.nodes[i].id));
+        } else {
+            found.retain(|&i| !self.is_hidden(&self.nodes[i]));
+        }
+        found
     }
     fn container_among(
         &self,
@@ -2871,8 +2879,7 @@ impl DiagramPage {
             delta.nodes.push((index, next, None, None));
             return Ok(delta);
         }
-        let hidden = self.hidden();
-        if hidden.contains(&root.id) {
+        if self.is_hidden(root) {
             return Ok(delta);
         }
         let children = self.below(vec![root.id]);
@@ -2882,7 +2889,7 @@ impl DiagramPage {
         {
             root.group_id
         } else {
-            self.container_among(&self.containers(&hidden), next, root.layer, &children)
+            self.container_among(&self.containers(), next, root.layer, &children)
         };
         let local = root.local_after_move(next, parent);
         delta.nodes.push((index, next, parent, local));
@@ -3034,7 +3041,7 @@ impl DiagramPage {
                 moves.insert(n.id, (dx, dy));
             }
         }
-        let containers = self.containers(&hidden);
+        let containers = self.containers();
         for &(i, _) in proposed {
             let n = &page.nodes[i];
             if hidden.contains(&n.id) {

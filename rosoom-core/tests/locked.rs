@@ -747,3 +747,118 @@ fn the_lanes_of_a_new_pool_fold() {
         assert_eq!(now, before);
     }
 }
+
+const STACK: &str = "swimlane;startSize=20;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
+const LANE: &str = "swimlane;startSize=30;horizontal=0;";
+
+#[test]
+fn a_pool_in_a_pool_comes_back_as_it_was() {
+    let outer = STACK.replace("horizontalStack=0;", "");
+    let two = [
+        shape("outer", "1", "", &outer, [40, 40, 600, 340]),
+        shape("x", "outer", "", STACK, [0, 20, 300, 320]),
+        shape("a", "x", "", LANE, [0, 20, 300, 100]),
+        shape("b", "x", "", LANE, [0, 120, 300, 200]),
+        shape("y", "outer", "", STACK, [300, 20, 300, 320]),
+        shape("c", "y", "", LANE, [0, 20, 300, 200]),
+        shape("d", "y", "", LANE, [0, 220, 300, 100]),
+        shape("low", "d", "", "", [60, 50, 80, 50]),
+    ];
+    // Also when there is nothing beside it.
+    let one = two[..4].to_vec();
+    for cells in [two.to_vec(), one] {
+        for name in ["a", "b"] {
+            for fold in [false, true] {
+                let mut s = open(&file(&cells));
+                let before = places(&s);
+                let lane = id(&s, name);
+                if fold {
+                    s.fold(0, lane, true).unwrap();
+                } else {
+                    s.hide(0, &[lane], &[]).unwrap();
+                }
+                assert!(node(&s, "x").bounds.h < 320.);
+                assert_eq!(node(&s, "outer").bounds, before_of(&before, "outer"));
+                for n in ["y", "c", "d", "low"].iter().filter(|_| cells.len() > 4) {
+                    assert_eq!(node(&s, n).bounds, before_of(&before, n), "{n}");
+                }
+                // It is the same after a save.
+                let mut s = open(&write_drawio(&s).unwrap());
+                if fold {
+                    let lane = id(&s, name);
+                    s.fold(0, lane, false).unwrap();
+                } else {
+                    s.show_hidden(0).unwrap();
+                }
+                assert_eq!(places(&s), before, "{name}, fold: {fold}");
+            }
+        }
+    }
+}
+
+fn before_of(places: &[(String, Box2)], label: &str) -> Box2 {
+    places.iter().find(|p| p.0 == label).unwrap().1
+}
+
+#[test]
+fn the_only_lane_keeps_its_size_when_it_is_shown_again() {
+    // At the start of the pool, and with room before it.
+    for y in [20, 60] {
+        let mut s = open(&file(&[
+            shape("pool", "1", "", STACK, [40, 40, 600, 220]),
+            shape("one", "pool", "", LANE, [0, y, 600, 150]),
+        ]));
+        let before = places(&s);
+        let one = id(&s, "one");
+        s.hide(0, &[one], &[]).unwrap();
+        s.show_hidden(0).unwrap();
+        assert_eq!(places(&s), before, "{y}");
+    }
+}
+
+#[test]
+fn a_locked_pool_does_not_make_room_for_a_hidden_lane() {
+    let locked = format!("{STACK}{LOCK}");
+    let mut s = open(&file(&[
+        shape("pool", "1", "", &locked, [40, 40, 600, 170]),
+        shape("one", "pool", "", LANE, [0, 20, 600, 150]),
+        shape("two", "pool", r#"visible="0""#, LANE, [0, 170, 600, 150]),
+        shape("gone", "1", r#"visible="0""#, "", [700, 40, 100, 60]),
+    ]));
+    let (whole, before) = (id(&s, "pool"), places(&s));
+    assert_eq!(s.pages()[0].hidden_cells(), 1);
+    s.show_hidden(0).unwrap();
+    assert_eq!(places(&s), before);
+    assert_eq!(seen(&s), ["gone", "one", "pool"]);
+    s.lock(0, &[whole], &[], false).unwrap();
+    s.show_hidden(0).unwrap();
+    assert_eq!(node(&s, "pool").bounds.h, 320.);
+}
+
+#[test]
+fn an_emptied_pool_is_still_a_pool_that_folds() {
+    let mut s = DiagramSession::new_blank(800., 480.).unwrap();
+    let text = PoolText {
+        title: "Order",
+        lanes: &["Sales"],
+        down: true,
+        rtl: false,
+    };
+    let whole = s.insert_pool(0, 0, (80., 40.), &text).unwrap();
+    let lanes = s.pages()[0].pool_lanes(whole);
+    s.remove_selection(0, &lanes).unwrap();
+    let mut s = open(&write_drawio(&s).unwrap());
+    let whole = id(&s, "Order");
+    assert!(s.pages()[0].pool_part(whole).is_some());
+    s.add_lane(0, whole, true, "new").unwrap();
+    let new = id(&s, "new");
+    assert_eq!(s.pages()[0].folding(new), Some(false));
+    assert_eq!(s.pages()[0].folding(whole), Some(false));
+
+    // As draw.io leaves a new pool without its lane.
+    let style = "swimlane;startSize=32;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontal=1;horizontalStack=0;container=1;";
+    let s = open(&file(&[shape("Order", "1", "", style, [40, 40, 640, 152])]));
+    let part = s.pages()[0].pool_part(id(&s, "Order"));
+    assert!(part.is_some_and(|p| p.lane.is_none() && p.down));
+    assert!(s.pages()[0].table_part(id(&s, "Order")).is_none());
+}
