@@ -4448,8 +4448,8 @@ mod tests {
 mod arrange;
 mod caption;
 mod connect;
-pub(crate) mod links;
 pub(crate) mod lane;
+pub(crate) mod links;
 mod look;
 mod next;
 mod orth;
