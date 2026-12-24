@@ -28,7 +28,16 @@ fn row(found: &Found, pages: &[DiagramPage], rtl: bool) -> FoundRow {
         .into()
     };
     let detail = found.entry.as_ref();
-    let detail = detail.map(|(name, value)| format!("{}: {}", line(name), line(value)));
+    let detail = detail.map(|(name, value)| {
+        // Both keep their own directions, so the line needs one: the name's, or
+        // an Arabic name would come after its value.
+        let right = match super::data::side(name) {
+            0 => rtl,
+            side => side > 0,
+        };
+        let mark = if right { "\u{200f}" } else { "" };
+        format!("{mark}{}: {}", line(name), line(value))
+    });
     FoundRow {
         key: format!("{} {}", found.page, found.id).into(),
         title: title.into(),
@@ -244,8 +253,22 @@ mod tests {
         let shown = row(&found, session.pages(), false);
         assert_eq!(shown.key, "0 7");
         assert_eq!(shown.title, "\u{2068}File server\u{2069}");
-        let detail = "\u{2068}المالك\u{2069}: \u{2068}منى\u{2069}";
+        // It begins at the right with the name.
+        let detail = "\u{200f}\u{2068}المالك\u{2069}: \u{2068}منى\u{2069}";
         assert_eq!(shown.detail, detail);
+        for (name, rtl, begins) in [
+            ("owner", true, "\u{2068}owner"),
+            ("7", true, "\u{200f}\u{2068}7"),
+            ("7", false, "\u{2068}7"),
+        ] {
+            let entry = Some((name.into(), "منى".into()));
+            let found = Found {
+                entry,
+                ..found.clone()
+            };
+            let shown = row(&found, session.pages(), rtl);
+            assert!(shown.detail.starts_with(begins), "{:?}", shown.detail);
+        }
         assert_eq!(shown.page, "", "there is only one page");
         assert!(line(&"x".repeat(9000)).len() < 300);
     }

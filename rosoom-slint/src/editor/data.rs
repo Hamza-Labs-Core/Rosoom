@@ -31,7 +31,7 @@ pub(super) fn shown(file: Option<&Path>) -> rosoom_core::Shown {
 }
 
 /// Where a text begins: 1 at the right, -1 at the left, 0 without any letter.
-fn side(text: &str) -> i32 {
+pub(super) fn side(text: &str) -> i32 {
     match (label_rtl(None, text), text.chars().any(char::is_alphabetic)) {
         (true, _) => 1,
         (false, true) => -1,
