@@ -1170,3 +1170,121 @@ fn a_pool_without_lanes_is_still_a_pool() {
     assert_eq!(page(&s).pool_part(id), None);
     assert!(page(&s).table_part(id).is_some());
 }
+
+/// A pool with a pool in it, and a lane below that one, which is `more` lower.
+fn with_inner(cells: &str, more: i32) -> DiagramSession {
+    let stack = "childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
+    let cell = |id: &str, parent: &str, style: &str, y: i32, h: i32| {
+        format!(
+            r#"<mxCell id="{id}" value="{id}" style="swimlane;startSize=32;{style}" vertex="1" parent="{parent}"><mxGeometry x="0" y="{y}" width="640" height="{h}" as="geometry"/></mxCell>"#
+        )
+    };
+    let file = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}{}{}{}{cells}</root></mxGraphModel>"#,
+        cell("outer", "1", stack, 0, 424 + more),
+        cell("inner", "outer", stack, 32, 272),
+        cell("a", "inner", "horizontal=0;", 32, 120),
+        cell("b", "inner", "horizontal=0;", 152, 120),
+        cell("B", "outer", "horizontal=0;", 304 + more, 120),
+    );
+    DiagramSession::from_drawio(file.as_bytes()).unwrap()
+}
+
+#[test]
+fn a_pool_in_a_pool_that_grows_takes_the_shapes_below_it_along() {
+    let own = |y| plain("own", "outer", [60, y, 80, 40]);
+    let strip = plain("strip", "outer", [0, 304, 640, 40]);
+    for (cells, more, moving) in [
+        (own(330), 0, &["B", "own"][..]),
+        (strip + &own(370), 40, &["strip", "B", "own"][..]),
+    ] {
+        let mut s = with_inner(&cells, more);
+        let before = page(&s).clone();
+        let old = |id| before.nodes.iter().find(|n| n.id == id).unwrap().bounds;
+        let b = named(&s, "b");
+        for higher in [false, true] {
+            if higher {
+                let now = node(&s, b).bounds;
+                let next = Box2 { h: 240., ..now };
+                s.resize_node(0, b, next).unwrap();
+            } else {
+                s.add_lane(0, b, true, "new").unwrap();
+            }
+            for name in moving {
+                let id = named(&s, name);
+                let was = old(id);
+                let y = was.y + 120.;
+                assert_eq!(node(&s, id).bounds, Box2 { y, ..was }, "{name}");
+            }
+            let [outer, last] = ["outer", "B"].map(|n| node(&s, named(&s, n)).bounds);
+            assert_eq!(outer.y + outer.h, last.y + last.h);
+            s.undo();
+            assert_eq!(*page(&s), before);
+        }
+        // Wider: what fills the pool still does.
+        let outer = named(&s, "outer");
+        let was = node(&s, outer).bounds;
+        let now = node(&s, b).bounds;
+        s.resize_node(0, b, Box2 { w: 700., ..now }).unwrap();
+        for name in moving.iter().filter(|n| **n != "own") {
+            assert_eq!(node(&s, named(&s, name)).bounds.w, 700., "{name}");
+        }
+        assert_eq!(node(&s, outer).bounds, Box2 { w: 700., ..was });
+    }
+}
+
+#[test]
+fn no_shape_ends_up_outside_when_a_lane_goes() {
+    // It lies on the last lane.
+    let mut s = with_loose(&plain("own", "p", [60, 300, 80, 40]), 0);
+    let [pool, a, b, c, own] = ["p", "A", "B", "C", "own"].map(|n| named(&s, n));
+    let place = node(&s, own).bounds;
+    let copy = page(&s).clipboard_xml(&[a], None).unwrap();
+    let copy = DiagramSession::from_drawio(copy.as_bytes()).unwrap();
+    let covered = |s: &DiagramSession| {
+        assert_eq!(node(s, own).bounds, place);
+        let end = node(s, pool).bounds;
+        assert_eq!(end.y + end.h, place.y + place.h);
+        check(s, pool, true);
+    };
+    s.remove_selection(0, &[c]).unwrap();
+    covered(&s);
+    s.undo();
+    // A pasted lane is only 120 high.
+    s.remove_selection(0, &[a, b, c]).unwrap();
+    s.paste_in_pool(0, pool, page(&copy)).unwrap().unwrap();
+    covered(&s);
+}
+
+#[test]
+fn text_in_the_title_or_below_a_pool_is_no_lane() {
+    let cells = plain("top", "p", [0, 0, 640, 30]) + &plain("below", "p", [0, 400, 640, 30]);
+    let mut s = with_loose(&cells, 0);
+    let ids = ["top", "below", "A"].map(|n| named(&s, n));
+    let old = ids.map(|id| node(&s, id).bounds);
+    s.move_lane(0, ids[2], 2).unwrap();
+    assert_eq!(node(&s, ids[0]).bounds, old[0]);
+    assert_eq!(node(&s, ids[1]).bounds, old[1]);
+    let pool = named(&s, "p");
+    check(&s, pool, true);
+    // Nor does it keep the pool from getting shorter.
+    s.remove_selection(0, &[ids[2]]).unwrap();
+    check(&s, pool, true);
+    assert_eq!(node(&s, pool).bounds.h, 272.);
+}
+
+#[test]
+fn a_list_without_rows_or_with_narrow_ones_is_no_pool() {
+    let list = |rows: &str| {
+        let file = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="c" value="c" style="swimlane;childLayout=stackLayout;horizontal=1;startSize=26;horizontalStack=0;resizeParent=1;" vertex="1" parent="1"><mxGeometry width="140" height="78" as="geometry"/></mxCell>{rows}</root></mxGraphModel>"#
+        );
+        DiagramSession::from_drawio(file.as_bytes()).unwrap()
+    };
+    for rows in [String::new(), plain("row", "c", [0, 26, 100, 26])] {
+        let s = list(&rows);
+        let id = named(&s, "c");
+        assert_eq!(page(&s).pool_part(id), None);
+        assert!(page(&s).table_part(id).is_some_and(|p| p.row.is_none()));
+    }
+}
