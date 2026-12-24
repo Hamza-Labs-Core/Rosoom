@@ -1351,6 +1351,92 @@ fn selection_tools() {
 }
 
 #[test]
+#[ignore = "writes style previews; set ROSOOM_SHOTS"]
+fn style_states() {
+    use rosoom_slint::Command;
+    use slint::platform::PointerEventButton;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [
+        ("en", false, "Contract_approval.drawio"),
+        ("ar", true, "اعتماد_العقود.drawio"),
+    ] {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+            if !dark {
+                file.push("light");
+            }
+            let ui = editor(Some(&file.join(name))).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            speak(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-style-{state}-{theme}.png")),
+                );
+            };
+            let send = |event| ui.window().dispatch_event(event);
+            let find = |en: &str, ar: &str| {
+                ElementHandle::find_by_accessible_label(&ui, if rtl { ar } else { en })
+                    .find(|e| e.size().width > 0.)
+                    .unwrap_or_else(|| panic!("no {en}"))
+            };
+            let shape = (if rtl { 816. } else { 194. }, 100.);
+            ui.invoke_pointer(Gesture::Down, shape.0, shape.1, false);
+            ui.invoke_pointer(Gesture::Up, shape.0, shape.1, false);
+            assert!(ui.get_selection().can_edit_style);
+            ui.invoke_command(Command::CopyStyle);
+            ui.invoke_command(Command::DefaultStyle);
+            assert!(ui.get_style_copied() && ui.get_has_default_style());
+
+            // The last row of the inspector, with all six buttons.
+            let position = LogicalPosition::new(if rtl { 100. } else { 1340. }, 600.);
+            send(WindowEvent::PointerScrolled {
+                position,
+                delta_x: 0.,
+                delta_y: -4000.,
+            });
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(1));
+            send(WindowEvent::PointerExited);
+            let last = find("Edit style", "تحرير النمط");
+            assert!(last.absolute_position().y + last.size().height < 868.);
+            shot("row");
+
+            let position = LogicalPosition::new(
+                ui.get_sheet_x() + shape.0 * ui.get_scale(),
+                ui.get_sheet_y() + shape.1 * ui.get_scale(),
+            );
+            let button = PointerEventButton::Right;
+            send(WindowEvent::PointerMoved { position });
+            send(WindowEvent::PointerPressed { position, button });
+            send(WindowEvent::PointerReleased { position, button });
+            shot("menu");
+            find("Copy style Ctrl+Shift+C", "نسخ النمط Ctrl+Shift+C")
+                .invoke_accessible_default_action();
+
+            ui.invoke_command(Command::EditStyle);
+            assert!(ui.get_style_open() && ui.get_style_text().contains('='));
+            shot("edit");
+            let text = ui.get_style_text();
+            let text = format!("{};strokeWidth=wide;", text.trim_end_matches(';'));
+            ui.set_style_text(text.into());
+            find("Apply", "تطبيق").invoke_accessible_default_action();
+            assert!(ui.get_style_open() && ui.get_style_problem().contains("strokeWidth=wide"));
+            shot("problem");
+            ui.hide().unwrap();
+        }
+    }
+}
+
+#[test]
 #[ignore = "writes bilingual starter gallery previews at 2x"]
 fn gallery_window() {
     use slint::Model;
