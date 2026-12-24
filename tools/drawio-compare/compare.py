@@ -20,10 +20,14 @@ import math
 import re
 import shutil
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -35,11 +39,55 @@ from PIL import Image, ImageDraw, ImageFont
 # ---------------------------------------------------------------------------
 
 
+# Seconds to wait for a busy server, for all files together.
+PATIENCE = 120.0
+TRIES = 5
+
+
+def asked_wait(value: str | None) -> float | None:
+    """The seconds that a Retry-After header asks for: a number or a date."""
+    if not value:
+        return None
+    if value.strip().isdecimal():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+
+
+def download(url: str, patience: float) -> tuple[bytes | Exception, float]:
+    """What is at `url`, or why not, and the patience that is left. A server
+    that is busy (429 or 5xx) is asked again after a while."""
+    wait = 2.0
+    for left in reversed(range(TRIES)):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "rosoom-drawio-compare/1"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.read(), patience
+        except urllib.error.HTTPError as exc:
+            busy = exc.code == 429 or exc.code >= 500
+            pause = max(wait, asked_wait(exc.headers.get("Retry-After")) or 0.0)
+            if not busy or not left or pause > patience:
+                return exc, patience
+            print(f"[fetch] HTTP {exc.code}, next try in {pause:.0f} s")
+            time.sleep(pause)
+            patience -= pause
+            wait *= 2
+        except Exception as exc:
+            return exc, patience
+    raise AssertionError("the last try returns")
+
+
 def cmd_fetch(args: argparse.Namespace) -> int:
     manifest = json.loads(Path(args.external).read_text(encoding="utf-8"))
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     failures = 0
+    patience = PATIENCE
     for entry in manifest.get("files", []):
         name = entry["name"]
         url = entry["url"]
@@ -51,12 +99,9 @@ def cmd_fetch(args: argparse.Namespace) -> int:
                 print(f"[fetch] cached {name} (sha256 ok)")
                 continue
         print(f"[fetch] downloading {name} ({entry.get('license', '?')}) ...")
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "rosoom-drawio-compare/1"})
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                data = resp.read()
-        except Exception as exc:
-            print(f"[fetch] ERROR downloading {name}: {exc}", file=sys.stderr)
+        data, patience = download(url, patience)
+        if isinstance(data, Exception):
+            print(f"[fetch] ERROR downloading {name}: {data}", file=sys.stderr)
             failures += 1
             continue
         actual = hashlib.sha256(data).hexdigest().lower()

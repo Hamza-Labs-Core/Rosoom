@@ -214,12 +214,26 @@ jobs:
           sudo apt-get install -y "${{ runner.temp }}/drawio.deb"
       - name: Run comparison harness unit tests
         run: python3 tools/drawio-compare/test_compare.py -v
-      - name: Fetch permissive external .drawio diagrams and prepare variants
+      - id: external
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/drawio-compare/external
+          key: drawio-external-${{ hashFiles('tests/drawio-compare/external.json') }}
+      # Files from the cache are checked like downloaded ones.
+      - name: Fetch permissive external .drawio diagrams
         run: |
-          WORK="${{ runner.temp }}/drawio-compare"
           python3 tools/drawio-compare/compare.py fetch \
             --external tests/drawio-compare/external.json \
-            --out "$WORK/external"
+            --out "${{ runner.temp }}/drawio-compare/external"
+      # Now and not at the end, so that a later failure does not lose them.
+      - if: steps.external.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/drawio-compare/external
+          key: ${{ steps.external.outputs.cache-primary-key }}
+      - name: Prepare variants
+        run: |
+          WORK="${{ runner.temp }}/drawio-compare"
           ROSOOM_COMPARE_LOGO="$WORK/portable-logo.drawio" cargo test --locked -p rosoom-core --test sets_review portable_product_does_not_require_an_installed_set
           python3 tools/drawio-compare/compare.py prepare-variants \
             --extra-file "$WORK/portable-logo.drawio" \

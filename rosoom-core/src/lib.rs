@@ -422,6 +422,8 @@ pub enum Part {
     Large {
         together: bool,
     },
+    /// The colors of a theme that the file names and does not have.
+    Theme,
     /// The other shapes of a page that has too many.
     Rest,
 }

@@ -78,6 +78,8 @@ pub struct Drawing {
     masters: Vec<(u32, String)>,
     /// The style sheets.
     pub styles: String,
+    /// The part of the theme.
+    pub theme: String,
     media: Vec<(String, Vec<u8>)>,
 }
 
@@ -165,6 +167,10 @@ impl Drawing {
                 format!("visio/masters/_rels/master{id}.xml.rels"),
                 media.clone().into(),
             ));
+        }
+        if !self.theme.is_empty() {
+            let theme = self.theme.clone().into();
+            parts.push(("visio/theme/theme1.xml".into(), theme));
         }
         for (name, data) in &self.media {
             parts.push((format!("visio/media/{name}"), data.clone()));
