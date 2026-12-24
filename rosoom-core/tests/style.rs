@@ -282,7 +282,8 @@ fn a_part_that_means_nothing_is_named_and_nothing_changes() {
         "=5",
     ] {
         let before = s.pages()[0].clone();
-        let error = set_text(&mut s, "Red", &format!("{};{bad};", text(&s, "Red"))).unwrap_err();
+        let style = format!("{};{bad};", text(&s, "Red"));
+        let error = set_text(&mut s, "Red", &style).unwrap_err();
         let part = error.downcast_ref::<BadStyle>().unwrap_or_else(|| {
             panic!("{bad}: {error}");
         });
