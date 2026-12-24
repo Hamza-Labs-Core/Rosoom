@@ -1147,7 +1147,9 @@ fn a_shadow_lies_behind_its_shape_where_the_file_says() {
             &shape("ID='1'", (5., 5.), (2., 1.), &inner),
         ))
     };
-    let with = |more: &[(&str, &str)]| [SHADOW, more].concat();
+    fn with<'a>(more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+        [SHADOW, more].concat()
+    }
     let plain = drawn("", SHADOW);
     assert_eq!(plain.len(), 2);
     let layers = shadow(&plain[0]);
