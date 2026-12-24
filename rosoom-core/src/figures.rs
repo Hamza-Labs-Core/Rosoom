@@ -1493,6 +1493,9 @@ pub(crate) fn tint(key: &str, raw: &str, index: usize, layer: &mut Shape) {
             let name = ["darkOpacity", "darkOpacity2"][index - 1];
             let shade = value(name).and_then(|v| v.parse::<f32>().ok());
             let shade = shade.filter(|v| v.is_finite()).unwrap_or(0.).clamp(-1., 1.);
+            if shade > 0. {
+                layer.role = PresetPathFill::Darken;
+            }
             if let Some(Fill::Solid(c)) = &mut layer.fill {
                 let toward = if shade < 0. { 255. } else { 0. };
                 for v in &mut c[..3] {
