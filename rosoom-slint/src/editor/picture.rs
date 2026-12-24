@@ -481,8 +481,11 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
         if let Some(folder) = folder.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(folder);
         }
+        w.set_picking(true);
+        let picked = dialog.pick_files();
+        w.set_picking(false);
         // The answer may come after an update asked its question or took over.
-        if let Some(files) = dialog.pick_files()
+        if let Some(files) = picked
             && takes_files(&w, &frozen)
             && !w.get_view_only()
         {

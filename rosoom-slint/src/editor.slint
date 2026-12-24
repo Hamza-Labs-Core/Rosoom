@@ -5,7 +5,7 @@ import {
     IconShape, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase, SaveDialog, SaveQuestion,
-    FileNames, UnsavedAnswer, UnsavedDialog, UnsavedOccasion,
+    FileNames, UnsavedAnswer, UnsavedDialog, UnsavedOccasion, RecoveredAnswer, RecoveredDialog,
     MaktabSettings, SettingsWindow, PageView, PageSample,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
@@ -13,7 +13,7 @@ import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
 import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
-export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames }
+export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, RecoveredAnswer }
 // The Settings and help windows of the Kit, and what fills them.
 export { CaretKeys, MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
@@ -1016,7 +1016,30 @@ export component EditorWindow inherits Window {
         if root.apply-style(root.style-text) { root.close-style(); }
     }
     /// A question or a text is open over the drawing.
-    out property <bool> asking: root.link-prompt != "" || root.unlocking || root.style-open;
+    out property <bool> asking: recovered.open || root.link-prompt != "" || root.unlocking || root.style-open;
+    /// The session ends: have a copy of the unsaved work when this returns, after no longer
+    /// than this. False when something is missing in it.
+    callback keep-now(duration) -> bool;
+    /// The window may close with what is not saved, so no copy of it stays.
+    callback let-work-go();
+    /// The copy of unsaved work that is on offer: its file, its age and what it lacks.
+    in property <string> offer-name;
+    in property <string> offer-when;
+    in property <string> offer-note;
+    out property <bool> offer-open: recovered.open;
+    /// Says what is on offer, in the language that the window has now.
+    callback tell-offer();
+    callback answer-offer(RecoveredAnswer);
+    public function offer-work() { recovered.ask(); }
+    /// The system asks for a file.
+    in property <bool> picking;
+    /// Whether no question and no window of the system is open.
+    out property <bool> nothing-asked: root.takes-files() && !root.unlocking && !root.update-installing && !root.picking && root.then-do == 0 && !root.typing-open && !root.text-open;
+    function end-offer(chosen: RecoveredAnswer) {
+        root.answer-offer(chosen);
+        // Another copy may be on offer now.
+        if !recovered.open { root.focus-editor(); }
+    }
     pure callback link-at(float,float) -> string;
     callback open-link(string);
     /// A diagram dropped on the window, until it is opened.
@@ -1025,7 +1048,7 @@ export component EditorWindow inherits Window {
     public function open-dropped(path:string) { root.ask-open(path); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && root.provider < 0 && root.link-prompt == "" && !root.style-open && root.save-warning == "";
+        return !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
     callback pick-picture();
@@ -1110,6 +1133,7 @@ export component EditorWindow inherits Window {
     /// Ask about unsaved changes, for closing or for an update. That comes before
     /// everything that is open in the window.
     public function ask-unsaved(updating: bool) {
+        if recovered.open { recovered.open = false; root.answer-offer(RecoveredAnswer.later); }
         root.then-do = 0;
         root.dialog-open = false;
         root.link-prompt = "";
@@ -1190,7 +1214,7 @@ export component EditorWindow inherits Window {
     }
     public function open-templates() {
         root.file-menu = false;
-        if root.design-open || root.dialog-open || root.confirm-close || !root.flush-composition() {return;}
+        if root.design-open || root.dialog-open || root.confirm-close || recovered.open || !root.flush-composition() {return;}
         root.provider = -1;
         root.close-cloud();
         root.templates-open = true;
@@ -1233,7 +1257,7 @@ export component EditorWindow inherits Window {
         root.design-ready = root.page-design(root.design-theme,index,dark,false);
     }
     public function open-design(theme:bool) {
-        if root.view-only || root.update-installing || root.dialog-open || root.confirm-close || !root.flush-composition() {return;}
+        if root.view-only || root.update-installing || root.dialog-open || root.confirm-close || recovered.open || !root.flush-composition() {return;}
         keys.focus();
         root.design-theme = theme;
         root.design-open = true;
@@ -1594,7 +1618,8 @@ export component EditorWindow inherits Window {
     public function toggle-rail() { root.rail-open = !root.rail-open; }
     public function toggle-inspector() { if !root.view-only && !root.update-installing && root.flush() { root.inspector-open = !root.inspector-open; } }
     public function focus-editor() {
-        if root.save-warning != "" { save-dialog.take-focus(); }
+        if recovered.open { recovered.ask(); }
+        else if root.save-warning != "" { save-dialog.take-focus(); }
         else if !root.update-installing && !root.confirm-close { keys.focus(); }
     }
     public function focus-update-banner() -> bool {
@@ -1608,7 +1633,7 @@ export component EditorWindow inherits Window {
         if !root.flush() { return false; }
         return !root.has-composition;
     }
-    changed rtl => { root.refresh-language(); if root.cloud-open {root.show-library(root.library-open);} }
+    changed rtl => { root.refresh-language(); if recovered.open { root.tell-offer(); } if root.cloud-open {root.show-library(root.library-open);} }
     changed dialog-open => {
         if !self.dialog-open {
             root.dialog-composing = false;
@@ -1634,7 +1659,7 @@ export component EditorWindow inherits Window {
         ? (root.rtl ? "تظهر بعض التفاصيل مبسّطة في المحرّر. يحتفظ الملف بالتفاصيل التي لم تعدّلها." : "Some details look simpler in the editor. The file keeps the details you did not edit.")
         : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
     public function file-dialog(exporting: bool) {
-        if root.view-only || root.update-installing { return; }
+        if root.view-only || root.update-installing || recovered.open { return; }
         if root.flush() {
             keys.focus();
             root.exporting = exporting;
@@ -1924,8 +1949,9 @@ export component EditorWindow inherits Window {
         window-keys := FocusScope {
             focus-on-click: false;
             capture-key-pressed(e) => {
-                // The question about unsaved changes takes every key itself.
-                if root.update-installing || root.confirm-close {
+                // The question about unsaved changes takes every key itself, and so does the
+                // offer of unsaved work.
+                if root.update-installing || root.confirm-close || recovered.open {
                     return reject;
                 }
                 if root.style-open {
@@ -3454,6 +3480,12 @@ export component EditorWindow inherits Window {
                         }
                     }
                 }
+            }
+            recovered := RecoveredDialog {
+                name: root.offer-name;
+                when: root.offer-when;
+                note: root.offer-note;
+                answered(chosen) => { root.end-offer(chosen); }
             }
             unsaved := UnsavedDialog {
                 open <=> root.confirm-close;

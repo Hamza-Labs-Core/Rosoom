@@ -68,6 +68,20 @@ When you close the window with changes that are not saved, Rosoom asks: “Save 
 - **Keep editing** goes back to your diagram. <kbd>Esc</kbd> and a click beside the question do the same.
 - **Discard changes** closes the window without saving. The changes are lost.
 
+## Get unsaved work back
+
+While you work, Rosoom keeps a copy of what is not saved yet. It makes the copy when you pause for a few seconds, and at once when the computer shuts down or restarts, or when you sign out. Shutting down does not wait for a question.
+
+The next time you start Rosoom without a file, or open the same file, it says **Unsaved work was found**, with the name of the file and the age of the copy.
+
+- **Restore** shows the work again as unsaved changes. Your file stays as it is until you save. If another program changed the file in the meantime, Rosoom asks before it replaces it.
+- **Later** keeps the copy. Rosoom asks again the next time.
+- **Delete the copy** removes it for good.
+
+If the copy does not have everything that was in the diagram, the question says what is missing. A copy from a newer version of Rosoom stays as it is, and Rosoom tells you to update.
+
+Rosoom deletes the copy when you save, or when you choose **Discard changes**. The copies are on your computer only, in the `recovery` folder inside the data folder of the app. They do not replace saving: work from the last few seconds before a power cut can be missing.
+
 ## View-only drawings
 
 A drawing that opens view only cannot be saved or exported. To edit it, open it in draw.io, if draw.io can open it, and save it as `.drawio`.

@@ -9,8 +9,8 @@ pub mod update;
 use anyhow::Result;
 pub use editor::{
     Command, EditorWindow, Field, Gesture, HelpWindow, KitText, MaktabHelp, MaktabSettings, Nav,
-    PaletteItem, SettingsWindow, Tokens, TooltipState, UpdatePhase, editor, editor_with_updater,
-    finish_painting,
+    PaletteItem, RecoveredAnswer, SettingsWindow, Tokens, TooltipState, UpdatePhase, editor,
+    editor_with_updater, finish_painting, keep_unsaved_work_in,
 };
 use rosoom_core::{Page, Transform};
 use rosoom_render::{LocalText, viewport_report};

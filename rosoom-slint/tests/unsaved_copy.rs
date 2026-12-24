@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Unsaved work is there again after the app or the computer stopped, once, and only until
+//! it is saved or discarded.
+use rosoom_core::edit::DiagramSession;
+use rosoom_slint::{Command, EditorWindow, RecoveredAnswer, editor, keep_unsaved_work_in};
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, PhysicalSize, SharedString};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+include!("support/speak.rs");
+
+const PLAN: &str = r#"<mxfile host="app"><diagram id="a" name="One"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Box" parent="1" vertex="1"><mxGeometry x="40" y="40" width="100" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram><diagram id="b" name="Two"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="3" value="Other" parent="1" vertex="1"><mxGeometry x="40" y="40" width="100" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+const NOTE: &str = include_str!("fixtures/unsaved-format-1.txt");
+
+fn wait(ms: u64) {
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+}
+
+/// A window that keeps its copies in `folder`.
+fn window(folder: &Path, file: Option<&Path>) -> EditorWindow {
+    thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+    BACKEND.with(|()| ());
+    keep_unsaved_work_in(Some(folder.to_owned()));
+    let ui = editor(file).unwrap();
+    ui.window().set_size(PhysicalSize::new(1360, 840));
+    ui.show().unwrap();
+    speak(false);
+    wait(1);
+    ui
+}
+
+/// One shape more.
+fn change(ui: &EditorWindow) {
+    ui.invoke_insert(0);
+    wait(1);
+    assert!(ui.get_dirty(), "{}", ui.get_error());
+}
+
+fn press(ui: &EditorWindow, key: Key) {
+    let text = SharedString::from(key);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    wait(1);
+}
+
+/// The shapes on the pages of a file.
+fn shapes(file: &Path) -> Vec<usize> {
+    let bytes = std::fs::read(file).unwrap();
+    let session = DiagramSession::from_drawio(&bytes).unwrap();
+    session.pages().iter().map(|p| p.nodes.len()).collect()
+}
+
+/// A folder for copies. The Kit takes only one with this name.
+struct Folder(tempfile::TempDir);
+
+impl Folder {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("recovery")).unwrap();
+        Self(dir)
+    }
+    fn path(&self) -> PathBuf {
+        self.0.path().join("recovery")
+    }
+}
+
+/// The copies in a folder.
+fn copies(folder: &Path) -> Vec<PathBuf> {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let files = files.map(|file| file.path());
+    files
+        .filter(|path| path.extension().is_some_and(|e| e == "drawio"))
+        .collect()
+}
+
+/// Let the window look at its work until it has a copy. Another thread writes it.
+fn until_copied(folder: &Path) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while copies(folder).is_empty() {
+        assert!(Instant::now() < end, "no copy was written");
+        wait(2_000);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What is on the disk when the app is gone all of a sudden: its files, held by nobody.
+fn after_crash(folder: &Path) -> Folder {
+    let left = Folder::new();
+    for file in std::fs::read_dir(folder).unwrap().flatten() {
+        if file.path().extension().is_some_and(|e| e != "lock") {
+            std::fs::copy(file.path(), left.path().join(file.file_name())).unwrap();
+        }
+    }
+    left
+}
+
+fn plan(dir: &tempfile::TempDir, name: &str) -> PathBuf {
+    let file = dir.path().join(name);
+    std::fs::write(&file, PLAN).unwrap();
+    file
+}
+
+/// A file, a window on its second page with a change, and the folder after a crash.
+fn crashed() -> (tempfile::TempDir, PathBuf, Folder) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = plan(&dir, "plan.drawio");
+    let folder = Folder::new();
+    let ui = window(&folder.path(), Some(&file));
+    ui.invoke_switch_page(1);
+    change(&ui);
+    assert!(ui.invoke_keep_now(60_000));
+    assert_eq!(copies(&folder.path()).len(), 1);
+    let left = after_crash(&folder.path());
+    ui.invoke_discard();
+    (dir, file, left)
+}
+
+/// Put a copy with this note there, as another version left it.
+fn leave(folder: &Path, note: &str) -> PathBuf {
+    std::fs::write(folder.join("1a-1-0.txt"), note).unwrap();
+    let copy = folder.join("1a-1-0.drawio");
+    std::fs::write(&copy, PLAN).unwrap();
+    copy
+}
+
+#[test]
+fn a_copy_is_made_after_a_pause_and_goes_with_a_save_or_a_discard() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = plan(&dir, "plan.drawio");
+    let folder = Folder::new();
+    let ui = window(&folder.path(), Some(&file));
+    wait(20_000);
+    assert!(copies(&folder.path()).is_empty(), "nothing has changed");
+
+    change(&ui);
+    until_copied(&folder.path());
+    ui.invoke_quick_save(false);
+    assert_eq!(
+        (ui.get_save_warning().as_str(), ui.get_dirty()),
+        ("", false)
+    );
+    assert!(copies(&folder.path()).is_empty(), "it is saved");
+
+    change(&ui);
+    assert!(ui.invoke_keep_now(60_000));
+    assert_eq!(copies(&folder.path()).len(), 1);
+    ui.invoke_command(Command::Undo);
+    assert!(!ui.get_dirty() && copies(&folder.path()).is_empty());
+
+    change(&ui);
+    assert!(ui.invoke_keep_now(60_000));
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(ui.window().is_visible(), "it asks first");
+    assert_eq!(copies(&folder.path()).len(), 1);
+    ui.invoke_discard();
+    assert!(!ui.window().is_visible() && copies(&folder.path()).is_empty());
+}
+
+#[test]
+fn restored_work_is_unsaved_work_of_its_file() {
+    let (_dir, file, left) = crashed();
+    let ui = window(&left.path(), None);
+    assert!(ui.get_offer_open());
+    assert_eq!(ui.get_offer_name(), "plan.drawio");
+    assert_eq!(ui.get_offer_note(), "");
+    press(&ui, Key::Return);
+    assert!(!ui.get_offer_open());
+    assert!(ui.get_dirty() && ui.get_can_replace());
+    assert_eq!(ui.get_doc_name(), "plan.drawio");
+    assert_eq!(ui.get_page(), 1);
+    assert_eq!(std::fs::read(&file).unwrap(), PLAN.as_bytes());
+    assert_eq!(copies(&left.path()).len(), 1, "until it is saved");
+
+    ui.invoke_quick_save(false);
+    assert_eq!(
+        (ui.get_save_warning().as_str(), ui.get_dirty()),
+        ("", false)
+    );
+    assert_eq!(shapes(&file), [1, 2]);
+    assert!(copies(&left.path()).is_empty());
+    let again = window(&left.path(), Some(&file));
+    assert!(!again.get_offer_open());
+}
+
+#[test]
+fn a_file_that_changed_since_is_not_replaced_without_a_question() {
+    let (_dir, file, left) = crashed();
+    std::fs::write(&file, b"another version").unwrap();
+    let ui = window(&left.path(), None);
+    press(&ui, Key::Return);
+    ui.invoke_quick_save(false);
+    let question = ui.get_save_warning();
+    assert!(question.contains("changed on disk"), "{question}");
+    assert_eq!(std::fs::read(&file).unwrap(), b"another version");
+    assert!(ui.get_dirty() && copies(&left.path()).len() == 1);
+}
+
+#[test]
+fn later_keeps_the_copy_and_delete_removes_it() {
+    let (dir, file, left) = crashed();
+    let other = plan(&dir, "other.drawio");
+    let ui = window(&left.path(), Some(&other));
+    assert!(!ui.get_offer_open(), "it belongs to another file");
+    drop(ui);
+    let ui = window(&left.path(), Some(&file));
+    assert!(ui.get_offer_open() && ui.get_asking());
+    press(&ui, Key::Escape);
+    assert!(!ui.get_offer_open() && !ui.get_dirty());
+    assert_eq!(copies(&left.path()).len(), 1);
+    wait(10_000);
+    assert!(!ui.get_offer_open(), "it asks once");
+    drop(ui);
+
+    let ui = window(&left.path(), None);
+    assert!(ui.get_offer_open());
+    for key in [Key::Tab, Key::Tab, Key::Return] {
+        press(&ui, key);
+    }
+    assert!(!ui.get_offer_open() && !ui.get_dirty());
+    assert!(copies(&left.path()).is_empty());
+}
+
+/// A window shows one file after the other. What was left of the next one is offered, and
+/// a copy never outlives the work that it is of.
+#[test]
+fn opening_another_file_looks_for_its_copy() {
+    let (dir, file, left) = crashed();
+    let other = plan(&dir, "other.drawio");
+    let ui = window(&left.path(), Some(&other));
+    change(&ui);
+    assert!(ui.invoke_keep_now(60_000));
+    assert_eq!(copies(&left.path()).len(), 2);
+    ui.invoke_open_file(file.to_string_lossy().as_ref().into());
+    wait(1);
+    assert_eq!(ui.get_doc_name(), "plan.drawio");
+    assert_eq!(copies(&left.path()).len(), 1);
+    assert!(ui.get_offer_open());
+    press(&ui, Key::Return);
+    assert!(ui.get_dirty() && ui.get_page() == 1);
+    assert_eq!(shapes(&copies(&left.path())[0]), [1, 2]);
+}
+
+#[test]
+fn only_one_window_offers_a_copy() {
+    let (_dir, _file, left) = crashed();
+    let first = window(&left.path(), None);
+    let second = window(&left.path(), None);
+    assert!(first.get_offer_open() && !second.get_offer_open());
+}
+
+/// The first format. Every later version has to read it.
+#[test]
+fn copies_of_the_first_format_are_read() {
+    let folder = Folder::new();
+    leave(&folder.path(), NOTE);
+    let ui = window(&folder.path(), None);
+    assert!(ui.get_offer_open() && ui.get_offer_name().is_empty());
+    let note = ui.get_offer_note();
+    assert!(
+        note.contains("formatting") && note.contains("does not show"),
+        "{note}"
+    );
+    // The language changes while it is on offer.
+    speak(true);
+    wait(1);
+    let arabic = ui.get_offer_note();
+    assert!(arabic.contains("رسوم"), "{arabic}");
+    speak(false);
+    wait(1);
+    assert_eq!(ui.get_offer_note(), note);
+
+    press(&ui, Key::Return);
+    assert!(ui.get_dirty() && !ui.get_can_replace());
+    assert_eq!((ui.get_page(), ui.get_zoom()), (1, 1.5));
+    ui.invoke_answer_offer(RecoveredAnswer::Restore);
+    assert_eq!(ui.get_page(), 1, "there is no other one");
+}
+
+#[test]
+fn a_copy_from_a_newer_version_stays_as_it_is() {
+    let folder = Folder::new();
+    let note = NOTE.replace("format 1", "format 99");
+    let copy = leave(&folder.path(), &note);
+    let ui = window(&folder.path(), None);
+    assert!(!ui.get_offer_open());
+    wait(2_000);
+    let text = ui.get_error();
+    assert!(text.contains("newer version of Rosoom"), "{text}");
+    ui.invoke_discard();
+    assert_eq!(std::fs::read(&copy).unwrap(), PLAN.as_bytes());
+    let kept = std::fs::read_to_string(copy.with_extension("txt")).unwrap();
+    assert_eq!(kept, note);
+}
+
+#[test]
+fn a_folder_that_cannot_be_written_is_told_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let ui = window(&file.join("recovery"), None);
+    wait(2_000);
+    let text = ui.get_error();
+    assert!(text.starts_with("No recovery copy can be kept"), "{text}");
+    ui.set_error("".into());
+    change(&ui);
+    assert!(
+        !ui.invoke_keep_now(1_000),
+        "nothing is kept, and it says so"
+    );
+    wait(20_000);
+    assert_eq!(ui.get_error(), "");
+}

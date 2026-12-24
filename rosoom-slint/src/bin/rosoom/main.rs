@@ -183,12 +183,19 @@ fn run() -> Result<()> {
     let (window, failed) = reopen::plain_start(&args, rosoom_slint::update::default_update_config);
     match start(args.into_iter()) {
         Start::Edit(file) => {
+            rosoom_slint::keep_unsaved_work_in(maktab_kit::recovery::folder("Rosoom"));
             let ui = match file {
                 None => rosoom_slint::update::start_window(window, failed)
                     .context("Unable to open Rosoom / تعذّر فتح رسوم")?,
                 file => open(file.as_deref())?,
             };
             ui.set_app_menu(cfg!(target_os = "macos"));
+            // The computer shuts down, or the user signs out: the window gets no time to ask.
+            maktab_kit::session::install(
+                &ui,
+                |ui, left| ui.invoke_keep_now(left.as_millis() as i64),
+                |ui| ui.get_confirm_close(),
+            );
             // The window outlives the terminal the app was started from. A
             // snapshot is a command of the terminal, and stays with it.
             console::detach();

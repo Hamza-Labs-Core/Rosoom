@@ -45,8 +45,10 @@ mod table;
 #[path = "templates.rs"]
 mod templates;
 mod unsaved;
+mod unsaved_copy;
 mod unshown;
 mod writing;
+pub use unsaved_copy::keep_unsaved_work_in;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
@@ -445,6 +447,7 @@ struct Editor {
     install_dir: Option<PathBuf>,
     current_file: Option<PathBuf>,
     saving: saving::Saving,
+    copies: unsaved_copy::Copies,
     /// The window reads from right to left.
     rtl: bool,
 }
@@ -551,6 +554,7 @@ impl Editor {
             install_dir,
             current_file,
             saving: Default::default(),
+            copies: Default::default(),
             rtl: false,
         }
     }
@@ -888,6 +892,7 @@ impl Editor {
             ui.set_tiles(frame);
             self.rendered = Some(rendered);
         }
+        self.drop_needless_copy();
         Ok(())
     }
 
@@ -1800,6 +1805,7 @@ impl Editor {
         if !export {
             let resolved = crate::update::resolve_against_cwd(path);
             self.session.mark_saved();
+            self.is_in_file(maktab_kit::recovery::stamp(&bytes));
             self.saving.saved(resolved.clone(), bytes, &self.session);
             ui.set_can_replace(true);
             self.current_file = Some(resolved.clone());
@@ -1991,7 +1997,9 @@ fn replace_document(
         }
         return Err(err);
     }
+    next.copies = std::mem::take(&mut editor.copies);
     *editor = next;
+    editor.copies.other_document(None);
     ui.set_can_replace(false);
     ui.set_file_locked(false);
     clear_drag(ui);
@@ -2042,6 +2050,8 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) ->
         replace_document(ui, editor, session, None, Some(file))
     });
     let Err(error) = edited else {
+        let stamp = maktab_kit::recovery::stamp(&bytes);
+        editor.copies.other_document(Some(stamp));
         editor.saving = saving::Saving::opened(file, bytes, ui.get_rtl());
         ui.set_can_replace(saving::replaceable(file));
         return Ok(());
@@ -2159,6 +2169,7 @@ fn wire_open(
             }
             w.invoke_opened();
             saving::offer(&w, &state);
+            unsaved_copy::look_for_file(&w, &state);
         })
     };
     let chosen = open.clone();
@@ -2194,9 +2205,12 @@ fn wire_open(
         if let Some(folder) = folder.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(folder);
         }
+        w.set_picking(true);
+        let picked = dialog.pick_file();
+        w.set_picking(false);
         // An update may have asked about unsaved changes meanwhile. The user
         // answers that first.
-        if let Some(path) = dialog.pick_file()
+        if let Some(path) = picked
             && !w.get_confirm_close()
         {
             open(&path, false);
@@ -2382,6 +2396,7 @@ fn editor_internal(
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
             }
+            state_close.borrow_mut().close_copies();
             if let Some(h) = handle_close.as_ref() {
                 h.shutdown();
             }
@@ -2393,6 +2408,7 @@ fn editor_internal(
         let weak = ui.as_weak();
         let installing_discard = installing.clone();
         let handle_discard = update_handle.clone();
+        let state_discard = state.clone();
         ui.on_discard(move || {
             if let Some(w) = weak.upgrade() {
                 if is_update_installing(&installing_discard, &w) {
@@ -2415,6 +2431,7 @@ fn editor_internal(
                     w.invoke_pick_file();
                     return;
                 }
+                state_discard.borrow_mut().close_copies();
                 if let Some(h) = handle_discard.as_ref() {
                     h.shutdown();
                 }
@@ -3067,6 +3084,8 @@ fn editor_internal(
             }
         }
     });
+    // Last: what an interrupted save left is asked about first.
+    unsaved_copy::install(&ui, &state, &catalog, &update_handle);
     Ok(ui)
 }
 
@@ -3202,6 +3221,7 @@ mod tests {
             install_dir: None,
             current_file: None,
             saving: Default::default(),
+            copies: Default::default(),
             rtl: false,
         };
         editor
@@ -3246,6 +3266,7 @@ mod tests {
             install_dir: None,
             current_file: None,
             saving: Default::default(),
+            copies: Default::default(),
             rtl: false,
         };
         editor.sync(&ui).unwrap();
@@ -3429,6 +3450,7 @@ mod tests {
             install_dir: None,
             current_file: None,
             saving: Default::default(),
+            copies: Default::default(),
             rtl: false,
         };
         editor.sync(&ui).unwrap();

@@ -3,11 +3,12 @@
 //! computer stops, or the session ends. The next start offers them. The Kit keeps the files
 //! and makes them beside the window's thread; this says what is in them.
 use super::*;
-use maktab_kit::recovery::{
-    self, About, Failure, Found, Kind, LAST_COPY, Made, Recovery, State as Edits,
-};
+use maktab_kit::recovery::{self, About, Failure, Found, Kind, Made, Recovery, State as Edits};
 use rosoom_core::recovery::{self as copy, Loss};
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 /// The copies are draw.io files. The format goes up when an older version of Rosoom could
 /// not read them. Every version reads those of all older ones.
@@ -95,17 +96,32 @@ pub(super) fn install(
 ) {
     let weak = ui.as_weak();
     let shared = state.clone();
-    ui.on_keep_now(move || {
-        let Some(ui) = weak.upgrade() else { return };
+    ui.on_keep_now(move |left| {
+        let Some(ui) = weak.upgrade() else {
+            return true;
+        };
         // This can come in the middle of a command. The last copy has to do then.
-        if shared.try_borrow_mut().is_err() || ui.get_update_installing() {
-            return;
+        match shared.try_borrow_mut() {
+            Err(_) => return false,
+            // An update has asked about the changes already.
+            Ok(mut s) if s.work_may_go(&ui) => return true,
+            Ok(_) => {}
         }
+        let start = Instant::now();
         // What is typed and can be used belongs to the work.
         if !ui.get_view_only() {
             ui.invoke_flush_composition();
         }
-        shared.borrow_mut().copy_now(&ui);
+        let left = Duration::from_millis(left.try_into().unwrap_or_default());
+        let left = left.saturating_sub(start.elapsed());
+        shared.borrow_mut().copy_now(&ui, left)
+    });
+    let weak = ui.as_weak();
+    let shared = state.clone();
+    ui.on_tell_offer(move || {
+        if let (Some(ui), Ok(s)) = (weak.upgrade(), shared.try_borrow()) {
+            s.tell_offer(&ui);
+        }
     });
     let shared = state.clone();
     ui.on_let_work_go(move || {
@@ -178,16 +194,8 @@ pub(super) fn look_for_file(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
 /// Offer the first copy that was found, as soon as nothing else is asked. Not over work: it
 /// is restored in this window.
 fn offer(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
-    let s = state.borrow();
-    let Some(found) = s.copies.found.offers.first() else {
-        return;
-    };
-    let rtl = ui.get_rtl();
-    ui.set_offer_name(found.name("").into());
-    ui.set_offer_when(recovery::ago(found.when, rtl).into());
-    ui.set_offer_note(copy::message(&losses(found.lost.as_deref()), rtl).into());
-    drop(s);
-    if ui.get_nothing_asked() && !ui.get_dirty() {
+    let found = state.borrow().tell_offer(ui);
+    if found && ui.get_nothing_asked() && !ui.get_dirty() {
         ui.invoke_offer_work();
     }
 }
@@ -287,6 +295,18 @@ fn tell_notice(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
 }
 
 impl Editor {
+    /// What is on offer, in the language of the window. Whether there is anything.
+    fn tell_offer(&self, ui: &EditorWindow) -> bool {
+        let Some(found) = self.copies.found.offers.first() else {
+            return false;
+        };
+        let rtl = ui.get_rtl();
+        ui.set_offer_name(found.name("").into());
+        ui.set_offer_when(recovery::ago(found.when, rtl).into());
+        ui.set_offer_note(copy::message(&losses(found.lost.as_deref()), rtl).into());
+        true
+    }
+
     fn start_copies(&mut self, folder: Option<PathBuf>) {
         let copies = &mut self.copies;
         copies.recovery = folder
@@ -362,17 +382,20 @@ impl Editor {
         self.copies.recovery = Some(recovery);
     }
 
-    /// The session ends. Have a copy of everything when this returns.
-    fn copy_now(&mut self, ui: &EditorWindow) {
+    /// The session ends. Whether nothing is missing in the copy when this returns, after no
+    /// longer than `left`.
+    fn copy_now(&mut self, ui: &EditorWindow, left: Duration) -> bool {
         if self.work_may_go(ui) || !self.session.is_dirty() {
-            return;
+            return true;
         }
-        if let Some(mut recovery) = self.copies.recovery.take() {
-            let (edits, about) = ((self.session.revision(), 0), self.about_work(ui));
-            let kept = recovery.copy_now(edits, about, LAST_COPY, || self.copy_maker());
-            tracing::info!(kept, "the session ends with unsaved work");
-            self.copies.recovery = Some(recovery);
-        }
+        let Some(mut recovery) = self.copies.recovery.take() else {
+            return false;
+        };
+        let (edits, about) = ((self.session.revision(), 0), self.about_work(ui));
+        let kept = recovery.copy_now(edits, about, left, || self.copy_maker());
+        tracing::info!(kept, "the session ends with unsaved work");
+        self.copies.recovery = Some(recovery);
+        kept
     }
 
     /// The work is saved, or undone to what is saved.
