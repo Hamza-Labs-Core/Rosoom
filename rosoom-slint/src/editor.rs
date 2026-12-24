@@ -44,6 +44,7 @@ mod style;
 mod table;
 #[path = "templates.rs"]
 mod templates;
+mod unsaved;
 mod unshown;
 mod writing;
 
@@ -2193,7 +2194,11 @@ fn wire_open(
         if let Some(folder) = folder.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(folder);
         }
-        if let Some(path) = dialog.pick_file() {
+        // An update may have asked about unsaved changes meanwhile. The user
+        // answers that first.
+        if let Some(path) = dialog.pick_file()
+            && !w.get_confirm_close()
+        {
             open(&path, false);
         }
     });
@@ -2278,6 +2283,7 @@ fn editor_internal(
             splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()
         });
     ui.global::<TextOps>().on_list_key(label::list_key);
+    maktab_kit::install_unsaved! { ui: ui, types: crate::editor }
     ui.global::<TextOps>().on_list_word(|text, at, on| {
         let to = label::list_word(&text, at.max(0) as usize, on);
         to.map_or(-1, |to| to as i32)
@@ -2372,13 +2378,7 @@ fn editor_internal(
                 // A window that agreed to an update has nothing left to save.
                 let saved = is_update_installing(&installing_close, &w) || w.invoke_flush();
                 if !saved || w.get_dirty() || state_close.borrow().session.is_dirty() {
-                    w.set_dialog_open(false);
-                    w.set_link_prompt(Default::default());
-                    w.set_style_open(false);
-                    w.set_opening(false);
-                    w.set_save_warning(Default::default());
-                    w.invoke_focus_editor();
-                    w.set_confirm_close(true);
+                    w.invoke_ask_unsaved(false);
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
             }
@@ -2494,6 +2494,7 @@ fn editor_internal(
         if s.pending.is_empty() && s.cursor.typing.is_none() {
             return true;
         }
+        let waited = !s.pending.is_empty();
         let result = s.flush();
         let synced = s.sync(&w);
         if synced.is_err() || result.is_err() {
@@ -2509,6 +2510,10 @@ fn editor_internal(
                 .into(),
             );
             return false;
+        }
+        if waited {
+            // What was said about them is over.
+            w.set_error(Default::default());
         }
         true
     });
@@ -2734,6 +2739,7 @@ fn editor_internal(
     }
     wire_open(&ui, &state, &installing, &catalog, &update_handle);
     picture::wire(&ui, &state, &installing);
+    unsaved::wire(&ui, &state);
     wire_links(&ui, &state);
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(
