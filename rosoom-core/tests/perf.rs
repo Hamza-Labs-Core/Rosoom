@@ -28,6 +28,10 @@ fn make_flat_xml(n: usize) -> String {
 #[test]
 #[ignore = "run in release mode with --test-threads=1"]
 fn large_drawing() {
+    // CI also counts the instructions of this action alone.
+    if std::env::var_os("ROSOOM_ONLY_LANES").is_some() {
+        return moved_among_lanes();
+    }
     // A connector between each shape and the next: of the three common kinds,
     // and then all with routes that Rosoom finds. An older version draws those
     // without looking for a way. These are first: the long drags below leave

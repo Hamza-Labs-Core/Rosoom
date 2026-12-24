@@ -318,6 +318,19 @@ jobs:
             done
           done | tee "$RUNNER_TEMP/speed.txt"
           { echo '```'; cat "$RUNNER_TEMP/speed.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # The time of a short action also depends on where the compiler puts its
+      # code. The number of instructions does not. It is only shown.
+      - name: Count the instructions of moves among lanes
+        env:
+          ROSOOM_ONLY_LANES: 1
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null
+        run: |
+          sudo apt-get install -y valgrind
+          for tree in "$RUNNER_TEMP/main" "$PWD"; do
+            echo "INSTRUCTIONS $tree"
+            (cd "$tree" && CARGO_TARGET_DIR="$RUNNER_TEMP/target-$(basename "$tree")" \
+              cargo test --release --locked -p rosoom-core --test perf -- --ignored --nocapture --exact large_drawing 2>&1) | grep -E 'refs|LANES|test result'
+          done | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Compare
         run: |
           set -o pipefail
