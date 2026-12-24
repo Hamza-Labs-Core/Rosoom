@@ -206,6 +206,14 @@ fn data_is_changed_added_and_removed_with_the_keys() {
     hand.open("M");
     hand.apply();
     assert!(!hand.0.get_data_open() && !hand.0.get_can_undo());
+    // The same from a tab, which has the keys after a click.
+    let file = hand.saved().file_data();
+    hand.open("m");
+    hand.press("File");
+    hand.apply();
+    assert!(!hand.0.get_data_open() && !hand.0.get_can_undo());
+    assert!(!hand.0.get_dirty());
+    assert_eq!(hand.saved().file_data(), file);
 
     // Escape leaves everything as it was.
     hand.open("m");

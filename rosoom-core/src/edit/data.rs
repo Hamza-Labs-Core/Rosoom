@@ -56,6 +56,8 @@ pub enum BadData {
     TooMany,
     /// With it the file would be too large to be opened again.
     TooLarge,
+    /// With it the file would have more parts than can be opened again.
+    TooManyParts,
     /// The file has values that cannot be read, so that they would be lost.
     Unreadable,
 }
@@ -457,10 +459,12 @@ impl DiagramSession {
     fn use_data(&mut self, mut swap: DataSwap) -> Result<()> {
         // After the swap it holds what was there before.
         let bytes = self.swap_data(&mut swap);
-        if crate::write::write_drawio(self).is_err() {
+        if let Err(error) = crate::write::write_drawio(self) {
             // Not if the file could not be saved before either.
             self.swap_data(&mut swap);
-            ensure!(crate::write::write_drawio(self).is_err(), BadData::TooLarge);
+            if crate::write::write_drawio(self).is_ok() {
+                return Err(refused(error));
+            }
             self.swap_data(&mut swap);
         }
         self.record(bytes, Some(Change::Data(Box::new(swap))));
@@ -475,9 +479,41 @@ impl DiagramSession {
     }
 }
 
+/// Why a file with new data cannot be saved, if that can be told to people.
+fn refused(error: anyhow::Error) -> anyhow::Error {
+    let large = [crate::formats::XML_TOO_LARGE, crate::FILE_TOO_LARGE];
+    if error
+        .chain()
+        .any(|e| large.contains(&e.to_string().as_str()))
+    {
+        return BadData::TooLarge.into();
+    }
+    let parts = |e: &(dyn std::error::Error + 'static)| {
+        matches!(e.downcast_ref(), Some(roxmltree::Error::NodesLimitReached))
+    };
+    if error.chain().any(parts) {
+        return BadData::TooManyParts.into();
+    }
+    error
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_reason_of_a_refusal_is_the_real_one() {
+        let reason = |xml: String| {
+            let error = crate::parse(xml.as_bytes()).err().unwrap();
+            refused(error.context("serialized")).downcast::<BadData>()
+        };
+        let many = format!("<mxfile>{}</mxfile>", "<a/>".repeat(30_001));
+        assert_eq!(reason(many).unwrap(), BadData::TooManyParts);
+        let long = format!("<mxfile a='{}'/>", "x".repeat(crate::formats::XML_LIMIT));
+        assert_eq!(reason(long).unwrap(), BadData::TooLarge);
+        // Any other one stays what it is.
+        assert!(reason("<mxfile".into()).is_err());
+    }
 
     #[test]
     fn names_are_what_a_file_can_hold() {
