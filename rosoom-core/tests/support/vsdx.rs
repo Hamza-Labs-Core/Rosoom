@@ -533,20 +533,22 @@ fn sign(kind: &str) -> Vec<Vec<Point>> {
 /// through a tunnel. The names and the addresses are made up. Most of it is dark
 /// or empty, so it also makes a good picture on the dark page.
 pub fn network(arabic: bool) -> Vec<u8> {
-    const PAGE: Point = (12., 7.2);
+    // Half an inch is free on every side.
+    const PAGE: Point = (12.8, 7.2);
     const CARD: Point = (1.7, 0.8);
     let word = |en: &'static str, ar: &'static str| if arabic { ar } else { en };
     // Arabic drawings go from the right to the left.
     let across = |x: f64, wide: f64| if arabic { wide - x } else { x };
     let at = |x: f64, y: f64| (across(x, PAGE.0), y);
-    let direction = if arabic { "1" } else { "0" };
-    let written = |text: &str, size: &str, color: &str| {
+    let (direction, side) = if arabic { ("1", "2") } else { ("0", "0") };
+    let aligned = |text: &str, size: &str, color: &str, align: &str| {
         format!(
             "<Section N='Character'><Row IX='0'>{}</Row></Section><Section N='Paragraph'><Row IX='0'>{}</Row></Section><Text>{text}\n</Text>",
             cells(&[("Size", size), ("Color", color)]),
-            cells(&[("HorzAlign", "1"), ("Flags", direction)]),
+            cells(&[("HorzAlign", align), ("Flags", direction)]),
         )
     };
+    let written = |text: &str, size: &str, color: &str| aligned(text, size, color, "1");
     let quick = |fill: &str, look: &str, line: &str, edge: &str| {
         cells(&[
             ("QuickStyleFillColor", fill),
@@ -673,15 +675,22 @@ pub fn network(arabic: bool) -> Vec<u8> {
         let styles = "LineStyle='7' FillStyle='7' TextStyle='7'";
         connector(&format!("ID='{id}' {styles}"), &points, &look)
     };
-    let note = |id: u32, place: Point, size: Point, letters: &str, text: &str| {
-        let inner = cells(&[("LinePattern", "0"), ("FillPattern", "0")])
-            + &outline(0, &[], BOX)
-            + &written(text, letters, "#164E63");
+    // A text that starts at a point: at its left, or at its right in Arabic.
+    let note = |id: u32, start: Point, letters: &str, text: &str| {
+        let size = (1.7, 0.36);
+        let inner = cells(&[
+            ("LinePattern", "0"),
+            ("FillPattern", "0"),
+            ("LeftMargin", "0"),
+            ("RightMargin", "0"),
+        ]) + &outline(0, &[], BOX)
+            + &aligned(text, letters, "#164E63", side);
+        let place = at(start.0 + size.0 / 2., start.1);
         shape(&format!("ID='{id}' Type='Shape'"), place, size, &inner)
     };
     let cloud = shape(
         &format!("ID='1' Type='Shape' {themed}"),
-        at(1.4, 3.6),
+        at(1.41, 3.6),
         (1.9, 1.2),
         &(quick("5", "2", "1", "1")
             + &outline(
@@ -714,42 +723,46 @@ pub fn network(arabic: bool) -> Vec<u8> {
     let shapes = [
         note(
             2,
-            at(1.4, 6.6),
-            (2.4, 0.4),
+            (0.5, 6.62),
             "0.22",
             word("Office network", "شبكة المكتب"),
         ),
-        link(10, &[(2.35, 3.6), (3.5, 3.6)], false, true),
-        link(11, &[(5.2, 3.6), (6.1, 3.6)], false, true),
-        link(12, &[(4.35, 4.), (4.35, 5.05)], false, false),
-        link(13, &[(4.35, 3.2), (4.35, 1.7)], true, true),
-        link(14, &[(6.95, 4.), (6.95, 5.2), (8.1, 5.2)], false, false),
-        link(15, &[(6.95, 3.2), (6.95, 2.), (8.1, 2.)], false, false),
+        link(10, &[(2.28, 3.6), (3.35, 3.6)], false, true),
+        link(11, &[(5.05, 3.6), (6., 3.6)], false, true),
+        link(12, &[(4.2, 4.), (4.2, 5.1)], false, false),
+        link(13, &[(4.2, 3.2), (4.2, 1.3)], true, true),
+        link(14, &[(6.85, 4.), (6.85, 5.325), (8.5, 5.325)], false, false),
+        link(
+            15,
+            &[(6.85, 3.2), (6.85, 1.875), (8.5, 1.875)],
+            false,
+            false,
+        ),
         cloud,
         card(
             3,
             "wall",
-            at(4.35, 3.6),
+            at(4.2, 3.6),
             strong,
             word("Firewall\n10.0.0.1", "جدار الحماية\n10.0.0.1").into(),
         ),
         card(
             4,
             "switch",
-            at(6.95, 3.6),
+            at(6.85, 3.6),
             strong,
             word("Core switch\n10.0.0.2", "المحوّل الرئيسي\n10.0.0.2").into(),
         ),
         card(
             6,
             "building",
-            at(4.35, 1.3),
+            at(4.2, 0.9),
             ("4", "2"),
             word("Branch office\n10.1.0.0", "مكتب الفرع\n10.1.0.0").into(),
         ),
         zone(
             20,
-            at(4.35, 5.85),
+            at(4.2, 5.9),
             (3.8, 1.6),
             word("Public servers", "الخوادم العامة"),
             &[
@@ -759,7 +772,7 @@ pub fn network(arabic: bool) -> Vec<u8> {
         ),
         zone(
             30,
-            at(10., 5.2),
+            at(10.4, 5.325),
             (3.8, 2.75),
             word("Server room", "غرفة الخوادم"),
             &[
@@ -771,7 +784,7 @@ pub fn network(arabic: bool) -> Vec<u8> {
         ),
         zone(
             40,
-            at(10., 2.),
+            at(10.4, 1.875),
             (3.8, 2.75),
             word("Offices", "المكاتب"),
             &[
@@ -782,20 +795,13 @@ pub fn network(arabic: bool) -> Vec<u8> {
             ],
         ),
         // Every night, from the database to the backup.
-        link(16, &[(10.92, 5.195), (10.92, 4.845)], true, false),
-        link(17, &[(0.4, 1.45), (1.1, 1.45)], false, false),
-        note(
-            7,
-            at(1.95, 1.45),
-            (1.5, 0.3),
-            "0.13",
-            word("Wired link", "وصلة سلكية"),
-        ),
-        link(18, &[(0.4, 1.05), (1.1, 1.05)], true, false),
+        link(16, &[(11.32, 5.32), (11.32, 4.97)], true, false),
+        link(17, &[(0.5, 0.98), (1.2, 0.98)], false, false),
+        note(7, (1.32, 0.98), "0.13", word("Wired link", "وصلة سلكية")),
+        link(18, &[(0.5, 0.58), (1.2, 0.58)], true, false),
         note(
             8,
-            at(1.95, 1.05),
-            (1.5, 0.3),
+            (1.32, 0.58),
             "0.13",
             word("Tunnel, backup", "نفق أو نسخ احتياطي"),
         ),
