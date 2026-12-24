@@ -761,12 +761,12 @@ fn a_text_that_is_higher_than_its_box_keeps_its_last_word() {
     }
     let look = cells(&[("Font", "Arial"), ("Size", "0.138889")]);
     let margins = ["LeftMargin", "TopMargin", "RightMargin", "BottomMargin"];
-    let label = |margin: &str, more: &[(&str, &str)]| {
+    let label_in = |high: f64, margin: &str, more: &[(&str, &str)]| {
         let room = cells(&margins.map(|m| (m, margin))) + &cells(more);
         let xml = shape(
             "ID='1' Type='Shape'",
             (5., 5.),
-            (1.05, 0.25),
+            (1.05, high),
             &format!(
                 "{room}<Section N='Character'><Row IX='0'>{look}</Row></Section><Text>Check the stock</Text>"
             ),
@@ -774,6 +774,7 @@ fn a_text_that_is_higher_than_its_box_keeps_its_last_word() {
         let items = items(&page(&xml));
         words(&items)[0].clone()
     };
+    let label = |margin: &str, more: &[(&str, &str)]| label_in(0.25, margin, more);
     // The box is from 468 to 492. It grows from where the text stands.
     let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} {b}");
     let middle = label("0.0556", &[]);
@@ -788,6 +789,12 @@ fn a_text_that_is_higher_than_its_box_keeps_its_last_word() {
     let turned = label("0.0556", &[("VerticalAlign", "0"), ("TxtAngle", "1")]);
     assert_whole(&turned, 2);
     near(turned.bounds.y, 0.);
+    // Room for one line and a little more.
+    for anchor in ["0", "1", "2"] {
+        let t = label_in(0.3, "0.0556", &[("VerticalAlign", anchor)]);
+        assert_whole(&t, 2);
+        assert!(t.content_box().h >= 2. * t.size * 1.3 - 0.01, "{t:?}");
+    }
     // Margins that leave no room at all.
     let tight = label("0.0556", &[("TopMargin", "0.2"), ("BottomMargin", "0.2")]);
     assert_whole(&tight, 2);

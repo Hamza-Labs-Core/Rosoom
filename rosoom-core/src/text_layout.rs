@@ -91,15 +91,7 @@ impl TextBox {
         let room = self.content_box().h;
         let mut tall = self.clone();
         tall.bounds.h = 100000.;
-        let sizes = tall.drawn().sizes;
-        // As many lines as `shaped_lines` allows.
-        let runs = self.runs.iter().map(|r| r.size.unwrap_or(self.size));
-        let least = runs.reduce(f32::min).unwrap_or(self.size);
-        let shown = (room / (least * 1.3)).ceil().max(1.);
-        if room > 0. && sizes.len() as f32 <= shown {
-            return;
-        }
-        let more = (sizes.iter().sum::<f32>() * 1.3 - room).max(0.);
+        let more = (tall.lines_height() - room).max(0.);
         self.bounds.h += more;
         self.bounds.y -= match self.anchor {
             Anchor::Top => 0.,

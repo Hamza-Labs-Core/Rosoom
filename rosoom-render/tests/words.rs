@@ -131,7 +131,7 @@ fn underlined_words_of_two_sizes_have_a_line_each() {
             ],
             ..Default::default()
         };
-        let items = rosoom_render::TextEngine::layout(&rosoom_render::LocalText, &label).unwrap();
+        let items = rosoom_core::TextEngine::layout(&rosoom_render::LocalText, &label).unwrap();
         let lines = items.iter().filter_map(|item| match item {
             Item::Shape(s) if s.path.bounds().height() < 3. => {
                 Some((s.path.bounds(), s.fill.clone()))
