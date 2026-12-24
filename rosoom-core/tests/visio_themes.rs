@@ -582,6 +582,52 @@ fn a_text_that_gives_way_does_not_vanish_in_its_fill() {
 }
 
 #[test]
+fn a_text_beside_its_shape_is_read_on_the_page() {
+    let own = [
+        ("QuickStyleFontColor", "2"),
+        ("QuickStyleFontMatrix", "1"),
+        ("QuickStyleFillColor", "3"),
+        ("QuickStyleFillMatrix", "1"),
+        ("QuickStyleLineColor", "3"),
+        ("QuickStyleLineMatrix", "3"),
+        ("QuickStyleVariation", "2"),
+    ];
+    let below = [&own[..], &[("TxtPinY", "-0.3"), ("TxtHeight", "0.4")]].concat();
+    let teal = [0x0F, 0x76, 0x6E, 255];
+    assert_eq!(written(IN_THEME, &below).color, teal);
+    assert_eq!(written(IN_THEME, &own).color, [255; 4]);
+    // The theme does not say how letters look.
+    let theme = THEME.replace("fontStylesGroup", "other");
+    let color = |own: Cells| text_color(&with_theme(&theme, own, "<Text>Order</Text>"));
+    assert_eq!(color(&below), INK);
+    assert_eq!(color(&own), [255; 4]);
+}
+
+#[test]
+fn only_a_gradient_that_needs_the_missing_theme_names_it() {
+    let line = ("LineColor", "#110000");
+    let count = |own: Cells, more: &str| with_theme("", own, more).unshown.len();
+    let stops = |last: &str| {
+        format!(
+            "<Section N='FillGradient'>
+            <Row IX='0'><Cell N='GradientStopColor' V='#110000'/><Cell N='GradientStopPosition' V='0'/></Row>
+            <Row IX='1'><Cell N='GradientStopColor' V='#220000'/><Cell N='GradientStopPosition' V='0.5'/></Row>
+            <Row IX='2'><Cell N='GradientStopColor' V='{last}'/><Cell N='GradientStopPosition' V='1'/></Row>
+            </Section>"
+        )
+    };
+    let graded = [line, ("FillGradientEnabled", "1")];
+    assert_eq!(count(&graded, &stops("#330000")), 0);
+    assert_eq!(count(&graded, &stops("Themed")), 1);
+    // The second color of an old gradient.
+    let old = [line, ("FillPattern", "28"), ("FillForegnd", "#110000")];
+    let own = [&old[..], &[("FillBkgnd", "#330000")]].concat();
+    let themed = [&old[..], &[("FillBkgnd", "Themed")]].concat();
+    assert_eq!(count(&own, ""), 0);
+    assert_eq!(count(&themed, ""), 1);
+}
+
+#[test]
 fn a_missing_theme_is_not_named_when_no_color_needs_it() {
     let own = [("FillForegnd", "#123456"), ("LineColor", "#110000")];
     let shape = |own: Cells, more: &str| with_theme("", own, more).unshown.len();
