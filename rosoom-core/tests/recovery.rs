@@ -26,7 +26,7 @@ fn a_copy_is_what_a_save_would_write() {
     let mut session = open(FILE);
     shape(&mut session, 0, 3, "Not saved yet");
     let copy = recovery::write(&session.without_history()).unwrap();
-    assert!(!copy.unshown);
+    assert_eq!(copy.lost().count(), 0);
     assert_eq!(
         String::from_utf8(copy.bytes).unwrap(),
         write_drawio(&session).unwrap()
@@ -68,7 +68,7 @@ fn a_diagram_that_is_too_large_to_save_still_has_a_copy() {
     }
     assert!(write_drawio(&session).is_err(), "too many parts for a file");
     let copy = recovery::write(&session).unwrap();
-    assert!(!copy.unshown);
+    assert_eq!(copy.lost().count(), 0);
     assert!(DiagramSession::from_drawio(&copy.bytes).is_err());
     let again = recovery::open(&copy.bytes).unwrap();
     let count = |s: &DiagramSession| -> Vec<_> {

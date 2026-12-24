@@ -331,6 +331,27 @@ fn copies_of_the_first_format_are_read() {
 }
 
 #[test]
+fn missing_shapes_are_named_in_the_offer_and_in_every_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = Folder::new();
+    leave(
+        &folder.path(),
+        &NOTE.replace("lost formatting unshown", "lost shapes"),
+    );
+    let ui = window(&folder.path(), None);
+    let note = ui.get_offer_note();
+    assert!(note.contains("Some shapes are missing"), "{note}");
+    press(&ui, Key::Return);
+    ui.invoke_save_as();
+    let hint = ui.get_file_hint();
+    assert!(hint.contains("lacks some shapes"), "{hint}");
+    let file = dir.path().join("new.drawio");
+    ui.invoke_write_file(file.to_string_lossy().as_ref().into(), false);
+    assert_eq!(ui.get_error(), "");
+    assert!(!ui.get_file_hint().contains("lacks some shapes"));
+}
+
+#[test]
 fn a_copy_from_a_newer_version_stays_as_it_is() {
     let folder = Folder::new();
     let note = NOTE.replace("format 1", "format 99");

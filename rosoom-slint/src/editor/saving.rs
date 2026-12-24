@@ -119,6 +119,7 @@ impl Editor {
         let formatting = missing.contains(&Loss::Formatting);
         ui.set_label_formatting_lost(formatting || self.session.lost_label_formatting());
         ui.set_parts_lost(missing.contains(&Loss::Unshown));
+        ui.set_shapes_lost(missing.contains(&Loss::Shapes));
     }
 
     /// What the next save would lose. The writer keeps everything else.
@@ -137,6 +138,13 @@ impl Editor {
                 "سيفقد الملف أجزاءه التي لا يعرضها رسوم."
             } else {
                 "The file will lose the parts that Rosoom does not show."
+            });
+        }
+        if missing.contains(&Loss::Shapes) {
+            lost.push(if rtl {
+                "سيفقد الملف الأشكال التي تنقص العمل المستعاد."
+            } else {
+                "The file will lose the shapes that are missing in the restored work."
             });
         }
         lost.join("\n")

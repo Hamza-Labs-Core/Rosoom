@@ -16,16 +16,19 @@ pub enum Loss {
     Formatting,
     /// What the file has and Rosoom does not show.
     Unshown,
+    /// Some of the shapes. They could not be written so that they are read again.
+    Shapes,
 }
 
 impl Loss {
-    const ALL: [Self; 2] = [Self::Formatting, Self::Unshown];
+    const ALL: [Self; 3] = [Self::Formatting, Self::Unshown, Self::Shapes];
 
     /// The name in the note beside a copy. It never changes.
     pub fn name(self) -> &'static str {
         match self {
             Self::Formatting => "formatting",
             Self::Unshown => "unshown",
+            Self::Shapes => "shapes",
         }
     }
 
@@ -45,6 +48,19 @@ pub struct WorkCopy {
     pub bytes: Vec<u8>,
     /// It lacks what the opened file has and Rosoom does not show.
     pub unshown: bool,
+    /// It lacks some of the shapes that the editor holds.
+    pub shapes: bool,
+}
+
+impl WorkCopy {
+    /// What it lacks.
+    pub fn lost(&self) -> impl Iterator<Item = Loss> + use<> {
+        let shapes = self.shapes.then_some(Loss::Shapes);
+        self.unshown
+            .then_some(Loss::Unshown)
+            .into_iter()
+            .chain(shapes)
+    }
 }
 
 /// A mistake in the writer is no reason to lose the work either.
@@ -69,19 +85,28 @@ fn readable(session: &DiagramSession, keep: bool) -> Result<(WorkCopy, usize)> {
         again.pages().len() == session.pages().len(),
         "a page is missing"
     );
-    Ok((WorkCopy { bytes, unshown }, cells(&again)))
+    let found = cells(&again);
+    let shapes = found < cells(session);
+    let copy = WorkCopy {
+        bytes,
+        unshown,
+        shapes,
+    };
+    Ok((copy, found))
 }
 
 pub fn write(session: &DiagramSession) -> Result<WorkCopy> {
-    let whole = tried(|| readable(session, true));
-    if let Ok((copy, found)) = &whole
-        && *found >= cells(session)
-    {
-        return Ok(copy.clone());
-    }
-    // Without what belongs to the opened file, if that has more of the work.
-    let plain = tried(|| readable(session, false));
-    match (whole, plain) {
+    best(|keep| tried(|| readable(session, keep)))
+}
+
+/// The copy with the most of the work. `copy` makes one with what belongs to the opened
+/// file, or without.
+fn best(copy: impl Fn(bool) -> Result<(WorkCopy, usize)>) -> Result<WorkCopy> {
+    let whole = match copy(true) {
+        Ok((whole, _)) if !whole.shapes => return Ok(whole),
+        whole => whole,
+    };
+    match (whole, copy(false)) {
         (Ok(whole), Ok(plain)) if plain.1 > whole.1 => Ok(plain.0),
         (Ok(whole), _) => Ok(whole.0),
         (Err(_), plain) => Ok(plain?.0),
@@ -102,6 +127,8 @@ pub fn message(lost: &[Loss], rtl: bool) -> String {
             "The copy does not have the parts of the file that Rosoom does not show."
         }
         (Loss::Unshown, true) => "ليس في النسخة ما كان في الملف من أجزاء لا يعرضها رسوم.",
+        (Loss::Shapes, false) => "Some shapes are missing in the copy.",
+        (Loss::Shapes, true) => "تنقص النسخة بعض الأشكال.",
     };
     lost.iter().map(say).collect::<Vec<_>>().join("\n")
 }
@@ -117,7 +144,33 @@ mod tests {
         }
         assert_eq!(Loss::named("holograms"), Loss::Unshown);
         assert_eq!(message(&[], true), "");
-        assert_eq!(message(&Loss::ALL, false).lines().count(), 2);
+        assert_eq!(message(&Loss::ALL, false).lines().count(), 3);
+    }
+
+    #[test]
+    fn a_copy_without_all_shapes_says_so() {
+        // Of three shapes, this many are found again.
+        let made = |unshown: bool, found: usize| {
+            let copy = WorkCopy {
+                bytes: vec![],
+                unshown,
+                shapes: found < 3,
+            };
+            Ok((copy, found))
+        };
+        let lost = |whole: Option<usize>, plain: Option<usize>| -> Vec<Loss> {
+            let copy = best(|keep| {
+                let found = if keep { whole } else { plain };
+                found.map_or_else(|| Err(anyhow::anyhow!("not readable")), |n| made(!keep, n))
+            });
+            copy.unwrap().lost().collect()
+        };
+        assert_eq!(lost(Some(3), None), []);
+        assert_eq!(lost(Some(2), Some(3)), [Loss::Unshown]);
+        assert_eq!(lost(Some(2), Some(2)), [Loss::Shapes]);
+        assert_eq!(lost(Some(2), None), [Loss::Shapes]);
+        assert_eq!(lost(Some(1), Some(2)), [Loss::Unshown, Loss::Shapes]);
+        assert_eq!(lost(None, Some(2)), [Loss::Unshown, Loss::Shapes]);
     }
 
     const FILE: &str = r#"<mxfile host="x" keep="me"><diagram id="d" name="One"><mxGraphModel grid="1"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="First" style="html=0;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="90" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;

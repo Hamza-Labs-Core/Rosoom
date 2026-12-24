@@ -340,9 +340,7 @@ impl Editor {
         }
         move || {
             let copy = copy::write(&session).map_err(|error| format!("{error:#}"))?;
-            if copy.unshown {
-                lost.push(Loss::Unshown);
-            }
+            lost.extend(copy.lost());
             lost.sort_unstable();
             lost.dedup();
             let names = lost.iter().map(|loss| loss.name().to_owned());

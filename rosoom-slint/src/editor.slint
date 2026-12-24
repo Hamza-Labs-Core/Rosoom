@@ -1287,6 +1287,8 @@ export component EditorWindow inherits Window {
     in property <bool> label-formatting-lost;
     /// The file of this work has parts that a new file will not have.
     in property <bool> parts-lost;
+    /// Some shapes of the file are missing in the work that was restored.
+    in property <bool> shapes-lost;
     in-out property <string> default-save-path;
     in-out property <string> default-export-path;
     out property <string> dialog-path;
@@ -1656,7 +1658,9 @@ export component EditorWindow inherits Window {
         }
     }
     pure callback writes-drawio(string) -> bool;
-    out property <string> file-hint: root.error != "" ? root.error : root.parts-lost && root.writes-drawio(root.dialog-path)
+    out property <string> file-hint: root.error != "" ? root.error : !root.shapes-lost ? root.usual-hint
+        : (root.rtl ? "تنقص العمل المستعاد بعض أشكال الملف الأصلي." : "The restored work lacks some shapes of the original file.") + "\n" + root.usual-hint;
+    private property <string> usual-hint: root.parts-lost && root.writes-drawio(root.dialog-path)
         ? (root.rtl ? "لن يحتوي الملف الجديد على أجزاء الملف الأصلي التي لا يعرضها رسوم." : "The new file will not have the parts of the original file that Rosoom does not show.")
             + (!root.label-formatting-lost ? "" : root.rtl ? "\nستُحفظ بعض التسميات التي عدّلتها دون جزء من تنسيقها." : "\nSome labels you edited will be saved without part of their formatting.")
         : root.label-formatting-lost && root.writes-drawio(root.dialog-path)

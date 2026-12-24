@@ -957,6 +957,7 @@ impl Editor {
         ui.set_edges(0);
         ui.set_label_formatting_lost(false);
         ui.set_parts_lost(false);
+        ui.set_shapes_lost(false);
         ui.set_can_undo(false);
         ui.set_can_redo(false);
         ui.set_dirty(false);

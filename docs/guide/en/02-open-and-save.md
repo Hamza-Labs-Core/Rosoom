@@ -80,7 +80,7 @@ The next time you start Rosoom without a file, or open the same file, it says **
 
 If the copy does not have everything that was in the diagram, the question says what is missing. A copy from a newer version of Rosoom stays as it is, and Rosoom tells you to update.
 
-Rosoom deletes the copy when you save, or when you choose **Discard changes**. The copies are on your computer only, in the `recovery` folder inside the data folder of the app. They do not replace saving: work from the last few seconds before a power cut can be missing.
+Rosoom deletes the copy when you save, or when you choose **Discard changes**. The copies are on your computer only, in the `recovery` folder inside the data folder of the app. On Linux that is `~/.local/state/Rosoom`. They do not replace saving: work from the last few seconds before a power cut can be missing.
 
 ## View-only drawings
 
