@@ -7,6 +7,10 @@ use rosoom_core::edit::{BadData, CellData, DataChange};
 
 type Entries = Vec<(String, String)>;
 
+// It stays when another drawing opens in the window. The clipboard keeps what
+// is on it.
+thread_local! {static COPIED: RefCell<Entries> = const {RefCell::new(Vec::new())};}
+
 /// The date and the time of now, as labels show them.
 fn now() -> rosoom_core::Now {
     let now = chrono::Local::now();
@@ -27,7 +31,7 @@ pub(super) fn shown(file: Option<&Path>) -> rosoom_core::Shown {
 }
 
 /// Where a text begins: 1 at the right, -1 at the left, 0 without any letter.
-fn side(text: &str) -> i32 {
+pub(super) fn side(text: &str) -> i32 {
     match (label_rtl(None, text), text.chars().any(char::is_alphabetic)) {
         (true, _) => 1,
         (false, true) => -1,
@@ -133,8 +137,8 @@ fn problem(bad: &BadData, rtl: bool) -> String {
         BadData::TooLarge => {
             "The file would be too large to save. Make some values shorter.".into()
         }
-        BadData::TooManyParts if rtl => "بلغ الملف أقصى عدد من العناصر يمكن حفظه.".into(),
-        BadData::TooManyParts => "The file already has as many parts as Rosoom can save.".into(),
+        BadData::TooManyParts if rtl => "سيصبح في الملف عناصر أكثر مما يستطيع رسوم حفظه.".into(),
+        BadData::TooManyParts => "The file would have more parts than Rosoom can save.".into(),
         BadData::Unreadable if rtl => "في هذا الملف قيم لا يستطيع رسوم قراءتها.".into(),
         BadData::Unreadable => "This file has values that Rosoom cannot read.".into(),
     }
@@ -152,6 +156,45 @@ impl Editor {
             },
             _ => None,
         }
+    }
+
+    /// The names and values of what is selected, if it has any.
+    fn copyable(&self) -> Option<Entries> {
+        let (id, _) = self.data_cell()?;
+        let data = self.session.cell_data(self.page, id)?;
+        Some(data.entries).filter(|entries| !entries.is_empty())
+    }
+
+    pub(super) fn data_selection(&self, ui: &EditorWindow, s: &mut Selection) {
+        s.can_copy_data = self.copyable().is_some();
+        ui.set_data_copied(COPIED.with_borrow(|entries| !entries.is_empty()));
+    }
+
+    pub(super) fn copy_data(&self) {
+        if let Some(entries) = self.copyable() {
+            COPIED.set(entries);
+        }
+    }
+
+    /// Give everything that is selected the copied names and values.
+    pub(super) fn paste_data(&mut self, ui: &EditorWindow) -> Result<()> {
+        let entries = COPIED.with_borrow(Clone::clone);
+        let cells = match self.data_cell() {
+            Some((id, _)) => vec![id],
+            None => {
+                let shapes = self.cursor.nodes.iter().copied();
+                shapes.chain(self.chosen()).collect()
+            }
+        };
+        let done = self.session.paste_data(self.page, &cells, &entries);
+        if let Err(error) = &done
+            && let Some(bad) = error.downcast_ref::<BadData>()
+        {
+            // Nothing has changed.
+            ui.set_error(problem(bad, ui.get_rtl()).into());
+            return Ok(());
+        }
+        done.map(|_| ())
     }
 
     /// Open the window with the lists as they are now.

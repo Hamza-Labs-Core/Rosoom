@@ -374,11 +374,14 @@ fn nothing_can_change_or_save_a_view_only_drawing() {
         Command::ClearStyle,
         Command::EditStyle,
         Command::EditData,
+        Command::CopyData,
+        Command::PasteData,
     ] {
         ui.invoke_command(command);
     }
     assert!(!ui.invoke_apply_style("ellipse;".into()) && !ui.get_style_open());
     assert!(!ui.invoke_apply_data() && !ui.get_data_open());
+    assert!(!ui.get_find_open());
     for kind in 0..7 {
         ui.invoke_insert(kind);
     }
@@ -415,6 +418,83 @@ fn nothing_can_change_or_save_a_view_only_drawing() {
     // Closing asks nothing.
     ui.window().dispatch_event(WindowEvent::CloseRequested);
     assert!(!ui.get_confirm_close());
+}
+
+#[test]
+fn a_view_only_drawing_can_be_searched() {
+    let dir = Folder::new("find");
+    let ui = start(Some(&dir.file("orders.drawio", drawing(false, ""))));
+    let find = |words: &str| -> Vec<(String, String)> {
+        ctrl(&ui, "f");
+        assert!(ui.get_find_open());
+        for letter in words.chars() {
+            keys(&ui, &[letter.into()]);
+        }
+        let plain = |text: &str| text.replace(['\u{2068}', '\u{2069}'], "");
+        let rows = ui.get_found();
+        let rows = rows.iter().map(|r| (plain(&r.title), plain(&r.page)));
+        rows.collect()
+    };
+    let pages = ["Overview", "Delivery", "Notes"];
+    let all = pages.map(|page| ("Shipping".to_owned(), page.to_owned()));
+    assert_eq!(find("SHIP"), all);
+    assert_eq!(ui.get_found_count(), "Results: 3");
+    keys(&ui, &[Key::DownArrow.into()]);
+    keys(&ui, &[Key::Return.into()]);
+    finish_painting(&ui);
+    assert!(!ui.get_find_open());
+    assert_eq!((ui.get_page(), ui.get_error().as_str()), (1, ""));
+    // The words have a box around them, inside their shape at 40, 40.
+    let found = || ui.get_boxes().row_data(0);
+    let place = found().unwrap();
+    assert!(
+        place.left >= 39. && place.left + place.w <= 201.,
+        "{place:?}"
+    );
+    assert!(place.top >= 39. && place.top + place.h <= 121., "{place:?}");
+    keys(&ui, &[Key::Escape.into()]);
+    assert!(found().is_none());
+
+    // One on the same page comes into view when it is enlarged.
+    ui.set_zoom(6.);
+    ui.invoke_pan_view(-600., -600.);
+    wait();
+    // New words take the place of the old ones.
+    assert_eq!(find("shipping")[0].1, "Delivery");
+    keys(&ui, &[Key::Return.into()]);
+    let place = found().unwrap();
+    let (x, y) = (place.left + place.w / 2., place.top + place.h / 2.);
+    let x = ui.get_sheet_x() + x * ui.get_scale();
+    let y = ui.get_sheet_y() + y * ui.get_scale();
+    let size = ui.window().size().to_logical(ui.window().scale_factor());
+    assert!((0. ..size.width).contains(&x), "{x} of {}", size.width);
+    assert!((0. ..size.height).contains(&y), "{y} of {}", size.height);
+    assert!(!ui.get_dirty() && !ui.get_selection().node);
+
+    // The button does the same.
+    press(&ui, "Find");
+    assert!(ui.get_find_open());
+    keys(&ui, &[Key::Escape.into()]);
+    assert!(!ui.get_find_open());
+}
+
+#[test]
+fn a_visio_drawing_and_a_picture_can_be_searched() {
+    let dir = Folder::new("find-files");
+    let visio = dir.file("orders.vsdx", vsdx::sample(false, &vsdx::photo()));
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><g transform="translate(100 50)"><text x="10" y="40" font-size="20">Warehouse</text></g></svg>"##;
+    let svg = dir.file("stock.svg", svg);
+    for (file, words) in [(visio, "order"), (svg, "ware")] {
+        let ui = start(Some(&file));
+        assert!(ui.get_view_only());
+        ctrl(&ui, "f");
+        ui.invoke_find(words.into());
+        assert!(ui.get_found().row_count() > 0, "{words}");
+        keys(&ui, &[Key::Return.into()]);
+        let place = ui.get_boxes().row_data(0).unwrap();
+        assert!(place.w > 1. && place.left < ui.get_doc_width(), "{place:?}");
+        assert!(place.top < ui.get_doc_height(), "{place:?}");
+    }
 }
 
 #[test]
@@ -517,7 +597,26 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
         .collect();
     let offered = ui.invoke_filter_commands(ModelRc::new(VecModel::from(all)), "".into());
     let ids: Vec<_> = offered.iter().map(|c| c.id).collect();
-    assert_eq!(ids, [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 200]);
+    assert_eq!(ids, [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 98, 200]);
+
+    // Find (98) opens the search, which goes to a result.
+    ctrl(&ui, "k");
+    for letter in "find text".chars() {
+        keys(&ui, &[letter.into()]);
+    }
+    assert!(!ui.get_find_open());
+    keys(&ui, &[Key::Return.into()]);
+    assert!(ui.get_find_open());
+    for letter in "ship".chars() {
+        keys(&ui, &[letter.into()]);
+    }
+    assert_eq!(ui.get_found().row_count(), 3);
+    keys(&ui, &[Key::DownArrow.into()]);
+    keys(&ui, &[Key::Return.into()]);
+    finish_painting(&ui);
+    assert!(!ui.get_find_open());
+    assert_eq!((ui.get_page(), ui.get_error().as_str()), (1, ""));
+    assert_eq!(ui.get_boxes().row_count(), 1);
 }
 
 #[test]

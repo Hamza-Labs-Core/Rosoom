@@ -131,11 +131,15 @@ fn check(
 
 type Held = Option<Arc<CellData>>;
 
+fn held(new: CellData) -> Held {
+    (!new.is_empty()).then(|| Arc::new(new))
+}
+
 /// The lists as they were before a change.
 #[derive(Clone, Debug, Default)]
 pub(super) struct DataSwap {
     page: usize,
-    cell: Option<(u64, Held)>,
+    cells: Vec<(u64, Held)>,
     own: Option<Held>,
     file: Option<Option<Arc<Vars>>>,
 }
@@ -147,10 +151,10 @@ impl DataSwap {
         vars: &mut Option<Arc<Vars>>,
     ) -> usize {
         let page = &mut pages[self.page];
-        if let Some((id, held)) = &mut self.cell
-            && let Some(now) = page.data_mut(*id)
-        {
-            std::mem::swap(held, now);
+        for (id, held) in &mut self.cells {
+            if let Some(now) = page.data_mut(*id) {
+                std::mem::swap(held, now);
+            }
         }
         if let Some(own) = &mut self.own {
             std::mem::swap(own, &mut page.data);
@@ -162,8 +166,8 @@ impl DataSwap {
     }
 
     fn bytes(&self) -> usize {
-        let cell = self.cell.iter().map(|(_, held)| held);
-        let held = cell.chain(&self.own).flatten().map(|d| d.bytes());
+        let cells = self.cells.iter().map(|(_, held)| held);
+        let held = cells.chain(&self.own).flatten().map(|d| d.bytes());
         let file = self.file.iter().flatten().map(|v| v.bytes());
         256 + held.chain(file).sum::<usize>()
     }
@@ -423,14 +427,13 @@ impl DiagramSession {
             page,
             ..Default::default()
         };
-        let held = |new: CellData| (!new.is_empty()).then(|| Arc::new(new));
         if let Some((id, new)) = change.cell {
             let old = p.data(id).context("no such cell")?;
             let known = old.as_deref().map_or(&[][..], |d| &d.entries[..]);
             check(&new.entries, known, false)?;
             let new = held(new);
             if new != *old {
-                swap.cell = Some((id, new));
+                swap.cells.push((id, new));
             }
         }
         if let Some(new) = change.page {
@@ -449,7 +452,44 @@ impl DiagramSession {
                 swap.file = Some(Some(Arc::new(old.with(&new))));
             }
         }
-        if swap.cell.is_none() && swap.own.is_none() && swap.file.is_none() {
+        if swap.cells.is_empty() && swap.own.is_none() && swap.file.is_none() {
+            return Ok(false);
+        }
+        self.use_data(swap)?;
+        Ok(true)
+    }
+
+    /// Give these shapes, connectors and labels of connectors the names and
+    /// values as one step. Of a name that one has already, only the value
+    /// changes, and its other names stay. False when nothing changes.
+    pub fn paste_data(
+        &mut self,
+        page: usize,
+        cells: &[u64],
+        entries: &[(String, String)],
+    ) -> Result<bool> {
+        let p = self.pages.get(page).context("page")?;
+        let mut swap = DataSwap {
+            page,
+            ..Default::default()
+        };
+        for id in cells {
+            let old = p.data(*id).context("no such cell")?;
+            let mut new = old.as_deref().cloned().unwrap_or_default();
+            for (name, value) in entries {
+                match new.entries.iter_mut().find(|(n, _)| n == name) {
+                    Some((_, now)) => now.clone_from(value),
+                    None => new.entries.push((name.clone(), value.clone())),
+                }
+            }
+            let known = old.as_deref().map_or(&[][..], |d| &d.entries[..]);
+            check(&new.entries, known, false)?;
+            let new = held(new);
+            if new != *old {
+                swap.cells.push((*id, new));
+            }
+        }
+        if swap.cells.is_empty() {
             return Ok(false);
         }
         self.use_data(swap)?;

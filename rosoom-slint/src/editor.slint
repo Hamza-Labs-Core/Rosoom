@@ -2,7 +2,7 @@
 // The chrome (title bar, tokens, UI font, window behaviour) comes from
 // Maktab-Kit. Diagram labels are drawn by rosoom-render with their own fonts.
 import {
-    IconShape, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
+    Icon, IconShape, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase, MailIcons,
     PrintState, PrintRow, PrintRowKind, PrintPanel, SaveDialog, SaveQuestion,
@@ -20,12 +20,15 @@ export { CaretKeys, MaktabSettings, SettingsWindow, PageView, PageSample, Maktab
 
 /// A name and its value, of a shape, the page or the file.
 export struct DataRow { name:string, value:string }
+/// Something that was found: what stands for it, its label, the data with the
+/// words, and its page if there are several.
+export struct FoundRow { key:string, title:string, detail:string, page:string }
 export struct TemplateCard { index:int, title:string, art:image }
 export struct ShapeTile { key:string, label:string, art:image, top:int, col:int }
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, default-style, reset-default, clear-style, edit-style, edit-data }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
 export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
@@ -76,6 +79,8 @@ export struct Selection {
     can-list:bool, bullets:bool, numbers:bool, can-link:bool, linked:bool,
     // Its look can be copied, and edited as text.
     can-copy-style:bool, can-edit-style:bool,
+    // It has data that can be copied.
+    can-copy-data:bool,
     letters:bool, font:string, text-size:string, bold:bool, italic:bool, underline:bool, aligns:bool, text-align:int, text-anchor:int
 }
 
@@ -121,6 +126,7 @@ component Inspector inherits Rectangle {
     in property <bool> has-hidden;
     in property <bool> has-locked;
     in property <bool> style-copied;
+    in property <bool> data-copied;
     in property <bool> has-default-style;
     /// The list of arrowheads that is open: 1 for the start, 2 for the end.
     in property <int> heads-open;
@@ -227,6 +233,8 @@ component Inspector inherits Rectangle {
             height: 28px;
             IconButton { x: Tokens.rtl ? parent.width - 28px : 0px; size: 28px; enabled: !root.waiting; icon: DiagramIcons.data;
                 text: Tokens.rtl ? "تحرير البيانات" : "Edit data"; shortcut: "Ctrl+M"; clicked => { root.command(Command.edit-data); } }
+            IconButton { x: Tokens.rtl ? parent.width - 60px : 32px; size: 28px; enabled: !root.waiting; icon: DiagramIcons.find;
+                text: Tokens.rtl ? "بحث" : "Find"; shortcut: "Ctrl+F"; clicked => { root.command(Command.find); } }
         }
     }
     Flickable {
@@ -255,7 +263,11 @@ component Inspector inherits Rectangle {
                         text: Tokens.rtl ? "إخفاء" : "Hide"; clicked => { root.command(Command.hide); } }
                     IconButton { x: Tokens.rtl ? parent.width - 92px : 64px; size: 28px; enabled: !root.waiting; icon: DiagramIcons.data;
                         text: Tokens.rtl ? "تحرير البيانات" : "Edit data"; shortcut: "Ctrl+M"; clicked => { root.command(Command.edit-data); } }
-                    if root.item.can-fold: IconButton { x: Tokens.rtl ? parent.width - 124px : 96px; size: 28px; enabled: !root.waiting; icon: root.item.folded ? DiagramIcons.unfold : DiagramIcons.fold;
+                    IconButton { x: Tokens.rtl ? parent.width - 124px : 96px; size: 28px; enabled: !root.waiting && root.item.can-copy-data; icon: DiagramIcons.data-copy;
+                        text: Tokens.rtl ? "نسخ البيانات" : "Copy data"; clicked => { root.command(Command.copy-data); } }
+                    IconButton { x: Tokens.rtl ? parent.width - 156px : 128px; size: 28px; enabled: !root.waiting && root.data-copied; icon: DiagramIcons.data-paste;
+                        text: Tokens.rtl ? "لصق البيانات" : "Paste data"; clicked => { root.command(Command.paste-data); } }
+                    if root.item.can-fold: IconButton { x: Tokens.rtl ? parent.width - 188px : 160px; size: 28px; enabled: !root.waiting; icon: root.item.folded ? DiagramIcons.unfold : DiagramIcons.fold;
                         text: root.item.folded ? (Tokens.rtl ? "توسيع" : "Unfold") : Tokens.rtl ? "طي" : "Fold"; clicked => { root.command(Command.fold); } }
                 }
                 if root.item.table > 0: Rectangle {
@@ -1025,6 +1037,28 @@ export component EditorWindow inherits Window {
     function use-style() {
         if root.apply-style(root.style-text) { root.close-style(); }
     }
+    /// Data was copied and can be pasted.
+    in property <bool> data-copied;
+    /// Search in the labels and the data of all pages.
+    in-out property <bool> find-open;
+    in-out property <string> find-query;
+    in property <[FoundRow]> found;
+    in-out property <int> found-row;
+    /// How many there are, in words. Empty before anything is asked for.
+    in property <string> found-count;
+    callback find(string);
+    callback go-to(string);
+    function close-find() {
+        root.find-open = false;
+        root.focus-editor();
+    }
+    function choose-found(row:int) {
+        if root.update-installing || row < 0 || row >= root.found.length { return; }
+        let key = root.found[row].key;
+        root.found-row = row;
+        root.close-find();
+        root.go-to(key);
+    }
     /// The names and values of what is selected (its kind: 1 a shape, 2 a
     /// connector, 3 a label of one, 0 nothing), of the page and of the file.
     in-out property <bool> data-open;
@@ -1068,7 +1102,7 @@ export component EditorWindow inherits Window {
         if !root.update-installing && root.apply-data() { root.close-data(); }
     }
     /// A question or a text is open over the drawing.
-    out property <bool> asking: root.link-prompt != "" || root.unlocking || root.style-open || root.data-open;
+    out property <bool> asking: root.link-prompt != "" || root.unlocking || root.style-open || root.data-open || root.find-open;
     pure callback link-at(float,float) -> string;
     callback open-link(string);
     /// A diagram dropped on the window, until it is opened.
@@ -1077,7 +1111,7 @@ export component EditorWindow inherits Window {
     public function open-dropped(path:string) { root.ask-open(path); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && root.save-warning == "";
+        return !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.find-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
     callback pick-picture();
@@ -1125,7 +1159,7 @@ export component EditorWindow inherits Window {
         root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
-        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.data-open = false; root.data-problem = ""; root.writing = 0; root.then-do = 0;
+        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.data-open = false; root.data-problem = ""; root.find-open = false; root.find-query = ""; root.writing = 0; root.then-do = 0;
         actions-menu.close(); root.duplicate-drag = false;
         root.paste-x = root.doc-width / 2; root.paste-y = root.doc-height / 2;
         root.fit();
@@ -1172,6 +1206,7 @@ export component EditorWindow inherits Window {
         root.style-problem = "";
         root.data-open = false;
         root.data-problem = "";
+        root.find-open = false;
         root.save-warning = "";
         root.recovery = false;
         root.opening = false;
@@ -1800,6 +1835,9 @@ export component EditorWindow inherits Window {
         { id: 93, ar: "مسح التنسيق", en: "Clear formatting", keys: "" },
         { id: 94, ar: "تحرير النمط", en: "Edit style", keys: "Ctrl+E" },
         { id: 95, ar: "تحرير البيانات", en: "Edit data", keys: "Ctrl+M" },
+        { id: 96, ar: "نسخ البيانات", en: "Copy data", keys: "" },
+        { id: 97, ar: "لصق البيانات", en: "Paste data", keys: "" },
+        { id: 98, ar: root.view-only ? "بحث في نصوص الرسم" : "بحث في التسميات والبيانات", en: root.view-only ? "Find text" : "Find in labels and data", keys: "Ctrl+F" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 48, ar: root.page-white ? "صفحة داكنة" : "صفحة بيضاء", en: root.page-white ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
@@ -1888,6 +1926,9 @@ export component EditorWindow inherits Window {
         else if id == 93 { if root.selection.node || root.selection.edge { root.command(Command.clear-style); } }
         else if id == 94 { if root.selection.can-edit-style { root.command(Command.edit-style); } }
         else if id == 95 { root.command(Command.edit-data); }
+        else if id == 96 { if root.selection.can-copy-data { root.command(Command.copy-data); } }
+        else if id == 97 { if root.data-copied && (root.selection.node || root.selection.edge) { root.command(Command.paste-data); } }
+        else if id == 98 { root.command(Command.find); }
         else if id >= 50 && id <= 55 {
             if root.selection.edge { root.command([Command.route-straight,Command.route-angled,Command.route-curved,Command.route-rounded,Command.route-jumps,Command.route-reset][id - 50]); }
         }
@@ -2022,6 +2063,15 @@ export component EditorWindow inherits Window {
                         root.use-data();
                         return accept;
                     }
+                    return reject;
+                }
+                if root.find-open {
+                    if e.text == Key.Escape {root.close-find(); return accept;}
+                    if e.text == Key.Return {root.choose-found(root.found-row); return accept;}
+                    if e.text == Key.DownArrow {root.found-row = max(0,min(root.found-row + 1,root.found.length - 1)); return accept;}
+                    if e.text == Key.UpArrow {root.found-row = max(0,root.found-row - 1); return accept;}
+                    // There is nothing else to go to.
+                    if e.text == Key.Tab || e.text == Key.Backtab {return accept;}
                     return reject;
                 }
                 if root.asking {
@@ -2285,6 +2335,7 @@ export component EditorWindow inherits Window {
                             }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "e" || e.text == "E" || e.text == "ث") { root.palette-run(94); return accept; }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "m" || e.text == "M" || e.text == "ة") { root.palette-run(95); return accept; }
+                            if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "f" || e.text == "F" || e.text == "ب") { root.palette-run(98); return accept; }
                             if e.modifiers.control && e.text == Key.Return && root.selection.can-add-row { root.command(Command.row-add); return accept; }
                             if e.modifiers.control || e.modifiers.meta {
                                 if e.text == "c" || e.text == "C" || e.text == "ؤ" { root.command(Command.copy);return accept; }
@@ -2306,7 +2357,10 @@ export component EditorWindow inherits Window {
                     if e.text == "0" { root.actual-size(); return accept; }
                     // Shift+9 types a bracket on most keyboards.
                     if e.modifiers.shift && (e.text == "9" || e.text == "(" || e.text == ")" || e.text == "٩") { root.toggle-page-color(); return accept; }
-                    if root.view-only { return reject; }
+                    if root.view-only {
+                        if !e.modifiers.alt && !e.modifiers.shift && (e.text == "f" || e.text == "F" || e.text == "ب") { root.palette-run(98); return accept; }
+                        return reject;
+                    }
                     if e.text == "s" || e.text == "S" || e.text == "س" { if e.modifiers.shift { root.save-as(); } else { root.quick-save(false); } return accept; }
                     if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
                     if e.text == "z" || e.text == "Z" { root.command(Command.undo); return accept; }
@@ -2403,6 +2457,7 @@ export component EditorWindow inherits Window {
                                 text:root.page-white ? (root.rtl ? "صفحة داكنة" : "Dark page") : root.rtl ? "صفحة بيضاء" : "White page";
                                 clicked => {root.toggle-page-color();}
                             }
+                            IconButton { icon:DiagramIcons.find; text:root.rtl ? "بحث" : "Find"; shortcut:"Ctrl+F"; enabled:!root.update-installing; clicked => {root.command(Command.find);} }
                             IconButton { icon:MailIcons.print; text:root.rtl ? "طباعة" : "Print"; enabled:!root.update-installing; clicked => {root.request-print();} }
                             IconButton { icon:DiagramIcons.open; text:root.rtl ? "فتح" : "Open"; enabled:!root.update-installing; clicked => {root.open-document();} }
                         }
@@ -2643,7 +2698,7 @@ export component EditorWindow inherits Window {
                             width: root.end-size;
                             clip: true;
                             x: root.rtl ? 0px : parent.width - self.width;
-                            waiting: root.update-installing || !root.inspector-shown; has-hidden: root.has-hidden; has-locked: root.has-locked; style-copied: root.style-copied; has-default-style: root.has-default-style;
+                            waiting: root.update-installing || !root.inspector-shown; has-hidden: root.has-hidden; has-locked: root.has-locked; style-copied: root.style-copied; data-copied: root.data-copied; has-default-style: root.has-default-style;
                             item: root.selection; count:root.boxes.length; heads-open: root.heads-open; fonts-open: root.fonts-open; cropping: root.cropping;
                             frozen: root.update-installing || !root.inspector-shown || root.selection.kind == 7;
                             edit(f,v) => { root.edit(f,v); }
@@ -3491,6 +3546,62 @@ export component EditorWindow inherits Window {
                     }
                 }
                 FocusScope { x:0px; y:0px; width:1px; height:1px; focus-on-click:false; changed has-focus => { if self.has-focus { if shape-tab.enabled { shape-tab.take-focus(); } else { page-tab.take-focus(); } } } }
+            }
+            if root.find-open: Rectangle {
+                init => { find-field.focus(); find-field.select-all(); }
+                TouchArea { clicked => { root.close-find(); } }
+                Rectangle {
+                    width:min(460px,parent.width - 24px); x:(parent.width - self.width)/2; y:titlebar.height + 8px;
+                    height:52px + find-list.height + (root.found-count == "" ? 0px : 32px);
+                    background:Tokens.popover; border-radius:10px; border-width:1px; border-color:Tokens.border-control;
+                    accessible-role:groupbox; accessible-label:root.rtl ? "بحث" : "Find";
+                    TouchArea {}
+                    Rectangle {
+                        x:8px; y:8px; width:parent.width - 16px; height:36px;
+                        background:Look.field; border-color:find-field.has-focus ? Tokens.focus : Look.field-border; border-radius:7px; border-width:1px;
+                        Icon { x:root.rtl ? parent.width - 26px : 10px; y:10px; width:16px; height:16px; icon:DiagramIcons.find; color:Tokens.ink-secondary; }
+                        if find-field.text == "": Text { x:root.rtl ? 12px : 36px; width:parent.width - 48px; height:100%; color:Tokens.ink-secondary; font-size:13px; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left; accessible-role:none;
+                            text:root.rtl ? (root.view-only ? "ابحث في نصوص الرسم" : "ابحث في التسميات والبيانات") : (root.view-only ? "Search the text" : "Search labels and data"); }
+                        find-field := TextField { x:root.rtl ? 12px : 36px; width:parent.width - 48px; height:parent.height; single-line:true; font-size:13px; color:Tokens.ink; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left;
+                            text:root.find-query; accessible-label:root.rtl ? (root.view-only ? "ابحث في نصوص الرسم" : "ابحث في التسميات والبيانات") : (root.view-only ? "Search the text" : "Search labels and data");
+                            edited => { root.find-query = self.text; root.find(self.text); } }
+                    }
+                    find-list := Flickable {
+                        x:8px; y:52px; width:parent.width - 16px;
+                        height:min(min(7,root.found.length) * 48px,max(48px,root.height - titlebar.height - 120px));
+                        content-width:self.width; content-height:root.found.length * 48px;
+                        accessible-role:list; accessible-label:root.rtl ? "النتائج" : "Results";
+                        // Keep the marked one in sight.
+                        property <int> marked:root.found-row;
+                        function reveal() {
+                            self.content-y = min(-max(0px,(self.marked + 1) * 48px - self.height),max(-self.marked * 48px,self.content-y));
+                        }
+                        init => { self.reveal(); }
+                        changed marked => { self.reveal(); }
+                        for found[i] in root.found: Rectangle {
+                            y:i * 48px; width:parent.width; height:48px; border-radius:5px;
+                            background:i == root.found-row ? Tokens.accent-soft : pick.has-hover ? Tokens.surface : transparent;
+                            accessible-role:list-item; accessible-label:found.title + (found.detail == "" ? "" : ". " + found.detail) + (found.page == "" ? "" : ". " + found.page);
+                            accessible-item-selectable:true; accessible-item-selected:i == root.found-row; accessible-item-index:i;
+                            accessible-action-default => { root.choose-found(i); }
+                            property <length> side:found.page == "" ? 0px : min(page-name.preferred-width,self.width * 0.35) + 12px;
+                            Text { x:root.rtl ? found-page-room.width + 10px : 10px; y:found.detail == "" ? 14px : 6px; width:parent.width - 20px - found-page-room.width; height:20px;
+                                text:found.title; color:Tokens.ink; font-size:13px; font-weight:600; overflow:elide; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left; accessible-role:none; }
+                            Text { x:root.rtl ? found-page-room.width + 10px : 10px; y:25px; width:parent.width - 20px - found-page-room.width; height:18px;
+                                text:found.detail; color:Tokens.ink; font-size:12px; overflow:elide; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left; accessible-role:none; }
+                            found-page-room := Rectangle {
+                                width:parent.side; height:100%; x:root.rtl ? 0px : parent.width - self.width;
+                                page-name := Text { x:root.rtl ? 10px : 2px; width:max(0px,parent.width - 12px); height:100%; text:found.page; color:Tokens.ink-secondary; font-size:12px; overflow:elide; vertical-alignment:center; horizontal-alignment:root.rtl ? left : right; accessible-role:none; }
+                            }
+                            pick := TouchArea { mouse-cursor:MouseCursor.pointer; clicked => { root.choose-found(i); } }
+                        }
+                    }
+                    // Said again for each row that is marked, as the keys stay in the field.
+                    if root.found-count != "": Text { x:18px; y:parent.height - 30px; width:parent.width - 36px; height:28px;
+                        text:root.found-count; color:Tokens.ink-secondary; font-size:12px; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left;
+                        accessible-role:AccessibleRole.text; accessible-live-region:AccessibleLiveness.polite;
+                        accessible-label:root.found-row < root.found.length ? root.found-count + ". " + root.found[root.found-row].title + ". " + root.found[root.found-row].detail : root.found-count; }
+                }
             }
             if root.unlocking: Rectangle {
                 init => {cancel-unlock.take-focus();}

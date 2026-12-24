@@ -1,6 +1,6 @@
 # اختصارات لوحة المفاتيح
 
-على Mac استخدم <kbd>Cmd</kbd> بدل <kbd>Ctrl</kbd>. وفي الرسم المفتوح للعرض فقط لا يعمل إلا <kbd>F1</kbd> و<kbd>Ctrl+,</kbd> و<kbd>Ctrl+K</kbd> و<kbd>Ctrl+N</kbd> و<kbd>Ctrl+O</kbd> و<kbd>Ctrl+P</kbd> و<kbd>Ctrl+0</kbd> و<kbd>Ctrl+Shift+9</kbd>.
+على Mac استخدم <kbd>Cmd</kbd> بدل <kbd>Ctrl</kbd>. وفي الرسم المفتوح للعرض فقط لا يعمل إلا <kbd>F1</kbd> و<kbd>Ctrl+,</kbd> و<kbd>Ctrl+K</kbd> و<kbd>Ctrl+F</kbd> و<kbd>Ctrl+N</kbd> و<kbd>Ctrl+O</kbd> و<kbd>Ctrl+P</kbd> و<kbd>Ctrl+0</kbd> و<kbd>Ctrl+Shift+9</kbd>.
 
 ## في أي مكان في النافذة
 
@@ -32,6 +32,7 @@
 | <kbd>Ctrl+Shift+C</kbd>، <kbd>Ctrl+Shift+V</kbd> | نسخ النمط، لصق النمط |
 | <kbd>Ctrl+Shift+D</kbd>، <kbd>Ctrl+Shift+R</kbd> | جعل النمط افتراضيًا، إلغاء النمط الافتراضي |
 | <kbd>Ctrl+E</kbd> | تحرير النمط كنص، و<kbd>Ctrl+Enter</kbd> لتطبيقه |
+| <kbd>Ctrl+F</kbd> | البحث عن الأشكال والموصلات بتسمياتها وبياناتها |
 | <kbd>Ctrl+M</kbd> | تحرير بيانات المحدد والصفحة والملف، و<kbd>Ctrl+Enter</kbd> لتطبيقها |
 | <kbd>Ctrl+Home</kbd>، <kbd>Ctrl+End</kbd> | طي الحاوية المحددة أو توسيعها |
 | <kbd>Shift+F10</kbd> | فتح قائمة التحديد |
