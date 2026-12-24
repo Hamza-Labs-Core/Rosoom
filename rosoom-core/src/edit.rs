@@ -2716,6 +2716,17 @@ impl DiagramSession {
     /// Page `index` as people see it, with the values its `%name%` placeholders
     /// stand for. Draw and export this one, and edit and save the page itself.
     pub fn shown_page(&self, index: usize) -> Cow<'_, DiagramPage> {
+        self.shown_page_with(index, None)
+    }
+
+    /// Does the label of this shape have `%name%` placeholders?
+    pub fn has_values(&self, index: usize, id: u64) -> bool {
+        let fields = self.pages[index].origin.fields();
+        fields.is_some_and(|f| f.has(&format!("n{id}")))
+    }
+
+    /// [`Self::shown_page`], but with the label of the shape `raw` as it is written.
+    pub fn shown_page_with(&self, index: usize, raw: Option<u64>) -> Cow<'_, DiagramPage> {
         let page = &self.pages[index];
         let mut shown = Cow::Borrowed(page);
         let Some(fields) = page.origin.fields() else {
@@ -2728,6 +2739,9 @@ impl DiagramSession {
             self.around.vars(),
         );
         for (i, node) in page.nodes.iter().enumerate() {
+            if raw == Some(node.id) {
+                continue;
+            }
             let label = node.html_label.as_deref().unwrap_or(&node.label);
             if let Some(filled) = fields.fill(&format!("n{}", node.id), label, &place) {
                 let node = &mut shown.to_mut().nodes[i];
@@ -4030,6 +4044,21 @@ impl DiagramNode {
         html.map(crate::label::inside).unwrap_or_default()
     }
 
+    /// How round the corners of a rounded rectangle are drawn.
+    pub fn corner_radius(&self) -> f32 {
+        if let Some(radius) = self.radius {
+            return radius;
+        }
+        // The style has a part of the shorter side, in percent.
+        let mut parts = self.source_style.split(';').rev();
+        let percent = parts
+            .find_map(|part| part.strip_prefix("arcSize="))
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite());
+        let short = self.bounds.w.min(self.bounds.h).max(0.);
+        (short * percent.unwrap_or(15.) / 100.).clamp(0., short / 2.)
+    }
+
     /// The box around the shape as it is turned.
     pub fn seen_bounds(&self) -> Box2 {
         let turn = if self.is_official_logo() {
@@ -4400,6 +4429,8 @@ mod selection;
 mod state;
 pub(crate) mod table;
 mod typeface;
+mod words;
+mod writing;
 pub use arrange::{Motion, Order, Spread};
 pub use caption::{EdgeLabel, LabelSpot, Place};
 pub(crate) use caption::{label_line, letters};
@@ -4421,3 +4452,4 @@ pub(crate) use state::unlocked;
 pub use state::{CellState, Fold, FoldSign};
 pub use table::{TablePart, TableText, new_table_size};
 pub use typeface::{Lettering, Retype, Typeface};
+pub use writing::{LabelRows, Spot};

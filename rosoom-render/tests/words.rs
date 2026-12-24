@@ -1,6 +1,9 @@
 //! Labels are broken between words, never inside one, as in draw.io.
 #![cfg(feature = "bundled-fonts")]
-use rosoom_core::{Box2, Item, edit::DiagramSession};
+use rosoom_core::{
+    Box2, Item,
+    edit::{DiagramSession, NodeKind},
+};
 
 #[test]
 fn a_word_wider_than_its_shape_stays_whole() {
@@ -224,4 +227,158 @@ fn a_long_name_in_a_cell_is_cut_at_the_cell() {
         let svg = rosoom_core::write::write_svg(&session, 0).unwrap();
         assert!(svg.contains("clip-path"), "{name}");
     }
+}
+
+#[test]
+fn every_place_in_the_text_has_a_place_on_the_page() {
+    for (text, turn) in [
+        ("Order 12\nNew", 0.),
+        ("طلب رقم 12 جديد\nOrder", 0.),
+        ("Order طلب 7", 30.),
+    ] {
+        let mut s = DiagramSession::new_blank(900., 600.).unwrap();
+        let shape = Box2::new(100., 100., 240., 120.);
+        let id = s.add_node(0, NodeKind::Rectangle, shape, text).unwrap();
+        s.rotate_node(0, id, turn).unwrap();
+        let rows = s.pages()[0].label_rows(id).unwrap();
+        let area = rows.area();
+        assert!(area.w > 1. && area.h > 1. && area.w < 300.);
+        for (at, _) in text.char_indices() {
+            let (caret, angle) = rows.caret(at).unwrap();
+            assert_eq!(angle, turn);
+            let (x, y) = caret.center();
+            assert!((60. ..400.).contains(&x) && (60. ..260.).contains(&y));
+            // Between an Arabic and an English word a place is drawn twice.
+            let mixed = text.contains('ط');
+            assert!(mixed || rows.hit((x, y)) == at, "{text:?} {at}");
+        }
+        let all: f32 = rows.selection(0..text.len()).iter().map(|b| b.0.w).sum();
+        assert!(all > 10., "{text:?}");
+        let first = rows.spot(0).unwrap();
+        if text.contains('\n') {
+            let below = rows.step(first, true).unwrap();
+            assert!(below > text.find('\n').unwrap());
+            assert_eq!(rows.step(first, false), None);
+        }
+        assert_eq!(rows.end(first, false).at, 0);
+        let row = text.find('\n').unwrap_or(text.len());
+        assert_eq!(rows.end(first, true).at, row);
+    }
+}
+
+/// The label of a shape as it is drawn.
+fn drawn(text: &str) -> rosoom_core::edit::LabelRows {
+    let mut s = DiagramSession::new_blank(900., 600.).unwrap();
+    let shape = Box2::new(100., 100., 240., 120.);
+    let id = s.add_node(0, NodeKind::Rectangle, shape, text).unwrap();
+    s.pages()[0].label_rows(id).unwrap()
+}
+
+#[test]
+fn one_arrow_gets_through_the_whole_label_and_the_other_back() {
+    for text in [
+        "abc\nde",
+        "بحر\nيد",
+        "abc\nبحر",
+        "بحر\nabc",
+        "abc\nبحر\nde\nيد",
+        "Order طلب 7 now",
+        "طلب Order 7 جديد",
+        "abc\nطلب Order 7",
+        "طلب 12\nOrder طلب\nبحر",
+        "abc\n\nبحر",
+    ] {
+        let rows = drawn(text);
+        // Every side of a letter in each row.
+        let all: usize = text.split('\n').map(|r| r.chars().count() + 1).sum();
+        let start = rows.spot(0).unwrap();
+        let end = rows.spot(text.len()).unwrap();
+        for (from, way) in [(start, "on"), (end, "back")] {
+            // The key that leaves the row there is the one to go on with.
+            for right in [false, true] {
+                let mut spots = vec![from];
+                let mut down = None;
+                loop {
+                    let last = *spots.last().unwrap();
+                    let (to, next) = rows.arrow(last, right, down, None).unwrap();
+                    down = next;
+                    if to == last {
+                        break;
+                    }
+                    assert!(spots.len() < all, "{text:?} {way} goes round");
+                    assert!(!spots.contains(&to), "{text:?} {way} comes back");
+                    let place = |s| rows.caret_at(s).unwrap().0;
+                    let (a, b) = (place(last), place(to));
+                    if a.y == b.y {
+                        assert!((b.x > a.x) == right, "{text:?} {last:?} {to:?}");
+                    }
+                    spots.push(to);
+                }
+                // The other key goes all the way back, over the same places.
+                let mut back = vec![*spots.last().unwrap()];
+                loop {
+                    let last = *back.last().unwrap();
+                    let (to, next) = rows.arrow(last, !right, down, None).unwrap();
+                    down = next;
+                    if to == last || back.len() > all {
+                        break;
+                    }
+                    back.push(to);
+                }
+                assert!(back.len() >= spots.len(), "{text:?} {way}");
+                for (a, b) in back.iter().zip(spots.iter().rev()) {
+                    assert_eq!(rows.caret_at(*a), rows.caret_at(*b), "{text:?} {way}");
+                }
+            }
+        }
+        // From the outer side of the first row to the far side of the last.
+        let rtl = text.starts_with(|c: char| c > '\u{600}');
+        let mut spot = start;
+        let mut down = None;
+        let mut count = 1;
+        while let Some((to, next)) = rows.arrow(spot, !rtl, down, None) {
+            down = next;
+            if to == spot {
+                break;
+            }
+            (spot, count) = (to, count + 1);
+            assert!(count <= all, "{text:?}");
+        }
+        assert_eq!(count, all, "{text:?}: every place once");
+    }
+}
+
+#[test]
+fn an_arrow_goes_to_its_side() {
+    let to = |rows: &rosoom_core::edit::LabelRows, at, right| {
+        let (to, _) = rows.arrow(rows.spot(at)?, right, None, None)?;
+        Some(to.at)
+    };
+    let english = drawn("abc\nde");
+    assert_eq!(to(&english, 0, true), Some(1));
+    assert_eq!(to(&english, 0, false), Some(0));
+    assert_eq!(to(&english, 3, true), Some(4));
+    assert_eq!(to(&english, 4, false), Some(3));
+    let arabic = drawn("بحر\nيد");
+    assert_eq!(to(&arabic, 0, false), Some(2));
+    assert_eq!(to(&arabic, 2, true), Some(0));
+    assert_eq!(to(&arabic, 6, false), Some(7));
+    assert_eq!(to(&arabic, 7, true), Some(6));
+    // A selection ends at that side of it.
+    let end = |rows: &rosoom_core::edit::LabelRows, right| {
+        let (a, b) = (rows.spot(0).unwrap(), rows.spot(2).unwrap());
+        rows.toward(a, b, right).at
+    };
+    assert_eq!((end(&english, true), end(&english, false)), (2, 0));
+    assert_eq!((end(&arabic, true), end(&arabic, false)), (0, 2));
+    // From below into the outer side of a row that ends with English words.
+    let mixed = drawn("طلب PDF\nبحر");
+    let below = mixed.spot("طلب PDF\n".len()).unwrap();
+    let (spot, _) = mixed.arrow(below, true, None, None).unwrap();
+    let sides = mixed.selection(0.."طلب PDF".len());
+    let left = sides.iter().map(|b| b.0.x).fold(f32::MAX, f32::min);
+    assert!((mixed.caret_at(spot).unwrap().0.x - left).abs() < 0.01);
+    assert_eq!(spot.at, "طلب PDF".len());
+    // Nothing is drawn, so the field does as it likes.
+    assert_eq!(to(&drawn(""), 0, true), None);
 }

@@ -206,7 +206,7 @@ fn head_art(index: usize, start: bool, dark: bool) -> Result<Image> {
 
 fn size_text(size: Option<f32>, rtl: bool) -> slint::SharedString {
     match size {
-        Some(size) => format!("{size}").into(),
+        Some(size) => format!("{}", (size * 100.).round() / 100.).into(),
         None if rtl => "تلقائي".into(),
         None => "Auto".into(),
     }

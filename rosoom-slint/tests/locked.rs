@@ -339,7 +339,7 @@ fn the_label_of_a_locked_connector_picks_it_and_cannot_be_written_in() {
             button: LEFT,
         });
     }
-    assert!(!hand.0.get_typing_open());
+    assert!(!hand.0.get_typing_open() && !hand.0.get_text_open());
     assert_eq!(hand.0.get_error(), "");
     hand.drag(label, (label.0 + 60., label.1));
     assert_eq!(hand.page(), before);

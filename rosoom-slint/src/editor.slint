@@ -21,7 +21,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, row-add, row-remove, row-up, row-down, lock, unlock-all, hide, show-hidden, fold }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, lock, unlock-all, hide, show-hidden, fold }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
 export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
@@ -68,6 +68,8 @@ export struct Selection {
     // writable one takes typed text. A placed one is where its table or pool
     // puts it. Sideways: the lanes lie side by side.
     table:int, sideways:bool, writable:bool, placed:bool, has-table:bool, can-add-row:bool, can-remove-row:bool, can-raise-row:bool, can-lower-row:bool,
+    // Bullets or numbers, and a link, at the caret of the label.
+    can-list:bool, bullets:bool, numbers:bool, can-link:bool, linked:bool,
     letters:bool, font:string, text-size:string, bold:bool, italic:bool, underline:bool, aligns:bool, text-align:int, text-anchor:int
 }
 
@@ -124,6 +126,7 @@ component Inspector inherits Rectangle {
     callback command(Command);
     /// The label (1) or its second line (2) began or ended to be written.
     callback writes(int,bool);
+    callback link-words();
     public function take-focus(field: int) {
         if field == 2 { subtitle-entry.take-focus(); } else { label-entry.take-focus(); }
     }
@@ -135,6 +138,12 @@ component Inspector inherits Rectangle {
         || (!root.item.edge && (x-entry.input-has-focus || y-entry.input-has-focus || w-entry.input-has-focus || h-entry.input-has-focus || rot-entry.input-has-focus))
         || outline-entry.input-has-focus || radius-entry.input-has-focus || (!root.item.text-box && weight-entry.input-has-focus)
         || opacity-entry.input-has-focus || start-size-entry.input-has-focus || end-size-entry.input-has-focus || size-entry.input-has-focus;
+    /// The field with the keys, or `label`, which never waits.
+    out property <Field> focused-field: outline-entry.input-has-focus ? Field.outline : radius-entry.input-has-focus ? Field.radius
+        : x-entry.input-has-focus ? Field.x : y-entry.input-has-focus ? Field.y : w-entry.input-has-focus ? Field.width : h-entry.input-has-focus ? Field.height
+        : rot-entry.input-has-focus ? Field.rotation : size-entry.input-has-focus ? Field.text-size : weight-entry.input-has-focus ? Field.weight
+        : opacity-entry.input-has-focus ? Field.opacity : start-size-entry.input-has-focus ? Field.start-size : end-size-entry.input-has-focus ? Field.end-size
+        : Field.label;
     /// A measure as it is worth reading: 12.35, not 12.345679.
     pure function short(v: float) -> float { return round(v * 100) / 100; }
     public function clear-all-focus() {
@@ -246,7 +255,7 @@ component Inspector inherits Rectangle {
                     submit(v) => { if !root.frozen {root.stage-edit(Field.outline,v);} }
                     commit => { return !root.frozen ? root.commit() : false; }
                 }
-                radius-entry := Entry { visible: root.item.node && root.item.kind == 1; height:self.visible ? 32px : 0px; label: Tokens.rtl ? "الاستدارة" : "Corner radius"; value:"" + root.item.radius; enabled: self.visible && !root.frozen; read-only:root.frozen; submit(v) => { root.stage-edit(Field.radius,v); } commit => { return root.commit(); } }
+                radius-entry := Entry { visible: root.item.node && root.item.kind == 1; height:self.visible ? 32px : 0px; label: Tokens.rtl ? "الاستدارة" : "Corner radius"; value:"" + root.short(root.item.radius); enabled: self.visible && !root.frozen; read-only:root.frozen; submit(v) => { root.stage-edit(Field.radius,v); } commit => { return root.commit(); } }
                 if root.item.edge: Rectangle {
                     height: 28px;
                     // The three kinds, then what changes the corners and crossings.
@@ -338,7 +347,7 @@ component Inspector inherits Rectangle {
                         w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: root.item.mixed-width ? "" : "" + root.short(root.item.w); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                         h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: root.item.mixed-height ? "" : "" + root.short(root.item.h); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
-                    rot-entry := Entry { disabled-reason: root.item.table > 3 ? (Tokens.rtl ? "استخدم أزرار التدوير إلى اليسار أو اليمين للمجموعة كلها. تبقى المسارات مستقيمة فيها." : "Turn a whole pool with Turn left and Turn right. Its lanes stay straight.") : root.item.has-table ? (Tokens.rtl ? "استخدم أزرار التدوير إلى اليسار أو اليمين للجدول كله. تبقى الصفوف مستقيمة فيه." : "Turn a whole table with Turn left and Turn right. Its rows stay straight.") : root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.has-table && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.has-table || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo ? root.commit() : false; } }
+                    rot-entry := Entry { disabled-reason: root.item.table > 3 ? (Tokens.rtl ? "استخدم أزرار التدوير إلى اليسار أو اليمين للمجموعة كلها. تبقى المسارات مستقيمة فيها." : "Turn a whole pool with Turn left and Turn right. Its lanes stay straight.") : root.item.has-table ? (Tokens.rtl ? "استخدم أزرار التدوير إلى اليسار أو اليمين للجدول كله. تبقى الصفوف مستقيمة فيه." : "Turn a whole table with Turn left and Turn right. Its rows stay straight.") : root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.short(root.item.angle); enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.has-table && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.has-table || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo ? root.commit() : false; } }
                     // Left and right are the page's, in both languages.
                     if root.item.node: Rectangle {
                         height: 28px;
@@ -407,6 +416,15 @@ component Inspector inherits Rectangle {
                             clicked => { root.command(kind); }
                         }
                     }
+                    if root.item.node && !root.item.multiple: Rectangle {
+                        height: 28px;
+                        IconButton { x: Tokens.rtl ? parent.width - 28px : 0px; size: 28px; enabled: root.item.can-list && !root.frozen; checked: root.item.bullets; directional: true;
+                            icon: FormatIcons.bullets; text: Tokens.rtl ? "تعداد نقطي" : "Bullets"; clicked => { root.command(Command.bullets); } }
+                        IconButton { x: Tokens.rtl ? parent.width - 60px : 32px; size: 28px; enabled: root.item.can-list && !root.frozen; checked: root.item.numbers; directional: true;
+                            icon: FormatIcons.numbering; text: Tokens.rtl ? "ترقيم" : "Numbering"; clicked => { root.command(Command.numbers); } }
+                        IconButton { x: Tokens.rtl ? parent.width - 92px : 64px; size: 28px; enabled: root.item.can-link && !root.frozen; checked: root.item.linked;
+                            icon: DiagramIcons.link; text: Tokens.rtl ? "رابط" : "Link"; clicked => { root.link-words(); } }
+                    }
                     if root.item.aligns: Rectangle {
                         height: 28px;
                         // Left and right are sides of the shape, whatever the language.
@@ -433,7 +451,7 @@ component Inspector inherits Rectangle {
                     padding: 12px; spacing: 8px;
                     Caption { text: root.item.edge ? (Tokens.rtl ? "الخط" : "Line") : Tokens.rtl ? "الحدود" : "Stroke"; accessible-role: none; }
                     Swatches { enabled: !root.frozen; selected: root.item.stroke; picked(c) => { if !root.frozen && (root.item.node || root.item.edge) { root.paint(Field.stroke,c); } } }
-                    weight-entry := Entry { label: Tokens.rtl ? "السُمك" : "Width"; value: root.item.mixed-weight ? "" : "" + root.item.weight; enabled: !root.frozen && (root.item.node || root.item.edge); read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.weight,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                    weight-entry := Entry { label: Tokens.rtl ? "السُمك" : "Width"; value: root.item.mixed-weight ? "" : "" + root.short(root.item.weight); enabled: !root.frozen && (root.item.node || root.item.edge); read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.weight,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     opacity-entry := Entry { visible: root.item.edge; height: self.visible ? 32px : 0px; label: Tokens.rtl ? "العتامة %" : "Opacity %"; value: root.item.opacity; enabled: self.visible && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.opacity,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                 }
             }
@@ -492,8 +510,10 @@ component PageLine inherits Path {
 // The outline of a turned shape, a little outside it.
 component TurnedBox inherits PageLine {
     in property <BoxView> of;
-    property <float> across: self.of.w / 2 + 4 / self.zoom;
-    property <float> along: self.of.h / 2 + 4 / self.zoom;
+    /// Room around it, in screen pixels.
+    in property <float> room: 4;
+    property <float> across: self.of.w / 2 + self.room / self.zoom;
+    property <float> along: self.of.h / 2 + self.room / self.zoom;
     property <float> sine: sin(self.of.angle * 1deg);
     property <float> cosine: cos(self.of.angle * 1deg);
     property <float> middle-x: self.of.left + self.of.w / 2;
@@ -511,6 +531,207 @@ component TurnedBox inherits PageLine {
             + " L " + (self.middle-x - self.ax) + " " + (self.middle-y - self.ay) + " L " + (self.middle-x - self.bx) + " " + (self.middle-y - self.by) + " Z",
         box: { left: self.middle-x - self.reach-x, top: self.middle-y - self.reach-y, w: 2 * self.reach-x, h: 2 * self.reach-y, angle: 0 },
     };
+}
+
+export struct Stretch { from: int, to: int }
+
+/// Where the letters of the label are that is written on its shape, by their
+/// place in the text. The last number is the version of the label, so that
+/// what depends on these is worked out again.
+export global LabelText {
+    pure callback caret(int,int) -> BoxView;
+    pure callback picked(int,int,int) -> [BoxView];
+    /// The place under a point on the page.
+    callback hit(float,float) -> int;
+    /// The place in the row below or above.
+    callback step(int,bool) -> int;
+    /// Where the left or the right arrow goes from the caret, which is the
+    /// second place: to that side, whatever the language. -1: as usual.
+    callback arrow(int,int,bool,bool) -> int;
+    /// The end or the start of the row.
+    callback row-end(int,bool) -> int;
+    /// The word at a place.
+    pure callback word(string,int) -> Stretch;
+}
+
+/// The label of a shape while it is written: the drawing shows its letters, and
+/// this adds the caret, the selection and the keys.
+component ShapeText inherits Rectangle {
+    in property <float> zoom;
+    in property <length> page-x;
+    in property <length> page-y;
+    in property <BoxView> area;
+    in property <int> version;
+    in property <string> text;
+    in property <int> from;
+    in property <int> to;
+    /// The text above is another one, or the keys belong here again.
+    in property <int> again;
+    in property <int> focus-again;
+    in property <bool> listed;
+    callback picked(int,int);
+    callback written(string,int) -> ListEdit;
+    callback done();
+    callback focused(bool);
+    private property <bool> lit: true;
+    // An arrow can move the caret between the two places that one in the text
+    // has where Arabic and English meet.
+    private property <int> steps;
+    private property <BoxView> caret: LabelText.caret(input.cursor-position-byte-offset,root.version + root.steps);
+    // The selected words. The text field forgets them when another one gets
+    // the keys, as for the address of a link.
+    private property <int> kept-anchor;
+    private property <int> kept-cursor;
+    function keep() {
+        root.kept-anchor = input.anchor-position-byte-offset;
+        root.kept-cursor = input.cursor-position-byte-offset;
+        root.picked(root.kept-anchor,root.kept-cursor);
+    }
+    function take() {
+        input.text = root.text;
+        input.focus();
+        input.set-selection-offsets(root.from,root.to);
+    }
+    changed again => { root.take(); }
+    changed focus-again => {
+        let anchor = root.kept-anchor;
+        let cursor = root.kept-cursor;
+        input.focus();
+        input.set-selection-offsets(anchor,cursor);
+    }
+    for b in LabelText.picked(root.kept-anchor,root.kept-cursor,root.version): Rectangle {
+        x: 0px; y: 0px; width: 100%; height: 100%;
+        if b.angle == 0: Rectangle {
+            x: root.page-x + b.left * root.zoom * 1px; y: root.page-y + b.top * root.zoom * 1px;
+            width: b.w * root.zoom * 1px; height: b.h * root.zoom * 1px;
+            background: Tokens.accent.with-alpha(35%);
+        }
+        if b.angle != 0: TurnedBox {
+            of: b; room: 0; zoom: root.zoom; page-x: root.page-x; page-y: root.page-y; room-width: root.width; room-height: root.height;
+            stroke: transparent; fill: Tokens.accent.with-alpha(35%);
+        }
+    }
+    if input.has-focus && root.lit && root.caret.angle == 0: Rectangle {
+        x: root.page-x + root.caret.left * root.zoom * 1px - 1px; y: root.page-y + root.caret.top * root.zoom * 1px;
+        width: 2px; height: root.caret.h * root.zoom * 1px;
+        background: Tokens.accent;
+    }
+    if input.has-focus && root.lit && root.caret.angle != 0: TurnedBox {
+        of: root.caret; room: 0.5; zoom: root.zoom; page-x: root.page-x; page-y: root.page-y; room-width: root.width; room-height: root.height;
+        stroke: Tokens.accent; fill: Tokens.accent;
+    }
+    Timer {
+        interval: 530ms; running: input.has-focus;
+        triggered => { root.lit = !root.lit; }
+    }
+    input := TextInput {
+        // Input methods open their list here.
+        x: root.page-x + root.caret.left * root.zoom * 1px; y: root.page-y + root.caret.top * root.zoom * 1px;
+        width: 1px; height: max(1px,root.caret.h * root.zoom * 1px);
+        single-line: false; wrap: no-wrap; font-size: 12px;
+        color: transparent; selection-background-color: transparent; selection-foreground-color: transparent; text-cursor-width: 0px;
+        accessible-label: Tokens.rtl ? "تسمية الشكل" : "Shape label";
+        text: root.text;
+        property <int> anchor: self.anchor-position-byte-offset;
+        changed anchor => { if self.has-focus { root.keep(); } }
+        init => { self.focus(); self.set-selection-offsets(root.from,root.to); }
+        cursor-position-changed(at) => {
+            root.lit = true;
+            root.keep();
+        }
+        changed has-focus => { root.focused(self.has-focus); }
+        edited => {
+            let edit = root.written(self.text,self.cursor-position-byte-offset);
+            if edit.done {
+                self.text = edit.text;
+                self.set-selection-offsets(edit.caret,edit.caret);
+            }
+        }
+        function go(place:int,shift:bool) {
+            root.steps += 1;
+            root.lit = true;
+            self.set-selection-offsets(shift ? self.anchor-position-byte-offset : place,place);
+        }
+        key-pressed(e) => {
+            if self.preedit-text != "" { return reject; }
+            if e.text == Key.F2 || e.text == Key.Tab || e.text == Key.Backtab || (e.text == Key.Return && e.modifiers.control) {
+                root.done();
+                return accept;
+            }
+            if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
+            if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                self.go(LabelText.step(self.cursor-position-byte-offset,e.text == Key.DownArrow),e.modifiers.shift);
+                return accept;
+            }
+            if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                let to = LabelText.arrow(self.anchor-position-byte-offset,self.cursor-position-byte-offset,e.text == Key.RightArrow,e.modifiers.shift);
+                if to < 0 { return reject; }
+                self.go(to,e.modifiers.shift);
+                return accept;
+            }
+            if e.text == Key.Home || e.text == Key.End {
+                self.go(LabelText.row-end(self.cursor-position-byte-offset,e.text == Key.End),e.modifiers.shift);
+                return accept;
+            }
+            if root.listed {
+                let edit = TextOps.list-key(self.text,self.anchor-position-byte-offset,self.cursor-position-byte-offset,e.text);
+                if edit.done {
+                    let kept = root.written(edit.text,edit.caret);
+                    self.text = kept.done ? kept.text : edit.text;
+                    let caret = kept.done ? kept.caret : edit.caret;
+                    self.set-selection-offsets(caret,caret);
+                    return accept;
+                }
+            }
+            return reject;
+        }
+    }
+    TouchArea {
+        property <int> pressed-at;
+        property <bool> held;
+        // A click can apply what a field waits with, and that moves the letters
+        // under the pointer. Only a real drag selects some.
+        property <length> pressed-left;
+        property <length> pressed-top;
+        property <bool> dragged;
+        x: root.page-x + root.area.left * root.zoom * 1px - 4px; y: root.page-y + root.area.top * root.zoom * 1px;
+        width: root.area.w * root.zoom * 1px + 8px; height: root.area.h * root.zoom * 1px;
+        mouse-cursor: MouseCursor.text;
+        function under() -> int {
+            return LabelText.hit((self.x + self.mouse-x - root.page-x) / 1px / root.zoom,(self.y + self.mouse-y - root.page-y) / 1px / root.zoom);
+        }
+        pointer-event(e) => {
+            if e.button != PointerEventButton.left { return; }
+            if e.kind == PointerEventKind.down {
+                self.pressed-at = e.modifiers.shift ? input.anchor-position-byte-offset : self.under();
+                root.steps += 1;
+                self.pressed-left = self.x + self.mouse-x;
+                self.pressed-top = self.y + self.mouse-y;
+                self.dragged = false;
+                self.held = true;
+                input.focus();
+                input.set-selection-offsets(self.pressed-at,self.under());
+            } else {
+                self.held = false;
+            }
+        }
+        moved => {
+            if abs(self.x + self.mouse-x - self.pressed-left) > 3px || abs(self.y + self.mouse-y - self.pressed-top) > 3px { self.dragged = true; }
+            if self.held && self.dragged { input.set-selection-offsets(self.pressed-at,self.under()); }
+        }
+        double-clicked => {
+            let word = LabelText.word(input.text,self.under());
+            self.held = false;
+            input.set-selection-offsets(word.from,word.to);
+        }
+        scroll-event(e) => { return reject; }
+    }
+    // What an input method has not finished yet.
+    if input.preedit-text != "": Rectangle {
+        x: input.x; y: input.y; width: waiting.preferred-width + 8px; height: waiting.preferred-height + 4px;
+        background: Tokens.popover; border-radius: 4px; border-width: 1px; border-color: Tokens.focus;
+        waiting := Text { text: input.preedit-text; color: Tokens.ink; font-size: 14px; accessible-role: none; }
+    }
 }
 
 component ShapeShelf inherits Rectangle {
@@ -775,7 +996,7 @@ export component EditorWindow inherits Window {
     /// False while another window has the keyboard.
     in property <bool> window-active: true;
     /// The label that is being written: 1 and 2 are fields of the inspector, 3
-    /// is on the drawing. It stays so behind a question and another window.
+    /// is on a connector or in a cell, 4 on a shape. It stays so behind a question and another window.
     private property <int> writing;
     private property <int> write-again;
     function wrote(field:int,focused:bool) {
@@ -786,7 +1007,7 @@ export component EditorWindow inherits Window {
         let url = root.link-prompt;
         root.link-prompt = "";
         // Back to the label, so that the next letter goes on with it.
-        if root.writing == 3 && root.typing-open { root.write-again += 1; }
+        if (root.writing == 3 && root.typing-open) || (root.writing == 4 && root.text-open) { root.write-again += 1; }
         else if (root.writing == 1 || root.writing == 2) && root.inspector-shown { inspector.take-focus(root.writing); }
         else { root.focus-editor(); }
         if open {root.open-link(url);}
@@ -899,7 +1120,7 @@ export component EditorWindow inherits Window {
     in property <bool> update-busy;
     in property <bool> update-installing: false;
     out property <bool> has-composition: (root.inspector-shown && inspector.has-composition) || root.dialog-composing;
-    out property <bool> has-inline-focus: root.typing-open || (root.inspector-shown && inspector.has-inline-focus);
+    out property <bool> has-inline-focus: root.typing-open || root.text-open || (root.inspector-shown && inspector.has-inline-focus);
     out property <bool> editor-has-focus: keys.has-focus;
     out property <bool> update-banner-has-focus: banner-scope.has-focus;
     callback check-updates();
@@ -910,6 +1131,8 @@ export component EditorWindow inherits Window {
     out property <float> grid-spacing: 20;
     callback stage-edit(Field,string);
     callback flush() -> bool;
+    /// Forget what was typed in a field of the inspector and not yet applied.
+    callback drop-draft(Field) -> bool;
     in-out property <bool> dirty;
     in property <bool> can-undo;
     in property <bool> can-redo;
@@ -1023,6 +1246,34 @@ export component EditorWindow inherits Window {
     callback start-typing(string) -> bool;
     callback typed(string);
     callback stop-typing();
+    // The label of a shape that is written in its place.
+    in-out property <bool> text-open;
+    in property <BoxView> text-area;
+    in-out property <int> text-version;
+    in property <bool> text-listed;
+    in property <string> shape-text;
+    in property <int> text-from;
+    in property <int> text-to;
+    in-out property <int> text-again;
+    callback words-picked(int,int);
+    callback words-written(string,int) -> ListEdit;
+    callback stop-writing();
+    /// The address for a link on the selected words.
+    in-out property <bool> address-open;
+    private property <string> address;
+    callback words-link() -> string;
+    callback set-words-link(string) -> bool;
+    function open-address() {
+        if !root.text-open || !root.selection.can-link { return; }
+        root.address = root.words-link();
+        root.address-open = true;
+    }
+    function put-address(url:string) {
+        if root.set-words-link(url) { root.address-open = false; root.write-again += 1; }
+    }
+    /// The keys go on with the words, not with the button that changed them.
+    function back-to-words() { if root.text-open { root.write-again += 1; } }
+    function format(command:Command) { root.command(command); root.back-to-words(); }
     // The list of arrowheads: 1 for the start of the line, 2 for its end.
     in-out property <int> heads-open;
     in property <[HeadTile]> heads;
@@ -1040,6 +1291,7 @@ export component EditorWindow inherits Window {
         root.fonts-open = false;
         if chosen && root.font-row < root.fonts.length { root.edit(Field.font,root.fonts[root.font-row].name); }
         keys.focus();
+        root.back-to-words();
     }
     function close-heads(chosen:bool) {
         let start = root.heads-open == 1;
@@ -1492,7 +1744,14 @@ export component EditorWindow inherits Window {
     }
     // Ctrl+K opens the command field from anywhere in the window.
     WindowKeys {
-        open-palette => { root.open-palette(); }
+        open-palette => {
+            // Words that are selected in a label become a link instead.
+            if root.text-open && root.selection.can-link && !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing {
+                if !root.address-open { root.open-address(); }
+            } else {
+                root.open-palette();
+            }
+        }
         window-keys := FocusScope {
             focus-on-click: false;
             capture-key-pressed(e) => {
@@ -1680,6 +1939,9 @@ export component EditorWindow inherits Window {
                 enabled: !root.update-installing;
                 accessible-role: groupbox;
                 accessible-label: root.selection-text;
+                // A click on an empty part of a panel ends up here. While a label
+                // is written, the keys are still for its words.
+                changed has-focus => { if self.has-focus && !root.confirm-close && !root.dialog-open { root.back-to-words(); } }
                 capture-key-pressed(e) => {
                     if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
@@ -1704,6 +1966,24 @@ export component EditorWindow inherits Window {
                         else if e.text == Key.Home { root.font-row = 0; }
                         else if e.text == Key.End { root.font-row = last; }
                         return accept;
+                    }
+                    // A field of the inspector goes back to what it was.
+                    if e.text == Key.Escape && !root.confirm-close && !root.dialog-open && root.inspector-shown && inspector.has-inline-focus && root.drop-draft(inspector.focused-field) {
+                        if root.text-open { root.back-to-words(); } else { self.focus(); }
+                        return accept;
+                    }
+                    if root.text-open && !root.confirm-close && !root.dialog-open {
+                        if e.text == Key.Escape {
+                            if root.address-open { root.address-open = false; root.back-to-words(); }
+                            else { root.stop-writing(); self.focus(); }
+                            return accept;
+                        }
+                        if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift {
+                            if root.address-open && !(e.text == "s" || e.text == "S" || e.text == "س") { return reject; }
+                            if e.text == "b" || e.text == "B" || e.text == "لا" { root.format(Command.bold); return accept; }
+                            if e.text == "i" || e.text == "I" || e.text == "ه" { root.format(Command.italic); return accept; }
+                            if e.text == "u" || e.text == "U" || e.text == "ع" { root.format(Command.underline); return accept; }
+                        }
                     }
                     if root.typing-open {
                         if e.text == Key.Escape { root.stop-typing(); self.focus(); return accept; }
@@ -1756,14 +2036,14 @@ export component EditorWindow inherits Window {
                 key-pressed(e) => {
                     if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
-                    if self.has-focus && e.modifiers.control && !e.modifiers.alt && !root.confirm-close && !root.dialog-open && !root.view-only && !root.typing-open {
+                    if self.has-focus && e.modifiers.control && !e.modifiers.alt && !root.confirm-close && !root.dialog-open && !root.view-only && !root.typing-open && !root.text-open {
                         if e.text == Key.LeftArrow { return root.grow(Nav.left,e.modifiers.shift) ? accept : reject; }
                         if e.text == Key.RightArrow { return root.grow(Nav.right,e.modifiers.shift) ? accept : reject; }
                         if e.text == Key.UpArrow { return root.grow(Nav.up,e.modifiers.shift) ? accept : reject; }
                         if e.text == Key.DownArrow { return root.grow(Nav.down,e.modifiers.shift) ? accept : reject; }
                     }
                     if root.confirm-close || root.dialog-open || e.modifiers.control { return reject; }
-                    if root.view-only || root.typing-open { return reject; }
+                    if root.view-only || root.typing-open || root.text-open { return reject; }
                     if self.has-focus && root.offer-open && root.offer-row >= 0 {
                         if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.Tab || e.text == Key.Backtab {
                             let back = e.text == Key.Backtab || (e.text != Key.Tab && (e.text == Key.LeftArrow) != root.rtl);
@@ -1789,6 +2069,7 @@ export component EditorWindow inherits Window {
                         if (e.text == Key.F2 || e.text == Key.Return) && root.start-typing("") { return accept; }
                         if e.text != Key.F2 && e.text != Key.Return && root.start-typing(e.text) { return accept; }
                     }
+                    if self.has-focus && root.selection.node && !root.selection.multiple && e.text == Key.F2 && !e.modifiers.alt && root.start-typing("") { return accept; }
                     if e.text == Key.Delete { root.command(Command.remove); return accept; }
                     if e.modifiers.alt && !root.has-inline-focus {
                         if e.modifiers.shift && root.selection.node {
@@ -2088,9 +2369,11 @@ export component EditorWindow inherits Window {
                             stage-edit(f,v) => { root.stage-edit(f,v); }
                             commit => { return root.flush(); }
                             writes(field,focused) => { root.wrote(field,focused); }
-                            paint(f,c) => { root.paint(f,c); }
+                            paint(f,c) => { root.paint(f,c); if f == Field.ink { root.back-to-words(); } }
+                            link-words => { root.open-address(); }
                             command(c) => {
                                 root.command(c);
+                                if c == Command.bold || c == Command.italic || c == Command.underline || c == Command.bullets || c == Command.numbers { root.back-to-words(); }
                                 // The keys go on with the picture, not with the button.
                                 if c == Command.crop { root.focus-editor(); }
                             }
@@ -2327,7 +2610,8 @@ export component EditorWindow inherits Window {
                                         root.pointer(Gesture.hover,self.px,self.py,e.modifiers.shift);
                                     }
                                     if e.kind == PointerEventKind.down && self.button == PointerEventButton.other {
-                                        keys.focus();
+                                        // Moving the page leaves the keys with the label.
+                                        if !root.text-open || e.button == PointerEventButton.left { keys.focus(); }
                                         if e.button == PointerEventButton.middle || e.button == PointerEventButton.right {
                                             self.button = e.button;
                                             self.moved-far=false;
@@ -2353,6 +2637,7 @@ export component EditorWindow inherits Window {
                                         } else if self.button == PointerEventButton.left {
                                             root.pointer(Gesture.up,self.px,self.py,e.modifiers.shift);
                                         } else if self.button == PointerEventButton.right && !self.moved-far {
+                                            keys.focus();
                                             self.remember();
                                             root.duplicate-drag=false;
                                             if !root.connecting {
@@ -2462,6 +2747,53 @@ export component EditorWindow inherits Window {
                                         root.wrote(3,self.has-focus);
                                         if root.writing != 3 && root.typing-open { root.flush(); }
                                     }
+                                }
+                            }
+                            if root.text-open: ShapeText {
+                                x: 0px; y: 0px; width: stage.width; height: stage.height;
+                                zoom: root.scale; page-x: sheet.x; page-y: sheet.y;
+                                area: root.text-area; version: root.text-version; listed: root.text-listed;
+                                text: root.shape-text; from: root.text-from; to: root.text-to;
+                                again: root.text-again; focus-again: root.write-again;
+                                picked(anchor,cursor) => { root.words-picked(anchor,cursor); }
+                                written(text,caret) => { return root.words-written(text,caret); }
+                                done => { root.stop-writing(); keys.focus(); }
+                                focused(there) => { root.wrote(4,there); }
+                            }
+                            if root.text-open && root.address-open: Rectangle {
+                                x: clamp(sheet.x + (root.text-area.left + root.text-area.w / 2) * root.scale * 1px - self.width / 2,8px,max(8px,parent.width - self.width - 8px));
+                                y: clamp(sheet.y + (root.text-area.top + root.text-area.h) * root.scale * 1px + 14px,8px,max(8px,parent.height - self.height - 8px));
+                                width: min(340px,parent.width - 16px); height: 42px;
+                                background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-strong;
+                                accessible-role: groupbox; accessible-label: root.rtl ? "عنوان الرابط" : "Link address";
+                                TouchArea {}
+                                Rectangle {
+                                    x: root.rtl ? 73px : 6px; y: 5px; width: parent.width - 79px; height: 32px;
+                                    background: Look.field; border-radius: 6px; border-width: 1px; border-color: url.has-focus ? Tokens.focus : Look.field-border; clip: true;
+                                    if url.text == "" && url.preedit-text == "": Text {
+                                        x: 8px; width: parent.width - 16px; height: 100%;
+                                        text: root.rtl ? "عنوان الويب" : "Web address";
+                                        font-size: 13px; color: Tokens.ink-body; vertical-alignment: center; horizontal-alignment: left; overflow: elide; accessible-role: none;
+                                    }
+                                    // An address is written from the left in every language.
+                                    url := TextInput {
+                                        x: 8px; width: parent.width - 16px; height: 100%;
+                                        single-line: true; font-size: 13px; color: Tokens.ink; vertical-alignment: center; horizontal-alignment: left;
+                                        accessible-label: root.rtl ? "عنوان الرابط" : "Link address";
+                                        text: root.address;
+                                        init => { self.focus(); self.select-all(); }
+                                        accepted => { root.put-address(self.text); }
+                                    }
+                                }
+                                IconButton {
+                                    x: root.rtl ? 39px : parent.width - 69px; y: 6px; size: 30px;
+                                    icon: AppIcons.check; text: root.rtl ? "تطبيق الرابط" : "Apply link";
+                                    clicked => { root.put-address(url.text); }
+                                }
+                                IconButton {
+                                    x: root.rtl ? 5px : parent.width - 35px; y: 6px; size: 30px; enabled: root.selection.linked;
+                                    icon: EditIcons.delete; text: root.rtl ? "إزالة الرابط" : "Remove link";
+                                    clicked => { root.put-address(""); }
                                 }
                             }
                             if root.cropping: Rectangle {

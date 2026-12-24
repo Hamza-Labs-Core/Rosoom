@@ -68,6 +68,8 @@ impl TextEngine for LocalText {
             // scanline. Split at spaces, and inside very long words.
             let mut count = 0;
             let mut ink = t.color;
+            // Underlined words: from where to where, the size and the color.
+            let mut under: Vec<(f32, f32, f32, Color)> = Vec::new();
             let mut flush = |path: &mut PathBuilder, color| {
                 if let Some(path) = std::mem::replace(path, PathBuilder::new()).finish() {
                     items.push(Item::Shape(Shape {
@@ -88,6 +90,17 @@ impl TextEngine for LocalText {
                     ink = color;
                 }
                 let face = glyph.font.try_face().context("no fonts registered")?;
+                if !t.underline && run.is_some_and(|r| r.underline) {
+                    let (from, to) = (glyph.x, glyph.x + glyph.advance);
+                    match under.last_mut() {
+                        Some((_, end, size, c))
+                            if (*end - from).abs() < 0.5 && *size == glyph.size && *c == color =>
+                        {
+                            *end = to;
+                        }
+                        _ => under.push((from, to, glyph.size, color)),
+                    }
+                }
                 let italic = t.italic || run.is_some_and(|r| r.italic);
                 let mut outline = Outline {
                     slant: if italic && !face.is_italic() { 0.2 } else { 0. },
@@ -107,13 +120,16 @@ impl TextEngine for LocalText {
             }
             flush(&mut path, ink);
             if t.underline && line.width > 0. {
-                let y = baseline + t.size * 0.1;
-                path.move_to(left, y);
-                path.line_to(left + line.width, y);
-                path.line_to(left + line.width, y + t.size * 0.06);
-                path.line_to(left, y + t.size * 0.06);
+                under.push((0., line.width, t.size, ink));
+            }
+            for (from, to, size, color) in under {
+                let y = baseline + size * 0.1;
+                path.move_to(left + from, y);
+                path.line_to(left + to, y);
+                path.line_to(left + to, y + size * 0.06);
+                path.line_to(left + from, y + size * 0.06);
                 path.close();
-                flush(&mut path, ink);
+                flush(&mut path, color);
             }
             baseline += sizes.get(i + 1).copied().unwrap_or(t.size) * 1.3;
         }

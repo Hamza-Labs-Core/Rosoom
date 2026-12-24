@@ -334,7 +334,8 @@ impl Editor {
             return false;
         }
         let Some(edge) = self.drawn_edge() else {
-            return self.type_in_cell((!first.is_empty()).then(|| first.to_owned()));
+            let letter = (!first.is_empty()).then(|| first.to_owned());
+            return self.type_in_cell(letter) || (first.is_empty() && self.write_on_selected());
         };
         let id = edge.id;
         let own = !edge.label.trim().is_empty();
