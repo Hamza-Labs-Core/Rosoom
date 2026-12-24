@@ -241,7 +241,17 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
             }
         }
     }
-    if delta.is_empty() {
+    // The names without a value, such as `ellipse;`.
+    let names = |n: Node| -> Vec<String> {
+        let style = n.attribute("style").unwrap_or_default();
+        let names = style.split(';').filter(|p| !p.is_empty());
+        names
+            .filter(|p| !p.contains('='))
+            .map(str::to_owned)
+            .collect()
+    };
+    let (was, now) = (names(old), names(new));
+    if delta.is_empty() && was == now {
         return;
     }
     if delta.get("edgeStyle").is_some_and(Option::is_some) {
@@ -249,9 +259,20 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
         delta.insert("noEdgeStyle", None);
     }
     let mut result = String::new();
+    // The first name says what shape it is.
+    for name in now.iter().filter(|n| !was.contains(n)) {
+        result.push_str(name);
+        result.push(';');
+    }
     for part in input.split_inclusive(';') {
-        let key = part.split_once('=').map(|(k, _)| k);
-        if key.is_none_or(|k| !delta.contains_key(k)) {
+        let kept = match part.split_once('=') {
+            Some((key, _)) => !delta.contains_key(key),
+            None => {
+                let gone = |n: &String| n == part.trim_end_matches(';');
+                !was.iter().any(gone) || now.iter().any(gone)
+            }
+        };
+        if kept {
             result.push_str(part);
         }
     }

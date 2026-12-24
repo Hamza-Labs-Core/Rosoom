@@ -816,6 +816,8 @@ pub struct DiagramEdge {
     /// True for Rosoom-authored sleek connectors (`rosoomAutoCurve=1` / new curved edges);
     /// false for imported draw.io files so they keep draw.io's native head sizing and typography.
     pub sleek: bool,
+    /// What its style in the file says and Rosoom does not use, for draw.io.
+    pub(crate) extra: Option<std::sync::Arc<str>>,
     /// It is locked, or in something that is.
     pub locked: bool,
     pub state: CellState,
@@ -910,6 +912,8 @@ pub struct DiagramSession {
     history_bytes: usize,
     /// What new connectors look like. None for Rosoom's own look.
     look: Option<Look>,
+    /// What new shapes and connectors look like, if someone has set it.
+    defaults: style::Defaults,
 }
 
 impl DiagramSession {
@@ -941,6 +945,7 @@ impl DiagramSession {
             redo_stack: VecDeque::new(),
             history_bytes: 0,
             look: None,
+            defaults: Default::default(),
         })
     }
 
@@ -958,6 +963,7 @@ impl DiagramSession {
             redo_stack: VecDeque::new(),
             history_bytes: 0,
             look: None,
+            defaults: Default::default(),
         }
     }
 
@@ -1346,6 +1352,7 @@ impl DiagramSession {
         let style = crate::shapes::retain(&style)?;
         let id = self.insert_node(page, layer, NodeKind::Rectangle, bounds, label)?;
         self.pages[page].nodes.last_mut().unwrap().source_style = style.into();
+        self.dress_last(page);
         Ok(id)
     }
     pub fn apply_theme(
@@ -1605,45 +1612,9 @@ impl DiagramSession {
         validate_box(bounds)?;
         self.checkpoint();
         let id = self.alloc_id();
-        let fill = if kind == NodeKind::TextBox {
-            None
-        } else {
-            Some([255; 4])
-        };
-        let stroke_width = if kind == NodeKind::TextBox { 0.0 } else { 1.5 };
-        let parent = self.pages[page_idx].container(bounds, layer);
-        self.pages[page_idx].nodes.push(DiagramNode {
-            local_position: None,
-            id,
-            kind,
-            source_style: Default::default(),
-            html_edited: false,
-            html_label: None,
-            runs: Default::default(),
-            lost_formatting: false,
-            bounds,
-            rotation_deg: 0.0,
-            label,
-            rtl: None,
-            fill,
-            stroke: [6, 182, 212, 255],
-            stroke_width,
-            font_size: 15.0,
-            font_family: "Alexandria".into(),
-            text_color: INK,
-            locked: false,
-            state: CellState::default(),
-            group: false,
-            group_id: parent,
-            cloud_style: None,
-            art: None,
-            picture: None,
-            frame: None,
-            layer,
-            radius: (kind == NodeKind::RoundedRect).then_some(10.),
-            headline: true,
-            subtitle_color: None,
-        });
+        let mut node = DiagramNode::fresh(id, kind, bounds, label, layer);
+        node.group_id = self.pages[page_idx].container(bounds, layer);
+        self.pages[page_idx].nodes.push(node);
         Ok(id)
     }
 
@@ -4049,6 +4020,43 @@ pub(crate) fn validate_box(b: Box2) -> Result<()> {
 }
 
 impl DiagramNode {
+    /// A new shape as Rosoom makes it, without a style someone has set.
+    fn fresh(id: u64, kind: NodeKind, bounds: Box2, label: String, layer: usize) -> Self {
+        let text = kind == NodeKind::TextBox;
+        Self {
+            local_position: None,
+            id,
+            kind,
+            source_style: Default::default(),
+            html_edited: false,
+            html_label: None,
+            runs: Default::default(),
+            lost_formatting: false,
+            bounds,
+            rotation_deg: 0.0,
+            label,
+            rtl: None,
+            fill: (!text).then_some([255; 4]),
+            stroke: [6, 182, 212, 255],
+            stroke_width: if text { 0.0 } else { 1.5 },
+            font_size: 15.0,
+            font_family: "Alexandria".into(),
+            text_color: INK,
+            locked: false,
+            state: CellState::default(),
+            group: false,
+            group_id: None,
+            cloud_style: None,
+            art: None,
+            picture: None,
+            frame: None,
+            layer,
+            radius: (kind == NodeKind::RoundedRect).then_some(10.),
+            headline: true,
+            subtitle_color: None,
+        }
+    }
+
     /// Is the label too long for its words to be changed?
     pub fn label_is_cut(&self) -> bool {
         self.html_label.as_deref().is_some_and(crate::label::is_cut)
@@ -4448,6 +4456,7 @@ mod photo;
 mod route;
 mod selection;
 mod state;
+mod style;
 pub(crate) mod table;
 mod typeface;
 mod words;
@@ -4471,6 +4480,7 @@ pub use route::{Grip, RouteKind, forget_routes};
 pub(crate) use route::{is_route, right_angled, route_mark};
 pub(crate) use state::unlocked;
 pub use state::{CellState, Fold, FoldSign};
+pub use style::{BadStyle, Cell, CellStyle};
 pub use table::{TablePart, TableText, new_table_size};
 pub use typeface::{Lettering, Retype, Typeface};
 pub use writing::{LabelRows, Spot};

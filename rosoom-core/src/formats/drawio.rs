@@ -195,7 +195,7 @@ mod sheet {
 }
 /// A shape's style with the named styles filled in. As in draw.io, the later
 /// of a name and a value wins.
-fn shape_style(raw: &str) -> Style<'_> {
+pub(crate) fn shape_style(raw: &str) -> Style<'_> {
     let mut st = Style::new();
     for part in raw.split(';') {
         match part.split_once('=') {
@@ -2100,6 +2100,96 @@ fn edge_stroke(st: &Style) -> Stroke {
 use crate::edit::{CellState, DiagramEdge, DiagramNode, DiagramPage, Fold, NodeKind, Port};
 use crate::{Jump, JumpKind};
 
+/// The dashes that this style gives a line of this width.
+pub(crate) fn dash_of(raw: &str, width: f32) -> Vec<f32> {
+    let width = width.to_string();
+    let mut st = shape_style(raw);
+    st.insert("strokeWidth", &width);
+    st.remove("rosoomAutoCurve");
+    edge_stroke(&st).dash
+}
+
+/// The part of a style that says these dashes.
+pub(crate) fn dash_style(dash: &[f32]) -> String {
+    if dash.is_empty() {
+        return String::new();
+    }
+    let dash: Vec<String> = dash.iter().map(f32::to_string).collect();
+    format!("dashed=1;fixDash=1;dashPattern={};", dash.join(" "))
+}
+
+/// The parts of a connector's style that the writer has no other place for.
+/// A new way of the connector would not get along with `noEdgeStyle`.
+fn spare_style(raw: &str) -> Option<std::sync::Arc<str>> {
+    const READ: [&str; 42] = [
+        "edgeStyle",
+        "noEdgeStyle",
+        "elbow",
+        "html",
+        "strokeColor",
+        "strokeWidth",
+        "strokeOpacity",
+        "opacity",
+        "fontSize",
+        "fontFamily",
+        "fontStyle",
+        "fontColor",
+        "textOpacity",
+        "textDirection",
+        "align",
+        "verticalAlign",
+        "spacing",
+        "spacingTop",
+        "spacingBottom",
+        "spacingLeft",
+        "spacingRight",
+        "rounded",
+        "curved",
+        "curveGeometry",
+        "rosoomAutoCurve",
+        "rosoomRoute",
+        "jettySize",
+        "sourceJettySize",
+        "targetJettySize",
+        "jumpStyle",
+        "jumpSize",
+        "startArrow",
+        "startFill",
+        "startSize",
+        "endArrow",
+        "endFill",
+        "endSize",
+        "dashed",
+        "fixDash",
+        "dashPattern",
+        "resizable",
+        "rotatable",
+    ];
+    if raw.len() > 4096 {
+        return None;
+    }
+    let spare = |part: &&str| match part.split_once('=') {
+        Some(("labelBackgroundColor", v)) => v != "none",
+        Some((k, _)) => {
+            !READ.contains(&k)
+                && !matches!(
+                    k,
+                    "locked" | "movable" | "editable" | "deletable" | "connectable"
+                )
+                && !(k.starts_with("exit") || k.starts_with("entry"))
+        }
+        None => !part.trim().is_empty(),
+    };
+    let mut parts = raw.split(';').filter(spare).peekable();
+    parts.peek()?;
+    let mut out = String::new();
+    for part in parts {
+        out.push_str(part);
+        out.push(';');
+    }
+    Some(out.into())
+}
+
 fn direction(st: &Style) -> Option<bool> {
     match st.get("textDirection").copied() {
         Some("rtl") => Some(true),
@@ -2733,6 +2823,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 curved: st.get("curved") == Some(&"1"),
                 rounded,
                 auto_route,
+                extra: spare_style(raw),
                 locked: false,
                 state: CellState {
                     fold: None,

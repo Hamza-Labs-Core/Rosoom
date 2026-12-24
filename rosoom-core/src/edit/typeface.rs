@@ -137,7 +137,7 @@ fn font_bits(style: &str) -> Option<u8> {
 
 impl DiagramNode {
     /// The style that its look is read from.
-    fn own_style(&self) -> &str {
+    pub(super) fn own_style(&self) -> &str {
         if let Some(raw) = self.cloud_style.as_deref() {
             raw
         } else if self.source_style.is_empty() {
@@ -220,7 +220,7 @@ impl DiagramNode {
 }
 
 impl DiagramEdge {
-    fn retype(&mut self, label: Option<u64>, change: &Retype) -> Result<()> {
+    pub(super) fn retype(&mut self, label: Option<u64>, change: &Retype) -> Result<()> {
         let Some(id) = label else {
             if let Some(bits) = change.bits(self.font_style) {
                 self.font_style = bits;

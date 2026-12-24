@@ -1065,6 +1065,9 @@ pub(crate) fn canonical_page(
                 edge.stroke.width
             )
         };
+        if let Some(extra) = edge.extra.as_deref() {
+            edge_style.push_str(extra);
+        }
         if !edge.font_family.is_empty() {
             edge_style.push_str(&format!("fontFamily={};", edge.font_family));
         }
