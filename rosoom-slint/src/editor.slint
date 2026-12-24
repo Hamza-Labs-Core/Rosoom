@@ -39,7 +39,7 @@ export struct Selection {
     // Which label of which shape or connector it is, and on which page.
     subject:string,
     multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
-    dark-preview:bool, dark-white:color, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
+    dark-preview:bool, dark-white:color, headline:bool, long-label:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
     // 0 straight, 1 right-angled, 2 curved.
     route:int, rounded:bool, jumps:bool, bent:bool,
     // The number of selected connectors. What differs between them is blank or -1.
@@ -245,15 +245,17 @@ component Inspector inherits Rectangle {
                     live: true; multi-line: !root.item.headline; subject: root.item.subject;
                     accessible-name: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label");
                     value: root.item.headline ? root.item.first-line : root.item.label; rtl: root.item.rtl;
+                    // Its end is not read, and a change would lose it.
+                    disabled-reason: !root.item.long-label ? "" : Tokens.rtl ? "هذه التسمية أطول من أن يعدّلها رسوم." : "This label is too long to edit in Rosoom.";
                     enabled: !root.frozen && (root.item.node || root.item.edge);
-                    read-only: root.frozen;
+                    read-only: root.frozen || root.item.long-label;
                     submit(v) => { if !root.frozen { root.edit(root.item.headline ? Field.title : Field.label,v); } }
                     changed input-has-focus => { root.writes(1,self.input-has-focus); }
                 }
                 subtitle-entry := Entry {
                     live:true; visible:root.item.headline; height:self.visible ? 32px : 0px;
                     label:Tokens.rtl ? "سطر ثانٍ" : "Subtitle"; value:root.item.subtitle; rtl:root.item.rtl;
-                    enabled:self.visible && !root.frozen; read-only:root.frozen;
+                    enabled:self.visible && !root.frozen; read-only:root.frozen || root.item.long-label;
                     submit(v) => { if !root.frozen { root.edit(Field.subtitle,v); } }
                     changed input-has-focus => { root.writes(2,self.input-has-focus); }
                 }
@@ -1154,7 +1156,7 @@ export component EditorWindow inherits Window {
     }
     pure callback writes-drawio(string) -> bool;
     out property <string> file-hint: root.error != "" ? root.error : root.label-formatting-lost && root.writes-drawio(root.dialog-path)
-        ? (root.rtl ? "ستُحفظ التسميات التي تعذّر الاحتفاظ بتنسيقها كنص عادي، دون تنسيق الكلمات أو الروابط المضمّنة. اختر مسارًا جديدًا." : "Edited labels that could not keep their formatting will be saved as plain text, without inline styles or embedded links. Choose a new path.")
+        ? (root.rtl ? "ستُحفظ بعض التسميات التي عدّلتها دون قوائمها أو جداولها أو خطوطها الفاصلة. اختر مسارًا جديدًا." : "Some labels you edited will be saved without their lists, tables or dividing lines. Choose a new path.")
         : root.simplified
         ? (root.rtl ? "تظهر بعض التفاصيل مبسّطة في المحرّر. يحتفظ الملف بالتفاصيل التي لم تعدّلها." : "Some details look simpler in the editor. The file keeps the details you did not edit.")
         : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
