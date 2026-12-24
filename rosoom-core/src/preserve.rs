@@ -601,25 +601,172 @@ impl Source {
             &added,
         )?;
         let xml = apply(&self.model, changes)?;
-        let vertex_keys = |doc: &Document| {
-            doc.descendants()
-                .filter(|n| n.has_tag_name("mxCell") && n.attribute("vertex") == Some("1"))
-                .filter_map(|n| n.attribute("id").map(str::to_owned))
-                // Labels go with their connector, not with the order of shapes.
-                .filter(|id| !id.starts_with('l'))
-                .collect::<Vec<_>>()
-        };
-        if vertex_keys(&before) == vertex_keys(current) {
+        let (was, now) = (places(&before), places(current));
+        if was == now {
             return Ok(xml);
         }
-        let ordered: Vec<_> = current
-            .descendants()
-            .filter(|n| n.has_tag_name("mxCell") && n.attribute("vertex") == Some("1"))
-            .filter_map(|c| ids.get(c.attribute("id").filter(|id| !id.starts_with('l'))?))
+        // Labels go with their connector, not with the order of shapes.
+        let shapes = |cells: &[Place]| -> Vec<String> {
+            let shapes = cells.iter().filter(|c| c.is_shape());
+            shapes.map(|c| c.id.to_owned()).collect()
+        };
+        let order = shapes(&now);
+        let xml = if shapes(&was) == order {
+            xml
+        } else {
+            let order: Vec<_> = order
+                .iter()
+                .filter_map(|id| ids.get(id.as_str()))
+                .map(String::as_str)
+                .collect();
+            reorder(&xml, &order)?
+        };
+        let lines: HashSet<_> = covered_lines(&was, &now)
+            .into_iter()
+            .filter_map(|id| ids.get(id))
             .map(String::as_str)
             .collect();
-        reorder(&xml, &ordered)
+        raise_lines(xml, &lines)
     }
+}
+
+/// Where the writer has a cell: what it is in, and what a line joins.
+#[derive(PartialEq)]
+struct Place<'a> {
+    id: &'a str,
+    parent: &'a str,
+    line: bool,
+    ends: [Option<&'a str>; 2],
+}
+
+impl Place<'_> {
+    fn is_shape(&self) -> bool {
+        self.id.starts_with('n')
+    }
+}
+
+fn places<'a>(doc: &'a Document<'a>) -> Vec<Place<'a>> {
+    doc.descendants()
+        .filter(|n| n.has_tag_name("mxCell"))
+        .filter_map(|n| {
+            Some(Place {
+                id: n.attribute("id")?,
+                parent: n.attribute("parent")?,
+                line: n.attribute("edge") == Some("1"),
+                ends: ["source", "target"].map(|end| n.attribute(end)),
+            })
+        })
+        .collect()
+}
+
+/// The lines from the file that a lane or a frame could cover now: one of their
+/// shapes or they themselves went into another one, or what they are in has its
+/// shapes in another order. Rosoom paints lines last, but draw.io paints what is
+/// in a lane in the order of the file.
+fn covered_lines<'a>(was: &[Place<'a>], now: &[Place<'a>]) -> Vec<&'a str> {
+    fn parents<'a>(cells: &[Place<'a>]) -> HashMap<&'a str, &'a str> {
+        cells.iter().map(|c| (c.id, c.parent)).collect()
+    }
+    let (old, new) = (parents(was), parents(now));
+    let gone = |id: &str| old.get(id).is_some_and(|p| new.get(id) != Some(p));
+    // The shapes that are still where they were, for each parent.
+    let kept = |cells: &[Place<'a>]| {
+        let mut kept: HashMap<&str, Vec<&str>> = HashMap::new();
+        for c in cells.iter().filter(|c| c.is_shape()) {
+            if old.get(c.id) == new.get(c.id) {
+                kept.entry(c.parent).or_default().push(c.id);
+            }
+        }
+        kept
+    };
+    let before = kept(was);
+    let mut sorted: HashSet<&str> = kept(now)
+        .into_iter()
+        .filter(|(parent, shapes)| before.get(parent) != Some(shapes))
+        .map(|(parent, _)| parent)
+        .collect();
+    // A new lane comes with a body, while a new shape on the page belongs on
+    // top of the older lines there.
+    sorted.extend(
+        now.iter()
+            .filter(|c| c.is_shape() && c.parent.starts_with('n'))
+            .filter(|c| old.get(c.id) != Some(&c.parent))
+            .map(|c| c.parent),
+    );
+    now.iter()
+        .filter(|c| c.line && old.contains_key(c.id))
+        .filter(|c| {
+            gone(c.id) || sorted.contains(c.parent) || c.ends.iter().flatten().any(|id| gone(id))
+        })
+        .map(|c| c.id)
+        .collect()
+}
+
+/// Put these lines and their labels after the last shape of their parent, when
+/// there is still one behind them.
+fn raise_lines(xml: String, lines: &HashSet<&str>) -> Result<String> {
+    if lines.is_empty() {
+        return Ok(xml);
+    }
+    let doc = Document::parse(&xml)?;
+    let cells: Vec<_> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("mxCell"))
+        .filter_map(|c| {
+            let wrapper = container(c);
+            let id = c.attribute("id").or_else(|| wrapper.attribute("id"))?;
+            Some((id, c, wrapper))
+        })
+        .collect();
+    let by_id: HashMap<_, _> = cells.iter().map(|(id, c, _)| (*id, *c)).collect();
+    let is = |c: &Node, kind: &str| c.attribute(kind) == Some("1");
+    // The last shape right in each parent, and the last one anywhere in it.
+    let mut last: HashMap<&str, (usize, Node)> = HashMap::new();
+    let mut labels: HashMap<&str, Vec<Node>> = HashMap::new();
+    for (_, c, wrapper) in cells.iter().filter(|(_, c, _)| is(c, "vertex")) {
+        let Some(parent) = c.attribute("parent") else {
+            continue;
+        };
+        if by_id.get(parent).is_some_and(|p| is(p, "edge")) {
+            labels.entry(parent).or_default().push(*wrapper);
+            continue;
+        }
+        let start = wrapper.range().start;
+        let mut cursor = Some(parent);
+        for level in 0..64 {
+            let Some(id) = cursor else { break };
+            let entry = last.entry(id).or_insert((0, *wrapper));
+            if level == 0 {
+                entry.0 = start;
+            }
+            entry.1 = *wrapper;
+            cursor = by_id.get(id).and_then(|p| p.attribute("parent"));
+        }
+    }
+    let mut changes = vec![];
+    for (id, c, wrapper) in cells.iter().filter(|(id, ..)| lines.contains(id)) {
+        let Some((direct, after)) = c.attribute("parent").and_then(|p| last.get(p)) else {
+            continue;
+        };
+        if wrapper.range().start > *direct {
+            continue;
+        }
+        let own = labels.get(id).into_iter().flatten();
+        let mut moved = String::new();
+        for cell in std::iter::once(wrapper).chain(own) {
+            // Only among cells of the same list.
+            if cell.parent_element() != after.parent_element() {
+                continue;
+            }
+            let range = cell.range();
+            let start = xml[..range.start].trim_end().len();
+            moved.push_str(&xml[start..range.end]);
+            changes.push((start..range.end, String::new()));
+        }
+        let end = after.range().end;
+        changes.push((end..end, moved));
+    }
+    apply(&xml, changes)
 }
 
 // Reuse the original XML slots. Comments, whitespace, layer cells and edge

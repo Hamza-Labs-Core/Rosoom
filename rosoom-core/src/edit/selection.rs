@@ -12,9 +12,51 @@ impl DiagramEdge {
             self.group_id = parent;
         }
     }
+
+    /// Whether it joins at least one shape, and no other ones than these.
+    pub(super) fn joins_only(&self, these: impl Fn(u64) -> bool) -> bool {
+        let mut ends = [self.from_node, self.to_node]
+            .into_iter()
+            .flatten()
+            .peekable();
+        ends.peek().is_some() && ends.all(|(id, _)| these(id))
+    }
+
+    /// When its shapes went to another lane or frame, a line that was in the old
+    /// one goes to the nearest that both are in. A line on the page stays there.
+    pub(super) fn follow(&mut self, moved: &HashMap<u64, (f32, f32)>, holders: &Holders) {
+        let (Some(_), Some((from, _)), Some((to, _))) =
+            (self.group_id, self.from_node, self.to_node)
+        else {
+            return;
+        };
+        if !moved.contains_key(&from) && !moved.contains_key(&to) {
+            return;
+        }
+        let above = |id: u64| {
+            let up = |id: &u64| holders.get(id).and_then(|(parent, _)| *parent);
+            std::iter::successors(up(&id), up).take(64)
+        };
+        let shared = above(from)
+            .find(|id| above(to).any(|other| other == *id))
+            .filter(|id| {
+                holders
+                    .get(id)
+                    .is_some_and(|(_, layer)| *layer == self.layer)
+            });
+        self.reparent_selection(shared);
+    }
 }
 
+/// What each shape is in, and its layer.
+pub(super) type Holders = HashMap<u64, (Option<u64>, usize)>;
+
 impl DiagramPage {
+    pub(super) fn holders(&self) -> Holders {
+        let of = |n: &DiagramNode| (n.id, (n.group_id, n.layer));
+        self.nodes.iter().map(of).collect()
+    }
+
     /// What can be selected at once. The rows and cells of a table go with it,
     /// and so do the lanes of a pool.
     pub fn selectable(&self) -> Vec<u64> {
@@ -110,7 +152,8 @@ impl DiagramPage {
                 && (edges.contains(&e.id)
                     || (e.from_node.is_some_and(|(id, _)| keep.contains(&id))
                         && e.to_node.is_some_and(|(id, _)| keep.contains(&id)))
-                    || e.group_id.is_some_and(|id| keep.contains(&id)))
+                    || e.group_id.is_some_and(|id| keep.contains(&id))
+                        && !e.joins_only(|id| !keep.contains(&id)))
         });
         for e in &mut p.edges {
             e.reparent_selection(e.group_id.filter(|id| keep.contains(id)));

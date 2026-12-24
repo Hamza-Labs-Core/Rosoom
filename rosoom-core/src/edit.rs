@@ -2343,6 +2343,14 @@ impl DiagramSession {
         ensure!(positions.len() == ids.len(), "missing or locked node");
         self.checkpoint();
         let page = &mut self.pages[page_idx];
+        // A line can be in a lane that none of its shapes is in anymore.
+        let elsewhere: HashSet<_> = page
+            .edges
+            .iter()
+            .filter(|e| e.group_id.is_some_and(|id| ids.contains(&id)))
+            .filter(|e| e.joins_only(|id| !ids.contains(&id)))
+            .map(|e| e.id)
+            .collect();
         for edge in &mut page.edges {
             if ![edge.from_node, edge.to_node]
                 .iter()
@@ -2380,7 +2388,7 @@ impl DiagramSession {
             .collect();
         page.edges.retain_mut(|e| {
             while let Some(id) = e.group_id.filter(|id| ids.contains(id)) {
-                if !frames.contains(&id) {
+                if !frames.contains(&id) && !elsewhere.contains(&e.id) {
                     return false;
                 }
                 e.group_id = removed[&id];
@@ -2900,6 +2908,18 @@ impl DiagramPage {
             HashMap::new()
         };
         let scene = (!places.is_empty()).then(|| Scene::new(self, &places));
+        let holders = delta
+            .nodes
+            .iter()
+            .any(|(i, _, parent, _)| self.nodes[*i].group_id != *parent)
+            .then(|| {
+                let mut holders = self.holders();
+                for (i, _, parent, _) in &delta.nodes {
+                    let n = &self.nodes[*i];
+                    holders.insert(n.id, (*parent, n.layer));
+                }
+                holders
+            });
         for (i, e) in self.edges.iter().enumerate() {
             let scene = scene.as_ref().filter(|_| e.auto_route);
             let joined = [e.group_id, e.from_node.map(|t| t.0), e.to_node.map(|t| t.0)]
@@ -2918,6 +2938,9 @@ impl DiagramPage {
                     updated.waypoints = bends;
                     updated.local_waypoints = None;
                 }
+            }
+            if let Some(holders) = &holders {
+                updated.follow(moves, holders);
             }
             if updated != *e {
                 delta.edges.push((i, updated));
@@ -3015,6 +3038,17 @@ impl DiagramPage {
         }
         for e in &mut page.edges {
             Self::translate_edge(e, &moves, &positions)?;
+        }
+        if page
+            .nodes
+            .iter()
+            .zip(&self.nodes)
+            .any(|(n, old)| n.group_id != old.group_id)
+        {
+            let holders = page.holders();
+            for e in &mut page.edges {
+                e.follow(&moves, &holders);
+            }
         }
         let moved: Vec<u64> = moves.into_keys().collect();
         page.settle(&moved);
