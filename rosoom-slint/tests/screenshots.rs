@@ -1929,3 +1929,90 @@ fn formatted_label() {
         }
     }
 }
+
+/// The next shape from a side arrow: before the click, after it, and a flow
+/// that was drawn this way.
+#[test]
+#[ignore = "writes connector previews; set ROSOOM_SHOTS"]
+fn next_shape() {
+    use rosoom_slint::Nav;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, names) in [
+        (
+            "en",
+            false,
+            [
+                "Request received",
+                "Complete?",
+                "Approve",
+                "Ask for details",
+            ],
+        ),
+        (
+            "ar",
+            true,
+            ["استلام الطلب", "مكتمل؟", "اعتماد", "طلب التفاصيل"],
+        ),
+    ] {
+        let x = |left: f32| if rtl { 1000. - 160. - left } else { left };
+        let forward = if rtl { Nav::Left } else { Nav::Right };
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            speak(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-next-{locale}-{state}-{theme}.png")),
+                );
+            };
+            ui.invoke_insert(0);
+            for (field, value) in [
+                (Field::Width, 160.),
+                (Field::Height, 80.),
+                (Field::X, x(80.)),
+                (Field::Y, 200.),
+            ] {
+                ui.invoke_edit(field, value.to_string().into());
+            }
+            ui.invoke_paint(Field::Fill, slint::Color::from_rgb_u8(217, 240, 238));
+            ui.invoke_edit(Field::Label, names[0].into());
+            let hover = |x: f32, y: f32| ui.invoke_pointer(Gesture::Hover, x, y, false);
+            hover(x(80.) + 80., 240.);
+            let side = if rtl { 180. } else { 0. };
+            let arrow = ui.get_side_arrows().iter().find(|a| a.angle == side);
+            let arrow = arrow.unwrap();
+            hover(arrow.x, arrow.y);
+            shot("arrow");
+            ui.invoke_pointer(Gesture::Down, arrow.x, arrow.y, false);
+            ui.invoke_pointer(Gesture::Up, arrow.x, arrow.y, false);
+            assert!(ui.get_offer_open());
+            shot("added");
+            ui.invoke_choose_offer(3);
+            ui.invoke_edit(Field::Label, names[1].into());
+            assert!(ui.invoke_grow(forward, false));
+            ui.invoke_edit(Field::Label, names[2].into());
+            let b = ui.get_selection();
+            ui.invoke_command(rosoom_slint::Command::Cancel);
+            // Back to the question, and one more beside the first answer.
+            let question = (x(320.) + 80., 240.);
+            ui.invoke_pointer(Gesture::Down, question.0, question.1, false);
+            ui.invoke_pointer(Gesture::Up, question.0, question.1, false);
+            assert!(ui.invoke_grow(forward, false));
+            assert!(ui.get_selection().top > b.top);
+            ui.invoke_edit(Field::Label, names[3].into());
+            assert!(ui.get_error().is_empty(), "{}", ui.get_error());
+            shot("flow");
+            ui.hide().unwrap();
+        }
+    }
+}

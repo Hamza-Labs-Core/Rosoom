@@ -4272,6 +4272,7 @@ mod arrange;
 mod caption;
 mod connect;
 mod look;
+mod next;
 mod photo;
 mod route;
 mod selection;
@@ -4287,6 +4288,7 @@ pub(crate) use connect::{
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 pub use look::{Look, Restyle};
+pub use next::Next;
 use route::Scene;
 pub use route::{Grip, RouteKind};
 pub(crate) use route::{is_route, right_angled, route_mark};
