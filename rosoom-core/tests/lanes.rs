@@ -524,7 +524,7 @@ fn with_line() -> (DiagramSession, [u64; 4], [u64; 2]) {
         ("s2", "A", "", [300, 40, 80, 40]),
     ] {
         let kind = if id.len() == 1 {
-            "swimlane;startSize=32;"
+            "swimlane;startSize=32;swimlaneFillColor=#FFFFFF;"
         } else {
             ""
         };
@@ -629,5 +629,92 @@ fn a_lane_does_not_get_smaller_than_its_shapes() {
         s.resize_node(0, lanes[1], small).unwrap();
         let b = node(&s, lanes[1]).bounds;
         assert!(((if down { b.h } else { b.w }) - 40.).abs() < 0.01);
+    }
+}
+
+/// Where the cell with this id is in the file.
+fn at(xml: &str, id: &str) -> usize {
+    xml.find(&format!(r#"<mxCell id="{id}""#)).unwrap()
+}
+
+#[test]
+fn no_lane_covers_a_line_in_the_file() {
+    let (mut s, _, steps) = with_line();
+    let untouched = write_drawio(&s).unwrap();
+    // As draw.io has it: every step after its lane, and the line after them.
+    let cells: Vec<&str> = untouched.split_inclusive("</mxCell>").collect();
+    let cell = |id: &str| {
+        let found = cells
+            .iter()
+            .find(|c| c.contains(&format!(r#"<mxCell id="{id}""#)));
+        let found = found.unwrap();
+        &found[found.find(&format!(r#"<mxCell id="{id}""#)).unwrap()..]
+    };
+    let label = r#"<mxCell id="text" value="Yes" style="edgeLabel;" vertex="1" connectable="0" parent="e"><mxGeometry relative="1" as="geometry"/></mxCell>"#;
+    let body = ["p", "A", "s1", "s2", "e", "text", "B", "C"]
+        .map(|id| if id == "text" { label } else { cell(id) })
+        .join("\n");
+    let file = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{body}</root></mxGraphModel>"#
+    );
+    let mut s2 = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+    assert!(write_drawio(&s2).unwrap().contains(&body));
+    let find =
+        |s: &DiagramSession, name: &str| page(s).nodes.iter().find(|n| n.label == name).unwrap().id;
+    let second = find(&s2, "s2");
+    for (s, step) in [(&mut s, steps[1]), (&mut s2, second)] {
+        s.move_selection(0, &[step], 0., 240.).unwrap();
+        let xml = write_drawio(s).unwrap();
+        assert!(at(&xml, "e") > at(&xml, "C"), "{xml}");
+        assert_eq!(xml.matches(r#"<mxCell id="e""#).count(), 1);
+        let again = reopened(s);
+        assert_eq!(page(&again).nodes.len(), page(s).nodes.len());
+        let line = &page(&again).edges[0];
+        assert!(line.from_node.is_some() && line.to_node.is_some());
+        s.undo();
+    }
+    // Where it was, it stays.
+    s2.move_selection(0, &[second], 10., 0.).unwrap();
+    let xml = write_drawio(&s2).unwrap();
+    assert!(at(&xml, "e") < at(&xml, "B"));
+    s2.undo();
+    s2.move_selection(0, &[second], 0., 240.).unwrap();
+    let xml = write_drawio(&s2).unwrap();
+    assert!(at(&xml, "text") > at(&xml, "C"));
+    s2.undo();
+    assert!(write_drawio(&s2).unwrap().contains(&body));
+
+    // A line of the pool, and another lane with steps.
+    let own = file.replacen(r#"edge="1" parent="A""#, r#"edge="1" parent="p""#, 1);
+    assert_ne!(own, file);
+    let mut s = DiagramSession::from_drawio(own.as_bytes()).unwrap();
+    let a = find(&s, "A");
+    let copy = s.copy_lane(0, a, None).unwrap();
+    let xml = write_drawio(&s).unwrap();
+    assert!(at(&xml, "e") > at(&xml, "C"), "{xml}");
+    let new = format!(r#"<mxCell id="n{copy}""#);
+    assert!(at(&xml, "e") > xml.find(&new).unwrap(), "{xml}");
+}
+
+#[test]
+fn the_next_shape_keeps_off_a_title_at_the_side() {
+    for rtl in [false, true] {
+        let (mut s, pool) = with_pool(true, rtl);
+        let lane = page(&s).pool_lanes(pool)[1];
+        let b = node(&s, lane).bounds;
+        // The place beside it is in the lane, but on its title.
+        let x = if rtl { b.x + b.w - 290. } else { b.x + 190. };
+        let place = Box2::new(x, b.y + 20., 100., 80.);
+        let first = s.add_node(0, NodeKind::Rectangle, place, "A").unwrap();
+        let way = if rtl { (1., 0.) } else { (-1., 0.) };
+        let next = page(&s).next_to(first, way, rtl).unwrap();
+        let (_, new) = s.add_next(0, first, next, RouteKind::RightAngled).unwrap();
+        let new = node(&s, new).bounds;
+        let (from, to) = if rtl {
+            (b.x, b.x + b.w - 32.)
+        } else {
+            (b.x + 32., b.x + b.w)
+        };
+        assert!(new.x >= from && new.x + new.w <= to, "{new:?}");
     }
 }
