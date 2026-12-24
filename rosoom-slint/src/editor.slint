@@ -3221,7 +3221,8 @@ export component EditorWindow inherits Window {
                         style-field := TextEdit {
                             accessible-label:style-title.text;
                             text <=> root.style-text;
-                            wrap:char-wrap; font-size:12.5px; vertical-stretch:1;
+                            // It is code: from the left in Arabic too.
+                            wrap:char-wrap; font-size:12.5px; vertical-stretch:1; horizontal-alignment:left;
                             read-only:root.update-installing;
                         }
                         // It keeps its height, so the field does not jump.
