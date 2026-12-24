@@ -877,13 +877,7 @@ impl UpdateHost for EditorWindow {
         )
     }
     fn show_save_question(&self) {
-        self.set_dialog_open(false);
-        self.set_link_prompt(Default::default());
-        self.set_style_open(false);
-        self.set_save_warning(Default::default());
-        self.set_opening(false);
-        self.set_asking_update(true);
-        self.set_confirm_close(true);
+        self.invoke_ask_unsaved(true);
         // The user is in another window of the app.
         use slint::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
         self.window().with_winit_window(|window| {
@@ -895,7 +889,10 @@ impl UpdateHost for EditorWindow {
     fn hide_save_question(&self) {
         if self.get_asking_update() {
             self.set_asking_update(false);
-            self.set_confirm_close(false);
+            if self.get_confirm_close() {
+                self.set_confirm_close(false);
+                self.invoke_focus_again();
+            }
         }
     }
     fn flush_before_update(&self) -> bool {
@@ -905,7 +902,11 @@ impl UpdateHost for EditorWindow {
         self.set_update_installing(installing);
     }
     fn restore_focus(&self) {
-        self.invoke_focus_editor();
+        // Not out of a field: Save may have sent the user back to a value that
+        // it could not take.
+        if !self.get_has_inline_focus() {
+            self.invoke_focus_editor();
+        }
     }
     fn apply_update_banner(&self, view: &BannerView) {
         self.set_update_phase(view.phase);
@@ -1098,8 +1099,10 @@ impl<W: UpdateHost> UpdateRuntime<W> {
             return;
         }
         // Half-typed text joins the diagram first. The name in a save dialog
-        // is no part of it.
-        let flushed = ui.flush_before_update() || ui.has_save_dialog();
+        // is no part of it. After the answer, what is still unsaved stays so:
+        // Save has already said which value it could not take.
+        let flushed =
+            !(asked_before && ui.is_dirty()) && (ui.flush_before_update() || ui.has_save_dialog());
         if flushed && !ui.is_dirty() && !(self.guards.has_unsaved_changes)() {
             self.agree_to_update();
         } else if asked_before {
