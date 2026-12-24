@@ -827,7 +827,10 @@ fn a_label_is_written_and_formatted_on_its_shape() {
     let label = || h.0.get_selection().label.to_string();
     let markup = || {
         let doc = h.saved();
-        doc.pages()[0].nodes[0].html_label.as_deref().map(str::to_owned)
+        doc.pages()[0].nodes[0]
+            .html_label
+            .as_deref()
+            .map(str::to_owned)
     };
     let with = |held: Key, key: &str| {
         let held = SharedString::from(held);
@@ -886,7 +889,10 @@ fn a_label_is_written_and_formatted_on_its_shape() {
     assert_eq!(h.saved().pages()[0].nodes[0].label, "طلب 7");
     // One step back for what was typed.
     h.0.invoke_command(Command::Undo);
-    assert_eq!(h.saved().pages()[0].nodes[0].label, "Big news\n• today\n• later");
+    assert_eq!(
+        h.saved().pages()[0].nodes[0].label,
+        "Big news\n• today\n• later"
+    );
 }
 
 #[test]

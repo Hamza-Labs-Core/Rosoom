@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Another look for a part of a label, lists and links in it, and where its
-//! letters are.
+//! Another look for a part of a label, and lists and links in it.
 use rosoom_core::{
     Box2,
     edit::{DiagramSession, NodeKind, Retype},
@@ -42,10 +41,14 @@ fn retype(s: &mut DiagramSession, words: &str, change: Retype) -> bool {
 
 /// What these words look like now: bold, italic, underlined, size, color.
 fn look(s: &DiagramSession, words: &str) -> (bool, bool, bool, f32, [u8; 4]) {
-    let face = s.pages()[0].nodes[0]
-        .typeface_at(&find(s, words))
-        .unwrap();
-    (face.bold, face.italic, face.underline, face.size, face.color)
+    let face = s.pages()[0].nodes[0].typeface_at(&find(s, words)).unwrap();
+    (
+        face.bold,
+        face.italic,
+        face.underline,
+        face.size,
+        face.color,
+    )
 }
 
 #[test]
@@ -170,35 +173,11 @@ fn rows_become_a_list_and_rows_again() {
 }
 
 #[test]
-fn every_place_in_the_text_has_a_place_on_the_page() {
-    for (text, turn) in [
-        ("Order 12\nNew", 0.),
-        ("طلب رقم 12 جديد\nOrder", 0.),
-        ("Order طلب 7", 30.),
-    ] {
-        let mut s = DiagramSession::new_blank(900., 600.).unwrap();
-        let shape = Box2::new(100., 100., 240., 120.);
-        let id = s.add_node(0, NodeKind::Rectangle, shape, text).unwrap();
-        s.rotate_node(0, id, turn).unwrap();
-        let rows = s.pages()[0].label_rows(id).unwrap();
-        let area = rows.area();
-        assert!(area.w > 1. && area.h > 1. && area.w < 300.);
-        for (at, _) in text.char_indices() {
-            let (caret, angle) = rows.caret(at).unwrap();
-            assert_eq!(angle, turn);
-            let (x, y) = caret.center();
-            assert!((60. ..400.).contains(&x) && (60. ..260.).contains(&y));
-            // Between an Arabic and an English word a place is drawn twice.
-            let mixed = text.contains('ط');
-            assert!(mixed || rows.hit((x, y)) == at, "{text:?} {at}");
-        }
-        let all: f32 = rows.selection(0..text.len()).iter().map(|b| b.0.w).sum();
-        assert!(all > 10., "{text:?}");
-        if text.contains('\n') {
-            let below = rows.step(0, true).unwrap();
-            assert!(below > text.find('\n').unwrap());
-            assert_eq!(rows.step(0, false), None);
-        }
-        assert_eq!(rows.end(0, false), 0);
-    }
+fn the_indent_of_the_markup_stays_where_it_is() {
+    let html = "<ul>\n  <li>\n    One two\n  </li>\n</ul>";
+    let mut s = open(html, "");
+    assert_eq!(label(&s), "• One two");
+    assert!(retype(&mut s, "two", Retype::Bold(true)));
+    assert_eq!(markup(&s), html.replace("two", "<b>two</b>"));
+    assert_eq!(label(&s), "• One two");
 }

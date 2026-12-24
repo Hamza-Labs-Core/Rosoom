@@ -35,7 +35,12 @@ impl Row {
         let carets = &self.line.carets;
         let after = |c: &&nosos_text::Caret| c.byte == at && c.affinity == Affinity::Upstream;
         // Inside a letter of several bytes it is the start of that letter.
-        let near = || carets.iter().filter(|c| c.byte <= at).max_by_key(|c| c.byte);
+        let near = || {
+            carets
+                .iter()
+                .filter(|c| c.byte <= at)
+                .max_by_key(|c| c.byte)
+        };
         let there = carets.iter().find(after);
         let there = there.or_else(|| carets.iter().find(|c| c.byte == at));
         there.or_else(near).map_or(0., |c| c.x)
@@ -54,10 +59,9 @@ impl LabelRows {
     }
 
     fn turned(&self, b: Box2) -> (Box2, f32) {
-        let center = self
-            .turns
-            .iter()
-            .fold(b.center(), |p, (around, angle)| rotate_point(p, *around, *angle));
+        let center = self.turns.iter().fold(b.center(), |p, (around, angle)| {
+            rotate_point(p, *around, *angle)
+        });
         let angle = self.turns.iter().map(|(_, angle)| angle).sum();
         let (x, y) = (center.0 - b.w / 2., center.1 - b.h / 2.);
         (Box2::new(x, y, b.w, b.h), angle)

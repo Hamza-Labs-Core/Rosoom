@@ -623,7 +623,7 @@ component ShapeText inherits Rectangle {
         property <bool> held;
         x: root.page-x + root.area.left * root.zoom * 1px - 4px; y: root.page-y + root.area.top * root.zoom * 1px;
         width: root.area.w * root.zoom * 1px + 8px; height: root.area.h * root.zoom * 1px;
-        mouse-cursor: text;
+        mouse-cursor: MouseCursor.text;
         function under() -> int {
             return LabelText.hit((self.x + self.mouse-x - root.page-x) / 1px / root.zoom,(self.y + self.mouse-y - root.page-y) / 1px / root.zoom,root.version);
         }

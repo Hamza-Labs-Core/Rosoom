@@ -4,7 +4,7 @@
 use super::rewrite::{Kind, kind};
 use super::{Changed, Part, Seen, attr, css, end_of_tag, fits, read_all, tag_parts, without};
 use crate::TextBox;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,7 +62,7 @@ fn is_block(src: &str) -> bool {
 }
 
 fn tokens(raw: &str) -> Vec<Token> {
-    let mut texts = HashMap::new();
+    let mut texts = BTreeMap::new();
     read_all(&mut TextBox::default(), raw, &mut |s| {
         if let Seen::Text(at, text) = s
             && !at.is_empty()
@@ -100,8 +100,10 @@ fn tokens(raw: &str) -> Vec<Token> {
                 (at + 1, What::Other)
             }
         } else {
+            // The indent of the markup, up to the words after it.
             let end = rest.find('<').map_or(raw.len(), |i| at + i);
-            (end, What::Other)
+            let words = texts.range(at..).next().map(|(start, _)| *start);
+            (words.map_or(end, |start| end.min(start)), What::Other)
         };
         out.push(Token {
             src: raw[at..end].to_owned(),
@@ -286,9 +288,8 @@ pub(crate) fn put_look(
         }
     }
     let block = |i: &usize| is_block(&tokens[*i].src);
-    let picked = |what: &What| {
-        matches!(what, What::Text(t) if t.start < range.end && t.end > range.start)
-    };
+    let picked =
+        |what: &What| matches!(what, What::Text(t) if t.start < range.end && t.end > range.start);
     let inner = |path: &[usize]| path.iter().rposition(block).map_or(0, |at| at + 1);
     // What gives a whole paragraph this look gives it to the words instead.
     let mut moved: Vec<usize> = Vec::new();

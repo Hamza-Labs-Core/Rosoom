@@ -26,10 +26,12 @@ impl Retype {
                 (!name.eq_ignore_ascii_case(&node.font_family))
                     .then(|| format!("<font face=\"{name}\">"))
             }
-            Self::Size(size) => (*size != node.font_size)
-                .then(|| format!("<font style=\"font-size: {size}px;\">")),
-            Self::Color(color) => (*color != node.text_color)
-                .then(|| format!("<font color=\"{}\">", hex(*color))),
+            Self::Size(size) => {
+                (*size != node.font_size).then(|| format!("<font style=\"font-size: {size}px;\">"))
+            }
+            Self::Color(color) => {
+                (*color != node.text_color).then(|| format!("<font color=\"{}\">", hex(*color)))
+            }
             Self::Align(_) | Self::Anchor(_) => None,
         }
     }
@@ -117,7 +119,9 @@ impl DiagramNode {
                 self.put_look(&other, part, back.tag(self).as_deref())?;
             }
         } else {
-            let has = change.bits(0).is_some_and(|bit| bit & self.font_bits() != 0);
+            let has = change
+                .bits(0)
+                .is_some_and(|bit| bit & self.font_bits() != 0);
             let tag = change.tag(self).filter(|_| !has);
             self.put_look(&range, part, tag.as_deref())?;
         }
@@ -194,9 +198,7 @@ impl DiagramSession {
         let at = sheet
             .nodes
             .iter()
-            .position(|n| {
-                n.id == id && !n.group && !n.locked && sheet.layers[n.layer].editable()
-            })
+            .position(|n| n.id == id && !n.group && !n.locked && sheet.layers[n.layer].editable())
             .context("node not found")?;
         let old = &sheet.nodes[at];
         ensure_whole(old.html_label.as_deref(), true)?;
@@ -235,7 +237,10 @@ impl DiagramSession {
         if let Some(url) = url {
             let web = url.starts_with("https://") || url.starts_with("http://");
             let odd = |c: char| c.is_control() || c.is_whitespace();
-            ensure!(web && url.len() <= LONGEST_LINK && !url.contains(odd), "link");
+            ensure!(
+                web && url.len() <= LONGEST_LINK && !url.contains(odd),
+                "link"
+            );
         }
         self.change_words(page, id, |node| {
             let mut range = node.letters_in(&range);

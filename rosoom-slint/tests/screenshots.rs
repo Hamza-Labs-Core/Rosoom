@@ -2031,8 +2031,16 @@ fn label_written_on_its_shape() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("words.drawio");
     for (locale, rtl, rows) in [
-        ("en", false, ["Order review", "Check stock", "Send invoice 12"]),
-        ("ar", true, ["مراجعة الطلب", "فحص المخزون", "إرسال فاتورة PDF"]),
+        (
+            "en",
+            false,
+            ["Order review", "Check stock", "Send invoice 12"],
+        ),
+        (
+            "ar",
+            true,
+            ["مراجعة الطلب", "فحص المخزون", "إرسال فاتورة PDF"],
+        ),
     ] {
         let [title, first, second] = rows;
         let value = format!("<b>{title}</b><ul><li>{first}</li><li>{second}</li></ul>");
@@ -2049,7 +2057,13 @@ fn label_written_on_its_shape() {
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
-            for phase in [Gesture::Down, Gesture::Up, Gesture::Down, Gesture::Double, Gesture::Up] {
+            for phase in [
+                Gesture::Down,
+                Gesture::Up,
+                Gesture::Down,
+                Gesture::Double,
+                Gesture::Up,
+            ] {
                 ui.invoke_pointer(phase, 500., 320., false);
             }
             assert!(ui.get_text_open());
@@ -2057,14 +2071,23 @@ fn label_written_on_its_shape() {
             ui.set_text_from(title.len() as i32);
             ui.set_text_to(title.len() as i32);
             ui.set_text_again(ui.get_text_again() + 1);
-            save(&ui, &dir.join(format!("editor-words-{locale}-caret-{theme}.png")));
+            save(
+                &ui,
+                &dir.join(format!("editor-words-{locale}-caret-{theme}.png")),
+            );
             let label = ui.get_selection().label;
             ui.set_text_from((label.len() - second.len()) as i32);
             ui.set_text_to(label.len() as i32);
             ui.set_text_again(ui.get_text_again() + 1);
-            save(&ui, &dir.join(format!("editor-words-{locale}-selected-{theme}.png")));
+            save(
+                &ui,
+                &dir.join(format!("editor-words-{locale}-selected-{theme}.png")),
+            );
             ui.set_address_open(true);
-            save(&ui, &dir.join(format!("editor-words-{locale}-link-{theme}.png")));
+            save(
+                &ui,
+                &dir.join(format!("editor-words-{locale}-link-{theme}.png")),
+            );
             ui.hide().unwrap();
         }
     }

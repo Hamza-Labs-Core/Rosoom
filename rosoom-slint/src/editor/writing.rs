@@ -28,7 +28,9 @@ fn follow(old: &str, new: &str, at: usize) -> usize {
         return head.len();
     }
     let row = head.matches('\n').count();
-    let to_end = old[head.len()..].find('\n').unwrap_or(old.len() - head.len());
+    let to_end = old[head.len()..]
+        .find('\n')
+        .unwrap_or(old.len() - head.len());
     let mut start = 0;
     for (i, line) in new.split('\n').enumerate() {
         if i == row {

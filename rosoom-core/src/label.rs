@@ -9,8 +9,8 @@ mod list;
 mod rewrite;
 mod rows;
 pub(crate) use format::put_look;
-pub(crate) use list::{marks, toggle_list};
 pub use list::{ListKey, list_key};
+pub(crate) use list::{marks, toggle_list};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Run {

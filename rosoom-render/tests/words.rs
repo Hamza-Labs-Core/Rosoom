@@ -1,6 +1,9 @@
 //! Labels are broken between words, never inside one, as in draw.io.
 #![cfg(feature = "bundled-fonts")]
-use rosoom_core::{Box2, Item, edit::DiagramSession};
+use rosoom_core::{
+    Box2, Item,
+    edit::{DiagramSession, NodeKind},
+};
 
 #[test]
 fn a_word_wider_than_its_shape_stays_whole() {
@@ -223,5 +226,39 @@ fn a_long_name_in_a_cell_is_cut_at_the_cell() {
         }
         let svg = rosoom_core::write::write_svg(&session, 0).unwrap();
         assert!(svg.contains("clip-path"), "{name}");
+    }
+}
+
+#[test]
+fn every_place_in_the_text_has_a_place_on_the_page() {
+    for (text, turn) in [
+        ("Order 12\nNew", 0.),
+        ("طلب رقم 12 جديد\nOrder", 0.),
+        ("Order طلب 7", 30.),
+    ] {
+        let mut s = DiagramSession::new_blank(900., 600.).unwrap();
+        let shape = Box2::new(100., 100., 240., 120.);
+        let id = s.add_node(0, NodeKind::Rectangle, shape, text).unwrap();
+        s.rotate_node(0, id, turn).unwrap();
+        let rows = s.pages()[0].label_rows(id).unwrap();
+        let area = rows.area();
+        assert!(area.w > 1. && area.h > 1. && area.w < 300.);
+        for (at, _) in text.char_indices() {
+            let (caret, angle) = rows.caret(at).unwrap();
+            assert_eq!(angle, turn);
+            let (x, y) = caret.center();
+            assert!((60. ..400.).contains(&x) && (60. ..260.).contains(&y));
+            // Between an Arabic and an English word a place is drawn twice.
+            let mixed = text.contains('ط');
+            assert!(mixed || rows.hit((x, y)) == at, "{text:?} {at}");
+        }
+        let all: f32 = rows.selection(0..text.len()).iter().map(|b| b.0.w).sum();
+        assert!(all > 10., "{text:?}");
+        if text.contains('\n') {
+            let below = rows.step(0, true).unwrap();
+            assert!(below > text.find('\n').unwrap());
+            assert_eq!(rows.step(0, false), None);
+        }
+        assert_eq!(rows.end(0, false), 0);
     }
 }
