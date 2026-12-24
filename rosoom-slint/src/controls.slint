@@ -20,6 +20,8 @@ export component WindowKeys inherits FocusScope {
         return reject;
     }
     ChromeKeys {
+        // A click on an empty place leaves the keys to what had them.
+        focus-on-click: false;
         open-palette => { root.open-palette(); }
         @children
     }

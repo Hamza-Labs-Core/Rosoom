@@ -775,6 +775,33 @@ fn a_line_to_a_folded_lane_gets_a_route_of_its_own() {
     }
 }
 
+const UP: &str = "اسم أطول من الحارة";
+
+/// While it is dragged, a line to a folded shape is where it will be.
+#[test]
+fn a_preview_of_a_line_to_a_folded_shape_is_the_line() {
+    for more in ["", "sourcePerimeterSpacing=8;targetPerimeterSpacing=12;"] {
+        let line = format!(
+            r#"<mxCell id="line" style="edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;endArrow=block;{more}" edge="1" parent="1" source="step" target="inside"><mxGeometry relative="1" as="geometry"/></mxCell>"#
+        );
+        let s = open(&file(&[
+            shape(
+                "lane",
+                "1",
+                r#"collapsed="1""#,
+                "swimlane;startSize=30;",
+                [500, 315, 300, 30],
+            ),
+            shape("inside", "lane", "", "", [40, 40, 80, 40]),
+            shape("step", "1", "", "", [40, 100, 100, 60]),
+            line,
+        ]));
+        let page = &s.pages()[0];
+        let shown = page.route(page.edges[0].id).unwrap().points;
+        assert_eq!(page.preview(&page.edges[0]).unwrap().points, shown);
+    }
+}
+
 /// Every folded container that is seen has a sign, clear of its name.
 #[test]
 fn a_folded_container_has_a_sign() {
@@ -808,13 +835,26 @@ fn a_folded_container_has_a_sign() {
             &format!("swimlane;{LOCK}"),
             [40, 300, 300, 30],
         ),
+        // The same for a name that runs up. It ends at the top, or from right
+        // to left below.
+        shape("a much longer name", "1", more, LANE, [700, 100, 30, 60]),
+        shape(UP, "1", more, LANE, [800, 100, 30, 60]),
         shape("open", "1", "", "swimlane;", [40, 400, 300, 200]),
+        // Turned, this one is not over the sign, though the box around it is.
+        shape(
+            "tilt",
+            "1",
+            more,
+            "swimlane;startSize=30;",
+            [300, 500, 300, 30],
+        ),
+        shape("bar", "1", "", "rotation=45;", [150, 615, 400, 10]),
         shape("in it", "top", more, "swimlane;", [20, 40, 100, 23]),
     ]));
     let page = &s.pages()[0];
     let signs = page.fold_signs();
     let of = |label: &str| signs.iter().find(|sign| sign.id == id(&s, label));
-    assert_eq!(signs.len(), 4);
+    assert_eq!(signs.len(), 7);
     assert!(of("open").is_none() && of("in it").is_none() && of("under").is_none());
     let top = of("top").unwrap();
     // Before the name, which is in the middle.
@@ -826,19 +866,30 @@ fn a_folded_container_has_a_sign() {
     assert!(long.y > 100. && long.y + long.h < 160., "{long:?}");
     let inside = of("a name too long").unwrap().at;
     assert!(inside.x > 140. && inside.x + inside.w < 180., "{inside:?}");
+    for (label, y) in [("a much longer name", 102.), (UP, 144.)] {
+        let at = of(label).unwrap().at;
+        assert!((at.y - y).abs() < 0.01, "{label}: {at:?}");
+    }
+    let (tilt, bar) = (of("tilt").unwrap().at, node(&s, "bar"));
+    let around = rosoom_core::edit::rotated_aabb(bar.bounds, bar.rotation_deg);
+    assert!(around.contains(tilt.center().0, tilt.center().1));
     assert!(!of("fixed").unwrap().opens);
     // It is no part of the drawing.
     assert_eq!(
         seen(&s),
         [
             "a long name",
+            "a much longer name",
             "a name too long",
+            "bar",
             "fixed",
             "note",
             "open",
             "ring",
+            "tilt",
             "top",
-            "under"
+            "under",
+            UP
         ]
     );
 }

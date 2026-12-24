@@ -938,6 +938,7 @@ impl DiagramPage {
     pub fn preview(&self, edge: &DiagramEdge) -> Option<Route> {
         let hidden = self.hidden();
         let seen = |e: &DiagramEdge| e.to_folded(&hidden).unwrap_or_else(|| e.clone());
+        let own = edge;
         let edge = &self
             .folded_line(&hidden, edge)
             .unwrap_or_else(|| self.routed(edge.clone()));
@@ -980,7 +981,7 @@ impl DiagramPage {
             edges,
             layers: self.layers.clone(),
         };
-        resolve_connectors(&small, None, false)
+        resolve_as_seen(&small, None, false, Some(own))
             .into_iter()
             .find(|c| c.edge == Some(edge.id))
             .and_then(ResolvedConnector::route)

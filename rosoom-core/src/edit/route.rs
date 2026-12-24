@@ -107,6 +107,14 @@ pub(super) fn corners(path: &[Point]) -> Vec<Point> {
     out
 }
 
+/// Two places that say where a straight line runs. With one, draw.io takes the
+/// line to the middle of a shape that it may meet anywhere, with a small step.
+/// The first counts for that, so it is as far as it can be from both shapes.
+fn on_line(p: Point, q: Point) -> [Point; 2] {
+    let at = |part: f32| (p.0 + (q.0 - p.0) * part, p.1 + (q.1 - p.1) * part);
+    [at(0.5), at(0.75)]
+}
+
 /// The corners of a right-angled line through the bends of a file, between
 /// two ends that are each a place, or a shape the line may meet anywhere.
 /// This is the rule draw.io follows, so a file looks the same in both.
@@ -289,8 +297,7 @@ impl Exit {
             // Along the top and the bottom, x changes.
             let along = d.0 == 0.;
             let (low, long) = if along { (b.x, b.w) } else { (b.y, b.h) };
-            // A title alone is low: there a line goes nearly to the corner.
-            let inset = if long < 40. { 2.5 } else { 8. };
+            let inset = corner_room(long);
             for (p, exit) in toward {
                 let out = exit.map_or((0., 0.), vector);
                 let v = if along {
@@ -332,6 +339,12 @@ impl Exit {
     fn middle(&self) -> Point {
         self.body.map_or_else(|| self.from[0].0, |b| b.center())
     }
+}
+
+/// How far from its corners a line can meet a side of this length. On a short
+/// one, as of a title alone, it goes nearly to the corner.
+fn corner_room(side: f32) -> f32 {
+    if side < 40. { (side / 4.).min(2.5) } else { 8. }
 }
 
 fn grown(b: Box2, by: f32) -> Box2 {
@@ -461,7 +474,7 @@ fn simple(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
         let range = |i: usize, level: bool| {
             let (r, at) = (if i == 0 { a } else { b }, ends[i].from[0].0);
             if ends[i].slides {
-                let inset = 8f32.min(if level { r.h } else { r.w } / 4.);
+                let inset = corner_room(if level { r.h } else { r.w });
                 if level {
                     (r.y + inset, r.y + r.h - inset)
                 } else {
@@ -1225,9 +1238,9 @@ impl<'a> Scene<'a> {
                     || (c.1 - p.1).abs().max((c.1 - q.1).abs()) < 0.01
             })
         {
-            // One place on a straight line says where it runs, unless it
-            // runs from one middle to the other.
-            vec![((p.0 + q.0) / 2., (p.1 + q.1) / 2.)]
+            // It says where it runs, unless that is from one middle to the
+            // other.
+            on_line(p, q).to_vec()
         } else {
             Vec::new()
         }
@@ -1787,6 +1800,7 @@ impl DiagramPage {
             }
             let put = |p: Point| if upright { (v, p.1) } else { (p.0, v) };
             let mut mid = Vec::with_capacity(path.len() + 2);
+            let mut ends = [path[0], path[path.len() - 1]];
             let last = path.len() - 1;
             for (k, p) in path.iter().enumerate() {
                 let moves = k == i || k == i + 1;
@@ -1813,6 +1827,7 @@ impl DiagramPage {
                         }
                 });
                 if slides {
+                    ends[usize::from(k == last)] = put(*p);
                     continue;
                 }
                 let toward = if k == 0 { b } else { a };
@@ -1826,11 +1841,13 @@ impl DiagramPage {
                     mid.extend([put(aside), aside]);
                 }
             }
-            if mid.is_empty() {
-                // A straight line between two shapes that slides along both.
-                mid.push(put(((a.0 + b.0) / 2., (a.1 + b.1) / 2.)));
-            }
-            edge.waypoints = tidy(&mid);
+            let whole = std::iter::once(ends[0]).chain(mid.iter().copied());
+            let whole: Vec<Point> = whole.chain([ends[1]]).collect();
+            edge.waypoints = match &corners(&whole)[..] {
+                [p, q] => on_line(*p, *q).to_vec(),
+                [_, inner @ .., _] => inner.to_vec(),
+                _ => return None,
+            };
             return Some(edge);
         }
         let mut bends = if edge.curved && edge.waypoints.is_empty() {
@@ -1873,19 +1890,6 @@ impl DiagramPage {
         edge.waypoints = bends;
         Some(edge)
     }
-}
-
-/// The bends of a right-angled line without the ones on straight runs. One
-/// place stays when all lie on one straight line, to say where it runs.
-fn tidy(bends: &[Point]) -> Vec<Point> {
-    let out = corners(bends);
-    if let [a, b] = out[..]
-        && bends.len() > 2
-        && (same((a.0, 0.), (b.0, 0.)) || same((0., a.1), (0., b.1)))
-    {
-        return vec![((a.0 + b.0) / 2., (a.1 + b.1) / 2.)];
-    }
-    out
 }
 
 impl DiagramEdge {
