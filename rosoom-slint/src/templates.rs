@@ -93,26 +93,23 @@ fn thumbnail(t: &Template, ar: bool, dark: Option<Dark>) -> Result<Image> {
     }
     let session = (t.create)(ar, dark.is_some())?;
     let original = &session.pages()[0];
-    let page = match dark {
-        Some(look) if original.background_color().is_none() => {
-            let mut page = dark_page(original, look);
-            page.background = Some(outline(look.paper).as_str().into());
-            page
-        }
-        _ => original.clone(),
-    };
     let target = if dark.is_some() {
         rosoom_core::picture::Background::Dark
     } else {
         rosoom_core::picture::Background::Light
     };
-    let pix = rosoom_render::picture(
-        &page,
-        rosoom_core::picture::PictureOptions { target },
-        640,
-        360,
-        &rosoom_render::LocalText,
-    )?;
+    let pix = match dark {
+        Some(look) if original.background_color().is_none() => {
+            dark::picture(original, look, 640, 360)?
+        }
+        _ => rosoom_render::picture(
+            original,
+            rosoom_core::picture::PictureOptions { target },
+            640,
+            360,
+            &rosoom_render::LocalText,
+        )?,
+    };
     Ok(Image::from_rgba8_premultiplied(
         SharedPixelBuffer::clone_from_slice(pix.data(), pix.width(), pix.height()),
     ))

@@ -1096,6 +1096,7 @@ export component EditorWindow inherits Window {
         root.refresh-theme();
         if root.cloud-open { root.show-library(root.library-open); }
         if root.templates-open { root.filter-templates(root.template-group); }
+        if root.design-open { root.preview-design(root.design-index,root.design-dark); }
     }
     public function toggle-page-color() {
         if root.dark && !root.page-own-look && !root.update-installing { root.flip-page(); }

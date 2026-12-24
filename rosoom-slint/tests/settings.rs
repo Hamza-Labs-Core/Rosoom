@@ -129,6 +129,14 @@ fn the_dark_page_has_the_chosen_color_and_files_keep_theirs() {
     };
     let real = files();
     let mut seen = vec![pixels(&one)];
+    // The preview of another arrangement follows while it is open.
+    two.invoke_open_design(false);
+    let preview = || {
+        assert!(two.get_design_open() && two.get_design_message().is_empty());
+        let image = two.get_design_preview().to_rgba8_premultiplied().unwrap();
+        image.as_bytes().to_vec()
+    };
+    let mut previews = vec![preview()];
     for (page, paper) in [
         (DarkPage::Graphite, [57, 58, 60]),
         (DarkPage::Slate, [52, 61, 72]),
@@ -153,6 +161,10 @@ fn the_dark_page_has_the_chosen_color_and_files_keep_theirs() {
         }
         assert!(files() == real, "{page:?} is in a file");
         seen.push(shown);
+        let arranged = preview();
+        assert_eq!(&arranged[..3], &paper, "the preview is on {page:?}");
+        assert!(!previews.contains(&arranged));
+        previews.push(arranged);
     }
     let _ = std::fs::remove_dir_all(dir);
 }

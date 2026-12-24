@@ -1030,27 +1030,18 @@ impl Editor {
                         .any(|n| !n.label.is_empty() && n.font_size * fit < 10.),
             );
             let look = dark_look(ui).filter(|_| page.background_color().is_none());
-            let mut page = match look {
-                Some(look) => dark_page(page, look),
-                None => page.clone(),
+            let pix = match look {
+                Some(look) => dark::picture(page, look, 1536, 840)?,
+                None => rosoom_render::picture(
+                    page,
+                    rosoom_core::picture::PictureOptions {
+                        target: rosoom_core::picture::Background::White,
+                    },
+                    1536,
+                    840,
+                    &rosoom_render::LocalText,
+                )?,
             };
-            if page.background_color().is_none() {
-                let paper = look.map_or([255; 4], |look| look.paper);
-                page.background = Some(outline(paper).as_str().into());
-            }
-            // On a dark page, faint lines are lifted for it.
-            let target = if look.is_some() {
-                rosoom_core::picture::Background::Dark
-            } else {
-                rosoom_core::picture::Background::White
-            };
-            let pix = rosoom_render::picture(
-                &page,
-                rosoom_core::picture::PictureOptions { target },
-                1536,
-                840,
-                &rosoom_render::LocalText,
-            )?;
             ui.set_design_preview(Image::from_rgba8_premultiplied(
                 SharedPixelBuffer::clone_from_slice(pix.data(), pix.width(), pix.height()),
             ));

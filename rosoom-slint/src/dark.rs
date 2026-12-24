@@ -3,13 +3,14 @@
 //! the dark appearance. Only the picture on screen changes. The session, saved
 //! files, exports and copies keep the real colours. The page has the colour
 //! chosen in Settings for all Maktab apps.
+use anyhow::{Context, Result, ensure};
 use maktab_kit::paper;
 use rosoom_core::{
     Box2, Color, Fill, FillRule, INK, Item, Page, Path, PathBuilder, PresetPathFill, Shape,
     SvgTree, Transform,
     edit::{DiagramEdge, DiagramNode, DiagramPage},
 };
-use rosoom_render::sk::Rect;
+use rosoom_render::sk::{Pixmap, Rect};
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -42,6 +43,19 @@ impl Dark {
             ink,
             quiet: over([ink[0], ink[1], ink[2], 200], page),
             border: solid(theme.edge),
+        }
+    }
+
+    /// The colour for text on an opaque shape with a colour of its own. That is
+    /// the file's, unless light ink took its place and cannot be read there:
+    /// where the text begins or ends says little about what lies under it.
+    fn ink_on(&self, c: Color, shape: Color) -> Color {
+        let black = [0, 0, 0, 255];
+        let light = c == self.ink || c == self.quiet;
+        if light && contrast(c, shape) < TEXT_RATIO.min(contrast(black, shape)) {
+            black
+        } else {
+            c
         }
     }
 
@@ -194,8 +208,14 @@ fn line_of(n: &DiagramNode) -> Option<Color> {
 
 /// Too thin for an edge around it or for text in it. Such a shape is a line:
 /// a divider, a wall or an accent beside a title.
-fn is_thin(n: &DiagramNode) -> bool {
-    n.bounds.w.min(n.bounds.h) <= 8.
+fn is_thin(b: Box2) -> bool {
+    b.w.min(b.h) <= 8.
+}
+
+/// The corner of a shape that tells what it lies on. It is just inside, since a
+/// shape that only touches another one does not lie on it.
+fn corner(b: Box2) -> (f32, f32) {
+    (b.x + (b.w / 2.).min(1.), b.y + (b.h / 2.).min(1.))
 }
 
 /// A dark shape on the page keeps its colour and gets an edge that can be
@@ -212,16 +232,14 @@ fn outline_faint_shapes(source: &DiagramPage, page: &mut DiagramPage, look: Dark
     }
     let mut painted = Painted::on(look);
     for (n, shown) in source.nodes.iter().zip(&mut page.nodes) {
-        if let Some(under) = painted.under((n.bounds.x, n.bounds.y))
+        if let Some(under) = painted.under(corner(n.bounds))
             && let Some(fill) = own_fill(n)
             && is_faint(n, under)
         {
             let lighter = |c| readable_color(c, under, LINE_RATIO, look.ink);
-            if is_thin(n) {
+            if is_thin(n.bounds) {
                 shown.fill = Some(lighter(fill));
                 shown.stroke = lighter(n.stroke);
-                // Its text has no room in it, so that is read on the page.
-                shown.text_color = readable_color(n.text_color, under, TEXT_RATIO, look.ink);
             } else {
                 let line = line_of(n);
                 if line.is_none() {
@@ -236,9 +254,9 @@ fn outline_faint_shapes(source: &DiagramPage, page: &mut DiagramPage, look: Dark
             }
         }
         if n.is_artwork() || own_fill(n).is_some() {
-            painted.add(n.bounds, None);
+            painted.add(n.bounds, Seen::Unknown);
         } else if n.fill == Some([255; 4]) {
-            painted.add(n.bounds, Some(look.panel));
+            painted.add(n.bounds, Seen::Page(look.panel));
         }
     }
 }
@@ -262,13 +280,37 @@ fn inside_light(
         .all(|p| on_light(p, nodes, ends))
 }
 
+/// What is seen at a place of the drawing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Seen {
+    /// The page, a panel or a tint.
+    Page(Color),
+    /// A shape with a colour of its own. It looks as it does in the file.
+    Own(Color),
+    /// A see-through one, mixed with what lies below it on the dark page.
+    Mixed(Color),
+    /// A picture or a gradient.
+    Unknown,
+}
+
+impl Seen {
+    /// What is seen when a see-through colour is painted over this.
+    fn below(self, c: Color) -> Self {
+        match self {
+            // A tint of the page. What lies on it is still on the page.
+            Self::Page(under) if c[3] < 128 => Self::Page(over(c, under)),
+            Self::Page(under) | Self::Mixed(under) => Self::Mixed(over(c, under)),
+            Self::Own(under) => Self::Own(over(c, under)),
+            Self::Unknown => Self::Unknown,
+        }
+    }
+}
+
 /// The shapes and pictures painted so far, found by place. Drawings can hold
 /// tens of thousands, so each is filed under the squares it touches.
 struct Painted {
     look: Dark,
-    /// The colour seen there where it is one of the page: a panel or a tint.
-    /// None for artwork and for shapes with colours of their own.
-    all: Vec<(Box2, Option<Color>)>,
+    all: Vec<(Box2, Seen)>,
     /// Whether any of them is a tint.
     tinted: bool,
     squares: HashMap<(i32, i32), Vec<usize>>,
@@ -290,9 +332,9 @@ impl Painted {
         ((x / 200.).floor() as i32, (y / 200.).floor() as i32)
     }
 
-    fn add(&mut self, place: Box2, color: Option<Color>) {
+    fn add(&mut self, place: Box2, seen: Seen) {
         let index = self.all.len();
-        self.all.push((place, color));
+        self.all.push((place, seen));
         let (left, top) = Self::square((place.x, place.y));
         let (right, bottom) = Self::square((place.x + place.w, place.y + place.h));
         let count = |a: i32, b: i32| i64::from(b) - i64::from(a) + 1;
@@ -309,14 +351,21 @@ impl Painted {
 
     /// The colour under a place, or None when a shape or picture of the
     /// diagram's own lies there.
-    fn under(&self, (x, y): (f32, f32)) -> Option<Color> {
+    fn under(&self, place: (f32, f32)) -> Option<Color> {
+        match self.seen(place) {
+            Seen::Page(color) => Some(color),
+            _ => None,
+        }
+    }
+
+    fn seen(&self, (x, y): (f32, f32)) -> Seen {
         let top = |list: &[usize]| {
             let mut found = list.iter().rev().copied();
             found.find(|i| self.all[*i].0.contains(x, y))
         };
         let near = self.squares.get(&Self::square((x, y)));
         match top(&self.large).max(near.and_then(|list| top(list))) {
-            None => Some(self.look.paper),
+            None => Seen::Page(self.look.paper),
             Some(i) => self.all[i].1,
         }
     }
@@ -331,6 +380,42 @@ pub(crate) fn readable(page: &mut Page, look: Dark) {
         Transform::identity(),
         &mut Painted::on(look),
     );
+}
+
+/// A small picture of a page as it is shown on the dark page.
+pub(crate) fn picture(page: &DiagramPage, look: Dark, w: u32, h: u32) -> Result<Pixmap> {
+    let view = page.picture_bounds();
+    let mut drawn = dark_page(page, look).lower()?;
+    readable(&mut drawn, look);
+    drawn.background = None;
+    let scale = (w as f32 / view.w).min(h as f32 / view.h);
+    let (left, top) = (
+        (w as f32 - view.w * scale) / 2. - view.x * scale,
+        (h as f32 - view.h * scale) / 2. - view.y * scale,
+    );
+    // Wider than the picture, so that its sides are not blended.
+    let (x, y) = (-left / scale - 9., -top / scale - 9.);
+    let all = Rect::from_xywh(x, y, w as f32 / scale + 18., h as f32 / scale + 18.)
+        .context("invalid picture size")?;
+    let paper = Shape {
+        role: PresetPathFill::Normal,
+        rule: FillRule::Winding,
+        path: PathBuilder::from_rect(all),
+        fill: Some(Fill::Solid(look.paper)),
+        stroke: None,
+    };
+    drawn.items.insert(0, Item::Shape(paper));
+    let small = rosoom_render::render_surface(
+        &drawn,
+        w,
+        h,
+        Transform::from_row(scale, 0., 0., scale, left, top),
+        &rosoom_render::LocalText,
+        &|| false,
+        true,
+    )?;
+    ensure!(!small.partial, "incomplete preview");
+    Ok(small.pixmap)
 }
 
 /// A page that can only be viewed, on the dark page. Its pictures keep their
@@ -450,33 +535,38 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
             Item::Shape(s) => {
                 let b = s.path.bounds();
                 let place = placed(Box2::new(b.x(), b.y(), b.width(), b.height()), t);
-                let fill = match &s.fill {
+                let seen = match &s.fill {
                     None => None,
-                    // A tint of the page. What lies on it is still on the page.
-                    Some(Fill::Solid(c)) if c[3] < 128 => None,
-                    Some(Fill::Solid(c)) => Some(Some(*c)),
-                    Some(_) => Some(None),
+                    Some(Fill::Solid(c)) if *c == look.panel => Some(Seen::Page(*c)),
+                    Some(Fill::Solid(c)) if c[3] == 255 => Some(Seen::Own(*c)),
+                    Some(Fill::Solid(c)) if c[3] == 0 => None,
+                    Some(Fill::Solid(c)) => Some(painted.seen(place.center()).below(*c)),
+                    Some(_) => Some(Seen::Unknown),
+                };
+                let faint = match &s.fill {
+                    None => true,
+                    Some(Fill::Solid(c)) => c[3] < 128 || *c == look.panel || look.is_faint(*c),
+                    Some(_) => false,
                 };
                 // A dark shape is seen by its edge, so that is lifted too.
                 if let Some(stroke) = &mut s.stroke
-                    && fill.is_none_or(|c| c.is_some_and(|c| c == look.panel || look.is_faint(c)))
-                    && let Some(under) = painted.under((place.x, place.y))
+                    && faint
+                    && let Some(under) = painted.under(corner(place))
                 {
                     stroke.color = readable_color(stroke.color, under, LINE_RATIO, look.ink);
                 }
-                match (fill, &s.fill) {
-                    (Some(color), _) => painted.add(place, color.filter(|c| *c == look.panel)),
-                    (None, Some(Fill::Solid(tint))) if tint[3] > 0 => {
-                        if let Some(under) = painted.under(place.center()) {
-                            painted.add(place, Some(over(*tint, under)));
-                            painted.tinted = true;
-                        }
-                    }
-                    _ => {}
+                // Text has no room in a thin one, so it is read on what is around.
+                if let Some(seen) = seen
+                    && !is_thin(place)
+                {
+                    painted.tinted |= matches!(seen, Seen::Page(c) if c != look.panel);
+                    painted.add(place, seen);
                 }
             }
             Item::Connector { points, stroke } => {
-                if !painted.tinted && !look.is_faint(stroke.color) {
+                // The panel is lighter than the page, so harder for a line.
+                let on_panel = over(stroke.color, look.panel);
+                if !painted.tinted && contrast(on_panel, look.panel) >= LINE_RATIO {
                     continue;
                 }
                 let seen = |under: Color| contrast(over(stroke.color, under), under);
@@ -499,17 +589,21 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
             }
             Item::Text(text) => {
                 let place = moved(text.content_box().center(), t);
-                if let Some(under) = painted.under(place) {
+                let seen = painted.seen(place);
+                let readable = |c: Color| match seen {
                     // The panel is a little lighter than the page, so ask for both.
-                    let under = if under == look.paper {
-                        look.panel
-                    } else {
-                        under
-                    };
-                    text.color = readable_color(text.color, under, TEXT_RATIO, look.ink);
-                    for color in text.runs.iter_mut().filter_map(|r| r.color.as_mut()) {
-                        *color = readable_color(*color, under, TEXT_RATIO, look.ink);
+                    Seen::Page(under) if under == look.paper => {
+                        readable_color(c, look.panel, TEXT_RATIO, look.ink)
                     }
+                    Seen::Page(under) | Seen::Mixed(under) => {
+                        readable_color(c, under, TEXT_RATIO, look.ink)
+                    }
+                    Seen::Own(shape) => look.ink_on(c, shape),
+                    Seen::Unknown => c,
+                };
+                text.color = readable(text.color);
+                for color in text.runs.iter_mut().filter_map(|r| r.color.as_mut()) {
+                    *color = readable(*color);
                 }
             }
             Item::Group {
@@ -518,9 +612,9 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
             Item::Svg(SvgTree(tree)) => {
                 let b = tree.root().abs_bounding_box();
                 let place = Box2::new(b.x(), b.y(), b.width(), b.height());
-                painted.add(placed(place, t), None);
+                painted.add(placed(place, t), Seen::Unknown);
             }
-            Item::Placeholder { bounds, .. } => painted.add(placed(*bounds, t), None),
+            Item::Placeholder { bounds, .. } => painted.add(placed(*bounds, t), Seen::Unknown),
         }
     }
 }
@@ -725,14 +819,15 @@ mod tests {
         let look = Dark::of(1);
         let mut painted = Painted::on(look);
         assert_eq!(painted.under((10., 10.)), Some(look.paper));
-        painted.add(Box2::new(-50., -50., 9000., 9000.), None);
+        painted.add(Box2::new(-50., -50., 9000., 9000.), Seen::Unknown);
         assert_eq!(painted.under((10., 10.)), None);
-        painted.add(Box2::new(0., 0., 300., 300.), Some(look.panel));
+        painted.add(Box2::new(0., 0., 300., 300.), Seen::Page(look.panel));
         assert_eq!(painted.under((250., 10.)), Some(look.panel));
         assert_eq!(painted.under((400., 10.)), None);
         assert_eq!(painted.under((-60., 10.)), Some(look.paper));
-        painted.add(Box2::new(-50., -50., 9000., 9000.), None);
+        painted.add(Box2::new(-50., -50., 9000., 9000.), Seen::Own([9; 4]));
         assert_eq!(painted.under((250., 10.)), None);
+        assert_eq!(painted.seen((250., 10.)), Seen::Own([9; 4]));
     }
 
     #[test]
@@ -864,6 +959,12 @@ mod tests {
             navy("on sand", "#1A237E", 420),
         ]
         .concat();
+        // Boxes that touch lie beside each other, not on each other.
+        let stack = [0, 60, 120].map(|y| {
+            let style = "rounded=0;html=1;fillColor=#1A237E;strokeColor=none;";
+            cell(&format!("stack {y}"), style, 20, 300 + y, 100, 60)
+        });
+        let cells = cells + &stack.concat();
         for look in looks() {
             let page = shown(&cells, look);
             let own = [0x1A, 0x23, 0x7E, 255];
@@ -875,8 +976,8 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(edges.len(), 4);
-            for edge in &edges[..3] {
+            assert_eq!(edges.len(), 7);
+            for edge in edges[..3].iter().chain(&edges[4..]) {
                 let edge = edge.as_ref().expect("an edge");
                 assert!(edge.width > 0. && !look.is_faint(edge.color), "{edge:?}");
             }
@@ -908,6 +1009,8 @@ mod tests {
             bar("on sand", 400, 200, 300, 6),
         ]
         .concat();
+        let formatted = "&lt;font color=&quot;#1A237E&quot;&gt;accent&lt;/font&gt;";
+        let cells = cells.replace(r#"value="accent""#, &format!(r#"value="{formatted}""#));
         let own = [0x1A, 0x23, 0x7E, 255];
         for look in looks() {
             let page = shown(&cells, look);
@@ -933,26 +1036,122 @@ mod tests {
                 assert!(bar[2] > bar[1] && bar[1] > bar[0], "still blue: {bar:?}");
             }
             assert_eq!(bars[3], own, "it was made for the sand");
-            let text = text_color(&page, "accent");
-            assert!(contrast(text, look.paper) >= TEXT_RATIO, "{text:?}");
+            let text = page.items.iter().find_map(|item| match item {
+                Item::Text(t) if t.text == "accent" => Some(t),
+                _ => None,
+            });
+            let text = text.expect("the label");
+            let runs = text.runs.iter().filter_map(|r| r.color);
+            for c in runs.chain([text.color]) {
+                assert!(contrast(c, look.paper) >= TEXT_RATIO, "{c:?}");
+            }
         }
     }
 
-    /// What cannot be seen well enough on a page, told apart from what lies on
-    /// a shape or a picture with colours of its own.
+    #[test]
+    fn a_label_on_a_light_container_can_be_read_when_its_line_leaves_it() {
+        let sand = [0xFF, 0xF2, 0xCC, 255];
+        let cells = [
+            cell("box", "rounded=0;html=1;fillColor=#FFF2CC;", 0, 0, 300, 200),
+            line("order", "html=1;endArrow=block;", 100),
+        ]
+        .concat();
+        for look in looks() {
+            let c = text_color(&shown(&cells, look), "order");
+            assert!(contrast(over(c, sand), sand) >= 4.5, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn a_colored_line_can_be_seen_on_a_white_shape() {
+        for look in looks() {
+            // The first gray that is clear on the page, but not on the panel.
+            let gray = (0..=255u8)
+                .map(|v| [v, v, v, 255])
+                .find(|c| contrast(*c, look.paper) >= LINE_RATIO && c[0] > look.paper[0])
+                .unwrap();
+            assert!(contrast(gray, look.panel) < LINE_RATIO);
+            let hex = format!("#{:02X}{:02X}{:02X}", gray[0], gray[1], gray[2]);
+            let cells = [
+                cell("box", "rounded=0;html=1;", 0, 0, 500, 200),
+                line("way", &format!("html=1;strokeColor={hex};"), 100),
+            ]
+            .concat();
+            let page = shown(&cells, look);
+            let seen = page.items.iter().find_map(|item| match item {
+                Item::Connector { stroke, .. } => Some(stroke.color),
+                _ => None,
+            });
+            let seen = seen.expect("the line");
+            assert!(contrast(seen, look.panel) >= LINE_RATIO, "{seen:?}");
+        }
+    }
+
+    #[test]
+    fn text_in_a_see_through_shape_is_read_on_the_mixed_color() {
+        for (fill, color) in [
+            ("#1A237E", [0x1A, 0x23, 0x7E]),
+            ("#FFF2CC", [0xFF, 0xF2, 0xCC]),
+        ] {
+            for ink in ["#000000", "#FFFFFF", "#1A237E"] {
+                let style = format!(
+                    "rounded=0;html=1;fillColor={fill};fillOpacity=60;strokeColor=none;fontColor={ink};"
+                );
+                let cells = cell("mixed", &style, 20, 20, 200, 100);
+                for look in looks() {
+                    let under = over([color[0], color[1], color[2], 153], look.paper);
+                    let c = text_color(&shown(&cells, look), "mixed");
+                    assert!(contrast(c, under) >= 4.5, "{ink} on {fill}: {c:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_picture_has_the_colors_of_the_page() {
+        let file = format!(
+            r#"<mxGraphModel pageWidth="900" pageHeight="900"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}</root></mxGraphModel>"#,
+            cell(
+                "divider",
+                "rounded=0;html=1;fillColor=#1A237E;strokeColor=none;",
+                100,
+                100,
+                300,
+                4,
+            )
+        );
+        let session = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+        for look in looks() {
+            let small = picture(&session.pages()[0], look, 320, 180).unwrap();
+            let has = |c: Color| {
+                let mut all = small.pixels().iter();
+                all.any(|p| [p.red(), p.green(), p.blue(), p.alpha()] == c)
+            };
+            let corner = small.pixels()[0];
+            assert_eq!(
+                [corner.red(), corner.green(), corner.blue()],
+                look.paper[..3]
+            );
+            let lighter = readable_color([0x1A, 0x23, 0x7E, 255], look.paper, LINE_RATIO, look.ink);
+            assert!(has(lighter), "the divider is lighter here too");
+        }
+    }
+
+    /// What cannot be seen well enough on a page. Text on a shape with a colour
+    /// of its own counts, text on a picture or a gradient does not.
     #[derive(Default)]
     struct Judge {
-        under: Vec<(Box2, Option<Color>)>,
+        under: Vec<(Box2, Seen)>,
         texts: usize,
         lines: usize,
         faults: Vec<String>,
     }
 
     impl Judge {
-        fn seen_at(&self, (x, y): (f32, f32), look: Dark) -> Option<Color> {
+        fn seen_at(&self, (x, y): (f32, f32), look: Dark) -> Seen {
             let mut all = self.under.iter().rev();
             all.find(|(b, _)| b.contains(x, y))
-                .map_or(Some(look.paper), |(_, c)| *c)
+                .map_or(Seen::Page(look.paper), |(_, seen)| *seen)
         }
 
         fn read(&mut self, items: &[Item], t: Transform, look: Dark) {
@@ -965,14 +1164,14 @@ mod tests {
                         let fill = match s.fill {
                             Some(Fill::Solid(c)) => Some(c),
                             Some(_) => {
-                                self.under.push((place, None));
+                                self.under.push((place, Seen::Unknown));
                                 continue;
                             }
                             None => None,
                         };
                         let own = fill.filter(|c| c[3] > 127 && *c != look.panel);
                         let line = s.stroke.as_ref().map(|s| s.color).filter(|c| c[3] > 0);
-                        if let Some(under) = self.seen_at((place.x, place.y), look)
+                        if let Seen::Page(under) = self.seen_at(corner(place), look)
                             && (own.is_some() || line.is_some())
                         {
                             self.lines += 1;
@@ -985,25 +1184,42 @@ mod tests {
                         let Some(fill) = fill.filter(|c| c[3] > 0) else {
                             continue;
                         };
-                        if own.is_some() {
-                            self.under.push((place, None));
-                        } else if let Some(under) = self.seen_at(place.center(), look) {
-                            self.under.push((place, Some(over(fill, under))));
+                        // Text has no room in a thin shape.
+                        if is_thin(place) {
+                            continue;
                         }
+                        let seen = if fill == look.panel {
+                            Seen::Page(fill)
+                        } else if fill[3] == 255 {
+                            Seen::Own(fill)
+                        } else {
+                            self.seen_at(place.center(), look).below(fill)
+                        };
+                        self.under.push((place, seen));
                     }
                     Item::Connector { points, stroke } => {
-                        let on_page = points.windows(2).any(|p| {
-                            let middle = ((p[0].0 + p[1].0) / 2., (p[0].1 + p[1].1) / 2.);
-                            self.seen_at(moved(middle, t), look).is_some()
-                        });
+                        let seen: Vec<_> = points
+                            .windows(2)
+                            .map(|p| {
+                                let middle = ((p[0].0 + p[1].0) / 2., (p[0].1 + p[1].1) / 2.);
+                                self.seen_at(moved(middle, t), look)
+                            })
+                            .collect();
+                        let on_page = seen.iter().any(|s| matches!(s, Seen::Page(_)));
+                        let on_panel = seen.contains(&Seen::Page(look.panel));
                         self.lines += usize::from(on_page);
-                        if on_page && ratio(stroke.color, look.paper) < 3. {
-                            self.faults.push(format!("line {:?}", stroke.color));
+                        for (on, under) in [(on_page, look.paper), (on_panel, look.panel)] {
+                            if on && ratio(stroke.color, under) < 3. {
+                                self.faults
+                                    .push(format!("line {:?} on {under:?}", stroke.color));
+                            }
                         }
                     }
                     Item::Text(text) if !text.text.trim().is_empty() => {
                         let place = moved(text.content_box().center(), t);
-                        let Some(under) = self.seen_at(place, look) else {
+                        let (Seen::Page(under) | Seen::Own(under) | Seen::Mixed(under)) =
+                            self.seen_at(place, look)
+                        else {
                             continue;
                         };
                         self.texts += 1;
@@ -1022,10 +1238,10 @@ mod tests {
                     Item::Svg(SvgTree(tree)) => {
                         let b = tree.root().abs_bounding_box();
                         let place = Box2::new(b.x(), b.y(), b.width(), b.height());
-                        self.under.push((placed(place, t), None));
+                        self.under.push((placed(place, t), Seen::Unknown));
                     }
                     Item::Placeholder { bounds, .. } => {
-                        self.under.push((placed(*bounds, t), None));
+                        self.under.push((placed(*bounds, t), Seen::Unknown));
                     }
                 }
             }
@@ -1057,7 +1273,7 @@ mod tests {
                         let dark = dark_page(source, look);
                         for (a, b) in source.nodes.iter().zip(&dark.nodes) {
                             assert!(a.art == b.art, "{name}: a logo changed");
-                            if a.fill != Some([255; 4]) && !is_thin(a) {
+                            if a.fill != Some([255; 4]) && !is_thin(a.bounds) {
                                 assert_eq!(a.fill, b.fill, "{name}: {}", a.label);
                             }
                         }
