@@ -338,6 +338,104 @@ fn a_label_that_is_still_typed_is_in_the_regular_copy() {
     ui.invoke_discard();
 }
 
+/// A place on the page, in the window.
+fn on_page(ui: &EditorWindow, (x, y): (f32, f32)) -> LogicalPosition {
+    let scale = ui.get_scale();
+    LogicalPosition::new(ui.get_sheet_x() + x * scale, ui.get_sheet_y() + y * scale)
+}
+
+fn point(ui: &EditorWindow, at: (f32, f32), down: Option<bool>) {
+    let (position, button) = (on_page(ui, at), PointerEventButton::Left);
+    let window = ui.window();
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    match down {
+        Some(true) => window.dispatch_event(WindowEvent::PointerPressed { position, button }),
+        Some(false) => window.dispatch_event(WindowEvent::PointerReleased { position, button }),
+        None => {}
+    }
+}
+
+/// Save what the window has now, so that nothing but the next thing is unsaved.
+fn save_as(ui: &EditorWindow, dir: &tempfile::TempDir, folder: &Path) -> DiagramSession {
+    let file = dir.path().join("saved.drawio");
+    ui.invoke_write_file(file.to_string_lossy().as_ref().into(), false);
+    assert!(!ui.get_dirty(), "{}", ui.get_error());
+    assert!(copies(folder).is_empty());
+    DiagramSession::from_drawio(&std::fs::read(&file).unwrap()).unwrap()
+}
+
+#[test]
+fn a_cell_that_is_still_typed_is_in_the_regular_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = Folder::new();
+    let ui = window(&folder.path(), None);
+    ui.invoke_place_shape("table".into(), false, 0., 0.);
+    let saved = save_as(&ui, &dir, &folder.path());
+    let page = &saved.pages()[0];
+    let is_table = |id| page.table_part(id).is_some_and(|part| part.row.is_none());
+    let table = page.nodes.iter().find(|n| is_table(n.id)).unwrap().id;
+    let cell = page.table_cells(page.table_rows(table)[1])[1];
+    let cell = page.nodes.iter().find(|n| n.id == cell).unwrap();
+    assert_eq!(cell.label, "name");
+    let at = cell.bounds.center();
+    // Not a double click with what came before.
+    wait(2_000);
+    for _ in 0..2 {
+        point(&ui, at, Some(true));
+        point(&ui, at, Some(false));
+    }
+    assert!(ui.get_typing_open());
+    for letter in "email".chars() {
+        let text = SharedString::from(letter);
+        let window = ui.window();
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    until_copied(&folder.path());
+    assert!(ui.get_typing_open() && !ui.get_dirty(), "it is still typed");
+    let kept = read_copy(&folder.path());
+    let has = |label: &str| kept.pages()[0].nodes.iter().any(|n| n.label == label);
+    assert!(has("email") && !has("name"));
+    ui.invoke_discard();
+}
+
+#[test]
+fn a_picture_that_is_being_cropped_is_so_in_the_regular_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let picture = dir.path().join("site.png");
+    let mut pixels = rosoom_render::sk::Pixmap::new(300, 200).unwrap();
+    pixels.fill(rosoom_render::sk::Color::from_rgba8(60, 120, 180, 255));
+    pixels.save_png(&picture).unwrap();
+    let folder = Folder::new();
+    let ui = window(&folder.path(), None);
+    let at = on_page(&ui, (250., 200.));
+    let files = vec![SharedString::from(picture.to_str().unwrap())];
+    ui.invoke_drop_files(
+        slint::ModelRc::new(slint::VecModel::from(files)),
+        at.x,
+        at.y,
+    );
+    let saved = save_as(&ui, &dir, &folder.path());
+    let whole = saved.pages()[0].nodes[0].bounds;
+    assert!(ui.get_selection().picture, "{}", ui.get_error());
+
+    ui.invoke_command(Command::Crop);
+    assert!(ui.get_cropping());
+    let corner = (whole.x + whole.w, whole.y + whole.h);
+    let to = (corner.0 - 100., corner.1 - 50.);
+    wait(2_000);
+    point(&ui, corner, Some(true));
+    point(&ui, ((corner.0 + to.0) / 2., (corner.1 + to.1) / 2.), None);
+    point(&ui, to, Some(false));
+    until_copied(&folder.path());
+    assert!(ui.get_cropping() && !ui.get_dirty(), "it goes on");
+    let kept = read_copy(&folder.path()).pages()[0].nodes[0].bounds;
+    let is_near = |a: f32, b: f32| (a - b).abs() < 1.;
+    assert!(is_near(kept.w, whole.w - 100.), "{kept:?} {whole:?}");
+    assert!(is_near(kept.h, whole.h - 50.), "{kept:?} {whole:?}");
+    ui.invoke_discard();
+}
+
 #[test]
 fn a_file_that_changed_since_is_not_replaced_without_a_question() {
     let (_dir, file, left) = crashed();
