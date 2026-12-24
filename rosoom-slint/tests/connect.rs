@@ -721,6 +721,58 @@ fn shift_and_enter_add_a_row_to_a_class() {
 }
 
 #[test]
+fn the_wheel_moves_a_long_label_in_its_field() {
+    let label = (1..=20)
+        .map(|n| format!("Row {n}"))
+        .collect::<Vec<_>>()
+        .join("&#10;");
+    let cell = |id: &str, x: i32| {
+        format!(
+            r#"<mxCell id="{id}" value="{label}" style="" vertex="1" parent="1"><mxGeometry x="{x}" y="150" width="120" height="320" as="geometry"/></mxCell>"#
+        )
+    };
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}</root></mxGraphModel>"#,
+        cell("a", 150),
+        cell("b", 400)
+    );
+    let path = std::env::temp_dir().join(format!("rosoom-wheel-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    let wait = || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
+    let top = || {
+        wait();
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&h.0, "Shape label")
+            .find(|e| e.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::None))
+            .expect("no field")
+            .absolute_position()
+    };
+    h.click(200., 300.);
+    let first = top();
+    let wheel = |delta_y| {
+        h.0.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(first.x + 20., first.y + 40.),
+            delta_x: 0.,
+            delta_y,
+        });
+        top().y - first.y
+    };
+    assert!((wheel(-60.) + 60.).abs() < 0.5);
+    assert!((wheel(20.) + 40.).abs() < 0.5);
+    // Back at the first row, and not beyond it.
+    assert!(wheel(500.).abs() < 0.5);
+    // To the last row and no further. Then the panel has its turn.
+    let end = wheel(-5000.);
+    assert!(end < -100., "{end}");
+    // Another shape with the same words begins at its first row.
+    h.click(450., 300.);
+    assert_eq!(h.0.get_selection().label.lines().count(), 20);
+    assert!((top().y - first.y).abs() < 0.5);
+    assert!(!h.0.get_dirty());
+}
+
+#[test]
 fn a_label_is_typed_dragged_and_nudged() {
     let h = Hand::joined(Command::RouteStraight);
     h.keys("Yes");

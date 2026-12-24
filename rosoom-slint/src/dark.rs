@@ -358,13 +358,18 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
                 }
             }
             Item::Connector { points, stroke } => {
-                if contrast(over(stroke.color, PAPER), PAPER) < LINE_RATIO
+                let dim = contrast(over(stroke.color, PAPER), PAPER) < LINE_RATIO;
+                // A ring is filled like a white shape.
+                let ring = rosoom_core::arrow::has_blank(stroke);
+                if (dim || ring)
                     && points.windows(2).any(|p| {
                         let middle = ((p[0].0 + p[1].0) / 2., (p[0].1 + p[1].1) / 2.);
                         painted.under(moved(middle, t)).is_some()
                     })
                 {
                     stroke.color = readable_color(stroke.color, PAPER, LINE_RATIO);
+                    let [r, g, b, _] = PANEL;
+                    stroke.paper = [r, g, b];
                 }
             }
             Item::Text(text) => {
@@ -661,6 +666,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_ring_of_a_line_is_filled_like_a_white_shape() {
+        let ring = "endArrow=ERzeroToMany;strokeColor=#0000FF;";
+        let light = "html=1;fillColor=#FFF2CC;strokeColor=none;";
+        let cells = cell("box", light, 0, 200, 600, 100) + &line("on", ring, 250);
+        let page = shown(&(cells + &line("off", ring, 50)));
+        let rings: Vec<[u8; 3]> = page
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Connector { stroke, .. } => Some(stroke.paper),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rings, [[255; 3], [PANEL[0], PANEL[1], PANEL[2]]]);
     }
 
     #[test]
