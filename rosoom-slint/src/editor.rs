@@ -2758,6 +2758,7 @@ fn editor_internal(
     picture::wire(&ui, &state, &installing);
     unsaved::wire(&ui, &state);
     wire_links(&ui, &state);
+    let shared_catalog = catalog.clone();
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(
             s.active()
@@ -2976,6 +2977,8 @@ fn editor_internal(
     writing::wire(&ui, &state, &rows, &installing);
     saving::install(&ui, &state, &installing);
     saving::offer(&ui, &state);
+    // After it: what an interrupted save left is asked about first.
+    unsaved_copy::install(&ui, &state, &shared_catalog, &update_handle);
     let weak = ui.as_weak();
     let installing_ptr = installing.clone();
     let (can_paste_ui, can_paste_installing) = (ui.as_weak(), installing.clone());
@@ -3084,8 +3087,6 @@ fn editor_internal(
             }
         }
     });
-    // Last: what an interrupted save left is asked about first.
-    unsaved_copy::install(&ui, &state, &catalog, &update_handle);
     Ok(ui)
 }
 
