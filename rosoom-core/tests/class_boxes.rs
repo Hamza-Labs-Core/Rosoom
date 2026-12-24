@@ -33,17 +33,26 @@ fn pages(xml: &str) -> [Page; 2] {
 /// The texts of a page, the heights of the lines in the label, and whether
 /// something is cut.
 fn seen(items: &[Item]) -> (Vec<TextBox>, Vec<f32>, bool) {
+    let (texts, rules, cut) = all(items);
+    let rules = rules.into_iter().map(|r| {
+        assert_eq!((r.0, r.1), (40., 200.));
+        r.2
+    });
+    (texts, rules.collect(), cut)
+}
+
+/// The same with both ends of each line: left, right and height.
+fn all(items: &[Item]) -> (Vec<TextBox>, Vec<(f32, f32, f32)>, bool) {
     let (mut texts, mut rules, mut cut) = (Vec::new(), Vec::new(), false);
     for item in items {
         match item {
             Item::Text(t) => texts.push(t.clone()),
             Item::Shape(s) if s.fill.is_none() && s.path.bounds().height() == 0. => {
                 let b = s.path.bounds();
-                assert_eq!((b.left(), b.right()), (40., 200.));
-                rules.push(b.top());
+                rules.push((b.left(), b.right(), b.top()));
             }
             Item::Group { items, clip, .. } => {
-                let inner = seen(items);
+                let inner = all(items);
                 texts.extend(inner.0);
                 rules.extend(inner.1);
                 cut |= inner.2 || clip.is_some();
@@ -104,13 +113,15 @@ fn margins_and_spacers_are_those_of_a_browser() {
 
 #[test]
 fn a_label_is_cut_only_where_the_file_says_so() {
-    for (style, expected) in [
-        (FILL.to_owned(), true),
-        (FILL.replace("overflow=fill;", ""), false),
+    // draw.io's own 2 pixels of spacing are left out only by `overflow=fill`.
+    for (style, expected, left) in [
+        (FILL.to_owned(), true, 40.),
+        (FILL.replace("overflow=fill;", ""), false, 42.),
     ] {
         for page in pages(&file(CLASS, &style, 50)) {
-            let (texts, rules, cut) = seen(&page.items);
+            let (texts, rules, cut) = all(&page.items);
             assert_eq!((texts.len(), rules.len(), cut), (4, 2, expected));
+            assert!(rules.iter().all(|r| r.0 == left), "{rules:?}");
         }
     }
 }
@@ -170,6 +181,61 @@ fn editing_a_row_keeps_the_box() {
     }
 }
 
+#[test]
+fn typing_letter_by_letter_keeps_the_box() {
+    for (row, typed) in [
+        ("+ pay()", "+ go()"),
+        ("Order", "Pay"),
+        ("+ id: Int", "+ no"),
+        ("+ total: Money", "- sum"),
+    ] {
+        let xml = file(CLASS, FILL, 130);
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let id = s.pages()[0].nodes[0].id;
+        let label = s.pages()[0].nodes[0].label.clone();
+        let (a, b) = label.split_once(row).unwrap();
+        let erase = (0..row.len()).rev().map(|n| &row[..n]);
+        let write = (1..=typed.len()).map(|n| &typed[..n]);
+        for part in erase.chain(write) {
+            s.set_node_label(0, id, format!("{a}{part}{b}"), None)
+                .unwrap();
+            assert!(!s.lost_label_formatting(), "{row}: {part:?}");
+            let (_, rules, _) = seen(&s.pages()[0].lower().unwrap().items);
+            assert_eq!(rules.len(), 2, "{row}: {part:?}");
+        }
+        // The new row is where the old one was.
+        let (texts, ..) = seen(&s.pages()[0].lower().unwrap().items);
+        let new = texts.iter().find(|t| t.text == typed).unwrap();
+        assert_eq!(new.align == Align::Center, row == "Order");
+        assert_eq!(new.runs.iter().any(|r| r.bold), row == "Order");
+        let again = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+        assert_eq!(again.pages()[0].nodes[0].label, format!("{a}{typed}{b}"));
+    }
+}
+
+#[test]
+fn rows_typed_after_the_last_one_belong_to_its_part() {
+    let xml = file(CLASS, FILL, 160);
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let id = s.pages()[0].nodes[0].id;
+    let mut label = s.pages()[0].nodes[0].label.clone();
+    for c in "\n+ a\n\n+ b".chars() {
+        label.push(c);
+        s.set_node_label(0, id, label.clone(), None).unwrap();
+        assert!(!s.lost_label_formatting(), "{label:?}");
+    }
+    let (texts, rules, _) = seen(&s.pages()[0].lower().unwrap().items);
+    assert_eq!(rules.len(), 2);
+    assert_eq!(texts.last().unwrap().text, "+ b");
+    assert_eq!(texts.last().unwrap().content_box().x, 44.);
+    // And away again, with the whole last part.
+    while label.len() > "Order\n+ id: Int\n+ total: Money".len() {
+        label.pop();
+        s.set_node_label(0, id, label.clone(), None).unwrap();
+        assert!(!s.lost_label_formatting(), "{label:?}");
+    }
+}
+
 fn head(kind: Arrow, filled: bool, size: f32) -> (rosoom_core::usvg::tiny_skia_path::Rect, f32) {
     let stroke = Stroke {
         width: 1.,
@@ -217,6 +283,58 @@ fn heads_of_draw_io_lines_have_its_size() {
         &[b.right(), b.width(), b.height()],
         &[198.882, 13., 13.]
     ));
+}
+
+#[test]
+fn the_other_heads_have_draw_io_s_size_too() {
+    let at = |kind, filled, size| {
+        let (b, line) = head(kind, filled, size);
+        [b.left(), b.right(), b.top(), b.bottom(), line]
+    };
+    // A dot is around the end of the line.
+    let dot = [196., 204., -4., 4., 196.];
+    assert!(near(&at(Arrow::Oval, false, 8.), &dot));
+    assert!(near(&at(Arrow::Oval, true, 8.), &dot));
+    // The radius of a circle is the size and the width of the line.
+    let circle = [179., 199., -10., 10., 179.];
+    for kind in [Arrow::Circle, Arrow::CirclePlus] {
+        assert!(near(&at(kind, false, 9.), &circle));
+        assert!(near(&at(kind, true, 9.), &circle));
+    }
+    // Bars and feet are the size, the line and one more.
+    for (kind, expected) in [
+        (Arrow::ErOne, [195., 195., -5., 5., 200.]),
+        (Arrow::ErMandOne, [190., 195., -5., 5., 200.]),
+        (Arrow::ErMany, [190., 200., -5., 5., 200.]),
+        (Arrow::ErOneToMany, [190., 200., -5., 5., 200.]),
+        (Arrow::ErZeroToMany, [181., 200., -5., 5., 181.]),
+        (Arrow::ErZeroToOne, [181., 200., -5., 5., 181.]),
+        (Arrow::Cross, [185., 195., -5., 5., 200.]),
+        (Arrow::Dash, [185., 195., -5., 5., 200.]),
+        (Arrow::BaseDash, [200., 200., -5., 5., 200.]),
+        (Arrow::Box, [190., 200., -5., 5., 190.]),
+        (Arrow::HalfCircle, [190., 200., -10., 10., 190.]),
+    ] {
+        let found = at(kind, false, 8.);
+        assert!(near(&found, &expected), "{kind:?} {found:?}");
+    }
+    // Half a head is above a level line at both of its ends.
+    let stroke = Stroke {
+        width: 1.,
+        start_arrow: true,
+        start_kind: Arrow::OpenAsync,
+        end_arrow: true,
+        end_kind: Arrow::OpenAsync,
+        ..Stroke::default()
+    };
+    let built = build_connector(&[(0., 0.), (200., 0.)], &stroke).unwrap();
+    assert_eq!(built.head_strokes.len(), 2);
+    for path in &built.head_strokes {
+        assert!(near(
+            &[path.bounds().top(), path.bounds().bottom()],
+            &[-3.5, 0.]
+        ));
+    }
 }
 
 #[test]

@@ -125,6 +125,22 @@ fn piece(t: &mut TextBox, run: &Run, raw: &str, text: &str, seen: &mut dyn FnMut
 }
 
 fn read(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) {
+    read_all(t, raw, seen);
+    let end = t.text.trim_end_matches('\n').len();
+    cut(t, end);
+}
+
+/// Keep the text up to `end`.
+fn cut(t: &mut TextBox, end: usize) {
+    t.text.truncate(end);
+    t.runs.retain(|r| r.range.start < end);
+    if let Some(r) = t.runs.last_mut() {
+        r.range.end = end;
+    }
+}
+
+/// `read` with the line breaks at the end.
+fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) {
     t.text.clear();
     t.runs.clear();
     let mut run = Run::default();
@@ -266,12 +282,6 @@ fn read(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) {
                 apply(&mut run, k, v)
             }
         }
-    }
-    let end = t.text.trim_end_matches('\n').len();
-    t.text.truncate(end);
-    t.runs.retain(|r| r.range.start < end);
-    if let Some(r) = t.runs.last_mut() {
-        r.range.end = end;
     }
 }
 /// A label from top to bottom, as a browser lays out its paragraphs.
@@ -713,26 +723,80 @@ fn replace_part(raw: &str, old: &str, new: &str) -> Option<(std::sync::Arc<str>,
         .map(|(c, _)| c.len_utf8())
         .sum::<usize>();
     let mut pieces = Vec::new();
-    read(&mut TextBox::default(), raw, &mut |s| match s {
-        Seen::Text(at, text) => pieces.push((at, text)),
-        Seen::Break(tag, at) => pieces.push((tag, at..at + 1)),
+    let mut depth = 0usize;
+    let around = |name: &str| !matches!(name, "br" | "hr");
+    read_all(&mut TextBox::default(), raw, &mut |s| match s {
+        Seen::Text(at, text) => pieces.push(Piece { at, text, depth }),
+        Seen::Break(at, n) => pieces.push(Piece {
+            at,
+            text: n..n + 1,
+            depth,
+        }),
+        Seen::Open(name, ..) if around(name) => depth += 1,
+        Seen::Close(name, _) if around(name) => depth = depth.saturating_sub(1),
         _ => {}
     });
     changes(old, start..old.len() - tail, &new[start..new.len() - tail])
         .into_iter()
-        .filter_map(|(gone, added)| change(raw, &pieces, gone, &added))
+        .flat_map(|(gone, added)| {
+            places(raw, &pieces, &gone)
+                .into_iter()
+                .filter_map(|touched| change(raw, &pieces, touched, &gone, &added))
+                .collect::<Vec<_>>()
+        })
         // A line break at the end of a paragraph shows only with another.
         .flat_map(|(html, at)| {
             let mut more = html.clone();
             more.insert_str(at, "<br>");
             [html, more]
         })
+        // An empty last row goes without a trace: it is not in the text.
+        .chain([raw.to_owned()])
         .filter(|html| html.len() <= 16384)
         .find_map(|html| {
+            // While a row is typed the text can end with a line break, and
+            // there must be one in the markup to go on from.
             let mut parsed = TextBox::default();
-            rich(&mut parsed, &html);
-            (parsed.text == new).then(|| (html.into(), parsed.runs))
+            read_all(&mut parsed, &html, &mut |_| {});
+            let length = |s: &str| s.trim_end_matches('\n').len();
+            (parsed.text.starts_with(new) && length(&parsed.text) == length(new)).then(|| {
+                cut(&mut parsed, new.len());
+                (html.into(), parsed.runs)
+            })
         })
+}
+
+/// A part of the markup that makes text, and what it makes.
+#[derive(PartialEq)]
+struct Piece {
+    at: Range<usize>,
+    text: Range<usize>,
+    /// How many elements are around it.
+    depth: usize,
+}
+
+/// The pieces that an edit of the text touches. Something new in an empty row
+/// can go to several places: into a paragraph rather than between two.
+fn places<'a>(raw: &str, pieces: &'a [Piece], gone: &Range<usize>) -> Vec<Vec<&'a Piece>> {
+    if !gone.is_empty() {
+        let touched = |p: &&Piece| p.text.start < gone.end && p.text.end > gone.start;
+        return vec![pieces.iter().filter(touched).collect()];
+    }
+    let mut here: Vec<_> = pieces
+        .iter()
+        .filter(|p| {
+            !raw[p.at.clone()].starts_with('<')
+                && p.text.start <= gone.start
+                && gone.start <= p.text.end
+        })
+        .collect();
+    // Next to other letters if there are some.
+    if let Some(p) = here.iter().find(|p| !p.text.is_empty()) {
+        return vec![vec![p]];
+    }
+    here.sort_by_key(|p| std::cmp::Reverse(p.depth));
+    here.truncate(8);
+    here.into_iter().map(|p| vec![p]).collect()
 }
 
 /// The ways to see a change. A new row between two others can be the end of the
@@ -778,38 +842,22 @@ fn changes(old: &str, gone: Range<usize>, added: &str) -> Vec<(Range<usize>, Str
 /// the markup and then in the text.
 fn change(
     raw: &str,
-    pieces: &[(Range<usize>, Range<usize>)],
-    gone: Range<usize>,
+    pieces: &[Piece],
+    touched: Vec<&Piece>,
+    gone: &Range<usize>,
     added: &str,
 ) -> Option<(String, usize)> {
     let is_text = |at: &Range<usize>| !raw[at.clone()].starts_with('<');
-    let touched: Vec<_> = if gone.is_empty() {
-        // Next to other letters if there are some, else in an empty row.
-        let here = |(at, text): &&(Range<usize>, Range<usize>)| {
-            is_text(at) && text.start <= gone.start && gone.start <= text.end
-        };
-        let found = pieces
-            .iter()
-            .filter(here)
-            .find(|(_, text)| !text.is_empty())
-            .or_else(|| pieces.iter().find(here))?;
-        vec![found]
-    } else {
-        pieces
-            .iter()
-            .filter(|(_, text)| text.start < gone.end && text.end > gone.start)
-            .collect()
-    };
     // New words for differently formatted ones, or for the whole label, have no
     // formatting of their own.
     let texts = touched
         .iter()
-        .filter(|(at, text)| is_text(at) && !text.is_empty());
+        .filter(|p| is_text(&p.at) && !p.text.is_empty());
     if texts.count() > 1
         && (!added.is_empty()
             || pieces
                 .iter()
-                .all(|p| p.1.is_empty() || touched.contains(&p)))
+                .all(|p| p.text.is_empty() || touched.contains(&p)))
     {
         return None;
     }
@@ -817,7 +865,7 @@ fn change(
     let mut out = String::with_capacity(raw.len() + added.len());
     let mut copied = 0;
     let mut end = None;
-    for (at, text) in touched {
+    for Piece { at, text, .. } in touched {
         out.push_str(&raw[copied..at.start]);
         copied = at.end;
         let (mut before, mut after) = (String::new(), String::new());

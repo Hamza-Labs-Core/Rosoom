@@ -16,10 +16,13 @@ struct Hand(EditorWindow);
 
 impl Hand {
     fn new() -> Self {
+        Self::opened(None)
+    }
+    fn opened(file: Option<&std::path::Path>) -> Self {
         // Once per thread, so that one test can open several windows.
         thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
         BACKEND.with(|()| ());
-        let ui = editor(None).unwrap();
+        let ui = editor(file).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         ui.set_rtl(false);
@@ -651,6 +654,62 @@ impl Hand {
         assert_eq!(h.0.get_edges(), 3);
         h
     }
+}
+
+#[test]
+fn shift_and_enter_add_a_row_to_a_class() {
+    let label = "&lt;p style=&quot;margin:0px;text-align:center;&quot;&gt;&lt;b&gt;Order&lt;/b&gt;&lt;/p&gt;&lt;hr&gt;&lt;p style=&quot;margin:0px;&quot;&gt;+ id&lt;/p&gt;&lt;hr&gt;&lt;p style=&quot;margin:0px;&quot;&gt;+ pay()&lt;/p&gt;";
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="c" value="{label}" style="html=1;overflow=fill;align=left;verticalAlign=top;" vertex="1" parent="1"><mxGeometry x="150" y="150" width="200" height="140" as="geometry"/></mxCell></root></mxGraphModel>"#
+    );
+    let path = std::env::temp_dir().join(format!("rosoom-rows-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    h.click(300., 250.);
+    assert_eq!(h.0.get_selection().label, "Order\n+ id\n+ pay()");
+    let field =
+        || i_slint_backend_testing::ElementHandle::find_by_accessible_label(&h.0, "Shape label");
+    let (place, size) = {
+        let e = field().next().expect("the label field");
+        (e.absolute_position(), e.size())
+    };
+    assert!(size.height > 25., "all rows are in view: {size:?}");
+    let position = LogicalPosition::new(place.x + 10., place.y + size.height - 6.);
+    h.0.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    h.0.window().dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: LEFT,
+    });
+    h.0.window().dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: LEFT,
+    });
+    for _ in 0..30 {
+        h.key(Key::RightArrow);
+    }
+    // Enter alone adds nothing.
+    h.key(Key::Return);
+    assert_eq!(h.0.get_selection().label, "Order\n+ id\n+ pay()");
+    h.down(Key::Shift);
+    h.key(Key::Return);
+    h.up(Key::Shift);
+    h.keys("+ go");
+    assert_eq!(h.0.get_selection().label, "Order\n+ id\n+ pay()\n+ go");
+    // Away with "+ pay()" and its line break, one letter at a time.
+    for _ in 0..4 {
+        h.key(Key::LeftArrow);
+    }
+    for _ in 0..8 {
+        h.key(Key::Backspace);
+    }
+    let doc = h.saved();
+    let node = &doc.pages()[0].nodes[0];
+    assert_eq!(node.label, "Order\n+ id\n+ go");
+    let html = node.html_label.as_deref().unwrap();
+    assert_eq!(html.matches("<hr>").count(), 2, "{html}");
+    assert!(html.contains("<b>Order</b>"), "{html}");
 }
 
 #[test]

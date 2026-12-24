@@ -46,7 +46,8 @@ impl Sections {
         }
         let (text, parts) = label::parts(html, t.size);
         let area = t.content_box();
-        if text != t.text || area.w <= 0. || area.h <= 0. {
+        // While its last row is typed, the text can end with a line break.
+        if text != t.text.trim_end_matches('\n') || area.w <= 0. || area.h <= 0. {
             return None;
         }
         let base = TextBox {
