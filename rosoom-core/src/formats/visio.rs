@@ -924,7 +924,12 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         self.state.items.extend(border);
         if !sheet.is_on("HideText") {
             let behind = (line && self.book.text_covers(sheet)).then_some(start);
-            self.text(sheet, names, map, size, behind);
+            // An open line encloses nothing that a text could lie on.
+            let filled = lost
+                || outlines
+                    .iter()
+                    .any(|o| o.filled && o.runs.iter().any(|run| run.closed));
+            self.text(sheet, names, map, size, (behind, filled));
         }
         true
     }
@@ -1263,13 +1268,14 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
     }
 
     /// `line` is where the items of a line begin whose text hides a part of it.
+    /// `filled` says whether the shape encloses anything.
     fn text(
         &mut self,
         sheet: &Sheet<'a, 'b>,
         names: &Names,
         map: Map,
         (w, h): P,
-        line: Option<usize>,
+        (line, filled): (Option<usize>, bool),
     ) {
         let Some(node) = sheet.text else { return };
         let (content, seen) = written(node, 4096);
@@ -1289,7 +1295,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         let (x, y) = own.at((tw / 2., th / 2.));
         let within = |v: f64, size: f64| (size.min(0.)..=size.max(0.)).contains(&v);
         let map = map.after(own);
-        let inside = within(x, w) && within(y, h);
+        let inside = filled && within(x, w) && within(y, h);
         let mut label = self.book.label(sheet, node, inside);
         // A line has no height, and its text is around it.
         let least = f64::from(label.size) * 1.3 / self.scale;
