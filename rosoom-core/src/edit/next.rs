@@ -37,6 +37,30 @@ fn holds(a: Box2, b: Box2) -> bool {
     a.contains(b.x, b.y) && a.contains(b.x + b.w, b.y + b.h)
 }
 
+/// The room in a lane or a frame beside its title, which is above or at a side.
+/// It has all of `from`, a shape that is there already.
+fn untitled(holder: &DiagramNode, from: Box2) -> Box2 {
+    let style = |key| style_value(&holder.source_style, key);
+    let title = style("startSize").and_then(|v| v.parse().ok());
+    let title = title
+        .filter(|v: &f32| v.is_finite())
+        .unwrap_or(TITLE)
+        .max(TITLE);
+    let b = holder.bounds;
+    let mut free = b;
+    if style("horizontal") != Some("0") {
+        free.y = (b.y + title).min(from.y.max(b.y));
+        free.h = b.y + b.h - free.y;
+    } else if style("flipH") == Some("1") {
+        let end = (b.x + b.w - title).max((from.x + from.w).min(b.x + b.w));
+        free.w = end - b.x;
+    } else {
+        free.x = (b.x + title).min(from.x.max(b.x));
+        free.w = b.x + b.w - free.x;
+    }
+    free
+}
+
 impl DiagramPage {
     /// Is the shape made to have others in it, or does it have some?
     fn holds_shapes(&self, node: &DiagramNode) -> bool {
@@ -76,7 +100,7 @@ impl DiagramPage {
             let holder = self.nodes.iter().find(|n| n.id == id);
             // Nothing new goes in a table by itself.
             let place = holder.filter(|n| !n.group && part.is_none());
-            home = home.or(place.map(|n| n.bounds));
+            home = home.or(place.map(|n| (n.id, untitled(n, from))));
             parent = holder.and_then(|n| n.group_id);
         }
         let hidden = self.hidden();
@@ -165,12 +189,19 @@ impl DiagramPage {
         let clear = |b: &Box2| {
             apart(*b, whole_from, ROOM) && others.iter().all(|(_, other)| apart(*b, *other, ROOM))
         };
+        // The lanes beside this one need no room from what is in it.
+        let lanes = home.map(|_| self.all_lanes()).unwrap_or_default();
+        let in_lane = home.is_some_and(|(id, _)| lanes.contains(&id));
+        let clear_inside = |b: &Box2| {
+            let mut others = others
+                .iter()
+                .filter(|(n, _)| !in_lane || !lanes.contains(&n.id));
+            apart(*b, whole_from, ROOM) && others.all(|(_, other)| apart(*b, *other, ROOM))
+        };
         // What is in a lane or a frame goes on in it while there is room, and
         // not over its title.
-        let at_home = home.and_then(|home| {
-            let top = (home.y + TITLE).min(from.y);
-            places().find(|b| holds(home, *b) && b.y >= top && clear(b))
-        });
+        let at_home =
+            home.and_then(|(_, home)| places().find(|b| holds(home, *b) && clear_inside(b)));
         // On a full page further that way, and over its border at last.
         let further = || {
             (1..=64)

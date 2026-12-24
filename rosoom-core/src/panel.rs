@@ -41,7 +41,10 @@ fn aliases(key: &str) -> &'static str {
         "umlActor" => "uml actor user stickman",
         "callout" => "speech bubble",
         "note" => "sticky",
-        "swimlane" => "pool",
+        "swimlane" => "pool lane container",
+        "pool" | "poolVertical" => {
+            "pool swimlane process department cross-functional bpmn عملية قسم أقسام"
+        }
         "table" => {
             "erd entity relationship database columns rows fields primary key قاعدة بيانات كيان علاقة صفوف أعمدة حقول مفتاح"
         }
@@ -177,6 +180,9 @@ fn style(key: &str) -> String {
         "mxgraph.bpmn.event" => "outline=standard;",
         "table" => "startSize=12;container=1;",
         "swimlane" => return "swimlane;startSize=23;container=1;whiteSpace=wrap;".into(),
+        // Placed as a title with lanes of its own. This is its picture.
+        "pool" => return "swimlane;startSize=12;horizontal=0;container=1;whiteSpace=wrap;".into(),
+        "poolVertical" => return "swimlane;startSize=16;container=1;whiteSpace=wrap;".into(),
         "star" => return "shape=mxgraph.basic.star;whiteSpace=wrap;".into(),
         "partialRectangle" => "left=0;right=0;",
         "cube" => "boundedLbl=1;darkOpacity=0.05;darkOpacity2=0.1;",
@@ -501,7 +507,12 @@ mod tests {
             let draw = |n: &crate::edit::DiagramNode| geometry(&n.source_style, n.bounds).unwrap();
             assert_eq!(draw(a), draw(b), "{}", a.label);
             let name = crate::shapes::entry(&b.source_style).map(|e| e.en);
-            assert_eq!(name, Some(a.label.as_str()));
+            // In a file a pool is a swimlane like its lanes.
+            let wanted = match a.label.as_str() {
+                "Horizontal lanes" | "Vertical lanes" => "Swimlane",
+                name => name,
+            };
+            assert_eq!(name, Some(wanted));
         }
     }
     #[test]
