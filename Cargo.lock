@@ -4003,6 +4003,7 @@ dependencies = [
  "svgtypes",
  "tiny-skia 0.12.0",
  "usvg",
+ "windows-sys 0.61.2",
  "zip",
  "zune-jpeg",
 ]
