@@ -3336,11 +3336,7 @@ fn resolve_connectors(
     with_labels: bool,
 ) -> Vec<ResolvedConnector> {
     let hidden = dp.hidden();
-    let folded: HashMap<u64, DiagramEdge> = dp
-        .edges
-        .iter()
-        .filter_map(|e| Some((e.id, e.to_folded(&hidden)?)))
-        .collect();
+    let folded = dp.folded_lines(&hidden, only);
     let visible: Vec<(usize, &DiagramEdge)> = dp
         .edges
         .iter()

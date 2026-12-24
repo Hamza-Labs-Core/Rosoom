@@ -3,7 +3,7 @@
 //! these are the same in draw.io after a save.
 use rosoom_core::{
     Box2, Item,
-    edit::{DiagramNode, DiagramSession, NodeKind, PoolText},
+    edit::{DiagramNode, DiagramSession, NodeKind, PoolText, Port, RouteKind, Terminal},
     write::write_drawio,
 };
 
@@ -697,6 +697,72 @@ fn lanes_pasted_in_a_folded_pool_come_beside_it() {
     assert_eq!(s.pages()[0].pool_lanes(whole).len(), 2);
 }
 
+/// Rosoom's own route goes straight to the folded lane, not around by the place
+/// of the hidden step, and is the old one again once the lane is open.
+#[test]
+fn a_line_to_a_folded_lane_gets_a_route_of_its_own() {
+    for rtl in [false, true] {
+        let mut s = DiagramSession::new_blank(800., 480.).unwrap();
+        let text = PoolText {
+            title: "New order",
+            lanes: &["Sales", "Stock", "Shipping"],
+            down: true,
+            rtl,
+        };
+        s.insert_pool(0, 0, (80., 40.), &text).unwrap();
+        let mut steps = Vec::new();
+        for (i, step) in ["Take", "Pack", "Deliver"].into_iter().enumerate() {
+            let i = i as f32;
+            let x = if rtl {
+                500. - 180. * i
+            } else {
+                160. + 180. * i
+            };
+            let place = Box2::new(x, 107. + 120. * i, 140., 50.);
+            steps.push(s.add_node(0, NodeKind::RoundedRect, place, step).unwrap());
+        }
+        for w in steps.windows(2) {
+            let from = Terminal::Node(w[0], Port::South);
+            let to = Terminal::Node(w[1], Port::North);
+            s.connect(0, 0, from, to, RouteKind::RightAngled, "")
+                .unwrap();
+        }
+        let lanes = s.pages()[0].pool_lanes(id(&s, "New order"));
+        for step in &steps {
+            s.move_node(0, *step, 0., 0.).unwrap();
+        }
+        let path = |s: &DiagramSession, i: usize| {
+            let page = &s.pages()[0];
+            page.route(page.edges[i].id).unwrap().points
+        };
+        let before = [path(&s, 0), path(&s, 1)];
+        let last = s.pages()[0].edges[1].id;
+        assert!(!s.pages()[0].grips(last).is_empty());
+        s.fold(0, lanes[2], true).unwrap();
+        assert_eq!(path(&s, 0), before[0]);
+        for s in [&s, &open(&write_drawio(&s).unwrap())] {
+            let (pack, lane) = (node(s, "Pack").bounds, node(s, "Shipping").bounds);
+            let path = path(s, 1);
+            let (from, to) = (path[0], path[path.len() - 1]);
+            assert!((from.0 - pack.center().0).abs() < 1., "{path:?}");
+            assert!((to.0 - lane.center().0).abs() < 1., "{path:?}");
+            // Never off to the side, never back up, and down into the lane.
+            let (left, right) = (from.0.min(to.0) - 1., from.0.max(to.0) + 1.);
+            assert!(
+                path.iter().all(|p| p.0 >= left && p.0 <= right),
+                "{path:?} {left} {right}"
+            );
+            assert!(path.windows(2).all(|w| w[1].1 >= w[0].1 - 0.1), "{path:?}");
+            let end = path[path.len() - 2];
+            assert!((end.0 - to.0).abs() < 0.1 && end.1 < to.1, "{path:?}");
+            let line = s.pages()[0].edges[1].id;
+            assert!(s.pages()[0].grips(line).is_empty());
+        }
+        s.fold(0, lanes[2], false).unwrap();
+        assert_eq!([path(&s, 0), path(&s, 1)], before);
+    }
+}
+
 /// The sample of the pictures for the website: a new pool with a step in each
 /// lane, the first locked, a hidden note, and the last lane folded.
 #[test]
@@ -727,7 +793,9 @@ fn the_lanes_of_a_new_pool_fold() {
         s.lock(0, &[take], &[], true).unwrap();
         let before = places(&s);
         s.fold(0, lanes[2], true).unwrap();
-        assert_eq!(node(&s, "Shipping").bounds.h, 60.);
+        // There is room for the name along the short side.
+        let short = node(&s, "Shipping").bounds.h;
+        assert!((70. ..=90.).contains(&short), "{short}");
         let place = Box2::new(560., 420., 120., 40.);
         let note = s.add_node(0, NodeKind::Rectangle, place, "").unwrap();
         s.hide(0, &[note], &[]).unwrap();

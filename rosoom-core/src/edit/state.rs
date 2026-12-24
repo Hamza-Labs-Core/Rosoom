@@ -478,6 +478,39 @@ impl DiagramSession {
 }
 
 impl DiagramPage {
+    /// The lines to shapes in folded ones, as they are seen. Rosoom's own route
+    /// goes to the folded shape. The line itself keeps the bends for when it is
+    /// open again.
+    pub(crate) fn folded_lines(
+        &self,
+        hidden: &Hidden,
+        only: Option<&HashSet<u64>>,
+    ) -> HashMap<u64, DiagramEdge> {
+        if hidden.folded_in.is_empty() {
+            return HashMap::new();
+        }
+        let mut lines: HashMap<u64, DiagramEdge> = self
+            .edges
+            .iter()
+            .filter(|e| only.is_none_or(|ids| ids.contains(&e.id)))
+            .filter(|e| !e.hidden(hidden) && !self.layers[e.layer].hidden)
+            .filter_map(|e| Some((e.id, e.to_folded(hidden)?)))
+            .collect();
+        if lines.values().any(|e| e.auto_route) {
+            let still = HashMap::new();
+            let scene = super::route::Scene::unlabelled(self, &still);
+            for e in lines.values_mut() {
+                scene.route(e);
+            }
+        }
+        lines
+    }
+
+    /// Does this line go to a folded shape, because its own one is in it?
+    pub(crate) fn goes_to_folded(&self, e: &DiagramEdge) -> bool {
+        self.nodes.iter().any(|n| n.state.folded()) && e.to_folded(&self.hidden()).is_some()
+    }
+
     /// Room for all that is in a folded shape.
     pub(super) fn opened_size(&self, id: u64) -> (f32, f32) {
         let Some(n) = self.nodes.iter().find(|n| n.id == id) else {
@@ -509,10 +542,13 @@ impl DiagramPage {
         match self.pool_part(n.id).filter(|p| p.lane.is_some()) {
             // The title goes along the side that gets short, and needs some of it.
             Some(p) if p.down == upright => {
+                let letters = n.label.lines().map(|l| l.chars().count()).max();
+                let long = letters.unwrap_or(0) as f32 * n.font_size * 0.6 + 12.;
+                let long = long.max(60.);
                 if p.down {
-                    (b.w, b.h.min(60.))
+                    (b.w, b.h.min(long))
                 } else {
-                    (b.w.min(60.), b.h)
+                    (b.w.min(long), b.h)
                 }
             }
             _ if upright => (title.min(b.w), b.h),

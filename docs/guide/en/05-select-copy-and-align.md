@@ -95,7 +95,7 @@ The buttons are at the top of the inspector, in the menu of the selection and in
 
 - **Lock** keeps shapes and connectors as they are. What is in a locked container is locked with it. A locked connector stays even when you delete the shapes at its ends.
 - **Hide** takes them off the page and out of exported pictures. They stay in the file. When you hide a lane, the other lanes of the pool close up.
-- **Fold** shrinks a container to its title and hides what is in it. Connectors to a shape inside go to the folded container.
+- **Fold** shrinks a container to its title and hides what is in it. Connectors to a shape inside go to the folded container. To bend one of them, unfold the container first.
 
 To change them back:
 

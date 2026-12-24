@@ -909,9 +909,10 @@ impl DiagramPage {
     /// The line a connector would get if this one took the place of the
     /// connector with the same number, or were added.
     pub fn preview(&self, edge: &DiagramEdge) -> Option<Route> {
-        let edge = &self.routed(edge.clone());
-        let near = self.touching([edge.from_node, edge.to_node]);
         let hidden = self.hidden();
+        let seen = |e: &DiagramEdge| e.to_folded(&hidden).unwrap_or_else(|| e.clone());
+        let edge = &self.routed(seen(edge));
+        let near = self.touching([edge.from_node, edge.to_node]);
         let mut placed = false;
         let mut edges: Vec<_> = self
             .edges
@@ -922,7 +923,7 @@ impl DiagramPage {
                     placed = true;
                     edge.clone()
                 } else {
-                    e.clone()
+                    seen(e)
                 }
             })
             .collect();

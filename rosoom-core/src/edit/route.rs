@@ -714,6 +714,15 @@ pub(crate) struct Scene<'a> {
 
 impl<'a> Scene<'a> {
     pub fn new(page: &'a DiagramPage, moved: &'a HashMap<u64, Box2>) -> Self {
+        Self::seen(page, moved, true)
+    }
+
+    /// Without the labels of other lines, which need all lines to be drawn.
+    pub fn unlabelled(page: &'a DiagramPage, moved: &'a HashMap<u64, Box2>) -> Self {
+        Self::seen(page, moved, false)
+    }
+
+    fn seen(page: &'a DiagramPage, moved: &'a HashMap<u64, Box2>, labels: bool) -> Self {
         let hidden = page.hidden();
         let place = |n: &DiagramNode| moved.get(&n.id).copied().unwrap_or(n.bounds);
         let shapes: Vec<_> = page
@@ -730,7 +739,7 @@ impl<'a> Scene<'a> {
                 (n.id, b, (to.x - n.bounds.x, to.y - n.bounds.y))
             })
             .collect();
-        let labelled = |e: &&DiagramEdge| e.has_labels() && !e.hidden(&hidden);
+        let labelled = |e: &&DiagramEdge| labels && e.has_labels() && !e.hidden(&hidden);
         let named: HashSet<u64> = page.edges.iter().filter(labelled).map(|e| e.id).collect();
         let labels = if named.is_empty() || named.len() > 400 {
             Vec::new()
@@ -1337,11 +1346,15 @@ impl DiagramPage {
     }
 
     /// The places where a selected connector can be bent: each bend and the
-    /// middle of each leg.
+    /// middle of each leg. None for one to a folded shape: its own bends are
+    /// not seen.
     pub fn grips(&self, id: u64) -> Vec<(Grip, (f32, f32))> {
         let Some(edge) = self.edges.iter().find(|e| e.id == id) else {
             return Vec::new();
         };
+        if self.goes_to_folded(edge) {
+            return Vec::new();
+        }
         let path = self.outline(edge);
         let middle = |w: &[Point]| ((w[0].0 + w[1].0) / 2., (w[0].1 + w[1].1) / 2.);
         if edge.right_angled() {
@@ -1393,6 +1406,9 @@ impl DiagramPage {
     /// The part of a connector to drag from a place on its line.
     pub fn grip_at(&self, id: u64, p: (f32, f32), reach: f32) -> Option<Grip> {
         let edge = self.edges.iter().find(|e| e.id == id)?;
+        if self.goes_to_folded(edge) {
+            return None;
+        }
         let grips = self.grips(id);
         let far = |q: Point| (p.0 - q.0).hypot(p.1 - q.1);
         let near = grips
