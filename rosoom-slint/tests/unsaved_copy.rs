@@ -2,7 +2,9 @@
 //! Unsaved work is there again after the app or the computer stopped, once, and only until
 //! it is saved or discarded.
 use rosoom_core::edit::DiagramSession;
-use rosoom_slint::{Command, EditorWindow, RecoveredAnswer, editor, keep_unsaved_work_in};
+use rosoom_slint::{
+    Command, EditorWindow, PrintState, RecoveredAnswer, editor, keep_unsaved_work_in,
+};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, PhysicalSize, SharedString};
 use std::{
@@ -169,6 +171,21 @@ fn a_copy_is_made_after_a_pause_and_goes_with_a_save_or_a_discard() {
     assert_eq!(copies(&folder.path()).len(), 1);
     ui.invoke_discard();
     assert!(!ui.window().is_visible() && copies(&folder.path()).is_empty());
+}
+
+/// The print window rests on the work, and the computer may shut down behind it.
+#[test]
+fn the_end_of_the_session_does_not_wait_for_the_print_window() {
+    let folder = Folder::new();
+    let ui = window(&folder.path(), None);
+    change(&ui);
+    ui.global::<PrintState>().set_open(true);
+    wait(1);
+    assert!(ui.invoke_keep_now(60_000));
+    assert_eq!(copies(&folder.path()).len(), 1);
+    assert!(ui.global::<PrintState>().get_open());
+    ui.invoke_discard();
+    assert!(copies(&folder.path()).is_empty());
 }
 
 #[test]

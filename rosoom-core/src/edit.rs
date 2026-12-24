@@ -1093,6 +1093,8 @@ impl DiagramSession {
         Self {
             pages: self.pages.clone(),
             around: self.around.clone(),
+            vars: self.vars.clone(),
+            shown: self.shown.clone(),
             next_id: self.next_id,
             revision: self.revision,
             next_revision: self.next_revision,

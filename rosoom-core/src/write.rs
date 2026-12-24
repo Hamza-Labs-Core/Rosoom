@@ -1554,8 +1554,12 @@ pub(crate) fn write_wide(session: &DiagramSession, keep: bool) -> Result<(String
     let mut lost = false;
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     let bare = crate::preserve::Around::default();
-    let around = if keep { &session.around } else { &bare };
-    around.open(session.pages().len(), &mut out)?;
+    let (around, vars) = if keep {
+        (&session.around, session.vars.as_deref())
+    } else {
+        (&bare, Some(session.vars()))
+    };
+    around.open(session.pages().len(), vars, &mut out)?;
     for (index, page) in session.pages().iter().enumerate() {
         let mut generated = canonical_page(page, index, true)?;
         let mut diagram = String::new();

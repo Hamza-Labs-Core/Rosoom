@@ -192,6 +192,20 @@ mod tests {
         assert_eq!(a.nodes[0].label, b.nodes[0].label);
         assert_eq!(a.nodes[0].bounds, b.nodes[0].bounds);
 
+        // The values of the file are part of the work, and stay without it too.
+        let file = Some(vec![("client".to_owned(), "منى".to_owned())]);
+        let change = crate::edit::DataChange {
+            cell: None,
+            page: None,
+            file: file.clone(),
+        };
+        let mut session = session;
+        assert!(session.set_data(0, change).unwrap());
+        for keep in [true, false] {
+            let (copy, _) = readable(&session.without_history(), keep).unwrap();
+            assert_eq!(open(&copy.bytes).unwrap().file_data(), file);
+        }
+
         // A new diagram has no file that anything could be missing from.
         let new = DiagramSession::new_blank(800., 600.).unwrap();
         assert!(!readable(&new, false).unwrap().0.unshown);
