@@ -665,6 +665,7 @@ dependencies = [
  "libfuzzer-sys",
  "rosoom-core",
  "rosoom-render",
+ "zip",
 ]
 
 [[package]]

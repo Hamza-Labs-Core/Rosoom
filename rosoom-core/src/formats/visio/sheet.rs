@@ -2,6 +2,7 @@
 //! What a shape says about itself, its master for it, and the style sheets for
 //! both.
 use super::*;
+use roxmltree::NodeId;
 
 /// A shape of a master can come from another master.
 const MASTERS: usize = 8;
@@ -52,14 +53,22 @@ pub(super) struct Sheet<'a, 'b> {
     styles: [Option<&'a str>; 3],
 }
 
+/// A part that is needed more than once, and where things are in it.
+pub(super) struct Kept<'b> {
+    pub doc: Xml<'b>,
+    /// The one shape of a master, or what holds all of them.
+    root: NodeId,
+    shapes: HashMap<String, NodeId>,
+    /// The masters that its shapes name.
+    pub masters: Vec<String>,
+}
+
 struct Master<'a, 'b> {
-    /// The one shape of the master, or what holds all of them.
-    root: Node<'a, 'b>,
-    shapes: HashMap<&'a str, Node<'a, 'b>>,
+    kept: &'a Kept<'b>,
     rels: &'a HashMap<String, String>,
 }
 
-struct Style<'a> {
+pub(super) struct Style<'a> {
     cells: Cells<'a>,
     sections: Sections<'a>,
     based_on: [Option<&'a str>; 3],
@@ -70,11 +79,84 @@ const FILL: usize = 1;
 const TEXT: usize = 2;
 const STYLES: [&str; 3] = ["LineStyle", "FillStyle", "TextStyle"];
 
+pub(super) type Styles<'a> = HashMap<&'a str, Style<'a>>;
+/// The part of each master, by its number.
+pub(super) type Masters<'a> = HashMap<&'a str, &'a str>;
+pub(super) type Links = HashMap<String, HashMap<String, String>>;
+
 /// The masters and the style sheets of a file.
-#[derive(Default)]
 pub(super) struct Book<'a, 'b> {
-    masters: HashMap<&'a str, Master<'a, 'b>>,
-    styles: HashMap<&'a str, Style<'a>>,
+    pub masters: &'a Masters<'a>,
+    pub styles: &'a Styles<'a>,
+    /// What was read of the masters.
+    pub kept: &'a HashMap<&'a str, Result<Kept<'b>, Unread>>,
+    pub links: &'a Links,
+    pub none: &'a HashMap<String, String>,
+}
+
+impl<'b> Kept<'b> {
+    pub fn new(doc: Xml<'b>) -> Self {
+        let node = doc.root_element();
+        let root = {
+            let mut top = shapes(node);
+            let first = top.next().filter(|_| top.next().is_none());
+            first.unwrap_or(node).id()
+        };
+        let shapes = node.descendants().filter(|n| tag(*n) == "Shape");
+        let shapes = shapes
+            .filter_map(|n| Some((field(n, "ID")?.to_owned(), n.id())))
+            .collect();
+        let masters = named_masters(node);
+        Self {
+            doc,
+            root,
+            shapes,
+            masters,
+        }
+    }
+}
+
+/// The masters that shapes name, each once.
+pub(super) fn named_masters(root: Node) -> Vec<String> {
+    let shapes = root.descendants().filter(|n| tag(*n) == "Shape");
+    let names: HashSet<&str> = shapes.filter_map(|n| field(n, "Master")).collect();
+    names.into_iter().map(str::to_owned).collect()
+}
+
+/// The parts of the masters in `masters.xml`.
+pub(super) fn masters<'a>(
+    list: Option<&'a Xml>,
+    links: Option<&'a HashMap<String, String>>,
+) -> Masters<'a> {
+    let (Some(list), Some(links)) = (list, links) else {
+        return Masters::new();
+    };
+    let part = |master: Node<'a, '_>| {
+        let link = master.children().find(|n| tag(*n) == "Rel")?;
+        let part = links.get(field(link, "id")?)?;
+        Some((field(master, "ID")?, part.as_str()))
+    };
+    list.root_element().children().filter_map(part).collect()
+}
+
+/// The style sheets in `document.xml`.
+pub(super) fn styles<'a>(doc: Option<&'a Xml>) -> Styles<'a> {
+    let sheets = doc.into_iter().flat_map(|doc| doc.descendants());
+    let mut out = Styles::new();
+    for sheet in sheets.filter(|n| tag(*n) == "StyleSheet") {
+        let (mut cells, mut sections) = Default::default();
+        merge(sheet, false, &mut cells, &mut sections, &mut 0);
+        if let Some(id) = field(sheet, "ID") {
+            let based_on = STYLES.map(|key| field(sheet, key));
+            let style = Style {
+                cells,
+                sections,
+                based_on,
+            };
+            out.insert(id, style);
+        }
+    }
+    out
 }
 
 impl Cell<'_> {
@@ -116,56 +198,11 @@ impl<'a, 'b> Sheet<'a, 'b> {
 }
 
 impl<'a, 'b> Book<'a, 'b> {
-    pub fn read(
-        docs: &'a BTreeMap<&str, Xml<'b>>,
-        links: &'a HashMap<String, HashMap<String, String>>,
-        none: &'a HashMap<String, String>,
-    ) -> Self {
-        let mut book = Self::default();
-        let list = docs.get("visio/masters/masters.xml");
-        let targets = links.get("visio/masters/masters.xml");
-        if let (Some(list), Some(targets)) = (list, targets) {
-            for master in list.root_element().children() {
-                let part = master
-                    .children()
-                    .find(|n| tag(*n) == "Rel")
-                    .and_then(|n| targets.get(field(n, "id")?));
-                let doc = part.and_then(|part| docs.get(part.as_str()));
-                if let (Some(id), Some(part), Some(doc)) = (field(master, "ID"), part, doc) {
-                    let root = doc.root_element();
-                    let mut top = shapes(root);
-                    let first = top.next().filter(|_| top.next().is_none());
-                    let all = root.descendants().filter(|n| tag(*n) == "Shape");
-                    book.masters.insert(
-                        id,
-                        Master {
-                            root: first.unwrap_or(root),
-                            shapes: all.filter_map(|n| Some((field(n, "ID")?, n))).collect(),
-                            rels: links.get(part.as_str()).unwrap_or(none),
-                        },
-                    );
-                }
-            }
-        }
-        let sheets = docs
-            .get("visio/document.xml")
-            .into_iter()
-            .flat_map(|doc| doc.descendants())
-            .filter(|n| tag(*n) == "StyleSheet");
-        for sheet in sheets {
-            let (mut cells, mut sections) = Default::default();
-            merge(sheet, false, &mut cells, &mut sections, &mut 0);
-            if let Some(id) = field(sheet, "ID") {
-                let based_on = STYLES.map(|key| field(sheet, key));
-                let style = Style {
-                    cells,
-                    sections,
-                    based_on,
-                };
-                book.styles.insert(id, style);
-            }
-        }
-        book
+    fn master(&self, id: &str) -> Option<Master<'a, 'b>> {
+        let part = *self.masters.get(id)?;
+        let kept = self.kept.get(part)?.as_ref().ok()?;
+        let rels = self.links.get(part).unwrap_or(self.none);
+        Some(Master { kept, rels })
     }
 
     /// Everything a shape says, or its master for it.
@@ -186,13 +223,13 @@ impl<'a, 'b> Book<'a, 'b> {
                 break;
             }
             let id = own.or_else(|| node.ancestors().find_map(|n| field(n, "Master")));
-            let master = id.and_then(|id| self.masters.get(id));
-            let next = master.and_then(|master| {
+            let next = id.and_then(|id| self.master(id)).and_then(|master| {
+                let kept = master.kept;
                 let root = match part {
-                    Some(part) => *master.shapes.get(part)?,
-                    None => master.root,
+                    Some(part) => *kept.shapes.get(part)?,
+                    None => kept.root,
                 };
-                Some((root, master.rels))
+                Some((kept.doc.get_node(root)?, master.rels))
             });
             let Some(next) = next else {
                 lost_master = true;
@@ -245,10 +282,13 @@ impl<'a, 'b> Book<'a, 'b> {
     pub fn children(
         &self,
         sheet: &Sheet<'a, 'b>,
+        work: &mut usize,
     ) -> Vec<(Node<'a, 'b>, &'a HashMap<String, String>, bool)> {
         let mut out = vec![];
         let mut known: HashSet<&str> = HashSet::new();
         for (at, (node, rels)) in sheet.chain.iter().enumerate() {
+            let lists = node.children().filter(|n| tag(*n) == "Shapes");
+            *work += lists.map(|list| list.children().count()).sum::<usize>();
             let mut added = vec![];
             let mut next = HashSet::new();
             for child in shapes(*node) {
@@ -288,6 +328,12 @@ impl<'a, 'b> Book<'a, 'b> {
     pub fn group_mode(&self, sheet: &Sheet<'a, 'b>) -> f64 {
         let mode = self.styled(sheet, FILL, "DisplayMode").and_then(number);
         mode.unwrap_or(2.)
+    }
+
+    /// The radius of the corners between straight lines.
+    pub fn rounding(&self, sheet: &Sheet<'a, 'b>) -> f64 {
+        let radius = self.styled(sheet, LINE, "Rounding").and_then(number);
+        radius.unwrap_or(0.)
     }
 
     /// Whether the text hides what is behind its letters.
@@ -433,10 +479,15 @@ fn merge<'a>(
     work: &mut usize,
 ) {
     let read = |cells: &mut Cells<'a>, node: Node<'a, '_>, work: &mut usize| {
-        for cell in node.children().filter(|n| tag(*n) == "Cell") {
+        for cell in node.children() {
+            // What is not known is looked at as well.
             *work += 1;
+            if tag(cell) != "Cell" {
+                continue;
+            }
             if let (Some(name), Some(v)) = (field(cell, "N"), field(cell, "V")) {
                 let formula = field(cell, "F").unwrap_or("");
+                *work += (v.len() + formula.len()) / 64;
                 let cell = Cell { v, formula, taken };
                 cells.insert(name, cell);
             }
@@ -461,7 +512,6 @@ fn merge<'a>(
         read(&mut known.cells, section, work);
         let mut next = 1;
         for row in section.children().filter(|n| tag(*n) == "Row") {
-            *work += 1;
             let at = index(row).unwrap_or(next);
             next = at.saturating_add(1);
             if gone(row) {
@@ -484,13 +534,21 @@ fn is_on(v: &str) -> bool {
     matches!(v.trim(), "1" | "true" | "TRUE")
 }
 
-/// `#RRGGBB`, or the first two colors of the table, black and white.
+/// The colors that Visio gives by their number.
+const COLORS: [u32; 24] = [
+    0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF, 0x800000,
+    0x008000, 0x000080, 0x808000, 0x800080, 0x008080, 0xC0C0C0, 0xE6E6E6, 0xCDCDCD, 0xB3B3B3,
+    0x9A9A9A, 0x808080, 0x666666, 0x4D4D4D, 0x333333, 0x1A1A1A,
+];
+
+/// `#RRGGBB`, or the number of a color.
 fn ink(v: &str) -> Option<Color> {
-    match v.trim() {
-        "0" => Some([0, 0, 0, 255]),
-        "1" => Some([255; 4]),
-        v => v.starts_with('#').then(|| color(v)).flatten(),
+    let v = v.trim();
+    if v.starts_with('#') {
+        return color(v);
     }
+    let [_, r, g, b] = COLORS.get(v.parse::<usize>().ok()?)?.to_be_bytes();
+    Some([r, g, b, 255])
 }
 
 /// A value as Visio writes it, in inches or without a unit.

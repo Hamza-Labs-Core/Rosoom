@@ -29,7 +29,7 @@ pub(super) enum Unread {
 }
 
 impl<'p> Package<'p> {
-    fn open(bytes: &'p [u8]) -> Result<Self> {
+    pub fn open(bytes: &'p [u8]) -> Result<Self> {
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
         ensure!(zip.len() <= PARTS, crate::TOO_MANY_PARTS);
         ensure!(!zip.has_duplicate_names(), "duplicate ZIP entry");
@@ -139,7 +139,7 @@ fn external(d: &mut Document, root: Node) -> Result<()> {
 fn find<'a, 'b>(n: Node<'a, 'b>, k: &str) -> Option<Node<'a, 'b>> {
     n.descendants().find(|c| tag(*c) == k)
 }
-pub(super) fn text(n: Node) -> String {
+fn text(n: Node) -> String {
     let mut out = String::new();
     for c in n.descendants() {
         if c.is_text() {

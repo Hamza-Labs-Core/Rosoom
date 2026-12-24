@@ -10,29 +10,45 @@ use super::office::{Package, Unread};
 use super::*;
 use crate::embedded::{Budget, Content};
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, HashSet},
-    rc::Rc,
     sync::Arc,
 };
 
+#[cfg(test)]
+mod budget;
 mod outline;
 mod sheet;
 use outline::{Outline, P};
-use sheet::{Book, Names, Sheet};
+use sheet::{Book, Kept, Links, Masters, Names, Sheet, Styles};
 
 /// Shapes inside groups inside groups.
 const DEPTH: usize = 32;
 /// Shapes of all pages, those of a master counted each time it is used.
 const SHAPES: usize = 20_000;
 /// Values read for them. This bounds the time a small file can take.
-const WORK: usize = 3_000_000;
+const WORK: usize = 6_000_000;
+/// Things to draw on a page.
 const ITEMS: usize = 9_000;
+/// Points and letters to draw in a file. The rest of the scene is for boxes.
+const COST: usize = SCENE_LIMIT - 100_000;
+/// Shapes over one of these limits that are still drawn as a box, and the
+/// things that a page has together with them.
+const BOXES: usize = 2_000;
+const TOP: usize = 9_990;
 const NAMED: usize = 512;
 const REACH: f64 = 100_000.;
 const DPI: f64 = 96.;
 /// The largest page or master, and the largest picture.
 const TEXT_BYTES: usize = 32 * 1024 * 1024;
 const PICTURE_BYTES: usize = 16 * 1024 * 1024;
+/// Nodes and attributes of the XML: of one page, of the parts that stay in
+/// memory for all pages (lists, masters, backgrounds), and of the whole file.
+const PAGE_NODES: usize = 3_000_000;
+const KEPT_NODES: usize = 4_000_000;
+const NODES: usize = 12_000_000;
+/// Visio writes no more than a few for an element.
+const ATTRIBUTES: usize = 256;
 
 /// An affine map: `x' = a x + c y + e`, `y' = b x + d y + f`.
 #[derive(Clone, Copy, Debug)]
@@ -124,6 +140,14 @@ struct Holder<'a> {
     ids: Vec<&'a str>,
 }
 
+/// Where a shape is.
+struct Place<'p, 'a> {
+    names: &'p Names<'p>,
+    holder: &'p Holder<'a>,
+    map: Map,
+    size: P,
+}
+
 /// The pixels of a picture.
 #[derive(Clone)]
 struct Photo {
@@ -142,6 +166,9 @@ struct State {
     work: usize,
     /// Points and letters kept for all pages.
     cost: usize,
+    /// Points that outlines were made of.
+    points: usize,
+    boxes: usize,
     /// It was said that a part of this page is missing.
     full: bool,
     page: usize,
@@ -161,7 +188,7 @@ impl State {
 
 /// Draws the shapes of one part.
 struct Reader<'r, 'a, 'b> {
-    book: &'a Book<'a, 'b>,
+    book: &'r Book<'a, 'b>,
     state: &'r mut State,
     /// The bytes of a picture.
     photo: &'r dyn Fn(&str) -> Option<Vec<u8>>,
@@ -174,11 +201,19 @@ struct Reader<'r, 'a, 'b> {
 
 /// The one page of a `PageContents` part that is not in a package.
 pub(super) fn part(d: &mut Document, root: Node, name: &str) -> Result<()> {
-    let none = HashMap::new();
+    let (masters, styles) = (Masters::new(), Styles::new());
+    let (kept, links, none) = (HashMap::new(), Links::new(), HashMap::new());
     let info = PageInfo::plain(name, None, &none);
+    let book = Book {
+        masters: &masters,
+        styles: &styles,
+        kept: &kept,
+        links: &links,
+        none: &none,
+    };
     let mut state = State::default();
     let mut reader = Reader {
-        book: &Book::default(),
+        book: &book,
         state: &mut state,
         photo: &|_| None,
         loose: true,
@@ -193,14 +228,106 @@ pub(super) fn part(d: &mut Document, root: Node, name: &str) -> Result<()> {
 }
 
 pub(super) fn load(d: &mut Document, files: &Package) -> Result<()> {
-    // All parts but the pages and the pictures, which are read one at a time.
-    // A damaged one is only missing.
+    read(d, files).map(|_| ())
+}
+
+/// How many nodes can still be read.
+struct Left {
+    all: usize,
+    kept: usize,
+}
+impl Left {
+    fn page<'t>(&mut self, text: &'t str) -> Result<Xml<'t>, Unread> {
+        self.parse(text, PAGE_NODES).map(|(doc, _)| doc)
+    }
+    /// A part that stays in memory.
+    fn keep<'t>(&mut self, text: &'t str) -> Result<Xml<'t>, Unread> {
+        let (doc, nodes) = self.parse(text, self.kept)?;
+        self.kept -= nodes;
+        Ok(doc)
+    }
+    fn parse<'t>(&mut self, text: &'t str, most: usize) -> Result<(Xml<'t>, usize), Unread> {
+        // The part is measured before anything is made of it.
+        let weight = weight::weigh(text);
+        if weight.crowded > ATTRIBUTES || weight.depth > 4 * DEPTH {
+            return Err(Unread::Damaged);
+        }
+        let nodes = weight.nodes + weight.attributes;
+        if nodes > most {
+            return Err(Unread::Large { together: false });
+        }
+        let left = self.all.checked_sub(nodes);
+        self.all = left.ok_or(Unread::Large { together: true })?;
+        let options = roxmltree::ParsingOptions {
+            nodes_limit: NODES as u32,
+            allow_dtd: false,
+            ..Default::default()
+        };
+        let doc = Xml::parse_with_options(text, options).map_err(|_| Unread::Damaged)?;
+        Ok((doc, nodes))
+    }
+}
+
+/// What is known of a file before its pages are read.
+struct File<'t, 'p> {
+    files: &'t Package<'p>,
+    pages: &'t [PageInfo<'t>],
+    masters: Masters<'t>,
+    styles: Styles<'t>,
+    links: &'t Links,
+    none: &'t HashMap<String, String>,
+    loose: bool,
+}
+
+/// The texts of parts that are needed more than once, when they were read.
+type Texts<'t> = HashMap<&'t str, OnceCell<String>>;
+
+/// Those parts. Each is read and parsed the first time it is needed.
+struct Shelf<'t> {
+    texts: &'t Texts<'t>,
+    parts: HashMap<&'t str, Result<Kept<'t>, Unread>>,
+}
+impl<'t> Shelf<'t> {
+    fn fetch(&mut self, files: &Package, part: &str, left: &mut Left) {
+        let Some((name, room)) = self.texts.get_key_value(part) else {
+            return;
+        };
+        if self.parts.contains_key(name) {
+            return;
+        }
+        let doc = text(files, name).and_then(|text| left.keep(room.get_or_init(|| text)));
+        self.parts.insert(name, doc.map(Kept::new));
+    }
+    /// The masters with these numbers, and those that they name themselves.
+    fn fetch_masters(&mut self, file: &File, mut ids: Vec<String>, left: &mut Left) {
+        let mut seen = HashSet::new();
+        while let Some(id) = ids.pop() {
+            let Some(part) = file.masters.get(id.as_str()).copied() else {
+                continue;
+            };
+            if seen.insert(part) {
+                self.fetch(file.files, part, left);
+                if let Some(Ok(kept)) = self.parts.get(part) {
+                    ids.extend(kept.masters.iter().cloned());
+                }
+            }
+        }
+    }
+}
+
+fn read(d: &mut Document, files: &Package) -> Result<(State, Left)> {
+    let mut left = Left {
+        all: NODES,
+        kept: KEPT_NODES,
+    };
+    // The lists, and what links to what. Pages, masters and pictures are read
+    // when they are needed. A damaged part is only missing.
     let wanted = |name: &&str| {
         let part = name.strip_prefix("visio/").unwrap_or("");
-        part == "document.xml"
-            || part == "pages/pages.xml"
-            || part.starts_with("masters/") && part.ends_with(".xml")
-            || part.ends_with(".rels")
+        matches!(
+            part,
+            "document.xml" | "pages/pages.xml" | "masters/masters.xml"
+        ) || part.ends_with(".rels")
     };
     let texts: BTreeMap<&str, String> = files
         .names()
@@ -209,11 +336,11 @@ pub(super) fn load(d: &mut Document, files: &Package) -> Result<()> {
         .collect();
     let docs: BTreeMap<&str, Xml> = texts
         .iter()
-        .filter_map(|(name, text)| Some((*name, parse_large(text).ok()?)))
+        .filter_map(|(name, text)| Some((*name, left.keep(text).ok()?)))
         .collect();
     let mut sorted: Vec<&str> = files.names().filter(|name| is_page(name)).collect();
     sorted.sort_by_key(|name| (name.len(), *name));
-    let links: HashMap<String, HashMap<String, String>> = docs
+    let links: Links = docs
         .iter()
         .filter_map(|(name, doc)| {
             let (folder, file) = name.rsplit_once("/_rels/")?;
@@ -223,7 +350,6 @@ pub(super) fn load(d: &mut Document, files: &Package) -> Result<()> {
         .collect();
     let none = HashMap::new();
     let rels = |part: &str| links.get(part).unwrap_or(&none);
-    let book = Book::read(&docs, &links, &none);
 
     let mut pages = vec![];
     if let Some(list) = docs.get("visio/pages/pages.xml") {
@@ -246,8 +372,20 @@ pub(super) fn load(d: &mut Document, files: &Package) -> Result<()> {
             pages.push(PageInfo::plain(part, Some(part), rels(part)));
         }
     }
-    let loose = !docs.contains_key("visio/document.xml");
-    draw(d, &book, files, &pages, loose)
+    let file = File {
+        files,
+        pages: &pages,
+        masters: sheet::masters(
+            docs.get("visio/masters/masters.xml"),
+            links.get("visio/masters/masters.xml"),
+        ),
+        styles: sheet::styles(docs.get("visio/document.xml")),
+        links: &links,
+        none: &none,
+        loose: !files.names().any(|name| name == "visio/document.xml"),
+    };
+    let state = draw(d, &file, &mut left)?;
+    Ok((state, left))
 }
 
 /// A part that is written as text.
@@ -262,11 +400,6 @@ pub(super) fn is_page(name: &str) -> bool {
     name.strip_prefix("visio/pages/page")
         .and_then(|rest| rest.strip_suffix(".xml"))
         .is_some_and(|rest| rest != "s" && !rest.contains('/'))
-}
-
-fn parse_large(text: &str) -> Result<Xml<'_>> {
-    // Every value of a drawing is a node of its own. The part is bounded.
-    parse_nodes(text, 1_200_000, 4 * DEPTH)
 }
 
 /// The parts that a part links to, by the id of the link.
@@ -311,15 +444,17 @@ fn page_info<'a>(
         (Some(page), Some(drawing)) if page > 0. && drawing > 0. => page / drawing,
         _ => 1.,
     };
-    let fits = |v: f64| (1. ..=REACH).contains(&v);
-    let mut size = |key, inches: f64| {
-        let v = cell(key).unwrap_or(inches) * DPI;
-        if !fits(v * scale) {
+    // Only the size on paper matters: a drawing of a house is as large as the
+    // house. A page without a size, or that nobody could see, is a plain one.
+    let fits = |v: &f64| (1. ..=REACH).contains(v);
+    let size = |key| cell(key).map(|v| v * DPI * scale).filter(fits);
+    let (width, height) = match (size("PageWidth"), size("PageHeight")) {
+        (Some(width), Some(height)) => (width, height),
+        _ => {
             scale = 1.;
+            (816., 1056.)
         }
-        if fits(v) { v } else { inches * DPI }
     };
-    let (width, height) = (size("PageWidth", 8.5), size("PageHeight", 11.));
     let hidden = sheet
         .into_iter()
         .flat_map(|n| n.children())
@@ -338,8 +473,8 @@ fn page_info<'a>(
             .to_owned(),
         part,
         rels,
-        width: width * scale,
-        height: height * scale,
+        width,
+        height,
         scale,
         id: field(page, "ID").unwrap_or_default().to_owned(),
         background: matches!(field(page, "Background"), Some("1" | "true")),
@@ -348,13 +483,8 @@ fn page_info<'a>(
     }
 }
 
-fn draw(
-    d: &mut Document,
-    book: &Book,
-    files: &Package,
-    pages: &[PageInfo],
-    loose: bool,
-) -> Result<()> {
+fn draw(d: &mut Document, file: &File, left: &mut Left) -> Result<State> {
+    let (files, pages) = (file.files, file.pages);
     let by_id: HashMap<&str, usize> = (0..pages.len())
         .rev()
         .filter(|at| !pages[*at].id.is_empty())
@@ -370,8 +500,15 @@ fn draw(
         .collect();
     let photo = |part: &str| files.read(part, PICTURE_BYTES).ok();
     let mut state = State::default();
-    // Backgrounds are needed again and again.
-    let mut kept: HashMap<usize, Result<Rc<String>, Unread>> = HashMap::new();
+    let texts: Texts = files
+        .names()
+        .filter(|name| name.starts_with("visio/") && name.ends_with(".xml"))
+        .map(|name| (name, OnceCell::new()))
+        .collect();
+    let mut shelf = Shelf {
+        texts: &texts,
+        parts: HashMap::new(),
+    };
     let mut count = 0;
     for at in (0..pages.len()).filter(|at| !used.contains(at)) {
         let page = &pages[at];
@@ -390,35 +527,58 @@ fn draw(
         }
         for layer in layers.into_iter().rev() {
             let info = &pages[layer];
-            let read = || match info.part {
-                Some(part) => text(files, part).map(Rc::new),
-                None => Err(Unread::Damaged),
-            };
+            let part = info.part.unwrap_or("");
+            // A background is needed again and again, any other page once.
             let source = if used.contains(&layer) {
-                kept.entry(layer).or_insert_with(read).clone()
+                shelf.fetch(files, part, left);
+                None
             } else {
-                read()
+                Some(text(files, part))
             };
-            let missing = match &source {
-                Ok(source) => match parse_large(source) {
-                    Ok(doc) if tag(doc.root_element()) == "PageContents" => {
-                        let mut reader = Reader {
-                            book,
-                            state: &mut state,
-                            photo: &photo,
-                            loose,
-                            scale: DPI,
-                            hidden: &info.hidden,
-                        };
-                        reader.page(doc.root_element(), info, page.height);
-                        continue;
-                    }
-                    _ => Part::Page,
+            let own = source.as_ref().map(|source| match source {
+                Ok(text) => left.page(text),
+                Err(why) => Err(*why),
+            });
+            let masters = match &own {
+                Some(Ok(doc)) => sheet::named_masters(doc.root_element()),
+                Some(Err(_)) => vec![],
+                None => match shelf.parts.get(part) {
+                    Some(Ok(kept)) => kept.masters.clone(),
+                    _ => vec![],
                 },
-                Err(Unread::Large { together }) => Part::Large {
-                    together: *together,
+            };
+            shelf.fetch_masters(file, masters, left);
+            let doc = match &own {
+                Some(Ok(doc)) => Ok(doc),
+                Some(Err(why)) => Err(*why),
+                None => match shelf.parts.get(part) {
+                    Some(Ok(kept)) => Ok(&kept.doc),
+                    Some(Err(why)) => Err(*why),
+                    None => Err(Unread::Damaged),
                 },
-                Err(Unread::Damaged) => Part::Page,
+            };
+            let missing = match doc {
+                Ok(doc) if tag(doc.root_element()) == "PageContents" => {
+                    let book = Book {
+                        masters: &file.masters,
+                        styles: &file.styles,
+                        kept: &shelf.parts,
+                        links: file.links,
+                        none: file.none,
+                    };
+                    let mut reader = Reader {
+                        book: &book,
+                        state: &mut state,
+                        photo: &photo,
+                        loose: file.loose,
+                        scale: DPI,
+                        hidden: &info.hidden,
+                    };
+                    reader.page(doc.root_element(), info, page.height);
+                    continue;
+                }
+                Ok(_) | Err(Unread::Damaged) => Part::Page,
+                Err(Unread::Large { together }) => Part::Large { together },
             };
             state.name(missing, &info.name);
         }
@@ -427,7 +587,7 @@ fn draw(
         push_page(d, out)?;
     }
     d.unshown.append(&mut state.unshown);
-    Ok(())
+    Ok(state)
 }
 
 impl<'a, 'b> Reader<'_, 'a, 'b> {
@@ -453,8 +613,11 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
 
     /// Whether there is room for more. The first time there is not, say so.
     fn has_room(&mut self) -> bool {
-        let room =
-            self.state.shapes < SHAPES && self.state.work < WORK && self.state.items.len() < ITEMS;
+        let state = &self.state;
+        let room = state.shapes < SHAPES
+            && state.work < WORK
+            && state.cost < COST
+            && state.items.len() < ITEMS;
         if !room {
             self.say_full();
         }
@@ -476,11 +639,13 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         depth: usize,
     ) {
         if !self.has_room() {
+            self.boxed(node, holder);
             return;
         }
         self.state.shapes += 1;
         let sheet = self.book.sheet(node, rels, taken, &mut self.state.work);
-        if sheet.kind == Some("Guide") || self.is_hidden(&sheet) {
+        let layers = sheet.cells.get("LayerMember").map_or("", |cell| cell.v);
+        if sheet.kind == Some("Guide") || self.is_hidden(layers) {
             return;
         }
         if depth >= DEPTH {
@@ -512,55 +677,128 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             get("Angle", 0.),
             (sheet.is_on("FlipX"), sheet.is_on("FlipY")),
         ));
-        let start = self.state.items.len();
-        let group = sheet.kind == Some("Group");
-        let own = if group {
+        if !map.is_usable() || w.abs() > REACH || h.abs() > REACH {
+            self.state.name(Part::Shape, sheet.name);
+            return;
+        }
+        let place = Place {
+            names: &names,
+            holder,
+            map,
+            size: (w, h),
+        };
+        let mode = if sheet.kind == Some("Group") {
             self.book.group_mode(&sheet)
         } else {
             1.
         };
-        let mut good = map.is_usable() && w.abs() <= REACH && h.abs() <= REACH;
-        if good && own == 1. {
-            good = self.own(&sheet, &names, holder, map, (w, h), group);
+        if mode == 1. {
+            self.show(node, &sheet, &place);
         }
-        if !good {
-            self.state.items.truncate(start);
-            self.state.name(Part::Shape, sheet.name);
-            return;
-        }
-        self.charge(start);
+        // Also when the group itself cannot be shown.
         let inside = Holder {
             map,
             size: (w, h),
             ids: sheet.ids.clone(),
         };
-        for (child, rels, taken) in self.book.children(&sheet) {
+        let children = self.book.children(&sheet, &mut self.state.work);
+        for (child, rels, taken) in children {
             self.shape(child, rels, taken, &inside, depth + 1);
         }
-        if own == 2. {
-            let start = self.state.items.len();
-            if !self.own(&sheet, &names, holder, map, (w, h), group) {
-                self.state.items.truncate(start);
-                self.state.name(Part::Shape, sheet.name);
-            }
-            self.charge(start);
+        if mode == 2. {
+            self.show(node, &sheet, &place);
         }
     }
 
-    fn charge(&mut self, start: usize) {
-        let cost = scene_cost(&self.state.items[start..]);
-        if self.state.cost + cost > SCENE_LIMIT {
+    /// Draw the shape itself, or say why it is not there.
+    fn show(&mut self, node: Node<'a, 'b>, sheet: &Sheet<'a, 'b>, place: &Place) {
+        let start = self.state.items.len();
+        if !self.own(sheet, place) {
             self.state.items.truncate(start);
+            self.state.name(Part::Shape, sheet.name);
+        } else if !self.charge(start, COST) {
             self.say_full();
-        } else {
-            self.state.cost += cost;
+            if sheet.kind != Some("Group") {
+                self.boxed(node, place.holder);
+            }
         }
+    }
+
+    /// Count what was drawn, or take it back when it is too much.
+    fn charge(&mut self, start: usize, most: usize) -> bool {
+        let cost = self.state.cost + scene_cost(&self.state.items[start..]);
+        let good = cost <= most;
+        if good {
+            self.state.cost = cost;
+        } else {
+            self.state.items.truncate(start);
+        }
+        good
+    }
+
+    /// A plain box, or a straight line, for a shape that there is no room for.
+    /// It takes little time: only what the shape says itself is read, not its
+    /// master.
+    fn boxed(&mut self, node: Node<'a, 'b>, holder: &Holder) {
+        if self.state.boxes >= BOXES || self.state.items.len() >= TOP {
+            return;
+        }
+        self.state.boxes += 1;
+        let own: Vec<_> = node.children().take(256).collect();
+        let cells: HashMap<&str, &str> = own
+            .iter()
+            .filter(|n| tag(**n) == "Cell")
+            .filter_map(|n| Some((field(*n, "N")?, field(*n, "V")?)))
+            .collect();
+        let says = |key: &str| cells.get(key).copied().unwrap_or("");
+        let get = |key: &str, default: f64| sheet::number(says(key)).unwrap_or(default);
+        if field(node, "Type") == Some("Guide") || self.is_hidden(says("LayerMember")) {
+            return;
+        }
+        let start = self.state.items.len();
+        if cells.contains_key("BeginX") {
+            let from = holder.map.at((get("BeginX", 0.), get("BeginY", 0.)));
+            let to = holder.map.at((get("EndX", 0.), get("EndY", 0.)));
+            if in_reach(from) && in_reach(to) && says("LinePattern") != "0" {
+                self.state.items.push(Item::Connector {
+                    points: vec![single(from), single(to)],
+                    stroke: Stroke::default(),
+                });
+            }
+        } else {
+            let (w, h) = (get("Width", 1.), get("Height", 0.5));
+            let map = holder.map.after(Map::placed(
+                (get("PinX", 1.), get("PinY", 1.)),
+                (get("LocPinX", w / 2.), get("LocPinY", h / 2.)),
+                get("Angle", 0.),
+                (says("FlipX") == "1", says("FlipY") == "1"),
+            ));
+            if !map.is_usable() {
+                return;
+            }
+            if says("LinePattern") != "0" || says("FillPattern") != "0" {
+                let name = field(node, "NameU").or(field(node, "Name"));
+                self.by_name(name.unwrap_or(""), map, (w, h), None);
+            }
+            let text = own.iter().find(|n| tag(**n) == "Text");
+            let text = text.filter(|_| says("HideText") != "1");
+            let text = text.map_or(String::new(), |n| written(*n, 256).0);
+            let place = self.frame(map, (0., 0.), (w, h), true);
+            if let Some((transform, bounds)) = place.filter(|_| !text.trim().is_empty()) {
+                let label = TextBox {
+                    bounds,
+                    text: text.trim().to_owned(),
+                    ..Default::default()
+                };
+                self.put(transform, None, Item::Text(label));
+            }
+        }
+        self.charge(start, SCENE_LIMIT);
     }
 
     /// On layers, and all of them are hidden.
-    fn is_hidden(&self, sheet: &Sheet) -> bool {
-        let on = sheet.cells.get("LayerMember").map_or("", |cell| cell.v);
-        let mut on = on
+    fn is_hidden(&self, layers: &str) -> bool {
+        let mut on = layers
             .split(';')
             .filter_map(|n| n.trim().parse().ok())
             .peekable();
@@ -568,24 +806,28 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
     }
 
     /// Draw the shape itself. False when it lies out of reach.
-    fn own(
-        &mut self,
-        sheet: &Sheet<'a, 'b>,
-        names: &Names,
-        holder: &Holder,
-        map: Map,
-        size: P,
-        group: bool,
-    ) -> bool {
+    fn own(&mut self, sheet: &Sheet<'a, 'b>, place: &Place) -> bool {
+        let Place {
+            names,
+            holder,
+            map,
+            size,
+        } = *place;
+        let group = sheet.kind == Some("Group");
         let line = sheet.cells.contains_key("BeginX");
         let picture = sheet.foreign;
         let stroke = self.book.stroke(sheet);
         let fill = self.book.fill(sheet);
+        let rounding = self.book.rounding(sheet);
         let mut outlines = vec![];
         for section in sheet.geometry() {
-            let outline = Outline::read(section, size, names);
+            let mut outline = Outline::read(section, size, names, &mut self.state.points);
+            outline.round(rounding);
             for row in &outline.unknown {
                 self.state.name(Part::Outline((*row).into()), sheet.name);
+            }
+            if outline.cut {
+                self.say_full();
             }
             if !outline.hidden {
                 outlines.push(outline);
@@ -596,16 +838,18 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             && outlines
                 .iter()
                 .all(|o| o.runs.is_empty() && o.endless.is_empty())
-            || sheet.lost_master && !sheet.has_geometry();
+            || sheet.lost_master && !sheet.has_geometry()
+            || outlines.iter().any(|o| o.cut);
+        let paint = sheet.cells.contains_key("FillForegnd").then_some(&fill);
         let start = self.state.items.len();
         let drawn = if lost && !line && !group && picture.is_none() {
-            self.by_name(sheet, map, size, fill)
+            self.by_name(sheet.universal_name(), map, size, paint)
         } else if sheet.has_geometry() && !lost {
             self.outlines(&outlines, map, fill, stroke, line, picture.is_some())
         } else if line {
             self.straight(sheet, names, holder.map, stroke)
         } else if self.loose && !group && picture.is_none() {
-            self.by_name(sheet, map, size, fill)
+            self.by_name(sheet.universal_name(), map, size, paint)
         } else {
             Some(None)
         };
@@ -746,14 +990,15 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         Some(None)
     }
 
+    /// A box, or what the name of the shape says that it is.
     fn by_name(
         &mut self,
-        sheet: &Sheet,
+        name: &str,
         map: Map,
         (w, h): P,
-        fill: Option<Fill>,
+        paint: Option<&Option<Fill>>,
     ) -> Option<Option<Item>> {
-        let name = sheet.universal_name().to_ascii_lowercase();
+        let name = name.to_ascii_lowercase();
         let kind = if name.contains("decision") {
             "diamond"
         } else if name.contains("ellipse") {
@@ -763,9 +1008,8 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         };
         let (transform, b) = self.frame(map, (0., 0.), (w, h), false)?;
         // Nothing to draw when it has no size.
-        let own = sheet.cells.contains_key("FillForegnd");
         for mut shape in preset(kind, b, &[]).unwrap_or_default() {
-            if own && shape.fill.is_some() {
+            if let Some(fill) = paint.filter(|_| shape.fill.is_some()) {
                 shape.fill = fill.clone();
             }
             shape.path = shape.path.transform(transform)?;
@@ -964,7 +1208,8 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         line: Option<usize>,
     ) {
         let Some(node) = sheet.text else { return };
-        let content = office::text(node).replace(['\u{2028}', '\u{2029}'], "\n");
+        let (content, seen) = written(node, 4096);
+        self.state.work += seen;
         let content = content.trim_end_matches(['\n', '\r']);
         if content.trim().is_empty() {
             return;
@@ -990,7 +1235,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             label.insets = [0.; 4];
         }
         label.bounds = bounds;
-        label.text = content[..content.floor_char_boundary(4096)].to_owned();
+        label.text = content.to_owned();
         if let Some(line) = line {
             let b = crate::edit::letters(&label, false);
             let mut corners = [
@@ -1015,6 +1260,27 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         }
         self.put(transform, None, Item::Text(label));
     }
+}
+
+/// The first bytes of a text, and how much was looked at for them.
+fn written(node: Node, most: usize) -> (String, usize) {
+    let mut out = String::new();
+    let mut seen = 0;
+    for n in node.descendants() {
+        seen += 1;
+        if n.is_text() {
+            let text = n.text().unwrap_or("");
+            let text = &text[..text.floor_char_boundary(most - out.len())];
+            seen += text.len() / 64;
+            out.push_str(&text.replace(['\u{2028}', '\u{2029}'], "\n"));
+        } else if matches!(tag(n), "p" | "pp" | "br") && !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        if out.len() >= most {
+            break;
+        }
+    }
+    (out, seen)
 }
 
 fn rect(b: Box2) -> Option<Path> {

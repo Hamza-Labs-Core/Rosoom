@@ -593,7 +593,7 @@ fn pages_follow_their_links_and_show_their_background() {
         ("PageScale", "0.25"),
         ("DrawingScale", "12"),
     ]);
-    let house = shape(
+    let house_shape = shape(
         "ID='1' Type='Shape'",
         (240., 240.),
         (96., 48.),
@@ -606,7 +606,7 @@ fn pages_follow_their_links_and_show_their_background() {
                 &(size.clone() + layers),
                 &first,
             )
-            .page("ID='4' Name='House'", &scaled, &house)
+            .page("ID='4' Name='House'", &scaled, &house_shape)
             .page("ID='8' Name='Back' Background='1'", &size, &part(1, 9., "")),
     );
     let names: Vec<_> = doc.pages.iter().map(|p| p.name.as_str()).collect();
@@ -619,6 +619,20 @@ fn pages_follow_their_links_and_show_their_background() {
     let house = &doc.pages[1];
     assert_eq!((house.width, house.height), (960., 960.));
     assert_sides(&house.items[0], [4., 4.5, 6., 5.5]);
+    // A sheet of 36 by 24 inches with a plan at 1/4" = 1', in inches of the
+    // house. Only its size on paper has to fit.
+    let plan = |width: &str, height: &str| {
+        let sheet = cells(&[
+            ("PageWidth", width),
+            ("PageHeight", height),
+            ("PageScale", "0.25"),
+            ("DrawingScale", "12"),
+        ]);
+        let doc = open(&Drawing::default().page("ID='0'", &sheet, &house_shape));
+        (doc.pages[0].width, doc.pages[0].height)
+    };
+    assert_eq!(plan("1728", "1152"), (3456., 2304.));
+    assert_eq!(plan("900000", "1152"), (816., 1056.));
     // Lines are as wide as on paper.
     assert_eq!(path(&house.items[0]).stroke.as_ref().unwrap().width, 3.);
 }
@@ -872,4 +886,87 @@ fn a_large_file_opens_and_a_page_that_is_too_large_is_named() {
     let parts: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
     let error = parse(&zip(&parts)).unwrap_err();
     assert_eq!(error.to_string(), TOO_MANY_PARTS);
+}
+
+#[test]
+fn corners_are_rounded_as_the_file_says() {
+    let box_with = |radius: &str, styles: &str| {
+        let inner = cells(&[("Rounding", radius)]) + &outline(0, &[], BOX);
+        let inner = if radius.is_empty() {
+            outline(0, &[], BOX)
+        } else {
+            inner
+        };
+        let xml = shape("ID='1' LineStyle='1'", (5., 5.), (2., 1.), &inner);
+        let mut drawing = page(&xml);
+        drawing.styles = styles.into();
+        items(&drawing).remove(0)
+    };
+    let style = "<StyleSheet ID='1'><Cell N='Rounding' V='0.25'/></StyleSheet>";
+    for item in [box_with("0.25", ""), box_with("", style)] {
+        assert_sides(&item, [4., 4.5, 6., 5.5]);
+        let points = along(&item);
+        let from = |c: P| {
+            let all = points.iter().map(|p| (p.0 - c.0).hypot(p.1 - c.1));
+            all.fold(f64::MAX, f64::min)
+        };
+        for (x, y) in [(4., 4.5), (6., 4.5), (6., 5.5), (4., 5.5)] {
+            // The arc is around a point 0.25 inside of the corner.
+            let (cx, cy) = (x + (5. - x) * 0.25, y + (5. - y) * 0.5);
+            assert!((from((cx, cy)) - 0.25).abs() < 0.002, "{points:?}");
+            assert!(from((x, y)) > 0.1, "{points:?}");
+        }
+    }
+    // Larger than there is room for: the short sides become half circles.
+    let points = along(&box_with("5", ""));
+    let ends = points.iter().filter(|p| p.0 < 4.5 || p.0 > 5.5);
+    let mut count = 0;
+    for p in ends {
+        let x = if p.0 < 5. { 4.5 } else { 5.5 };
+        let radius = (p.0 - x).hypot(p.1 - 5.);
+        assert!((radius - 0.5).abs() < 0.003, "{p:?}");
+        count += 1;
+    }
+    assert!(count > 20);
+    let sharp = corners(&box_with("0", ""));
+    assert!(sharp.iter().any(|p| near(*p, (4., 4.5))));
+}
+
+#[test]
+fn colors_can_be_numbers() {
+    let fill = |v: &str| {
+        let inner = cells(&[("FillForegnd", v)]) + &outline(0, &[], BOX);
+        let items = items(&page(&shape("ID='1'", (5., 5.), (2., 1.), &inner)));
+        path(&items[0]).fill.clone()
+    };
+    assert_eq!(fill("2"), Some(Fill::Solid([255, 0, 0, 255])));
+    assert_eq!(fill("23"), Some(Fill::Solid([26, 26, 26, 255])));
+    assert_eq!(fill("#123456"), Some(Fill::Solid([18, 52, 86, 255])));
+}
+
+#[test]
+fn a_group_out_of_shape_still_shows_what_is_in_it() {
+    let child = shape("ID='2'", (1., 1.), (2., 1.), &outline(0, &[], BOX));
+    let far = [
+        ("MoveTo", &["0", "0"][..]),
+        ("LineTo", &["900000", "0"][..]),
+    ];
+    for mode in ["1", "2"] {
+        let own = cells(&[("DisplayMode", mode)]) + &outline(0, &[], &far);
+        let inner = format!("{own}<Shapes>{child}</Shapes>");
+        let group = shape(
+            "ID='1' Type='Group' Name='Hall'",
+            (5., 5.),
+            (2., 2.),
+            &inner,
+        );
+        let doc = open(&page(&group));
+        assert_sides(&doc.pages[0].items[0], [4., 4.5, 6., 5.5]);
+        let named: Vec<_> = doc
+            .unshown
+            .iter()
+            .map(|u| (&u.part, u.name.as_str()))
+            .collect();
+        assert_eq!(named, [(&Part::Shape, "Hall")]);
+    }
 }

@@ -162,8 +162,9 @@ fn letters(n: Node) -> Option<String> {
 /// What a page has to show, in pixels.
 #[derive(Default)]
 struct Wanted {
-    /// Points that are on the outline of each shape.
-    shapes: Vec<Vec<P>>,
+    /// Points that are on the outline of each shape, and how far from it a
+    /// rounded corner can be.
+    shapes: Vec<(Vec<P>, f64)>,
     /// Where each line begins and ends.
     lines: Vec<(P, P)>,
     /// Each text and the middle of its place.
@@ -231,7 +232,9 @@ impl<'a, 'b> Walk<'a, 'b> {
                 .lines
                 .push((end("BeginX", "BeginY"), end("EndX", "EndY")));
         } else if seen {
-            self.wanted.shapes.push(points);
+            // An arc is nearer to its corner than this in a right angle.
+            let cut = sheet.get("Rounding", 0.) * 96. * (2_f64.sqrt() - 1.);
+            self.wanted.shapes.push((points, cut));
         }
         if !sheet.text.is_empty() && !sheet.is_on("HideText") {
             let (tw, th) = (sheet.get("TxtWidth", w), sheet.get("TxtHeight", h));
@@ -503,7 +506,7 @@ fn check_shapes(here: &str, page: &Page, wanted: &Wanted) {
         })
         .collect();
     let mut known = vec![false; drawn.len()];
-    for (at, points) in wanted.shapes.iter().enumerate() {
+    for (at, (points, cut)) in wanted.shapes.iter().enumerate() {
         let distance = |pieces: &Vec<(P, P)>, p: P| {
             let all = pieces.iter().map(|piece| from_piece(p, *piece));
             all.fold(f64::MAX, f64::min)
@@ -511,8 +514,9 @@ fn check_shapes(here: &str, page: &Page, wanted: &Wanted) {
         let mut missing = points.clone();
         for (pieces, known) in drawn.iter().zip(&mut known) {
             let before = missing.len();
-            missing.retain(|p| distance(pieces, *p) > NEAR);
-            *known |= missing.len() < before || points.iter().all(|p| distance(pieces, *p) <= NEAR);
+            missing.retain(|p| distance(pieces, *p) > NEAR + cut);
+            *known |=
+                missing.len() < before || points.iter().all(|p| distance(pieces, *p) <= NEAR + cut);
         }
         assert!(
             missing.is_empty(),

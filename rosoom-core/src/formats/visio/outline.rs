@@ -14,10 +14,15 @@ const STEPS: usize = 24;
 /// of them to look round on a large screen.
 const SPLINE_STEPS: usize = 64;
 const TINY: f64 = 1e-9;
+/// Steps of all outlines of a file, and the numbers that curves are given by. A
+/// curve of a high degree counts more often, because it takes longer.
+pub(super) const POINTS: usize = 2_000_000;
 
 #[derive(Debug)]
 enum Step {
     Line(P),
+    /// A line that is a small part of a curve.
+    Chord(P),
     Cubic(P, P, P),
 }
 
@@ -39,6 +44,9 @@ pub(super) struct Outline<'a> {
     pub endless: Vec<(P, P)>,
     /// Rows that cannot be read.
     pub unknown: Vec<&'a str>,
+    /// There was no room for all of it.
+    pub cut: bool,
+    left: usize,
 }
 
 struct Spline {
@@ -51,7 +59,7 @@ struct Spline {
 impl Run {
     fn end(&self) -> P {
         match self.steps.last() {
-            Some(Step::Line(p) | Step::Cubic(_, _, p)) => *p,
+            Some(Step::Line(p) | Step::Chord(p) | Step::Cubic(_, _, p)) => *p,
             None => self.start,
         }
     }
@@ -60,7 +68,7 @@ impl Run {
         path.move_to(x, y);
         for step in &self.steps {
             match step {
-                Step::Line(p) => {
+                Step::Line(p) | Step::Chord(p) => {
                     let (x, y) = at(*p);
                     path.line_to(x, y);
                 }
@@ -74,13 +82,51 @@ impl Run {
             path.close();
         }
     }
+    /// Put an arc where two straight lines meet. It takes no more than half of
+    /// each, so that the arcs at both ends of a line have room.
+    fn round(&mut self, radius: f64) {
+        let mut out: Vec<Step> = Vec::with_capacity(2 * self.steps.len());
+        let mut from = self.start;
+        // The last line of a closed run meets the first one.
+        let first = match self.steps.first() {
+            Some(Step::Line(p)) if self.closed => Some(*p),
+            _ => None,
+        };
+        let mut steps = std::mem::take(&mut self.steps).into_iter().peekable();
+        while let Some(step) = steps.next() {
+            let Step::Line(corner) = step else {
+                if let Step::Chord(p) | Step::Cubic(_, _, p) = step {
+                    from = p;
+                }
+                out.push(step);
+                continue;
+            };
+            let last = steps.peek().is_none();
+            let next = match steps.peek() {
+                Some(Step::Line(p)) => Some(*p),
+                Some(_) => None,
+                None => first,
+            };
+            match next.and_then(|next| arc_between(from, corner, next, radius)) {
+                Some((start, a, b, end)) => {
+                    out.extend([Step::Line(start), Step::Cubic(a, b, end)]);
+                    if last {
+                        self.start = end;
+                    }
+                }
+                None => out.push(Step::Line(corner)),
+            }
+            from = corner;
+        }
+        self.steps = out;
+    }
     /// Its corners, and points along its curves.
     pub fn flat(&self) -> impl Iterator<Item = P> + '_ {
         let mut from = self.start;
         let rest = self.steps.iter().flat_map(move |step| {
             let start = from;
             let (count, curve) = match step {
-                Step::Line(p) => (1, (start, *p, *p)),
+                Step::Line(p) | Step::Chord(p) => (1, (start, *p, *p)),
                 Step::Cubic(a, b, c) => (STEPS, (*a, *b, *c)),
             };
             from = curve.2;
@@ -103,11 +149,13 @@ impl Run {
 }
 
 impl<'a> Outline<'a> {
-    pub fn read(section: &Section<'a>, (w, h): P, names: &Names) -> Self {
+    /// `points` are the ones that the file has used.
+    pub fn read(section: &Section<'a>, (w, h): P, names: &Names, points: &mut usize) -> Self {
         let mut out = Outline {
             hidden: section.is_on("NoShow"),
             filled: !section.is_on("NoFill"),
             lined: !section.is_on("NoLine"),
+            left: POINTS.saturating_sub(*points),
             ..Default::default()
         };
         if out.hidden {
@@ -115,6 +163,9 @@ impl<'a> Outline<'a> {
         }
         let mut spline: Option<Spline> = None;
         for row in section.rows.values() {
+            if out.cut {
+                break;
+            }
             if row.kind != "SplineKnot"
                 && let Some(spline) = spline.take()
             {
@@ -138,7 +189,15 @@ impl<'a> Outline<'a> {
             let (a, b) = (run.start, run.end());
             run.closed = (a.0 - b.0).hypot(a.1 - b.1) < 1e-4;
         }
+        *points = POINTS - out.left;
         out
+    }
+
+    /// Round the corners between straight lines.
+    pub fn round(&mut self, radius: f64) {
+        if radius > TINY {
+            self.runs.iter_mut().for_each(|run| run.round(radius));
+        }
     }
 
     /// Draw what a row says. `None` when it cannot be read.
@@ -195,10 +254,18 @@ impl<'a> Outline<'a> {
                 let (c, a, b) = (point("X", "Y")?, point("A", "B")?, point("C", "D")?);
                 self.ellipse(c, a, b);
             }
-            "InfiniteLine" => self.endless.push((point("X", "Y")?, point("A", "B")?)),
+            "InfiniteLine" => {
+                let line = (point("X", "Y")?, point("A", "B")?);
+                if self.spend(1) {
+                    self.endless.push(line);
+                }
+            }
             "PolylineTo" => {
                 let (to, v) = (point("X", "Y")?, arguments(list("A"), "POLYLINE")?);
                 self.end()?;
+                if !self.spend(v.len()) {
+                    return Some(());
+                }
                 let (kinds, points) = v.split_at_checked(2)?;
                 let (kx, ky) = (unit(kinds[0], w), unit(kinds[1], h));
                 for p in points.as_chunks::<2>().0 {
@@ -209,6 +276,9 @@ impl<'a> Outline<'a> {
             "NURBSTo" => {
                 let (from, to) = (self.end()?, point("X", "Y")?);
                 let v = arguments(list("E"), "NURBS")?;
+                if !self.spend(v.len()) {
+                    return Some(());
+                }
                 let (head, inner) = v.split_at_checked(4)?;
                 let (kx, ky) = (unit(head[2], w), unit(head[3], h));
                 let mut points = vec![(from.0, from.1, get("D")?)];
@@ -247,7 +317,7 @@ impl<'a> Outline<'a> {
     pub fn points(&self) -> impl Iterator<Item = P> + '_ {
         self.runs.iter().flat_map(|run| {
             std::iter::once(run.start).chain(run.steps.iter().flat_map(|step| match step {
-                Step::Line(p) => [*p; 3],
+                Step::Line(p) | Step::Chord(p) => [*p; 3],
                 Step::Cubic(a, b, c) => [*a, *b, *c],
             }))
         })
@@ -256,7 +326,18 @@ impl<'a> Outline<'a> {
     fn end(&self) -> Option<P> {
         self.runs.last().map(Run::end)
     }
+    /// Take from what is left for the file.
+    fn spend(&mut self, points: usize) -> bool {
+        match self.left.checked_sub(points) {
+            Some(left) => self.left = left,
+            None => self.cut = true,
+        }
+        !self.cut
+    }
     fn move_to(&mut self, start: P) {
+        if !self.spend(1) {
+            return;
+        }
         self.runs.push(Run {
             start,
             steps: vec![],
@@ -265,6 +346,9 @@ impl<'a> Outline<'a> {
     }
     /// The first row may be a line: it starts in the corner.
     fn step(&mut self, step: Step) {
+        if !self.spend(1) {
+            return;
+        }
         if self.runs.is_empty() {
             self.move_to((0., 0.));
         }
@@ -378,6 +462,11 @@ impl<'a> Outline<'a> {
         }
         // Fewer steps for each part when there are many.
         let steps = (KNOTS / points.len()).clamp(2, SPLINE_STEPS);
+        let lines = (points.len() - degree) * if degree == 1 { 1 } else { steps };
+        if !self.spend(lines * (degree * degree / 16)) || lines > self.left {
+            self.cut = true;
+            return Some(());
+        }
         let mut work = Vec::with_capacity(degree + 1);
         for span in degree..points.len() {
             let (from, to) = (knots[span], knots[span + 1]);
@@ -410,7 +499,7 @@ impl<'a> Outline<'a> {
                     }
                 }
                 let [x, y, w] = work[degree];
-                self.line_to((x / w, y / w));
+                self.step(Step::Chord((x / w, y / w)));
             }
         }
         let (x, y, _) = points[points.len() - 1];
@@ -420,6 +509,27 @@ impl<'a> Outline<'a> {
         }
         Some(())
     }
+}
+
+/// The arc that rounds a corner: where it begins, the two points that bend it,
+/// and where it ends.
+fn arc_between(from: P, corner: P, to: P, radius: f64) -> Option<(P, P, P, P)> {
+    let way = |a: P, b: P| {
+        let long = (b.0 - a.0).hypot(b.1 - a.1);
+        (long > TINY).then(|| ((b.0 - a.0) / long, (b.1 - a.1) / long, long))
+    };
+    let (u, v) = (way(from, corner)?, way(corner, to)?);
+    let turn = (u.0 * v.0 + u.1 * v.1).clamp(-1., 1.).acos();
+    // Straight on, or straight back.
+    if !(1e-3..std::f64::consts::PI - 1e-3).contains(&turn) {
+        return None;
+    }
+    let half = (turn / 2.).tan();
+    let cut = (radius * half).min(u.2 / 2.).min(v.2 / 2.);
+    let bend = cut - cut / half * 4. / 3. * (turn / 4.).tan();
+    let before = |by: f64| (corner.0 - u.0 * by, corner.1 - u.1 * by);
+    let after = |by: f64| (corner.0 + v.0 * by, corner.1 + v.1 * by);
+    Some((before(cut), before(bend), after(bend), after(cut)))
 }
 
 /// 0 for a part of the size, 1 for inches.

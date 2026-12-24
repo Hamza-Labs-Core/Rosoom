@@ -10,6 +10,7 @@ pub(crate) mod drawio;
 pub(crate) mod office;
 pub(crate) mod svg;
 mod visio;
+mod weight;
 const MAX: usize = 8 * 1024 * 1024;
 pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
 fn xml(s: &str) -> Result<Xml<'_>> {
@@ -55,22 +56,20 @@ fn document_xml(s: &str) -> Result<Xml<'_>> {
     Ok(d)
 }
 fn parse_xml(s: &str) -> Result<Xml<'_>> {
-    parse_nodes(s, 30000, 65)
-}
-fn parse_nodes(s: &str, nodes_limit: u32, depth: usize) -> Result<Xml<'_>> {
+    ensure!(
+        weight::weigh(s).crowded <= 4096,
+        "too many attributes in one element"
+    );
     let d = Xml::parse_with_options(
         s,
         roxmltree::ParsingOptions {
-            nodes_limit,
+            nodes_limit: 30000,
             allow_dtd: false,
             ..Default::default()
         },
     )?;
     for n in d.descendants() {
-        ensure!(
-            n.ancestors().take(depth + 1).count() <= depth,
-            "XML too deep"
-        )
+        ensure!(n.ancestors().take(66).count() <= 65, "XML too deep")
     }
     Ok(d)
 }

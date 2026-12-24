@@ -417,7 +417,8 @@ pub enum Part {
     Master,
     /// A page, which is empty or left out.
     Page,
-    /// A page of more than 32 MB, or one after the first 256 MB of a file.
+    /// A page of more than 32 MB or 3 million nodes and attributes, or one after
+    /// the first 256 MB or 12 million of a file.
     Large {
         together: bool,
     },

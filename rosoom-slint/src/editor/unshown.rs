@@ -24,8 +24,14 @@ fn kind(part: &Part, rtl: bool) -> String {
         Part::Shape => ("damaged shapes", "أشكال تالفة"),
         Part::Master => ("missing masters", "أشكال رئيسية مفقودة"),
         Part::Page => ("pages", "صفحات"),
-        Part::Large { together: false } => ("pages over 32 MB", "صفحات أكبر من 32 MB"),
-        Part::Large { together: true } => ("pages after the first 256 MB", "صفحات بعد أول 256 MB"),
+        Part::Large { together: false } => (
+            "pages over 32 MB or 3 million values",
+            "صفحات أكبر من 32 MB أو 3 ملايين قيمة",
+        ),
+        Part::Large { together: true } => (
+            "pages after the first 256 MB or 12 million values",
+            "صفحات بعد أول 256 MB أو 12 مليون قيمة",
+        ),
         Part::Rest => ("shapes over the limit", "أشكال زائدة على الحد"),
     };
     if rtl { ar } else { en }.into()
