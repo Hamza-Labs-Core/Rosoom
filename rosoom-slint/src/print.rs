@@ -16,8 +16,9 @@ use rosoom_core::{
     edit::{DiagramSession, label_rtl},
     picture::{Background, PictureOptions},
 };
-use rosoom_render::{Ink, Pen, Surface, draw_page};
-use std::cell::Cell;
+use rosoom_render::{Ink, Pen, Surface, draw_page, word_links};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -50,12 +51,24 @@ impl Default for Desktop {
 struct Drawing {
     page: Arc<Page>,
     area: Box2,
+    /// The links of its shapes and words.
+    links: Vec<(Box2, String)>,
+}
+
+impl Drawing {
+    fn new(page: Arc<Page>, area: Box2, mut links: Vec<(Box2, String)>) -> Self {
+        links.extend(word_links(&page));
+        Self { page, area, links }
+    }
 }
 
 /// The drawing as it was when the print window opened.
 pub struct Paper {
     /// `None` is a page that cannot be drawn. The others still can.
     drawings: Vec<Option<Drawing>>,
+    names: Vec<String>,
+    /// What a page that can only be shown leaves out, in English and Arabic.
+    unshown: Vec<[String; 2]>,
     current: usize,
     title: String,
     paper: Sized,
@@ -77,13 +90,11 @@ impl Paper {
             .map(|index| {
                 let p = &*session.shown_page(index);
                 let page = p.lower_with_frame_ink(Some(options.frame_ink(p))).ok()?;
-                Some(Drawing {
-                    page: Arc::new(page),
-                    area: p.picture_bounds(),
-                })
+                Some(Drawing::new(Arc::new(page), p.picture_bounds(), p.links()))
             })
             .collect();
-        Self::of(drawings, current, title)
+        let names = session.pages().iter().map(|p| p.name.clone()).collect();
+        Self::of(drawings, names, current, title)
     }
 
     /// The pages of a drawing that can only be shown.
@@ -94,16 +105,23 @@ impl Paper {
     ) -> anyhow::Result<Self> {
         use_fonts()?;
         let drawings = pages.iter().map(|page| {
-            Some(Drawing {
-                area: Box2::new(0., 0., page.width, page.height),
-                page: page.clone(),
-            })
+            let area = Box2::new(0., 0., page.width, page.height);
+            Some(Drawing::new(page.clone(), area, page.links.clone()))
         });
-        Self::of(drawings.collect(), current, title)
+        let names = pages.iter().map(|page| page.name.clone()).collect();
+        Self::of(drawings.collect(), names, current, title)
+    }
+
+    /// With a line for each page about what it leaves out, in English and
+    /// Arabic. It is empty for a page that shows everything.
+    #[must_use]
+    pub fn leaving_out(self, unshown: Vec<[String; 2]>) -> Self {
+        Self { unshown, ..self }
     }
 
     fn of(
         mut drawings: Vec<Option<Drawing>>,
+        names: Vec<String>,
         current: usize,
         title: impl Into<String>,
     ) -> anyhow::Result<Self> {
@@ -125,6 +143,8 @@ impl Paper {
         });
         Ok(Self {
             drawings,
+            names,
+            unshown: Vec::new(),
             current,
             title: title.into(),
             paper: paper.unwrap_or(Sized::A4),
@@ -182,6 +202,7 @@ impl Paper {
 }
 
 /// One sheet, and what it shows of a drawing.
+#[derive(Clone, Copy)]
 struct Leaf {
     drawing: usize,
     /// The sheet in points.
@@ -342,9 +363,10 @@ fn cut(area: Box2, drawing: usize, setup: &Setup) -> Vec<Leaf> {
 struct Leaves<'a> {
     paper: &'a Paper,
     leaves: Vec<Leaf>,
-    /// Other pages come too, which one that cannot be drawn does not stop.
-    several: bool,
     partial: Cell<bool>,
+    /// The drawings that failed while they were drawn, and why the last did.
+    failed: RefCell<Vec<usize>>,
+    error: RefCell<Option<Error>>,
 }
 
 impl Pages for Leaves<'_> {
@@ -358,7 +380,7 @@ impl Pages for Leaves<'_> {
 
     fn draw(&self, page: usize, canvas: &mut Canvas<'_>, cancel: &Cancel) -> Result<()> {
         let leaf = &self.leaves[page];
-        let Some(Drawing { page, .. }) = &self.paper.drawings[leaf.drawing] else {
+        let Some(Drawing { page, links, .. }) = &self.paper.drawings[leaf.drawing] else {
             return Err(Error::Document("a page that cannot be drawn".into()));
         };
         let (s, v) = (leaf.scale, leaf.view);
@@ -367,10 +389,10 @@ impl Pages for Leaves<'_> {
         if let Some(color) = page.background.filter(|c| *c != [255; 4]) {
             canvas.fill_rect(v.x, v.y, v.w, v.h, &Paint::Solid(color));
         }
-        let drawn = draw_page(page, Some(v), &mut OnCanvas(canvas), &|| {
+        let drawn = draw_page(page, Some(v), &mut OnCanvas(canvas, &self.partial), &|| {
             cancel.is_cancelled()
         });
-        for (b, target) in &page.links {
+        for (b, target) in links {
             let (x, y) = (b.x.max(v.x), b.y.max(v.y));
             let (w, h) = (
                 (b.x + b.w).min(v.x + v.w) - x,
@@ -385,8 +407,12 @@ impl Pages for Leaves<'_> {
         cancel.check()?;
         let partial = match drawn {
             Ok(partial) => partial,
-            Err(_) if self.several => true,
-            Err(error) => return Err(Error::Document(format!("{error:#}"))),
+            Err(error) => {
+                // Nothing of it is printed. The sheets are made again without.
+                self.failed.borrow_mut().push(leaf.drawing);
+                *self.error.borrow_mut() = Some(Error::Document(format!("{error:#}")));
+                return Ok(());
+            }
         };
         self.partial.set(self.partial.get() | partial);
         Ok(())
@@ -394,9 +420,9 @@ impl Pages for Leaves<'_> {
 
     fn bookmarks(&self) -> Vec<Bookmark> {
         let mut marks: Vec<Bookmark> = Vec::new();
-        let mut last = None;
+        let mut seen = HashSet::new();
         for (page, leaf) in self.leaves.iter().enumerate() {
-            if last.replace(leaf.drawing) != Some(leaf.drawing) {
+            if seen.insert(leaf.drawing) {
                 let drawing = self.paper.drawings[leaf.drawing].as_ref();
                 marks.push(Bookmark {
                     title: drawing.map_or_else(String::new, |d| d.page.name.clone()),
@@ -418,12 +444,11 @@ impl Source for Paper {
         } else {
             self.current..self.current + 1
         };
-        let several = chosen.len() > 1;
-        let (mut leaves, mut missing) = (Vec::new(), 0);
+        let (mut leaves, mut missing) = (Vec::new(), BTreeSet::new());
         for index in chosen {
             cancel.check()?;
             let Some(drawing) = &self.drawings[index] else {
-                missing += 1;
+                missing.insert(index);
                 continue;
             };
             let sheets = cut(drawing.area, index, setup);
@@ -442,42 +467,111 @@ impl Source for Paper {
             language: rtl.then(|| "ar".into()),
             app: "Rosoom".into(),
         };
-        let pages = Leaves {
-            paper: self,
-            leaves,
-            several,
-            partial: Cell::new(false),
-        };
+        // The numbers of the sheets stay when a page is left out.
+        let chosen = setup.selected(leaves.len())?;
+        let mut leaves: Vec<Leaf> = chosen.into_iter().map(|at| leaves[at]).collect();
         // The sheets have their size and margins already.
-        let whole = Setup {
-            pages: setup.pages.clone(),
-            ..Setup::default()
-        };
-        let mut printout = compose(&info, &pages, &whole, cancel)?;
-        printout.partial |= pages.partial.get() || missing > 0;
-        printout.notes.extend(left_out(missing));
-        Ok(printout)
+        let whole = Setup::default();
+        loop {
+            let pages = Leaves {
+                paper: self,
+                leaves: leaves.clone(),
+                partial: Cell::new(false),
+                failed: RefCell::default(),
+                error: RefCell::default(),
+            };
+            let mut printout = compose(&info, &pages, &whole, cancel)?;
+            if let Some(error) = pages.error.take() {
+                let failed = pages.failed.take();
+                leaves.retain(|leaf| !failed.contains(&leaf.drawing));
+                if leaves.is_empty() {
+                    return Err(error);
+                }
+                tracing::warn!(pages = ?failed, %error, "pages are left out");
+                missing.extend(failed);
+                continue;
+            }
+            printout.partial |= pages.partial.get() || !missing.is_empty();
+            printout.notes.extend(self.left_out(&missing));
+            let shown: BTreeSet<usize> = leaves.iter().map(|leaf| leaf.drawing).collect();
+            printout.notes.extend(self.not_shown(&shown));
+            return Ok(printout);
+        }
     }
 }
 
-/// Says that pages are missing, in English and Arabic.
-fn left_out(pages: usize) -> Option<(String, String)> {
-    let english = match pages {
-        0 => return None,
-        1 => "One page is left out.".into(),
-        n => format!("{n} pages are left out."),
-    };
-    let arabic = match (pages, pages % 100) {
-        (1, _) => "تُركت صفحة واحدة.".into(),
-        (2, _) => "تُركت صفحتان.".into(),
-        (n, 3..=10) => format!("تُركت {n} صفحات."),
-        (n, _) => format!("تُركت {n} صفحة."),
-    };
-    Some((english, arabic))
+/// More names or lines would fill the window.
+const NAMED: usize = 12;
+const LINES: usize = 3;
+
+impl Paper {
+    /// Its name in quotes, or its number when it has none.
+    fn name(&self, page: usize, arabic: bool) -> String {
+        match self.names.get(page).map(|name| name.trim()) {
+            Some(name) if !name.is_empty() && arabic => format!("«\u{2068}{name}\u{2069}»"),
+            Some(name) if !name.is_empty() => format!("“\u{2068}{name}\u{2069}”"),
+            _ => (page + 1).to_string(),
+        }
+    }
+
+    /// Says which pages are missing, in English and Arabic.
+    fn left_out(&self, missing: &BTreeSet<usize>) -> Option<(String, String)> {
+        let list = |comma: &str, arabic| {
+            let names = missing.iter().take(NAMED);
+            let names: Vec<_> = names.map(|&page| self.name(page, arabic)).collect();
+            let more = if missing.len() > NAMED { "…" } else { "" };
+            names.join(comma) + more
+        };
+        let (english, arabic) = (list(", ", false), list("، ", true));
+        match missing.len() {
+            0 => None,
+            1 => Some((
+                format!("Page {english} could not be drawn and is left out."),
+                format!("تعذّر رسم الصفحة {arabic}، فتُركت."),
+            )),
+            _ => Some((
+                format!("Pages that could not be drawn are left out: {english}."),
+                format!("تعذّر رسم هذه الصفحات، فتُركت: {arabic}."),
+            )),
+        }
+    }
+
+    /// What the printed pages leave out, as the status bar says it.
+    fn not_shown(&self, pages: &BTreeSet<usize>) -> Vec<(String, String)> {
+        let told = |&&page: &&usize| {
+            self.unshown
+                .get(page)
+                .is_some_and(|line| !line[0].is_empty())
+        };
+        let mut notes: Vec<_> = pages
+            .iter()
+            .filter(told)
+            .take(LINES)
+            .map(|&page| {
+                let [english, arabic] = &self.unshown[page];
+                if self.drawings.len() < 2 {
+                    return (format!("{english}."), format!("{arabic}."));
+                }
+                (
+                    format!("Page {}. {english}.", self.name(page, false)),
+                    format!("الصفحة {}. {arabic}.", self.name(page, true)),
+                )
+            })
+            .collect();
+        if pages.iter().filter(told).count() > LINES {
+            notes.push((
+                "Other pages leave out parts too.".into(),
+                "وفي صفحات أخرى أجزاء لا تظهر أيضًا.".into(),
+            ));
+        }
+        notes
+    }
 }
 
 /// A page drawn on a sheet of the PDF.
-struct OnCanvas<'a, 'b>(&'a mut Canvas<'b>);
+///
+/// Letters that no font has are told with the rest that could not be drawn.
+struct OnCanvas<'a, 'b>(&'a mut Canvas<'b>, &'a Cell<bool>);
 
 fn paint(ink: &Ink) -> Paint {
     match ink {
@@ -535,6 +629,15 @@ impl Surface for OnCanvas<'_, '_> {
         look: &dyn Fn(&rosoom_render::Glyph) -> (Color, f32),
     ) {
         let clusters = Clusters::new(line.glyphs.iter().map(|g| g.byte), line.range.end);
+        let letter = |g: &rosoom_render::Glyph| {
+            let rest = text.get(g.byte..).unwrap_or_default();
+            rest.starts_with(char::is_alphanumeric)
+        };
+        let without =
+            |g: &rosoom_render::Glyph| g.font.try_face().is_none() || (g.id == 0 && letter(g));
+        if line.glyphs.iter().any(without) {
+            self.1.set(true);
+        }
         for run in line.glyphs.chunk_by(|a, b| look(a) == look(b)) {
             let glyphs: Vec<Glyph> = run
                 .iter()
@@ -721,15 +824,14 @@ mod tests {
     fn a_page_that_cannot_be_drawn_does_not_stop_the_others() {
         use_fonts().unwrap();
         let drawing = |w, h| {
-            Some(Drawing {
-                page: Arc::new(Page::new("Page", w, h)),
-                area: Box2::new(0., 0., w, h),
-            })
+            let page = Arc::new(Page::new("Page", w, h));
+            Some(Drawing::new(page, Box2::new(0., 0., w, h), Vec::new()))
         };
         let build = |current, what| {
             let bad = drawing(f32::NAN, 10.);
             let pages = vec![drawing(827., 1169.), None, bad, drawing(850., 1100.)];
-            let paper = Paper::of(pages, current, "Plan").unwrap();
+            let names = ["One", "Two", " ", "Four"].map(String::from).to_vec();
+            let paper = Paper::of(pages, names, current, "Plan").unwrap();
             let mut setup = paper.config(false).setup;
             setup.options.insert("what", what);
             let job = paper.build(&setup, &Cancel::default());
@@ -746,6 +848,119 @@ mod tests {
         assert!(matches!(build(1, 0).1, Err(Error::Document(_))));
         let all = build(1, 1).1.unwrap();
         assert_eq!((all.sheets.len(), all.partial), (2, true));
-        assert_eq!(all.notes[0].0, "2 pages are left out.");
+        assert_eq!(
+            all.notes[0].0,
+            "Pages that could not be drawn are left out: “\u{2068}Two\u{2069}”, 3."
+        );
+    }
+
+    /// A page of this many groups in each other, of which 64 can be drawn.
+    fn nested(name: &str, groups: usize) -> Arc<Page> {
+        let mut page = Page::new(name, 827., 1169.);
+        let text = Item::Text(rosoom_core::TextBox {
+            bounds: Box2::new(100., 100., 400., 80.),
+            text: name.into(),
+            size: 24.,
+            ..Default::default()
+        });
+        let group = |items| Item::Group {
+            opacity: 1.,
+            transform: Transform::identity(),
+            clip: None,
+            items,
+        };
+        let deep = (0..groups).fold(text.clone(), |item, _| group(vec![item]));
+        page.items = vec![text, deep];
+        Arc::new(page)
+    }
+
+    /// Nothing is printed of a page that fails halfway, and it is named.
+    #[test]
+    fn a_page_that_fails_halfway_is_left_out() {
+        use_fonts().unwrap();
+        let pages = [nested("First", 1), nested("Deep", 80), nested("Last", 1)];
+        let paper = Paper::viewed(&pages, 1, "Plan").unwrap();
+        let mut setup = paper.config(false).setup;
+        let alone = paper.build(&setup, &Cancel::default());
+        assert!(matches!(alone, Err(Error::Document(_))));
+        setup.options.insert("what", 1);
+        let job = paper.build(&setup, &Cancel::default()).unwrap();
+        assert_eq!((job.sheets.len(), job.partial), (2, true));
+        assert_eq!(
+            job.notes,
+            [(
+                "Page “\u{2068}Deep\u{2069}” could not be drawn and is left out.".to_string(),
+                "تعذّر رسم الصفحة «\u{2068}Deep\u{2069}»، فتُركت.".to_string()
+            )]
+        );
+        // It is the same file as without that page.
+        let sound = [pages[0].clone(), pages[2].clone()];
+        let sound = Paper::viewed(&sound, 0, "Plan").unwrap();
+        let other = sound.build(&setup, &Cancel::default()).unwrap();
+        assert!(job.pdf == other.pdf);
+        // The sheets keep their numbers.
+        setup.pages = "2-3".into();
+        let job = paper.build(&setup, &Cancel::default()).unwrap();
+        assert_eq!(job.sheets.len(), 1);
+    }
+
+    #[test]
+    fn what_a_viewed_page_leaves_out_is_told() {
+        use_fonts().unwrap();
+        let line = |en: &str, ar: &str| [en.to_string(), ar.to_string()];
+        let lines = || {
+            let first = line(
+                "Not shown: EMF pictures (2)",
+                "لا يظهر هنا: صور بصيغة EMF (2)",
+            );
+            vec![
+                first,
+                line("", ""),
+                line("Not shown: ink", "لا يظهر هنا: حبر"),
+            ]
+        };
+        let pages = [nested("First", 1), nested("Second", 1), nested("Third", 1)];
+        let notes = |current, what, sheets: &str| {
+            let paper = Paper::viewed(&pages, current, "Plan").unwrap();
+            let paper = paper.leaving_out(lines());
+            let mut setup = paper.config(false).setup;
+            setup.options.insert("what", what);
+            setup.pages = sheets.into();
+            paper.build(&setup, &Cancel::default()).unwrap().notes
+        };
+        let first = "Page “\u{2068}First\u{2069}”. Not shown: EMF pictures (2).";
+        let third = "Page “\u{2068}Third\u{2069}”. Not shown: ink.";
+        let english = |notes: Vec<(String, String)>| -> Vec<String> {
+            assert!(notes.iter().all(|n| n.1.contains("لا يظهر هنا")));
+            notes.into_iter().map(|n| n.0).collect()
+        };
+        assert_eq!(english(notes(0, 0, "")), [first]);
+        assert!(notes(1, 0, "").is_empty());
+        assert_eq!(english(notes(1, 1, "")), [first, third]);
+        // Only of what is printed.
+        assert_eq!(english(notes(0, 1, "2-3")), [third]);
+    }
+
+    /// Letters that no font has, and text without a size, are told.
+    #[test]
+    fn text_that_cannot_be_drawn_is_told() {
+        use_fonts().unwrap();
+        let partial = |text: &str, size| {
+            let mut page = Page::new("Text", 400., 200.);
+            page.items.push(Item::Text(rosoom_core::TextBox {
+                bounds: Box2::new(20., 20., 300., 80.),
+                text: text.into(),
+                size,
+                ..Default::default()
+            }));
+            let paper = Paper::viewed(&[Arc::new(page)], 0, "Text").unwrap();
+            let setup = paper.config(false).setup;
+            paper.build(&setup, &Cancel::default()).unwrap().partial
+        };
+        assert!(!partial("Words كلمات 123", 16.));
+        assert!(!partial("", 0.));
+        assert!(partial("Words", 0.));
+        // Letters of Garay, which are too new for the fonts here.
+        assert!(partial("\u{10d4a}\u{10d4b}", 16.));
     }
 }

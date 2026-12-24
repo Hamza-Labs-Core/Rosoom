@@ -220,6 +220,45 @@ fn a_viewed_drawing_prints_every_page() {
     }
 }
 
+/// The links of shapes and of words are in the PDF of a drawing that is
+/// edited, where the shape or the word is, and only if they are web links.
+#[test]
+fn an_edited_drawing_keeps_its_links() {
+    print::use_fonts().unwrap();
+    let shape = |id: &str, link: &str, x: u32| {
+        format!(
+            r#"<UserObject id="{id}" label="{id}" link="{link}"><mxCell style="rounded=0" vertex="1" parent="1"><mxGeometry x="{x}" y="20" width="100" height="50" as="geometry"/></mxCell></UserObject>"#
+        )
+    };
+    let words = r#"<mxCell id="w" value="Read &lt;a href=&quot;https://example.com/words&quot;&gt;this&lt;/a&gt; first" style="html=1" vertex="1" parent="1"><mxGeometry x="20" y="120" width="300" height="60" as="geometry"/></mxCell>"#;
+    let cells = shape("a", "https://example.com/shape", 20)
+        + &shape("b", "javascript:alert(1)", 160)
+        + &shape("c", "file:///C:/secret.txt", 300)
+        + words;
+    let xml = format!(
+        r#"<mxfile><diagram id="p" name="Plan"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+    );
+    let mut drawing = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let links = drawing.pages()[0].links();
+    assert_eq!(links.len(), 3);
+    let first = drawing.pages()[0].nodes[0].bounds;
+    assert_eq!(links[0], (first, "https://example.com/shape".to_string()));
+    let pdf = |drawing: &DiagramSession| {
+        let paper = Paper::new(drawing, 0, "Links").unwrap();
+        let job = build(&paper, &paper.config(false).setup);
+        String::from_utf8_lossy(&job.pdf).into_owned()
+    };
+    let text = pdf(&drawing);
+    for link in ["https://example.com/shape", "https://example.com/words"] {
+        assert_eq!(text.matches(link).count(), 1, "{link}");
+    }
+    assert!(!text.contains("javascript") && !text.contains("secret"));
+    // A shape that is gone has no link.
+    let id = drawing.pages()[0].nodes[0].id;
+    drawing.delete_nodes(0, &[id]).unwrap();
+    assert!(!pdf(&drawing).contains("https://example.com/shape"));
+}
+
 static JOBS: Mutex<Vec<(usize, JobOptions)>> = Mutex::new(vec![]);
 struct Notes;
 impl Printers for Notes {
@@ -426,6 +465,20 @@ fn ctrl_p_prints_and_saves() {
     std::fs::remove_file(saved_to()).unwrap();
     assert!(pdf.starts_with(b"%PDF-"));
     assert!(ui.get_told().starts_with("Saved as "));
+
+    // What the window asks comes first: a link, a cloud library, a style.
+    ui.set_link_prompt("https://example.com/".into());
+    ctrl_p(&ui);
+    assert!(!state.get_open(), "over the question about a link");
+    ui.set_link_prompt("".into());
+    ui.set_provider(0);
+    ctrl_p(&ui);
+    assert!(!state.get_open(), "over the question about a library");
+    ui.set_provider(-1);
+    ui.set_style_open(true);
+    ctrl_p(&ui);
+    assert!(!state.get_open(), "over the style of a shape");
+    ui.set_style_open(false);
 
     // Closing with unsaved changes asks where the question can be seen.
     ui.set_dirty(true);

@@ -1294,7 +1294,7 @@ export component EditorWindow inherits Window {
     changed dirty => { root.told = ""; }
     changed doc-name => { root.told = ""; }
     function request-print() {
-        if root.templates-open || root.design-open || root.cloud-open || root.confirm-close || root.dialog-open || root.asking || root.then-do != 0 || root.save-warning != "" || root.update-installing || PrintState.open { return; }
+        if root.templates-open || root.design-open || root.cloud-open || root.confirm-close || root.dialog-open || root.provider >= 0 || root.asking || root.then-do != 0 || root.save-warning != "" || root.update-installing || PrintState.open { return; }
         if root.view-only || root.flush-composition() {
             root.file-menu = false;
             keys.focus();

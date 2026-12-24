@@ -2230,8 +2230,10 @@ fn wire_print(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &Arc<A
             let paper = match &s.view {
                 Some(pages) => {
                     // The colours of the file, also in the dark appearance.
+                    let unshown = pages.iter().map(|p| p.unshown.clone()).collect();
                     let pages: Vec<_> = pages.iter().map(|p| p.page.clone()).collect();
-                    print::Paper::viewed(&pages, s.page, title)
+                    let paper = print::Paper::viewed(&pages, s.page, title);
+                    paper.map(|paper| paper.leaving_out(unshown))
                 }
                 None => print::Paper::new(&s.session, s.page, title),
             };

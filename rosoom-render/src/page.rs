@@ -186,10 +186,9 @@ impl Walker<'_> {
     }
 
     fn text(&mut self, t: &TextBox) {
-        let Ok(lines) = t.shaped_lines() else {
-            return;
-        };
-        let Some(bounds) = box_rect(t.clip_box()) else {
+        let place = |lines| Some((lines, box_rect(t.clip_box())?));
+        let Some((lines, bounds)) = t.shaped_lines().ok().and_then(place) else {
+            self.partial |= !t.text.trim().is_empty();
             return;
         };
         let b = t.content_box();
@@ -199,11 +198,7 @@ impl Walker<'_> {
         self.on.push_clip(&PathBuilder::from_rect(bounds), false);
         let look = |g: &Glyph| (text::ink(t, g), text::slant(t, g));
         for (i, line) in lines.iter().enumerate() {
-            let left = match t.align {
-                Align::Left => b.x,
-                Align::Center => b.center().0 - line.width / 2.,
-                Align::Right => b.x + b.w - line.width,
-            };
+            let left = left(t, b, line);
             self.on.text(&t.text, line, left, baseline, &look);
             for (from, to, size, ink) in text::underlines(t, line) {
                 let y = baseline + size * 0.1;
@@ -598,6 +593,15 @@ impl Walker<'_> {
         self.on.push_transform(transform);
         self.on.fill(&there, &ink, even_odd);
         self.on.pop();
+    }
+}
+
+/// Where a line starts in the room for the text.
+pub(crate) fn left(t: &TextBox, room: Box2, line: &Line) -> f32 {
+    match t.align {
+        Align::Left => room.x,
+        Align::Center => room.center().0 - line.width / 2.,
+        Align::Right => room.x + room.w - line.width,
     }
 }
 
