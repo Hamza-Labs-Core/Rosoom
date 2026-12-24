@@ -874,6 +874,19 @@ fn a_pool_without_lanes_is_still_a_pool() {
         s.undo();
         assert_eq!(*page(&s), before);
     }
+    // Nor does a shape that is left in it change that.
+    let mut s = with_loose(&plain("own", "p", [60, 60, 80, 40]), 0);
+    let ids = ["p", "A", "B", "C", "own"].map(|n| named(&s, n));
+    let place = node(&s, ids[4]).bounds;
+    s.remove_selection(0, &ids[1..4]).unwrap();
+    let mut s = reopened(&s);
+    let [pool, own] = ["p", "own"].map(|n| named(&s, n));
+    let new = s.add_lane(0, pool, true, "new").unwrap();
+    assert_eq!(names(&s, pool), ["new"]);
+    check(&s, pool, true);
+    assert_eq!(node(&s, own).bounds, place);
+    let at = |id| page(&s).nodes.iter().position(|n| n.id == id).unwrap();
+    assert!(at(own) > at(new));
     // An empty list of rows is none.
     let list = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="c" value="c" style="swimlane;childLayout=stackLayout;horizontal=1;startSize=26;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;" vertex="1" parent="1"><mxGeometry width="140" height="26" as="geometry"/></mxCell></root></mxGraphModel>"#;
     let s = DiagramSession::from_drawio(list.as_bytes()).unwrap();

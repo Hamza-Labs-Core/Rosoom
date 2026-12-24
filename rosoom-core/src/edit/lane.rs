@@ -149,13 +149,11 @@ impl DiagramPage {
             .iter()
             .any(|key| style_value(&n.source_style, key).is_some());
         let mut inside = self.nodes.iter().filter(|c| c.group_id == Some(n.id));
-        // Rows never lie side by side.
+        // Rows lie one below the other and fill the width.
         !list
-            && if down {
-                inside.next().is_none()
-            } else {
-                inside.all(|c| c.source_style.lanes() == Lanes::None)
-            }
+            && inside.all(|c| {
+                c.source_style.lanes() == Lanes::None && (!down || c.bounds.w < n.bounds.w - 1.)
+            })
     }
 
     /// The pool without its title.
@@ -230,7 +228,8 @@ impl DiagramPage {
             .filter_map(|(i, n)| {
                 let (x, y) = n.bounds.center();
                 let on = |id: &&u64| self.boxed(**id).is_some_and(|l| l.bounds.contains(x, y));
-                Some((i, *stack.iter().find(on)?))
+                // A new lane starts out at the place of another one.
+                Some((i, *stack.iter().filter(on).min()?))
             })
             .collect()
     }
