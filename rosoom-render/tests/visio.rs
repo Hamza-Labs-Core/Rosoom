@@ -3,7 +3,7 @@
 //! SVG says its arcs and turns in its own way, and other code reads them.
 use rosoom_core::parse;
 use rosoom_core::{Box2, Color, Fill, Item, Page, preset};
-use rosoom_render::{Glyph, Ink, Line, LocalText, Pen, Surface, draw_page, render, sk};
+use rosoom_render::{Drawn, Glyph, Ink, Line, LocalText, Pen, Surface, draw_page, render, sk};
 use std::sync::Arc;
 
 const HEAD: &str = "<Cell N='Width' V='2'/><Cell N='Height' V='1'/><Cell N='LocPinX' V='1'/><Cell N='LocPinY' V='0.5'/><Cell N='FillForegnd' V='#CFFAFE'/><Cell N='LineColor' V='#0E7490'/><Cell N='LineWeight' V='0.03125'/>";
@@ -245,7 +245,8 @@ impl Surface for Paper {
 fn a_hatch_and_a_shadow_are_lines_and_shapes_on_paper() {
     let draw = |items: Vec<Item>| {
         let mut paper = Paper::default();
-        assert!(!draw_page(&sheet(items), None, &mut paper, &|| false).unwrap());
+        let drawn = draw_page(&sheet(items), None, &mut paper, &|| false).unwrap();
+        assert_eq!(drawn, Drawn::default());
         assert_eq!((paper.open, paper.pictures), (0, 0));
         paper
     };
@@ -258,10 +259,10 @@ fn a_hatch_and_a_shadow_are_lines_and_shapes_on_paper() {
     let paper = draw(vec![boxed([8., 8., 48., 48.], falling)]);
     assert_eq!(paper.fills, [Ink::Solid(SAND), Ink::Solid(RED)]);
     assert!(paper.lines.is_empty());
-    // Each row of a wall is a dashed line.
+    // Each row of a wall is a dashed line. Two kinds of dashes are in it.
     let paper = draw(vec![hatched()]);
     assert_eq!(paper.fills, [Ink::Solid(SAND)]);
-    assert_eq!(paper.lines.len(), 8);
+    assert_eq!(paper.lines.len(), 2);
     for (ink, pen) in &paper.lines {
         assert_eq!(*ink, Ink::Solid(RED));
         assert!(pen.width == 1. && pen.dash.iter().sum::<f32>() == 8.);
@@ -295,11 +296,12 @@ fn many_large_hatches_do_not_fill_the_paper() {
         for (more, view) in [(30_000., VIEW), (900., None)] {
             let mut paper = Paper::default();
             let page = sheet(vec![wide(tile, more); 3_000]);
-            assert!(!draw_page(&page, view, &mut paper, &|| false).unwrap());
+            let drawn = draw_page(&page, view, &mut paper, &|| false).unwrap();
+            assert!(drawn.flat && !drawn.partial);
             let points = paper.paths.iter().map(|(path, _)| path.points().len());
             let points: usize = points.sum();
             // Four for a line, and the outline of each shape at most twice.
-            assert!(points < 65_536 * 4 + 3_000 * 10, "{points} points");
+            assert!(points < 131_072 * 4 + 3_000 * 10, "{points} points");
             // The first ones have their lines, the last ones have one color.
             assert!(paper.fills.contains(&Ink::Solid(SAND)));
             let mean = rosoom_core::hatch::mean(RED, SAND, &tile);
@@ -310,12 +312,50 @@ fn many_large_hatches_do_not_fill_the_paper() {
     let asked = std::cell::Cell::new(0);
     let stop = || {
         asked.set(asked.get() + 1);
-        asked.get() > 3
+        asked.get() > 2
     };
     let page = sheet(vec![wide(TILE, 900.)]);
     let mut paper = Paper::default();
     assert!(draw_page(&page, VIEW, &mut paper, &stop).is_err());
-    assert!(paper.open == 0 && paper.lines.len() < 8);
+    assert_eq!((paper.open, paper.lines.len()), (0, 1));
+}
+
+#[test]
+fn hatches_of_ordinary_drawings_stay_hatches_on_paper() {
+    let bricks = Fill::Hatch {
+        foreground: RED,
+        background: SAND,
+        tile: TILE,
+    };
+    let draw = |(w, h): (f32, f32), items: Vec<Item>| {
+        let mut page = Page::new("p", w, h);
+        page.items = items;
+        let mut paper = Paper::default();
+        let view = Some(Box2::new(0., 0., w, h));
+        let drawn = draw_page(&page, view, &mut paper, &|| false).unwrap();
+        assert_eq!(drawn, Drawn::default());
+        paper
+    };
+    // 1,000 shapes in bricks.
+    let shapes = (0..1_000).map(|i| {
+        let (x, y) = ((i % 40) as f32 * 111.3, (i / 40) as f32 * 71.7);
+        boxed([x, y, 100., 60.], bricks.clone())
+    });
+    let paper = draw((4_500., 1_800.), shapes.collect());
+    assert_eq!((paper.fills.len(), paper.lines.len()), (1_000, 2_000));
+    // One as large as an A0 sheet.
+    let (w, h) = (3_311., 4_681.);
+    let paper = draw((w, h), vec![boxed([0., 0., w, h], bricks)]);
+    assert_eq!(paper.fills, [Ink::Solid(SAND)]);
+    let mut all = 0.;
+    for (path, pen) in &paper.paths {
+        let Some(pen) = pen else { continue };
+        let lines = (path.points().len() / 2) as f32;
+        let dashes = lines * w / 8. * (pen.dash.len() / 2) as f32;
+        assert!(dashes < 70_000., "{dashes} dashes in one path");
+        all += dashes;
+    }
+    assert!(all > 5_500_000. && all < 6_500_000., "{all} dashes");
 }
 
 #[test]

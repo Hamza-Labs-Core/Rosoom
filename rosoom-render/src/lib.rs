@@ -16,7 +16,7 @@ mod sharp;
 mod text;
 mod words;
 pub use nosos_text::{FontRegistry, Glyph, Line};
-pub use page::{Ink, Pen, Surface, draw_page};
+pub use page::{Drawn, Ink, Pen, Surface, draw_page};
 pub use pdf::export_pdf;
 pub use picture::{picture, picture_region};
 pub use text::LocalText;

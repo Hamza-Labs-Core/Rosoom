@@ -121,8 +121,21 @@ impl Reader<'_, '_, '_> {
     }
 }
 
+/// Whether it has an outline for a shadow.
 fn casts(item: &Item) -> bool {
-    matches!(item, Item::Shape(_) | Item::Connector { .. })
+    match item {
+        Item::Shape(shape) => is_filled(shape) || shape.stroke.is_some(),
+        Item::Connector { .. } => true,
+        _ => false,
+    }
+}
+
+fn is_filled(shape: &Shape) -> bool {
+    match shape.fill {
+        None | Some(Fill::Image { .. }) => false,
+        Some(Fill::Solid(c)) => c[3] > 0,
+        Some(_) => true,
+    }
 }
 
 /// A part whose sides are so much farther out, or nothing when none is left.
@@ -195,11 +208,7 @@ fn outlines(items: &[Item], color: Color, out: &mut Vec<Item>) {
     for item in items {
         match item {
             Item::Shape(shape) => {
-                let has_fill = match shape.fill {
-                    None | Some(Fill::Image { .. }) => false,
-                    Some(Fill::Solid(c)) => c[3] > 0,
-                    Some(_) => true,
-                };
+                let has_fill = is_filled(shape);
                 let b = shape.path.bounds();
                 if has_fill {
                     filled = Some(b);
@@ -263,4 +272,41 @@ fn bounds(parts: &[Item]) -> Option<[f32; 4]> {
         }
     }
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_is_seen_casts_a_shadow() {
+        let shape = |fill, stroke| {
+            let place = Box2::new(0., 0., 40., 20.);
+            let shape = crate::preset("rect", place, &[]).unwrap().remove(0);
+            Item::Shape(Shape {
+                fill,
+                stroke,
+                ..shape
+            })
+        };
+        let picture = Fill::Image {
+            width: 1,
+            height: 1,
+            rgba: vec![0; 4].into(),
+            repeat: false,
+        };
+        let line = || Some(Stroke::default());
+        for (item, wanted) in [
+            (shape(None, None), false),
+            (shape(Some(picture.clone()), None), false),
+            (shape(Some(Fill::Solid([9, 9, 9, 0])), None), false),
+            (shape(Some(Fill::Solid([9, 9, 9, 9])), None), true),
+            (shape(None, line()), true),
+            (shape(Some(picture), line()), true),
+        ] {
+            let mut parts = vec![];
+            outlines(std::slice::from_ref(&item), [0, 0, 0, 255], &mut parts);
+            assert_eq!((casts(&item), !parts.is_empty()), (wanted, wanted));
+        }
+    }
 }
