@@ -384,7 +384,7 @@ fn rebuilt(
                     None => &last,
                 },
             };
-            let from_break = rows[i].source.is_none() && line_break().is_some_and(&open);
+            let from_break = rows[i].source.is_none() && line_break().is_some_and(open);
             let mut end = path.iter().rposition(is_block).map_or(0, |i| i + 1);
             // Out of the list, unless it goes on with an open row of it.
             let leaves = !open(path)
