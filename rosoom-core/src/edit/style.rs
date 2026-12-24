@@ -59,6 +59,44 @@ const LINE_PAINT: [&str; 13] = [
     "flowAnimationDirection",
 ];
 
+/// What else a style that is passed on says of a shape.
+const SHAPE_KEYS: [&str; 10] = [
+    "shape",
+    "rounded",
+    "arcSize",
+    "absoluteArcSize",
+    "strokeWidth",
+    "fontSize",
+    "fontFamily",
+    "fontStyle",
+    "rosoomTitle",
+    "opacity",
+];
+
+/// The same of a connector.
+const LINE_KEYS: [&str; 20] = [
+    "rounded",
+    "strokeWidth",
+    "fontSize",
+    "fontFamily",
+    "fontStyle",
+    "opacity",
+    "dashed",
+    "dashPattern",
+    "fixDash",
+    "startArrow",
+    "startFill",
+    "startSize",
+    "endArrow",
+    "endFill",
+    "endSize",
+    "jumpStyle",
+    "jumpSize",
+    "rosoomAutoCurve",
+    "strokeOpacity",
+    "textOpacity",
+];
+
 /// What the text of a style leaves out, because something else says it: what
 /// the label has inside, a frame, and bends that Rosoom finds.
 const APART: [&str; 3] = ["html", "rosoomFrame", "rosoomRoute"];
@@ -87,6 +125,170 @@ pub struct CellStyle(Model);
 enum Model {
     Shape(Box<DiagramNode>),
     Line(Box<DiagramEdge>),
+}
+
+/// The first line of a style that is passed on as text.
+const PASSED: &str = "rosoom-style 1";
+
+/// The place of the shape whose letters are passed on.
+const SPOT: Box2 = Box2 {
+    x: 0.,
+    y: 0.,
+    w: 100.,
+    h: 100.,
+};
+
+impl CellStyle {
+    /// The same style for another program that runs, such as a second window.
+    /// It has the look alone: no label, no data and no picture.
+    pub fn to_text(&self) -> Result<String> {
+        let letters = match &self.0 {
+            Model::Shape(n) => {
+                if n.is_plain() {
+                    let mut n = n.clone();
+                    (n.bounds.x, n.bounds.y) = (0., 0.);
+                    let Box2 { w, h, .. } = n.bounds;
+                    let text = n.style_text(1000., 1000.).map(|mut style| {
+                        if !n.source_style.has_spacing() {
+                            // The writer adds one for draw.io, which others
+                            // would take over.
+                            set_style(&mut style, "spacing", None);
+                        }
+                        let style = shape_look(&style);
+                        format!("{PASSED}\nshape {w} {h}\n{style}\n")
+                    });
+                    if let Some(text) = text.ok().filter(|t| Self::from_text(t).is_some()) {
+                        return Ok(text);
+                    }
+                }
+                n.letters()
+            }
+            Model::Line(e) => {
+                let mut page = blank(1000., 1000.)?;
+                let (a, b) = (Terminal::Point(0., 0.), Terminal::Point(90., 90.));
+                let mut plain = page.draft(0, a, b, e.route_kind());
+                plain.wear_style(self)?;
+                plain.rounded = e.rounded;
+                plain.id = 2;
+                page.edges.push(plain);
+                let style = line_look(&written(&page, "edge")?);
+                return Ok(format!("{PASSED}\nline 0 0\n{style}\n"));
+            }
+        };
+        // A picture or an icon gives nothing else.
+        let mut n = DiagramNode::fresh(2, NodeKind::TextBox, SPOT, String::new(), 0);
+        n.set_letters(&letters)?;
+        let style = shape_look(&n.style_text(1000., 1000.)?);
+        Ok(format!("{PASSED}\nletters 0 0\n{style}\n"))
+    }
+
+    /// Read it again. None when it is no such text.
+    pub fn from_text(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        if lines.next()? != PASSED {
+            return None;
+        }
+        let mut about = lines.next()?.split(' ');
+        let what = about.next()?;
+        let mut side = || about.next()?.parse::<f32>().ok();
+        let (w, h) = (side()?, side()?);
+        let style = lines.next().filter(|s| s.len() <= 2 * MAX_STYLE)?;
+        let shape = |bounds: Box2| {
+            let page = read(&vertex(1, bounds, style)).ok()?;
+            let n = page.nodes.into_iter().next()?;
+            n.is_plain().then_some(n)
+        };
+        Some(Self(match what {
+            "shape" => {
+                let fits = |v: f32| v > 0. && v <= MAX_COORD;
+                let bounds = (fits(w) && fits(h)).then(|| Box2::new(0., 0., w, h))?;
+                Model::Shape(Box::new(shape(bounds)?))
+            }
+            "letters" => {
+                let mut n = shape(SPOT)?;
+                // Nothing with a look of its own, so only the letters count.
+                (n.kind, n.group) = (NodeKind::Rectangle, true);
+                Model::Shape(Box::new(n))
+            }
+            "line" => {
+                let mut cell = r#"<mxCell id="line" parent="1" edge="1" style=""#.to_owned();
+                crate::write::escape_xml_attr(style, &mut cell);
+                cell += r#""><mxGeometry relative="1" as="geometry">"#;
+                cell += r#"<mxPoint x="0" y="0" as="sourcePoint"/>"#;
+                cell += r#"<mxPoint x="90" y="90" as="targetPoint"/>"#;
+                cell += "</mxGeometry></mxCell>";
+                Model::Line(Box::new(read(&cell).ok()?.edges.pop()?))
+            }
+            _ => return None,
+        }))
+    }
+}
+
+/// The parts of a shape's style that others take over. The rest can be about
+/// the drawing, such as a name that somebody gave it.
+fn shape_look(style: &str) -> String {
+    use crate::shapes;
+    let key = shapes::key(style);
+    let strange = shapes::unknown(style).is_some() && !shapes::titled(style);
+    let named = style_value(style, "shape").is_some();
+    let mut out = String::new();
+    if strange {
+        out.push_str("shape=other;");
+    }
+    for (at, part) in style.split(';').enumerate() {
+        let used = match part.split_once('=') {
+            Some(("shape", _)) => !strange,
+            Some((key, _)) => {
+                SHAPE_KEYS.contains(&key)
+                    || PAINT.contains(&key)
+                    || SIDES.contains(&key)
+                    || INKS.contains(&key)
+                    || SHARES.contains(&key)
+            }
+            // What shape it is, or a style that draw.io has a name for.
+            None => {
+                !part.is_empty()
+                    && (at == 0 && !strange && !named || !drawio::shape_style(part).is_empty())
+            }
+        };
+        if used {
+            out.push_str(part);
+            out.push(';');
+        }
+    }
+    if !strange && shapes::key(&out) != key {
+        // Another name has become the first part.
+        out.insert_str(0, "rect;");
+    }
+    in_order(&out)
+}
+
+/// The same parts in an order that does not depend on how the style was made.
+/// A name can say something else than a value before it, so all up to the last
+/// name stays where it is.
+fn in_order(style: &str) -> String {
+    let parts: Vec<&str> = style.split(';').filter(|part| !part.is_empty()).collect();
+    let name = parts.iter().rposition(|part| !part.contains('='));
+    let (names, values) = parts.split_at(name.map_or(0, |at| at + 1));
+    // The last value of a key counts.
+    let values: std::collections::BTreeMap<_, _> = values
+        .iter()
+        .filter_map(|part| part.split_once('='))
+        .collect();
+    let names = names.iter().map(|name| format!("{name};"));
+    let values = values.iter().map(|(key, value)| format!("{key}={value};"));
+    names.chain(values).collect()
+}
+
+/// The same for a connector.
+fn line_look(style: &str) -> String {
+    let used = |part: &&str| {
+        part.split_once('=').is_some_and(|(key, _)| {
+            LINE_KEYS.contains(&key) || LINE_PAINT.contains(&key) || INKS[1..].contains(&key)
+        })
+    };
+    let parts: Vec<&str> = style.split(';').filter(used).collect();
+    in_order(&parts.join(";"))
 }
 
 /// The styles that new shapes, text boxes and connectors get.
@@ -123,6 +325,8 @@ pub struct Worn {
 pub enum Unworn {
     LongStyle,
     LongLabel,
+    /// It is locked.
+    Locked,
     /// Something else, or not the same for all.
     #[default]
     Other,
@@ -858,7 +1062,11 @@ impl DiagramSession {
         let mut failed = Vec::new();
         let mut nodes = Vec::new();
         for (at, n) in sheet.nodes.iter().enumerate() {
-            if n.group || n.locked || !shapes.contains(&n.id) || !open(n.layer) {
+            if n.group || !shapes.contains(&n.id) || !open(n.layer) {
+                continue;
+            }
+            if n.locked {
+                failed.push(Unworn::Locked);
                 continue;
             }
             let mut new = n.clone();
@@ -870,7 +1078,11 @@ impl DiagramSession {
         }
         let mut edges = Vec::new();
         for (at, e) in sheet.edges.iter().enumerate() {
-            if e.locked || !lines.contains(&e.id) || !open(e.layer) {
+            if !lines.contains(&e.id) || !open(e.layer) {
+                continue;
+            }
+            if e.locked {
+                failed.push(Unworn::Locked);
                 continue;
             }
             let mut new = e.clone();

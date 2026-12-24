@@ -30,6 +30,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+Shift+E</kbd> | Select all connectors |
 | <kbd>Ctrl+Shift+L</kbd> | Lock or unlock the selection |
 | <kbd>Ctrl+Shift+C</kbd>, <kbd>Ctrl+Shift+V</kbd> | Copy the style, paste the style |
+| <kbd>Ctrl+Shift+P</kbd> | Format painter for one shape. Again: until <kbd>Esc</kbd>. <kbd>Enter</kbd> gives the style to the selection |
 | <kbd>Ctrl+Shift+D</kbd>, <kbd>Ctrl+Shift+R</kbd> | Set the default style, clear it |
 | <kbd>Ctrl+E</kbd> | Edit the style as text. <kbd>Ctrl+Enter</kbd> applies it |
 | <kbd>Ctrl+F</kbd> | Find shapes and connectors by their labels and data |

@@ -21,6 +21,10 @@ const SITE: &str = "https://rosoom.hamzalabs.dev";
 /// choices in memory and never sees or changes those of the user.
 pub fn start_settings() {
     settings::start(Choices::default());
+    // A style can be copied from one window to another. Each is a process.
+    if let Some(folder) = editor::kept() {
+        editor::share_styles(&folder);
+    }
 }
 
 fn language(arabic: bool) -> Option<Language> {

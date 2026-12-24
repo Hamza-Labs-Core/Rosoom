@@ -28,6 +28,7 @@ mod bend;
 mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
+pub(crate) use cloud_window::kept;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
@@ -47,6 +48,7 @@ mod saving;
 mod shape_window;
 mod state;
 mod style;
+pub use style::share_styles;
 mod table;
 #[path = "templates.rs"]
 mod templates;
@@ -446,6 +448,11 @@ struct Editor {
     shown: Option<connect::Marks>,
     /// The kind of the next connector: the one chosen last.
     kind: rosoom_core::edit::RouteKind,
+    /// The format painter, while it is on.
+    brush: Option<style::Brush>,
+    /// Enter has given a style, which a screen reader says. Until the user does
+    /// something else.
+    style_given: bool,
     /// Not before then are the lines of dragged shapes worked out again.
     next_follow: Option<std::time::Instant>,
     install_dir: Option<PathBuf>,
@@ -561,6 +568,8 @@ impl Editor {
             lines: None,
             shown: None,
             kind: Default::default(),
+            brush: None,
+            style_given: false,
             next_follow: None,
             install_dir,
             current_file,
@@ -970,6 +979,7 @@ impl Editor {
         ui.set_can_redo(false);
         ui.set_dirty(false);
         ui.set_connecting(false);
+        ui.set_painting(0);
         ui.set_awaiting_target(false);
         ui.set_selection(Selection::default());
         let found = self.cursor.found.filter(|(page, _)| *page == target);
@@ -1204,6 +1214,7 @@ impl Editor {
                 }
             }
             Select | Connect => {
+                self.brush = None;
                 self.cursor = Cursor {
                     connecting: cmd == Connect,
                     ..Default::default()
@@ -1621,6 +1632,9 @@ impl Editor {
     }
 
     fn pointer(&mut self, ui: &EditorWindow, phase: Gesture, p: Point, shift: bool) -> Result<()> {
+        if self.brush_pointer(ui, phase, p)? {
+            return Ok(());
+        }
         let page = self.page;
         match phase {
             Gesture::Down => {
@@ -2601,6 +2615,7 @@ fn editor_internal(
                         }
                         let $state=&mut *state.borrow_mut();
                         $window.set_error(Default::default());
+                        $state.style_given = false;
                         let result:Result<()>=match $state.flush() { Ok(()) => $body, Err(e) => Err(e) };
                         let long=result.as_ref().is_err_and(|e|e.is::<rosoom_core::label::TooLong>());
                         if $state.sync(&$window).is_err()||result.is_err(){
@@ -2757,6 +2772,7 @@ fn editor_internal(
                 }
                 let s = &mut *state.borrow_mut();
                 w.set_error(Default::default());
+                s.style_given = false;
                 let cropping = s.cursor.crop.is_some();
                 let result = if cropping && cmd == Command::Cancel {
                     // Leave the picture as it was.
@@ -2823,6 +2839,7 @@ fn editor_internal(
             }
             let s = &mut *state.borrow_mut();
             w.set_error(Default::default());
+            s.style_given = false;
             // Nothing waits to be written in a view-only drawing.
             let ready = if s.view.is_some() { Ok(()) } else { s.flush() };
             if ready.and_then(|()| s.go_to(&w, &key)).is_err() {
@@ -2936,6 +2953,7 @@ fn editor_internal(
                 }
                 let s = &mut *state.borrow_mut();
                 w.set_error(Default::default());
+                s.style_given = false;
                 let prev_page = s.page;
                 let prev_cursor = s.cursor.clone();
                 let target = index as usize;
@@ -3029,6 +3047,7 @@ fn editor_internal(
                 return false;
             }
             let s = &mut *state.borrow_mut();
+            s.style_given = false;
             let begun = s.flush().is_ok() && s.start_typing(&first);
             if begun {
                 let _ = s.sync(&w);
@@ -3051,6 +3070,7 @@ fn editor_internal(
                 return false;
             }
             let s = &mut *state.borrow_mut();
+            s.style_given = false;
             let before = s.cursor.clone();
             if key != Nav::Accept
                 && !grow
@@ -3095,6 +3115,13 @@ fn editor_internal(
     let weak = ui.as_weak();
     let installing_ptr = installing.clone();
     let (can_paste_ui, can_paste_installing) = (ui.as_weak(), installing.clone());
+    // Focus can move while the editor is at work, so this leaves it alone.
+    let looking = ui.as_weak();
+    ui.on_look_for_style(move || {
+        if let Some(w) = looking.upgrade() {
+            w.set_style_copied(style::look_for_style());
+        }
+    });
     // The clipboard is read only where something can be pasted.
     ui.on_can_paste(move || {
         can_paste_ui
@@ -3168,7 +3195,11 @@ fn editor_internal(
                 }
                 return;
             }
-            w.set_error(Default::default());
+            // What the format painter says about a click stays after it.
+            if s.brush.is_none() || !matches!(phase, Gesture::Up | Gesture::Double) {
+                w.set_error(Default::default());
+            }
+            s.style_given = false;
             if phase == Gesture::Down {
                 s.cursor.writing = None;
             }
@@ -3330,6 +3361,8 @@ mod tests {
             lines: None,
             shown: None,
             kind: rosoom_core::edit::RouteKind::Curved,
+            brush: None,
+            style_given: false,
             next_follow: None,
             rendered: None,
             install_dir: None,
@@ -3374,6 +3407,8 @@ mod tests {
             lines: None,
             shown: None,
             kind: rosoom_core::edit::RouteKind::Curved,
+            brush: None,
+            style_given: false,
             next_follow: None,
             rendered: None,
             install_dir: None,
@@ -3558,6 +3593,8 @@ mod tests {
             lines: None,
             shown: None,
             kind: rosoom_core::edit::RouteKind::Curved,
+            brush: None,
+            style_given: false,
             next_follow: None,
             install_dir: None,
             current_file: None,

@@ -306,6 +306,8 @@ impl Editor {
     /// Add the next shape on one side of the selected one, or connect the
     /// shape that is there.
     fn grow(&mut self, ui: &EditorWindow, dir: Point, choose: bool) -> Result<()> {
+        // Enter is for the shapes that are offered.
+        self.brush = None;
         let id = self.node().context("select a shape")?.id;
         let next = self.active().next_to(id, dir, ui.get_rtl());
         let next = next.context("select a shape")?;
@@ -628,6 +630,11 @@ impl Editor {
         } else if self.cursor.edge.is_some() {
             marks.route = self.chosen_lines(scale);
             marks.shaded = true;
+        }
+        if self.brush.is_some() {
+            let hit = self.at.is_some_and(|p| self.brush_hits(p, scale));
+            marks.pointer = if hit { 3 } else { 0 };
+            return marks;
         }
         if self.cursor.connecting {
             marks.pointer = 1;
@@ -1088,6 +1095,8 @@ impl Editor {
 
     /// Connect the two selected shapes, or start at the selected one.
     pub(super) fn link_selection(&mut self, ui: &EditorWindow) -> Result<()> {
+        // It is one tool or the other.
+        self.brush = None;
         let nodes = std::mem::take(&mut self.cursor.nodes);
         self.cursor = Cursor {
             connecting: true,

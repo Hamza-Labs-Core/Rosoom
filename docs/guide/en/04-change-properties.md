@@ -56,14 +56,17 @@ A rounded rectangle has **Corner radius**. Type a number and press <kbd>Enter</k
 The style is the whole look: colors, line, letters, shadow and arrowheads. The buttons are under **Style**, at the end of the inspector.
 
 - **Copy style** (<kbd>Ctrl+Shift+C</kbd>) takes the style of the selected shape or connector. What is on the clipboard stays there.
-- **Paste style** (<kbd>Ctrl+Shift+V</kbd>) gives it to everything that is selected. You can paste it as often as you like, also after you open another drawing in the same window.
+- **Paste style** (<kbd>Ctrl+Shift+V</kbd>) gives it to everything that is selected. You can paste it as often as you like, also after you open another drawing and in other Rosoom windows. A new window offers a style for one day. The style you copied last counts, in whichever window that was.
+- **Format painter** (<kbd>Ctrl+Shift+P</kbd>), the brush beside the word **Style**, gives the style of the selection to what you click next. Click the brush for one shape or connector. Double-click it to go on until you press <kbd>Esc</kbd>. While it is on, a brush follows the pointer. It changes exactly the shape, connector, table cell or lane you click, also inside a group. For a whole group, select the group and paste the style.
 - **Clear formatting** makes the selection look like new shapes and connectors, also inside the labels.
 - **Set as default style** (<kbd>Ctrl+Shift+D</kbd>) gives the style to the shapes or connectors you add next. Shapes, text boxes and connectors each have their own. It holds until you open another drawing or close the window.
 - **Clear default style** (<kbd>Ctrl+Shift+R</kbd>) goes back to the look of Rosoom.
 
-Text, the formatting of single words in it, its direction, the kind of shape and the way a connector runs stay as they are. Between a shape and a connector go the letters, the color, the width and the dash of the line. Text boxes, pictures and icons take only the letters from a shape. Locked shapes do not change. If the style of a shape would become too long, that shape stays as it was and Rosoom tells you.
+Text, the formatting of single words in it, its direction, the kind of shape and the way a connector runs stay as they are. Between a shape and a connector go the letters, the color, the width and the dash of the line. Text boxes, pictures and icons take only the letters from a shape. Locked shapes do not change, and Rosoom tells you. If the style of a shape would become too long, that shape stays as it was and Rosoom tells you.
 
 **Copy style** and **Paste style** are also in the menu of the right mouse button.
+
+With the keys, press <kbd>Ctrl+Shift+P</kbd> once for one shape, or twice to go on. Select a shape or connector with <kbd>Tab</kbd> and press <kbd>Enter</kbd> to give it the style. <kbd>Esc</kbd> stops.
 
 ### Edit a style as text
 

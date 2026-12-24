@@ -204,6 +204,8 @@ impl Editor {
         }
         let art = self.whole_art(ui, id, whole)?;
         ui.set_crop_art(art);
+        // It is one tool or the other.
+        self.brush = None;
         self.cursor = Cursor {
             nodes: vec![id],
             crop: Some(Cropping {
