@@ -818,6 +818,78 @@ fn the_keys_write_the_rows_of_a_list_in_a_label() {
 }
 
 #[test]
+fn a_label_is_written_and_formatted_on_its_shape() {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" value="Old" style="html=1;" vertex="1" parent="1"><mxGeometry x="200" y="200" width="200" height="120" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let path = std::env::temp_dir().join(format!("rosoom-words-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    let label = || h.0.get_selection().label.to_string();
+    let markup = || {
+        let doc = h.saved();
+        doc.pages()[0].nodes[0].html_label.as_deref().map(str::to_owned)
+    };
+    let with = |held: Key, key: &str| {
+        let held = SharedString::from(held);
+        h.down(held.clone());
+        h.key(key);
+        h.up(held);
+    };
+    let back = |n: usize| {
+        for _ in 0..n {
+            with(Key::Shift, &SharedString::from(Key::LeftArrow));
+        }
+    };
+    // A double click selects all of it, and Enter begins a new row.
+    h.double(300., 260.);
+    assert!(h.0.get_text_open());
+    h.keys("Big news");
+    h.key(Key::Return);
+    h.keys("today");
+    assert_eq!(label(), "Big news\ntoday");
+    // Only the selected words become bold, and then the keys go on there.
+    back(5);
+    with(Key::Control, "b");
+    assert!(h.0.get_selection().bold);
+    assert_eq!(markup().as_deref(), Some("Big news<br><b>today</b>"));
+    h.key(Key::End);
+    assert!(h.0.get_text_open());
+    // Bullets for this row, and Enter gives the next one.
+    h.0.invoke_command(Command::Bullets);
+    assert_eq!(label(), "Big news\n• today");
+    assert!(h.0.get_selection().bullets);
+    h.key(Key::End);
+    h.key(Key::Return);
+    h.keys("later");
+    assert_eq!(label(), "Big news\n• today\n• later");
+    // An address for the last word.
+    back(5);
+    with(Key::Control, "k");
+    assert!(h.0.get_address_open());
+    h.keys("example.org/plan");
+    h.key(Key::Return);
+    assert!(!h.0.get_address_open() && h.0.get_text_open());
+    assert!(h.0.get_selection().linked);
+    let link = "href=\"https://example.org/plan\"";
+    assert!(markup().unwrap().contains(link), "{:?}", markup());
+    // Escape ends it and keeps the words, and the keys are shortcuts again.
+    h.key(Key::Escape);
+    assert!(!h.0.get_text_open());
+    assert_eq!(label(), "Big news\n• today\n• later");
+    // F2 goes back in, and a click beside the shape ends it.
+    h.key(Key::F2);
+    assert!(h.0.get_text_open());
+    h.keys("طلب 7");
+    assert_eq!(label(), "طلب 7");
+    h.click(700., 600.);
+    assert!(!h.0.get_text_open());
+    assert_eq!(h.saved().pages()[0].nodes[0].label, "طلب 7");
+    // One step back for what was typed.
+    h.0.invoke_command(Command::Undo);
+    assert_eq!(h.saved().pages()[0].nodes[0].label, "Big news\n• today\n• later");
+}
+
+#[test]
 fn the_wheel_moves_a_long_label_in_its_field() {
     let label = (1..=20)
         .map(|n| format!("Row {n}"))

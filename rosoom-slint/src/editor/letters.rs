@@ -102,10 +102,16 @@ impl Editor {
     }
 
     fn typefaces(&self) -> Vec<Typeface> {
-        self.active().typefaces(&self.lettering())
+        match self.words_face() {
+            Some(face) => vec![face],
+            None => self.active().typefaces(&self.lettering()),
+        }
     }
 
     pub(super) fn retype(&mut self, change: Retype) -> Result<()> {
+        if let Some(done) = self.retype_words(&change) {
+            return done;
+        }
         let labels = self.lettering();
         ensure!(!labels.is_empty(), "select a label");
         self.session.retype(self.page, &labels, &[change])?;

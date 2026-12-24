@@ -42,6 +42,7 @@ mod shape_window;
 mod table;
 #[path = "templates.rs"]
 mod templates;
+mod writing;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
@@ -208,6 +209,8 @@ struct Cursor {
     /// The label being dragged, and the one being written.
     held: Option<label::Held>,
     typing: Option<label::Typing>,
+    /// The label that is written on its shape.
+    writing: Option<writing::Writing>,
     /// A label was to be written that is too long for it.
     refused: bool,
     /// The label that the panel wrote last, and the diagram then.
@@ -416,6 +419,8 @@ struct Editor {
     rendered: Option<Rendered>,
     /// Absent only in unit tests, which then draw at once.
     painter: Option<Rc<Painter>>,
+    /// The letters of the label that is written on its shape.
+    rows: writing::Rows,
     /// Uncommitted inspector drafts, at most one per field, oldest first.
     pending: Vec<PendingEdit>,
     /// The pointer on the page, while it is over the drawing.
@@ -524,6 +529,7 @@ impl Editor {
             cursor: Cursor::default(),
             rendered: None,
             painter: None,
+            rows: Default::default(),
             pending: Vec::new(),
             at: None,
             shift: false,
@@ -759,6 +765,7 @@ impl Editor {
         let mut selection = self.selection();
         self.look_selection(ui, &mut selection);
         self.letter_selection(&mut selection);
+        self.words_selection(&mut selection);
         self.picture_selection(&mut selection);
         if selection.picture {
             selection.resource_type = if ui.get_rtl() { "صورة" } else { "Picture" }.into();
@@ -837,6 +844,7 @@ impl Editor {
         self.show_marks(ui);
         self.show_offer(ui);
         self.show_typing(ui);
+        self.show_writing(ui);
         ui.set_selection_text(self.describe(ui.get_rtl()).into());
         if let Some((frame, rendered)) = new_frame {
             ui.set_pages(model(
@@ -1547,7 +1555,7 @@ impl Editor {
                 self.cursor.held = None;
                 if !self.bend_double(ui, p)? && !self.cursor.connecting && !self.label_double(ui, p)
                 {
-                    self.cell_double(p);
+                    let _ = self.cell_double(p) || self.shape_double(p);
                 }
             }
             // Answered before the drawing is synced.
@@ -1890,6 +1898,7 @@ fn replace_document(
         file.map(crate::update::resolve_against_cwd),
     );
     next.painter = editor.painter.clone();
+    next.rows = editor.rows.clone();
     ui.set_error(Default::default());
     next.show_mode(ui);
     ui.set_layer(0);
@@ -2814,6 +2823,8 @@ fn editor_internal(
         ui.on_navigate(move |key, large| keys(key, large, false));
         ui.on_grow(move |key, choose| grow(key, choose, true));
     }
+    let rows = state.borrow().rows.clone();
+    writing::wire(&ui, &state, &rows, &installing);
     saving::install(&ui, &state, &installing);
     saving::offer(&ui, &state);
     let weak = ui.as_weak();
@@ -2893,6 +2904,9 @@ fn editor_internal(
                 return;
             }
             w.set_error(Default::default());
+            if phase == Gesture::Down {
+                s.cursor.writing = None;
+            }
             // The double click that opened a label ends with this.
             let typing = (phase == Gesture::Up)
                 .then(|| s.cursor.typing.take())
@@ -3040,6 +3054,7 @@ mod tests {
         session.add_page("active", 200., 150.).unwrap();
         let mut editor = Editor {
             painter: None,
+            rows: Default::default(),
             session,
             view: None,
             page: 1,
@@ -3083,6 +3098,7 @@ mod tests {
         session.add_page("broken", 300., 200.).unwrap();
         let mut editor = Editor {
             painter: None,
+            rows: Default::default(),
             session,
             view: None,
             page: 0,
@@ -3270,6 +3286,7 @@ mod tests {
             cursor: Cursor::default(),
             rendered: None,
             painter: None,
+            rows: Default::default(),
             pending: Vec::new(),
             at: None,
             shift: false,

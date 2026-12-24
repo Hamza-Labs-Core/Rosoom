@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Labels with a list. Its marks, `• ` and `1. `, are a part of the text that
 //! is edited, and here they become rows of the list again.
-use super::rewrite::{Kind, Markup, Same, pieces};
+use super::rewrite::{Element, Kind, Markup, Same, pieces};
 use super::rows::again;
 use super::{Changed, Seen, cut, inside, read_all};
 use crate::TextBox;
@@ -19,6 +19,17 @@ pub(super) fn mark(row: &str) -> Option<usize> {
 
 pub(super) fn has_list(raw: &str) -> bool {
     inside(raw).list
+}
+
+/// Where the rows of lists start in the text.
+pub(crate) fn marks(raw: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    read_all(&mut TextBox::default(), raw, &mut |s| {
+        if let Seen::Mark(at) = s {
+            out.push(at.start);
+        }
+    });
+    out
 }
 
 /// Rows that start with a mark and are no row of a list.
@@ -132,10 +143,103 @@ fn remnants(marks: &[(Range<usize>, Vec<usize>)], same: &[Same], new: &str) -> V
 /// The markup made anew row by row, with the lists that the text shows. True
 /// when something else had to go: a line, a picture, a paragraph in a row.
 pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<(Changed, bool)> {
+    rebuilt(raw, old, new, same, None)
+}
+
+/// Rows that become rows of a list.
+struct Make {
+    rows: Vec<usize>,
+    ordered: bool,
+}
+
+/// Bullets or numbers for the rows of a part of the text. When all of them
+/// have these, they go. True when something else had to go.
+pub(crate) fn toggle_list(
+    raw: &str,
+    old: &str,
+    picked: &Range<usize>,
+    ordered: bool,
+) -> Option<(Changed, bool)> {
+    let mut marks = Vec::new();
+    read_all(&mut TextBox::default(), raw, &mut |s| {
+        if let Seen::Mark(at) = s {
+            marks.push(at);
+        }
+    });
+    struct Line {
+        text: Range<usize>,
+        /// Where its words start.
+        body: usize,
+        /// Is it in the text that was picked, and does it have such a mark?
+        touched: bool,
+        done: bool,
+    }
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for row in old.split('\n') {
+        let text = at..at + row.len();
+        at = text.end + 1;
+        let mark = marks.iter().find(|m| m.start == text.start);
+        lines.push(Line {
+            body: mark.map_or(text.start, |m| m.end.min(text.end)),
+            touched: text.start <= picked.end && text.end >= picked.start,
+            done: mark.is_some() && row.starts_with(|c: char| c.is_ascii_digit()) == ordered,
+            text,
+        });
+    }
+    let words = |l: &Line| !old[l.body..l.text.end].trim().is_empty();
+    if lines.iter().any(|l| l.touched && words(l)) {
+        for line in &mut lines {
+            line.touched &= words(line);
+        }
+    }
+    let on = lines.iter().any(|l| l.touched && !l.done);
+    let mut new = String::with_capacity(old.len() + 16);
+    let mut same: Vec<Same> = Vec::new();
+    let mut rows = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let mut from = line.text.start;
+        if line.touched && !(on && line.done) {
+            from = line.body;
+            if on {
+                rows.push(i);
+                new.push_str(if ordered { "1. " } else { "• " });
+            }
+        }
+        let end = (line.text.end + 1).min(old.len());
+        let start = new.len();
+        new.push_str(&old[from..end]);
+        match same.last_mut() {
+            Some((o, n)) if (o.end, n.end) == (from, start) => (o.end, n.end) = (end, new.len()),
+            _ if from < end => same.push((from..end, start..new.len())),
+            _ => {}
+        }
+    }
+    let make = on.then_some(Make { rows, ordered });
+    rebuilt(raw, old, &new, &same, make.as_ref())
+}
+
+fn rebuilt(
+    raw: &str,
+    old: &str,
+    new: &str,
+    same: &[Same],
+    make: Option<&Make>,
+) -> Option<(Changed, bool)> {
     if new.trim().is_empty() {
         return None;
     }
-    let m = Markup::read(raw);
+    let mut m = Markup::read(raw);
+    if let Some(make) = make {
+        for name in [if make.ordered { "ol" } else { "ul" }, "li"] {
+            m.elements.push(Element {
+                name: name.into(),
+                open: format!("<{name}>"),
+                kind: Kind::List,
+            });
+        }
+    }
+    let m = m;
     if m.elements.iter().any(|e| e.kind == Kind::Grid) {
         return None;
     }
@@ -193,6 +297,42 @@ pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
     for row in &mut rows {
         let free = |path: &Vec<usize>| path.last().is_some_and(|li| !taken.contains(li));
         row.item = row.item.take().or(row.by_mark.take().filter(free));
+    }
+    let mut lost = m.drawn;
+    if let Some(Make { rows: make, .. }) = make {
+        let list = m.elements.len() - 2;
+        let (first, last) = (*make.first()?, *make.last()?);
+        // The list next to them goes on.
+        let near = rows.iter().take(last + 2).skip(first.saturating_sub(1));
+        let near = near.filter_map(|r| r.item.as_ref()).find(|path| {
+            let kind = path.iter().rev().nth(1);
+            kind.is_some_and(|e| name(e) == name(&list))
+        });
+        // Else a new one, in the paragraph that is around all of them.
+        let around = |i: &usize| {
+            let path = &m.parts[rows[*i].source?].around;
+            let end = path.iter().rposition(is_block).map_or(0, |at| at + 1);
+            let end = path.iter().position(is_list).unwrap_or(end);
+            Some(&path[..end])
+        };
+        let mut all = make.iter().filter_map(around);
+        let first = all.next().unwrap_or_default();
+        let common = all.fold(first, |common, path| {
+            let same = common.iter().zip(path).take_while(|(a, b)| a == b);
+            &common[..same.count()]
+        });
+        let path = near.cloned().unwrap_or_else(|| {
+            let mut path = common.to_vec();
+            path.extend([list, list + 1]);
+            path
+        });
+        lost |= make.iter().filter_map(around).any(|around| {
+            let gone = |e: &usize| m.elements[*e].kind == Kind::Paragraph && !path.contains(e);
+            around.iter().any(gone)
+        });
+        for i in make {
+            rows[*i].item = Some(path.clone());
+        }
     }
 
     let mut out = String::with_capacity(raw.len().min(16384));
@@ -333,8 +473,8 @@ pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
         let mut inner = p.around.iter().skip_while(|e| name(e) != "li");
         !p.text.is_empty() && inner.any(|e| m.elements[*e].kind == Kind::Paragraph)
     });
-    let dropped = m.drawn || paragraph;
-    settle(out, &want).map(|changed| (changed, dropped))
+    let lost = lost || paragraph;
+    settle(out, &want).map(|changed| (changed, lost))
 }
 
 /// The markup, if it reads as `want`, where every mark is a zero.

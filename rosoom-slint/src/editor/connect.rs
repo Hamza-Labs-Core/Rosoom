@@ -1072,6 +1072,7 @@ impl Editor {
             | c.bend.take().is_some()
             | c.held.take().is_some()
             | c.typing.take().is_some()
+            | c.writing.take().is_some()
             | c.grip.take().is_some()
             | c.label.take().is_some()
             | c.offer.take().is_some()

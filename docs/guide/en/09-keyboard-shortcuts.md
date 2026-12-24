@@ -21,7 +21,8 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+X</kbd> | Cut |
 | <kbd>Ctrl+V</kbd> | Paste |
 | <kbd>Ctrl+D</kbd> | Duplicate |
-| <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+U</kbd> | Bold, italic, underline |
+| <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+U</kbd> | Bold, italic, underline, for the selected words or the whole label |
+| <kbd>Ctrl+K</kbd> | While writing on a shape, make the selected words a link |
 | <kbd>Ctrl+G</kbd> | Group |
 | <kbd>Ctrl+Shift+G</kbd> | Ungroup |
 | <kbd>Ctrl+A</kbd> | Select all |
@@ -69,7 +70,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+L</kbd> | Turn left |
 | <kbd>Ctrl+R</kbd> | Turn right |
 | <kbd>G</kbd> | Show or hide the grid |
-| <kbd>F2</kbd> | Write the label of the selected connector, or rename the selected layer |
+| <kbd>F2</kbd> | Write the label of the selected shape or connector, or rename the selected layer |
 | Mouse wheel | Zoom towards the pointer |
 | Middle or right button drag | Pan the view |
 | <kbd>Alt</kbd> + drag | Move a copy |

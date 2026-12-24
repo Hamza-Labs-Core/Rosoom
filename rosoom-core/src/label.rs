@@ -4,9 +4,12 @@ use crate::{Align, Color, TextBox};
 use std::ops::Range;
 use std::sync::Arc;
 
+mod format;
 mod list;
 mod rewrite;
 mod rows;
+pub(crate) use format::put_look;
+pub(crate) use list::{marks, toggle_list};
 pub use list::{ListKey, list_key};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -14,6 +17,7 @@ pub struct Run {
     pub range: Range<usize>,
     pub bold: bool,
     pub italic: bool,
+    pub underline: bool,
     pub font: Option<String>,
     pub size: Option<f32>,
     pub color: Option<Color>,
@@ -39,6 +43,7 @@ fn apply(run: &mut Run, k: &str, v: &str) {
     match k.trim() {
         "font-weight" => run.bold = matches!(v, "bold" | "600" | "700" | "800" | "900"),
         "font-style" => run.italic = v == "italic",
+        "text-decoration" => run.underline |= v.split_whitespace().any(|w| w == "underline"),
         "color" => {
             run.color = v
                 .parse::<svgtypes::Color>()
@@ -77,6 +82,7 @@ fn push(t: &mut TextBox, run: &Run, value: &str) -> bool {
         && last.range.end == start
         && last.bold == run.bold
         && last.italic == run.italic
+        && last.underline == run.underline
         && last.font == run.font
         && last.size == run.size
         && last.color == run.color
@@ -330,7 +336,7 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
         }
         if !matches!(
             name.as_str(),
-            "b" | "strong" | "i" | "em" | "span" | "font" | "a" | "div" | "p" | "li"
+            "b" | "strong" | "i" | "em" | "u" | "span" | "font" | "a" | "div" | "p" | "li"
         ) {
             continue;
         }
@@ -342,6 +348,7 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
         match name.as_str() {
             "b" | "strong" => run.bold = true,
             "i" | "em" => run.italic = true,
+            "u" => run.underline = true,
             "a" => {
                 if let Some(url) = attr(attrs, "href").filter(|v| {
                     v.len() <= 512 && (v.starts_with("https://") || v.starts_with("http://"))
@@ -716,6 +723,7 @@ pub(crate) enum Part {
     Font,
     Size,
     Color,
+    Link,
 }
 
 /// The markup without one kind of formatting, or None when it has none of it.
@@ -729,6 +737,7 @@ pub(crate) fn without(html: &str, part: Part) -> Option<String> {
         Part::Font => (&[], "font-family", Some("face")),
         Part::Size => (&[], "font-size", Some("size")),
         Part::Color => (&[], "color", Some("color")),
+        Part::Link => (&["a"], "", None),
     };
     let at = |s: &str| s.as_ptr() as usize - html.as_ptr() as usize;
     let mut cuts: Vec<(Range<usize>, String)> = Vec::new();
@@ -1049,7 +1058,7 @@ fn reads_as(text: &str, numbers: &[Range<usize>], cells: bool, wanted: &str) -> 
     same.then_some(end)
 }
 
-fn markup(text: &str) -> String {
+pub(crate) fn markup(text: &str) -> String {
     html_escape::encode_text(text).replace('\n', "<br>")
 }
 
