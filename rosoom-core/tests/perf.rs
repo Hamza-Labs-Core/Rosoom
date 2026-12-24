@@ -28,10 +28,9 @@ fn make_flat_xml(n: usize) -> String {
 #[test]
 #[ignore = "run in release mode with --test-threads=1"]
 fn large_drawing() {
-    // CI also counts the instructions of this action alone.
-    if std::env::var_os("ROSOOM_ONLY_LANES").is_some() {
-        return moved_among_lanes();
-    }
+    // CI also counts the instructions of each of these alone.
+    let only = std::env::var("ROSOOM_ONLY").ok();
+    let wanted = |name: &str| only.as_deref().is_none_or(|o| o == name);
     // A connector between each shape and the next: of the three common kinds,
     // and then all with routes that Rosoom finds. An older version draws those
     // without looking for a way. These are first: the long drags below leave
@@ -42,11 +41,25 @@ fn large_drawing() {
         "html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;",
     ];
     let routed = ["edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;"];
-    linked_speed("LINKED", &kinds);
-    linked_speed("ROUTED", &routed);
-    moved_among_lanes();
-    folded_speed();
+    if wanted("LINKED") {
+        linked_speed("LINKED", &kinds);
+    }
+    if wanted("ROUTED") {
+        linked_speed("ROUTED", &routed);
+    }
+    if wanted("LANES") {
+        moved_among_lanes();
+    }
+    if only.is_none() {
+        folded_speed();
+    }
+    if wanted("PR42") {
+        flat_speed();
+    }
+}
 
+/// 2,000 shapes with no connectors, or with one.
+fn flat_speed() {
     let xml2k = make_flat_xml(2000);
     let mut open_v = vec![];
     let mut type_v = vec![];
