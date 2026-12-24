@@ -1,47 +1,88 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+};
 
-pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
-    let mut z = zip::ZipArchive::new(Cursor::new(bytes))?;
-    ensure!(z.len() <= 512, "entry limit");
-    ensure!(!z.has_duplicate_names(), "duplicate ZIP entry");
-    ensure!(!z.has_overlapping_entries()?, "overlapping ZIP parts");
+/// Parts of one package. Every page, master and picture is a part.
+const PARTS: usize = 20_000;
+/// Bytes of a package that are unpacked at all.
+const UNPACKED: usize = 256 * 1024 * 1024;
 
-    let mut budget = MAX;
-    let mut parts = vec![];
-    for i in 0..z.len() {
-        let mut f = z.by_index_raw(i)?;
-        let name = f.name()?.into_owned();
-        ensure!(
-            f.enclosed_name().is_some()
-                && !name.contains(['\\', ':'])
-                && !name.split('/').any(|x| x == "..")
-                && !f.is_symlink(),
-            "unsafe entry"
-        );
-        ensure!(
-            f.compressed_size() <= bytes.len() as u64
-                && f.size() <= budget as u64
-                && f.size() <= f.compressed_size().saturating_mul(150),
-            "compression limit"
-        );
-        budget -= f.size() as usize;
+/// The parts of a package. Each one is unpacked when it is needed.
+pub(super) struct Package<'p> {
+    zip: RefCell<zip::ZipArchive<Cursor<&'p [u8]>>>,
+    /// Where each part is, and how large it says it is.
+    parts: BTreeMap<String, (usize, usize)>,
+    left: Cell<usize>,
+}
 
+/// Why a part cannot be used.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Unread {
+    Damaged,
+    /// Larger than a part can be, or than what is left for the whole file.
+    Large {
+        together: bool,
+    },
+}
+
+impl<'p> Package<'p> {
+    pub fn open(bytes: &'p [u8]) -> Result<Self> {
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+        ensure!(zip.len() <= PARTS, crate::TOO_MANY_PARTS);
+        ensure!(!zip.has_duplicate_names(), "duplicate ZIP entry");
+        ensure!(!zip.has_overlapping_entries()?, "overlapping ZIP parts");
+        let mut parts = BTreeMap::new();
+        for at in 0..zip.len() {
+            let f = zip.by_index_raw(at)?;
+            let name = f.name()?.into_owned();
+            ensure!(
+                f.enclosed_name().is_some()
+                    && !name.contains(['\\', ':'])
+                    && !name.split('/').any(|x| x == "..")
+                    && !f.is_symlink(),
+                "unsafe entry"
+            );
+            let size = usize::try_from(f.size()).unwrap_or(usize::MAX);
+            parts.insert(name, (at, size));
+        }
+        Ok(Self {
+            zip: RefCell::new(zip),
+            parts,
+            left: Cell::new(UNPACKED),
+        })
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.parts.keys().map(String::as_str)
+    }
+
+    pub fn read(&self, name: &str, most: usize) -> Result<Vec<u8>, Unread> {
+        let (at, size) = *self.parts.get(name).ok_or(Unread::Damaged)?;
+        if size > most {
+            return Err(Unread::Large { together: false });
+        }
+        let left = self.left.get().checked_sub(size);
+        self.left.set(left.ok_or(Unread::Large { together: true })?);
+        self.unpack(at, size).map_err(|_| Unread::Damaged)
+    }
+
+    fn unpack(&self, at: usize, size: usize) -> Result<Vec<u8>> {
+        let mut zip = self.zip.borrow_mut();
+        let mut f = zip.by_index_raw(at)?;
         // A claimed compressed length may include padding or central directory bytes.
-        let size = f.size() as usize;
+        let declared = f.compressed_size();
         let data = match f.compression() {
             zip::CompressionMethod::Stored => {
-                ensure!(f.compressed_size() == f.size(), "stored size");
+                ensure!(declared == size as u64, "stored size");
                 read_limit(&mut f, size)?
             }
             zip::CompressionMethod::Deflated => {
-                let declared = f.compressed_size();
                 let mut decoder = flate2::read::DeflateDecoder::new(&mut f);
                 let data = read_limit(&mut decoder, size)?;
-                ensure!(
-                    decoder.total_in() == declared && data.len() as u64 <= decoder.total_in() * 150,
-                    "actual compression ratio"
-                );
+                ensure!(decoder.total_in() == declared, "compressed size");
                 data
             }
             _ => bail!("unsupported compression"),
@@ -50,60 +91,47 @@ pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
             data.len() == size && crc32fast::hash(&data) == f.crc32(),
             "ZIP checksum or size"
         );
-        if name == "content.xml"
-            || name.ends_with(".rels")
-            || name.starts_with("visio/pages/page") && name.ends_with(".xml")
-        {
-            ensure!(size <= XML_LIMIT, "XML size");
-            let s = String::from_utf8(data)?;
-            parts.push((name, s))
-        }
+        Ok(data)
     }
-    parts.sort_by_key(|(s, _)| (s.len(), s.clone()));
-    let mut sheets = Vec::new();
-    if let Some((_, src)) = parts
-        .iter()
-        .find(|(name, _)| name == "visio/pages/pages.xml")
-    {
-        let meta = xml(src)?;
-        for page in meta.descendants().filter(|n| tag(*n) == "Page") {
-            let cell = |key: &str, default: f32| {
-                page.descendants()
-                    .find(|n| field(*n, "N") == Some(key))
-                    .and_then(|n| field(n, "V"))
-                    .and_then(|v| inches(v).ok())
-                    .filter(|v| *v >= 1.)
-                    .unwrap_or(default)
-            };
-            sheets.push((
-                field(page, "Name")
-                    .or_else(|| field(page, "NameU"))
-                    .unwrap_or("Page")
-                    .to_owned(),
-                cell("PageWidth", 816.),
-                cell("PageHeight", 1056.),
-            ))
-        }
-    }
-    let mut sheets = sheets.into_iter();
-    for (name, s) in parts {
-        let doc = xml(&s)?;
-        let root = doc.root_element();
-        if name == "content.xml" {
-            odf(d, root)?
-        } else if name.ends_with(".rels") {
-            for r in root
-                .descendants()
-                .filter(|n| field(*n, "TargetMode") == Some("External"))
-            {
-                if let Some(t) = field(r, "Target") {
-                    ensure!(d.external.len() < 1024 && t.len() < 4096, "external limit");
-                    d.external.push(t.into())
-                }
+}
+
+pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
+    let files = Package::open(bytes)?;
+    let drawing = files.names().any(visio::is_page);
+    let mut names: Vec<_> = files
+        .names()
+        .filter(|name| *name == "content.xml" || name.ends_with(".rels"))
+        .collect();
+    names.sort_by_key(|name| (name.len(), *name));
+    for name in names {
+        let read = files.read(name, XML_LIMIT);
+        let read = read.map_err(|why| anyhow::anyhow!("{name}: {why:?}"));
+        let done = read.and_then(|data| {
+            let text = String::from_utf8(data)?;
+            let doc = xml(&text)?;
+            match name {
+                "content.xml" => odf(d, doc.root_element()),
+                _ => external(d, doc.root_element()),
             }
-        } else if tag(root) == "PageContents" {
-            let (title, w, h) = sheets.next().unwrap_or((name, 816., 1056.));
-            visio_page(d, root, &title, w, h)?
+        });
+        // A damaged part of a Visio drawing does not stop the others.
+        if !drawing {
+            done?;
+        }
+    }
+    if drawing {
+        visio::load(d, &files)?;
+    }
+    Ok(())
+}
+fn external(d: &mut Document, root: Node) -> Result<()> {
+    for r in root
+        .descendants()
+        .filter(|n| field(*n, "TargetMode") == Some("External"))
+    {
+        if let Some(t) = field(r, "Target") {
+            ensure!(d.external.len() < 1024 && t.len() < 4096, "external limit");
+            d.external.push(t.into())
         }
     }
     Ok(())
@@ -291,99 +319,6 @@ pub fn odf(d: &mut Document, root: Node) -> Result<()> {
         }
         push_page(d, p)?
     }
-    Ok(())
-}
-fn inches(v: &str) -> Result<f32> {
-    let val = if let Ok(n) = v.trim().parse::<f32>() {
-        n * 96.
-    } else {
-        num(v)?
-    };
-    ensure!(val.is_finite() && val.abs() <= 100000., "inch limit");
-    Ok(val)
-}
-pub fn visio(d: &mut Document, root: Node, name: &str) -> Result<()> {
-    visio_page(d, root, name, 816., 1056.)
-}
-fn visio_page(d: &mut Document, root: Node, name: &str, width: f32, height: f32) -> Result<()> {
-    ensure!(d.pages.len() < 64, "page limit");
-    let mut p = Page::new(name, width, height);
-    let mut offsets: HashMap<_, (f32, f32)> = HashMap::new();
-    let mut geometry_work = 0usize;
-    for n in root.descendants().filter(|n| tag(*n) == "Shape") {
-        geometry_work += n.descendants().count();
-        ensure!(geometry_work <= 120000, "nested shape limit");
-        let cells: HashMap<_, _> = n
-            .children()
-            .filter_map(|c| Some((field(c, "N")?, field(c, "V")?)))
-            .collect();
-        let inch = |key: &str, fallback: f32| {
-            cells
-                .get(key)
-                .and_then(|v| inches(v).ok())
-                .unwrap_or(fallback * 96.)
-        };
-        let (ox, oy) = n
-            .ancestors()
-            .skip(1)
-            .find_map(|n| offsets.get(&n.id()).copied())
-            .unwrap_or((0., 0.));
-        if cells.contains_key("BeginX") {
-            let points = vec![
-                (ox + inch("BeginX", 0.), p.height - oy - inch("BeginY", 0.)),
-                (ox + inch("EndX", 0.), p.height - oy - inch("EndY", 0.)),
-            ];
-            if points
-                .iter()
-                .any(|(x, y)| x.abs() > 100000. || y.abs() > 100000.)
-            {
-                continue;
-            }
-            p.items.push(Item::Connector {
-                points,
-                stroke: Stroke {
-                    end_arrow: cells.get("EndArrow").is_some_and(|a| *a != "0"),
-                    ..Default::default()
-                },
-            });
-            continue;
-        }
-        let (w, h) = (inch("Width", 1.), inch("Height", 0.5));
-        let x = ox + inch("PinX", 1.) - inch("LocPinX", w / 192.);
-        let y = oy + inch("PinY", 1.) - inch("LocPinY", h / 192.);
-        if x.abs() > 100000. || y.abs() > 100000. {
-            continue;
-        }
-        if field(n, "Type") == Some("Group") {
-            offsets.insert(n.id(), (x, y));
-            continue;
-        }
-        if w <= 0. || h <= 0. {
-            continue;
-        }
-        let b = Box2::new(x, p.height - y - h, w, h);
-        let title = field(n, "NameU").unwrap_or("").to_ascii_lowercase();
-        let k = if title.contains("decision") {
-            "diamond"
-        } else if title.contains("ellipse")
-            || n.descendants().any(|c| field(c, "T") == Some("Ellipse"))
-        {
-            "ellipse"
-        } else {
-            "rect"
-        };
-        add(
-            &mut p,
-            k,
-            b,
-            cells.get("FillForegnd").and_then(|s| color(s)),
-            &[],
-        )?;
-        if let Some(t) = find(n, "Text") {
-            label(&mut p, b, &text(t), 16.)?
-        }
-    }
-    push_page(d, p)?;
     Ok(())
 }
 fn emu(n: Option<Node>, key: &str, fallback: f32) -> Result<f32> {

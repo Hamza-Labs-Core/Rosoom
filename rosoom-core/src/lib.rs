@@ -391,6 +391,40 @@ impl Page {
 pub struct Document {
     pub pages: Vec<Page>,
     pub external: Vec<String>,
+    /// What the pages leave out.
+    pub unshown: Vec<Unshown>,
+}
+/// A part of a file that is not in the picture of its page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unshown {
+    /// Counted from 0.
+    pub page: usize,
+    pub part: Part,
+    /// What the file calls it, or nothing.
+    pub name: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// A picture, with its format when the file says it.
+    Picture(String),
+    /// An object of another program.
+    Object,
+    Ink,
+    /// A line or curve, with the kind that the file gives.
+    Outline(String),
+    /// A shape with values that cannot be used.
+    Shape,
+    /// What a shape would take from its master.
+    Master,
+    /// A page, which is empty or left out.
+    Page,
+    /// A page of more than 32 MB or 3 million nodes and attributes, or one after
+    /// the first 256 MB or 12 million of a file.
+    Large {
+        together: bool,
+    },
+    /// The other shapes of a page that has too many.
+    Rest,
 }
 
 /// Resolve a DrawingML prstGeom into paintable layers. Adjustments use raw
@@ -495,6 +529,7 @@ pub use formats::svg::{
 /// Maximum source bytes, including pictures retained for lossless save.
 pub const MAX_DOCUMENT_BYTES: usize = 80 * 1024 * 1024;
 pub const FILE_TOO_LARGE: &str = "This file is larger than 80 MB, the most Rosoom can open. / حجم هذا الملف أكبر من 80 MB، وهو أقصى حجم يمكن لرسوم فتحه.";
+pub const TOO_MANY_PARTS: &str = "This file has more than 20,000 parts, the most Rosoom can open. / في هذا الملف أكثر من 20,000 جزء، وهو أقصى عدد يمكن لرسوم فتحه.";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_document(path: &std::path::Path) -> Result<Vec<u8>> {

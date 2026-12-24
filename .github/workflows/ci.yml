@@ -185,6 +185,13 @@ jobs:
           echo '<svg xmlns="http://www.w3.org/2000/svg"><rect width="50" height="50"/></svg>' > fuzz/corpus/attachment/shape.svg
           echo '<sp><prstGeom prst="cube"/></sp>' > fuzz/corpus/attachment/shape.xml
           cargo +nightly fuzz run attachment -- -max_total_time=45 -timeout=10 -max_len=65536
+      - name: Exercise the parts of Visio drawings
+        run: |
+          mkdir -p fuzz/corpus/visio
+          for file in rosoom-core/tests/data/visio/*.vsdx; do
+            unzip -p "$file" visio/pages/page1.xml > "fuzz/corpus/visio/$(basename "$file" .vsdx).xml"
+          done
+          cargo +nightly fuzz run visio -- -max_total_time=45 -timeout=10 -max_len=65536
 
   drawio-compare:
     # Not "latest": the fonts of the system are in the reference pictures.
