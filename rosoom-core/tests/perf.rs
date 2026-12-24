@@ -265,7 +265,27 @@ fn folded_speed() {
             let _ = s.pages()[0].lower().unwrap();
             times.push(t.elapsed().as_secs_f64() * 1000.0);
         }
-        println!("LANES_SPEED: folded={folded}, draw_ms={:.2}", median(times));
+        // The first draw finds the routes, the others can use them again.
+        let first = times[0];
+        // Between two draws a shape without a line moves, or one with a line.
+        let moved = |label: &str| {
+            let mut s = s.clone();
+            let step = s.pages()[0].nodes.iter().find(|n| n.label == label);
+            let step = step.unwrap().id;
+            let mut times = vec![];
+            for _ in 0..15 {
+                s.move_node(0, step, 1., 0.).unwrap();
+                let t = Instant::now();
+                let _ = s.pages()[0].lower().unwrap();
+                times.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            median(times)
+        };
+        let (beside, at) = (moved("s2"), moved("s0"));
+        println!(
+            "LANES_SPEED: folded={folded}, first_ms={first:.2}, draw_ms={:.2}, beside_ms={beside:.2}, at_line_ms={at:.2}",
+            median(times)
+        );
     }
 }
 

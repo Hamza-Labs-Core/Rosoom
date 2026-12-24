@@ -3,7 +3,9 @@
 //! these are the same in draw.io after a save.
 use rosoom_core::{
     Box2, Item,
-    edit::{DiagramNode, DiagramSession, NodeKind, PoolText, Port, RouteKind, Terminal},
+    edit::{
+        DiagramNode, DiagramPage, DiagramSession, NodeKind, PoolText, Port, RouteKind, Terminal,
+    },
     write::write_drawio,
 };
 
@@ -773,6 +775,80 @@ fn a_line_to_a_folded_lane_gets_a_route_of_its_own() {
         s.fold(0, lanes[2], false).unwrap();
         assert_eq!([path(&s, 0), path(&s, 1), path(&s, 2)], before);
     }
+}
+
+/// A line to a folded shape is drawn as if the page was new, also after changes
+/// near it and far from it.
+#[test]
+fn a_kept_route_is_the_one_a_new_page_would_get() {
+    let mut cells = Vec::new();
+    for (i, y) in [(0, 60), (1, 400)] {
+        let lane = format!("lane{i}");
+        let more = r#"collapsed="1""#;
+        cells.push(shape(
+            &lane,
+            "1",
+            more,
+            "swimlane;startSize=30;",
+            [420, y, 300, 30],
+        ));
+        for j in 0..3 {
+            let inside = format!("in{i}{j}");
+            cells.push(shape(&inside, &lane, "", "", [10 + j * 90, 40, 80, 40]));
+        }
+    }
+    for i in 0..9 {
+        let at = [40 + i % 3 * 110, 40 + i / 3 * 200, 70, 50];
+        cells.push(shape(&format!("s{i}"), "1", "", "", at));
+    }
+    for i in 0..9 {
+        cells.push(format!(
+            r#"<mxCell id="l{i}" style="edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;" edge="1" parent="1" source="s{i}" target="in{}{}"><mxGeometry relative="1" as="geometry"/></mxCell>"#,
+            i % 2,
+            i % 3
+        ));
+    }
+    let mut s = open(&file(&cells));
+    let lines = |page: &DiagramPage| -> Vec<Vec<(f32, f32)>> {
+        page.routes().into_iter().map(|r| r.points).collect()
+    };
+    let check = |s: &DiagramSession, when: &str| {
+        let page = &s.pages()[0];
+        // Routes are kept by thread, so another one has none yet.
+        let new = std::thread::scope(|scope| scope.spawn(|| lines(page)).join().unwrap());
+        assert_eq!(new.len(), 9);
+        assert_eq!(lines(page), new, "{when}");
+    };
+    check(&s, "opened");
+    for (step, name) in ["s4", "s8", "s0", "lane0", "s5", "s2", "lane1", "s7"]
+        .into_iter()
+        .cycle()
+        .take(40)
+        .enumerate()
+    {
+        let at = id(&s, name);
+        let by = [(9., 0.), (0., 14.), (-6., 5.), (0., -11.), (13., 4.)][step % 5];
+        s.move_node(0, at, by.0, by.1).unwrap();
+        check(&s, &format!("{step}: {name} moved"));
+        if step % 4 == 1 {
+            assert!(s.undo());
+            check(&s, &format!("{step}: {name} back"));
+        }
+        if step % 7 == 3 {
+            let b = node(&s, "s5").bounds;
+            let wider = Box2::new(b.x, b.y, b.w + 12., b.h);
+            s.resize_node(0, id(&s, "s5"), wider).unwrap();
+            check(&s, &format!("{step}: s5 wider"));
+        }
+    }
+    let lane = id(&s, "lane0");
+    for fold in [false, true] {
+        s.fold(0, lane, fold).unwrap();
+        check(&s, &format!("folded {fold}"));
+    }
+    s.set_node_label(0, lane, "A much longer name", None)
+        .unwrap();
+    check(&s, "another name");
 }
 
 const UP: &str = "اسم أطول من الحارة";
