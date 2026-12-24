@@ -103,6 +103,44 @@ fn with_lanes(lines: bool) -> String {
     xml
 }
 
+/// 2,000 shapes, a line from each to the next in its row, some long lines, and
+/// below them 200 large areas that can be seen through.
+fn with_areas() -> String {
+    let mut xml = String::from(
+        r#"<mxGraphModel pageWidth="5000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
+    );
+    let mut cell = |id: String, style: &str, [x, y, w, h]: [usize; 4]| {
+        xml.push_str(&format!(
+            r#"<mxCell id="{id}" value="Box" style="{style}" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+        ));
+    };
+    for i in 0..200 {
+        let color = ["#DBEAFE", "#FFF2CC", "#FFFFFF", "#1A237E"][i % 4];
+        let style = format!("rounded=0;strokeColor=none;fillColor={color};fillOpacity=20;");
+        let place = [i % 20 * 205, i / 20 * 330, 1000, 900];
+        cell(format!("a{i}"), &style, place);
+    }
+    for i in 0..2000 {
+        let place = [i % 50 * 98 + 10, i / 50 * 98 + 10, 70, 50];
+        cell(format!("s{i}"), "rounded=0;", place);
+    }
+    for i in (0..1999).filter(|i| i % 50 != 49) {
+        xml.push_str(&format!(
+            r##"<mxCell id="e{i}" style="edgeStyle=orthogonalEdgeStyle;rosoomRoute=0;strokeColor=#1A237E;" edge="1" parent="1" source="s{i}" target="s{}"><mxGeometry relative="1" as="geometry"/></mxCell>"##,
+            i + 1
+        ));
+    }
+    // From one side to the other between the rows, not near the shapes that move.
+    for i in (0..39).filter(|i| !(8..=12).contains(i)) {
+        let y = i * 98 + 84;
+        xml.push_str(&format!(
+            r##"<mxCell id="l{i}" style="strokeColor=#000000;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="30" y="{y}" as="sourcePoint"/><mxPoint x="4900" y="{y}" as="targetPoint"/></mxGeometry></mxCell>"##
+        ));
+    }
+    xml.push_str("</root></mxGraphModel>");
+    xml
+}
+
 #[test]
 #[ignore = "measures time; run by tools/speed/compare.py"]
 fn everyday_actions_in_a_large_drawing() {
@@ -156,6 +194,27 @@ fn everyday_actions_in_a_large_drawing() {
         time
     });
     println!("speed save {save:.3}");
+    drop(ui);
+    std::fs::write(&file, with_areas()).unwrap();
+    let ui = editor(Some(&file)).unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.show().unwrap();
+    let was_dark = ui.get_dark();
+    let frame = best(5, || {
+        if ui.get_dark() {
+            ui.invoke_toggle_theme();
+        }
+        let start = Instant::now();
+        ui.invoke_toggle_theme();
+        ms(start)
+    });
+    assert!(ui.get_dark());
+    println!("speed frame-areas {frame:.3}");
+    println!("speed move-areas {:.3}", moves(&ui, 990.));
+    // The next files are timed on the page that they had before.
+    if !was_dark {
+        ui.invoke_toggle_theme();
+    }
     drop(ui);
     for (name, lines) in [("lanes", false), ("lane-lines", true)] {
         std::fs::write(&file, with_lanes(lines)).unwrap();
