@@ -171,7 +171,14 @@ fn a_table_draws_the_lines_between_its_rows_and_columns() {
             // and cells draw no sides of their own.
             let inner = usize::from(rows) + usize::from(columns);
             let title = usize::from(has(&lines, (40., 70.), (240., 70.)));
-            assert_eq!(lines.len(), inner + title, "{lines:?}");
+            // The outline of the table is a line too.
+            let side = |l: &&[(f32, f32); 2]| {
+                let [a, b] = **l;
+                a.0 == b.0 && [40., 240.].contains(&a.0) || a.1 == b.1 && [40., 150.].contains(&a.1)
+            };
+            let sides = lines.iter().filter(side).count();
+            assert!(sides <= 4, "{lines:?}");
+            assert_eq!(lines.len() - sides, inner + title, "{lines:?}");
             for item in &page.items {
                 if let Item::Shape(s) = item
                     && let Some(stroke) = &s.stroke
