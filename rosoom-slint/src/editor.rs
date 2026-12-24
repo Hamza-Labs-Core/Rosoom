@@ -2327,7 +2327,12 @@ fn editor_internal(
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
                 // A window that agreed to an update has nothing left to save.
-                let saved = is_update_installing(&installing_close, &w) || w.invoke_flush();
+                let agreed = is_update_installing(&installing_close, &w);
+                // A job on its way to the printer: the print window asks first.
+                if !agreed && print_window::hold_close(&w) {
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+                let saved = agreed || w.invoke_flush();
                 if !saved || w.get_dirty() || state_close.borrow().session.is_dirty() {
                     // The question must not end up under the print window.
                     let print = w.global::<crate::PrintState>();

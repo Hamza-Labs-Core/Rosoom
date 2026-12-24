@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Printing and "Save as PDF" from the editor. The printers only take notes.
+use maktab_kit::files::{self, Answer};
 use maktab_kit::print::{
     Cancel, Error, Printout, Result, Setup, Source,
     preview::Preview,
@@ -248,6 +249,11 @@ fn wait(ui: &EditorWindow, ready: impl Fn(&PrintState<'_>) -> bool) {
 #[test]
 fn ctrl_p_prints_and_saves() {
     i_slint_backend_testing::init_no_event_loop();
+    files::stand_in_save(|save| {
+        assert_eq!(save.name, "Orders.pdf");
+        assert_eq!(save.title, "Save as PDF");
+        Answer::Files(vec![saved_to()])
+    });
     let ui = editor(Some(&sample("orders-en.drawio"))).unwrap();
     ui.window().set_size(PhysicalSize::new(1360, 840));
     ui.show().unwrap();
@@ -280,11 +286,6 @@ fn ctrl_p_prints_and_saves() {
     let weak = ui.as_weak();
     ui.on_print(move || {
         let desktop = Desktop {
-            save_pdf: |suggested, arabic| {
-                assert_eq!(suggested.file_name().unwrap(), "Orders.pdf");
-                assert!(!arabic);
-                Some(saved_to())
-            },
             printers: || Arc::new(Notes),
         };
         let drawing = session("orders-en.drawio");
