@@ -99,7 +99,7 @@ impl Editor {
         let part = || {
             let there = |n: &&DiagramNode| {
                 !n.group
-                    && n.holds(p.0, p.1)
+                    && n.contains_point(p.0, p.1)
                     && page.group_root(n.id) == page.group_root(hit)
                     && !page.is_hidden(n)
             };

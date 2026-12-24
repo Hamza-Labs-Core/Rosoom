@@ -255,5 +255,5 @@ fn a_turned_shape_holds_what_is_in_it() {
     let s = open("One", "rotation=90;");
     let n = &s.pages()[0].nodes[0];
     // 240 by 120 around 220, 160, and upright now.
-    assert!(n.holds(220., 270.) && !n.holds(330., 160.));
+    assert!(n.contains_point(220., 270.) && !n.contains_point(330., 160.));
 }

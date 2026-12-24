@@ -104,7 +104,7 @@ impl Hidden {
 
 impl DiagramNode {
     /// Is this place in the shape as it is turned?
-    pub fn holds(&self, x: f32, y: f32) -> bool {
+    pub fn contains_point(&self, x: f32, y: f32) -> bool {
         let (x, y) = if self.rotation_deg.abs() > 0.01 && !self.is_official_logo() {
             rotate_point((x, y), self.bounds.center(), -self.rotation_deg)
         } else {
@@ -234,7 +234,7 @@ impl DiagramPage {
             if hidden.contains(&n.id) || !self.layers[n.layer].editable() {
                 return false;
             }
-            n.holds(x, y)
+            n.contains_point(x, y)
         })
     }
 
