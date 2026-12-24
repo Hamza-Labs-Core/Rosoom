@@ -534,14 +534,28 @@ component ShapeText inherits Rectangle {
     callback focused(bool);
     private property <bool> lit: true;
     private property <BoxView> caret: LabelText.caret(input.cursor-position-byte-offset,root.version);
+    // The selected words. The text field forgets them when another one gets
+    // the keys, as for the address of a link.
+    private property <int> kept-anchor;
+    private property <int> kept-cursor;
+    function keep() {
+        root.kept-anchor = input.anchor-position-byte-offset;
+        root.kept-cursor = input.cursor-position-byte-offset;
+        root.picked(root.kept-anchor,root.kept-cursor);
+    }
     function take() {
         input.text = root.text;
         input.focus();
         input.set-selection-offsets(root.from,root.to);
     }
     changed again => { root.take(); }
-    changed focus-again => { input.focus(); }
-    for b in LabelText.picked(input.anchor-position-byte-offset,input.cursor-position-byte-offset,root.version): Rectangle {
+    changed focus-again => {
+        let anchor = root.kept-anchor;
+        let cursor = root.kept-cursor;
+        input.focus();
+        input.set-selection-offsets(anchor,cursor);
+    }
+    for b in LabelText.picked(root.kept-anchor,root.kept-cursor,root.version): Rectangle {
         x: 0px; y: 0px; width: 100%; height: 100%;
         if b.angle == 0: Rectangle {
             x: root.page-x + b.left * root.zoom * 1px; y: root.page-y + b.top * root.zoom * 1px;
@@ -575,11 +589,11 @@ component ShapeText inherits Rectangle {
         accessible-label: Tokens.rtl ? "تسمية الشكل" : "Shape label";
         text: root.text;
         property <int> anchor: self.anchor-position-byte-offset;
-        changed anchor => { root.picked(self.anchor-position-byte-offset,self.cursor-position-byte-offset); }
+        changed anchor => { if self.has-focus { root.keep(); } }
         init => { self.focus(); self.set-selection-offsets(root.from,root.to); }
         cursor-position-changed(at) => {
             root.lit = true;
-            root.picked(self.anchor-position-byte-offset,self.cursor-position-byte-offset);
+            root.keep();
         }
         changed has-focus => { root.focused(self.has-focus); }
         edited => {
@@ -1643,7 +1657,14 @@ export component EditorWindow inherits Window {
     }
     // Ctrl+K opens the command field from anywhere in the window.
     WindowKeys {
-        open-palette => { root.open-palette(); }
+        open-palette => {
+            // Words that are selected in a label become a link instead.
+            if root.text-open && root.selection.can-link && !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing {
+                if !root.address-open { root.open-address(); }
+            } else {
+                root.open-palette();
+            }
+        }
         window-keys := FocusScope {
             focus-on-click: false;
             capture-key-pressed(e) => {
@@ -1867,7 +1888,6 @@ export component EditorWindow inherits Window {
                             if e.text == "b" || e.text == "B" || e.text == "لا" { root.format(Command.bold); return accept; }
                             if e.text == "i" || e.text == "I" || e.text == "ه" { root.format(Command.italic); return accept; }
                             if e.text == "u" || e.text == "U" || e.text == "ع" { root.format(Command.underline); return accept; }
-                            if e.text == "k" || e.text == "K" || e.text == "ن" { root.open-address(); return accept; }
                         }
                     }
                     if root.typing-open {

@@ -927,6 +927,9 @@ fn a_label_is_written_and_formatted_on_its_shape() {
     assert!(h.0.get_selection().linked);
     let link = "href=\"https://example.org/plan\"";
     assert!(markup().unwrap().contains(link), "{:?}", markup());
+    // The word is still selected for the next change.
+    with(Key::Control, "b");
+    assert!(h.0.get_selection().bold && h.0.get_selection().linked);
     // Escape ends it and keeps the words, and the keys are shortcuts again.
     h.key(Key::Escape);
     assert!(!h.0.get_text_open());
@@ -1431,7 +1434,9 @@ fn a_flow_grows_by_clicks_and_by_keys() {
     h.0.invoke_command(Command::Undo);
     h.0.invoke_command(Command::Undo);
 
-    // With Shift the list takes the keys.
+    // With Shift the list takes the keys. A second click on the same shape in a
+    // row would be a double click, which writes its label.
+    h.click(640., 290.);
     h.click(220., 290.);
     h.down(Key::Control);
     h.down(Key::Shift);
