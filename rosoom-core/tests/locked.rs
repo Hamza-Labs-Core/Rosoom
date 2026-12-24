@@ -184,19 +184,33 @@ fn what_is_in_a_locked_shape_is_locked_with_it() {
     s.lock(0, &[lane], &[], false).unwrap();
     assert!(!node(&s, "step").locked);
 
-    // A locked step in a lane that is free goes with the lane.
+    // A locked step in a lane that is free can be picked, to unlock it. It goes
+    // with the lane.
     let mut s = open(&file(&[
         shape("lane", "1", "", "swimlane;", [40, 40, 300, 200]),
         shape("step", "lane", "", LOCK, [20, 60, 100, 60]),
     ]));
     let (lane, step) = (id(&s, "lane"), id(&s, "step"));
-    assert_eq!(s.hit_test_node(0, 100., 130.), Some(lane));
-    assert_eq!(s.pages()[0].locked_at(100., 130.), None);
+    assert_eq!(s.hit_test_node(0, 100., 130.), None);
+    assert_eq!(s.pages()[0].locked_at(100., 130.), Some(step));
+    assert_eq!(s.hit_test_node(0, 250., 200.), Some(lane));
     assert!(s.move_node(0, step, 5., 0.).is_err());
     s.move_node(0, lane, 30., 0.).unwrap();
     assert_eq!(node(&s, "step").bounds.x, 90.);
     s.delete_nodes(0, &[lane]).unwrap();
     assert!(s.pages()[0].nodes.is_empty());
+
+    // In a group, the group is picked.
+    let mut s = open(&file(&[
+        shape("group", "1", "", "group;", [40, 40, 300, 200]),
+        shape("step", "group", "", LOCK, [20, 60, 100, 60]),
+    ]));
+    let (group, step) = (s.pages()[0].nodes[0].id, id(&s, "step"));
+    assert_eq!(s.hit_test_node(0, 100., 130.), Some(group));
+    assert_eq!(s.pages()[0].locked_at(100., 130.), None);
+    assert_eq!(s.pages()[0].locked_cells(), [step]);
+    s.lock(0, &[step], &[], false).unwrap();
+    assert!(s.pages()[0].locked_cells().is_empty());
 }
 
 #[test]

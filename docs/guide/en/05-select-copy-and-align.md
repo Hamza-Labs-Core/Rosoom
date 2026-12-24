@@ -88,3 +88,19 @@ Several selected shapes keep their own order.
 - Press <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> to redo.
 
 Rosoom keeps the last 128 steps at most, and fewer in a very large diagram.
+
+## Lock, hide and fold
+
+The buttons are at the top of the inspector, in the menu of the selection and in the command field.
+
+- **Lock** keeps shapes and connectors as they are. What is in a locked container is locked with it.
+- **Hide** takes them off the page and out of exported pictures. They stay in the file.
+- **Fold** shrinks a container to its title and hides what is in it. Connectors to a shape inside go to the folded container.
+
+To change them back:
+
+- Click a locked shape and choose **Unlock**. With the keyboard, press <kbd>Tab</kbd> until you reach it: what is locked comes last. Then press <kbd>Ctrl+Shift+L</kbd>.
+- With nothing selected, choose **Unlock all** or **Show hidden shapes**.
+- Select a folded container and choose **Unfold**. It gets its size back.
+
+draw.io shows the same shapes locked, hidden or folded, and Rosoom opens them that way from a draw.io file.

@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Locked, hidden and folded shapes in the editor, with real pointer and key
+//! events.
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use rosoom_core::edit::{DiagramNode, DiagramPage, DiagramSession};
+use rosoom_slint::{EditorWindow, editor};
+use slint::{
+    ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString,
+    platform::{Key, PointerEventButton, WindowEvent},
+};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+const LEFT: PointerEventButton = PointerEventButton::Left;
+
+/// A locked shape, two free ones with a line, a hidden one, and a container.
+const FILE: &str = r#"<mxGraphModel pageWidth="900" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="fixed" value="Fixed" style="html=0;locked=1;movable=0;editable=0;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="80" as="geometry"/></mxCell>
+<mxCell id="a" value="A" style="html=0;" vertex="1" parent="1"><mxGeometry x="300" y="40" width="160" height="80" as="geometry"/></mxCell>
+<mxCell id="b" value="B" style="html=0;" vertex="1" parent="1"><mxGeometry x="600" y="40" width="160" height="80" as="geometry"/></mxCell>
+<mxCell id="ab" style="html=0;" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="gone" value="Gone" style="html=0;" vertex="1" visible="0" parent="1"><mxGeometry x="600" y="300" width="160" height="80" as="geometry"/></mxCell>
+<mxCell id="box" value="Box" style="swimlane;html=0;startSize=30;" vertex="1" parent="1"><mxGeometry x="40" y="300" width="300" height="200" as="geometry"/></mxCell>
+<mxCell id="step" value="Step" style="html=0;" vertex="1" parent="box"><mxGeometry x="40" y="70" width="120" height="60" as="geometry"/></mxCell>
+</root></mxGraphModel>"#;
+
+const FIXED: (f32, f32) = (120., 80.);
+const A: (f32, f32) = (380., 80.);
+const LINE: (f32, f32) = (530., 80.);
+const TITLE: (f32, f32) = (250., 315.);
+
+fn new_path() -> std::path::PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("rosoom-locked-{}-{n}.drawio", std::process::id()))
+}
+
+struct Hand(EditorWindow);
+
+impl Hand {
+    fn new(rtl: bool) -> Self {
+        thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+        BACKEND.with(|()| ());
+        let path = new_path();
+        std::fs::write(&path, FILE).unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        std::fs::remove_file(path).unwrap();
+        ui.set_rtl(rtl);
+        ui.show().unwrap();
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        assert!(!ui.get_view_only());
+        Self(ui)
+    }
+    fn at(&self, (x, y): (f32, f32)) -> LogicalPosition {
+        let ui = &self.0;
+        LogicalPosition::new(
+            ui.get_sheet_x() + x * ui.get_scale(),
+            ui.get_sheet_y() + y * ui.get_scale(),
+        )
+    }
+    fn send(&self, event: WindowEvent) {
+        self.0.window().dispatch_event(event);
+    }
+    fn drag(&self, from: (f32, f32), to: (f32, f32)) {
+        // Two slow clicks, not a double one.
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(2));
+        let position = self.at(from);
+        self.send(WindowEvent::PointerMoved { position });
+        self.send(WindowEvent::PointerPressed {
+            position,
+            button: LEFT,
+        });
+        let position = self.at(to);
+        self.send(WindowEvent::PointerMoved { position });
+        self.send(WindowEvent::PointerReleased {
+            position,
+            button: LEFT,
+        });
+    }
+    fn click(&self, p: (f32, f32)) {
+        self.drag(p, p);
+    }
+    fn key(&self, text: impl Into<SharedString>) {
+        let text = text.into();
+        self.send(WindowEvent::KeyPressed { text: text.clone() });
+        self.send(WindowEvent::KeyReleased { text });
+    }
+    fn with(&self, held: &[Key], key: impl Into<SharedString>) {
+        for k in held {
+            self.send(WindowEvent::KeyPressed { text: (*k).into() });
+        }
+        self.key(key);
+        for k in held.iter().rev() {
+            self.send(WindowEvent::KeyReleased { text: (*k).into() });
+        }
+    }
+    fn lock_key(&self) {
+        self.with(&[Key::Control, Key::Shift], "L");
+    }
+    fn page(&self) -> DiagramPage {
+        let path = new_path();
+        self.0
+            .invoke_write_file(path.to_str().unwrap().into(), true);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        DiagramSession::from_drawio(&bytes).unwrap().pages()[0].clone()
+    }
+    fn said(&self) -> String {
+        self.0
+            .get_selection_text()
+            .replace(['\u{2068}', '\u{2069}'], "")
+    }
+    fn find(&self, label: &str) -> Option<ElementHandle> {
+        ElementHandle::find_by_accessible_label(&self.0, label)
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Button) && e.size().width > 0.)
+    }
+    fn button(&self, label: &str) {
+        self.find(label)
+            .unwrap_or_else(|| panic!("no button {label}"))
+            .invoke_accessible_default_action();
+        assert_eq!(self.0.get_error(), "");
+    }
+}
+
+fn shape<'a>(p: &'a DiagramPage, label: &str) -> &'a DiagramNode {
+    p.nodes.iter().find(|n| n.label == label).unwrap()
+}
+
+#[test]
+fn a_locked_shape_can_be_picked_only_to_unlock_it() {
+    let hand = Hand::new(false);
+    hand.click(FIXED);
+    let s = hand.0.get_selection();
+    assert!(!s.node && !s.edge && s.locked == 1);
+    assert_eq!(hand.0.get_boxes().row_count(), 1);
+    assert_eq!(hand.said(), "Locked shape «Fixed»");
+    // Neither the pointer nor the keys change it.
+    let before = shape(&hand.page(), "Fixed").bounds;
+    hand.key(Key::RightArrow);
+    hand.key(Key::Delete);
+    hand.drag(FIXED, (FIXED.0 + 60., FIXED.1 + 60.));
+    assert_eq!(shape(&hand.page(), "Fixed").bounds, before);
+    assert_eq!(hand.0.get_boxes().row_count(), 0, "drawn across it");
+
+    hand.click(FIXED);
+    hand.button("Unlock");
+    assert!(hand.0.get_selection().node, "ready to be changed");
+    assert_eq!(hand.said(), "Shape «Fixed»");
+    hand.drag(FIXED, (FIXED.0, FIXED.1 + 60.));
+    let p = hand.page();
+    assert!(shape(&p, "Fixed").bounds.y > before.y && !p.has_locked());
+}
+
+#[test]
+fn shapes_and_lines_are_locked_and_unlocked_with_the_keyboard() {
+    let hand = Hand::new(false);
+    hand.click(A);
+    hand.lock_key();
+    assert_eq!(hand.said(), "Locked shape «A»");
+    assert!(shape(&hand.page(), "A").locked);
+    hand.lock_key();
+    assert_eq!(hand.said(), "Shape «A»");
+    assert!(!shape(&hand.page(), "A").locked);
+
+    hand.click(LINE);
+    assert!(hand.0.get_selection().edge);
+    hand.lock_key();
+    assert_eq!(hand.said(), "Locked connector");
+    assert!(hand.page().edges[0].locked);
+    hand.click(A);
+    hand.click(LINE);
+    assert_eq!(hand.0.get_selection().locked, 2);
+    hand.lock_key();
+    assert!(hand.0.get_selection().edge && !hand.page().edges[0].locked);
+
+    // Tab gets to what is locked, last of all.
+    hand.click(A);
+    let mut walked = Vec::new();
+    for _ in 0..12 {
+        hand.key(Key::Tab);
+        walked.push(hand.said());
+        if hand.said().starts_with("Locked") {
+            break;
+        }
+    }
+    assert_eq!(walked.last().unwrap(), "Locked shape «Fixed»", "{walked:?}");
+    hand.lock_key();
+    assert!(!hand.page().has_locked());
+    assert!(!hand.0.get_has_locked());
+}
+
+#[test]
+fn everything_locked_is_unlocked_at_once() {
+    let hand = Hand::new(false);
+    hand.click(A);
+    hand.lock_key();
+    hand.key(Key::Escape);
+    assert_eq!(hand.0.get_boxes().row_count(), 0);
+    hand.button("Unlock all");
+    assert_eq!(hand.said(), "2 shapes selected");
+    assert!(!hand.page().has_locked() && hand.find("Unlock all").is_none());
+}
+
+#[test]
+fn hidden_shapes_are_shown_again() {
+    let hand = Hand::new(false);
+    hand.click((680., 340.));
+    assert!(!hand.0.get_selection().node, "it is not seen");
+    hand.button("Show hidden shapes");
+    assert_eq!(hand.said(), "Shape «Gone»");
+    assert!(!hand.0.get_has_hidden());
+    hand.button("Hide");
+    assert!(hand.0.get_has_hidden() && !hand.0.get_selection().node);
+    assert!(shape(&hand.page(), "Gone").state.hidden);
+}
+
+#[test]
+fn a_container_folds_to_its_title_and_opens_again() {
+    let hand = Hand::new(false);
+    hand.click(TITLE);
+    let s = hand.0.get_selection();
+    assert!(s.can_fold && !s.folded);
+    hand.with(&[Key::Control], Key::Home);
+    assert_eq!(hand.said(), "Shape «Box», folded");
+    let folded = hand.page();
+    assert_eq!(shape(&folded, "Box").bounds.h, 30.);
+    // What is in it cannot be picked.
+    hand.click((140., 400.));
+    assert!(!hand.0.get_selection().node);
+    hand.click(TITLE);
+    hand.with(&[Key::Control], Key::End);
+    assert_eq!(hand.said(), "Shape «Box»");
+    assert_eq!(shape(&hand.page(), "Box").bounds.h, 200.);
+    hand.button("Fold");
+    hand.button("Unfold");
+    hand.click(A);
+    assert!(!hand.0.get_selection().can_fold && hand.find("Fold").is_none());
+}
+
+#[test]
+fn the_words_are_arabic_from_right_to_left() {
+    let hand = Hand::new(true);
+    hand.click(FIXED);
+    assert_eq!(hand.said(), "شكل مقفل «Fixed»");
+    hand.button("إلغاء القفل");
+    hand.button("قفل");
+    hand.key(Key::Escape);
+    hand.button("إلغاء قفل الكل");
+    hand.button("إخفاء");
+    hand.button("إظهار الأشكال المخفية");
+    hand.click(TITLE);
+    hand.button("طي");
+    assert_eq!(hand.said(), "شكل «Box»، مطوي");
+    hand.button("توسيع");
+}

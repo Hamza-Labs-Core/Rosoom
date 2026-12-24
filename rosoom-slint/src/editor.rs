@@ -39,6 +39,7 @@ mod picture;
 mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
+mod state;
 mod table;
 #[path = "templates.rs"]
 mod templates;
@@ -203,6 +204,8 @@ struct Cursor {
     edge: Option<u64>,
     /// The other selected connectors.
     more: Vec<u64>,
+    /// Locked shapes and lines that were picked, to unlock them.
+    fixed: Vec<u64>,
     /// The selected label of `edge`: its own, or the one with that number.
     label: Option<Option<u64>>,
     /// The label being dragged, and the one being written.
@@ -712,23 +715,16 @@ impl Editor {
         };
         self.page = target_page;
         let page = &self.session.pages()[self.page];
-        self.cursor.nodes.retain(|id| {
-            page.nodes
-                .iter()
-                .any(|n| n.id == *id && page.layers[n.layer].editable())
-        });
-        let open: std::collections::HashSet<_> = page
-            .edges
-            .iter()
-            .filter(|e| page.layers[e.layer].editable())
-            .map(|e| e.id)
-            .collect();
+        page.retain_open(&mut self.cursor.nodes);
+        let open: std::collections::HashSet<_> = page.open_lines().into_iter().collect();
         self.cursor.more.retain(|id| open.contains(id));
         if !self.cursor.edge.is_some_and(|id| open.contains(&id)) {
             self.cursor.edge = self.cursor.more.pop();
         }
         self.check_grip();
         self.check_label();
+        self.check_fixed();
+        let fixed = self.fixed_boxes();
         let page = &self.session.pages()[self.page];
         if ui.get_page() != self.page as i32 || ui.get_layer() as usize >= page.layers.len() {
             ui.set_layer(0);
@@ -789,6 +785,9 @@ impl Editor {
         selection.can_turn = turns > 0;
         self.table_selection(&mut selection);
         self.pool_selection(&mut selection);
+        self.state_selection(&mut selection);
+        ui.set_has_hidden(page.hidden_cells() > 0);
+        ui.set_has_locked(page.has_locked());
         selection.has_table = selection.table > 0 || page.has_table(&selected);
         if members.len() > 1 {
             let first = members[0];
@@ -827,7 +826,8 @@ impl Editor {
                             n.rotation_deg
                         },
                     )
-                }),
+                })
+                .chain(fixed),
         ));
         self.show_crop(ui);
         self.show_marks(ui);
@@ -1444,6 +1444,7 @@ impl Editor {
         let scale = ui.get_scale().max(0.05);
         let tolerance = 6. / scale;
         self.cursor.marquee = None;
+        self.cursor.fixed.clear();
         self.cursor.deeper = None;
         self.cursor.others.take();
         self.cursor.duplicate = ui.get_duplicate_drag();
@@ -1523,6 +1524,9 @@ impl Editor {
         }
         if hit.is_none() && self.cursor.edge.is_none() {
             self.cursor.marquee = Some(p);
+            if !shift {
+                self.cursor.fixed = self.fixed_at(p, 3. / scale).into_iter().collect();
+            }
         }
         Ok(())
     }
@@ -1558,6 +1562,10 @@ impl Editor {
                     return Ok(());
                 }
                 if let Some((x, y)) = self.cursor.marquee.take() {
+                    if (x, y) != p {
+                        // Drawn across it, not a click on it.
+                        self.cursor.fixed.clear();
+                    }
                     let rect = Box2::new(x.min(p.0), y.min(p.1), (p.0 - x).abs(), (p.1 - y).abs());
                     let page = self.active();
                     let available: std::collections::HashSet<_> =

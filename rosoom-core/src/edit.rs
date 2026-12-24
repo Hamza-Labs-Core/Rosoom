@@ -2694,10 +2694,12 @@ impl DiagramSession {
     pub fn hit_test_node(&self, page_idx: usize, x: f32, y: f32) -> Option<u64> {
         let page = self.pages.get(page_idx)?;
         let mut hit = page.seen_at(x, y)?;
-        // A locked shape in a container that is not locked goes with that one.
+        // A locked shape in a group or a table that is not locked goes with it.
         while hit.locked {
-            let holder = hit.group_id?;
-            hit = page.nodes.iter().find(|n| n.id == holder)?;
+            hit = page.nodes.iter().find(|n| Some(n.id) == hit.group_id)?;
+            if !hit.locked && !page.is_whole(hit) {
+                return None;
+            }
         }
         Some(hit.id)
     }

@@ -157,16 +157,25 @@ impl DiagramPage {
         }
     }
 
-    /// The locked shape to unlock for this one: the outermost that is locked
-    /// itself. None for a shape in something that can be selected as a whole.
-    fn lock_of(&self, id: u64) -> Option<u64> {
+    /// Is what is in this shape picked with it?
+    pub(crate) fn is_whole(&self, holder: &DiagramNode) -> bool {
+        holder.group || self.table_part(holder.id).is_some()
+    }
+
+    /// What to unlock for this shape or line: the outermost that is locked
+    /// itself. None for one in a group or a table that is not locked.
+    pub fn lock_of(&self, id: u64) -> Option<u64> {
+        if let Some(e) = self.edges.iter().find(|e| e.id == id) {
+            let around = e.group_id.and_then(|id| self.lock_of(id));
+            return around.or(e.state.locked.then_some(id));
+        }
         let mut found = None;
         let mut next = Some(id);
         for _ in 0..=64 {
             let Some(id) = next else { return found };
             let n = self.nodes.iter().find(|n| n.id == id)?;
             if !n.locked {
-                return None;
+                return found.filter(|_| !self.is_whole(n));
             }
             if n.state.locked {
                 found = Some(id);
@@ -195,6 +204,54 @@ impl DiagramPage {
     /// The locked shape at this place, if it is the topmost there.
     pub fn locked_at(&self, x: f32, y: f32) -> Option<u64> {
         self.lock_of(self.seen_at(x, y)?.id)
+    }
+
+    /// The shapes and lines that are locked themselves and seen.
+    pub fn locked_cells(&self) -> Vec<u64> {
+        let hidden = self.hidden();
+        let open = |layer: usize| self.layers[layer].editable();
+        let shapes = self
+            .nodes
+            .iter()
+            .filter(|n| n.state.locked && open(n.layer) && !hidden.contains(&n.id))
+            .map(|n| n.id);
+        let lines = self
+            .edges
+            .iter()
+            .filter(|e| e.state.locked && open(e.layer) && !e.hidden(&hidden))
+            .map(|e| e.id);
+        shapes.chain(lines).collect()
+    }
+
+    /// Is anything locked that can be unlocked?
+    pub fn has_locked(&self) -> bool {
+        (self.nodes.iter().any(|n| n.state.locked) || self.edges.iter().any(|e| e.state.locked))
+            && !self.locked_cells().is_empty()
+    }
+
+    /// The lines that are seen and can be changed.
+    pub fn open_lines(&self) -> Vec<u64> {
+        let hidden = self.hidden();
+        self.edges
+            .iter()
+            .filter(|e| !e.locked && self.layers[e.layer].editable() && !e.hidden(&hidden))
+            .map(|e| e.id)
+            .collect()
+    }
+
+    /// Keep only the shapes that are seen and can be changed.
+    pub fn retain_open(&self, ids: &mut Vec<u64>) {
+        if ids.is_empty() {
+            return;
+        }
+        let hidden = self.hidden();
+        let open: HashSet<u64> = self
+            .nodes
+            .iter()
+            .filter(|n| !n.locked && self.layers[n.layer].editable() && !hidden.contains(&n.id))
+            .map(|n| n.id)
+            .collect();
+        ids.retain(|id| open.contains(id));
     }
 
     /// How many shapes and lines are hidden on their own, not with their layer.
