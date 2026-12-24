@@ -202,10 +202,11 @@ fn what_is_in_a_locked_shape_is_locked_with_it() {
 
     // In a group, the group is picked.
     let mut s = open(&file(&[
-        shape("group", "1", "", "group;", [40, 40, 300, 200]),
+        r#"<mxCell id="group" value="" style="group" vertex="1" connectable="0" parent="1"><mxGeometry x="40" y="40" width="300" height="200" as="geometry"/></mxCell>"#.into(),
         shape("step", "group", "", LOCK, [20, 60, 100, 60]),
     ]));
     let (group, step) = (s.pages()[0].nodes[0].id, id(&s, "step"));
+    assert!(s.pages()[0].nodes[0].group);
     assert_eq!(s.hit_test_node(0, 100., 130.), Some(group));
     assert_eq!(s.pages()[0].locked_at(100., 130.), None);
     assert_eq!(s.pages()[0].locked_cells(), [step]);
