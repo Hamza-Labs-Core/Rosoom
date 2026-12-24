@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The colors and lines that shapes of a Visio drawing take from its theme.
+//! The theme here is written for these tests. The last test compares with what
+//! Visio itself saved.
+use rosoom_core::*;
+
+#[path = "support/vsdx.rs"]
+mod vsdx;
+use vsdx::{BOX, Drawing, cells, outline, shape};
+
+type Cells<'a> = &'a [(&'a str, &'a str)];
+
+/// Two variants of the colors. The second has one color for everything.
+const THEME: &str = "<a:theme xmlns:a='a' xmlns:vt='vt'><a:themeElements>
+<a:clrScheme name='Test'>
+  <a:dk1><a:sysClr val='windowText' lastClr='101010'/></a:dk1>
+  <a:lt1><a:srgbClr val='FEFFFF'/></a:lt1>
+  <a:dk2><a:srgbClr val='202020'/></a:dk2><a:lt2><a:srgbClr val='E0E0E0'/></a:lt2>
+  <a:accent1><a:srgbClr val='5B9BD5'/></a:accent1><a:accent2><a:srgbClr val='0F766E'/></a:accent2>
+  <a:accent3><a:srgbClr val='A5A5A5'/></a:accent3><a:accent4><a:srgbClr val='B45309'/></a:accent4>
+  <a:accent5><a:srgbClr val='1D4ED8'/></a:accent5><a:accent6><a:srgbClr val='15803D'/></a:accent6>
+  <a:extLst>
+    <a:ext><vt:bkgnd><a:srgbClr val='FFFFFF'/></vt:bkgnd></a:ext>
+    <a:ext><vt:variationClrSchemeLst>
+      <vt:variationClrScheme><vt:varColor1><a:srgbClr val='110000'/></vt:varColor1><vt:varColor2><a:srgbClr val='220000'/></vt:varColor2><vt:varColor3><a:srgbClr val='330000'/></vt:varColor3></vt:variationClrScheme>
+      <vt:variationClrScheme monotone='1'><vt:varColor1><a:srgbClr val='001100'/></vt:varColor1><vt:varColor2><a:srgbClr val='002200'/></vt:varColor2></vt:variationClrScheme>
+    </vt:variationClrSchemeLst></a:ext>
+    <a:ext><vt:schemeID schemeEnum='33' schemeGUID='x'/></a:ext>
+  </a:extLst>
+</a:clrScheme>
+<a:fmtScheme name='Test'>
+  <a:fillStyleLst>
+    <a:solidFill><a:schemeClr val='phClr'/></a:solidFill>
+    <a:gradFill><a:gsLst><a:gs pos='0'><a:schemeClr val='phClr'/></a:gs><a:gs pos='100000'><a:schemeClr val='phClr'><a:shade val='50000'/></a:schemeClr></a:gs></a:gsLst><a:lin ang='5400000' scaled='0'/></a:gradFill>
+    <a:solidFill><a:schemeClr val='phClr'><a:shade val='75000'/></a:schemeClr></a:solidFill>
+    <a:noFill/>
+  </a:fillStyleLst>
+  <a:lnStyleLst>
+    <a:ln w='12700'><a:solidFill><a:schemeClr val='phClr'><a:shade val='50000'/></a:schemeClr></a:solidFill></a:ln>
+    <a:ln w='25400'><a:solidFill><a:schemeClr val='phClr'/></a:solidFill></a:ln>
+    <a:ln w='25400'><a:noFill/></a:ln>
+  </a:lnStyleLst>
+</a:fmtScheme>
+<a:extLst>
+  <a:ext><vt:fmtConnectorScheme><a:lnStyleLst><a:ln w='38100'><a:solidFill><a:schemeClr val='phClr'/></a:solidFill></a:ln></a:lnStyleLst></vt:fmtConnectorScheme></a:ext>
+  <a:ext><vt:lineStyles>
+    <vt:fmtConnectorSchemeLineStyles><vt:lineStyle/><vt:lineStyle><vt:lineEx rndg='0' start='0' startSize='2' end='5' endSize='4' pattern='1'/></vt:lineStyle></vt:fmtConnectorSchemeLineStyles>
+    <vt:fmtSchemeLineStyles><vt:lineStyle/><vt:lineStyle><vt:lineEx rndg='0' pattern='1'/></vt:lineStyle><vt:lineStyle><vt:lineEx rndg='0.25' pattern='2'/></vt:lineStyle><vt:lineStyle/></vt:fmtSchemeLineStyles>
+  </vt:lineStyles></a:ext>
+  <a:ext><vt:fontStylesGroup>
+    <vt:connectorFontStyles><vt:fontProps style='0'><vt:color><a:schemeClr val='dk1'/></vt:color></vt:fontProps></vt:connectorFontStyles>
+    <vt:fontStyles><vt:fontProps style='0'><vt:color><a:schemeClr val='lt1'/></vt:color></vt:fontProps><vt:fontProps style='1'><vt:color><a:schemeClr val='phClr'/></vt:color></vt:fontProps></vt:fontStyles>
+  </vt:fontStylesGroup></a:ext>
+  <a:ext><vt:variationStyleSchemeLst>
+    <vt:variationStyleScheme><vt:varStyle fillIdx='1' lineIdx='1' effectIdx='1' fontIdx='1'/><vt:varStyle fillIdx='3' lineIdx='2' effectIdx='1' fontIdx='2'/></vt:variationStyleScheme>
+    <vt:variationStyleScheme><vt:varStyle fillIdx='3' lineIdx='2' effectIdx='1' fontIdx='2'/></vt:variationStyleScheme>
+  </vt:variationStyleSchemeLst></a:ext>
+  <a:ext><vt:fmtSchemeEx><vt:schemeID schemeEnum='33' schemeGUID='x'/></vt:fmtSchemeEx></a:ext>
+  <a:ext><vt:fmtConnectorSchemeEx><vt:schemeID schemeEnum='33' schemeGUID='x'/></vt:fmtConnectorSchemeEx></a:ext>
+</a:extLst>
+</a:themeElements></a:theme>";
+
+const BLUE: Color = [0x5B, 0x9B, 0xD5, 255];
+/// Three quarters and half of its light. Visio writes the same numbers.
+const DARKER: Color = [0x4F, 0x88, 0xBB, 255];
+const DARKEST: Color = [0x41, 0x71, 0x9C, 255];
+
+/// A page, a group or a shape with the theme.
+const IN_THEME: Cells = &[
+    ("ColorSchemeIndex", "33"),
+    ("EffectSchemeIndex", "33"),
+    ("ConnectorSchemeIndex", "33"),
+];
+/// The style sheets that everything here is based on, as Visio has them.
+fn styles() -> String {
+    let plain = cells(&[
+        ("LineWeight", "0.01041666666666667"),
+        ("LineColor", "0"),
+        ("LinePattern", "1"),
+        ("FillForegnd", "1"),
+        ("FillPattern", "1"),
+        ("FillGradientEnabled", "0"),
+        ("BeginArrow", "0"),
+        ("EndArrow", "0"),
+    ]);
+    let themed = [
+        "LineWeight",
+        "LineColor",
+        "LinePattern",
+        "Rounding",
+        "BeginArrow",
+        "EndArrow",
+        "EndArrowSize",
+        "FillForegnd",
+        "FillPattern",
+        "FillGradientEnabled",
+        "FillGradientDir",
+        "FillGradientAngle",
+    ]
+    .map(|name| (name, "Themed"));
+    let stops: String = (0..10)
+        .map(|at| {
+            let stop = ["GradientStopColor", "GradientStopPosition"].map(|name| (name, "Themed"));
+            format!("<Row IX='{at}'>{}</Row>", cells(&stop))
+        })
+        .collect();
+    let letters = cells(&[("Color", "Themed"), ("Style", "Themed")]);
+    let base = "LineStyle='0' FillStyle='0' TextStyle='0'";
+    let next = "LineStyle='6' FillStyle='6' TextStyle='6'";
+    format!(
+        "<StyleSheet ID='0' NameU='No Style'>{plain}</StyleSheet>
+        <StyleSheet ID='6' NameU='Theme' {base}>{}<Section N='FillGradient'>{stops}</Section><Section N='Character'><Row IX='0'>{letters}</Row></Section></StyleSheet>
+        <StyleSheet ID='7' NameU='Connector' {next}/>",
+        cells(&themed)
+    )
+}
+fn drawing(sheet: Cells, shapes: &str) -> Drawing {
+    let size = cells(&[("PageWidth", "10"), ("PageHeight", "10")]);
+    let sheet = size + &cells(sheet);
+    let mut drawing = Drawing::default().page("ID='0' Name='Plan'", &sheet, shapes);
+    drawing.styles = styles();
+    drawing.theme = THEME.into();
+    drawing
+}
+fn items(drawing: &Drawing) -> Vec<Item> {
+    let doc = parse(&drawing.write()).unwrap();
+    assert_eq!(doc.unshown, [], "something is left out");
+    doc.pages[0].items.clone()
+}
+/// A box of 2 by 1 inches in the middle of the page, from pixel 384, 432 to
+/// 576, 528.
+fn themed_box(own: Cells, more: &str) -> String {
+    shape(
+        "ID='1' LineStyle='6' FillStyle='6' TextStyle='6'",
+        (5., 5.),
+        (2., 1.),
+        &(cells(own) + &outline(0, &[], BOX) + more),
+    )
+}
+fn first(items: &[Item]) -> &Shape {
+    items
+        .iter()
+        .find_map(|item| match item {
+            Item::Shape(shape) => Some(shape),
+            _ => None,
+        })
+        .unwrap()
+}
+fn drawn(sheet: Cells, own: Cells) -> Shape {
+    first(&items(&drawing(sheet, &themed_box(own, "")))).clone()
+}
+fn written(sheet: Cells, own: Cells) -> TextBox {
+    let items = items(&drawing(sheet, &themed_box(own, "<Text>Order</Text>")));
+    let found = items.iter().find_map(|item| match item {
+        Item::Text(text) => Some(text.clone()),
+        _ => None,
+    });
+    found.unwrap()
+}
+fn near(a: (f32, f32), b: (f32, f32)) -> bool {
+    (a.0 - b.0).hypot(a.1 - b.1) < 0.05
+}
+
+#[test]
+fn each_number_of_a_quick_style_has_its_color() {
+    for (number, color) in [
+        ("0", [16, 16, 16, 255]),
+        ("1", [254, 255, 255, 255]),
+        ("2", BLUE),
+        ("3", [0x0F, 0x76, 0x6E, 255]),
+        ("7", [0x15, 0x80, 0x3D, 255]),
+        ("8", [255; 4]),
+        ("100", [0x11, 0, 0, 255]),
+        ("102", [0x33, 0, 0, 255]),
+    ] {
+        let own = [
+            ("QuickStyleFillColor", number),
+            ("QuickStyleFillMatrix", "1"),
+        ];
+        let fill = drawn(IN_THEME, &own).fill;
+        assert_eq!(fill, Some(Fill::Solid(color)), "{number}");
+    }
+    // The second variant of the page has one color for all of them.
+    let sheet = [IN_THEME, &[("VariationColorIndex", "1")]].concat();
+    let own = [
+        ("QuickStyleFillColor", "101"),
+        ("QuickStyleFillMatrix", "1"),
+    ];
+    let fill = drawn(&sheet, &own).fill;
+    assert_eq!(fill, Some(Fill::Solid([0, 0x11, 0, 255])));
+}
+
+#[test]
+fn a_look_changes_the_color_and_a_variant_picks_the_look() {
+    let fill = |sheet: Cells, matrix: &str| {
+        let own = [
+            ("QuickStyleFillColor", "2"),
+            ("QuickStyleFillMatrix", matrix),
+        ];
+        drawn(sheet, &own).fill
+    };
+    assert_eq!(fill(IN_THEME, "1"), Some(Fill::Solid(BLUE)));
+    assert_eq!(fill(IN_THEME, "3"), Some(Fill::Solid(DARKER)));
+    assert_eq!(fill(IN_THEME, "4"), None);
+    assert_eq!(fill(IN_THEME, "100"), Some(Fill::Solid(BLUE)));
+    assert_eq!(fill(IN_THEME, "101"), Some(Fill::Solid(DARKER)));
+    let other = [IN_THEME, &[("VariationStyleIndex", "1")]].concat();
+    assert_eq!(fill(&other, "100"), Some(Fill::Solid(DARKER)));
+}
+
+#[test]
+fn what_a_shape_says_itself_stays() {
+    let own = [
+        ("FillForegnd", "#123456"),
+        ("LineColor", "2"),
+        ("LineWeight", "0.03125"),
+        ("QuickStyleFillColor", "2"),
+        ("QuickStyleFillMatrix", "1"),
+    ];
+    let shape = drawn(IN_THEME, &own);
+    assert_eq!(shape.fill, Some(Fill::Solid([0x12, 0x34, 0x56, 255])));
+    let stroke = shape.stroke.unwrap();
+    assert_eq!((stroke.color, stroke.width), ([255, 0, 0, 255], 3.));
+}
+
+#[test]
+fn a_group_gives_its_theme_to_the_shapes_in_it() {
+    let quick: Cells = &[("QuickStyleFillColor", "2"), ("QuickStyleFillMatrix", "1")];
+    let fill = |page: Cells, group: Cells, own: Cells| {
+        let inside = themed_box(&[quick, own].concat(), "");
+        let group = shape(
+            "ID='9' Type='Group'",
+            (5., 5.),
+            (10., 10.),
+            &format!("{}<Shapes>{inside}</Shapes>", cells(group)),
+        );
+        let items = items(&drawing(page, &group));
+        first(&items).fill.clone()
+    };
+    let outside: Cells = &[
+        ("ColorSchemeIndex", "65534"),
+        ("EffectSchemeIndex", "65534"),
+    ];
+    let none: Cells = &[("ColorSchemeIndex", "0"), ("EffectSchemeIndex", "0")];
+    let (blue, white) = (Some(Fill::Solid(BLUE)), Some(Fill::Solid([255; 4])));
+    assert_eq!(fill(&[], IN_THEME, &[]), blue);
+    assert_eq!(fill(&[], IN_THEME, outside), blue);
+    assert_eq!(fill(IN_THEME, outside, outside), blue);
+    assert_eq!(fill(IN_THEME, &[], none), white);
+    assert_eq!(fill(&[], &[], &[]), white);
+}
+
+#[test]
+fn lines_take_their_look_too() {
+    let own = [
+        ("QuickStyleLineColor", "2"),
+        ("QuickStyleLineMatrix", "1"),
+        ("QuickStyleFillMatrix", "1"),
+    ];
+    let stroke = drawn(IN_THEME, &own).stroke.unwrap();
+    assert_eq!(stroke.color, DARKEST);
+    assert!((stroke.width - 4. / 3.).abs() < 0.001, "{}", stroke.width);
+    assert!(stroke.dash.is_empty());
+
+    let own = [("QuickStyleLineColor", "2"), ("QuickStyleLineMatrix", "2")];
+    let shape = drawn(IN_THEME, &own);
+    let stroke = shape.stroke.unwrap();
+    assert_eq!(stroke.color, BLUE);
+    assert_eq!(stroke.dash.len(), 2);
+    assert!(stroke.dash[0] > stroke.dash[1]);
+    // Its corners are round.
+    let corner = usvg::tiny_skia_path::Point::from_xy(384., 432.);
+    assert!(shape.path.points().iter().all(|p| *p != corner));
+
+    let own = [("QuickStyleLineColor", "2"), ("QuickStyleLineMatrix", "3")];
+    assert_eq!(drawn(IN_THEME, &own).stroke, None);
+}
+
+/// A line from one side of the page to the other.
+fn line(style: u32, own: Cells) -> Stroke {
+    let ends = cells(&[
+        ("BeginX", "3"),
+        ("BeginY", "5"),
+        ("EndX", "7"),
+        ("EndY", "5"),
+        ("QuickStyleLineColor", "2"),
+        ("QuickStyleLineMatrix", "1"),
+    ]);
+    let rows = [("MoveTo", &["0", "0"][..]), ("LineTo", &["4", "0"][..])];
+    let xml = shape(
+        &format!("ID='1' LineStyle='{style}' FillStyle='6' TextStyle='6'"),
+        (5., 5.),
+        (4., 0.),
+        &(ends + &cells(own) + &outline(0, &[("NoFill", "1")], &rows)),
+    );
+    let items = items(&drawing(IN_THEME, &xml));
+    let found = items.iter().find_map(|item| match item {
+        Item::Connector { stroke, .. } => Some(stroke.clone()),
+        _ => None,
+    });
+    found.unwrap()
+}
+
+#[test]
+fn connectors_have_looks_of_their_own() {
+    let connector = line(7, &[]);
+    assert_eq!((connector.color, connector.width), (BLUE, 4.));
+    assert!(connector.end_arrow && !connector.start_arrow);
+    assert_eq!(connector.end_kind, Arrow::Classic);
+    assert_eq!(connector.end_size, Some(12.));
+    let shape = line(6, &[]);
+    assert_eq!(shape.color, DARKEST);
+    assert!(!shape.end_arrow);
+    // The cell for it counts more than the style sheet.
+    assert_eq!(line(6, &[("QuickStyleType", "3")]), connector);
+    assert_eq!(line(7, &[("QuickStyleType", "2")]), shape);
+}
+
+#[test]
+fn arrowheads_and_dashes_look_as_in_visio() {
+    for (number, kind, fill) in [
+        ("1", Arrow::Open, false),
+        ("4", Arrow::Triangle, true),
+        ("5", Arrow::Classic, true),
+        ("10", Arrow::Oval, true),
+        ("20", Arrow::Oval, false),
+        ("22", Arrow::Diamond, false),
+        ("29", Arrow::ErZeroToMany, true),
+    ] {
+        let own = [("BeginArrow", number), ("EndArrow", "0")];
+        let stroke = line(7, &own);
+        assert!(stroke.start_arrow && !stroke.end_arrow);
+        assert_eq!((stroke.start_kind, stroke.start_fill), (kind, fill));
+    }
+    let dashes = |number: &str| line(7, &[("LinePattern", number)]).dash.len();
+    assert_eq!(["1", "2", "3", "4", "5"].map(dashes), [0, 2, 2, 4, 6]);
+}
+
+#[test]
+fn text_takes_its_color_and_stays_readable() {
+    let text = |matrix: &str, more: Cells| {
+        let own = [
+            ("QuickStyleFontColor", "2"),
+            ("QuickStyleFontMatrix", matrix),
+            ("QuickStyleFillColor", "2"),
+            ("QuickStyleFillMatrix", "3"),
+        ];
+        written(IN_THEME, &[&own[..], more].concat())
+    };
+    let light = text("1", &[]);
+    assert_eq!((light.color, light.bold), ([254, 255, 255, 255], false));
+    let bold = text("2", &[]);
+    assert_eq!((bold.color, bold.bold), (BLUE, true));
+    // White letters without a fill: the shape asks for a color that can be
+    // read on the page, and its fill is the one that stands out most.
+    let bare = [("FillPattern", "0"), ("QuickStyleVariation", "2")];
+    let changed = text("1", &bare).color;
+    assert_ne!(changed, light.color);
+    let [r, g, b, _] = changed.map(u32::from);
+    assert!(r + g + b < 3 * 200, "{changed:?}");
+}
+
+fn linear(shape: &Shape) -> ((f32, f32), (f32, f32), Vec<Color>) {
+    match &shape.fill {
+        Some(Fill::Linear { start, end, stops }) => (
+            *start,
+            *end,
+            stops.iter().map(|(_, color)| *color).collect(),
+        ),
+        other => panic!("no gradient: {other:?}"),
+    }
+}
+
+#[test]
+fn gradients_go_the_way_that_the_file_says() {
+    // From the theme: down, and half as light at the end.
+    let own = [("QuickStyleFillColor", "2"), ("QuickStyleFillMatrix", "2")];
+    let (start, end, colors) = linear(&drawn(IN_THEME, &own));
+    assert!(near(start, (480., 432.)) && near(end, (480., 528.)));
+    assert_eq!(colors, [BLUE, DARKEST]);
+
+    let stops = "<Section N='FillGradient'>
+        <Row IX='0'><Cell N='GradientStopColor' V='#110000'/><Cell N='GradientStopPosition' V='0'/></Row>
+        <Row IX='1'><Cell N='GradientStopColor' V='#220000'/><Cell N='GradientStopPosition' V='0.25'/></Row>
+        <Row IX='2'><Cell N='GradientStopColor' V='#330000'/><Cell N='GradientStopPosition' V='1'/></Row>
+        </Section>";
+    let own_stops = |way: Cells| {
+        let on: Cells = &[("FillGradientEnabled", "1")];
+        let xml = themed_box(&[on, way].concat(), stops);
+        first(&items(&drawing(&[], &xml))).clone()
+    };
+    // To the right, and clockwise from there.
+    let right = own_stops(&[("FillGradientDir", "0"), ("FillGradientAngle", "0")]);
+    let (start, end, colors) = linear(&right);
+    assert!(near(start, (384., 480.)) && near(end, (576., 480.)));
+    assert_eq!(colors.len(), 3);
+    let down = own_stops(&[
+        ("FillGradientDir", "0"),
+        ("FillGradientAngle", "1.5707963267949"),
+    ]);
+    let (start, end, _) = linear(&down);
+    assert!(near(start, (480., 432.)) && near(end, (480., 528.)));
+    // Around the middle, and around the top left corner.
+    for (number, middle, wide) in [("3", (480., 480.), 107.33), ("7", (384., 432.), 214.66)] {
+        let shape = own_stops(&[("FillGradientDir", number)]);
+        let Some(Fill::Radial { center, radius, .. }) = shape.fill else {
+            panic!("not round: {:?}", shape.fill);
+        };
+        assert!(near(center, middle), "{number}: {center:?}");
+        assert!((radius - wide).abs() < 0.1, "{number}: {radius}");
+    }
+}
+
+#[test]
+fn old_fill_patterns_can_be_gradients() {
+    let own = |pattern| {
+        [
+            ("FillPattern", pattern),
+            ("FillGradientEnabled", "0"),
+            ("FillForegnd", "#110000"),
+            ("FillBkgnd", "#330000"),
+        ]
+    };
+    let (front, back) = ([0x11, 0, 0, 255], [0x33, 0, 0, 255]);
+    let (start, end, colors) = linear(&drawn(&[], &own("28")));
+    assert!(near(start, (480., 432.)) && near(end, (480., 528.)));
+    assert_eq!(colors, [front, back]);
+    let (_, _, colors) = linear(&drawn(&[], &own("26")));
+    assert_eq!(colors, [back, front, back]);
+}
+
+#[test]
+fn a_theme_that_is_not_there_is_named_once() {
+    let own = [("QuickStyleFillColor", "2"), ("QuickStyleFillMatrix", "1")];
+    let two = themed_box(&own, "") + &themed_box(&own, "");
+    let mut drawing = drawing(IN_THEME, &two);
+    let missing = Unshown {
+        page: 0,
+        part: Part::Theme,
+        name: String::new(),
+    };
+    let other = THEME.replace("schemeEnum='33'", "schemeEnum='34'");
+    for theme in ["", "<a:theme", "<theme/>", other.as_str()] {
+        drawing.theme = theme.into();
+        let doc = parse(&drawing.write()).unwrap();
+        assert_eq!(doc.unshown, std::slice::from_ref(&missing), "{theme:.40}");
+        assert_eq!(doc.pages[0].items.len(), 2);
+        let fill = &first(&doc.pages[0].items).fill;
+        assert_eq!(*fill, Some(Fill::Solid([255; 4])));
+    }
+    // One without a number can only be the right one.
+    drawing.theme = THEME.replace("schemeEnum='33'", "");
+    assert_eq!(first(&items(&drawing)).fill, Some(Fill::Solid(BLUE)));
+}
+
+/// The colors that Visio has written into the file or shows in its preview.
+#[test]
+fn a_drawing_from_visio_has_the_colors_of_its_theme() {
+    fn add(items: &[Item], shapes: &mut Vec<Shape>, texts: &mut Vec<(String, Color)>) {
+        for item in items {
+            match item {
+                Item::Shape(shape) => shapes.push(shape.clone()),
+                Item::Text(text) => texts.push((text.text.trim().into(), text.color)),
+                Item::Group { items, .. } => add(items, shapes, texts),
+                _ => {}
+            }
+        }
+    }
+    let doc = parse(include_bytes!("data/visio/title-and-star.vsdx")).unwrap();
+    let (mut shapes, mut texts) = (vec![], vec![]);
+    add(&doc.pages[0].items, &mut shapes, &mut texts);
+    let looks: Vec<_> = shapes
+        .iter()
+        .map(|s| (s.fill.clone(), s.stroke.as_ref().map(|s| s.color)))
+        .collect();
+    let has = |fill: Color, line: Color| looks.contains(&(Some(Fill::Solid(fill)), Some(line)));
+    assert!(has(BLUE, [0xC8, 0xC8, 0xC8, 255]), "the star: {looks:?}");
+    assert!(has([255; 4], DARKEST), "the frame: {looks:?}");
+    let headed = looks.iter().any(|l| l.0 == Some(Fill::Solid(DARKER)));
+    assert!(headed, "the heading: {looks:?}");
+    let color = |words: &str| texts.iter().find(|t| t.0.starts_with(words)).unwrap().1;
+    assert_eq!(color("test"), [254, 255, 255, 255]);
+    assert_eq!(color("This is a test"), BLUE);
+    assert_eq!(color("Nothing fancy"), BLUE);
+}
