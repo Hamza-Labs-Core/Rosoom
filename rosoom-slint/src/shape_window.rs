@@ -157,13 +157,17 @@ impl Editor {
             b.x = x - b.w / 2.;
             b.y = y - b.h / 2.;
         }
-        let id = self.session.insert_panel_node(
-            self.page,
-            ui.get_layer() as usize,
-            &Row::Shape(entry),
-            b,
-            "",
-        )?;
+        let id = if key == "table" {
+            self.place_table(ui, b)?
+        } else {
+            self.session.insert_panel_node(
+                self.page,
+                ui.get_layer() as usize,
+                &Row::Shape(entry),
+                b,
+                "",
+            )?
+        };
         self.cursor = Cursor {
             nodes: vec![id],
             ..Default::default()

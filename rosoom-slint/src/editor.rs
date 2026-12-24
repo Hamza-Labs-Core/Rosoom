@@ -38,6 +38,7 @@ mod picture;
 mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
+mod table;
 #[path = "templates.rs"]
 mod templates;
 
@@ -204,6 +205,8 @@ struct Cursor {
     /// The picture being cropped.
     crop: Option<picture::Cropping>,
     marquee: Option<Point>,
+    /// The part of a table that a click without a drag selects.
+    deeper: Option<u64>,
     duplicate: bool,
 }
 
@@ -726,6 +729,7 @@ impl Editor {
         selection.can_match = sized > 1;
         selection.can_flip = flips > 0;
         selection.can_turn = turns > 0;
+        self.table_selection(&mut selection);
         if members.len() > 1 {
             let first = members[0];
             selection.multiple = true;
@@ -1106,6 +1110,7 @@ impl Editor {
                 }
                 self.cursor = Cursor::default();
             }
+            RowAdd | RowRemove | RowUp | RowDown => return self.row_command(cmd),
             Front | Forward | Backward | Back => {
                 let order = match cmd {
                     Front => Order::Front,
@@ -1362,6 +1367,7 @@ impl Editor {
         let scale = ui.get_scale().max(0.05);
         let tolerance = 6. / scale;
         self.cursor.marquee = None;
+        self.cursor.deeper = None;
         self.cursor.others.take();
         self.cursor.duplicate = ui.get_duplicate_drag();
         let hit = self.session.hit_test_node(page, p.0, p.1);
@@ -1379,9 +1385,10 @@ impl Editor {
                             .any(|t| t.is_some_and(|(id, _)| Some(id) == hit))
                 })
             });
-        let hit = hit
+        let picked = hit
             .filter(|_| line.is_none())
-            .map(|id| self.active().group_root(id));
+            .map(|id| self.table_pick(id, shift));
+        let hit = picked.map(|(id, _)| id);
         if !self.cursor.duplicate
             && self.cursor.nodes.len() == 1
             && let Some(n) = self.node()
@@ -1420,6 +1427,7 @@ impl Editor {
                     self.cursor.nodes.push(id);
                 }
                 if !shift {
+                    self.cursor.deeper = picked.and_then(|(_, deeper)| deeper);
                     let bounds = self
                         .active()
                         .visible_selection_bounds(&self.cursor.nodes)
@@ -1456,8 +1464,9 @@ impl Editor {
             }
             Gesture::Double => {
                 self.cursor.held = None;
-                if !self.bend_double(ui, p)? && !self.cursor.connecting {
-                    self.label_double(ui, p);
+                if !self.bend_double(ui, p)? && !self.cursor.connecting && !self.label_double(ui, p)
+                {
+                    self.cell_double(p);
                 }
             }
             // Answered before the drawing is synced.
@@ -1521,10 +1530,17 @@ impl Editor {
                         && self.cursor.nodes.len() > 1
                         && let Some(hit) = self.session.hit_test_node(page, p.0, p.1)
                     {
-                        self.cursor.nodes = vec![self.active().group_root(hit)];
+                        self.cursor.nodes = vec![self.table_pick(hit, true).0];
                         return Ok(());
                     }
                     let b = self.guided(ui, drag, p);
+                    if b == drag.bounds
+                        && drag.handle == (0., 0.)
+                        && let Some(part) = self.cursor.deeper.take()
+                    {
+                        self.cursor.nodes = vec![part];
+                        return Ok(());
+                    }
                     if b != drag.bounds {
                         if drag.handle == (0., 0.) {
                             let delta = (b.x - drag.bounds.x, b.y - drag.bounds.y);

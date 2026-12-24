@@ -516,6 +516,7 @@ struct StyleData {
     opacity: bool,
     border: edit::Border,
     pose: edit::Pose,
+    holds: edit::table::Holds,
 }
 #[derive(Debug)]
 struct Cached {
@@ -531,6 +532,7 @@ impl From<String> for ShapeStyle {
             opacity: raw.split(';').any(|v| v.starts_with("opacity=")),
             border: edit::Border::of(&raw),
             pose: edit::Pose::of(&raw),
+            holds: edit::table::Holds::of(&raw),
             raw,
             ..Default::default()
         }))
@@ -562,6 +564,9 @@ impl ShapeStyle {
     }
     pub(crate) fn pose(&self) -> edit::Pose {
         self.0.pose
+    }
+    pub(crate) fn holds(&self) -> edit::table::Holds {
+        self.0.holds
     }
     pub(crate) fn has_opacity(&self) -> bool {
         self.0.opacity
@@ -665,10 +670,9 @@ pub fn key(raw: &str) -> &str {
         "" | "rect" => "rectangle",
         "cylinder" => "cylinder3",
         "mxgraph.basic.star" => "star",
-        "mxgraph.er.entity"
-        | "tableRow"
-        | "mxgraph.basic.rect"
-        | "mxgraph.basic.patternFillRect" => "rectangle",
+        "mxgraph.er.entity" | "mxgraph.basic.rect" | "mxgraph.basic.patternFillRect" => "rectangle",
+        // A row draws the sides it has. The table draws the lines between them.
+        "tableRow" => "partialRectangle",
         "mxgraph.er.attribute" => "ellipse",
         "mxgraph.er.relationship" | "mxgraph.flowchart.decision" => "rhombus",
         s if s.contains('=') => "rectangle",

@@ -131,8 +131,17 @@ impl Editor {
 
     /// The shape under the pointer, or the one whose border is within reach.
     fn over(&self, p: Point, reach: f32) -> Option<&DiagramNode> {
+        // Lines go to the row of a table, not to one of its cells.
+        let held = |id: u64| {
+            let part = self.active().table_part(id);
+            self.shape(
+                part.filter(|t| t.cell.is_some())
+                    .and_then(|t| t.row)
+                    .unwrap_or(id),
+            )
+        };
         if let Some(id) = self.session.hit_test_node(self.page, p.0, p.1) {
-            return self.shape(id);
+            return held(id);
         }
         let near = self.active().nodes.iter().rev().filter_map(|n| {
             let b = rotated_aabb(n.bounds, n.rotation_deg);
@@ -145,7 +154,7 @@ impl Editor {
         });
         near.min_by(|a, b| a.0.total_cmp(&b.0))
             .filter(|(_, n, (x, y))| self.session.hit_test_node(self.page, *x, *y) == Some(n.id))
-            .map(|(_, n, _)| n)
+            .and_then(|(_, n, _)| held(n.id))
     }
 
     /// The points a connector can be fixed to, as many as fit on the screen.
@@ -994,7 +1003,12 @@ impl Editor {
     /// Shapes in reading order.
     fn in_order(&self, rtl: bool) -> Vec<u64> {
         let page = self.active();
-        let open: std::collections::HashSet<_> = page.selectable().into_iter().collect();
+        let mut open: std::collections::HashSet<_> = page.selectable().into_iter().collect();
+        if self.cursor.connecting {
+            // Lines go from row to row.
+            let tables: Vec<_> = open.iter().copied().collect();
+            open.extend(tables.into_iter().flat_map(|id| page.linkable_rows(id)));
+        }
         let mut shapes: Vec<_> = page.nodes.iter().filter(|n| open.contains(&n.id)).collect();
         shapes.sort_by(|a, b| {
             let ((ax, ay), (bx, by)) = (a.bounds.center(), b.bounds.center());
@@ -1089,6 +1103,9 @@ impl Editor {
             }
             return Ok(true);
         }
+        if let Some(done) = self.table_key(key, rtl)? {
+            return Ok(done);
+        }
         let Some((dx, dy)) = dir else {
             if matches!(key, Nav::Later | Nav::Earlier) {
                 return Ok(self.walk_grips(key == Nav::Earlier));
@@ -1149,6 +1166,9 @@ impl Editor {
                 let label = n.label.split_whitespace().collect::<Vec<_>>().join(" ");
                 if !label.is_empty() {
                     return format!("«\u{2068}{label}\u{2069}»");
+                }
+                if let Some(words) = self.row_words(id) {
+                    return format!("«\u{2068}{words}\u{2069}»");
                 }
                 (if rtl {
                     "شكل بلا تسمية"
@@ -1214,6 +1234,9 @@ impl Editor {
             } else {
                 format!("Connector from {from} to {to}")
             };
+        }
+        if let Some(text) = self.describe_part(rtl) {
+            return text;
         }
         match self.cursor.nodes[..] {
             [] => (if rtl { "الرسم" } else { "Drawing" }).into(),

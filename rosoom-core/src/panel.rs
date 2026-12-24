@@ -42,7 +42,9 @@ fn aliases(key: &str) -> &'static str {
         "callout" => "speech bubble",
         "note" => "sticky",
         "swimlane" => "pool",
-        "table" => "erd entity relationship",
+        "table" => {
+            "erd entity relationship database columns rows fields primary key قاعدة بيانات كيان علاقة صفوف أعمدة حقول مفتاح"
+        }
         "process" => "عملية",
         "cube" => "box 3d server node صندوق",
         "step" => "chevron process arrow سهم مرحلة",

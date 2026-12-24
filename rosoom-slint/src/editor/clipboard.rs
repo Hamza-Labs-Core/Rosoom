@@ -145,6 +145,14 @@ impl Editor {
                 )?
             }
             Command::Duplicate => {
+                if let Some(row) = self.duplicate_row()? {
+                    self.cursor = Cursor {
+                        nodes: vec![row],
+                        ..Default::default()
+                    };
+                    return Ok(());
+                }
+                let ids = &self.cursor.nodes;
                 let old: std::collections::HashSet<_> =
                     self.active().edges.iter().map(|e| e.id).collect();
                 let nodes =
@@ -170,7 +178,7 @@ impl Editor {
             }
             Command::Cancel => {
                 clear_drag(ui);
-                if !self.give_up() {
+                if !self.give_up() && !self.leave_part() {
                     self.cursor = Cursor::default();
                 }
                 return Ok(());

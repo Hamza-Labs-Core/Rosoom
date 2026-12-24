@@ -440,6 +440,7 @@ fn svg_view(
     }
     let mut logos = std::collections::HashMap::new();
     let hidden = page.hidden();
+    let mut table_lines = page.table_lines(&hidden);
     for node in page.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
         let b = node.bounds;
         let (cx, cy) = b.center();
@@ -620,6 +621,9 @@ fn svg_view(
             svg_label(&mut out, &service, 0.)?;
         }
         out.push_str("</g>\n");
+        for lines in table_lines.remove(&node.id).into_iter().flatten() {
+            svg_lines(&mut out, &lines)?;
+        }
     }
 
     for conn in crate::edit::resolve_page_connectors(page) {
@@ -651,6 +655,29 @@ fn svg_view(
         },
     )?;
     Ok(out)
+}
+
+fn svg_lines(out: &mut String, lines: &crate::Shape) -> Result<()> {
+    use std::fmt::Write;
+    use usvg::tiny_skia_path::PathSegment::{LineTo, MoveTo};
+    let Some(stroke) = &lines.stroke else {
+        return Ok(());
+    };
+    out.push_str("<path d=\"");
+    for segment in lines.path.segments() {
+        match segment {
+            MoveTo(p) => write!(out, "M{} {}", p.x, p.y)?,
+            LineTo(p) => write!(out, "L{} {}", p.x, p.y)?,
+            _ => {}
+        }
+    }
+    let (color, alpha) = hex_rgba(stroke.color);
+    writeln!(
+        out,
+        r#"" fill="none" stroke="{color}" stroke-opacity="{alpha:.3}" stroke-width="{}"/>"#,
+        stroke.width
+    )?;
+    Ok(())
 }
 
 fn cloud_style(node: &crate::edit::DiagramNode, raw: &str, generated: &str) -> Result<String> {

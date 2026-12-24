@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Entity tables: the lines between rows and columns, and rows that stay
+//! together while they are added, removed, moved and resized.
+use rosoom_core::{
+    Box2, Item, Page,
+    edit::{DiagramPage, DiagramSession, RouteKind, TableText, Terminal, new_table_size},
+    write::{write_drawio, write_svg},
+};
+
+const ROWS: [[&str; 3]; 3] = [
+    ["PK", "id", "integer"],
+    ["", "name", "text"],
+    ["FK", "city_id", "integer"],
+];
+
+fn with_table(rtl: bool) -> (DiagramSession, u64) {
+    let mut s = DiagramSession::new_blank(800., 600.).unwrap();
+    let text = TableText {
+        title: "Customer",
+        rows: &ROWS,
+        rtl,
+    };
+    let id = s.insert_table(0, 0, (100., 80.), &text).unwrap();
+    (s, id)
+}
+
+fn node(p: &DiagramPage, id: u64) -> &rosoom_core::edit::DiagramNode {
+    p.nodes.iter().find(|n| n.id == id).unwrap()
+}
+
+/// The texts of every row, from left to right.
+fn texts(p: &DiagramPage, table: u64) -> Vec<Vec<String>> {
+    let cells = |row| {
+        let cells = p.table_cells(row).into_iter();
+        cells.map(|c| node(p, c).label.clone()).collect()
+    };
+    p.table_rows(table).into_iter().map(cells).collect()
+}
+
+/// The rows fill the table below its title without a gap.
+fn check_stack(p: &DiagramPage, table: u64) {
+    let t = node(p, table).bounds;
+    let mut y = t.y + 30.;
+    for row in p.table_rows(table) {
+        let b = node(p, row).bounds;
+        assert!((b.y - y).abs() < 0.01, "{b:?} at {y}");
+        assert_eq!((b.x, b.w), (t.x, t.w));
+        let mut x = b.x;
+        for cell in p.table_cells(row) {
+            let c = node(p, cell).bounds;
+            assert!(
+                (c.y - b.y).abs() < 0.01 && (c.h - b.h).abs() < 0.01,
+                "{c:?}"
+            );
+            assert!((c.x - x).abs() < 0.01, "{c:?} at {x}");
+            x += c.w;
+        }
+        assert!((x - b.x - b.w).abs() < 0.01);
+        y += b.h;
+    }
+    assert!((t.y + t.h - y).abs() < 0.01, "{t:?} ends at {y}");
+}
+
+fn reopened(s: &DiagramSession) -> DiagramSession {
+    DiagramSession::from_drawio(write_drawio(s).unwrap().as_bytes()).unwrap()
+}
+
+fn table_of(p: &DiagramPage) -> u64 {
+    let is_table = |n: &&rosoom_core::edit::DiagramNode| {
+        p.table_part(n.id).is_some_and(|part| part.row.is_none())
+    };
+    p.nodes.iter().find(is_table).unwrap().id
+}
+
+/// The level and upright pieces of every shape that is only a line.
+fn lines(page: &Page) -> Vec<[(f32, f32); 2]> {
+    use rosoom_core::usvg::tiny_skia_path::PathSegment;
+    let mut found = Vec::new();
+    for item in &page.items {
+        let Item::Shape(s) = item else { continue };
+        if s.fill.is_some() || s.stroke.is_none() {
+            continue;
+        }
+        let mut from = (0., 0.);
+        for segment in s.path.segments() {
+            match segment {
+                PathSegment::MoveTo(p) => from = (p.x, p.y),
+                PathSegment::LineTo(p) => {
+                    found.push([from, (p.x, p.y)]);
+                    from = (p.x, p.y);
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+fn has(lines: &[[(f32, f32); 2]], a: (f32, f32), b: (f32, f32)) -> bool {
+    let near = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01;
+    lines
+        .iter()
+        .any(|l| near(l[0], a) && near(l[1], b) || near(l[0], b) && near(l[1], a))
+}
+
+#[test]
+fn a_new_table_has_rows_with_a_key_a_name_and_a_type() {
+    for rtl in [false, true] {
+        let (s, id) = with_table(rtl);
+        let p = &s.pages()[0];
+        check_stack(p, id);
+        let mut first = ROWS[0].map(String::from).to_vec();
+        if rtl {
+            first.reverse();
+        }
+        assert_eq!(texts(p, id)[0], first);
+        assert_eq!(node(p, id).label, "Customer");
+        let (w, h) = new_table_size(3);
+        assert_eq!(node(p, id).bounds, Box2::new(100., 80., w, h));
+        // Rows and cells go with their table when everything is selected.
+        assert_eq!(p.selectable(), [id]);
+        let xml = write_drawio(&s).unwrap();
+        for part in [
+            "shape=table;",
+            "childLayout=tableLayout;",
+            "shape=tableRow;",
+            "shape=partialRectangle;",
+        ] {
+            assert!(xml.contains(part), "{part}");
+        }
+        let again = reopened(&s);
+        let p = &again.pages()[0];
+        check_stack(p, table_of(p));
+        assert_eq!(texts(p, table_of(p))[0], first);
+    }
+}
+
+#[test]
+fn one_undo_takes_a_new_table_away() {
+    let (mut s, _) = with_table(false);
+    assert!(s.undo());
+    assert!(s.pages()[0].nodes.is_empty());
+    assert!(!s.can_undo());
+}
+
+/// A table as draw.io writes it, with every line on, colored, and a stray
+/// field nobody knows.
+const FILE: &str = r##"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="t" value="T" style="shape=table;startSize=30;container=1;collapsible=0;childLayout=tableLayout;strokeColor=#FF0000;fillColor=#FFFFFF;own=7;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="200" height="110" as="geometry"/></mxCell><mxCell id="a" value="" style="shape=tableRow;horizontal=0;startSize=0;top=0;left=0;bottom=0;right=0;fillColor=none;strokeColor=inherit;own=1;" vertex="1" parent="t"><mxGeometry y="30" width="200" height="40" as="geometry"/></mxCell><mxCell id="a1" value="A1" style="shape=partialRectangle;top=0;left=0;bottom=0;right=0;fillColor=none;" vertex="1" parent="a"><mxGeometry width="80" height="40" as="geometry"><mxRectangle width="80" height="40" as="alternateBounds"/></mxGeometry></mxCell><mxCell id="a2" value="A2" style="shape=partialRectangle;top=0;left=0;bottom=0;right=0;fillColor=none;" vertex="1" parent="a"><mxGeometry x="80" width="120" height="40" as="geometry"/></mxCell><mxCell id="b" value="" style="shape=tableRow;horizontal=0;startSize=0;top=0;left=0;bottom=0;right=0;fillColor=none;strokeColor=inherit;" vertex="1" parent="t"><mxGeometry y="70" width="200" height="40" as="geometry"/></mxCell><mxCell id="b1" value="B1" style="shape=partialRectangle;top=0;left=0;bottom=0;right=0;fillColor=none;" vertex="1" parent="b"><mxGeometry width="80" height="40" as="geometry"/></mxCell><mxCell id="b2" value="B2" style="shape=partialRectangle;top=0;left=0;bottom=0;right=0;fillColor=none;" vertex="1" parent="b"><mxGeometry x="80" width="120" height="40" as="geometry"/></mxCell></root></mxGraphModel>"##;
+
+#[test]
+fn a_table_draws_the_lines_between_its_rows_and_columns() {
+    let level = ((40., 110.), (240., 110.));
+    let upright = ((120., 70.), (120., 150.));
+    for (rows, columns) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut xml = FILE.to_owned();
+        if !rows {
+            xml = xml.replace("own=7;", "own=7;rowLines=0;");
+        }
+        if !columns {
+            xml = xml.replace("own=7;", "own=7;columnLines=0;");
+        }
+        let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        for page in [
+            s.pages()[0].lower().unwrap(),
+            rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0),
+        ] {
+            let lines = lines(&page);
+            assert_eq!(has(&lines, level.0, level.1), rows, "{lines:?}");
+            assert_eq!(has(&lines, upright.0, upright.1), columns, "{lines:?}");
+            // None below the last row or beside the last column, and the rows
+            // and cells draw no sides of their own.
+            let inner = usize::from(rows) + usize::from(columns);
+            let title = usize::from(has(&lines, (40., 70.), (240., 70.)));
+            assert_eq!(lines.len(), inner + title, "{lines:?}");
+            for item in &page.items {
+                if let Item::Shape(s) = item
+                    && let Some(stroke) = &s.stroke
+                    && s.fill.is_none()
+                {
+                    assert_eq!(stroke.color, [255, 0, 0, 255]);
+                }
+            }
+        }
+        let svg = write_svg(&s, 0).unwrap();
+        assert_eq!(svg.contains("M40 110L240 110"), rows, "{svg}");
+        assert_eq!(svg.contains("M120 70L120 150"), columns);
+    }
+}
+
+#[test]
+fn an_untouched_table_is_written_back_as_it_was() {
+    let mut s = DiagramSession::from_drawio(FILE.as_bytes()).unwrap();
+    let body = &FILE["<mxGraphModel>".len()..];
+    assert!(write_drawio(&s).unwrap().contains(body));
+    // A new row adds cells and makes the table higher. The rest stays exact.
+    let table = table_of(&s.pages()[0]);
+    s.add_table_row(0, table, true, false).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    for cell in body.split_inclusive("</mxCell>") {
+        let table = cell.contains(r#"id="t""#);
+        assert_eq!(saved.contains(cell), !table, "{cell}");
+    }
+    assert!(saved.contains("own=7;") && saved.contains(r#"height="150""#));
+    s.undo();
+    assert!(write_drawio(&s).unwrap().contains(body));
+}
+
+#[test]
+fn rows_are_added_below_above_and_at_the_end() {
+    let (mut s, id) = with_table(false);
+    let key = s.pages()[0].table_rows(id)[0];
+    let below = s.add_table_row(0, key, true, false).unwrap();
+    let above = s.add_table_row(0, key, false, false).unwrap();
+    let last = s.add_table_row(0, id, true, false).unwrap();
+    let p = &s.pages()[0];
+    check_stack(p, id);
+    let rows = p.table_rows(id);
+    assert_eq!(rows.len(), 6);
+    assert_eq!(
+        (rows[0], rows[1], rows[2], rows[5]),
+        (above, key, below, last)
+    );
+    for row in [above, below, last] {
+        assert!(
+            p.table_cells(row)
+                .iter()
+                .all(|c| node(p, *c).label.is_empty())
+        );
+        // The line below the key belongs to the key only.
+        assert!(node(p, row).source_style.contains("bottom=0;"));
+        let name = node(p, p.table_cells(row)[1]);
+        assert!(!name.source_style.contains("fontStyle=5"));
+    }
+    assert!(node(p, key).source_style.contains("bottom=1;"));
+    // A cell adds a row too, and a copy keeps the words.
+    let cell = p.table_cells(key)[1];
+    let copy = s.add_table_row(0, cell, true, true).unwrap();
+    let p = &s.pages()[0];
+    assert_eq!(node(p, p.table_cells(copy)[1]).label, "id");
+    let again = reopened(&s);
+    let q = &again.pages()[0];
+    assert_eq!(texts(q, table_of(q)), texts(p, id));
+    check_stack(q, table_of(q));
+    for _ in 0..4 {
+        assert!(s.undo());
+    }
+    assert_eq!(s.pages()[0].table_rows(id).len(), 3);
+    check_stack(&s.pages()[0], id);
+}
+
+#[test]
+fn a_removed_row_closes_up_and_a_table_keeps_its_last_row() {
+    let (mut s, id) = with_table(false);
+    let rows = s.pages()[0].table_rows(id);
+    s.remove_selection(0, &[rows[1]]).unwrap();
+    let p = &s.pages()[0];
+    check_stack(p, id);
+    assert_eq!(p.table_rows(id), [rows[0], rows[2]]);
+    assert_eq!(node(p, id).bounds.h, 90.);
+    // Both that are left: one stays, without its words.
+    s.remove_selection(0, &[rows[0], rows[2]]).unwrap();
+    let p = &s.pages()[0];
+    check_stack(p, id);
+    assert_eq!(p.table_rows(id), [rows[0]]);
+    assert_eq!(texts(p, id), [["", "", ""]]);
+    s.undo();
+    s.undo();
+    check_stack(&s.pages()[0], id);
+    // Deleting a cell clears it, and the table goes whole.
+    let cell = s.pages()[0].table_cells(rows[2])[1];
+    s.remove_selection(0, &[cell]).unwrap();
+    assert_eq!(texts(&s.pages()[0], id)[2], ["FK", "", "integer"]);
+    s.undo();
+    s.remove_selection(0, &[id]).unwrap();
+    assert!(s.pages()[0].nodes.is_empty());
+}
+
+#[test]
+fn a_dragged_row_takes_the_place_it_is_dropped_at() {
+    let (mut s, id) = with_table(false);
+    let rows = s.pages()[0].table_rows(id);
+    // A little is not enough to pass the next row.
+    s.move_selection(0, &[rows[0]], 40., 12.).unwrap();
+    assert_eq!(s.pages()[0].table_rows(id), rows);
+    s.move_selection(0, &[rows[0]], 300., 48.).unwrap();
+    let p = &s.pages()[0];
+    check_stack(p, id);
+    assert_eq!(p.table_rows(id), [rows[1], rows[0], rows[2]]);
+    // The order in the file is the order in the table.
+    let xml = write_drawio(&s).unwrap();
+    let at = |word: &str| xml.find(&format!("value=\"{word}\"")).unwrap();
+    assert!(at("name") < at("id") && at("id") < at("city_id"));
+    assert!(s.undo());
+    assert_eq!(s.pages()[0].table_rows(id), rows);
+    assert!(s.nudge_table_row(0, rows[2], false).unwrap());
+    assert!(!s.nudge_table_row(0, rows[0], false).unwrap());
+    assert_eq!(s.pages()[0].table_rows(id), [rows[0], rows[2], rows[1]]);
+    // A table moves with all that is in it.
+    s.move_selection(0, &[id], 50., 20.).unwrap();
+    check_stack(&s.pages()[0], id);
+    assert_eq!(node(&s.pages()[0], id).bounds.x, 150.);
+}
+
+#[test]
+fn rows_and_columns_follow_a_new_size() {
+    let (mut s, id) = with_table(false);
+    let b = node(&s.pages()[0], id).bounds;
+    // Wider and higher: the last column and all rows take the room.
+    s.resize_node(0, id, Box2::new(b.x, b.y, b.w + 60., b.h + 45.))
+        .unwrap();
+    let p = &s.pages()[0];
+    check_stack(p, id);
+    assert_eq!(
+        node(p, id).bounds,
+        Box2::new(b.x, b.y, b.w + 60., b.h + 45.)
+    );
+    let first = p.table_rows(id)[0];
+    let widths = |p: &DiagramPage| {
+        let cells = p.table_cells(p.table_rows(id)[2]).into_iter();
+        cells.map(|c| node(p, c).bounds.w).collect::<Vec<_>>()
+    };
+    assert_eq!(widths(p), [44., 120., 156.]);
+    assert_eq!(node(p, first).bounds.h, 45.);
+    s.undo();
+    // One cell wider: its whole column, and the table with it.
+    let cell = s.pages()[0].table_cells(first)[1];
+    let c = node(&s.pages()[0], cell).bounds;
+    s.resize_node(0, cell, Box2::new(c.x, c.y, c.w + 30., c.h + 10.))
+        .unwrap();
+    let p = &s.pages()[0];
+    check_stack(p, id);
+    assert_eq!(widths(p), [44., 150., 96.]);
+    assert_eq!(node(p, first).bounds.h, 40.);
+    assert_eq!(
+        node(p, id).bounds,
+        Box2::new(b.x, b.y, b.w + 30., b.h + 10.)
+    );
+    s.undo();
+    // Much too small in both directions still leaves a table.
+    s.resize_node(0, id, Box2::new(b.x + 100., b.y, 20., 8.))
+        .unwrap();
+    check_stack(&s.pages()[0], id);
+    let again = reopened(&s);
+    check_stack(&again.pages()[0], table_of(&again.pages()[0]));
+}
+
+#[test]
+fn lines_between_rows_leave_at_the_sides_and_stay_on_their_rows() {
+    let (mut s, a) = with_table(false);
+    let text = TableText {
+        title: "City",
+        rows: &ROWS[..2],
+        rtl: false,
+    };
+    let b = s.insert_table(0, 0, (460., 300.), &text).unwrap();
+    let from = s.pages()[0].table_rows(a)[2];
+    let to = s.pages()[0].table_rows(b)[0];
+    let end = |id| Terminal::Node(id, rosoom_core::edit::Port::Floating);
+    let edge = s
+        .connect(0, 0, end(from), end(to), RouteKind::RightAngled, "")
+        .unwrap();
+    let check = |s: &DiagramSession| {
+        let p = &s.pages()[0];
+        let points = p.route(edge).unwrap().points;
+        for (id, end, next) in [
+            (from, points[0], points[1]),
+            (to, points[points.len() - 1], points[points.len() - 2]),
+        ] {
+            let b = node(p, id).bounds;
+            let sides = [b.x, b.x + b.w];
+            assert!(sides.iter().any(|x| (x - end.0).abs() < 1.), "{points:?}");
+            assert!((end.1 - b.center().1).abs() < 0.5, "{points:?} {b:?}");
+            assert!((next.1 - end.1).abs() < 0.01, "{points:?}");
+        }
+    };
+    check(&s);
+    // The row goes to the top and the table to the other side.
+    s.move_table_row(0, from, 0).unwrap();
+    check(&s);
+    s.move_selection(0, &[a], 400., 380.).unwrap();
+    check(&s);
+    s.add_table_row(0, to, false, false).unwrap();
+    check(&s);
+    let again = reopened(&s);
+    let p = &again.pages()[0];
+    let e = &p.edges[0];
+    let words = |end: Option<(u64, rosoom_core::edit::Port)>| {
+        let row = end.unwrap().0;
+        node(p, p.table_cells(row)[1]).label.clone()
+    };
+    assert_eq!(
+        (words(e.from_node), words(e.to_node)),
+        ("city_id".into(), "id".into())
+    );
+}
+
+#[test]
+fn a_list_of_fields_keeps_its_rows_together() {
+    let row = |id: &str, y: i32| {
+        format!(
+            r#"<mxCell id="{id}" value="{id}" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;" vertex="1" parent="t"><mxGeometry y="{y}" width="140" height="26" as="geometry"/></mxCell>"#
+        )
+    };
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="t" value="Class" style="swimlane;childLayout=stackLayout;horizontal=1;startSize=26;horizontalStack=0;resizeParent=1;" vertex="1" parent="1"><mxGeometry x="100" y="100" width="140" height="104" as="geometry"/></mxCell>{}{}{}</root></mxGraphModel>"#,
+        row("one", 26),
+        row("two", 52),
+        row("three", 78)
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let id = table_of(&s.pages()[0]);
+    let names = |s: &DiagramSession| {
+        let p = &s.pages()[0];
+        let rows = p.table_rows(id).into_iter();
+        rows.map(|r| (node(p, r).label.clone(), node(p, r).bounds.y))
+            .collect::<Vec<_>>()
+    };
+    let rows = s.pages()[0].table_rows(id);
+    s.move_selection(0, &[rows[2]], 0., -40.).unwrap();
+    assert_eq!(
+        names(&s),
+        [
+            ("one".into(), 126.),
+            ("three".into(), 152.),
+            ("two".into(), 178.)
+        ]
+    );
+    s.remove_selection(0, &[rows[0]]).unwrap();
+    assert_eq!(names(&s), [("three".into(), 126.), ("two".into(), 152.)]);
+    s.add_table_row(0, rows[2], true, false).unwrap();
+    assert_eq!(names(&s).len(), 3);
+    assert_eq!(names(&s)[1], (String::new(), 152.));
+    let b = node(&s.pages()[0], id).bounds;
+    assert_eq!(b, Box2::new(100., 100., 140., 104.));
+    s.resize_node(0, id, Box2 { w: 200., ..b }).unwrap();
+    let p = &s.pages()[0];
+    assert!(
+        p.table_rows(id)
+            .iter()
+            .all(|r| node(p, *r).bounds.w == 200.)
+    );
+}
+
+#[test]
+fn a_locked_table_does_not_change() {
+    let (mut s, id) = with_table(false);
+    let rows = s.pages()[0].table_rows(id);
+    let mut layer = s.pages()[0].layers[0].clone();
+    layer.locked = true;
+    s.change_layer(0, 0, layer).unwrap();
+    let before = s.pages()[0].clone();
+    assert!(s.add_table_row(0, rows[0], true, false).is_err());
+    assert!(s.move_table_row(0, rows[0], 1).is_err());
+    assert!(s.remove_selection(0, &[rows[0]]).is_err());
+    assert!(s.move_selection(0, &[rows[0]], 0., 60.).is_err());
+    assert_eq!(s.pages()[0], before);
+}
