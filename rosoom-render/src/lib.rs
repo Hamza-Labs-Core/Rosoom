@@ -48,6 +48,10 @@ impl std::error::Error for WorkLimit {}
 // Work is counted in nominal nanoseconds, measured on an optimized build:
 // per-sample shader cost, per-scanline active edges and per-call path setup.
 const WORK: f64 = 8.0e8;
+// A page that has to be whole gets this many times as much. The work of short
+// labels is counted well above what they take, and a page of many must not be
+// refused for it.
+const WHOLE: usize = 4;
 // Largest amount of work between two cancellation polls.
 const BAND: f32 = 6.0e6;
 // Each band walks the whole path again.
@@ -320,7 +324,11 @@ pub fn viewport_report(
     text: &dyn TextEngine,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Preview> {
-    paint_viewport(p, w, h, tr, text, cancel, Some([255; 4]))
+    let canvas = Canvas {
+        background: Some([255; 4]),
+        room: 1,
+    };
+    paint_viewport(p, w, h, tr, text, cancel, canvas)
 }
 /// Render editor content over the workspace grid.
 pub fn render_surface(
@@ -332,15 +340,34 @@ pub fn render_surface(
     cancel: &dyn Fn() -> bool,
     transparent: bool,
 ) -> Result<Preview> {
-    paint_viewport(
-        p,
-        w,
-        h,
-        tr,
-        text,
-        cancel,
-        (!transparent).then_some([255; 4]),
-    )
+    let canvas = Canvas {
+        background: (!transparent).then_some([255; 4]),
+        room: 1,
+    };
+    paint_viewport(p, w, h, tr, text, cancel, canvas)
+}
+/// Render a page that is of no use with parts left out, such as one that is
+/// being edited. It may take more work, and is an error when it takes too much.
+pub fn render_whole(
+    p: &Page,
+    w: u32,
+    h: u32,
+    tr: Transform,
+    text: &dyn TextEngine,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Pixmap> {
+    let canvas = Canvas {
+        background: None,
+        room: WHOLE,
+    };
+    let output = paint_viewport(p, w, h, tr, text, cancel, canvas)?;
+    ensure!(!output.partial, "incomplete preview");
+    Ok(output.pixmap)
+}
+/// What a page is drawn on, and how many times the usual work it may take.
+struct Canvas {
+    background: Option<Color>,
+    room: usize,
 }
 fn paint_viewport(
     p: &Page,
@@ -349,7 +376,7 @@ fn paint_viewport(
     tr: Transform,
     text: &dyn TextEngine,
     cancel: &dyn Fn() -> bool,
-    background: Option<Color>,
+    canvas: Canvas,
 ) -> Result<Preview> {
     let paint = || {
         ensure!(
@@ -357,7 +384,7 @@ fn paint_viewport(
             "invalid viewport"
         );
         let mut pix = Pixmap::new(w, h).context("empty canvas")?;
-        if let Some(color) = background {
+        if let Some(color) = canvas.background {
             pix.fill(rgba(color));
         }
         if let Some(bg) = p.background
@@ -370,8 +397,8 @@ fn paint_viewport(
         let mut painter = Painter {
             pix: &mut pix,
             text,
-            budget: 2_000_000,
-            work: WORK,
+            budget: 2_000_000 * canvas.room,
+            work: WORK * canvas.room as f64,
             spare: (200_000, WORK / 4.),
             partial: false,
             clip_depth: 0,

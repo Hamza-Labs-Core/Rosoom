@@ -36,15 +36,11 @@ pub fn picture_region(
         (w as f32 - view.w * scale) / 2. - view.x * scale,
         (h as f32 - view.h * scale) / 2. - view.y * scale,
     );
-    let output = paint_viewport(
-        &p,
-        w,
-        h,
-        transform,
-        text,
-        &|| false,
-        options.background(page),
-    )?;
+    let canvas = Canvas {
+        background: options.background(page),
+        room: WHOLE,
+    };
+    let output = paint_viewport(&p, w, h, transform, text, &|| false, canvas)?;
     ensure!(!output.partial, "incomplete picture export");
     Ok(output.pixmap)
 }

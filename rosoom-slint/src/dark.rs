@@ -3,7 +3,7 @@
 //! the dark appearance. Only the picture on screen changes. The session, saved
 //! files, exports and copies keep the real colours. The page has the colour
 //! chosen in Settings for all Maktab apps.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use maktab_kit::paper;
 use rosoom_core::{
     Box2, Color, Fill, FillRule, INK, Item, Page, Path, PathBuilder, PresetPathFill, Shape, Stroke,
@@ -785,17 +785,14 @@ pub(crate) fn picture(page: &DiagramPage, look: Dark, w: u32, h: u32) -> Result<
         stroke: None,
     };
     drawn.items.insert(0, Item::Shape(paper));
-    let small = rosoom_render::render_surface(
+    rosoom_render::render_whole(
         &drawn,
         w,
         h,
         Transform::from_row(scale, 0., 0., scale, left, top),
         &rosoom_render::LocalText,
         &|| false,
-        true,
-    )?;
-    ensure!(!small.partial, "incomplete preview");
-    Ok(small.pixmap)
+    )
 }
 
 /// A page that can only be viewed, on the dark page. Its shapes follow the same
