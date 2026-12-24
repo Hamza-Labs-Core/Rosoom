@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Compare the times that speed-connectors printed: connectors.py TIMES.
+"""Compare the times that speed-connectors printed: connectors.py TIMES COUNTS.
 
 Each round has the times of main and then those of the branch, on one computer.
 An action is too slow when every round says so: one slow moment of the computer
 is in one round only. The limits are those of compare.py.
+
+Where the compiler puts the code also changes the time, in every round. So the
+instructions of the whole test an action is in have to be more as well. They
+hide a small action that got slower in a long test, so the report names it.
 """
 import re
 import sys
@@ -13,6 +17,8 @@ from compare import limit
 
 # Moving goes by these names in the test.
 MOVES = ("move", "drag")
+# How many more instructions a test may take.
+MORE = 1.02
 
 
 def rounds(text):
@@ -32,6 +38,14 @@ def rounds(text):
     return list(zip(found[::2], found[1::2]))
 
 
+def counts(text):
+    """The instructions of each test, on main and on the branch."""
+    found = {}
+    for tree, group, count in re.findall(r"^INSTRUCTIONS (main|branch) (\w+) (\d+)$", text, re.M):
+        found.setdefault(group, {})[tree] = int(count)
+    return {group: (both["main"], both["branch"]) for group, both in found.items()}
+
+
 def moved_alike(text):
     """Whether the shapes and connectors ended up in the same places in every run.
 
@@ -48,25 +62,34 @@ def allowed(action):
     return limit("move" if action.split()[-1].startswith(MOVES) else action)
 
 
-def verdict(pairs):
-    """The report lines, and the actions that got too slow."""
+def verdict(pairs, instructions):
+    """The report lines, the actions that got too slow, and those that only the
+    clock calls slow."""
     lines = ["| Action | main, branch (ms), each round | Limit |", "| --- | --- | --- |"]
-    slow = []
+    slow, timed = [], []
     for action in pairs[0][0]:
         times = [(base[action], new[action]) for base, new in pairs]
         shown = "; ".join(f"{a:.2f}, {b:.2f}" for a, b in times)
         lines.append(f"| {action} | {shown} | {(allowed(action) - 1) * 100:+.0f}% |")
         # A tenth of a millisecond is below what the clock can tell.
         if all(b > a * allowed(action) + 0.1 for a, b in times):
-            slow.append(action)
-    return lines, slow
+            main, branch = instructions[re.match(r"\w+", action)[0]]
+            (slow if branch > main * MORE else timed).append(action)
+    lines += ["", "| Test | Instructions on main | On the branch | Change | Limit |", "| --- | --- | --- | --- | --- |"]
+    for group, (main, branch) in instructions.items():
+        lines.append(f"| {group} | {main:,} | {branch:,} | {(branch / main - 1) * 100:+.2f}% | {(MORE - 1) * 100:+.0f}% |")
+    return lines, slow, timed
 
 
 def main():
     with open(sys.argv[1], encoding="utf-8") as f:
         text = f.read()
-    lines, slow = verdict(rounds(text))
+    with open(sys.argv[2], encoding="utf-8") as f:
+        instructions = counts(f.read())
+    lines, slow, timed = verdict(rounds(text), instructions)
     print("\n".join([*lines, "", *moved_alike(text)]))
+    if timed:
+        print("\nSlower by the clock, not by instructions: " + ", ".join(timed))
     if slow:
         sys.exit("Slower than allowed: " + ", ".join(slow))
 
