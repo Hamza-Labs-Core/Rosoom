@@ -742,6 +742,26 @@ impl Editor {
         if !ui.get_layers().iter().eq(layers.clone()) {
             ui.set_layers(model(layers));
         }
+        let signs: Vec<_> = page
+            .fold_signs()
+            .into_iter()
+            .map(|sign| FoldView {
+                left: sign.at.x,
+                top: sign.at.y,
+                size: sign.at.w,
+                name: page
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == sign.id)
+                    .map(|n| n.label.as_str().into())
+                    .unwrap_or_default(),
+                opens: sign.opens,
+            })
+            .collect();
+        // A new list would take the sign from under the pointer.
+        if !ui.get_fold_signs().iter().eq(signs.iter().cloned()) {
+            ui.set_fold_signs(model(signs.into_iter()));
+        }
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);
         ui.set_edges(page.edges.len() as i32);
@@ -913,6 +933,7 @@ impl Editor {
         ui.set_ports(Default::default());
         ui.set_route(Default::default());
         ui.set_label_boxes(Default::default());
+        ui.set_fold_signs(Default::default());
         Ok(())
     }
 
@@ -2608,6 +2629,7 @@ fn editor_internal(
         &key,
         drag.then_some((x, y))
     ));
+    bind!(on_unfold, |s, _w, index| s.open_sign(index));
     let catalog = cloud_window::wire(&ui);
     {
         let catalog = catalog.clone();

@@ -3,7 +3,7 @@
 //! events.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use rosoom_core::edit::{DiagramNode, DiagramPage, DiagramSession};
-use rosoom_slint::{EditorWindow, editor};
+use rosoom_slint::{EditorWindow, Tokens, editor};
 use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString,
     platform::{Key, PointerEventButton, WindowEvent},
@@ -239,6 +239,62 @@ fn a_container_folds_to_its_title_and_opens_again() {
     hand.button("Unfold");
     hand.click(A);
     assert!(!hand.0.get_selection().can_fold && hand.find("Fold").is_none());
+}
+
+/// The sign is there also when nothing is selected, and a click on it opens the
+/// container.
+#[test]
+fn a_folded_container_has_a_sign_that_opens_it() {
+    for (rtl, label) in [(false, "Unfold Box"), (true, "توسيع Box")] {
+        let hand = Hand::new(rtl);
+        assert_eq!(hand.0.get_fold_signs().row_count(), 0);
+        hand.click(TITLE);
+        hand.with(&[Key::Control], Key::Home);
+        hand.click(A);
+        let signs = hand.0.get_fold_signs();
+        assert_eq!(signs.row_count(), 1);
+        let sign = signs.row_data(0).unwrap();
+        assert!(sign.opens);
+        // In the title, which is all that is left of the container.
+        let b = shape(&hand.page(), "Box").bounds;
+        assert!(sign.left > b.x && sign.left + sign.size < b.x + b.w);
+        assert!(sign.top > b.y && sign.top + sign.size < b.y + b.h);
+        assert!(hand.find(label).is_some());
+        let half = sign.size / 2.;
+        hand.click((sign.left + half, sign.top + half));
+        assert_eq!(hand.0.get_error(), "");
+        assert_eq!(shape(&hand.page(), "Box").bounds.h, 200.);
+        assert!(hand.0.get_selection().can_fold && !hand.0.get_selection().folded);
+        assert_eq!(hand.0.get_fold_signs().row_count(), 0);
+        // And with the screen reader.
+        hand.with(&[Key::Control], Key::Home);
+        hand.button(label);
+        assert_eq!(shape(&hand.page(), "Box").bounds.h, 200.);
+    }
+}
+
+/// Dark on light or light on dark, whatever is under the sign.
+#[test]
+fn the_sign_of_a_folded_container_is_easy_to_see() {
+    let hand = Hand::new(false);
+    for dark in [false, true] {
+        let tokens = hand.0.global::<Tokens>();
+        tokens.set_dark(dark);
+        let light = |c: slint::Color| {
+            let part = |v: u8| {
+                let v = f32::from(v) / 255.;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * part(c.red()) + 0.7152 * part(c.green()) + 0.0722 * part(c.blue())
+        };
+        let (a, b) = (light(tokens.get_ink()), light(tokens.get_popover()));
+        let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        assert!(contrast >= 3., "dark {dark}: {contrast}");
+    }
 }
 
 /// A lane, and over it a locked connector with its label off the line.

@@ -28,6 +28,20 @@ fn make_flat_xml(n: usize) -> String {
 #[test]
 #[ignore = "run in release mode with --test-threads=1"]
 fn large_drawing() {
+    // A connector between each shape and the next: of the three common kinds,
+    // and then all with routes that Rosoom finds. An older version draws those
+    // without looking for a way. These are first: the long drags below leave
+    // memory in pieces, and that is not what this measures.
+    let kinds = [
+        "html=0;",
+        "edgeStyle=orthogonalEdgeStyle;html=0;",
+        "html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;",
+    ];
+    let routed = ["edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;"];
+    linked_speed("LINKED", &kinds);
+    linked_speed("ROUTED", &routed);
+    moved_among_lanes();
+
     let xml2k = make_flat_xml(2000);
     let mut open_v = vec![];
     let mut type_v = vec![];
@@ -106,19 +120,6 @@ fn large_drawing() {
         median(drag_frm_v),
         median(lower_v)
     );
-
-    // A connector between each shape and the next: of the three common kinds,
-    // and then all with routes that Rosoom finds. An older version draws those
-    // without looking for a way.
-    let kinds = [
-        "html=0;",
-        "edgeStyle=orthogonalEdgeStyle;html=0;",
-        "html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;",
-    ];
-    let routed = ["edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;"];
-    linked_speed("LINKED", &kinds);
-    linked_speed("ROUTED", &routed);
-    moved_among_lanes();
 
     for n in [500usize, 2000, 4000] {
         let xml = make_flat_xml(n);

@@ -3393,7 +3393,8 @@ fn resolve_connectors(
             from_point: edge.from_point,
             to_point: edge.to_point,
             stroke: edge.stroke.clone(),
-            sleek: edge.sleek,
+            // A line to a folded shape has its own place on the side already.
+            sleek: edge.sleek && !(edge.auto_route && folded.contains_key(&edge.id)),
         })
         .collect();
     let resolved = crate::arrow::resolve_shared_endpoints(&multi_inputs);
@@ -3526,7 +3527,9 @@ fn resolve_connectors(
             drop_repeats(&mut points);
         }
         if !edge.curved && points.len() >= 3 && edge.rounded.unwrap_or(true) {
-            stroke.curve = ConnectorCurve::Rounded { radius: 10.0 };
+            stroke.curve = ConnectorCurve::Rounded {
+                radius: route::CORNER,
+            };
         }
         staged.push((edge, points, stroke));
     }
@@ -4413,6 +4416,6 @@ use route::Scene;
 pub use route::{Grip, RouteKind};
 pub(crate) use route::{is_route, right_angled, route_mark};
 pub(crate) use state::unlocked;
-pub use state::{CellState, Fold};
+pub use state::{CellState, Fold, FoldSign};
 pub use table::{TablePart, TableText, new_table_size};
 pub use typeface::{Lettering, Retype, Typeface};

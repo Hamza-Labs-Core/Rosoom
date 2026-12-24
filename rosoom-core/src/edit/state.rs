@@ -25,6 +25,16 @@ pub struct CellState {
     pub fold: Option<Fold>,
 }
 
+/// The sign that a container is folded, on the screen only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FoldSign {
+    pub id: u64,
+    /// Its place on the page.
+    pub at: Box2,
+    /// It can be unfolded: it is not locked.
+    pub opens: bool,
+}
+
 /// A container that is folded or has been before.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fold {
@@ -321,6 +331,25 @@ impl DiagramPage {
         true
     }
 
+    /// The signs at the folded containers that are seen.
+    pub fn fold_signs(&self) -> Vec<FoldSign> {
+        let folded = |n: &&DiagramNode| n.state.folded() || n.frame == Some(true);
+        if !self.nodes.iter().any(|n| folded(&n)) {
+            return Vec::new();
+        }
+        let hidden = self.hidden();
+        self.nodes
+            .iter()
+            .filter(folded)
+            .filter(|n| !hidden.contains(&n.id) && !self.layers[n.layer].hidden)
+            .map(|n| FoldSign {
+                id: n.id,
+                at: n.fold_sign(),
+                opens: self.folding(n.id) == Some(true) && self.layers[n.layer].editable(),
+            })
+            .collect()
+    }
+
     /// Is this shape folded? None if it can't be.
     pub fn folding(&self, id: u64) -> Option<bool> {
         let n = self.nodes.iter().find(|n| n.id == id && !n.locked)?;
@@ -507,11 +536,22 @@ impl DiagramPage {
         if lines.values().any(|e| e.auto_route) {
             let still = HashMap::new();
             let scene = super::route::Scene::unlabelled(self, &still);
-            for e in lines.values_mut() {
-                scene.route(e);
+            for own in &self.edges {
+                if let Some(e) = lines.get_mut(&own.id) {
+                    scene.route_to_folded(e, own.folded_ends(hidden));
+                }
             }
         }
         lines
+    }
+
+    /// One line as it is seen, if it goes to a folded shape.
+    pub(crate) fn folded_line(&self, hidden: &Hidden, own: &DiagramEdge) -> Option<DiagramEdge> {
+        let mut e = own.to_folded(hidden)?;
+        let still = HashMap::new();
+        super::route::Scene::unlabelled(self, &still)
+            .route_to_folded(&mut e, own.folded_ends(hidden));
+        Some(e)
     }
 
     /// Does this line go to a folded shape, because its own one is in it?
@@ -565,6 +605,63 @@ impl DiagramPage {
     }
 }
 
+impl DiagramNode {
+    /// Where the sign that it is folded goes: a few pixels from the name, where
+    /// there is room for it.
+    fn fold_sign(&self) -> Box2 {
+        const GAP: f32 = 4.;
+        let b = self.bounds;
+        let size = 14f32.min(b.w.min(b.h) - 4.).max(4.);
+        let titled = self.source_style.titled();
+        let title = self
+            .source_style
+            .at(self.kind, self.radius, b)
+            .ok()
+            .filter(|_| titled)
+            .map_or(b, |g| g.text_rect);
+        let upright = titled && style_value(&self.source_style, "horizontal") == Some("0");
+        let name = super::route::name_in(self, title);
+        let (x, y) = name.center();
+        let (x, y) = (x - size / 2., y - size / 2.);
+        let left = (name.x - GAP - size, y);
+        let right = (name.x + name.w + GAP, y);
+        let places = if self.frame.is_some() {
+            // Its name and its picture are at the other corner.
+            vec![(b.x + b.w - 2. * GAP - size, b.y + 2. * GAP)]
+        } else if upright {
+            vec![
+                (x, name.y - GAP - size),
+                (x, name.y + name.h + GAP),
+                (title.x + title.w + GAP, y),
+                (title.x - GAP - size, y),
+            ]
+        } else {
+            let below = (x, title.y + title.h + GAP);
+            if label_rtl(self.rtl, &self.label) {
+                vec![right, left, below]
+            } else {
+                vec![left, right, below]
+            }
+        };
+        let fits = |(x, y): &(f32, f32)| {
+            *x >= b.x + 2.
+                && *y >= b.y + 2.
+                && x + size <= b.x + b.w - 2.
+                && y + size <= b.y + b.h - 2.
+        };
+        // The name fills it: beside the container.
+        let beside = (b.x - GAP - size, b.center().1 - size / 2.);
+        let (x, y) = places.into_iter().find(fits).unwrap_or(beside);
+        let at = (x + size / 2., y + size / 2.);
+        let (x, y) = if self.rotation_deg == 0. {
+            at
+        } else {
+            rotate_point(at, b.center(), self.rotation_deg)
+        };
+        Box2::new(x - size / 2., y - size / 2., size, size)
+    }
+}
+
 impl DiagramEdge {
     /// Is the line hidden, or in something hidden or folded, or does it end at a
     /// shape that is not seen?
@@ -592,6 +689,12 @@ impl DiagramEdge {
                 .iter()
                 .flatten()
                 .any(|id| hidden.folded_in.contains_key(id))
+    }
+
+    /// Which of the two ends are at a folded shape, instead of one in it.
+    fn folded_ends(&self, hidden: &Hidden) -> [bool; 2] {
+        [self.from_node, self.to_node]
+            .map(|end| end.is_some_and(|(id, _)| hidden.folded_in.contains_key(&id)))
     }
 
     /// The line as it is seen: one to a shape in a folded one goes to that one,
