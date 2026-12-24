@@ -283,6 +283,18 @@ jobs:
               --format png --page-index 2 --output "$WORK/$file.png" "$WORK/$file.drawio"
             test -s "$WORK/$file.png"
           done
+      # The labels have only names, so the values in the picture are from the data.
+      # The command line of draw.io does not read the values of the file itself.
+      - name: Show data that Rosoom wrote in draw.io Desktop
+        run: |
+          WORK="${{ runner.temp }}/drawio-compare/data"
+          mkdir -p "$WORK"
+          ROSOOM_DATA_FILE="$WORK/data.drawio" cargo test --release --locked -j 4 -p rosoom-core --test shape_data -- --nocapture
+          xvfb-run -a drawio --no-sandbox --disable-gpu --export --timeout 30 \
+            --format svg --output "$WORK/data.svg" "$WORK/data.drawio"
+          for value in SN-2048 Acme9 Rack77; do
+            grep -q "$value" "$WORK/data.svg" || { echo "draw.io does not show $value"; exit 1; }
+          done
       - name: Render diagrams with Rosoom
         run: |
           WORK="${{ runner.temp }}/drawio-compare"

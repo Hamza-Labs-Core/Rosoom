@@ -230,6 +230,10 @@ impl Editor {
             | Command::ResetDefault
             | Command::ClearStyle
             | Command::EditStyle => return self.style_command(ui, cmd),
+            Command::EditData => {
+                self.open_data(ui);
+                return Ok(());
+            }
             _ => return self.command(cmd),
         };
         self.cursor = Cursor {

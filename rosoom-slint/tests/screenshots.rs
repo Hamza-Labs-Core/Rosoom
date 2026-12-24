@@ -1707,6 +1707,29 @@ fn style_states() {
             find("Apply", "تطبيق").invoke_accessible_default_action();
             assert!(ui.get_style_open() && ui.get_style_problem().contains("strokeWidth=wide"));
             shot("problem");
+            find("Cancel", "إلغاء").invoke_accessible_default_action();
+
+            ui.invoke_command(Command::EditData);
+            let data = if rtl {
+                [
+                    ("المالك", "سارة"),
+                    ("رقم_الجهاز", "SN-2048"),
+                    ("الملاحظات", "يُراجع كل ثلاثة أشهر\nمع فريق الصيانة"),
+                ]
+            } else {
+                [
+                    ("owner", "Sara"),
+                    ("serial", "SN-2048"),
+                    ("notes", "Checked every three months\nwith the service team"),
+                ]
+            };
+            let rows = data.map(|(name, value)| rosoom_slint::DataRow {
+                name: name.into(),
+                value: value.into(),
+            });
+            ui.set_data_shape(slint::ModelRc::new(slint::VecModel::from(rows.to_vec())));
+            ui.set_data_fills(true);
+            shot("data");
             ui.hide().unwrap();
         }
     }

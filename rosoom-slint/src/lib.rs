@@ -8,9 +8,9 @@ mod shared;
 pub mod update;
 use anyhow::Result;
 pub use editor::{
-    Command, EditorWindow, Field, Gesture, HelpWindow, KitText, MaktabHelp, MaktabSettings, Nav,
-    PaletteItem, PrintState, SettingsWindow, Tokens, TooltipState, UpdatePhase, editor,
-    editor_with_updater, finish_painting, print,
+    Command, DataRow, EditorWindow, Field, Gesture, HelpWindow, KitText, MaktabHelp,
+    MaktabSettings, Nav, PaletteItem, PrintState, SettingsWindow, Tokens, TooltipState,
+    UpdatePhase, editor, editor_with_updater, finish_painting, print,
 };
 use rosoom_core::{Page, Transform};
 use rosoom_render::{LocalText, viewport_report};

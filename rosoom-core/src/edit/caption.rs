@@ -111,6 +111,7 @@ pub struct EdgeLabel {
     pub(crate) style: String,
     /// The width and height in the file, if it has them.
     pub(crate) size: (Option<f32>, Option<f32>),
+    pub(crate) data: Option<Arc<super::CellData>>,
 }
 
 pub(crate) fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
@@ -160,6 +161,7 @@ impl EdgeLabel {
             lost_formatting: false,
             style,
             size: (None, None),
+            data: None,
         }
     }
 
