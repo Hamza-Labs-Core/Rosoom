@@ -272,6 +272,16 @@ fn crop_with_the_pointer() {
 }
 
 #[test]
+fn crop_puts_the_brush_away() {
+    let h = Hand::with_picture();
+    h.ui.invoke_command(Command::KeepPainting);
+    assert_eq!(h.ui.get_painting(), 2);
+    h.ui.invoke_command(Command::Crop);
+    assert!(h.ui.get_cropping());
+    assert_eq!(h.ui.get_painting(), 0);
+}
+
+#[test]
 fn escape_leaves_the_picture_and_a_click_beside_it_applies() {
     let h = Hand::with_picture();
     h.ui.invoke_command(Command::Crop);

@@ -272,9 +272,24 @@ impl DiagramPage {
 
     /// The topmost shape that is seen at this place, locked or not.
     pub(crate) fn seen_at(&self, x: f32, y: f32) -> Option<&DiagramNode> {
+        self.topmost(x, y, |_| true)
+    }
+
+    /// The topmost shape with a look of its own at this place, locked or not:
+    /// also one in a group, a cell or a lane.
+    pub fn shape_at(&self, x: f32, y: f32) -> Option<u64> {
+        self.topmost(x, y, |n| !n.group).map(|n| n.id)
+    }
+
+    fn topmost(
+        &self,
+        x: f32,
+        y: f32,
+        counts: impl Fn(&DiagramNode) -> bool,
+    ) -> Option<&DiagramNode> {
         let hidden = self.hidden();
         self.nodes.iter().rev().find(|n| {
-            if hidden.contains(&n.id) || !self.layers[n.layer].editable() {
+            if hidden.contains(&n.id) || !self.layers[n.layer].editable() || !counts(n) {
                 return false;
             }
             n.contains_point(x, y)

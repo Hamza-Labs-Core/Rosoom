@@ -11,7 +11,7 @@ pub use editor::{
     Command, DataRow, EditorWindow, Field, FoundRow, Gesture, HelpWindow, KitText, MaktabHelp,
     MaktabSettings, Nav, PaletteItem, PrintState, RecoveredAnswer, SettingsWindow, Tokens,
     TooltipState, UpdatePhase, editor, editor_with_updater, finish_painting, keep_unsaved_work_in,
-    print,
+    print, share_styles,
 };
 use rosoom_core::{Page, Transform};
 use rosoom_render::{LocalText, viewport_report};

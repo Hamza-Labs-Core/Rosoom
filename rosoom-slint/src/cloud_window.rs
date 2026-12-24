@@ -245,6 +245,11 @@ fn store_in(var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
         .map(|p| p.join("Rosoom/cloud"))
 }
 
+/// The folder for what Rosoom keeps, which "Delete my data" deletes.
+pub(crate) fn kept() -> Option<PathBuf> {
+    store()?.parent().map(PathBuf::from)
+}
+
 // All six English excerpts verified verbatim against their SOURCES terms URLs on 2026-12-22.
 // Arabic summaries are Rosoom's own descriptions, never replacements for the originals.
 fn description(id: &str) -> (&'static str, &'static str, &'static str, &'static str) {
