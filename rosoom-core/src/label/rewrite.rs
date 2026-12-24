@@ -30,7 +30,7 @@ pub(super) fn one_by_one(raw: &str, old: &str, new: &str, same: &[Same]) -> Opti
 pub(super) type Same = (Range<usize>, Range<usize>);
 
 /// What is between the parts that stay.
-fn changes(old: &str, new: &str, same: &[Same]) -> Vec<Same> {
+pub(super) fn changes(old: &str, new: &str, same: &[Same]) -> Vec<Same> {
     let end = (old.len()..old.len(), new.len()..new.len());
     let mut from = (0, 0);
     let mut out = Vec::new();

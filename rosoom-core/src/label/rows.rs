@@ -3,7 +3,8 @@
 //! or a comment. The row is split, joined or taken out where it is, and the
 //! rest of the markup stays letter for letter.
 use super::list::mark;
-use super::{Changed, Seen, attr, fits, read_all, replace_part};
+use super::rewrite::{Same, changes};
+use super::{Changed, Seen, attr, fits, is_white, list, read_all, replace_part};
 use crate::TextBox;
 use std::ops::Range;
 
@@ -93,10 +94,6 @@ pub(super) fn again(tag: &str) -> String {
     out
 }
 
-fn is_blank(raw: &str) -> bool {
-    raw.bytes().all(|b| b.is_ascii_whitespace())
-}
-
 impl Scan {
     /// The list of a row. None when the tags do not close as they should.
     fn list(&self, li: usize) -> Option<usize> {
@@ -156,7 +153,7 @@ impl Scan {
         let inner = &raw[row.open.end..row_end.start];
         let (mut out, first) = (raw.to_owned(), &raw[list.open.end..row.open.start]);
         // From the back, so that the places before it stay.
-        if is_blank(&raw[row_end.end..list_end.start]) {
+        if is_white(&raw[row_end.end..list_end.start]) {
             out.replace_range(row_end.end..list_end.end, "");
         } else {
             out.insert_str(row_end.end, &again(&raw[list.open.clone()]));
@@ -168,7 +165,7 @@ impl Scan {
             row_open..row_end.end,
             &format!("<div{}{inner}{filler}</div>", &tag[3..]),
         );
-        if is_blank(first) {
+        if is_white(first) {
             out.replace_range(list.open.start..row.open.start, "");
         } else {
             out.insert_str(row_open, &format!("</{}>", list.name));
@@ -206,8 +203,8 @@ impl Scan {
             inner = format!("<span{}{inner}</span>", &tag[3..]);
         }
         let mut out = raw.to_owned();
-        let alone = is_blank(&raw[list.open.end..row.open.start])
-            && is_blank(&raw[row_end.end..list_end.start]);
+        let alone = is_white(&raw[list.open.end..row.open.start])
+            && is_white(&raw[row_end.end..list_end.start]);
         out.replace_range(
             if alone {
                 list.open.start..list_end.end
@@ -298,9 +295,35 @@ fn one(raw: &str, old: &str, gone: &Range<usize>, added: &str) -> Option<Changed
         .find_map(|html| fits(html, &want))
 }
 
-/// The change made in its place. None when it is something else than the keys
-/// of a list do.
-pub(super) fn in_place(raw: &str, old: &str, new: &str) -> Option<Changed> {
+/// The changes made in their places. None when one is something else than new
+/// words or the keys of a list.
+pub(super) fn in_place(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<Changed> {
+    if let Some(done) = single(raw, old, new) {
+        return Some(done);
+    }
+    let changes = changes(old, new, same);
+    if !(2..=32).contains(&changes.len()) {
+        return None;
+    }
+    let written = list::written_marks(raw);
+    let mut now = Changed {
+        html: raw.into(),
+        runs: Vec::new(),
+        text: old.to_owned(),
+    };
+    // From the back, so that the places before it stay.
+    for (gone, added) in changes.into_iter().rev() {
+        let mut next = now.text.clone();
+        next.get(gone.clone())?;
+        next.replace_range(gone, &new[added]);
+        now = replace_part(&now.html, &now.text, &next, true)
+            .filter(|c| list::written_marks(&c.html) <= written)
+            .or_else(|| single(&now.html, &now.text, &next))?;
+    }
+    fits(now.html.to_string(), new)
+}
+
+fn single(raw: &str, old: &str, new: &str) -> Option<Changed> {
     let same = |(a, b): &(char, char)| a == b;
     let start: usize = old
         .chars()
