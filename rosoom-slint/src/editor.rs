@@ -216,6 +216,8 @@ struct Cursor {
     more: Vec<u64>,
     /// Locked shapes and lines that were picked, to unlock them.
     fixed: Vec<u64>,
+    /// The words that were found in a view-only drawing: their page and place.
+    found: Option<(usize, Box2)>,
     /// The selected label of `edge`: its own, or the one with that number.
     label: Option<Option<u64>>,
     /// The label being dragged, and the one being written.
@@ -496,6 +498,8 @@ struct Viewed {
     unshown: [String; 2],
     /// As it was last shown on a dark page, and on which.
     dark: std::cell::RefCell<Option<(Dark, Arc<rosoom_core::Page>)>>,
+    /// Its words, once someone searches in it.
+    words: std::cell::OnceCell<Vec<(Box2, String)>>,
 }
 
 impl Viewed {
@@ -507,7 +511,12 @@ impl Viewed {
             own_look,
             unshown: Default::default(),
             dark: Default::default(),
+            words: Default::default(),
         }
+    }
+    fn words(&self) -> &[(Box2, String)] {
+        self.words
+            .get_or_init(|| rosoom_render::page_words(&self.page))
     }
     fn shown(&self, dark: Option<Dark>) -> Arc<rosoom_core::Page> {
         let Some(look) = dark.filter(|_| !self.own_look) else {
@@ -965,7 +974,8 @@ impl Editor {
         ui.set_connecting(false);
         ui.set_awaiting_target(false);
         ui.set_selection(Selection::default());
-        ui.set_boxes(Default::default());
+        let found = self.cursor.found.filter(|(page, _)| *page == target);
+        ui.set_boxes(model(found.iter().map(|(_, place)| box_view(*place, 0.))));
         ui.set_ports(Default::default());
         ui.set_route(Default::default());
         ui.set_label_boxes(Default::default());
@@ -1922,9 +1932,9 @@ fn install_chrome(ui: &EditorWindow) {
 const EDIT_LOCKED: i32 = 102;
 
 /// The entries of the command field that do something for a view-only drawing:
-/// the pages panel, zoom, appearance, language, updates, About and Open.
+/// the pages panel, zoom, the search, appearance, language, updates, About and Open.
 fn view_command(id: i32, pages: usize) -> bool {
-    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 200) || (id == 24 && pages > 1)
+    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98 | 200) || (id == 24 && pages > 1)
 }
 
 fn page_error(rtl: bool) -> &'static str {
@@ -2731,6 +2741,18 @@ fn editor_internal(
         let installing_cmd = installing.clone();
         ui.on_command(move |cmd| {
             if let Some(w) = weak.upgrade() {
+                if w.get_view_only() && !is_update_installing(&installing_cmd, &w) {
+                    let s = &mut *state.borrow_mut();
+                    match cmd {
+                        Command::Find => s.open_find(&w),
+                        // The box around what was found goes.
+                        Command::Cancel if s.cursor.found.take().is_some() => {
+                            let _ = s.sync(&w);
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
                 if is_frozen(&installing_cmd, &w) {
                     tracing::debug!(?cmd, "blocked editor command: installing an update or view only");
                     return;
@@ -2791,7 +2813,31 @@ fn editor_internal(
             }
         });
     }
-    bind!(on_go_to, |s, w, key| s.go_to(&w, &key));
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
+        // A view-only drawing can be searched too.
+        ui.on_go_to(move |key| {
+            let Some(w) = weak.upgrade() else { return };
+            if is_update_installing(&installing, &w) {
+                return;
+            }
+            let s = &mut *state.borrow_mut();
+            w.set_error(Default::default());
+            // Nothing waits to be written in a view-only drawing.
+            let ready = if s.view.is_some() { Ok(()) } else { s.flush() };
+            if ready.and_then(|()| s.go_to(&w, &key)).is_err() {
+                let _ = s.sync(&w);
+                let text = if w.get_rtl() {
+                    "تعذّر الانتقال إلى هذه النتيجة."
+                } else {
+                    "Could not go to this result."
+                };
+                w.set_error(text.into());
+            }
+        });
+    }
     {
         let weak = ui.as_weak();
         let state = state.clone();

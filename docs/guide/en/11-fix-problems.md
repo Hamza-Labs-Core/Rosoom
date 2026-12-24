@@ -31,7 +31,7 @@ Rosoom says: “Could not open ‘name’. The current diagram is unchanged.”
 
 ## A file opens view only
 
-The line at the top says: “View only: this diagram has parts Rosoom cannot edit.” You can look, zoom and change page.
+The line at the top says: “View only: this diagram has parts Rosoom cannot edit.” You can look, zoom, search and change page.
 
 This also happens with a `.drawio` file, when it has:
 

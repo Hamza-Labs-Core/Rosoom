@@ -87,7 +87,11 @@ A name has letters, digits, `_`, `-` and dots, in English or Arabic, without spa
 1. Select the shape or the connector with the data, and choose **Copy data**.
 2. Select one or more shapes and connectors, and choose **Paste data**.
 
-A name that is there already gets the new value. All other names stay, and so do the labels.
+A name that is there already gets the new value, and all other names stay. The text of a label stays too, but one that shows `%owner%` shows the new value.
+
+- A link and a tooltip are data as well, so they are copied with the rest.
+- On a group, a table or a pool, the data goes to that one, not to the shapes in it. Select the shapes themselves to reach them.
+- Copied data can be pasted in every file you open in the same window, but not in a second Rosoom window.
 
 ### Show data in a label
 

@@ -137,8 +137,8 @@ fn problem(bad: &BadData, rtl: bool) -> String {
         BadData::TooLarge => {
             "The file would be too large to save. Make some values shorter.".into()
         }
-        BadData::TooManyParts if rtl => "بلغ الملف أقصى عدد من العناصر يمكن حفظه.".into(),
-        BadData::TooManyParts => "The file already has as many parts as Rosoom can save.".into(),
+        BadData::TooManyParts if rtl => "سيصبح في الملف عناصر أكثر مما يستطيع رسوم حفظه.".into(),
+        BadData::TooManyParts => "The file would have more parts than Rosoom can save.".into(),
         BadData::Unreadable if rtl => "في هذا الملف قيم لا يستطيع رسوم قراءتها.".into(),
         BadData::Unreadable => "This file has values that Rosoom cannot read.".into(),
     }

@@ -43,10 +43,13 @@ struct Hand(EditorWindow);
 
 impl Hand {
     fn new(rtl: bool) -> Self {
+        Self::with_file(rtl, FILE)
+    }
+    fn with_file(rtl: bool, file: &str) -> Self {
         thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
         BACKEND.with(|()| ());
         let path = new_path();
-        std::fs::write(&path, FILE).unwrap();
+        std::fs::write(&path, file).unwrap();
         let ui = editor(Some(&path)).unwrap();
         std::fs::remove_file(path).unwrap();
         ui.set_rtl(rtl);
@@ -188,6 +191,75 @@ fn a_connector_and_a_locked_shape_are_found_too() {
     hand.key(Key::Return);
     assert_eq!(ui.get_selection().locked, 1);
     assert_eq!(ui.get_error(), "");
+}
+
+#[test]
+fn what_is_locked_in_a_group_or_with_its_layer_is_told_apart() {
+    let locked =
+        "html=0;locked=1;movable=0;resizable=0;rotatable=0;deletable=0;editable=0;connectable=0;";
+    let place = r#"width="160" height="80" as="geometry"/></mxCell>"#;
+    let file = format!(
+        r##"<mxfile><diagram id="p" name="One"><mxGraphModel pageWidth="900" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="g" value="" style="group" vertex="1" connectable="0" parent="1"><mxGeometry x="40" y="40" width="400" height="80" as="geometry"/></mxCell>
+<mxCell id="s" value="Safe" style="{locked}" vertex="1" parent="g"><mxGeometry {place}
+<mxCell id="t" value="Free" style="html=0;" vertex="1" parent="g"><mxGeometry x="240" {place}
+<mxCell id="2" value="Closed" style="locked=1;" parent="0"/>
+<mxCell id="u" value="Vault" style="{locked}" vertex="1" parent="2"><mxGeometry x="40" y="300" {place}
+<mxCell id="v" value="Door" style="html=0;" vertex="1" parent="2"><mxGeometry x="300" y="300" {place}
+</root></mxGraphModel></diagram></mxfile>"##
+    );
+    let hand = Hand::with_file(false, &file);
+    let ui = &hand.0;
+    // A click on this one means the group, and so does the search.
+    assert_eq!(hand.find("f", "safe").len(), 1);
+    hand.key(Key::Return);
+    let picked = ui.get_selection();
+    assert!(picked.node && picked.locked == 0, "{picked:?}");
+    assert_eq!(picked.kind, 7, "the group");
+    assert_eq!(ui.get_error(), "");
+    // The layer is what keeps these, locked themselves or not.
+    for words in ["vault", "door"] {
+        assert_eq!(hand.find("f", words).len(), 1);
+        hand.key(Key::Return);
+        let picked = ui.get_selection();
+        assert!(!picked.node && picked.locked == 0, "{words}: {picked:?}");
+        assert!(ui.get_error().contains("locked layer"), "{words}");
+    }
+}
+
+/// Each letter searches everything again and fills the list.
+#[test]
+fn a_search_in_a_large_drawing_keeps_up_with_typing() {
+    let mut file = String::from(
+        r#"<mxfile><diagram id="p" name="One"><mxGraphModel pageWidth="4000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
+    );
+    for i in 0..2000 {
+        let (x, y) = (i % 50 * 75, i / 50 * 50);
+        file.push_str(&format!(
+            r#"<object id="v{i}" label="Rack {i}" owner="Sara" serial="SN-{i}"><mxCell style="html=0;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="64" height="36" as="geometry"/></mxCell></object>"#
+        ));
+    }
+    let hand = Hand::with_file(false, &(file + "</root></mxGraphModel></diagram></mxfile>"));
+    let ui = &hand.0;
+    hand.control("f");
+    let mut worst = Duration::ZERO;
+    for words in ["s", "sa", "sar", "sara", "sara 1", "sara nobody"] {
+        let time = |_| {
+            let start = std::time::Instant::now();
+            ui.invoke_find(words.into());
+            ui.window().request_redraw();
+            wait(1);
+            start.elapsed()
+        };
+        worst = worst.max((0..3).map(time).min().unwrap());
+        if words == "sara" {
+            assert_eq!(ui.get_found().row_count(), 200);
+            assert_eq!(ui.get_found_count(), "Showing the first 200 results");
+        }
+    }
+    println!("search in 2,000 shapes: {worst:?} for the slowest letter");
+    // Far from the usual time, so that a busy computer does not fail it.
+    assert!(worst < Duration::from_millis(500), "{worst:?}");
 }
 
 #[test]

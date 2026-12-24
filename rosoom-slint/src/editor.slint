@@ -1837,7 +1837,7 @@ export component EditorWindow inherits Window {
         { id: 95, ar: "تحرير البيانات", en: "Edit data", keys: "Ctrl+M" },
         { id: 96, ar: "نسخ البيانات", en: "Copy data", keys: "" },
         { id: 97, ar: "لصق البيانات", en: "Paste data", keys: "" },
-        { id: 98, ar: "بحث في التسميات والبيانات", en: "Find in labels and data", keys: "Ctrl+F" },
+        { id: 98, ar: root.view-only ? "بحث في نصوص الرسم" : "بحث في التسميات والبيانات", en: root.view-only ? "Find text" : "Find in labels and data", keys: "Ctrl+F" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 48, ar: root.page-white ? "صفحة داكنة" : "صفحة بيضاء", en: root.page-white ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
@@ -2357,7 +2357,10 @@ export component EditorWindow inherits Window {
                     if e.text == "0" { root.actual-size(); return accept; }
                     // Shift+9 types a bracket on most keyboards.
                     if e.modifiers.shift && (e.text == "9" || e.text == "(" || e.text == ")" || e.text == "٩") { root.toggle-page-color(); return accept; }
-                    if root.view-only { return reject; }
+                    if root.view-only {
+                        if !e.modifiers.alt && !e.modifiers.shift && (e.text == "f" || e.text == "F" || e.text == "ب") { root.palette-run(98); return accept; }
+                        return reject;
+                    }
                     if e.text == "s" || e.text == "S" || e.text == "س" { if e.modifiers.shift { root.save-as(); } else { root.quick-save(false); } return accept; }
                     if e.text == "y" || e.text == "Y" || (e.modifiers.shift && (e.text == "z" || e.text == "Z")) { root.command(Command.redo); return accept; }
                     if e.text == "z" || e.text == "Z" { root.command(Command.undo); return accept; }
@@ -2454,6 +2457,7 @@ export component EditorWindow inherits Window {
                                 text:root.page-white ? (root.rtl ? "صفحة داكنة" : "Dark page") : root.rtl ? "صفحة بيضاء" : "White page";
                                 clicked => {root.toggle-page-color();}
                             }
+                            IconButton { icon:DiagramIcons.find; text:root.rtl ? "بحث" : "Find"; shortcut:"Ctrl+F"; enabled:!root.update-installing; clicked => {root.command(Command.find);} }
                             IconButton { icon:MailIcons.print; text:root.rtl ? "طباعة" : "Print"; enabled:!root.update-installing; clicked => {root.request-print();} }
                             IconButton { icon:DiagramIcons.open; text:root.rtl ? "فتح" : "Open"; enabled:!root.update-installing; clicked => {root.open-document();} }
                         }
@@ -3557,9 +3561,9 @@ export component EditorWindow inherits Window {
                         background:Look.field; border-color:find-field.has-focus ? Tokens.focus : Look.field-border; border-radius:7px; border-width:1px;
                         Icon { x:root.rtl ? parent.width - 26px : 10px; y:10px; width:16px; height:16px; icon:DiagramIcons.find; color:Tokens.ink-secondary; }
                         if find-field.text == "": Text { x:root.rtl ? 12px : 36px; width:parent.width - 48px; height:100%; color:Tokens.ink-secondary; font-size:13px; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left; accessible-role:none;
-                            text:root.rtl ? "ابحث في التسميات والبيانات" : "Search labels and data"; }
+                            text:root.rtl ? (root.view-only ? "ابحث في نصوص الرسم" : "ابحث في التسميات والبيانات") : (root.view-only ? "Search the text" : "Search labels and data"); }
                         find-field := TextField { x:root.rtl ? 12px : 36px; width:parent.width - 48px; height:parent.height; single-line:true; font-size:13px; color:Tokens.ink; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left;
-                            text:root.find-query; accessible-label:root.rtl ? "ابحث في التسميات والبيانات" : "Search labels and data";
+                            text:root.find-query; accessible-label:root.rtl ? (root.view-only ? "ابحث في نصوص الرسم" : "ابحث في التسميات والبيانات") : (root.view-only ? "Search the text" : "Search labels and data");
                             edited => { root.find-query = self.text; root.find(self.text); } }
                     }
                     find-list := Flickable {

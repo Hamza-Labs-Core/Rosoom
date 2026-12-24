@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Find shapes and connectors by their labels and their data, on all pages, and
-//! go to one of them.
+//! go to one of them. In a view-only drawing, find the words that are shown.
 use super::*;
 use maktab_kit::guide::fold;
 use rosoom_core::edit::{DiagramEdge, Found};
@@ -41,16 +41,49 @@ fn row(found: &Found, pages: &[DiagramPage], rtl: bool) -> FoundRow {
     }
 }
 
+/// `found` is more than `MOST` when there are more than are shown.
 fn count(query: &str, found: usize, rtl: bool) -> String {
     match (found, rtl) {
         _ if query.trim().is_empty() => String::new(),
         (0, true) => "لا نتائج".into(),
         (0, false) => "No results".into(),
-        (MOST.., true) => format!("تظهر أول {MOST} نتيجة"),
-        (MOST.., false) => format!("Showing the first {MOST} results"),
+        (n, true) if n > MOST => format!("تظهر أول {MOST} نتيجة"),
+        (n, false) if n > MOST => format!("Showing the first {MOST} results"),
         (n, true) => format!("عدد النتائج: {n}"),
         (n, false) => format!("Results: {n}"),
     }
+}
+
+/// The words on the pages of a view-only drawing that hold all of `query`, one
+/// more than are shown at most. Its data is not known.
+fn search(pages: &[Viewed], query: &str, from: usize) -> Vec<FoundRow> {
+    let query = fold(query);
+    let asked: Vec<_> = query.split_whitespace().collect();
+    if asked.is_empty() {
+        return Vec::new();
+    }
+    let order = (0..pages.len()).map(|i| (from + i) % pages.len());
+    let words = order.flat_map(|page| {
+        let words = pages[page].words().iter().enumerate();
+        words.map(move |(at, (_, text))| (page, at, text))
+    });
+    words
+        .filter(|(_, _, text)| {
+            let text = fold(text);
+            asked.iter().all(|word| text.contains(word))
+        })
+        .take(MOST + 1)
+        .map(|(page, at, text)| FoundRow {
+            key: format!("{page} {at}").into(),
+            title: line(text).into(),
+            detail: Default::default(),
+            page: if pages.len() > 1 {
+                line(&pages[page].page.name).into()
+            } else {
+                Default::default()
+            },
+        })
+        .collect()
 }
 
 impl Editor {
@@ -68,10 +101,17 @@ impl Editor {
 
     pub(super) fn show_found(&self, ui: &EditorWindow, query: &str) {
         let rtl = ui.get_rtl();
-        let found = self.session.find(query, self.page, MOST, &fold);
-        let pages = self.session.pages();
-        ui.set_found(model(found.iter().map(|found| row(found, pages, rtl))));
-        ui.set_found_count(count(query, found.len(), rtl).into());
+        let mut rows: Vec<_> = match &self.view {
+            Some(pages) => search(pages, query, self.page),
+            None => {
+                let found = self.session.find(query, self.page, MOST + 1, &fold);
+                let pages = self.session.pages();
+                found.iter().map(|found| row(found, pages, rtl)).collect()
+            }
+        };
+        ui.set_found_count(count(query, rows.len(), rtl).into());
+        rows.truncate(MOST);
+        ui.set_found(model(rows.into_iter()));
         ui.set_found_row(0);
     }
 
@@ -79,42 +119,85 @@ impl Editor {
     pub(super) fn go_to(&mut self, ui: &EditorWindow, key: &str) -> Result<()> {
         let (index, id) = key.split_once(' ').context("key")?;
         let (index, id): (usize, u64) = (index.parse()?, id.parse()?);
+        if let Some(pages) = &self.view {
+            let page = pages.get(index).context("page")?;
+            let (place, _) = page.words().get(id as usize).context("no such words")?;
+            let (place, size) = (*place, (page.page.width, page.page.height));
+            let cursor = Cursor {
+                found: Some((index, place)),
+                ..Default::default()
+            };
+            return self.show_place(ui, index, cursor, size, Some(place));
+        }
         let page = self.session.pages().get(index).context("page")?;
-        let (bounds, open, line, cursor) = if let Some(n) = page.nodes.iter().find(|n| n.id == id) {
-            let mut nodes = vec![id];
-            page.retain_open(&mut nodes);
-            let cursor = Cursor {
-                nodes,
-                ..Default::default()
+        let (bounds, open, own, layer, cursor) =
+            if let Some(n) = page.nodes.iter().find(|n| n.id == id) {
+                let mut nodes = vec![id];
+                page.retain_open(&mut nodes);
+                let cursor = Cursor {
+                    nodes,
+                    ..Default::default()
+                };
+                let open = !cursor.nodes.is_empty();
+                (Some(n.bounds), open, id, n.layer, cursor)
+            } else {
+                let own = |e: &&DiagramEdge| e.id == id || e.labels.iter().any(|l| l.id == id);
+                let edge = page.edges.iter().find(own).context("no such cell")?;
+                let label = (edge.id != id).then_some(id);
+                // The label if there is one, or else the middle of the line.
+                let place = edge.label_place(label);
+                let spot = place.and_then(|place| page.label_spot(edge.id, label, place));
+                let cursor = Cursor {
+                    edge: Some(edge.id),
+                    label: label.map(Some),
+                    ..Default::default()
+                };
+                let open = page.open_lines().contains(&edge.id);
+                let bounds = spot.map(|spot| spot.bounds);
+                (bounds, open, edge.id, edge.layer, cursor)
             };
-            (Some(n.bounds), !cursor.nodes.is_empty(), id, cursor)
-        } else {
-            let own = |e: &&DiagramEdge| e.id == id || e.labels.iter().any(|l| l.id == id);
-            let edge = page.edges.iter().find(own).context("no such cell")?;
-            let label = (edge.id != id).then_some(id);
-            // The label if there is one, or else the middle of the line.
-            let place = edge.label_place(label);
-            let spot = place.and_then(|place| page.label_spot(edge.id, label, place));
-            let cursor = Cursor {
-                edge: Some(edge.id),
-                label: label.map(Some),
-                ..Default::default()
-            };
-            let open = page.open_lines().contains(&edge.id);
-            (spot.map(|spot| spot.bounds), open, edge.id, cursor)
-        };
-        let lock = page.lock_of(line).filter(|_| !open);
-        let size = (page.width, page.height);
+        let on_locked_layer = page.layers[layer].locked;
         let cursor = if open {
             cursor
-        } else {
+        } else if on_locked_layer {
+            // Nothing there can be picked, locked itself or not.
+            Cursor::default()
+        } else if let Some(lock) = page.lock_of(own) {
             // What is locked is picked too, to unlock it.
             Cursor {
-                fixed: lock.into_iter().collect(),
+                fixed: vec![lock],
+                ..Default::default()
+            }
+        } else {
+            // It goes with the group or the table that it is in, as with a click.
+            Cursor {
+                nodes: page.open_around(own).into_iter().collect(),
                 ..Default::default()
             }
         };
+        let size = (page.width, page.height);
+        self.show_place(ui, index, cursor, size, bounds)?;
+        if on_locked_layer {
+            let text = if ui.get_rtl() {
+                "هذا على طبقة مقفلة. ألغِ قفل الطبقة لتحدده."
+            } else {
+                "This is on a locked layer. Unlock the layer to select it."
+            };
+            ui.set_error(text.into());
+        }
+        Ok(())
+    }
 
+    /// Go to a page of this size, select what `cursor` says, and bring `place`
+    /// into view.
+    fn show_place(
+        &mut self,
+        ui: &EditorWindow,
+        index: usize,
+        cursor: Cursor,
+        size: (f32, f32),
+        place: Option<Box2>,
+    ) -> Result<()> {
         let before = (self.page, std::mem::replace(&mut self.cursor, cursor));
         self.page = index;
         if let Err(error) = self.sync(ui) {
@@ -124,7 +207,7 @@ impl Editor {
         // Another page is shown whole.
         if index == before.0
             && ui.get_zoom() > 0.
-            && let Some(bounds) = bounds
+            && let Some(bounds) = place
         {
             let raster = ui.get_raster_scale();
             let seen = ui.invoke_page_crop(size.0, size.1, raster);
@@ -139,14 +222,6 @@ impl Editor {
                 let scale = ui.get_scale();
                 ui.invoke_pan_view((size.0 / 2. - x) * scale, (size.1 / 2. - y) * scale);
             }
-        }
-        if !open && lock.is_none() {
-            let text = if ui.get_rtl() {
-                "هذا على طبقة مقفلة. ألغِ قفل الطبقة لتحدده."
-            } else {
-                "This is on a locked layer. Unlock the layer to select it."
-            };
-            ui.set_error(text.into());
         }
         Ok(())
     }
@@ -181,7 +256,8 @@ mod tests {
             (" ", 0, false, ""),
             ("a", 0, false, "No results"),
             ("a", 3, false, "Results: 3"),
-            ("a", 200, false, "Showing the first 200 results"),
+            ("a", 200, false, "Results: 200"),
+            ("a", 201, false, "Showing the first 200 results"),
             ("a", 0, true, "لا نتائج"),
         ] {
             assert_eq!(count(query, found, rtl), said);
