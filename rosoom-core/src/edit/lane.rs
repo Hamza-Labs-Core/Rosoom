@@ -86,6 +86,12 @@ fn put(b: Box2, down: bool, (at, len): (f32, f32)) -> Box2 {
     }
 }
 
+/// What draw.io gives its lists of rows, and no pool.
+fn is_list_style(raw: &str) -> bool {
+    let has = |key| style_value(raw, key).is_some();
+    has("marginBottom") || has("resizeLast")
+}
+
 impl DiagramNode {
     /// Shapes that are dropped on it become part of it.
     pub(crate) fn takes_shapes(&self) -> bool {
@@ -142,21 +148,43 @@ impl DiagramPage {
         })
     }
 
-    /// A pool that has lost its last lane. Lists of rows look the same when they
-    /// are empty, but have a style that pools do not.
+    /// A pool that has lost its last lane. A list of rows has the same layout, so
+    /// this needs something that only pools have.
     pub(super) fn is_empty_pool(&self, n: &DiagramNode) -> bool {
         let Lanes::Stack { down } = n.source_style.lanes() else {
             return false;
         };
-        let list = ["marginBottom", "resizeLast"]
-            .iter()
-            .any(|key| style_value(&n.source_style, key).is_some());
+        let style = |key| style_value(&n.source_style, key);
+        if is_list_style(&n.source_style) {
+            return false;
+        }
         let mut inside = self.nodes.iter().filter(|c| c.group_id == Some(n.id));
-        // Rows lie one below the other and fill the width.
-        !list
-            && inside.all(|c| {
-                c.source_style.lanes() == Lanes::None && (!down || c.bounds.w < n.bounds.w - 1.)
-            })
+        let lane = |c: &DiagramNode| c.source_style.lanes() != Lanes::None;
+        if !down {
+            return !inside.any(lane);
+        }
+        if style("container") == Some("1") && style("collapsible") == Some("0") {
+            // Rows fill the width.
+            let width = self.pool_room(n.id).map_or(n.bounds.w, |b| b.w);
+            return !inside.any(|c| lane(c) || c.bounds.w >= width - 1.);
+        }
+        // With the title at the side it is no list, unless it has rows.
+        style("horizontal") == Some("0") && inside.next().is_none()
+    }
+
+    /// A pool that lost its last lane must not be taken for a list of rows, now
+    /// or in the saved file.
+    fn mark_empty_pool(&mut self, id: u64) {
+        let Some(at) = self.nodes.iter().position(|n| n.id == id) else {
+            return;
+        };
+        let n = &self.nodes[at];
+        if !is_list_style(&n.source_style) && !self.is_empty_pool(n) {
+            let mut style = self.nodes[at].source_style.to_string();
+            set_style(&mut style, "container", Some("1"));
+            set_style(&mut style, "collapsible", Some("0"));
+            self.nodes[at].source_style = style.into();
+        }
     }
 
     /// The pool without its title.
@@ -197,12 +225,15 @@ impl DiagramPage {
         }
         let lanes: Vec<_> = found.iter().filter_map(|id| self.boxed(*id)).collect();
         let (side, width) = along(lanes[0].bounds, !down);
+        // Text in the title or below the pool is not among the lanes.
+        let room = self.pool_room(pool).map(|b| along(b, down));
         let between = |n: &&DiagramNode| {
             let (at, len) = along(n.bounds, down);
             let (x, w) = along(n.bounds, !down);
             n.rotation_deg == 0.
                 && (x - side).abs() <= 1.
                 && (w - width).abs() <= 1.
+                && room.is_some_and(|(from, long)| at >= from - 1. && at + len <= from + long + 1.)
                 && lanes.iter().all(|lane| {
                     let (start, long) = along(lane.bounds, down);
                     at + len <= start + 1. || at >= start + long - 1.
@@ -235,6 +266,29 @@ impl DiagramPage {
                 Some((i, *stack.iter().filter(on).min()?))
             })
             .collect()
+    }
+
+    /// Where the lanes of a pool have to reach, so that no shape right in it that
+    /// stays where it is ends up outside. One that is outside already stays so.
+    fn loose_end(&self, part: PoolPart, stack: &[u64], going: &[(usize, u64)]) -> f32 {
+        let end = |b: Box2| {
+            let (at, len) = along(b, part.down);
+            at + len
+        };
+        let Some(room) = self.pool_room(part.pool) else {
+            return f32::MIN;
+        };
+        let nodes = self.nodes.iter().enumerate();
+        nodes
+            .filter(|(i, n)| {
+                n.group_id == Some(part.pool)
+                    && n.source_style.lanes() == Lanes::None
+                    && !stack.contains(&n.id)
+                    && !going.iter().any(|(j, _)| i == j)
+                    && end(n.bounds) - along(n.bounds, part.down).1 / 2. <= end(room)
+            })
+            .map(|(_, n)| end(n.seen_bounds()).min(end(room)))
+            .fold(f32::MIN, f32::max)
     }
 
     /// A lane or pool and the pools around it, from the outermost one on.
@@ -310,9 +364,14 @@ impl DiagramPage {
 
     /// Where the first lane begins, and all that is stacked with its length.
     fn lane_sizes(&self, part: PoolPart) -> Result<(f32, Vec<(u64, f32)>)> {
+        self.sizes_of(&self.stack_of(part.pool), part)
+    }
+
+    /// The same for a stack that is known already.
+    fn sizes_of(&self, stack: &[u64], part: PoolPart) -> Result<(f32, Vec<(u64, f32)>)> {
         let mut start = None;
         let mut sizes = Vec::new();
-        for id in self.stack_of(part.pool) {
+        for &id in stack {
             let (at, len) = along(self.boxed(id).context("lane")?.bounds, part.down);
             start.get_or_insert(at);
             sizes.push((id, len));
@@ -365,7 +424,9 @@ impl DiagramPage {
     }
 
     /// The lanes of this pool in this order and with these lengths, and the pool
-    /// that much longer and wider. The pools around it make room.
+    /// that much longer and wider. The pools around it make room. What is stacked
+    /// in them, and on which lane a shape lies, is seen on this page: once the
+    /// inner pool has its new size, it covers a part of the next lane.
     fn laid(
         &self,
         mut part: PoolPart,
@@ -374,7 +435,9 @@ impl DiagramPage {
         longer: f32,
         wider: f32,
     ) -> Result<Self> {
-        let mut page = self.placed(part, start, lanes, (longer, wider), None)?;
+        let stack: Vec<u64> = lanes.iter().map(|l| l.0).collect();
+        let on = self.riders(part.pool, &stack);
+        let mut page = self.placed(part, start, lanes, &on, (longer, wider), None)?;
         for _ in 0..64 {
             let inner = part.pool;
             let Some(outer) = page.pool_part(inner).filter(|p| p.lane.is_some()) else {
@@ -386,21 +449,24 @@ impl DiagramPage {
             if (now.w, now.h) == (was.w, was.h) {
                 break;
             }
-            let (start, lanes) = page.lane_sizes(outer)?;
+            let stack = self.stack_of(outer.pool);
+            let on = self.riders(outer.pool, &stack);
+            let (start, lanes) = page.sizes_of(&stack, outer)?;
             let more = (more(outer.down), more(!outer.down));
-            page = page.placed(outer, start, &lanes, more, Some(inner))?;
+            page = page.placed(outer, start, &lanes, &on, more, Some(inner))?;
             part = outer;
         }
         Ok(page)
     }
 
     /// The same for one pool and the pools in its lanes. The size of `done` is
-    /// right already.
+    /// right already. The shapes `on` its lanes go along with them.
     fn placed(
         &self,
         part: PoolPart,
         start: f32,
         lanes: &[(u64, f32)],
+        on: &[(usize, u64)],
         (longer, wider): (f32, f32),
         done: Option<u64>,
     ) -> Result<Self> {
@@ -424,14 +490,11 @@ impl DiagramPage {
             }
             at += len + gap;
         }
-        if !moved.is_empty() {
-            let stack: Vec<u64> = lanes.iter().map(|l| l.0).collect();
-            for (i, lane) in self.riders(part.pool, &stack) {
-                if let Some(by) = shifts.get(&lane) {
-                    let b = self.nodes[i].bounds;
-                    let (old, size) = along(b, part.down);
-                    moved.push((i, put(b, part.down, (old + by, size))));
-                }
+        for (i, lane) in on {
+            if let Some(by) = shifts.get(lane) {
+                let b = self.nodes[*i].bounds;
+                let (old, size) = along(b, part.down);
+                moved.push((*i, put(b, part.down, (old + by, size))));
             }
         }
         let mut page = if moved.is_empty() {
@@ -480,7 +543,9 @@ impl DiagramPage {
             let was = self.boxed(id).context("lane")?.bounds;
             let now = page.boxed(id).context("lane")?.bounds;
             let more = |down| along(now, down).1 - along(was, down).1;
-            let (start, mut sizes) = page.lane_sizes(inner)?;
+            let stack = self.stack_of(id);
+            let on = self.riders(id, &stack);
+            let (start, mut sizes) = page.sizes_of(&stack, inner)?;
             // The last one grows. When it can't get smaller, the one before it does.
             let mut left = more(down);
             for (lane, len) in sizes.iter_mut().rev() {
@@ -488,7 +553,7 @@ impl DiagramPage {
                 left -= size - *len;
                 *len = size;
             }
-            page = page.placed(inner, start, &sizes, (0., more(!down)), Some(id))?;
+            page = page.placed(inner, start, &sizes, &on, (0., more(!down)), Some(id))?;
         }
         Ok(page)
     }
@@ -528,6 +593,17 @@ impl DiagramPage {
             n.sized(put(n.bounds, !part.down, along(side, !part.down)));
             lanes.insert(place + i, (*id, len));
             longer += len + self.lane_gap(part.pool);
+        }
+        if next_to.is_none() {
+            // The last one reaches over the shapes that are there.
+            let end = self.loose_end(part, new, &[]);
+            let now = start
+                + lanes.iter().map(|l| l.1).sum::<f32>()
+                + self.lane_gap(part.pool) * lanes.len().saturating_sub(1) as f32;
+            if let Some(last) = lanes.last_mut().filter(|_| end > now) {
+                last.1 += end - now;
+                longer += end - now;
+            }
         }
         let own = next_to.map(|id| page.below(vec![id])).unwrap_or_default();
         let beside = next_to.unwrap_or(part.pool);
@@ -995,12 +1071,23 @@ impl DiagramSession {
             };
             // Without lanes it keeps its size, as in draw.io.
             if p.pool_lanes(c.part.pool).is_empty() {
+                self.pages[page].mark_empty_pool(c.part.pool);
                 continue;
             }
             let start = along(pool.bounds, c.part.down).0 + c.start;
-            let next = p
-                .lane_sizes(c.part)
-                .and_then(|(_, lanes)| p.laid(c.part, start, &lanes, -c.shorter, 0.));
+            let next = p.lane_sizes(c.part).and_then(|(_, mut lanes)| {
+                let stack: Vec<u64> = lanes.iter().map(|l| l.0).collect();
+                let end = p.loose_end(c.part, &stack, &p.riders(c.part.pool, &stack));
+                let now = start
+                    + lanes.iter().map(|l| l.1).sum::<f32>()
+                    + p.lane_gap(c.part.pool) * lanes.len().saturating_sub(1) as f32;
+                let more = (end - now).max(0.);
+                // The last lane reaches over a shape that lay on a lane behind it.
+                if let Some(last) = lanes.last_mut() {
+                    last.1 += more;
+                }
+                p.laid(c.part, start, &lanes, more - c.shorter, 0.)
+            });
             match next {
                 Ok(next) => self.pages[page] = next,
                 Err(e) => {
