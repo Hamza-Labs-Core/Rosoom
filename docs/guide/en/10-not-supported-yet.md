@@ -14,3 +14,4 @@ Rosoom does not have these features in this version.
 - **A list of recent files.**
 - **Change the words of a very long label with formatting.** Rosoom reads the first 4,096 bytes of its text. The label stays as it is in the file.
 - **Join or number the rows of a list inside a label.** The list can become plain rows. See [What can be lost](02-open-and-save.md#what-can-be-lost).
+- **Accessibility tags in a PDF.** A PDF made from the print window has none.

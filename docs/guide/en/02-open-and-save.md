@@ -71,6 +71,11 @@ Exporting is not saving. If your diagram had unsaved changes, they are still uns
 
 The PDF keeps the text, so you can search and copy it, in Arabic too. Text inside a picture becomes shapes. The colors are those of the drawing, also when the page on screen is dark.
 
+Limits of printing:
+
+- On Windows, each page goes to the printer as a picture of up to 600 dots per inch. A PDF you save keeps the text as text.
+- The PDF has no accessibility tags. A screen reader can read its words, but does not learn what is a shape and what is a line between shapes.
+
 You can print a view-only drawing too.
 
 ## Close with unsaved changes
