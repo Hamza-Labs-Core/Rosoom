@@ -3,7 +3,9 @@
 //! will be, and a caret stands in it. What the panel says about letters is for
 //! the selected words.
 use super::*;
+use maktab_kit::caret;
 use rosoom_core::edit::{LabelRows, Spot, Typeface};
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// The label that is being written on its shape.
@@ -26,9 +28,70 @@ pub(super) type Rows = Rc<RefCell<Drawn>>;
 #[derive(Default)]
 pub(super) struct Drawn {
     rows: LabelRows,
+    /// The label, for a step by a word. In a list its marks are one word each.
+    text: String,
     /// Where the last arrow left the caret, and whether the left one goes down
     /// from there.
     way: Option<(Spot, Option<bool>)>,
+}
+
+/// The rows for the rules of the kit. Places are bytes in the whole label.
+struct Label<'a> {
+    drawn: &'a Drawn,
+    anchor: Option<usize>,
+}
+
+impl caret::Rows for Label<'_> {
+    type Row = usize;
+
+    fn below(&self, row: usize) -> Option<usize> {
+        Some(row + 1).filter(|row| *row < self.drawn.rows.count())
+    }
+
+    fn above(&self, row: usize) -> Option<usize> {
+        row.checked_sub(1)
+    }
+
+    fn same_paragraph(&self, a: usize, b: usize) -> bool {
+        let (a, b) = (a.min(b), a.max(b));
+        let between = self.range(a).start..self.range(b).start;
+        let between = self.drawn.text.get(between);
+        between.is_some_and(|text| !text.contains('\n'))
+    }
+
+    fn starts_right(&self, row: usize) -> bool {
+        self.drawn.rows.starts_right(row)
+    }
+
+    fn range(&self, row: usize) -> Range<usize> {
+        self.drawn.rows.range(row)
+    }
+
+    fn letters(&self, row: usize) -> usize {
+        self.drawn.rows.letters(row)
+    }
+
+    fn letter(&self, row: usize, letter: usize) -> Option<(usize, usize)> {
+        self.drawn.rows.letter(row, letter)
+    }
+
+    fn paragraph(&self, _: usize) -> Cow<'_, str> {
+        Cow::Borrowed(&self.drawn.text)
+    }
+
+    fn anchor(&self, _: usize) -> Option<usize> {
+        self.anchor
+    }
+}
+
+/// The label with a digit for the dot in marks such as `2. `, so that a step by
+/// a word does not stop inside them. No place in the text changes.
+fn whole_marks(label: &str) -> String {
+    let row = |row: &str| {
+        let words = rosoom_core::label::mark(row).unwrap_or(0);
+        row[..words].replace('.', "0") + &row[words..]
+    };
+    label.split('\n').map(row).collect::<Vec<_>>().join("\n")
 }
 
 impl Drawn {
@@ -44,11 +107,29 @@ impl Drawn {
         }
     }
 
-    /// The left or the right arrow. Without `keep` it ends a selection.
-    fn arrow(&mut self, anchor: usize, at: usize, right: bool, keep: bool) -> Option<usize> {
+    /// The left or the right arrow, by a letter or a word. By a letter it ends
+    /// a selection, unless this is to be kept.
+    fn arrow(
+        &mut self,
+        anchor: usize,
+        at: usize,
+        right: bool,
+        by_word: bool,
+        keep: bool,
+    ) -> Option<usize> {
         let way = self.way_at(at);
         let (from, down) = way.or_else(|| Some((self.rows.spot(at)?, None)))?;
-        self.way = if keep || anchor == at {
+        self.way = if by_word {
+            let Spot { row, at, left } = from;
+            let label = Label {
+                drawn: self,
+                anchor: keep.then_some(anchor),
+            };
+            let from = caret::Spot { row, at, left };
+            let (to, down) = caret::step_word(&label, from, right, down);
+            let caret::Spot { row, at, left } = to;
+            Some((Spot { row, at, left }, down))
+        } else if keep || anchor == at {
             let anchor = keep.then_some(anchor);
             self.rows.arrow(from, right, down, anchor)
         } else {
@@ -317,12 +398,17 @@ impl Editor {
         };
         let found = self.active().label_rows(id).unwrap_or_default();
         ui.set_text_area(box_view(found.area(), 0.));
+        let listed = self.node().is_some_and(|n| n.label_inside().list);
         *self.rows.borrow_mut() = Drawn {
             rows: found,
+            text: if listed {
+                whole_marks(&label)
+            } else {
+                label.clone()
+            },
             way: None,
         };
         ui.set_text_version(ui.get_text_version().wrapping_add(1));
-        let listed = self.node().is_some_and(|n| n.label_inside().list);
         ui.set_text_listed(listed);
         let Some(w) = &mut self.cursor.writing else {
             return;
@@ -373,8 +459,9 @@ pub(super) fn wire(
     let all = rows.clone();
     words.on_step(move |place, down| all.borrow_mut().step(at(place), down) as i32);
     let all = rows.clone();
-    words.on_arrow(move |anchor, place, right, keep| {
-        let to = all.borrow_mut().arrow(at(anchor), at(place), right, keep);
+    words.on_arrow(move |anchor, place, right, by_word, keep| {
+        let mut all = all.borrow_mut();
+        let to = all.arrow(at(anchor), at(place), right, by_word, keep);
         to.map_or(-1, |to| to as i32)
     });
     let all = rows.clone();

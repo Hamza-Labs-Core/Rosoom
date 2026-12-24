@@ -26,11 +26,11 @@ struct Row {
 /// text has two on the page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
-    row: usize,
+    pub row: usize,
     /// The place in the text.
     pub at: usize,
     /// How many letters of the row are to the left of the caret.
-    left: usize,
+    pub left: usize,
 }
 
 /// The drawn lines of the label of a shape.
@@ -93,6 +93,27 @@ impl LabelRows {
     fn row_of(&self, at: usize) -> Option<usize> {
         let after = self.rows.iter().rposition(|r| r.text.start <= at);
         after.or((!self.rows.is_empty()).then_some(0))
+    }
+
+    /// How many rows there are.
+    pub fn count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The first and the last place for the caret in a row.
+    pub fn range(&self, row: usize) -> Range<usize> {
+        self.rows.get(row).map_or(0..0, |r| r.text.start..r.stop)
+    }
+
+    /// How many letters are drawn in a row.
+    pub fn letters(&self, row: usize) -> usize {
+        self.rows.get(row).map_or(0, Row::letters)
+    }
+
+    /// The places at the left and at the right side of a letter of a row,
+    /// counted from the left. None for one that the caret passes.
+    pub fn letter(&self, row: usize, letter: usize) -> Option<(usize, usize)> {
+        self.rows.get(row)?.letter(letter)
     }
 
     fn turned(&self, b: Box2) -> (Box2, f32) {
@@ -190,7 +211,7 @@ impl LabelRows {
 
     /// Is the row read from right to left? One without letters goes on in the
     /// way of the nearest before it, or else after it.
-    fn starts_right(&self, row: usize) -> bool {
+    pub fn starts_right(&self, row: usize) -> bool {
         let (before, after) = self.rows.split_at(row + 1);
         let mut near = before.iter().rev().chain(after);
         near.find(|r| r.stop > r.text.start)
