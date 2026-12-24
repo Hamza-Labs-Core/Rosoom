@@ -623,6 +623,8 @@ impl Editor {
                 angle: rotatable.map_or(0., |node| node.rotation_deg),
                 label: n.label.as_str().into(),
                 long_label: n.label_is_cut(),
+                listed: n.label_inside().list,
+                label_holds: label::holds(n.label_inside()),
                 rtl: label_rtl(n.rtl, &n.label),
                 fill: color(n.fill.unwrap_or_default()),
                 stroke: color(n.stroke),
@@ -651,6 +653,8 @@ impl Editor {
                 outline: outline(edge.stroke.color),
                 label: label.into(),
                 long_label: edge.label_is_cut(self.shown_label()),
+                listed: edge.label_inside(self.shown_label()).list,
+                label_holds: label::holds(edge.label_inside(self.shown_label())),
                 rtl: label_rtl(edge.label_rtl(self.shown_label()), label),
                 stroke: color(edge.stroke.color),
                 weight: edge.stroke.width,
@@ -2201,6 +2205,7 @@ fn editor_internal(
         .on_splice_preedit(|base, preedit, anchor, cursor| {
             splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()
         });
+    ui.global::<TextOps>().on_list_key(label::list_key);
 
     let install_dir = match &custom_updater {
         Some((cfg, _, _)) => Some(cfg.install_dir.clone()),

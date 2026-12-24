@@ -3924,14 +3924,15 @@ fn update_label(
         return;
     }
     if let Some(raw) = html.take() {
-        if let Some((markup, parsed, dropped)) = crate::label::replace_text(&raw, plain, &new) {
+        if let Some((changed, dropped)) = crate::label::replace_text(&raw, plain, &new) {
             *lost |= dropped;
-            *html = Some(markup);
-            *runs = parsed.into();
-        } else {
-            *lost = true;
-            *runs = Default::default();
+            *html = Some(changed.html);
+            *runs = changed.runs.into();
+            *plain = changed.text;
+            return;
         }
+        *lost = true;
+        *runs = Default::default();
     }
     *plain = new;
 }
@@ -4016,6 +4017,12 @@ impl DiagramNode {
     /// Is the label too long for its words to be changed?
     pub fn label_is_cut(&self) -> bool {
         self.html_label.as_deref().is_some_and(crate::label::is_cut)
+    }
+
+    /// What the label has besides words.
+    pub fn label_inside(&self) -> crate::label::Inside {
+        let html = self.html_label.as_deref();
+        html.map(crate::label::inside).unwrap_or_default()
     }
 
     /// The box around the shape as it is turned.

@@ -9,10 +9,10 @@ import {
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
-import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps } from "controls.slint";
+import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps, ListEdit } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
-export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
+export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit }
 // The Settings and help windows of the Kit, and what fills them.
 export { MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
@@ -39,7 +39,10 @@ export struct Selection {
     // Which label of which shape or connector it is, and on which page.
     subject:string,
     multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
-    dark-preview:bool, dark-white:color, headline:bool, long-label:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
+    dark-preview:bool, dark-white:color, headline:bool, long-label:bool, listed:bool,
+    // What a label can lose when it is written anew: the sum of 1 for a table, 2 for a
+    // line and 4 for a picture.
+    label-holds:int, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
     // 0 straight, 1 right-angled, 2 curved.
     route:int, rounded:bool, jumps:bool, bent:bool,
     // The number of selected connectors. What differs between them is blank or -1.
@@ -275,7 +278,7 @@ component Inspector inherits Rectangle {
                 padding: 12px; spacing: 8px;
                 Caption { text: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label"); accessible-role: none; }
                 label-entry := Entry {
-                    live: true; multi-line: !root.item.headline; subject: root.item.subject;
+                    live: true; multi-line: !root.item.headline; lists: root.item.listed && !root.item.headline; subject: root.item.subject;
                     accessible-name: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label");
                     value: root.item.headline ? root.item.first-line : root.item.label; rtl: root.item.rtl;
                     // Its end is not read, and a change would lose it.
@@ -284,6 +287,13 @@ component Inspector inherits Rectangle {
                     read-only: root.frozen || root.item.long-label;
                     submit(v) => { if !root.frozen { root.edit(root.item.headline ? Field.title : Field.label,v); } }
                     changed input-has-focus => { root.writes(1,self.input-has-focus); }
+                }
+                if root.item.label-holds > 0 && !root.item.long-label && !root.frozen: Caption {
+                    font-size: 11.5px; font-weight: 400; wrap: word-wrap; color: Tokens.ink-secondary;
+                    // A sentence for each thing that the label has.
+                    property <string> table: Math.mod(root.item.label-holds, 2) == 0 ? "" : Tokens.rtl ? "عدّل النص داخل الخلايا. دمج صفوف الجدول يزيله. " : "Edit the words in the cells. Joining the rows of the table removes it. ";
+                    property <string> line: Math.mod(root.item.label-holds, 4) < 2 ? "" : Tokens.rtl ? "دمج الجزأين يزيل الخط بينهما. " : "Joining the parts removes the line between them. ";
+                    text: self.table + self.line + (root.item.label-holds < 4 ? "" : Tokens.rtl ? "إعادة كتابة التسمية كلها تزيل صورتها." : "Rewriting the whole label removes its picture.");
                 }
                 subtitle-entry := Entry {
                     live:true; visible:root.item.headline; height:self.visible ? 32px : 0px;
@@ -998,6 +1008,7 @@ export component EditorWindow inherits Window {
     // A label being written on the drawing, by its place on the page.
     in-out property <bool> typing-open;
     in property <bool> typing-cell;
+    in property <bool> typing-list;
     in property <float> typing-x;
     in property <float> typing-y;
     in-out property <string> typing-text;
@@ -2406,6 +2417,15 @@ export component EditorWindow inherits Window {
                                             keys.focus();
                                             root.navigate(e.text == Key.Backtab || e.modifiers.shift ? Nav.previous : Nav.next,false);
                                             return accept;
+                                        }
+                                        if root.typing-list && self.preedit-text == "" && !e.modifiers.control && !e.modifiers.alt {
+                                            let edit = TextOps.list-key(self.text,self.anchor-position-byte-offset,self.cursor-position-byte-offset,e.text);
+                                            if edit.done {
+                                                self.text = edit.text;
+                                                self.set-selection-offsets(edit.caret,edit.caret);
+                                                root.typed(edit.text);
+                                                return accept;
+                                            }
                                         }
                                         return reject;
                                     }
