@@ -775,6 +775,41 @@ fn the_sample_shows_all_but_the_object() {
 }
 
 #[test]
+fn the_network_shows_everything() {
+    for arabic in [false, true] {
+        let doc = parse(&vsdx::network(arabic)).unwrap();
+        assert_eq!(doc.unshown, []);
+        let items = &doc.pages[0].items;
+        let texts = words(items);
+        // Ten devices in three zones, three beside them, the cloud, the title
+        // of the page and two notes.
+        assert_eq!(texts.len(), 10 + 3 + 3 + 1 + 1 + 2);
+        assert!(texts.iter().all(|t| t.rtl == Some(arabic)));
+        let lines = items.iter().filter_map(|i| match i {
+            Item::Connector { stroke, .. } => Some(stroke),
+            _ => None,
+        });
+        let lines: Vec<_> = lines.collect();
+        assert_eq!(lines.len(), 9);
+        assert!(lines.iter().all(|line| line.end_arrow));
+        let dashed = lines.iter().filter(|line| !line.dash.is_empty());
+        assert_eq!(dashed.count(), 3);
+        // The colors come from the theme.
+        let fills: Vec<_> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Shape(s) => s.fill.as_ref(),
+                _ => None,
+            })
+            .collect();
+        let solid = Fill::Solid([0x15, 0x5E, 0x75, 255]);
+        assert_eq!(fills.iter().filter(|f| ***f == solid).count(), 6);
+        let blends = fills.iter().filter(|f| matches!(f, Fill::Linear { .. }));
+        assert_eq!(blends.count(), 4);
+    }
+}
+
+#[test]
 fn a_group_writes_over_the_shapes_in_it() {
     let words = |text: &str| format!("<Text>{text}</Text>");
     let inner = outline(0, &[], BOX) + &words("inside");

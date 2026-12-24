@@ -2060,6 +2060,8 @@ mod tests {
         for arabic in [false, true] {
             let name = format!("the orders, arabic {arabic}");
             samples.push((name, vsdx::sample(arabic, b"")));
+            let name = format!("the network, arabic {arabic}");
+            samples.push((name, vsdx::network(arabic)));
         }
         let mut faults = vec![];
         for (name, bytes) in &samples {

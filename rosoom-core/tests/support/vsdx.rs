@@ -191,6 +191,37 @@ pub const BOX: &[(&str, &[&str])] = &[
     ("RelLineTo", &["0", "0"]),
 ];
 
+/// A line through these points of the page.
+pub fn connector(head: &str, points: &[(f64, f64)], look: &str) -> String {
+    let (a, b) = (points[0], points[points.len() - 1]);
+    let ends = [
+        ("BeginX", a.0),
+        ("BeginY", a.1),
+        ("EndX", b.0),
+        ("EndY", b.1),
+    ];
+    let ends: String = ends
+        .iter()
+        .map(|(n, v)| format!("<Cell N='{n}' V='{v}'/>"))
+        .collect();
+    let rows: String = points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let kind = if i == 0 { "MoveTo" } else { "LineTo" };
+            let (x, y) = ((p.0 - a.0).to_string(), (p.1 - a.1).to_string());
+            row(kind, i + 1, &[("X", &x), ("Y", &y)])
+        })
+        .collect();
+    format!(
+        "<Shape {head} Type='Shape'><Cell N='PinX' V='{}'/><Cell N='PinY' V='{}'/><Cell N='LocPinX' V='0'/><Cell N='LocPinY' V='0'/><Cell N='Width' V='{}'/><Cell N='Height' V='{}'/>{ends}{look}<Section N='Geometry' IX='0'><Cell N='NoFill' V='1'/>{rows}</Section></Shape>",
+        a.0,
+        a.1,
+        b.0 - a.0,
+        b.1 - a.1,
+    )
+}
+
 /// An order from the customer to the store: every kind of shape that a flow
 /// chart has, a turned label, a group, a picture, and a part that is not shown.
 pub fn sample(arabic: bool, photo: &[u8]) -> Vec<u8> {
@@ -278,38 +309,12 @@ pub fn sample(arabic: bool, photo: &[u8]) -> Vec<u8> {
     };
     let line = |id: u32, points: &[(f64, f64)]| {
         let points: Vec<_> = points.iter().map(|p| at(p.0, p.1)).collect();
-        let (a, b) = (points[0], points[points.len() - 1]);
-        let ends = [
-            ("BeginX", a.0),
-            ("BeginY", a.1),
-            ("EndX", b.0),
-            ("EndY", b.1),
-        ];
-        let ends: String = ends
-            .iter()
-            .map(|(n, v)| format!("<Cell N='{n}' V='{v}'/>"))
-            .collect();
-        let rows: String = points
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let kind = if i == 0 { "MoveTo" } else { "LineTo" };
-                let (x, y) = ((p.0 - a.0).to_string(), (p.1 - a.1).to_string());
-                row(kind, i + 1, &[("X", &x), ("Y", &y)])
-            })
-            .collect();
-        format!(
-            "<Shape ID='{id}' Type='Shape'><Cell N='PinX' V='{}'/><Cell N='PinY' V='{}'/><Cell N='LocPinX' V='0'/><Cell N='LocPinY' V='0'/><Cell N='Width' V='{}'/><Cell N='Height' V='{}'/>{ends}{}<Section N='Geometry' IX='0'><Cell N='NoFill' V='1'/>{rows}</Section></Shape>",
-            a.0,
-            a.1,
-            b.0 - a.0,
-            b.1 - a.1,
-            cells(&[
-                ("EndArrow", "4"),
-                ("LineColor", "#475569"),
-                ("LineWeight", "0.0167")
-            ]),
-        )
+        let look = cells(&[
+            ("EndArrow", "4"),
+            ("LineColor", "#475569"),
+            ("LineWeight", "0.0167"),
+        ]);
+        connector(&format!("ID='{id}'"), &points, &look)
     };
     let picture = |head: &str, middle, size, data: &str| {
         let border = cells(&[("LineColor", "#0E7490"), ("LineWeight", "0.0104")]);
@@ -395,6 +400,446 @@ pub fn sample(arabic: bool, photo: &[u8]) -> Vec<u8> {
         .page(
             &format!("ID='0' Name='{}'", word("Orders", "الطلبات")),
             &cells(&[("PageWidth", "10"), ("PageHeight", "6")]),
+            &shapes.concat(),
+        )
+        .write()
+}
+
+/// The colors and the looks of the network below. They are written for it.
+const NETWORK_THEME: &str = "<a:theme xmlns:a='a' xmlns:vt='vt'><a:themeElements>
+<a:clrScheme name='Network'>
+  <a:dk1><a:srgbClr val='1E293B'/></a:dk1><a:lt1><a:srgbClr val='FFFFFF'/></a:lt1>
+  <a:dk2><a:srgbClr val='164E63'/></a:dk2><a:lt2><a:srgbClr val='E2E8F0'/></a:lt2>
+  <a:accent1><a:srgbClr val='0E7490'/></a:accent1><a:accent2><a:srgbClr val='155E75'/></a:accent2>
+  <a:accent3><a:srgbClr val='0F766E'/></a:accent3><a:accent4><a:srgbClr val='475569'/></a:accent4>
+  <a:accent5><a:srgbClr val='115E59'/></a:accent5><a:accent6><a:srgbClr val='334155'/></a:accent6>
+  <a:extLst>
+    <a:ext><vt:bkgnd><a:srgbClr val='FFFFFF'/></vt:bkgnd></a:ext>
+    <a:ext><vt:schemeID schemeEnum='60' schemeGUID='network'/></a:ext>
+  </a:extLst>
+</a:clrScheme>
+<a:fmtScheme name='Network'>
+  <a:fillStyleLst>
+    <a:solidFill><a:schemeClr val='phClr'/></a:solidFill>
+    <a:gradFill><a:gsLst><a:gs pos='0'><a:schemeClr val='phClr'/></a:gs><a:gs pos='100000'><a:schemeClr val='phClr'><a:shade val='55000'/></a:schemeClr></a:gs></a:gsLst><a:lin ang='5400000' scaled='0'/></a:gradFill>
+  </a:fillStyleLst>
+  <a:lnStyleLst>
+    <a:ln w='13970'><a:solidFill><a:schemeClr val='lt1'/></a:solidFill></a:ln>
+    <a:ln w='12700'><a:solidFill><a:schemeClr val='phClr'/></a:solidFill><a:prstDash val='dash'/></a:ln>
+  </a:lnStyleLst>
+</a:fmtScheme>
+<a:extLst>
+  <a:ext><vt:fmtConnectorScheme><a:lnStyleLst>
+    <a:ln w='19050'><a:solidFill><a:schemeClr val='phClr'/></a:solidFill></a:ln>
+    <a:ln w='19050'><a:solidFill><a:schemeClr val='phClr'/></a:solidFill><a:prstDash val='dash'/></a:ln>
+  </a:lnStyleLst></vt:fmtConnectorScheme></a:ext>
+  <a:ext><vt:fmtSchemeEx><vt:schemeID schemeEnum='60' schemeGUID='network'/></vt:fmtSchemeEx></a:ext>
+  <a:ext><vt:fmtConnectorSchemeEx><vt:schemeID schemeEnum='60' schemeGUID='network'/></vt:fmtConnectorSchemeEx></a:ext>
+</a:extLst>
+</a:themeElements></a:theme>";
+
+type Point = (f64, f64);
+
+/// The lines of a small sign, in a square from 0 to 1 with 0 at its bottom.
+fn sign(kind: &str) -> Vec<Vec<Point>> {
+    // A part of an ellipse, from one angle to another in degrees.
+    let arc = |(x, y): Point, (w, h): Point, from: f64, to: f64| -> Vec<Point> {
+        let at = |step: i32| (from + (to - from) * f64::from(step) / 32.).to_radians();
+        let points = (0..=32).map(at);
+        points.map(|a| (x + w * a.cos(), y + h * a.sin())).collect()
+    };
+    let frame = |a: Point, b: Point| vec![a, (b.0, a.1), b, (a.0, b.1), a];
+    match kind {
+        "wall" => vec![
+            frame((0., 0.), (1., 1.)),
+            vec![(0., 0.33), (1., 0.33)],
+            vec![(0., 0.67), (1., 0.67)],
+            vec![(0.5, 0.), (0.5, 0.33)],
+            vec![(0.25, 0.33), (0.25, 0.67)],
+            vec![(0.75, 0.33), (0.75, 0.67)],
+            vec![(0.5, 0.67), (0.5, 1.)],
+        ],
+        "switch" => vec![
+            vec![(0., 0.7), (1., 0.7)],
+            vec![(0.78, 0.9), (1., 0.7), (0.78, 0.5)],
+            vec![(1., 0.25), (0., 0.25)],
+            vec![(0.22, 0.45), (0., 0.25), (0.22, 0.05)],
+        ],
+        "globe" => vec![
+            arc((0.5, 0.5), (0.5, 0.5), 0., 360.),
+            arc((0.5, 0.5), (0.2, 0.5), 0., 360.),
+            vec![(0., 0.5), (1., 0.5)],
+        ],
+        "letter" => vec![
+            frame((0., 0.14), (1., 0.86)),
+            vec![(0., 0.86), (0.5, 0.42), (1., 0.86)],
+        ],
+        "folder" => vec![vec![
+            (0., 0.1),
+            (0., 0.88),
+            (0.38, 0.88),
+            (0.5, 0.72),
+            (1., 0.72),
+            (1., 0.1),
+            (0., 0.1),
+        ]],
+        "drum" => {
+            let mut body = vec![(0.08, 0.82)];
+            body.extend(arc((0.5, 0.18), (0.42, 0.16), 180., 360.));
+            body.push((0.92, 0.82));
+            vec![arc((0.5, 0.82), (0.42, 0.16), 0., 360.), body]
+        }
+        "key" => vec![
+            arc((0.24, 0.5), (0.24, 0.24), 0., 360.),
+            vec![(0.48, 0.5), (1., 0.5), (1., 0.28)],
+            vec![(0.78, 0.5), (0.78, 0.32)],
+        ],
+        "server" => vec![
+            frame((0., 0.54), (1., 0.94)),
+            frame((0., 0.06), (1., 0.46)),
+            vec![(0.16, 0.74), (0.44, 0.74)],
+            vec![(0.16, 0.26), (0.44, 0.26)],
+        ],
+        "screen" => vec![
+            frame((0., 0.3), (1., 0.96)),
+            vec![(0.5, 0.3), (0.5, 0.06)],
+            vec![(0.24, 0.06), (0.76, 0.06)],
+        ],
+        "waves" => vec![
+            arc((0.5, 0.12), (0.72, 0.72), 45., 135.),
+            arc((0.5, 0.12), (0.46, 0.46), 45., 135.),
+            arc((0.5, 0.12), (0.2, 0.2), 45., 135.),
+            arc((0.5, 0.12), (0.03, 0.03), 0., 360.),
+        ],
+        "person" => {
+            let mut body = arc((0.5, 0.04), (0.44, 0.4), 0., 180.);
+            body.push(body[0]);
+            vec![arc((0.5, 0.74), (0.21, 0.21), 0., 360.), body]
+        }
+        "building" => vec![
+            frame((0.14, 0.), (0.86, 1.)),
+            vec![(0.4, 0.), (0.4, 0.24), (0.6, 0.24), (0.6, 0.)],
+            vec![(0.3, 0.78), (0.42, 0.78)],
+            vec![(0.58, 0.78), (0.7, 0.78)],
+            vec![(0.3, 0.5), (0.42, 0.5)],
+            vec![(0.58, 0.5), (0.7, 0.5)],
+        ],
+        _ => panic!("no sign {kind}"),
+    }
+}
+
+/// The network of a small office, as a drawing with a theme: the way in, the
+/// public servers, the server room, the offices, and a branch that is reached
+/// through a tunnel. The names and the addresses are made up. Most of it is dark
+/// or empty, so it also makes a good picture on the dark page.
+pub fn network(arabic: bool) -> Vec<u8> {
+    const PAGE: Point = (12., 7.2);
+    const CARD: Point = (1.7, 0.8);
+    let word = |en: &'static str, ar: &'static str| if arabic { ar } else { en };
+    // Arabic drawings go from the right to the left.
+    let across = |x: f64, wide: f64| if arabic { wide - x } else { x };
+    let at = |x: f64, y: f64| (across(x, PAGE.0), y);
+    let direction = if arabic { "1" } else { "0" };
+    let written = |text: &str, size: &str, color: &str| {
+        format!(
+            "<Section N='Character'><Row IX='0'>{}</Row></Section><Section N='Paragraph'><Row IX='0'>{}</Row></Section><Text>{text}\n</Text>",
+            cells(&[("Size", size), ("Color", color)]),
+            cells(&[("HorzAlign", "1"), ("Flags", direction)]),
+        )
+    };
+    let quick = |fill: &str, look: &str, line: &str, edge: &str| {
+        cells(&[
+            ("QuickStyleFillColor", fill),
+            ("QuickStyleFillMatrix", look),
+            ("QuickStyleLineColor", line),
+            ("QuickStyleLineMatrix", edge),
+        ])
+    };
+    let themed = "LineStyle='6' FillStyle='6' TextStyle='6'";
+    // Straight lines from point to point, in parts of the shape.
+    let lines = |section: usize, points: &[Point]| {
+        let rows: Vec<_> = points
+            .iter()
+            .map(|p| [p.0, p.1].map(|v| format!("{v:.4}")))
+            .collect();
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|p| [p[0].as_str(), p[1].as_str()])
+            .collect();
+        let rows: Vec<(&str, &[&str])> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (if i == 0 { "RelMoveTo" } else { "RelLineTo" }, &p[..]))
+            .collect();
+        outline(section, &[("NoFill", "1")], &rows)
+    };
+    let (rx, ry) = (0.09 / CARD.0, 0.09 / CARD.1);
+    let [rx1, ry1, far_x, far_y] = [rx, ry, 1. - rx, 1. - ry].map(|v| format!("{v:.4}"));
+    let (rx1, ry1, far_x, far_y) = (&*rx1, &*ry1, &*far_x, &*far_y);
+    let body = outline(
+        0,
+        &[("NoLine", "1")],
+        &[
+            ("RelMoveTo", &[rx1, "0"]),
+            ("RelLineTo", &[far_x, "0"]),
+            ("RelQuadBezTo", &["1", ry1, "1", "0"]),
+            ("RelLineTo", &["1", far_y]),
+            ("RelQuadBezTo", &[far_x, "1", "1", "1"]),
+            ("RelLineTo", &[rx1, "1"]),
+            ("RelQuadBezTo", &["0", far_y, "0", "1"]),
+            ("RelLineTo", &["0", ry1]),
+            ("RelQuadBezTo", &[rx1, "0", "0", "0"]),
+        ],
+    );
+    let middle = across(1.13, CARD.0).to_string();
+    let room = cells(&[
+        ("TxtPinX", &middle),
+        ("TxtPinY", "0.4"),
+        ("TxtWidth", "1.06"),
+        ("TxtHeight", "0.8"),
+        ("TxtLocPinX", "0.53"),
+        ("TxtLocPinY", "0.4"),
+    ]);
+    let signs = [
+        "wall", "switch", "globe", "letter", "folder", "drum", "key", "server", "screen", "waves",
+        "person", "building",
+    ];
+    // A device: its sign beside its name and its address.
+    let device = |kind: &str| {
+        let sign: String = sign(kind)
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let place = |p: &Point| {
+                    let x = across(0.15 + p.0 * 0.38, CARD.0) / CARD.0;
+                    (x, (0.21 + p.1 * 0.38) / CARD.1)
+                };
+                lines(i + 1, &line.iter().map(place).collect::<Vec<_>>())
+            })
+            .collect();
+        let head = format!("ID='5' Type='Shape' {themed}");
+        let inner = room.clone() + &body + &sign;
+        shape(&head, (CARD.0 / 2., CARD.1 / 2.), CARD, &inner)
+    };
+    let mut drawing = Drawing::default();
+    for (i, kind) in signs.iter().enumerate() {
+        drawing = drawing.master(i as u32 + 1, &device(kind));
+    }
+    let master = |kind: &str| signs.iter().position(|sign| *sign == kind).unwrap() + 1;
+    // Its color is one of the theme, and `look` 2 is the gradient.
+    let card = |id: u32, kind: &str, place: Point, (color, look): (&str, &str), text: String| {
+        let head = format!("ID='{id}' Type='Shape' Master='{}' {themed}", master(kind));
+        let inner = quick(color, look, "1", "1") + &written(&text, "0.13", "#FFFFFF");
+        shape(&head, place, CARD, &inner)
+    };
+    // A dashed frame with a title and devices in two columns.
+    let zone = |id: u32, place: Point, size: Point, title: &str, inside: &[(&str, &str, &str)]| {
+        let rows = inside.len().div_ceil(2);
+        let cards: String = inside
+            .iter()
+            .enumerate()
+            .map(|(i, (kind, name, address))| {
+                let x = across(size.0 / 2. + [-0.92, 0.92][i % 2], size.0);
+                let y = 0.62 + (rows - 1 - i / 2) as f64 * 1.15;
+                let color = if id == 40 { "4" } else { "3" };
+                let text = format!("{name}\n{address}");
+                card(id + 1 + i as u32, kind, (x, y), (color, "1"), text)
+            })
+            .collect();
+        let frame = quick("1", "1", "2", "2")
+            + &outline(0, &[], BOX)
+            + &cells(&[
+                ("VerticalAlign", "0"),
+                ("TopMargin", "0.09"),
+                ("DisplayMode", "1"),
+            ])
+            + &written(title, "0.15", "#164E63");
+        let head = format!("ID='{id}' Type='Group' {themed}");
+        shape(
+            &head,
+            place,
+            size,
+            &format!("{frame}<Shapes>{cards}</Shapes>"),
+        )
+    };
+    let link = |id: u32, points: &[Point], is_dashed: bool, both: bool| {
+        let points: Vec<_> = points.iter().map(|p| at(p.0, p.1)).collect();
+        let look = cells(&[
+            ("QuickStyleLineColor", if is_dashed { "2" } else { "5" }),
+            ("QuickStyleLineMatrix", if is_dashed { "2" } else { "1" }),
+            ("BeginArrow", if both { "4" } else { "0" }),
+            ("EndArrow", "4"),
+        ]);
+        let styles = "LineStyle='7' FillStyle='7' TextStyle='7'";
+        connector(&format!("ID='{id}' {styles}"), &points, &look)
+    };
+    let note = |id: u32, place: Point, size: Point, letters: &str, text: &str| {
+        let inner = cells(&[("LinePattern", "0"), ("FillPattern", "0")])
+            + &outline(0, &[], BOX)
+            + &written(text, letters, "#164E63");
+        shape(&format!("ID='{id}' Type='Shape'"), place, size, &inner)
+    };
+    let cloud = shape(
+        &format!("ID='1' Type='Shape' {themed}"),
+        at(1.4, 3.6),
+        (1.9, 1.2),
+        &(quick("5", "2", "1", "1")
+            + &outline(
+                0,
+                &[("NoLine", "1")],
+                &[
+                    ("RelMoveTo", &["0.2", "0.12"]),
+                    ("RelLineTo", &["0.8", "0.12"]),
+                    (
+                        "RelCubBezTo",
+                        &["0.83", "0.62", "1.04", "0.12", "1.04", "0.6"],
+                    ),
+                    (
+                        "RelCubBezTo",
+                        &["0.58", "0.84", "0.84", "0.82", "0.7", "0.93"],
+                    ),
+                    (
+                        "RelCubBezTo",
+                        &["0.2", "0.64", "0.48", "1.06", "0.22", "0.98"],
+                    ),
+                    (
+                        "RelCubBezTo",
+                        &["0.2", "0.12", "-0.04", "0.64", "-0.04", "0.12"],
+                    ),
+                ],
+            )
+            + &written(word("Internet", "الإنترنت"), "0.15", "#FFFFFF")),
+    );
+    let strong = ("2", "2");
+    let shapes = [
+        note(
+            2,
+            at(1.4, 6.6),
+            (2.4, 0.4),
+            "0.22",
+            word("Office network", "شبكة المكتب"),
+        ),
+        link(10, &[(2.35, 3.6), (3.5, 3.6)], false, true),
+        link(11, &[(5.2, 3.6), (6.1, 3.6)], false, true),
+        link(12, &[(4.35, 4.), (4.35, 5.05)], false, false),
+        link(13, &[(4.35, 3.2), (4.35, 1.7)], true, true),
+        link(14, &[(6.95, 4.), (6.95, 5.2), (8.1, 5.2)], false, false),
+        link(15, &[(6.95, 3.2), (6.95, 2.), (8.1, 2.)], false, false),
+        cloud,
+        card(
+            3,
+            "wall",
+            at(4.35, 3.6),
+            strong,
+            word("Firewall\n10.0.0.1", "جدار الحماية\n10.0.0.1").into(),
+        ),
+        card(
+            4,
+            "switch",
+            at(6.95, 3.6),
+            strong,
+            word("Core switch\n10.0.0.2", "المحوّل الرئيسي\n10.0.0.2").into(),
+        ),
+        card(
+            6,
+            "building",
+            at(4.35, 1.3),
+            ("4", "2"),
+            word("Branch office\n10.1.0.0", "مكتب الفرع\n10.1.0.0").into(),
+        ),
+        zone(
+            20,
+            at(4.35, 5.85),
+            (3.8, 1.6),
+            word("Public servers", "الخوادم العامة"),
+            &[
+                ("globe", word("Website", "الموقع"), "10.0.10.10"),
+                ("letter", word("Email", "البريد"), "10.0.10.11"),
+            ],
+        ),
+        zone(
+            30,
+            at(10., 5.2),
+            (3.8, 2.75),
+            word("Server room", "غرفة الخوادم"),
+            &[
+                ("folder", word("Files", "الملفات"), "10.0.20.11"),
+                ("drum", word("Database", "قاعدة البيانات"), "10.0.20.12"),
+                ("key", word("Sign-in", "تسجيل الدخول"), "10.0.20.10"),
+                ("server", word("Backup", "النسخ الاحتياطي"), "10.0.20.20"),
+            ],
+        ),
+        zone(
+            40,
+            at(10., 2.),
+            (3.8, 2.75),
+            word("Offices", "المكاتب"),
+            &[
+                ("screen", word("Floor 1", "الطابق الأول"), "VLAN 30"),
+                ("screen", word("Floor 2", "الطابق الثاني"), "VLAN 40"),
+                ("waves", word("Wi-Fi", "الشبكة اللاسلكية"), "VLAN 50"),
+                ("person", word("Guests", "الضيوف"), "VLAN 60"),
+            ],
+        ),
+        // Every night, from the database to the backup.
+        link(16, &[(10.92, 5.195), (10.92, 4.845)], true, false),
+        link(17, &[(0.4, 1.45), (1.1, 1.45)], false, false),
+        note(
+            7,
+            at(1.95, 1.45),
+            (1.5, 0.3),
+            "0.13",
+            word("Wired link", "وصلة سلكية"),
+        ),
+        link(18, &[(0.4, 1.05), (1.1, 1.05)], true, false),
+        note(
+            8,
+            at(1.95, 1.05),
+            (1.5, 0.3),
+            "0.13",
+            word("Tunnel, backup", "نفق أو نسخ احتياطي"),
+        ),
+    ];
+    let looks = [
+        "LineWeight",
+        "LineColor",
+        "LinePattern",
+        "FillForegnd",
+        "FillPattern",
+        "FillGradientEnabled",
+        "FillGradientDir",
+        "FillGradientAngle",
+    ]
+    .map(|name| (name, "Themed"));
+    let stops: String = (0..2)
+        .map(|at| {
+            let stop = ["GradientStopColor", "GradientStopPosition"].map(|name| (name, "Themed"));
+            format!("<Row IX='{at}'>{}</Row>", cells(&stop))
+        })
+        .collect();
+    drawing.styles = format!(
+        "<StyleSheet ID='0' NameU='No Style'>{}</StyleSheet><StyleSheet ID='6' NameU='Theme' LineStyle='0' FillStyle='0' TextStyle='0'>{}<Section N='FillGradient'>{stops}</Section></StyleSheet><StyleSheet ID='7' NameU='Connector' {themed}/>",
+        cells(&[
+            ("LineWeight", "0.0104"),
+            ("LineColor", "0"),
+            ("LinePattern", "1"),
+            ("FillForegnd", "1"),
+            ("FillPattern", "1"),
+            ("FillGradientEnabled", "0"),
+        ]),
+        cells(&looks),
+    );
+    drawing.theme = NETWORK_THEME.into();
+    drawing
+        .page(
+            &format!("ID='0' Name='{}'", word("Office network", "شبكة المكتب")),
+            &cells(&[
+                ("PageWidth", &PAGE.0.to_string()),
+                ("PageHeight", &PAGE.1.to_string()),
+                ("ColorSchemeIndex", "60"),
+                ("EffectSchemeIndex", "60"),
+                ("ConnectorSchemeIndex", "60"),
+            ]),
             &shapes.concat(),
         )
         .write()
