@@ -31,6 +31,7 @@ mod cloud_window;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
+mod data;
 mod fonts;
 mod guides;
 mod label;
@@ -532,11 +533,12 @@ fn output_extension(path: &Path) -> String {
 
 impl Editor {
     fn new(
-        session: DiagramSession,
+        mut session: DiagramSession,
         view: Option<Vec<Viewed>>,
         install_dir: Option<PathBuf>,
         current_file: Option<PathBuf>,
     ) -> Self {
+        session.show_as(data::shown(current_file.as_deref()));
         Self {
             session,
             view,
@@ -1806,6 +1808,9 @@ impl Editor {
             self.session.mark_saved();
             self.saving.saved(resolved.clone(), bytes, &self.session);
             ui.set_can_replace(true);
+            // Labels can show the name of the file.
+            self.session.show_as(data::shown(Some(&resolved)));
+            self.rendered = None;
             self.current_file = Some(resolved.clone());
             ui.set_doc_name(file_name(path).into());
             let save_default = crate::update::default_document_path(
@@ -2050,7 +2055,7 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) ->
         ui.set_can_replace(saving::replaceable(file));
         return Ok(());
     };
-    let (pages, unshown) = match rosoom_core::parse(&bytes) {
+    let (pages, unshown) = match rosoom_core::parse_as(&bytes, &data::shown(Some(file))) {
         Ok(doc) if !doc.pages.is_empty() => (doc.pages, doc.unshown),
         _ => return Err(error),
     };
@@ -2770,6 +2775,23 @@ fn editor_internal(
             }
             let done = state.borrow_mut().apply_style(&w, &text);
             w.set_style_problem(done.as_ref().err().cloned().unwrap_or_default().into());
+            done.is_ok()
+        });
+    }
+    data::wire(&ui);
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
+        ui.on_apply_data(move || {
+            let Some(w) = weak.upgrade() else {
+                return false;
+            };
+            if is_frozen(&installing, &w) {
+                return false;
+            }
+            let done = state.borrow_mut().apply_data(&w);
+            w.set_data_problem(done.as_ref().err().cloned().unwrap_or_default().into());
             done.is_ok()
         });
     }

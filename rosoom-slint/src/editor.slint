@@ -8,22 +8,24 @@ import {
     PrintState, PrintRow, PrintRowKind, PrintPanel, SaveDialog, SaveQuestion,
     FileNames, UnsavedAnswer, UnsavedDialog, UnsavedOccasion,
     MaktabSettings, SettingsWindow, PageView, PageSample,
-    MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, CaretKeys, Field as TextField,
+    MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, SettingsSwitch, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
-import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps, ListEdit, Part } from "controls.slint";
+import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, HeadButton, PickButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, PrintState, PrintRow, PrintRowKind }
 // The Settings and help windows of the Kit, and what fills them.
 export { CaretKeys, MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
+/// A name and its value, of a shape, the page or the file.
+export struct DataRow { name:string, value:string }
 export struct TemplateCard { index:int, title:string, art:image }
 export struct ShapeTile { key:string, label:string, art:image, top:int, col:int }
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, default-style, reset-default, clear-style, edit-style }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, default-style, reset-default, clear-style, edit-style, edit-data }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
 export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
@@ -221,6 +223,11 @@ component Inspector inherits Rectangle {
                 text: Tokens.rtl ? "إظهار الأشكال المخفية" : "Show hidden shapes";
                 clicked => { root.command(Command.show-hidden); } }
         }
+        Rectangle {
+            height: 28px;
+            IconButton { x: Tokens.rtl ? parent.width - 28px : 0px; size: 28px; enabled: !root.waiting; icon: DiagramIcons.data;
+                text: Tokens.rtl ? "تحرير البيانات" : "Edit data"; shortcut: "Ctrl+M"; clicked => { root.command(Command.edit-data); } }
+        }
     }
     Flickable {
         visible: root.item.node || root.item.edge;
@@ -246,7 +253,9 @@ component Inspector inherits Rectangle {
                         text: Tokens.rtl ? "قفل" : "Lock"; clicked => { root.command(Command.lock); } }
                     IconButton { x: Tokens.rtl ? parent.width - 60px : 32px; size: 28px; enabled: !root.waiting; icon: DiagramIcons.hidden;
                         text: Tokens.rtl ? "إخفاء" : "Hide"; clicked => { root.command(Command.hide); } }
-                    if root.item.can-fold: IconButton { x: Tokens.rtl ? parent.width - 92px : 64px; size: 28px; enabled: !root.waiting; icon: root.item.folded ? DiagramIcons.unfold : DiagramIcons.fold;
+                    IconButton { x: Tokens.rtl ? parent.width - 92px : 64px; size: 28px; enabled: !root.waiting; icon: DiagramIcons.data;
+                        text: Tokens.rtl ? "تحرير البيانات" : "Edit data"; shortcut: "Ctrl+M"; clicked => { root.command(Command.edit-data); } }
+                    if root.item.can-fold: IconButton { x: Tokens.rtl ? parent.width - 124px : 96px; size: 28px; enabled: !root.waiting; icon: root.item.folded ? DiagramIcons.unfold : DiagramIcons.fold;
                         text: root.item.folded ? (Tokens.rtl ? "توسيع" : "Unfold") : Tokens.rtl ? "طي" : "Fold"; clicked => { root.command(Command.fold); } }
                 }
                 if root.item.table > 0: Rectangle {
@@ -1016,8 +1025,46 @@ export component EditorWindow inherits Window {
     function use-style() {
         if root.apply-style(root.style-text) { root.close-style(); }
     }
+    /// The names and values of what is selected (its kind: 1 a shape, 2 a
+    /// connector, 3 a label of one, 0 nothing), of the page and of the file.
+    in-out property <bool> data-open;
+    in property <int> data-kind;
+    in-out property <int> data-tab;
+    in property <[DataRow]> data-shape;
+    in property <[DataRow]> data-page;
+    in property <[DataRow]> data-file;
+    /// The label shows the value of each %name%.
+    in-out property <bool> data-fills;
+    /// The file has values that cannot be read.
+    in property <bool> data-unreadable;
+    in-out property <string> data-problem;
+    /// The row that gets the keys next, or -1.
+    in-out property <int> data-go: -1;
+    out property <[DataRow]> data-rows: root.data-tab == 0 ? root.data-shape : root.data-tab == 1 ? root.data-page : root.data-file;
+    /// Where a text begins: 1 at the right, -1 at the left, 0 when it has no letters.
+    pure callback data-side(string) -> int;
+    callback data-add(int);
+    callback data-remove(int,int);
+    callback apply-data() -> bool;
+    pure function data-rtl(text:string) -> bool {
+        let side = root.data-side(text);
+        return side == 0 ? root.rtl : side > 0;
+    }
+    function add-data() {
+        root.data-add(root.data-tab);
+        root.data-go = root.data-rows.length - 1;
+    }
+    function close-data() {
+        root.data-open = false;
+        root.data-problem = "";
+        root.data-go = -1;
+        root.focus-editor();
+    }
+    function use-data() {
+        if !root.update-installing && root.apply-data() { root.close-data(); }
+    }
     /// A question or a text is open over the drawing.
-    out property <bool> asking: root.link-prompt != "" || root.unlocking || root.style-open;
+    out property <bool> asking: root.link-prompt != "" || root.unlocking || root.style-open || root.data-open;
     pure callback link-at(float,float) -> string;
     callback open-link(string);
     /// A diagram dropped on the window, until it is opened.
@@ -1026,7 +1073,7 @@ export component EditorWindow inherits Window {
     public function open-dropped(path:string) { root.ask-open(path); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && root.provider < 0 && root.link-prompt == "" && !root.style-open && root.save-warning == "";
+        return !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
     callback pick-picture();
@@ -1074,7 +1121,7 @@ export component EditorWindow inherits Window {
         root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
-        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.writing = 0; root.then-do = 0;
+        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.data-open = false; root.data-problem = ""; root.writing = 0; root.then-do = 0;
         actions-menu.close(); root.duplicate-drag = false;
         root.paste-x = root.doc-width / 2; root.paste-y = root.doc-height / 2;
         root.fit();
@@ -1119,6 +1166,8 @@ export component EditorWindow inherits Window {
         root.unlocking = false;
         root.style-open = false;
         root.style-problem = "";
+        root.data-open = false;
+        root.data-problem = "";
         root.save-warning = "";
         root.recovery = false;
         root.opening = false;
@@ -1746,6 +1795,7 @@ export component EditorWindow inherits Window {
         { id: 92, ar: "إلغاء النمط الافتراضي", en: "Clear default style", keys: "Ctrl+Shift+R" },
         { id: 93, ar: "مسح التنسيق", en: "Clear formatting", keys: "" },
         { id: 94, ar: "تحرير النمط", en: "Edit style", keys: "Ctrl+E" },
+        { id: 95, ar: "تحرير البيانات", en: "Edit data", keys: "Ctrl+M" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 48, ar: root.page-white ? "صفحة داكنة" : "صفحة بيضاء", en: root.page-white ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
@@ -1833,6 +1883,7 @@ export component EditorWindow inherits Window {
         else if id == 92 { if root.has-default-style { root.command(Command.reset-default); } }
         else if id == 93 { if root.selection.node || root.selection.edge { root.command(Command.clear-style); } }
         else if id == 94 { if root.selection.can-edit-style { root.command(Command.edit-style); } }
+        else if id == 95 { root.command(Command.edit-data); }
         else if id >= 50 && id <= 55 {
             if root.selection.edge { root.command([Command.route-straight,Command.route-angled,Command.route-curved,Command.route-rounded,Command.route-jumps,Command.route-reset][id - 50]); }
         }
@@ -1957,6 +2008,14 @@ export component EditorWindow inherits Window {
                     if e.text == Key.Escape {root.close-style(); return accept;}
                     if e.text == Key.Return && e.modifiers.control {
                         root.use-style();
+                        return accept;
+                    }
+                    return reject;
+                }
+                if root.data-open {
+                    if e.text == Key.Escape {root.close-data(); return accept;}
+                    if e.text == Key.Return && e.modifiers.control {
+                        root.use-data();
                         return accept;
                     }
                     return reject;
@@ -2221,6 +2280,7 @@ export component EditorWindow inherits Window {
                                 if e.text == "r" || e.text == "R" || e.text == "ق" || e.text == "ٌ" { root.palette-run(92); return accept; }
                             }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "e" || e.text == "E" || e.text == "ث") { root.palette-run(94); return accept; }
+                            if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "m" || e.text == "M" || e.text == "ة") { root.palette-run(95); return accept; }
                             if e.modifiers.control && e.text == Key.Return && root.selection.can-add-row { root.command(Command.row-add); return accept; }
                             if e.modifiers.control || e.modifiers.meta {
                                 if e.text == "c" || e.text == "C" || e.text == "ؤ" { root.command(Command.copy);return accept; }
@@ -3314,6 +3374,117 @@ export component EditorWindow inherits Window {
                         }
                     }
                 }
+            }
+            if root.data-open: Rectangle {
+                init => {
+                    if root.data-rows.length > 0 { root.data-go = 0; } else { add-entry.focus-button(); }
+                }
+                background:Tokens.scrim;
+                TouchArea {}
+                // Tab stays in the window: these pass the keys on to its other end.
+                FocusScope { x:0px; y:0px; width:1px; height:1px; focus-on-click:false; changed has-focus => { if self.has-focus { apply-data-button.take-focus(); } } }
+                Rectangle {
+                    width:min(640px,parent.width - 24px); height:min(480px,parent.height - 24px);
+                    accessible-role:groupbox; accessible-label:data-title.text;
+                    x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    background:Tokens.popover; border-radius:10px; border-width:1px; border-color:Tokens.border-control;
+                    VerticalLayout {
+                        padding:16px; spacing:12px;
+                        data-title := Text { font-size:13.5px; font-weight:600; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left;
+                            text:root.rtl ? "تحرير البيانات" : "Edit data"; }
+                        Rectangle {
+                            height:24px;
+                            shape-tab := Tool { tab:true; active:root.data-tab == 0; enabled:root.data-kind > 0;
+                                x:root.rtl ? parent.width - self.width : 0px;
+                                label:root.data-kind == 2 ? (root.rtl ? "الموصل" : "Connector") : root.data-kind == 3 ? (root.rtl ? "التسمية" : "Label") : root.rtl ? "الشكل" : "Shape";
+                                accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
+                                clicked => { root.data-tab = 0; } }
+                            page-tab := Tool { tab:true; active:root.data-tab == 1;
+                                x:root.rtl ? shape-tab.x - self.width - 4px : shape-tab.width + 4px;
+                                label:root.rtl ? "الصفحة" : "Page";
+                                accessible-role:button; accessible-checkable:true; accessible-checked:self.active;
+                                clicked => { root.data-tab = 1; } }
+                            Tool { tab:true; active:root.data-tab == 2;
+                                x:root.rtl ? page-tab.x - self.width - 4px : page-tab.x + page-tab.width + 4px;
+                                label:root.rtl ? "الملف" : "File";
+                                accessible-role:button; accessible-checkable:true; accessible-checked:self.active;
+                                clicked => { root.data-tab = 2; } }
+                        }
+                        Text { font-size:12.5px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
+                            text:root.data-tab == 0 ? (root.rtl ? "اكتب الاسم بين علامتي % في التسمية، مثل %المالك%، لتظهر قيمته مكانه." : "Write a name between % signs in the label, such as %owner%, to show its value there.")
+                                : root.data-tab == 1 ? (root.rtl ? "يمكن لكل تسمية في هذه الصفحة أن تعرض هذه القيم." : "Every label on this page can show these values.")
+                                : root.data-unreadable ? (root.rtl ? "في هذا الملف قيم لا يستطيع رسوم قراءتها. ستبقى كما هي." : "This file has values that Rosoom cannot read. They stay as they are.")
+                                : root.rtl ? "يمكن لكل تسمية في الملف أن تعرض هذه القيم." : "Every label in the file can show these values."; }
+                        if root.data-tab == 0: Rectangle {
+                            height:24px;
+                            fills := SettingsSwitch { x:root.rtl ? parent.width - self.width : 0px; y:1px;
+                                label:fills-text.text; checked:root.data-fills; enabled:!root.update-installing;
+                                toggled(on) => { root.data-fills = on; } }
+                            fills-text := Text { x:root.rtl ? 0px : fills.width + 8px; width:parent.width - fills.width - 8px; height:100%;
+                                text:root.rtl ? "إظهار القيم في التسمية" : "Show values in the label"; accessible-role:none;
+                                font-size:12.5px; color:Tokens.ink; vertical-alignment:center; horizontal-alignment:root.rtl ? right : left; }
+                        }
+                        Rectangle {
+                            vertical-stretch:1; clip:true;
+                            Flickable {
+                                content-width:self.width; content-height:max(self.height,entries.preferred-height);
+                                entries := VerticalLayout {
+                                    x:0px; y:0px; width:parent.width; height:self.preferred-height; spacing:6px;
+                                    if root.data-rows.length > 0: Rectangle {
+                                        height:18px;
+                                        Caption { x:root.rtl ? parent.width - self.width : 0px; width:(parent.width - 44px) * 0.36; text:root.rtl ? "الاسم" : "Name"; accessible-role:none; }
+                                        Caption { x:root.rtl ? 36px : parent.width - 36px - self.width; width:(parent.width - 44px) * 0.64; text:root.rtl ? "القيمة" : "Value"; accessible-role:none; }
+                                    }
+                                    for entry[i] in root.data-rows: Rectangle {
+                                        property <bool> wanted: root.data-go == i;
+                                        init => { if root.data-go == i { name.take-focus(); root.data-go = -1; } }
+                                        changed wanted => { if self.wanted { name.take-focus(); root.data-go = -1; } }
+                                        height:max(name.needed,value.needed);
+                                        name := DataField {
+                                            x:root.rtl ? parent.width - self.width : 0px; width:(parent.width - 44px) * 0.36; height:parent.height;
+                                            wrap:char-wrap; read-only:root.update-installing;
+                                            name:(root.rtl ? "الاسم " : "Name ") + (i + 1);
+                                            value:entry.name; rtl:root.data-rtl(entry.name);
+                                            edited(text) => { entry.name = text; }
+                                            entered => { value.take-focus(); }
+                                        }
+                                        value := DataField {
+                                            x:root.rtl ? 36px : parent.width - 36px - self.width; width:(parent.width - 44px) * 0.64; height:parent.height;
+                                            read-only:root.update-installing;
+                                            name:(root.rtl ? "القيمة " : "Value ") + (entry.name == "" ? (i + 1) : entry.name);
+                                            value:entry.value; rtl:root.data-rtl(entry.value);
+                                            edited(text) => { entry.value = text; }
+                                            entered => { if i + 1 < root.data-rows.length { root.data-go = i + 1; } else { root.add-data(); } }
+                                        }
+                                        IconButton { x:root.rtl ? 0px : parent.width - self.width; y:2px; size:28px;
+                                            icon:EditIcons.delete; text:root.rtl ? "حذف" : "Delete"; accessible-role:button; accessible-description:entry.name;
+                                            enabled:!root.update-installing;
+                                            clicked => {
+                                                let row = i;
+                                                root.data-remove(root.data-tab,row);
+                                                if root.data-rows.length > 0 { root.data-go = min(row,root.data-rows.length - 1); } else { add-entry.focus-button(); }
+                                            } }
+                                    }
+                                }
+                            }
+                        }
+                        // It keeps its height, so the list does not jump.
+                        Text { font-size:12.5px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap; min-height:18px;
+                            text:root.data-problem; accessible-role:AccessibleRole.text; accessible-label:root.data-problem; accessible-live-region:AccessibleLiveness.assertive; }
+                        Rectangle {
+                            height:30px;
+                            add-entry := IconButton { x:root.rtl ? parent.width - self.width : 0px; y:1px; size:28px; icon:DiagramIcons.add-layer;
+                                text:root.rtl ? "إضافة بيان" : "Add entry";
+                                enabled:!root.update-installing && !(root.data-tab == 2 && root.data-unreadable);
+                                clicked => { root.add-data(); } }
+                            Tool { ghost:true; x:root.rtl ? apply-data-button.width + 8px : apply-data-button.x - self.width - 8px;
+                                label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-data();} }
+                            apply-data-button := Tool { primary:true; x:root.rtl ? 0px : parent.width - self.width; enabled:!root.update-installing;
+                                label:root.rtl ? "تطبيق" : "Apply"; clicked => {root.use-data();} }
+                        }
+                    }
+                }
+                FocusScope { x:0px; y:0px; width:1px; height:1px; focus-on-click:false; changed has-focus => { if self.has-focus { if shape-tab.enabled { shape-tab.take-focus(); } else { page-tab.take-focus(); } } } }
             }
             if root.unlocking: Rectangle {
                 init => {cancel-unlock.take-focus();}
