@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Lines that are drawn inside a container, as the viewer shows them.
-use rosoom_core::formats::parse;
+use rosoom_core::parse;
 
 /// Two containers, one in the other, a shape in the inner one, and lines.
 fn file(lines: &str) -> String {
