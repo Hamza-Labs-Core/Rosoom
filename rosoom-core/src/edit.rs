@@ -4017,6 +4017,21 @@ impl DiagramNode {
         html.map(crate::label::inside).unwrap_or_default()
     }
 
+    /// How round the corners of a rounded rectangle are drawn.
+    pub fn corner_radius(&self) -> f32 {
+        if let Some(radius) = self.radius {
+            return radius;
+        }
+        // The style has a part of the shorter side, in percent.
+        let mut parts = self.source_style.split(';').rev();
+        let percent = parts
+            .find_map(|part| part.strip_prefix("arcSize="))
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite());
+        let short = self.bounds.w.min(self.bounds.h).max(0.);
+        (short * percent.unwrap_or(15.) / 100.).clamp(0., short / 2.)
+    }
+
     /// The box around the shape as it is turned.
     pub fn seen_bounds(&self) -> Box2 {
         let turn = if self.is_official_logo() {

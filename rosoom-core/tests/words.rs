@@ -14,7 +14,8 @@ fn open(html: &str, style: &str) -> DiagramSession {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
-        .replace('"', "&quot;");
+        .replace('"', "&quot;")
+        .replace('\n', "&#10;");
     let xml = format!(
         r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" vertex="1" parent="1" value="{value}" style="html=1;whiteSpace=wrap;{style}"><mxGeometry x="100" y="100" width="240" height="120" as="geometry"/></mxCell></root></mxGraphModel>"#
     );

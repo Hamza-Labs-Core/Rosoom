@@ -64,7 +64,7 @@ impl Editor {
             return false;
         }
         let refused = n.label_is_cut();
-        let writing = (!refused).then(|| Writing {
+        let writing = (!refused).then_some(Writing {
             id,
             picked: 0..n.label.len(),
             typed: None,

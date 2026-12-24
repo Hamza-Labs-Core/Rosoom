@@ -817,6 +817,58 @@ fn the_keys_write_the_rows_of_a_list_in_a_label() {
     );
 }
 
+/// The panel shows two decimals at most, and a field that was only visited does
+/// not round what is in the file.
+#[test]
+fn a_long_number_is_shown_short_and_kept_whole() {
+    let cell = |id: &str, y: u32, arc: &str| {
+        format!(
+            r#"<mxCell id="{id}" value="" style="rounded=1;{arc}strokeWidth=1.23456;" vertex="1" parent="1"><mxGeometry x="200" y="{y}" width="340.4568" height="200" as="geometry"/></mxCell>"#
+        )
+    };
+    let own = cell("a", 40, "absoluteArcSize=1;arcSize=66.666664;");
+    let part = cell("b", 340, "arcSize=6;");
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{own}{part}</root></mxGraphModel>"#
+    );
+    let path = std::env::temp_dir().join(format!("rosoom-short-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    let kept = |h: &Hand| {
+        let doc = h.saved();
+        let n = &doc.pages()[0].nodes[0];
+        (n.radius, n.bounds.w, n.stroke_width)
+    };
+    let before = kept(&h);
+    assert_eq!(before, (Some(33.333332), 340.4568, 1.23456));
+    let field = |label: &str| {
+        let mut all = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&h.0, label);
+        all.next().unwrap()
+    };
+    h.click(370., 140.);
+    for (label, shown) in [("Corner radius", "33.33"), ("W", "340.46")] {
+        let e = field(label);
+        assert_eq!(e.accessible_value().as_deref(), Some(shown), "{label}");
+        let (p, s) = (e.absolute_position(), e.size());
+        let position = LogicalPosition::new(p.x + s.width / 2., p.y + s.height / 2.);
+        let button = LEFT;
+        for event in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed { position, button },
+            WindowEvent::PointerReleased { position, button },
+        ] {
+            h.0.window().dispatch_event(event);
+        }
+        h.key(Key::Return);
+    }
+    assert_eq!(kept(&h), before);
+    // A part of the shorter side, as draw.io writes it: what is drawn.
+    h.click(370., 440.);
+    let radius = field("Corner radius").accessible_value();
+    assert_eq!(radius.as_deref(), Some("12"));
+}
+
 #[test]
 fn a_label_is_written_and_formatted_on_its_shape() {
     let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" value="Old" style="html=1;" vertex="1" parent="1"><mxGeometry x="200" y="200" width="200" height="120" as="geometry"/></mxCell></root></mxGraphModel>"#;

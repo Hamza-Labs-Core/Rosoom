@@ -609,7 +609,7 @@ impl Editor {
                 subtitle: sub.into(),
                 node: true,
                 kind: if n.group { 7 } else { n.kind as i32 },
-                radius: n.radius.unwrap_or(n.bounds.h.min(n.bounds.w) / 6.),
+                radius: n.corner_radius(),
                 outline: outline(n.stroke),
                 text_box: n.kind == NodeKind::TextBox,
                 left: b.x,

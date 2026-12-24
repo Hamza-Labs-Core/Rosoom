@@ -1963,7 +1963,7 @@ fn formatted_label() {
             "ar",
             true,
             r##"<b><font style="font-size: 20px;">مراجعة المورّد</font></b><br><font color="#0b6e6e">الموعد <i>الاثنين</i></font><ul><li><b>راجع</b> العقد</li><li>اتصل بالمالية</li></ul>"##,
-            "اعتماد العقد\nالموعد الخميس، Room 10\n• اقرأ العقد الجديد\n• اتصل بالفريق القانوني",
+            "اعتماد العقد\nالموعد الخميس، قاعة 10\n• اقرأ العقد الجديد\n• اتصل بالفريق القانوني",
         ),
     ] {
         let value = label
@@ -2009,7 +2009,11 @@ fn formatted_label() {
                 "Send the copy"
             };
             let last = rows[3].trim_start_matches("• ");
-            let list = format!("{}\n{}\n{}, {last}\n• {more}", rows[0], rows[1], rows[2]);
+            let comma = if rtl { "،" } else { "," };
+            let list = format!(
+                "{}\n{}\n{}{comma} {last}\n• {more}",
+                rows[0], rows[1], rows[2]
+            );
             ui.invoke_edit(Field::Label, list.into());
             assert!(ui.get_error().is_empty() && !ui.get_label_formatting_lost());
             shot("list");
