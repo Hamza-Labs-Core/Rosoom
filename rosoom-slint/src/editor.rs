@@ -2629,10 +2629,8 @@ fn editor_internal(
                 };
                 if result.is_err() {
                     let _ = s.sync(&w);
-                    // What a field still waits with is not saved either.
-                    let waits = !s.pending.is_empty();
-                    w.set_dirty(waits || s.session.is_dirty());
-                    w.set_can_undo(waits || s.session.can_undo());
+                    w.set_dirty(s.session.is_dirty());
+                    w.set_can_undo(s.session.can_undo());
                     w.set_can_redo(s.session.can_redo());
                     w.set_error(
                         if w.get_rtl() {
@@ -2741,10 +2739,8 @@ fn editor_internal(
                     s.page = prev_page;
                     s.cursor = prev_cursor;
                     let _ = s.sync(&w);
-                    // What a field still waits with is not saved either.
-                    let waits = !s.pending.is_empty();
-                    w.set_dirty(waits || s.session.is_dirty());
-                    w.set_can_undo(waits || s.session.can_undo());
+                    w.set_dirty(s.session.is_dirty());
+                    w.set_can_undo(s.session.can_undo());
                     w.set_can_redo(s.session.can_redo());
                     w.set_error(page_error(w.get_rtl()).into());
                 }

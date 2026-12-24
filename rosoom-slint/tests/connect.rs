@@ -1571,8 +1571,11 @@ fn labeled(value: &str, style: &str) -> Hand {
 /// A click in a field of the inspector.
 fn click_field(h: &Hand, label: &str) {
     let mut all = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&h.0, label);
-    // The caret in the drawing has the same name, and no width.
-    let field = all.find(|e| e.size().width > 10.).expect(label);
+    // The caret in the drawing has the same name, and no width. So has the
+    // caption above the field, which has no role.
+    let none = Some(i_slint_backend_testing::AccessibleRole::None);
+    let field = all.find(|e| e.accessible_role() != none && e.size().width > 10.);
+    let field = field.expect(label);
     let (p, s) = (field.absolute_position(), field.size());
     let position = LogicalPosition::new(p.x + s.width / 2., p.y + s.height / 2.);
     let button = LEFT;
@@ -1621,6 +1624,35 @@ fn the_inspector_takes_the_label_over_from_the_shape() {
         let label = value.replace("&#10;", "\n");
         assert_eq!(h.0.get_selection().label, label, "one step to undo");
     }
+}
+
+#[test]
+fn a_click_beside_the_fields_leaves_the_keys_with_the_label() {
+    let h = labeled("Old", "html=1;");
+    h.double(300., 260.);
+    let none = Some(i_slint_backend_testing::AccessibleRole::None);
+    let caption =
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&h.0, "Shape label")
+            .find(|e| e.accessible_role() == none)
+            .expect("no caption");
+    let (p, s) = (caption.absolute_position(), caption.size());
+    let position = LogicalPosition::new(p.x + s.width / 2., p.y + s.height / 2.);
+    let button = LEFT;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        h.0.window().dispatch_event(event);
+    }
+    h.key(Key::End);
+    h.keys("xy");
+    assert_eq!(h.0.get_selection().label, "Oldxy");
+    assert!(h.0.get_text_open());
+    // This would remove the shape if the keys were for the drawing.
+    h.key(Key::Backspace);
+    assert!(h.0.get_selection().node);
+    assert_eq!(h.0.get_selection().label, "Oldx");
 }
 
 #[test]
@@ -1732,12 +1764,12 @@ fn escape_drops_only_what_its_own_field_waits_with() {
     h.keys("abc");
     // It is no number, so it goes on waiting.
     click_field(&h, "Text size");
-    assert!(h.0.get_dirty());
+    assert!(!h.0.invoke_flush());
     h.key(Key::Escape);
-    assert!(h.0.get_dirty(), "the other field still waits");
+    assert!(!h.0.invoke_flush(), "the other field still waits");
     click_field(&h, "X");
     h.key(Key::Escape);
-    assert!(!h.0.get_dirty());
+    assert!(h.0.invoke_flush());
     assert!(h.0.get_selection().node && h.0.get_selection().left == 200.);
 }
 
@@ -1756,8 +1788,8 @@ fn a_waiting_text_size_counts_before_the_next_letter_on_the_shape() {
     h.keys("!");
     let doc = h.saved();
     let n = &doc.pages()[0].nodes[0];
-    assert_eq!(n.label.len(), 9);
     assert_eq!(n.label.replace('!', ""), "Big news");
+    assert_eq!(n.label.len(), 9);
     assert_ne!(n.font_size, 40.);
     // Only the word that was selected.
     let html = n.html_label.as_deref().unwrap();

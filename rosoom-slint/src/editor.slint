@@ -686,6 +686,11 @@ component ShapeText inherits Rectangle {
     TouchArea {
         property <int> pressed-at;
         property <bool> held;
+        // A click can apply what a field waits with, and that moves the letters
+        // under the pointer. Only a real drag selects some.
+        property <length> pressed-left;
+        property <length> pressed-top;
+        property <bool> dragged;
         x: root.page-x + root.area.left * root.zoom * 1px - 4px; y: root.page-y + root.area.top * root.zoom * 1px;
         width: root.area.w * root.zoom * 1px + 8px; height: root.area.h * root.zoom * 1px;
         mouse-cursor: MouseCursor.text;
@@ -697,6 +702,9 @@ component ShapeText inherits Rectangle {
             if e.kind == PointerEventKind.down {
                 self.pressed-at = e.modifiers.shift ? input.anchor-position-byte-offset : self.under();
                 root.steps += 1;
+                self.pressed-left = self.x + self.mouse-x;
+                self.pressed-top = self.y + self.mouse-y;
+                self.dragged = false;
                 self.held = true;
                 input.focus();
                 input.set-selection-offsets(self.pressed-at,self.under());
@@ -704,7 +712,10 @@ component ShapeText inherits Rectangle {
                 self.held = false;
             }
         }
-        moved => { if self.held { input.set-selection-offsets(self.pressed-at,self.under()); } }
+        moved => {
+            if abs(self.x + self.mouse-x - self.pressed-left) > 3px || abs(self.y + self.mouse-y - self.pressed-top) > 3px { self.dragged = true; }
+            if self.held && self.dragged { input.set-selection-offsets(self.pressed-at,self.under()); }
+        }
         double-clicked => {
             let word = LabelText.word(input.text,self.under());
             self.held = false;
@@ -1922,6 +1933,9 @@ export component EditorWindow inherits Window {
                 enabled: !root.update-installing;
                 accessible-role: groupbox;
                 accessible-label: root.selection-text;
+                // A click on an empty part of a panel ends up here. While a label
+                // is written, the keys are still for its words.
+                changed has-focus => { if self.has-focus && !root.confirm-close && !root.dialog-open { root.back-to-words(); } }
                 capture-key-pressed(e) => {
                     if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
