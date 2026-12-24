@@ -463,7 +463,7 @@ fn untouched_lanes_are_written_back_as_they_were() {
     for (id, parent, style, more, [y, h]) in [
         ("outer", "1", stack, "", [40, 340]),
         ("inner", "outer", stack, "", [20, 220]),
-        ("a", "inner", "horizontal=0;locked=1;", "", [20, 100]),
+        ("a", "inner", "horizontal=0;", "", [20, 100]),
         (
             "b",
             "inner",
