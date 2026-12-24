@@ -187,29 +187,58 @@ pub(crate) fn dark_page(source: &DiagramPage, look: Dark) -> DiagramPage {
     page
 }
 
-/// A dark shape keeps its colour, but its edge must be seen on the page. One
-/// that lies on another shape was made for that shape.
+/// The colour that a line or an edge is drawn in, or None where there is none.
+fn line_of(n: &DiagramNode) -> Option<Color> {
+    (n.stroke_width > 0. && n.stroke[3] > 0).then_some(n.stroke)
+}
+
+/// Too thin for an edge around it or for text in it. Such a shape is a line:
+/// a divider, a wall or an accent beside a title.
+fn is_thin(n: &DiagramNode) -> bool {
+    n.bounds.w.min(n.bounds.h) <= 8.
+}
+
+/// A dark shape on the page keeps its colour and gets an edge that can be
+/// seen. A thin one is drawn in a lighter tone, as a line is. One that lies on
+/// another shape was made for that shape.
 fn outline_faint_shapes(source: &DiagramPage, page: &mut DiagramPage, look: Dark) {
-    let is_faint = |n: &DiagramNode| {
-        !n.is_artwork() && own_fill(n).is_some_and(|f| look.is_faint(f)) && look.is_faint(n.stroke)
+    let is_faint = |n: &DiagramNode, under: Color| {
+        let faint = |c| contrast(over(c, under), under) < LINE_RATIO;
+        !n.is_artwork() && own_fill(n).is_some_and(faint) && line_of(n).is_none_or(faint)
     };
-    if !source.nodes.iter().any(is_faint) {
+    // A dark colour is harder to see on a panel than on the page.
+    if !source.nodes.iter().any(|n| is_faint(n, look.panel)) {
         return;
     }
     let mut painted = Painted::on(look);
     for (n, shown) in source.nodes.iter().zip(&mut page.nodes) {
-        if is_faint(n) && painted.under((n.bounds.x, n.bounds.y)).is_some() {
-            if n.stroke[3] == 0 {
-                shown.stroke_width = shown.stroke_width.max(1.);
-            }
-            shown.stroke = if n.stroke[3] == 0 || neutral(n.stroke) {
-                look.border
+        if let Some(under) = painted.under((n.bounds.x, n.bounds.y))
+            && let Some(fill) = own_fill(n)
+            && is_faint(n, under)
+        {
+            let lighter = |c| readable_color(c, under, LINE_RATIO, look.ink);
+            if is_thin(n) {
+                shown.fill = Some(lighter(fill));
+                shown.stroke = lighter(n.stroke);
+                // Its text has no room in it, so that is read on the page.
+                shown.text_color = readable_color(n.text_color, under, TEXT_RATIO, look.ink);
             } else {
-                readable_color(n.stroke, look.paper, LINE_RATIO, look.ink)
-            };
+                let line = line_of(n);
+                if line.is_none() {
+                    shown.stroke_width = 1.;
+                }
+                let tone = line.filter(|c| !neutral(*c)).unwrap_or(fill);
+                shown.stroke = if neutral(tone) {
+                    look.border
+                } else {
+                    lighter(tone)
+                };
+            }
         }
         if n.is_artwork() || own_fill(n).is_some() {
             painted.add(n.bounds, None);
+        } else if n.fill == Some([255; 4]) {
+            painted.add(n.bounds, Some(look.panel));
         }
     }
 }
@@ -855,6 +884,60 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_thin_shape_is_drawn_in_a_lighter_tone() {
+        let bar = |id: &str, x, y, w, h| {
+            let style = "rounded=0;html=1;fillColor=#1A237E;strokeColor=none;fontColor=#1A237E;";
+            cell(id, style, x, y, w, h)
+        };
+        let white = cell("white", "rounded=0;html=1;", 0, 200, 300, 100);
+        let sand = cell(
+            "sand",
+            "rounded=0;html=1;fillColor=#FFF2CC;",
+            400,
+            200,
+            300,
+            100,
+        );
+        let cells = [
+            bar("divider", 0, 20, 600, 1),
+            bar("accent", 0, 60, 6, 64),
+            white,
+            bar("on white", 0, 200, 300, 6),
+            sand,
+            bar("on sand", 400, 200, 300, 6),
+        ]
+        .concat();
+        let own = [0x1A, 0x23, 0x7E, 255];
+        for look in looks() {
+            let page = shown(&cells, look);
+            let bars: Vec<_> = page
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Shape(s)
+                        if s.path.bounds().width().min(s.path.bounds().height()) < 8. =>
+                    {
+                        assert!(s.stroke.is_none(), "a thin shape has no edge");
+                        match s.fill {
+                            Some(Fill::Solid(c)) => Some(c),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(bars.len(), 4);
+            for (bar, under) in bars.iter().zip([look.paper, look.paper, look.panel]) {
+                assert!(contrast(*bar, under) >= LINE_RATIO, "{bar:?}");
+                assert!(bar[2] > bar[1] && bar[1] > bar[0], "still blue: {bar:?}");
+            }
+            assert_eq!(bars[3], own, "it was made for the sand");
+            let text = text_color(&page, "accent");
+            assert!(contrast(text, look.paper) >= TEXT_RATIO, "{text:?}");
+        }
+    }
+
     /// What cannot be seen well enough on a page, told apart from what lies on
     /// a shape or a picture with colours of its own.
     #[derive(Default)]
@@ -974,7 +1057,7 @@ mod tests {
                         let dark = dark_page(source, look);
                         for (a, b) in source.nodes.iter().zip(&dark.nodes) {
                             assert!(a.art == b.art, "{name}: a logo changed");
-                            if a.fill != Some([255; 4]) {
+                            if a.fill != Some([255; 4]) && !is_thin(a) {
                                 assert_eq!(a.fill, b.fill, "{name}: {}", a.label);
                             }
                         }
