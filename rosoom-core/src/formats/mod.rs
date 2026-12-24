@@ -86,7 +86,7 @@ fn tag<'a>(n: Node<'a, '_>) -> &'a str {
 fn field<'a>(n: Node<'a, '_>, key: &str) -> Option<&'a str> {
     n.attributes().find(|a| a.name() == key).map(|a| a.value())
 }
-fn num(v: &str) -> Result<f32> {
+pub(crate) fn num(v: &str) -> Result<f32> {
     let v = v.trim();
     let (s, f) = [
         ("cm", 96. / 2.54),

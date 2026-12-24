@@ -2,6 +2,7 @@
 //! Draw.io source overlay. A comparison between two outputs of the same
 //! writer identifies edits without treating implicit defaults as user edits.
 //! Original XML, including extensions, is immutable and shared by undo states.
+use crate::edit::SHARES;
 use crate::write::escape_xml_attr;
 use anyhow::{Context, Result, ensure};
 use roxmltree::{Document, Node};
@@ -231,6 +232,20 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
             delta.insert("textOpacity", Some("100"));
         }
     }
+    // The same for a shape: once one part has its own, all of them do.
+    if cell.attribute("vertex") == Some("1")
+        && let Some(&whole) = source.get("opacity")
+        && SHARES.iter().any(|key| delta.contains_key(key))
+    {
+        delta.insert("opacity", None);
+        for key in SHARES {
+            if let Some(&v) = b.get(key) {
+                delta.insert(key, Some(v));
+            } else if !a.contains_key(key) && !source.contains_key(key) {
+                delta.insert(key, Some(whole));
+            }
+        }
+    }
     // An end that was moved drops all that the file said about its old place,
     // also what had no meaning while that end was free.
     for (end, prefix) in [("source", "exit"), ("target", "entry")] {
@@ -241,7 +256,17 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
             }
         }
     }
-    if delta.is_empty() {
+    // The names without a value, such as `ellipse;`.
+    let names = |n: Node| -> Vec<String> {
+        let style = n.attribute("style").unwrap_or_default();
+        let names = style.split(';').filter(|p| !p.is_empty());
+        names
+            .filter(|p| !p.contains('='))
+            .map(str::to_owned)
+            .collect()
+    };
+    let (was, now) = (names(old), names(new));
+    if delta.is_empty() && was == now {
         return;
     }
     if delta.get("edgeStyle").is_some_and(Option::is_some) {
@@ -249,9 +274,20 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
         delta.insert("noEdgeStyle", None);
     }
     let mut result = String::new();
+    // The first name says what shape it is.
+    for name in now.iter().filter(|n| !was.contains(n)) {
+        result.push_str(name);
+        result.push(';');
+    }
     for part in input.split_inclusive(';') {
-        let key = part.split_once('=').map(|(k, _)| k);
-        if key.is_none_or(|k| !delta.contains_key(k)) {
+        let kept = match part.split_once('=') {
+            Some((key, _)) => !delta.contains_key(key),
+            None => {
+                let gone = |n: &String| n == part.trim_end_matches(';');
+                !was.iter().any(gone) || now.iter().any(gone)
+            }
+        };
+        if kept {
             result.push_str(part);
         }
     }
