@@ -110,6 +110,8 @@ pub struct ArrowTip {
     pub length: f32,
     pub width: f32,
     pub sleek: bool,
+    /// The head is at the start of its line. Half heads keep their side.
+    pub start: bool,
 }
 
 /// Paintable vector geometry emitted by [`build_connector`] and consumed identically
@@ -176,10 +178,32 @@ pub fn head_dimensions(kind: Arrow, explicit: Option<f32>, stroke: &Stroke) -> (
 /// and how wide it is, and how far back from the end of the line it starts, so
 /// that the corner of its border ends there.
 ///
-/// draw.io strokes the border of a filled head too. Rosoom only fills, so a
-/// filled head is larger by that border and starts at the end of the line.
+/// draw.io strokes the border of a filled head too. For the heads of
+/// `drawio_paths` Rosoom does the same. The others it only fills, so such a
+/// head is larger by that border and starts at the end of the line.
 fn drawio_head(kind: Arrow, filled: bool, size: f32, w: f32) -> Option<(f32, f32, f32)> {
-    let side = size.clamp(1., 64.) + w;
+    let size = size.clamp(1., 64.);
+    let side = size + w;
+    match kind {
+        // Around the end of the line itself.
+        Arrow::Oval => return Some((size, size, -size / 2.)),
+        // Their length is the radius.
+        Arrow::Circle | Arrow::CirclePlus => return Some((side, 2. * side, w)),
+        Arrow::HalfCircle => return Some((side + 1., 2. * (side + 1.), 0.)),
+        Arrow::Async | Arrow::DoubleBlock => return Some((side, side, 1.118 * w)),
+        Arrow::OpenAsync => return Some((side, side, 0.)),
+        Arrow::Box
+        | Arrow::Cross
+        | Arrow::Dash
+        | Arrow::BaseDash
+        | Arrow::ErOne
+        | Arrow::ErMandOne
+        | Arrow::ErMany
+        | Arrow::ErOneToMany
+        | Arrow::ErZeroToOne
+        | Arrow::ErZeroToMany => return Some((side + 1., side + 1., 0.)),
+        _ => {}
+    }
     // The length, the width and the distance of a hollow head, and how much its
     // border adds at the back and at both sides together.
     let (long, wide, back, behind, beside) = match kind {
@@ -250,7 +274,148 @@ fn line_end(stroke: &Stroke, start: bool, length: f32) -> f32 {
     if back > 0. && matches!(kind, Arrow::Open | Arrow::OpenThin) {
         return back * 2.;
     }
+    if !stroke.sleek {
+        match kind {
+            Arrow::Oval => return length / 2.,
+            Arrow::Circle | Arrow::CirclePlus | Arrow::DoubleBlock => return back + 2. * length,
+            Arrow::HalfCircle | Arrow::Box | Arrow::Async => return back + length,
+            Arrow::ErZeroToOne | Arrow::ErZeroToMany => {
+                return 1.5 * length + zero(length, stroke.width);
+            }
+            Arrow::OpenAsync
+            | Arrow::Cross
+            | Arrow::Dash
+            | Arrow::BaseDash
+            | Arrow::ErOne
+            | Arrow::ErMandOne
+            | Arrow::ErMany
+            | Arrow::ErOneToMany => return 0.,
+            _ => {}
+        }
+    }
     back + shaft_trim(kind, filled, length, stroke.width)
+}
+
+/// The radius of the ring of draw.io's "zero" ends, for a head of this length.
+fn zero(length: f32, w: f32) -> f32 {
+    ((length - w - 1.) / 2.).max(length * 0.2)
+}
+
+/// The heads that draw.io strokes at its own size, filled or not, as the area
+/// to fill and the line to draw. None for the other heads.
+fn drawio_paths(tip: &ArrowTip, w: f32) -> Option<(Option<Path>, Option<Path>)> {
+    let (cos, sin) = tip.dir;
+    let l = tip.length;
+    // Along the line and across it, in lengths of the head.
+    let at = |(u, v): (f32, f32)| {
+        (
+            tip.tip.0 + l * (u * cos - v * sin),
+            tip.tip.1 + l * (u * sin + v * cos),
+        )
+    };
+    let mut pb = PathBuilder::new();
+    let add = |pb: &mut PathBuilder, points: &[(f32, f32)], close: bool| {
+        for (i, &p) in points.iter().enumerate() {
+            let (x, y) = at(p);
+            if i == 0 {
+                pb.move_to(x, y);
+            } else {
+                pb.line_to(x, y);
+            }
+        }
+        if close {
+            pb.close();
+        }
+    };
+    let circle = |pb: &mut PathBuilder, u: f32, r: f32| {
+        let (x, y) = at((u, 0.));
+        if let Some(c) = PathBuilder::from_circle(x, y, r) {
+            pb.push_path(&c);
+        }
+    };
+    // Half a head is on the same side at both ends of a level line.
+    let half = if tip.start { 0.5 } else { -0.5 };
+    let many = [(0., -0.5), (-1., 0.), (0., 0.5)];
+    let solid = match tip.kind {
+        Arrow::Oval => {
+            circle(&mut pb, -0.5, l / 2.);
+            true
+        }
+        Arrow::Circle => {
+            circle(&mut pb, -1., l);
+            true
+        }
+        Arrow::CirclePlus => {
+            circle(&mut pb, -1., l);
+            add(&mut pb, &[(0., 0.), (-2., 0.)], false);
+            add(&mut pb, &[(-1., -1.), (-1., 1.)], false);
+            true
+        }
+        Arrow::Async => {
+            add(&mut pb, &[(0., 0.), (-1., half), (-1., 0.)], true);
+            true
+        }
+        Arrow::DoubleBlock => {
+            for u in [0., -1.] {
+                add(&mut pb, &[(u, 0.), (u - 1., 0.5), (u - 1., -0.5)], true);
+            }
+            true
+        }
+        Arrow::Box => {
+            let corners = [(0., 0.5), (0., -0.5), (-1., -0.5), (-1., 0.5)];
+            add(&mut pb, &corners, true);
+            true
+        }
+        Arrow::OpenAsync => {
+            add(&mut pb, &[(0., 0.), (-1., half)], false);
+            false
+        }
+        Arrow::Cross => {
+            add(&mut pb, &[(-0.5, 0.5), (-1.5, -0.5)], false);
+            add(&mut pb, &[(-0.5, -0.5), (-1.5, 0.5)], false);
+            false
+        }
+        Arrow::Dash => {
+            add(&mut pb, &[(-0.5, 0.5), (-1.5, -0.5)], false);
+            false
+        }
+        Arrow::BaseDash => {
+            add(&mut pb, &[(0., 0.5), (0., -0.5)], false);
+            false
+        }
+        Arrow::ErOne => {
+            add(&mut pb, &[(-0.5, 0.5), (-0.5, -0.5)], false);
+            false
+        }
+        Arrow::ErMandOne => {
+            add(&mut pb, &[(-0.5, 0.5), (-0.5, -0.5)], false);
+            add(&mut pb, &[(-1., 0.5), (-1., -0.5)], false);
+            false
+        }
+        Arrow::ErMany => {
+            add(&mut pb, &many, false);
+            false
+        }
+        Arrow::ErOneToMany => {
+            add(&mut pb, &[(-1., 0.5), (-1., -0.5)], false);
+            add(&mut pb, &many, false);
+            false
+        }
+        Arrow::ErZeroToOne | Arrow::ErZeroToMany => {
+            let r = zero(l, w);
+            circle(&mut pb, -1.5, r);
+            add(&mut pb, &[(r / l - 1.5, 0.), (0., 0.)], false);
+            if tip.kind == Arrow::ErZeroToOne {
+                add(&mut pb, &[(-0.5, 0.5), (-0.5, -0.5)], false);
+            } else {
+                add(&mut pb, &many, false);
+            }
+            false
+        }
+        _ => return None,
+    };
+    let path = pb.finish();
+    Some((path.clone().filter(|_| solid && tip.filled), path))
 }
 
 /// The end of a line, moved back to where its head starts.
@@ -1879,6 +2044,11 @@ fn rounded_polygon_path(verts: &[(f32, f32)], radii: &[f32]) -> Option<Path> {
 }
 
 fn build_head_paths(tip: ArrowTip, line: f32) -> (Option<Path>, Option<Path>) {
+    if !tip.sleek
+        && let Some(paths) = drawio_paths(&tip, line)
+    {
+        return paths;
+    }
     let (cos, sin) = tip.dir;
     let l = tip.length;
     let hw = tip.width * 0.5;
@@ -2000,7 +2170,11 @@ fn build_head_paths(tip: ArrowTip, line: f32) -> (Option<Path>, Option<Path>) {
         }
         Arrow::HalfCircle => {
             let mut pb = PathBuilder::new();
-            let r = (ring(l, line) + 1.) / l;
+            let r = if tip.sleek {
+                (ring(l, line) + 1.) / l
+            } else {
+                1.
+            };
             let (p0, back, p1) = (at_l(0.0, -r), at_l(-r, 0.0), at_l(0.0, r));
             let (c0, c1) = (at_l(-r, -r), at_l(-r, r));
             pb.move_to(p0.0, p0.1);
@@ -2194,6 +2368,7 @@ pub(crate) fn build_geometry(
                     length: len,
                     width: wid,
                     sleek: stroke.sleek,
+                    start: true,
                 },
                 stroke.width,
             );
@@ -2214,6 +2389,7 @@ pub(crate) fn build_geometry(
                     length: len,
                     width: wid,
                     sleek: stroke.sleek,
+                    start: false,
                 },
                 stroke.width,
             );
@@ -2316,6 +2492,7 @@ pub(crate) fn build_geometry(
                 length: len,
                 width: wid,
                 sleek: stroke.sleek,
+                start: true,
             };
             let (f, s) = build_head_paths(tip, stroke.width);
             head_fills.extend(f);
@@ -2342,6 +2519,7 @@ pub(crate) fn build_geometry(
                 length: len,
                 width: wid,
                 sleek: stroke.sleek,
+                start: false,
             };
             let (f, s) = build_head_paths(tip, stroke.width);
             head_fills.extend(f);
