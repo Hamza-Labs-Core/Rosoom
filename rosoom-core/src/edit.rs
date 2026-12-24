@@ -4447,4 +4447,4 @@ pub(crate) use state::unlocked;
 pub use state::{CellState, Fold};
 pub use table::{TablePart, TableText, new_table_size};
 pub use typeface::{Lettering, Retype, Typeface};
-pub use writing::LabelRows;
+pub use writing::{LabelRows, Spot};

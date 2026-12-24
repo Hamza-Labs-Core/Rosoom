@@ -135,6 +135,12 @@ component Inspector inherits Rectangle {
         || (!root.item.edge && (x-entry.input-has-focus || y-entry.input-has-focus || w-entry.input-has-focus || h-entry.input-has-focus || rot-entry.input-has-focus))
         || outline-entry.input-has-focus || radius-entry.input-has-focus || (!root.item.text-box && weight-entry.input-has-focus)
         || opacity-entry.input-has-focus || start-size-entry.input-has-focus || end-size-entry.input-has-focus || size-entry.input-has-focus;
+    /// The field with the keys, or `label`, which never waits.
+    out property <Field> focused-field: outline-entry.input-has-focus ? Field.outline : radius-entry.input-has-focus ? Field.radius
+        : x-entry.input-has-focus ? Field.x : y-entry.input-has-focus ? Field.y : w-entry.input-has-focus ? Field.width : h-entry.input-has-focus ? Field.height
+        : rot-entry.input-has-focus ? Field.rotation : size-entry.input-has-focus ? Field.text-size : weight-entry.input-has-focus ? Field.weight
+        : opacity-entry.input-has-focus ? Field.opacity : start-size-entry.input-has-focus ? Field.start-size : end-size-entry.input-has-focus ? Field.end-size
+        : Field.label;
     /// A measure as it is worth reading: 12.35, not 12.345679.
     pure function short(v: float) -> float { return round(v * 100) / 100; }
     public function clear-all-focus() {
@@ -533,14 +539,14 @@ export global LabelText {
     pure callback caret(int,int) -> BoxView;
     pure callback picked(int,int,int) -> [BoxView];
     /// The place under a point on the page.
-    pure callback hit(float,float,int) -> int;
+    callback hit(float,float) -> int;
     /// The place in the row below or above.
-    pure callback step(int,bool,int) -> int;
+    callback step(int,bool) -> int;
     /// Where the left or the right arrow goes from the caret, which is the
     /// second place: to that side, whatever the language. -1: as usual.
-    pure callback beside(int,int,bool,bool,int) -> int;
+    callback arrow(int,int,bool,bool) -> int;
     /// The end or the start of the row.
-    pure callback row-end(int,bool,int) -> int;
+    callback row-end(int,bool) -> int;
     /// The word at a place.
     pure callback word(string,int) -> Stretch;
 }
@@ -565,7 +571,10 @@ component ShapeText inherits Rectangle {
     callback done();
     callback focused(bool);
     private property <bool> lit: true;
-    private property <BoxView> caret: LabelText.caret(input.cursor-position-byte-offset,root.version);
+    // An arrow can move the caret between the two places that one in the text
+    // has where Arabic and English meet.
+    private property <int> steps;
+    private property <BoxView> caret: LabelText.caret(input.cursor-position-byte-offset,root.version + root.steps);
     // The selected words. The text field forgets them when another one gets
     // the keys, as for the address of a link.
     private property <int> kept-anchor;
@@ -635,7 +644,11 @@ component ShapeText inherits Rectangle {
                 self.set-selection-offsets(edit.caret,edit.caret);
             }
         }
-        function go(place:int,shift:bool) { self.set-selection-offsets(shift ? self.anchor-position-byte-offset : place,place); }
+        function go(place:int,shift:bool) {
+            root.steps += 1;
+            root.lit = true;
+            self.set-selection-offsets(shift ? self.anchor-position-byte-offset : place,place);
+        }
         key-pressed(e) => {
             if self.preedit-text != "" { return reject; }
             if e.text == Key.F2 || e.text == Key.Tab || e.text == Key.Backtab || (e.text == Key.Return && e.modifiers.control) {
@@ -644,17 +657,17 @@ component ShapeText inherits Rectangle {
             }
             if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
             if e.text == Key.UpArrow || e.text == Key.DownArrow {
-                self.go(LabelText.step(self.cursor-position-byte-offset,e.text == Key.DownArrow,root.version),e.modifiers.shift);
+                self.go(LabelText.step(self.cursor-position-byte-offset,e.text == Key.DownArrow),e.modifiers.shift);
                 return accept;
             }
             if e.text == Key.LeftArrow || e.text == Key.RightArrow {
-                let to = LabelText.beside(self.anchor-position-byte-offset,self.cursor-position-byte-offset,e.text == Key.RightArrow,e.modifiers.shift,root.version);
+                let to = LabelText.arrow(self.anchor-position-byte-offset,self.cursor-position-byte-offset,e.text == Key.RightArrow,e.modifiers.shift);
                 if to < 0 { return reject; }
                 self.go(to,e.modifiers.shift);
                 return accept;
             }
             if e.text == Key.Home || e.text == Key.End {
-                self.go(LabelText.row-end(self.cursor-position-byte-offset,e.text == Key.End,root.version),e.modifiers.shift);
+                self.go(LabelText.row-end(self.cursor-position-byte-offset,e.text == Key.End),e.modifiers.shift);
                 return accept;
             }
             if root.listed {
@@ -677,12 +690,13 @@ component ShapeText inherits Rectangle {
         width: root.area.w * root.zoom * 1px + 8px; height: root.area.h * root.zoom * 1px;
         mouse-cursor: MouseCursor.text;
         function under() -> int {
-            return LabelText.hit((self.x + self.mouse-x - root.page-x) / 1px / root.zoom,(self.y + self.mouse-y - root.page-y) / 1px / root.zoom,root.version);
+            return LabelText.hit((self.x + self.mouse-x - root.page-x) / 1px / root.zoom,(self.y + self.mouse-y - root.page-y) / 1px / root.zoom);
         }
         pointer-event(e) => {
             if e.button != PointerEventButton.left { return; }
             if e.kind == PointerEventKind.down {
                 self.pressed-at = e.modifiers.shift ? input.anchor-position-byte-offset : self.under();
+                root.steps += 1;
                 self.held = true;
                 input.focus();
                 input.set-selection-offsets(self.pressed-at,self.under());
@@ -1104,7 +1118,7 @@ export component EditorWindow inherits Window {
     callback stage-edit(Field,string);
     callback flush() -> bool;
     /// Forget what was typed in a field of the inspector and not yet applied.
-    callback drop-draft() -> bool;
+    callback drop-draft(Field) -> bool;
     in-out property <bool> dirty;
     in property <bool> can-undo;
     in property <bool> can-redo;
@@ -1934,7 +1948,7 @@ export component EditorWindow inherits Window {
                         return accept;
                     }
                     // A field of the inspector goes back to what it was.
-                    if e.text == Key.Escape && !root.confirm-close && !root.dialog-open && root.inspector-shown && inspector.has-inline-focus && root.drop-draft() {
+                    if e.text == Key.Escape && !root.confirm-close && !root.dialog-open && root.inspector-shown && inspector.has-inline-focus && root.drop-draft(inspector.focused-field) {
                         if root.text-open { root.back-to-words(); } else { self.focus(); }
                         return accept;
                     }

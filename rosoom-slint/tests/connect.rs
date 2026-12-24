@@ -1722,3 +1722,64 @@ fn the_arrows_go_to_their_side_in_an_arabic_label() {
     h.keys("ا");
     assert_eq!(h.0.get_selection().label, "مابوحر");
 }
+
+#[test]
+fn escape_drops_only_what_its_own_field_waits_with() {
+    let h = labeled("Old", "html=1;");
+    h.click(300., 260.);
+    click_field(&h, "X");
+    hold(&h, Key::Control, "a");
+    h.keys("abc");
+    // It is no number, so it goes on waiting.
+    click_field(&h, "Text size");
+    assert!(h.0.get_dirty());
+    h.key(Key::Escape);
+    assert!(h.0.get_dirty(), "the other field still waits");
+    click_field(&h, "X");
+    h.key(Key::Escape);
+    assert!(!h.0.get_dirty());
+    assert!(h.0.get_selection().node && h.0.get_selection().left == 200.);
+}
+
+#[test]
+fn a_waiting_text_size_counts_before_the_next_letter_on_the_shape() {
+    let h = labeled("Big news", "html=1;");
+    h.double(300., 260.);
+    h.key(Key::End);
+    for _ in 0..4 {
+        hold(&h, Key::Shift, Key::LeftArrow);
+    }
+    click_field(&h, "Text size");
+    hold(&h, Key::Control, "a");
+    h.keys("40");
+    h.click(300., 260.);
+    h.keys("!");
+    let doc = h.saved();
+    let n = &doc.pages()[0].nodes[0];
+    assert_eq!(n.label.len(), 9);
+    assert_eq!(n.label.replace('!', ""), "Big news");
+    assert_ne!(n.font_size, 40.);
+    // Only the word that was selected.
+    let html = n.html_label.as_deref().unwrap();
+    assert!(html.starts_with('B') && html.contains("40px"), "{html}");
+}
+
+#[test]
+fn one_arrow_goes_over_english_and_arabic_rows() {
+    let h = labeled("ab", "html=0;");
+    h.double(300., 260.);
+    h.keys("ab");
+    h.key(Key::Return);
+    h.keys("بح");
+    h.key(Key::Return);
+    h.keys("cd");
+    for _ in 0..3 {
+        h.key(Key::UpArrow);
+        h.key(Key::Home);
+    }
+    for _ in 0..8 {
+        h.key(Key::RightArrow);
+    }
+    h.keys("!");
+    assert_eq!(h.0.get_selection().label, "ab\nبح\ncd!");
+}

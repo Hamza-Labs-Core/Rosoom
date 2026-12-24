@@ -12,12 +12,25 @@ type Point = (f32, f32);
 struct Row {
     /// Its part of the text.
     text: Range<usize>,
+    /// The last place for the caret: before the space where a line is broken.
+    stop: usize,
     /// Where the text of its box starts.
     from: usize,
     left: f32,
     top: f32,
     height: f32,
     line: Line,
+}
+
+/// The caret as it is drawn. Where Arabic and English meet, one place in the
+/// text has two on the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    row: usize,
+    /// The place in the text.
+    pub at: usize,
+    /// How many letters of the row are to the left of the caret.
+    left: usize,
 }
 
 /// The drawn lines of the label of a shape.
@@ -46,16 +59,28 @@ impl Row {
         there.or_else(near).map_or(0., |c| c.x)
     }
 
-    /// The places in the text, each where its caret is drawn.
-    fn places(&self) -> impl Iterator<Item = (usize, f32)> {
-        let all = self
-            .line
-            .carets
-            .iter()
-            .map(move |c| (self.from + c.byte, c.x));
-        all.filter(move |(at, x)| {
-            self.text.start <= *at && *at <= self.text.end && self.x(*at) == *x
-        })
+    /// How many letters are drawn in the row.
+    fn letters(&self) -> usize {
+        self.line.carets.len() / 2
+    }
+
+    /// The places at the left and at the right side of a letter, counted from
+    /// the left. None for a line break and the space where a line is broken.
+    fn letter(&self, letter: usize) -> Option<(usize, usize)> {
+        let sides = self.line.carets.get(2 * letter..2 * letter + 2)?;
+        let (a, b) = (self.from + sides[0].byte, self.from + sides[1].byte);
+        let shown = a.min(b) >= self.text.start && a.max(b) <= self.stop;
+        shown.then_some((a, b))
+    }
+
+    /// How far the caret is from the start of the line, with this many letters
+    /// to its left.
+    fn side(&self, left: usize) -> f32 {
+        let carets = &self.line.carets;
+        let before = left.checked_sub(1).filter(|i| self.letter(*i).is_some());
+        let caret = before.and_then(|i| carets.get(2 * i + 1));
+        let caret = caret.or_else(|| carets.get(2 * left)).or(carets.last());
+        caret.map_or(0., |c| c.x)
     }
 
     fn bottom(&self) -> f32 {
@@ -116,67 +141,166 @@ impl LabelRows {
         if row.line.carets.is_empty() {
             return row.text.start;
         }
-        (row.from + row.line.hit(x - row.left).byte).clamp(row.text.start, row.text.end)
+        (row.from + row.line.hit(x - row.left).byte).clamp(row.text.start, row.stop)
     }
 
     /// The place above or below. None at the first and the last row.
-    pub fn step(&self, at: usize, down: bool) -> Option<usize> {
-        let i = self.row_of(at)?;
-        let row = &self.rows[i];
-        let to = if down { i + 1 } else { i.checked_sub(1)? };
-        Some(self.at(self.rows.get(to)?, row.left + row.x(at)))
+    pub fn step(&self, from: Spot, down: bool) -> Option<usize> {
+        let row = self.rows.get(from.row)?;
+        let to = if down {
+            from.row + 1
+        } else {
+            from.row.checked_sub(1)?
+        };
+        Some(self.at(self.rows.get(to)?, row.left + row.side(from.left)))
     }
 
-    /// Where the left or the right arrow brings the caret: to the side it points
-    /// to, whatever the language. `anchor` is the other end of the selection,
-    /// which goes unless it is to be kept. None when nothing is drawn.
-    pub fn beside(&self, anchor: usize, at: usize, right: bool, keep: bool) -> Option<usize> {
-        let drawn = self.rows.iter().find(|r| !r.line.carets.is_empty())?;
-        let i = self.row_of(at)?;
-        let row = &self.rows[i];
-        let rtl = if row.line.carets.is_empty() {
-            drawn.line.rtl
-        } else {
-            row.line.rtl
+    /// Where the caret is drawn at a place in the text when no arrow brought it
+    /// there: beside the letter before it.
+    pub fn spot(&self, at: usize) -> Option<Spot> {
+        let row = self.row_of(at)?;
+        Some(self.spot_in(row, at))
+    }
+
+    fn spot_in(&self, row: usize, at: usize) -> Spot {
+        let r = &self.rows[row];
+        // The sides of the letters from the left: the place, how many letters
+        // are to the left there, and whether the letter ends there.
+        let sides = || {
+            let letters = (0..r.letters()).filter_map(move |i| Some((i, r.letter(i)?)));
+            letters.flat_map(|(i, (a, b))| [(a, i, a > b), (b, i + 1, b > a)])
         };
-        if !keep && anchor != at {
-            // To that end of the selection.
-            let (from, to) = (anchor.min(at), anchor.max(at));
-            let same = self.row_of(from) == self.row_of(to);
-            let onward = if same { row.x(to) > row.x(from) } else { !rtl };
-            return Some(if onward == right { to } else { from });
-        }
-        let x = row.x(at);
-        let away = |p: f32| if right { p - x } else { x - p };
-        let next = row
-            .places()
-            .filter(|(to, p)| away(*p) > 0.01 && self.row_of(*to) == Some(i))
-            .min_by(|a, b| {
-                let nearer = away(a.1).total_cmp(&away(b.1));
-                nearer.then(a.0.abs_diff(at).cmp(&b.0.abs_diff(at)))
-            });
-        if let Some((to, _)) = next {
-            return Some(to);
-        }
-        // On to the next row, or back to the one before.
-        let to = if right != rtl {
-            self.rows.get(i + 1).map(|r| r.text.start)
-        } else {
-            let before = i.checked_sub(1).map(|i| &self.rows[i]);
-            before.map(|r| {
-                let inside = r.places().map(|(to, _)| to);
-                let last = inside.filter(|to| *to < row.text.start).max();
-                last.unwrap_or(r.text.start)
+        let after = at > r.text.start;
+        let left = sides()
+            .find(|(place, _, ends)| after && *ends && *place == at)
+            .or_else(|| sides().find(|(place, ..)| *place == at))
+            .or_else(|| {
+                let later = sides().filter(|(place, ..)| *place > at);
+                later.min_by_key(|(place, ..)| *place)
             })
-        };
-        Some(to.unwrap_or(at))
+            .or_else(|| sides().max_by_key(|(place, ..)| *place));
+        let empty = if self.from_right(row) { r.letters() } else { 0 };
+        let left = left.map_or(empty, |(_, left, _)| left);
+        Spot { row, at, left }
     }
 
-    /// The start or the end of the row.
-    pub fn end(&self, at: usize, end: bool) -> usize {
-        let Some(i) = self.row_of(at) else { return at };
-        let text = &self.rows[i].text;
-        if end { text.end } else { text.start }
+    /// Is the row read from right to left? One without letters goes on in the
+    /// way of the nearest before it, or else after it.
+    fn from_right(&self, row: usize) -> bool {
+        let (before, after) = self.rows.split_at(row + 1);
+        let mut near = before.iter().rev().chain(after);
+        near.find(|r| r.stop > r.text.start)
+            .is_some_and(|r| r.line.rtl)
+    }
+
+    /// The caret at a spot, as [`Self::caret`].
+    pub fn caret_at(&self, spot: Spot) -> Option<(Box2, f32)> {
+        let row = self.rows.get(spot.row)?;
+        let b = Box2::new(row.left + row.side(spot.left), row.top, 0., row.height);
+        Some(self.turned(b))
+    }
+
+    /// Where the left or the right arrow brings the caret: over one letter to the
+    /// side it points to, or from the side of a row to the next or the last one.
+    /// These are the rules of the kit (`maktab_kit::caret`).
+    ///
+    /// One key gets through all rows, whatever way these are read, and the other
+    /// goes all the way back. For that the second value, whether the left arrow
+    /// goes down, belongs to the next step. `anchor` is the start of a selection
+    /// that is to grow. None when nothing is drawn.
+    pub fn arrow(
+        &self,
+        from: Spot,
+        right: bool,
+        left_down: Option<bool>,
+        anchor: Option<usize>,
+    ) -> Option<(Spot, Option<bool>)> {
+        if from.row >= self.rows.len() || self.rows.iter().all(|r| r.stop == r.text.start) {
+            return None;
+        }
+        if let Some(to) = self.over(from, right) {
+            return Some((self.outer(to, anchor), left_down));
+        }
+        let left_down = left_down.unwrap_or_else(|| self.from_right(from.row));
+        let row = if right != left_down {
+            Some(from.row + 1).filter(|row| *row < self.rows.len())
+        } else {
+            from.row.checked_sub(1)
+        };
+        let to = row.map_or(from, |row| self.outer(self.enter(row, right), anchor));
+        Some((to, Some(left_down)))
+    }
+
+    /// The one of two spots on the side an arrow points to: there it ends a
+    /// selection.
+    pub fn toward(&self, a: Spot, b: Spot, right: bool) -> Spot {
+        let further = if a.row == b.row {
+            (b.left > a.left) == right
+        } else {
+            (b.row > a.row) == (right != self.from_right(a.row))
+        };
+        if further { b } else { a }
+    }
+
+    fn over(&self, from: Spot, right: bool) -> Option<Spot> {
+        let row = &self.rows[from.row];
+        let shown = |i: usize| Some((i, row.letter(i)?));
+        let (left, at) = if right {
+            let (i, (_, at)) = (from.left..row.letters()).find_map(shown)?;
+            (i + 1, at)
+        } else {
+            let (i, (at, _)) = (0..from.left).rev().find_map(shown)?;
+            (i, at)
+        };
+        Some(Spot { at, left, ..from })
+    }
+
+    /// Where a row is entered from the left, or else from the right.
+    fn enter(&self, row: usize, from_left: bool) -> Spot {
+        let r = &self.rows[row];
+        let shown = |i: usize| Some((i, r.letter(i)?));
+        let mut letters = 0..r.letters();
+        let side = if from_left {
+            let first = letters.find_map(shown);
+            first.map(|(i, (at, _))| (i, at))
+        } else {
+            let last = letters.rev().find_map(shown);
+            last.map(|(i, (_, at))| (i + 1, at))
+        };
+        match side {
+            Some((left, at)) => Spot { row, at, left },
+            None => self.spot_in(row, r.text.start),
+        }
+    }
+
+    /// At the outer side of a row the place is the start or the end of the row,
+    /// where a reader expects what is typed, also beside a number in an Arabic
+    /// row. A growing selection keeps all that the caret passed.
+    fn outer(&self, spot: Spot, anchor: Option<usize>) -> Spot {
+        let row = &self.rows[spot.row];
+        let side = |right| self.over(spot, right).is_none();
+        let ends = [row.text.start, row.stop];
+        if side(false) == side(true) || ends.contains(&spot.at) {
+            return spot;
+        }
+        let at = ends[usize::from(side(false) == self.from_right(spot.row))];
+        match anchor {
+            Some(from) if spot.at.abs_diff(from) >= at.abs_diff(from) => spot,
+            _ => Spot { at, ..spot },
+        }
+    }
+
+    /// The start or the end of the row, at its side.
+    pub fn end(&self, from: Spot, end: bool) -> Spot {
+        let Some(row) = self.rows.get(from.row) else {
+            return from;
+        };
+        let at = if end { row.stop } else { row.text.start };
+        let left = end == self.from_right(from.row);
+        Spot {
+            at,
+            ..self.enter(from.row, left)
+        }
     }
 
     /// The box around all rows, as wide and high as one letter at least.
@@ -209,8 +333,16 @@ impl LabelRows {
             let size = sizes[i];
             let drawn = &text.text[line.range.clone()];
             let end = line.range.start + drawn.trim_end_matches('\n').len();
+            let rest = &text.text[line.range.end..];
+            let whole = end < line.range.end || rest.is_empty() || rest.starts_with('\n');
+            let stop = if whole {
+                end
+            } else {
+                line.range.start + drawn.trim_end().len()
+            };
             self.rows.push(Row {
                 text: from + line.range.start..from + end,
+                stop: from + stop,
                 from,
                 left: left(line.width),
                 top: baseline - size,
@@ -225,6 +357,7 @@ impl LabelRows {
         if count == 0 || (text.text.ends_with('\n') && last != Some(end)) {
             self.rows.push(Row {
                 text: end..end,
+                stop: end,
                 from,
                 left: left(0.),
                 top: baseline - text.size,

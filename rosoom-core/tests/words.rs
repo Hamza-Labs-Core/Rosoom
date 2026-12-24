@@ -241,7 +241,7 @@ fn a_plain_label_with_bold_words_is_the_same_after_saving() {
         );
         let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
         let (a, b) = (&s.pages()[0].nodes[0], &again.pages()[0].nodes[0]);
-        assert_eq!((&a.label, &a.runs), (&b.label, &b.runs));
+        assert_eq!((&a.label, &a.html_label), (&b.label, &b.html_label));
         for words in ["5", "7", "رقم"] {
             let range = find(&s, words);
             assert_eq!(a.typeface_at(&range), b.typeface_at(&range), "{words}");

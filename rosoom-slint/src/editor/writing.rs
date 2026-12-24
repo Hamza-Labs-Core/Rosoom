@@ -3,7 +3,7 @@
 //! will be, and a caret stands in it. What the panel says about letters is for
 //! the selected words.
 use super::*;
-use rosoom_core::edit::{LabelRows, Typeface};
+use rosoom_core::edit::{LabelRows, Spot, Typeface};
 use std::ops::Range;
 
 /// The label that is being written on its shape.
@@ -21,7 +21,69 @@ pub(super) struct Writing {
 pub(super) type Words = (u64, Range<usize>);
 
 /// Where the letters of the label are, for the caret and the pointer.
-pub(super) type Rows = Rc<RefCell<LabelRows>>;
+pub(super) type Rows = Rc<RefCell<Drawn>>;
+
+#[derive(Default)]
+pub(super) struct Drawn {
+    rows: LabelRows,
+    /// Where the last arrow left the caret, and whether the left one goes down
+    /// from there.
+    way: Option<(Spot, Option<bool>)>,
+}
+
+impl Drawn {
+    /// The way of the last arrow, if the caret is still there.
+    fn way_at(&self, at: usize) -> Option<(Spot, Option<bool>)> {
+        self.way.filter(|(spot, _)| spot.at == at)
+    }
+
+    fn caret(&self, at: usize) -> Option<(Box2, f32)> {
+        match self.way_at(at) {
+            Some((spot, _)) => self.rows.caret_at(spot),
+            None => self.rows.caret(at),
+        }
+    }
+
+    /// The left or the right arrow. Without `keep` it ends a selection.
+    fn arrow(&mut self, anchor: usize, at: usize, right: bool, keep: bool) -> Option<usize> {
+        let way = self.way_at(at);
+        let (from, down) = way.or_else(|| Some((self.rows.spot(at)?, None)))?;
+        self.way = if keep || anchor == at {
+            let anchor = keep.then_some(anchor);
+            self.rows.arrow(from, right, down, anchor)
+        } else {
+            let other = self.rows.spot(anchor)?;
+            Some((self.rows.toward(other, from, right), None))
+        };
+        self.way.map(|(spot, _)| spot.at)
+    }
+
+    fn spot(&self, at: usize) -> Option<Spot> {
+        let way = self.way_at(at).map(|(spot, _)| spot);
+        way.or_else(|| self.rows.spot(at))
+    }
+
+    /// The row above or below, or the side of the last one.
+    fn step(&mut self, at: usize, down: bool) -> usize {
+        let Some(to) = self.spot(at).and_then(|spot| self.rows.step(spot, down)) else {
+            return self.end(at, down);
+        };
+        self.way = None;
+        to
+    }
+
+    /// The start or the end of the row.
+    fn end(&mut self, at: usize, end: bool) -> usize {
+        let to = self.spot(at).map(|spot| self.rows.end(spot, end));
+        self.way = to.map(|spot| (spot, None));
+        to.map_or(at, |spot| spot.at)
+    }
+
+    fn hit(&mut self, x: f32, y: f32) -> usize {
+        self.way = None;
+        self.rows.hit((x, y))
+    }
+}
 
 /// Where a place in the old text is in the new one. A list may have got other
 /// numbers, and those are at the start of a row.
@@ -60,7 +122,7 @@ fn address(text: &str) -> Option<String> {
     let port = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
     let whole = format!("https://{text}");
     web_link(&whole)
-        .filter(|_| port && name.contains('.'))
+        .filter(|_| port && (name.contains('.') || name.eq_ignore_ascii_case("localhost")))
         .map(str::to_owned)
 }
 
@@ -234,7 +296,10 @@ impl Editor {
         };
         let found = self.active().label_rows(id).unwrap_or_default();
         ui.set_text_area(box_view(found.area(), 0.));
-        *self.rows.borrow_mut() = found;
+        *self.rows.borrow_mut() = Drawn {
+            rows: found,
+            way: None,
+        };
         ui.set_text_version(ui.get_text_version().wrapping_add(1));
         let listed = self.node().is_some_and(|n| n.label_inside().list);
         ui.set_text_listed(listed);
@@ -280,24 +345,19 @@ pub(super) fn wire(
     let all = rows.clone();
     words.on_picked(move |from, to, _| {
         let range = at(from.min(to))..at(from.max(to));
-        model(all.borrow().selection(range).into_iter().map(view))
+        model(all.borrow().rows.selection(range).into_iter().map(view))
     });
     let all = rows.clone();
-    words.on_hit(move |x, y, _| all.borrow().hit((x, y)) as i32);
+    words.on_hit(move |x, y| all.borrow_mut().hit(x, y) as i32);
     let all = rows.clone();
-    words.on_step(move |place, down, _| {
-        let all = all.borrow();
-        let last = if down { usize::MAX } else { 0 };
-        let to = all.step(at(place), down);
-        to.unwrap_or_else(|| all.end(last, down)) as i32
-    });
+    words.on_step(move |place, down| all.borrow_mut().step(at(place), down) as i32);
     let all = rows.clone();
-    words.on_beside(move |anchor, place, right, keep, _| {
-        let to = all.borrow().beside(at(anchor), at(place), right, keep);
+    words.on_arrow(move |anchor, place, right, keep| {
+        let to = all.borrow_mut().arrow(at(anchor), at(place), right, keep);
         to.map_or(-1, |to| to as i32)
     });
     let all = rows.clone();
-    words.on_row_end(move |place, end, _| all.borrow().end(at(place), end) as i32);
+    words.on_row_end(move |place, end| all.borrow_mut().end(at(place), end) as i32);
     words.on_word(move |text, place| {
         let place = text.floor_char_boundary(at(place));
         let part = |c: char| c.is_alphanumeric() || c == '_';
@@ -399,6 +459,7 @@ mod tests {
             ("example.com:8080/a", "https://example.com:8080/a"),
             ("example.com/?u=http://x", "https://example.com/?u=http://x"),
             ("http://localhost:3000", "http://localhost:3000"),
+            ("localhost:3000", "https://localhost:3000"),
             (" HTTP://intranet/page ", "http://intranet/page"),
             ("https://مثال.example/صفحة", "https://مثال.example/صفحة"),
         ] {

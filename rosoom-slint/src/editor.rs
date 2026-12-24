@@ -2410,9 +2410,12 @@ fn editor_internal(
     });
     let weak = ui.as_weak();
     let drafts = state.clone();
-    ui.on_drop_draft(move || {
+    ui.on_drop_draft(move |field| {
         let mut s = drafts.borrow_mut();
-        let Some(w) = weak.upgrade().filter(|_| s.pending.pop().is_some()) else {
+        let before = s.pending.len();
+        s.pending.retain(|e| e.field != field);
+        let dropped = s.pending.len() < before;
+        let Some(w) = weak.upgrade().filter(|_| dropped) else {
             return false;
         };
         w.set_error(Default::default());
@@ -2626,8 +2629,10 @@ fn editor_internal(
                 };
                 if result.is_err() {
                     let _ = s.sync(&w);
-                    w.set_dirty(s.session.is_dirty());
-                    w.set_can_undo(s.session.can_undo());
+                    // What a field still waits with is not saved either.
+                    let waits = !s.pending.is_empty();
+                    w.set_dirty(waits || s.session.is_dirty());
+                    w.set_can_undo(waits || s.session.can_undo());
                     w.set_can_redo(s.session.can_redo());
                     w.set_error(
                         if w.get_rtl() {
@@ -2736,8 +2741,10 @@ fn editor_internal(
                     s.page = prev_page;
                     s.cursor = prev_cursor;
                     let _ = s.sync(&w);
-                    w.set_dirty(s.session.is_dirty());
-                    w.set_can_undo(s.session.can_undo());
+                    // What a field still waits with is not saved either.
+                    let waits = !s.pending.is_empty();
+                    w.set_dirty(waits || s.session.is_dirty());
+                    w.set_can_undo(waits || s.session.can_undo());
                     w.set_can_redo(s.session.can_redo());
                     w.set_error(page_error(w.get_rtl()).into());
                 }
