@@ -110,12 +110,12 @@ fn the_dark_page_has_the_chosen_color_and_files_keep_theirs() {
         ui.show().unwrap();
     }
     let pixels = |ui: &EditorWindow| {
-        let tiles = ui.get_tiles();
-        let art = |tile: rosoom_slint::RasterTile| tile.art.to_rgba8_premultiplied().unwrap();
-        tiles
-            .iter()
-            .flat_map(|tile| art(tile).as_bytes().to_vec())
-            .collect::<Vec<_>>()
+        let mut bytes = Vec::new();
+        for tile in ui.get_tiles().iter() {
+            let art = tile.art.to_rgba8_premultiplied().unwrap();
+            bytes.extend_from_slice(art.as_bytes());
+        }
+        bytes
     };
     let files = || {
         ["a.drawio", "a.png", "a.svg"].map(|name| {
