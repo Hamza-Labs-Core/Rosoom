@@ -959,7 +959,7 @@ fn entities(ar: bool) -> String {
 fn process(ar: bool) -> String {
     use rosoom_core::{
         Box2,
-        edit::{DiagramSession, NodeKind, PoolText, Port},
+        edit::{DiagramSession, NodeKind, PoolText, Port, RouteKind, Terminal},
         write::write_drawio,
     };
     let (title, lanes, steps) = if ar {
@@ -990,8 +990,10 @@ fn process(ar: bool) -> String {
         let place = Box2::new(x, 107. + 120. * i, 140., 50.);
         let id = s.add_node(0, NodeKind::RoundedRect, place, step).unwrap();
         if let Some(from) = last {
-            let ends = ((from, Port::South), (id, Port::North));
-            s.add_edge(0, ends.0, ends.1, true, "").unwrap();
+            // As a person draws it: Rosoom's own route, off the lane borders.
+            let ends = [(from, Port::South), (id, Port::North)];
+            let [a, b] = ends.map(|(shape, port)| Terminal::Node(shape, port));
+            s.connect(0, 0, a, b, RouteKind::RightAngled, "").unwrap();
         }
         last = Some(id);
     }
@@ -1999,6 +2001,62 @@ fn formatted_label() {
             ui.invoke_edit(Field::Label, new.into());
             assert!(ui.get_error().is_empty() && !ui.get_label_formatting_lost());
             shot("after");
+            // A row more, and two that became one.
+            let rows: Vec<&str> = new.split('\n').collect();
+            let more = if rtl {
+                "أرسل النسخة"
+            } else {
+                "Send the copy"
+            };
+            let last = rows[3].trim_start_matches("• ");
+            let list = format!("{}\n{}\n{}, {last}\n• {more}", rows[0], rows[1], rows[2]);
+            ui.invoke_edit(Field::Label, list.into());
+            assert!(ui.get_error().is_empty() && !ui.get_label_formatting_lost());
+            shot("list");
+            ui.hide().unwrap();
+        }
+    }
+}
+
+/// A label with a table says before the edit what an edit can take away.
+#[test]
+#[ignore = "writes label previews; set ROSOOM_SHOTS"]
+fn label_with_a_table() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("table.drawio");
+    for (locale, rtl, cells) in [
+        ("en", false, ["Owner", "Finance", "Due", "Monday"]),
+        ("ar", true, ["المسؤول", "المالية", "الموعد", "الاثنين"]),
+    ] {
+        let [a, b, c, d] = cells;
+        let value = format!(
+            "<table><tr><td><b>{a}</b></td><td>{b}</td></tr><tr><td><b>{c}</b></td><td>{d}</td></tr></table>"
+        )
+        .replace('<', "&lt;");
+        std::fs::write(&path, format!(
+            r##"<mxGraphModel pageWidth="1000" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" vertex="1" parent="1" value="{value}" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fontSize=15;fillColor=#d9f0ee;strokeColor=#0b6e6e;fontColor=#17323a;"><mxGeometry x="380" y="260" width="240" height="120" as="geometry"/></mxCell></root></mxGraphModel>"##
+        )).unwrap();
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(Some(&path)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            speak(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            ui.invoke_pointer(Gesture::Down, 500., 320., false);
+            ui.invoke_pointer(Gesture::Up, 500., 320., false);
+            assert_eq!(ui.get_selection().label_holds, 1);
+            save(
+                &ui,
+                &dir.join(format!("editor-label-{locale}-table-{theme}.png")),
+            );
             ui.hide().unwrap();
         }
     }

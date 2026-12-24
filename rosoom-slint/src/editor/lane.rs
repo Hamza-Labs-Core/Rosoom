@@ -216,9 +216,9 @@ impl Editor {
         let lanes = self.active().pool_lanes(part.pool);
         s.table = if part.lane.is_some() { 5 } else { 4 };
         s.sideways = !part.down;
-        s.can_add_row = !lanes.is_empty();
+        s.can_add_row = true;
         if let Some(at) = part.lane.and_then(|l| lanes.iter().position(|v| *v == l)) {
-            s.can_remove_row = lanes.len() > 1;
+            s.can_remove_row = true;
             s.can_raise_row = at > 0;
             s.can_lower_row = at + 1 < lanes.len();
             // It stays straight in its pool, where that puts it.

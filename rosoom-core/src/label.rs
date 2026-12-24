@@ -2,8 +2,12 @@
 //! Bounded inline formatting. No DOM, external resources or script execution.
 use crate::{Align, Color, TextBox};
 use std::ops::Range;
+use std::sync::Arc;
 
+mod list;
 mod rewrite;
+mod rows;
+pub use list::{ListKey, list_key};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Run {
@@ -113,6 +117,10 @@ enum Seen<'a> {
     Text(Range<usize>, Range<usize>),
     /// A `<br>`, and where its line break is in the text.
     Break(Range<usize>, usize),
+    /// The bullet or the number of a row, after the row was opened.
+    Mark(Range<usize>),
+    /// The next tag that opens or closes, and where it is in the markup.
+    Tag(Range<usize>),
     Open(&'a str, &'a str, usize),
     Close(&'a str, usize),
 }
@@ -162,6 +170,123 @@ pub(crate) fn is_cut(raw: &str) -> bool {
     !read_all(&mut TextBox::default(), raw, &mut |_| {})
 }
 
+/// What a label has besides words.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Inside {
+    pub list: bool,
+    pub table: bool,
+    /// A line from side to side.
+    pub rule: bool,
+    pub picture: bool,
+}
+
+pub(crate) fn inside(raw: &str) -> Inside {
+    let mut out = Inside::default();
+    read_all(&mut TextBox::default(), raw, &mut |s| {
+        if let Seen::Open(name, ..) = s {
+            match name {
+                "li" => out.list = true,
+                "td" | "th" => out.table = true,
+                "hr" => out.rule = true,
+                "img" => out.picture = true,
+                _ => {}
+            }
+        }
+    });
+    out
+}
+
+/// Lists and tables, and what they are made of.
+const NEST: [&str; 11] = [
+    "ul", "ol", "li", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption",
+];
+
+fn is_white(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_whitespace())
+}
+
+/// The name of the tag at the start, with the slash of one that closes.
+fn next_tag(tail: &str) -> &str {
+    let name = tail.strip_prefix('/').unwrap_or(tail);
+    let rest = name.trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+    &tail[..tail.len() - rest.len()]
+}
+
+/// The words between two tags in a row of a list or in a cell, without the
+/// white space that only sets out the markup: the one between two blocks, and
+/// line breaks with their indent beside a block. Other spaces were written.
+fn in_a_row<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
+    let bare = |tag: &str| tag.strip_prefix('/').unwrap_or(tag).to_ascii_lowercase();
+    let is_block = |name: &str| NEST.contains(&name) || matches!(name, "div" | "p" | "hr");
+    let (open, close) = (bare(before), bare(after));
+    let (starts, ends) = (is_block(&open), is_block(&close));
+    // A space in an empty row is one that somebody typed.
+    let empty = open == close && !before.starts_with('/') && after.starts_with('/');
+    if starts && ends && !empty && is_white(text) {
+        return &text[text.len()..];
+    }
+    let mut out = text;
+    if starts || open == "br" {
+        let rest = out.trim_ascii_start();
+        if out[..out.len() - rest.len()].contains('\n') {
+            out = rest;
+        }
+    }
+    if ends || close == "br" {
+        let kept = out.trim_ascii_end().len();
+        if let Some(i) = out[kept..].find('\n') {
+            out = &out[..kept + i];
+        }
+    }
+    out
+}
+
+/// A space that was typed is written so that it is not seen as indent. `words`
+/// is markup for the place between `head` and `tail`, in a row or a cell.
+fn typed(mut words: String, head: &str, tail: &str) -> String {
+    let head = head.trim_ascii_end();
+    let open = head.rfind('<').filter(|_| head.ends_with('>'));
+    let before = open.map_or("", |i| next_tag(&head[i + 1..]));
+    let after = tail.trim_ascii_start().strip_prefix('<');
+    let after = after.map_or("", next_tag);
+    if is_white(&words) && in_a_row(&words, before, after).is_empty() {
+        first_as_entity(&mut words, 0);
+    }
+    words
+}
+
+/// The white space at this place as `&#32;`. How much longer that is.
+fn first_as_entity(markup: &mut String, at: usize) -> usize {
+    let long = markup.len();
+    if let Some(b) = markup.as_bytes().get(at).copied()
+        && b.is_ascii_whitespace()
+    {
+        markup.replace_range(at..=at, &format!("&#{b};"));
+    }
+    markup.len() - long
+}
+
+/// Markup that was made anew and has no indent: all its spaces were typed.
+fn all_typed(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some((words, tail)) = rest.split_once('<') {
+        let words = typed(words.to_owned(), &out, &rest[words.len()..]);
+        out.push_str(&words);
+        let end = end_of_tag(tail).map_or(tail.len(), |i| i + 1);
+        out.push('<');
+        out.push_str(&tail[..end]);
+        rest = &tail[end..];
+    }
+    out + rest
+}
+
+/// A number that a list or a row of it counts from.
+fn number(attrs: &str, key: &str) -> Option<usize> {
+    let n = attr(attrs, key)?.trim().parse().ok()?;
+    (n < 10_000).then_some(n)
+}
+
 /// `read` with the line breaks at the end. False when some text is left out.
 fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
     t.text.clear();
@@ -171,20 +296,41 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
     let mut input = &raw[..raw.floor_char_boundary(16384)];
     let mut whole = input.len() == raw.len();
     let mut lists: Vec<Option<usize>> = Vec::new();
+    // The lists and tables that are open, with their rows and cells.
+    let mut nest: Vec<String> = Vec::new();
+    // Where the last mark ends.
+    let mut marked = None;
+    // The tag before the text that is read.
+    let mut before = String::new();
     let mut ignored = 0usize;
     while !input.is_empty() && t.text.len() < 4096 {
-        let Some((head, tail)) = input.split_once('<') else {
-            whole &= piece(t, &run, raw, input, seen);
+        let (head, tail) = match input.split_once('<') {
+            Some((head, tail)) => (head, Some(tail)),
+            None => (input, None),
+        };
+        // White space between the rows of a list or a table is no text.
+        let words = match nest.last().map(String::as_str) {
+            None => Some(head),
+            Some("li" | "td" | "th" | "caption") => {
+                Some(in_a_row(head, &before, tail.map_or("", next_tag)))
+            }
+            Some(_) => Some(head).filter(|head| !is_white(head)),
+        };
+        if let Some(words) = words {
+            whole &= piece(t, &run, raw, words, seen);
+        }
+        let Some(tail) = tail else {
             input = "";
             break;
         };
-        whole &= piece(t, &run, raw, head, seen);
         input = tail;
         if let Some(comment) = tail.strip_prefix("!--") {
             input = comment.split_once("-->").map_or("", |(_, rest)| rest);
+            before.clear();
             continue;
         }
         if !tail.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') {
+            before.clear();
             whole &= push(t, &run, "<");
             continue;
         }
@@ -197,6 +343,7 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
         input = &tail[i + 1..];
         let (name, attrs) = tag_parts(tag);
         let name = name.to_ascii_lowercase();
+        before.clone_from(&name);
         if tag.ends_with('/') && !matches!(name.as_str(), "br" | "hr") {
             continue;
         }
@@ -213,7 +360,9 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
                 name.as_str(),
                 "div" | "/div" | "p" | "/p" | "li" | "/li" | "tr" | "/tr" | "hr"
             ) && !t.text.is_empty()
-                && !t.text.ends_with('\n'))
+                && !t.text.ends_with('\n')
+                // The first paragraph of a row stands beside its mark.
+                && !(marked == Some(t.text.len()) && matches!(name.as_str(), "div" | "p")))
         {
             if name == "br" {
                 let at = tail.as_ptr() as usize - raw.as_ptr() as usize;
@@ -221,6 +370,8 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
             }
             whole &= push(t, &run, "\n");
         }
+        let at = tail.as_ptr() as usize - raw.as_ptr() as usize;
+        seen(Seen::Tag(at - 1..at + i + 1));
         match name.strip_prefix('/') {
             Some(name) => seen(Seen::Close(name, t.text.len())),
             None => seen(Seen::Open(&name, attrs, t.text.len())),
@@ -229,17 +380,29 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
             whole &= push(t, &run, " ");
         }
         if matches!(name.as_str(), "ol" | "ul") {
-            lists.push((name == "ol").then_some(1));
+            let first = number(attrs, "start").unwrap_or(1);
+            lists.push((name == "ol").then_some(first));
         } else if matches!(name.as_str(), "/ol" | "/ul") {
             lists.pop();
         }
         if name == "li" {
+            let start = t.text.len();
             if let Some(Some(n)) = lists.last_mut() {
+                *n = number(attrs, "value").unwrap_or(*n);
                 whole &= push(t, &run, &format!("{n}. "));
                 *n += 1;
             } else {
                 whole &= push(t, &run, "• ");
             }
+            marked = Some(t.text.len());
+            seen(Seen::Mark(start..t.text.len()));
+        }
+        if let Some(name) = name.strip_prefix('/') {
+            if let Some(i) = nest.iter().rposition(|open| open == name) {
+                nest.truncate(i);
+            }
+        } else if NEST.contains(&name.as_str()) {
+            nest.push(name.clone());
         }
         if let Some(close) = name.strip_prefix('/') {
             if ignored > 0 {
@@ -541,9 +704,14 @@ pub(crate) fn parts(html: &str, em: f32) -> (String, Vec<Block>) {
         Close(String),
     }
     let mut steps = Vec::new();
+    let mut mark = 0..0;
     read(&mut t, html, &mut |s| match s {
+        Seen::Mark(at) => mark = at,
         Seen::Break(_, at) => steps.push((at, Step::Break)),
         Seen::Open(name @ ("p" | "div" | "hr"), attrs, at) => {
+            // The mark of a row is a part of its first paragraph.
+            let beside = name != "hr" && !mark.is_empty() && mark.end == at;
+            let at = if beside { mark.start } else { at };
             steps.push((at, Step::Open(name.into(), attrs.into())));
         }
         Seen::Close(name @ ("p" | "div"), at) => steps.push((at, Step::Close(name.into()))),
@@ -710,49 +878,74 @@ pub(crate) fn without(html: &str, part: Part) -> Option<String> {
     Some(out)
 }
 
-/// Change the text of a label from `old` to `new` and keep its markup. Never
-/// edit tag attributes (in particular link targets). True when a list, a table
-/// or the like had to go. None when the label is too large.
-pub(crate) fn replace_text(
-    raw: &str,
-    old: &str,
-    new: &str,
-) -> Option<(std::sync::Arc<str>, Vec<Run>, bool)> {
-    // Several changes are not one long one: each belongs to its own words.
-    rewrite::one_by_one(raw, old, new)
-        .or_else(|| replace_part(raw, old, new, false))
-        .or_else(|| replace_rows(raw, old, new))
-        .map(|(html, runs)| (html, runs, false))
-        .or_else(|| rewrite::rewrite(raw, old, new))
+/// A label after an edit.
+pub(crate) struct Changed {
+    pub html: Arc<str>,
+    pub runs: Vec<Run>,
+    /// What it reads as. The rows of a list are numbered in their order, and a
+    /// table has all of its cells, whatever was written.
+    pub text: String,
 }
 
-fn replace_rows(raw: &str, old: &str, new: &str) -> Option<(std::sync::Arc<str>, Vec<Run>)> {
+/// Change the text of a label from `old` to `new` and keep its markup. Never
+/// edit tag attributes (in particular link targets). True when a table or the
+/// like had to go. None when the label is too large.
+pub(crate) fn replace_text(raw: &str, old: &str, new: &str) -> Option<(Changed, bool)> {
+    let same = rewrite::same(old, new);
+    let has_list = list::has_list(raw);
+    let written = if has_list {
+        list::written_marks(raw)
+    } else {
+        0
+    };
+    // A new row of a list must not be a row of words that only looks like one.
+    let real = |c: &Changed| !has_list || list::written_marks(&c.html) <= written;
+    // Several changes are not one long one: each belongs to its own words.
+    rewrite::one_by_one(raw, old, new, &same)
+        .filter(real)
+        .or_else(|| replace_part(raw, old, new, false).filter(real))
+        .or_else(|| replace_rows(raw, old, new).filter(real))
+        .or_else(|| rewrite::mixed(raw, old, new, &same).filter(real))
+        .map(|changed| (changed, false))
+        .or_else(|| {
+            if !has_list {
+                return None;
+            }
+            let anew = list::by_rows(raw, old, new, &same);
+            if anew.as_ref().is_some_and(|(_, dropped)| !dropped) {
+                return anew;
+            }
+            // The rows made anew would cost a line, a picture or a table.
+            let kept = rows::in_place(raw, old, new, &same).filter(real);
+            kept.map(|changed| (changed, false)).or(anew)
+        })
+        .or_else(|| rewrite::rebuild(raw, old, new, &same))
+}
+
+fn replace_rows(raw: &str, old: &str, new: &str) -> Option<Changed> {
     if old.matches('\n').count() != new.matches('\n').count() {
         return None;
     }
     // Several rows changed: one after the other.
-    let mut rows: Vec<&str> = old.split('\n').collect();
-    let mut last: Option<(std::sync::Arc<str>, Vec<Run>)> = None;
+    let mut last: Option<Changed> = None;
     for (i, row) in new.split('\n').enumerate() {
-        if rows[i] == row {
+        let (raw, from) = last
+            .as_ref()
+            .map_or((raw, old), |c| (&*c.html, c.text.as_str()));
+        let mut rows: Vec<&str> = from.split('\n').collect();
+        let now = rows.get_mut(i)?;
+        if *now == row {
             continue;
         }
-        let from = rows.join("\n");
-        rows[i] = row;
-        let raw = last.as_ref().map_or(raw, |(html, _)| html);
-        last = Some(replace_part(raw, &from, &rows.join("\n"), false)?);
+        *now = row;
+        last = Some(replace_part(raw, from, &rows.join("\n"), false)?);
     }
     last
 }
 
 /// The first of the ways to see a change that the markup allows. With `mixed`
 /// also new words for some that look different.
-fn replace_part(
-    raw: &str,
-    old: &str,
-    new: &str,
-    mixed: bool,
-) -> Option<(std::sync::Arc<str>, Vec<Run>)> {
+fn replace_part(raw: &str, old: &str, new: &str, mixed: bool) -> Option<Changed> {
     let start = old
         .chars()
         .zip(new.chars())
@@ -769,30 +962,56 @@ fn replace_part(
     let mut pieces = Vec::new();
     let (mut depth, mut links) = (0usize, 0usize);
     let around = |name: &str| !matches!(name, "br" | "hr");
+    let mut open: Vec<String> = Vec::new();
+    let between = |open: &[String]| {
+        open.last().is_some_and(|name| {
+            matches!(
+                name.as_str(),
+                "ul" | "ol" | "table" | "thead" | "tbody" | "tfoot" | "tr"
+            )
+        })
+    };
+    let in_row = |open: &[String]| {
+        let near = open.iter().rfind(|name| NEST.contains(&name.as_str()));
+        near.is_some_and(|name| matches!(name.as_str(), "li" | "td" | "th" | "caption"))
+    };
     read_all(&mut TextBox::default(), raw, &mut |s| match s {
         Seen::Text(at, text) => pieces.push(Piece {
             at,
             text,
             depth,
             link: links > 0,
+            between: between(&open),
+            in_row: in_row(&open),
         }),
         Seen::Break(at, n) => pieces.push(Piece {
             at,
             text: n..n + 1,
             depth,
             link: links > 0,
+            between: between(&open),
+            in_row: in_row(&open),
         }),
         Seen::Open(name, ..) if around(name) => {
             depth += 1;
+            if !matches!(name, "img" | "input" | "wbr" | "col") {
+                open.push(name.to_owned());
+            }
             links += usize::from(name == "a");
         }
         Seen::Close(name, _) if around(name) => {
             depth = depth.saturating_sub(1);
+            if let Some(i) = open.iter().rposition(|n| n == name) {
+                open.truncate(i);
+            }
             links = links.saturating_sub(usize::from(name == "a"));
         }
         _ => {}
     });
-    changes(old, start..old.len() - tail, &new[start..new.len() - tail])
+    let gone = start..old.len() - tail;
+    // The last cells of a row of a table went with a line break.
+    let row_gone = old[gone.clone()].contains('\n') && without_empty(raw, "tr").is_none();
+    changes(old, gone, &new[start..new.len() - tail])
         .into_iter()
         .flat_map(|(gone, added)| {
             places(raw, &pieces, &gone)
@@ -805,23 +1024,48 @@ fn replace_part(
             let mut more = html.clone();
             more.insert_str(at, "<br>");
             // A row of a list goes with its bullet.
-            let shorter = without_empty_items(&html);
-            [html, more].into_iter().chain(shorter)
+            let shorter = without_empty(&html, "li").map(without_empty_lists);
+            let rows = row_gone.then(|| without_empty(&html, "tr")).flatten();
+            rows.into_iter().chain([html, more]).chain(shorter)
         })
         // An empty last row goes without a trace: it is not in the text.
         .chain([raw.to_owned()])
         .find_map(|html| fits(html, new))
 }
 
-/// The markup without the rows of a list that have no words. None when each of
-/// them has some.
-fn without_empty_items(html: &str) -> Option<String> {
+/// The markup without lists that have no rows left.
+fn without_empty_lists(mut html: String) -> String {
+    let mut from = 0;
+    loop {
+        let lower = html.to_ascii_lowercase();
+        let ends = ["</ul>", "</ol>"];
+        let next = ends.iter().filter_map(|e| lower[from..].find(e)).min();
+        let Some(end) = next.map(|i| from + i) else {
+            return html;
+        };
+        from = end + 5;
+        let head = lower[..end].trim_end();
+        let start = head.rfind('<').filter(|i| {
+            let tag = &head[*i..];
+            tag.ends_with('>') && (tag.starts_with("<ul") || tag.starts_with("<ol"))
+        });
+        if let Some(start) = start {
+            html.replace_range(start..from, "");
+            from = start;
+        }
+    }
+}
+
+/// The markup without the rows of a list (`li`) or a table (`tr`) that have no
+/// words. None when each of them has some.
+fn without_empty(html: &str, name: &str) -> Option<String> {
+    let (tag_start, tag_end) = (format!("<{name}"), format!("</{name}>"));
     let lower = html.to_ascii_lowercase();
     let mut out = String::new();
     let (mut copied, mut from) = (0, 0);
-    while let Some(start) = lower[from..].find("<li").map(|i| from + i) {
+    while let Some(start) = lower[from..].find(&tag_start).map(|i| from + i) {
         from = start + 3;
-        let Some(end) = lower[from..].find("</li>").map(|i| from + i) else {
+        let Some(end) = lower[from..].find(&tag_end).map(|i| from + i) else {
             break;
         };
         let tag = lower[from..].starts_with(|c: char| c == '>' || c.is_whitespace());
@@ -829,14 +1073,15 @@ fn without_empty_items(html: &str) -> Option<String> {
             continue;
         };
         let inside = from + open + 1..end;
-        if lower[inside.clone()].contains("<li") {
+        let within = &lower[inside.clone()];
+        if within.contains(&tag_start) || within.contains("<img") {
             continue;
         }
         let mut words = TextBox::default();
         rich(&mut words, &html[inside]);
         if words.text.trim().is_empty() {
             out.push_str(&html[copied..start]);
-            copied = end + "</li>".len();
+            copied = end + tag_end.len();
         }
         from = end;
     }
@@ -844,19 +1089,58 @@ fn without_empty_items(html: &str) -> Option<String> {
 }
 
 /// The markup with its formatting, if it reads as `text`.
-fn fits(html: String, text: &str) -> Option<(std::sync::Arc<str>, Vec<Run>)> {
+fn fits(html: String, text: &str) -> Option<Changed> {
     if html.len() > 16384 {
         return None;
     }
     // While a row is typed the text can end with a line break, and there must
     // be one in the markup to go on from.
     let mut parsed = TextBox::default();
-    read_all(&mut parsed, &html, &mut |_| {});
-    let length = |s: &str| s.trim_end_matches('\n').len();
-    (parsed.text.starts_with(text) && length(&parsed.text) == length(text)).then(|| {
-        cut(&mut parsed, text.len());
-        (html.into(), parsed.runs)
+    let mut numbers = Vec::new();
+    let mut cells = false;
+    read_all(&mut parsed, &html, &mut |s| match s {
+        Seen::Mark(at) => numbers.push(at),
+        Seen::Open("td" | "th", ..) => cells = true,
+        _ => {}
+    });
+    numbers.retain(|at| parsed.text[at.clone()].starts_with(|c: char| c.is_ascii_digit()));
+    let end = reads_as(&parsed.text, &numbers, cells, text)?;
+    cut(&mut parsed, end);
+    Some(Changed {
+        html: html.into(),
+        runs: parsed.runs,
+        text: parsed.text,
     })
+}
+
+/// Where the text of the markup ends, if it is `wanted`. The numbers of a list
+/// may be other ones, and a cell without words leaves the space before it.
+fn reads_as(text: &str, numbers: &[Range<usize>], cells: bool, wanted: &str) -> Option<usize> {
+    let read = text.trim_end_matches('\n');
+    let want = wanted.trim_end_matches('\n');
+    let end = read.len() + wanted.len() - want.len();
+    if text.len() < end {
+        return None;
+    }
+    if read == want {
+        return Some(end);
+    }
+    if (numbers.is_empty() && !cells) || read.matches('\n').count() != want.matches('\n').count() {
+        return None;
+    }
+    let mut at = 0;
+    let same = read.split('\n').zip(want.split('\n')).all(|(row, want)| {
+        let start = at;
+        at += row.len() + 1;
+        let number = numbers.iter().find(|n| n.start == start);
+        row == want
+            || number.is_some_and(|n| {
+                let mark = list::mark(want).filter(|_| !want.starts_with('•'));
+                mark.is_some_and(|m| row[n.len()..] == want[m..])
+            })
+            || (cells && row.trim_end_matches(' ') == want.trim_end_matches(' '))
+    });
+    same.then_some(end)
 }
 
 fn markup(text: &str) -> String {
@@ -871,13 +1155,20 @@ struct Piece {
     /// How many elements are around it.
     depth: usize,
     link: bool,
+    /// Right in a list or a table, where no words belong.
+    between: bool,
+    /// In a row of a list or a cell, where white space can be indent.
+    in_row: bool,
 }
 
 /// The pieces that an edit of the text touches. Something new in an empty row
 /// can go to several places: into a paragraph rather than between two.
 fn places<'a>(raw: &str, pieces: &'a [Piece], gone: &Range<usize>) -> Vec<Vec<&'a Piece>> {
     if !gone.is_empty() {
-        let touched = |p: &&Piece| p.text.start < gone.end && p.text.end > gone.start;
+        let touched = |p: &&Piece| {
+            let real = !(p.between && p.text.is_empty());
+            real && p.text.start < gone.end && p.text.end > gone.start
+        };
         return vec![pieces.iter().filter(touched).collect()];
     }
     let mut here: Vec<_> = pieces
@@ -886,6 +1177,7 @@ fn places<'a>(raw: &str, pieces: &'a [Piece], gone: &Range<usize>) -> Vec<Vec<&'
             !raw[p.at.clone()].starts_with('<')
                 && p.text.start <= gone.start
                 && gone.start <= p.text.end
+                && !(p.between && p.text.is_empty())
         })
         .collect();
     // Next to other letters if there are some.
@@ -970,9 +1262,18 @@ fn change(
     let mut out = String::with_capacity(raw.len() + added.len());
     let mut copied = 0;
     let mut end = None;
-    for (i, Piece { at, text, .. }) in touched.into_iter().enumerate() {
+    for (i, piece) in touched.into_iter().enumerate() {
+        let Piece { at, text, .. } = piece;
         out.push_str(&raw[copied..at.start]);
         copied = at.end;
+        if piece.in_row && text.is_empty() && i == home {
+            // Spaces that only stood between two tags are none of the text.
+            let kept = out.trim_ascii_end().len();
+            if out[..kept].ends_with('>') && !out[kept..].contains('\n') {
+                out.truncate(kept);
+            }
+        }
+        let from = out.len();
         let (mut before, mut after) = (String::new(), String::new());
         if is_text(at) {
             let whole = html_escape::decode_html_entities(&raw[at.clone()]);
@@ -985,6 +1286,16 @@ fn change(
             end = Some(out.len());
         }
         out.push_str(&after);
+        // Beside the indent of the markup a space would be a part of it.
+        let indent = out[..from].ends_with(|c: char| c.is_ascii_whitespace());
+        let words = &out[from..];
+        let lost = piece.in_row
+            && is_text(at)
+            && typed(words.to_owned(), &raw[..at.start], &raw[at.end..]) != words;
+        if lost || (indent && words.starts_with(' ')) {
+            let more = first_as_entity(&mut out, from);
+            end = end.map(|end| if end > from { end + more } else { end });
+        }
     }
     out.push_str(&raw[copied..]);
     Some((out, end?))

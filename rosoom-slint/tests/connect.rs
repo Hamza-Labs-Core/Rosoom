@@ -756,6 +756,68 @@ fn shift_and_enter_add_a_row_to_a_class() {
 }
 
 #[test]
+fn the_keys_write_the_rows_of_a_list_in_a_label() {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" value="&lt;b&gt;To do&lt;/b&gt;&lt;ol&gt;&lt;li&gt;One&lt;/li&gt;&lt;li&gt;Two&lt;/li&gt;&lt;/ol&gt;" style="html=1;" vertex="1" parent="1"><mxGeometry x="200" y="200" width="200" height="120" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let path = std::env::temp_dir().join(format!("rosoom-list-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    h.click(300., 260.);
+    let label = || h.0.get_selection().label.to_string();
+    assert_eq!(label(), "To do\n1. One\n2. Two");
+    let field =
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&h.0, "Shape label")
+            .find(|e| e.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::None))
+            .expect("no field");
+    let (place, size) = (field.absolute_position(), field.size());
+    // At the end of the last row.
+    let position = LogicalPosition::new(place.x + 12., place.y + size.height - 6.);
+    let window = h.0.window();
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: LEFT,
+    });
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: LEFT,
+    });
+    let line = || {
+        h.down(Key::Shift);
+        h.key(Key::Return);
+        h.up(Key::Shift);
+    };
+    for _ in 0..30 {
+        h.key(Key::RightArrow);
+    }
+    line();
+    h.keys("Three");
+    assert_eq!(label(), "To do\n1. One\n2. Two\n3. Three");
+    // A row between two others, and the last one gets the next number.
+    for _ in 0.."\n3. Three".len() {
+        h.key(Key::LeftArrow);
+    }
+    line();
+    h.keys("More");
+    assert_eq!(label(), "To do\n1. One\n2. Two\n3. More\n4. Three");
+    // Away with its words, and then with its number.
+    for _ in 0..4 {
+        h.key(Key::Backspace);
+    }
+    h.key(Key::Backspace);
+    assert_eq!(label(), "To do\n1. One\n2. Two\n\n1. Three");
+    h.key(Key::Backspace);
+    h.key(Key::Delete);
+    assert_eq!(label(), "To do\n1. One\n2. TwoThree");
+    assert!(!h.0.get_label_formatting_lost());
+    let doc = h.saved();
+    assert_eq!(
+        doc.pages()[0].nodes[0].html_label.as_deref(),
+        Some("<b>To do</b><ol><li>One</li><li>TwoThree</li></ol>")
+    );
+}
+
+#[test]
 fn the_wheel_moves_a_long_label_in_its_field() {
     let label = (1..=20)
         .map(|n| format!("Row {n}"))

@@ -185,14 +185,8 @@ fn an_emptied_label_goes_on_with_its_first_look() {
 }
 
 #[test]
-fn a_list_or_a_table_that_cannot_stay_is_reported() {
-    // A colon after the bold words belongs to them.
+fn a_table_that_cannot_stay_is_reported() {
     for (html, new, bold_words) in [
-        (
-            "<b>To do</b><ul><li>One</li><li>Two</li></ul>",
-            "To do: One, Two",
-            "To do:",
-        ),
         (
             "<table><tr><td><b>To do</b></td><td>One</td></tr></table>",
             "To do\nOne",
@@ -269,9 +263,8 @@ fn a_label_that_is_not_read_to_its_end_keeps_its_words() {
 }
 
 #[test]
-fn a_list_or_comment_that_goes_with_its_words_is_reported() {
+fn a_table_or_comment_that_goes_with_its_words_is_reported() {
     for html in [
-        "<b>To do</b><ul><li>One</li><li>Two</li></ul>",
         "<table><tr><td>A</td><td>B</td></tr></table>",
         "<b>To do</b><!-- ask first --> <i>now</i>",
     ] {
@@ -280,7 +273,7 @@ fn a_list_or_comment_that_goes_with_its_words_is_reported() {
             let id = node(&s);
             s.set_node_label(0, id, new, None).unwrap();
             assert_eq!(s.pages()[0].nodes[0].label, new);
-            let kept = ["<ul>", "<table>", "<!--"]
+            let kept = ["<table>", "<!--"]
                 .iter()
                 .all(|part| markup(&s).contains(part) == html.contains(part));
             assert!(kept || s.lost_label_formatting(), "{html} -> {new:?}");
@@ -382,4 +375,496 @@ fn any_change_keeps_the_words_and_their_looks() {
             }
         }
     }
+}
+
+/// One edit after the other: the text that is written, the text that is there
+/// then, and the markup.
+fn steps(html: &str, edits: &[(&str, &str, &str)]) {
+    let mut s = open(html);
+    let id = node(&s);
+    for (new, reads, expected) in edits {
+        s.set_node_label(0, id, *new, None).unwrap();
+        assert_eq!(markup(&s), *expected, "{new:?}");
+        assert_eq!(s.pages()[0].nodes[0].label, *reads, "{new:?}");
+        assert!(!s.lost_label_formatting(), "{new:?}");
+        let saved = write_drawio(&s).unwrap();
+        let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+        assert_eq!(markup(&again), *expected);
+        let shown = &again.pages()[0].nodes[0].label;
+        assert_eq!(shown.trim_end_matches('\n'), reads.trim_end_matches('\n'));
+    }
+}
+
+#[test]
+fn a_list_stays_a_list_when_its_rows_change() {
+    // A new row, at its end and in the middle.
+    steps(
+        "<b>To do</b><ul><li>One</li><li><i>Two</i></li></ul>",
+        &[
+            (
+                "To do\n• One\n• Two\n• ",
+                "To do\n• One\n• Two\n• ",
+                "<b>To do</b><ul><li>One</li><li><i>Two</i></li><li></li></ul>",
+            ),
+            (
+                "To do\n• One\n• Two\n• Three",
+                "To do\n• One\n• Two\n• Three",
+                "<b>To do</b><ul><li>One</li><li><i>Two</i></li><li>Three</li></ul>",
+            ),
+        ],
+    );
+    // The numbers follow.
+    steps(
+        "<ol><li>One</li><li>Two</li><li><b>Three</b></li></ol>",
+        &[
+            (
+                "1. One\n3. Three",
+                "1. One\n2. Three",
+                "<ol><li>One</li><li><b>Three</b></li></ol>",
+            ),
+            (
+                "1. One\n2. \n2. Three",
+                "1. One\n2. \n3. Three",
+                "<ol><li>One</li><li></li><li><b>Three</b></li></ol>",
+            ),
+            (
+                "1. One\n7. \n3. Three",
+                "1. One\n2. \n3. Three",
+                "<ol><li>One</li><li></li><li><b>Three</b></li></ol>",
+            ),
+        ],
+    );
+    // Rows become one, and one leaves the list.
+    steps(
+        "<ul><li>One</li><li>Two</li><li>Three</li></ul>",
+        &[
+            (
+                "• One, Two\n• Three",
+                "• One, Two\n• Three",
+                "<ul><li>One, Two</li><li>Three</li></ul>",
+            ),
+            (
+                "• One, Two\nThree",
+                "• One, Two\nThree",
+                "<ul><li>One, Two</li></ul>Three",
+            ),
+            ("One, Two\nThree", "One, Two\nThree", "One, Two<br>Three"),
+        ],
+    );
+    // What is left of a mark goes with it.
+    steps(
+        "<ul><li>One</li><li>Two</li></ul>",
+        &[("• One\n•Two", "• One\nTwo", "<ul><li>One</li></ul>Two")],
+    );
+    // The list ends, and the text goes on after it.
+    steps(
+        "<ul><li>One</li><li></li></ul>",
+        &[
+            ("• One\n", "• One\n", "<ul><li>One</li></ul><br>"),
+            ("• One\nطلب", "• One\nطلب", "<ul><li>One</li></ul>طلب<br>"),
+        ],
+    );
+    // The bullets are a part of the text: without them it is no list.
+    steps(
+        "<b>To do</b><ul><li>One</li><li>Two</li></ul>",
+        &[(
+            "To do: One, Two",
+            "To do: One, Two",
+            "<b>To do:</b> One, Two",
+        )],
+    );
+}
+
+#[test]
+fn a_list_in_a_list_stays_there() {
+    let html = "<ul><li>A<ul><li>B</li></ul></li><li>C</li></ul>";
+    steps(
+        html,
+        &[(
+            "• A\n• B\n• More\n• C",
+            "• A\n• B\n• More\n• C",
+            "<ul><li>A<ul><li>B</li><li>More</li></ul></li><li>C</li></ul>",
+        )],
+    );
+    // Other words in a row do not move it.
+    steps(
+        html,
+        &[(
+            "• A\n• B\n• New",
+            "• A\n• B\n• New",
+            "<ul><li>A<ul><li>B</li></ul></li><li>New</li></ul>",
+        )],
+    );
+}
+
+#[test]
+fn a_row_that_only_looks_like_one_of_a_list_stays_as_it_is() {
+    let html = "1. one<br>• two<ul><li>Three</li></ul>";
+    steps(
+        html,
+        &[(
+            "1. one\n• two\n• Three\n• Four",
+            "1. one\n• two\n• Three\n• Four",
+            "1. one<br>• two<ul><li>Three</li><li>Four</li></ul>",
+        )],
+    );
+}
+
+#[test]
+fn a_table_keeps_its_cells() {
+    let html = "<table><tr><td>A</td><td>1</td></tr><tr><td>B</td><td>2</td></tr></table>";
+    // An emptied cell stays, and a row goes as a whole.
+    steps(
+        html,
+        &[
+            (
+                "A\nB 2",
+                "A \nB 2",
+                "<table><tr><td>A</td><td></td></tr><tr><td>B</td><td>2</td></tr></table>",
+            ),
+            ("B 2", "B 2", "<table><tr><td>B</td><td>2</td></tr></table>"),
+        ],
+    );
+}
+
+#[test]
+fn the_keys_of_a_list() {
+    use rosoom_core::label::{ListKey::*, list_key};
+    let is = |text: &str, caret| Some((text.to_owned(), caret));
+    let bullet = "• ".len();
+    assert_eq!(
+        list_key("• One", bullet + 3..bullet + 3, Enter),
+        is("• One\n• ", 2 * bullet + 4)
+    );
+    assert_eq!(list_key("9. One", 4..5, Enter), is("9. O\n10. e", 9));
+    assert_eq!(
+        list_key("1. A\n2. ", 8..8, Enter),
+        is("1. A\n", 5),
+        "an empty row ends the list"
+    );
+    assert_eq!(list_key("1. A\n2. B", 8..8, Backspace), is("1. A\nB", 5));
+    assert_eq!(list_key("1. A\n2. B", 4..4, Delete), is("1. AB", 4));
+    for (text, at, key) in [
+        ("One", 3, Enter),
+        ("1. A", 1, Enter),
+        ("1. A", 4, Backspace),
+        ("1. A\nB", 4, Delete),
+        ("", 0, Delete),
+        ("ب", 1, Enter),
+    ] {
+        assert_eq!(list_key(text, at..at, key), None, "{text:?} {key:?}");
+    }
+}
+
+/// What a list stands beside, or in, stays when its rows change.
+#[test]
+fn the_keys_of_a_list_keep_the_rest_of_the_label() {
+    let one = "<b>T</b><hr><ul><li>One</li></ul>";
+    let two = "<b>T</b><hr><ul><li>One</li><li>Two</li></ul>";
+    let picture = r#"<img src="data:image/png;base64,AA==">"#;
+    let edits = |rest: &str| {
+        let with = |html: &str| html.replace("<hr>", rest);
+        // A new row, at the end and between two others, and one split in two.
+        steps(
+            &with(one),
+            &[
+                (
+                    "T\n• One\n• ",
+                    "T\n• One\n• ",
+                    &with("<b>T</b><hr><ul><li>One</li><li></li></ul>"),
+                ),
+                ("T\n• One\n• Two", "T\n• One\n• Two", &with(two)),
+            ],
+        );
+        steps(
+            &with(one),
+            &[("T\n• One\n• Two", "T\n• One\n• Two", &with(two))],
+        );
+        steps(
+            &with(two),
+            &[(
+                "T\n• One\n• T\n• wo",
+                "T\n• One\n• T\n• wo",
+                &with("<b>T</b><hr><ul><li>One</li><li>T</li><li>wo</li></ul>"),
+            )],
+        );
+        // One leaves the list.
+        steps(
+            &with(two),
+            &[(
+                "T\nOne\n• Two",
+                "T\nOne\n• Two",
+                &with("<b>T</b><hr><div>One</div><ul><li>Two</li></ul>"),
+            )],
+        );
+        // Two become one.
+        steps(
+            &with(two),
+            &[(
+                "T\n• OneTwo",
+                "T\n• OneTwo",
+                &with("<b>T</b><hr><ul><li>OneTwo</li></ul>"),
+            )],
+        );
+    };
+    for rest in ["<hr>", &format!("{picture}<br>"), "<!-- ask --><br>"] {
+        edits(rest);
+    }
+    let cells = "<table><tr><td>A</td><td><ul><li>One</li></ul></td></tr></table>";
+    let more = cells.replace("One", "One</li><li>Two");
+    steps(
+        cells,
+        &[
+            ("A \n• One\n• Two", "A \n• One\n• Two", &more),
+            (
+                "A \n• OneTwo",
+                "A \n• OneTwo",
+                &cells.replace("One", "OneTwo"),
+            ),
+        ],
+    );
+    // An empty row ends the list, and the text goes on.
+    let mut s = open("<ul><li>One</li><li></li></ul><hr>End");
+    let id = node(&s);
+    for new in ["• One\n\nEnd", "• One\nMore\nEnd"] {
+        s.set_node_label(0, id, new, None).unwrap();
+        assert_eq!(s.pages()[0].nodes[0].label, new, "{}", markup(&s));
+        assert!(markup(&s).contains("<hr>") && !s.lost_label_formatting());
+    }
+}
+
+#[test]
+fn white_space_between_the_rows_of_a_list_is_no_text() {
+    for gap in ["\n", "  ", "\n    "] {
+        let html = format!("<ol>{gap}<li>One</li>{gap}<li>Two</li>{gap}</ol>");
+        let mut s = open(&html);
+        let id = node(&s);
+        assert_eq!(s.pages()[0].nodes[0].label, "1. One\n2. Two");
+        s.set_node_label(0, id, "1. One\n2. Two\n3. Three", None)
+            .unwrap();
+        assert_eq!(s.pages()[0].nodes[0].label, "1. One\n2. Two\n3. Three");
+        assert_eq!(markup(&s).matches("<ol>").count(), 1, "{}", markup(&s));
+        assert_eq!(markup(&s).matches("<li>").count(), 3, "{}", markup(&s));
+        assert!(!s.lost_label_formatting());
+        let table = format!("<table>{gap}<tr>{gap}<td>A</td>{gap}<td>B</td>{gap}</tr></table>");
+        assert_eq!(open(&table).pages()[0].nodes[0].label, "A B");
+    }
+}
+
+#[test]
+fn the_indent_of_the_markup_is_no_text() {
+    let nested = "<ol><li>One <ul><li>x</li></ul> </li><li>Two</li></ol>";
+    let indented = "<ol>&#10;  <li>&#10;    One&#10;  </li>&#10;  <li>Two</li>&#10;</ol>";
+    let paragraph = "<ol><li>&#10;<p>One</p>&#10;</li><li>Two</li></ol>";
+    for (html, first) in [
+        (nested, "1. One \n• x"),
+        (indented, "1. One"),
+        (paragraph, "1. One"),
+    ] {
+        // As a file has it, with its line breaks as `&#10;`.
+        let xml = file("@@").replace("@@", &escaped(html).replace("&amp;#10;", "&#10;"));
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let id = node(&s);
+        let old = s.pages()[0].nodes[0].label.clone();
+        assert_eq!(old, format!("{first}\n2. Two"));
+        let kept = markup(&s).to_owned();
+        assert_eq!(kept, html.replace("&#10;", "\n"));
+        s.move_node(0, id, 5., 5.).unwrap();
+        let saved = write_drawio(&s).unwrap();
+        let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+        assert_eq!(markup(&again), kept);
+        let new = format!("{old}\n3. Three");
+        s.set_node_label(0, id, new.clone(), None).unwrap();
+        assert_eq!(s.pages()[0].nodes[0].label, new, "{}", markup(&s));
+        assert_eq!(markup(&s).matches("<ol>").count(), 1, "{}", markup(&s));
+        assert!(!s.lost_label_formatting(), "{}", markup(&s));
+    }
+    // Spaces that are typed stay, also beside the indent.
+    let cell = "<table><tr><td>&#10;  A&#10;</td><td>B</td></tr></table>";
+    let xml = file("@@").replace("@@", &escaped(cell).replace("&amp;#10;", "&#10;"));
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let id = node(&s);
+    for new in ["A  B", " A  B", " A c B"] {
+        s.set_node_label(0, id, new, None).unwrap();
+        assert_eq!(s.pages()[0].nodes[0].label, new, "{}", markup(&s));
+        assert!(markup(&s).contains("<table>") && !s.lost_label_formatting());
+    }
+}
+
+#[test]
+fn several_changes_at_once_keep_the_rest_of_the_label() {
+    let one = "<b>T</b><hr><ul><li>One</li></ul>";
+    let two = "<b>Title</b><hr><ul><li>One</li><li>Two</li></ul>";
+    let new = "Title\n• One\n• Two";
+    steps(one, &[(new, new, two)]);
+    // Also on a connector, where all of it is written at once.
+    let mut s = open(one);
+    let edge = s.pages()[0].edges[0].id;
+    s.set_label(0, edge, None, new.into(), None).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert_eq!(saved.matches(&escaped(two)).count(), 1, "{saved}");
+    assert!(!s.lost_label_formatting());
+    // In a table: other words in one cell, and one more row in another.
+    let cells = "<table><tr><td>A</td><td><ul><li>One</li></ul></td></tr></table>";
+    let more = "<table><tr><td>Name</td><td><ul><li>One</li><li>Two</li></ul></td></tr></table>";
+    let new = "Name \n• One\n• Two";
+    steps(cells, &[(new, new, more)]);
+}
+
+#[test]
+fn a_list_counts_from_its_own_number() {
+    // A new row does not get the number that another one has set.
+    steps(
+        r#"<ol><li value="5">One</li></ol>"#,
+        &[(
+            "5. One\n6. Two",
+            "5. One\n6. Two",
+            r#"<ol><li value="5">One</li><li>Two</li></ol>"#,
+        )],
+    );
+    // The list after a row that left it is a new one.
+    steps(
+        r#"<ol start="5"><li>A</li><li>B</li><li>C</li></ol>"#,
+        &[(
+            "5. A\nB\n7. C",
+            "5. A\nB\n1. C",
+            r#"<ol start="5"><li>A</li></ol>B<ol><li>C</li></ol>"#,
+        )],
+    );
+    // A paragraph in a row stands beside its mark.
+    steps(
+        "<ul><li><p>One</p></li></ul>",
+        &[(
+            "• One\n• Two",
+            "• One\n• Two",
+            "<ul><li><p>One</p></li><li><p>Two</p></li></ul>",
+        )],
+    );
+}
+
+/// Spaces that were in another paragraph than the words do not cost the label
+/// its markup.
+#[test]
+fn spaces_from_another_paragraph_keep_the_markup() {
+    for (html, new) in [
+        ("<div>x</div><ol><li>1</li></ol><div>•  </div>", "   "),
+        ("<div>x</div><div>•• </div>", " • "),
+        ("xnew<div>•  12. قيد</div>", "   12. قيد"),
+        ("<div>x<br>1new1<br></div>• <div></div>", "x\n1  "),
+        ("<br>• <div>•12. قيد  </div>", "\n . قيد  "),
+        ("x<div>•  <b>One</b> two</div>", "   One two"),
+    ] {
+        let mut s = open(html);
+        let id = node(&s);
+        s.set_node_label(0, id, new, None).unwrap();
+        assert_eq!(s.pages()[0].nodes[0].label, new, "{html}");
+        let mut t = TextBox::default();
+        rich(&mut t, markup(&s));
+        assert_eq!(t.text, new, "{html} -> {}", markup(&s));
+        assert!(!s.lost_label_formatting(), "{html} -> {}", markup(&s));
+        let bold = |html: &str| html.contains("<b>One</b>");
+        assert_eq!(bold(markup(&s)), bold(html), "{}", markup(&s));
+    }
+}
+
+/// Spaces and empty rows beside a list that is alone in a row of another one.
+#[test]
+fn a_row_with_only_a_list_can_be_changed() {
+    let middle = "<p style=\"text-align:left\">Top</p><ul><li>A</li><li><ul><li>B</li></ul></li><li>C</li></ul>";
+    let first = "<ul><li><ul><li>B</li></ul></li><li>C</li></ul>";
+    let last = "<ul><li>A</li><li><ul><li>B</li></ul></li></ul>";
+    let line = "<b>T</b><hr><ul><li><ul><li>B</li></ul></li></ul>";
+    let gap = "<b>T</b><hr><ul><li>  <ul><li>B</li></ul></li></ul>";
+    let indented = "<b>T</b><hr><ul>\n  <li>\n    One\n  </li>\n  <li>\n    Two\n  </li>\n</ul>";
+    for (html, new, rows) in [
+        (middle, "Top\n\n•  \n• B\n• C", 3),
+        (middle, "Top\n• A\n•  \n• B\n• C", 4),
+        (middle, "Top\n• A\n• new\n• B\n• C", 4),
+        (middle, "Top\n• A\n\n• B\n• C", 3),
+        (first, "•  \n• B\n• C", 3),
+        (first, "\n• B\n• C", 2),
+        (first, "x\n• \n• B\n• C", 3),
+        (last, "• A\n•  \n• B", 3),
+        (last, "• A\n•   \n• B", 3),
+        (last, "•  \n• \n• B", 3),
+        ("<ul><li></li><li>A</li></ul>", "•  \n• A", 2),
+        ("<ul><li>One <ul><li>B</li></ul></li></ul>", "•  \n• B", 2),
+        ("<ul><li><p>One</p></li></ul>", "• \nOne", 1),
+        (line, "T\n•  \n• B", 2),
+        (line, "T\n• new\n• B", 2),
+        (gap, "T\n• new\n• B", 2),
+        (indented, "T\n• OneTwo", 1),
+        (indented, "T\nOne\n• Two", 1),
+        (indented, "T\n• One\n• \n• Two", 3),
+    ] {
+        let xml = file(html).replace('\n', "&#10;");
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let id = node(&s);
+        s.set_node_label(0, id, new, None).unwrap();
+        let now = markup(&s);
+        assert_eq!(s.pages()[0].nodes[0].label, new, "{html} -> {now}");
+        let mut t = TextBox::default();
+        rich(&mut t, now);
+        assert_eq!(t.text, new, "{html} -> {now}");
+        assert_eq!(now.matches("<li>").count(), rows, "{html} -> {now}");
+        assert_eq!(now.contains("<hr>"), html.contains("<hr>"), "{now}");
+        assert_eq!(now.contains("text-align"), html.contains("text-align"));
+        assert!(!s.lost_label_formatting(), "{html} -> {now}");
+    }
+}
+
+/// Whatever is written over a list, nothing of it goes without a word.
+#[test]
+fn any_change_of_a_list_keeps_its_words() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut pick = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let labels = [
+        "<b>Title</b><ul><li>One</li><li><i>Two</i></li><li>Three</li></ul>after",
+        "<ol><li>طلب</li><li><b>Order</b> 12</li></ol>",
+        "<p style=\"text-align:left\">Top</p><ul><li>A<ul><li>B</li></ul></li><li>C</li></ul>",
+        "<div>x</div><ol><li>1</li></ol><div>• y</div>",
+    ];
+    let added = ["", "\n", "\n• ", "\n3. ", "new", " ", "• ", "12. قيد"];
+    let words = |s: &str| -> String { s.chars().filter(|c| c.is_alphabetic()).collect() };
+    let mut wrong = Vec::new();
+    for round in 0..800 {
+        let html = labels[round % labels.len()];
+        let mut s = open(html);
+        let id = node(&s);
+        for _ in 0..5 {
+            let old: Vec<char> = s.pages()[0].nodes[0].label.chars().collect();
+            let from = pick(old.len() + 1);
+            let to = from + pick((old.len() - from).min(8) + 1);
+            let new: String = old[..from]
+                .iter()
+                .copied()
+                .chain(added[pick(added.len())].chars())
+                .chain(old[to..].iter().copied())
+                .collect();
+            let before = markup(&s).to_owned();
+            s.set_node_label(0, id, new.clone(), None).unwrap();
+            let label = s.pages()[0].nodes[0].label.clone();
+            let mut check = |fine: bool, what: &str| {
+                if !fine {
+                    wrong.push(format!("{what}: {before} -> {new:?}: {}", markup(&s)));
+                }
+            };
+            check(words(&label) == words(&new), "words");
+            // The file has the text that is shown.
+            let mut t = TextBox::default();
+            rich(&mut t, markup(&s));
+            check(t.text == label.trim_end_matches('\n'), "file");
+            // Without a list, a paragraph that is joined with text outside it
+            // goes, and that is said.
+            let quiet = !s.lost_label_formatting() || !before.contains("<li");
+            check(quiet, "lost");
+        }
+    }
+    let first = &wrong[..wrong.len().min(20)];
+    assert!(first.is_empty(), "{}: {first:#?}", wrong.len());
 }

@@ -374,16 +374,23 @@ impl DiagramEdge {
         }
     }
 
+    fn label_html(&self, label: Option<u64>) -> Option<&str> {
+        match label {
+            None => self.html_label.as_deref(),
+            Some(id) => self.labels.iter().find(|l| l.id == id)?.html.as_deref(),
+        }
+    }
+
     /// Is the label too long for its words to be changed?
     pub fn label_is_cut(&self, label: Option<u64>) -> bool {
-        let html = match label {
-            None => &self.html_label,
-            Some(id) => match self.labels.iter().find(|l| l.id == id) {
-                Some(l) => &l.html,
-                None => return false,
-            },
-        };
-        html.as_deref().is_some_and(crate::label::is_cut)
+        self.label_html(label).is_some_and(crate::label::is_cut)
+    }
+
+    /// What the label has besides words.
+    pub fn label_inside(&self, label: Option<u64>) -> crate::label::Inside {
+        self.label_html(label)
+            .map(crate::label::inside)
+            .unwrap_or_default()
     }
 
     pub fn label_rtl(&self, label: Option<u64>) -> Option<bool> {
