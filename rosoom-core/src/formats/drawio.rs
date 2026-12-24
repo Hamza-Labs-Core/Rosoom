@@ -1617,10 +1617,30 @@ fn model(
                 site.seen(port, fixing).is_vertical(),
             )
         };
-        if st.get("edgeStyle") == Some(&"orthogonalEdgeStyle")
-            && !waypoints.is_empty()
-            && !is_auto_curve
-        {
+        let right_angled = right_angled(&st);
+        // Rosoom's own route can be a straight line, which has no bends.
+        let own = st
+            .get("rosoomRoute")
+            .is_some_and(|mark| crate::edit::is_route(mark, &waypoints));
+        let one = field(c, "source").is_some() && field(c, "source") == field(c, "target");
+        if right_angled && waypoints.is_empty() && !own && !one && st.get("curved") != Some(&"1") {
+            let jetty = jetties(&st, &stroke);
+            let tips = std::array::from_fn(|i| {
+                let end = [&src, &dst][i];
+                let site = sites[i].as_ref();
+                crate::edit::Tip {
+                    body: site.map(crate::edit::Site::around),
+                    at: match site {
+                        Some(site) => end.2.then(|| fixed(site, i).0),
+                        None => Some(end.0),
+                    },
+                    barred: site.map_or(0, |s| s.pose.barred),
+                    jetty: jetty[i],
+                }
+            });
+            let segment = st.get("edgeStyle") == Some(&"segmentEdgeStyle");
+            waypoints = crate::edit::drawio_bends(tips, segment).unwrap_or_default();
+        } else if right_angled && !waypoints.is_empty() && !is_auto_curve {
             let end = |i: usize| {
                 let end = [&src, &dst][i];
                 match &sites[i] {
@@ -1654,10 +1674,7 @@ fn model(
                 _ => Box2::new(other.0.0, other.0.1, 0., 0.),
             };
             let far = seen.map_or(far, |(x, y)| Box2::new(x, y, 0., 0.));
-            let look = (
-                st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
-                st.get("curved") == Some(&"1"),
-            );
+            let look = (right_angled, st.get("curved") == Some(&"1"));
             let bend = if i == 0 {
                 waypoints.first()
             } else {
@@ -1675,7 +1692,7 @@ fn model(
         };
         let mut met = [0, 1].map(|i| meet(is_auto_curve, i, None));
         if waypoints.is_empty()
-            && st.get("edgeStyle") != Some(&"orthogonalEdgeStyle")
+            && !right_angled
             && st.get("curved") != Some(&"1")
             && crate::edit::keep_level(sites.each_ref().map(Option::as_ref))
         {
@@ -1764,7 +1781,7 @@ fn model(
         let mut points = Vec::new();
         if let Some(line) = elbow {
             points = line;
-        } else if waypoints.is_empty() && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle") {
+        } else if waypoints.is_empty() && right_angled(&st) {
             let start_box = src.1.map(|(b, r)| crate::edit::rotated_aabb(b, r));
             let end_box = dst.1.map(|(b, r)| crate::edit::rotated_aabb(b, r));
             points.push(start_pt);
@@ -1916,6 +1933,30 @@ fn model(
     }
     push_page(d, p)?;
     Ok(())
+}
+
+/// Does draw.io draw the line level and upright, through bends of any number?
+fn right_angled(st: &Style) -> bool {
+    matches!(
+        st.get("edgeStyle").copied(),
+        Some("orthogonalEdgeStyle" | "segmentEdgeStyle")
+    )
+}
+
+/// How far draw.io keeps the first bend from each shape.
+fn jetties(st: &Style, stroke: &Stroke) -> [f32; 2] {
+    let any = st.get("jettySize").copied();
+    let head = |on: bool, size: Option<f32>| on.then(|| size.unwrap_or(6.));
+    [
+        crate::edit::jetty(
+            st.get("sourceJettySize").copied().or(any),
+            head(stroke.start_arrow, stroke.start_size),
+        ),
+        crate::edit::jetty(
+            st.get("targetJettySize").copied().or(any),
+            head(stroke.end_arrow, stroke.end_size),
+        ),
+    ]
 }
 
 fn edge_stroke(st: &Style) -> Stroke {
@@ -2138,7 +2179,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     && st.get("curved") != Some(&"1")
                     // Explicit waypoints now use the same rounded path in both views.
                     // Automatic orthogonal routing can still differ from draw.io.
-                    && st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"))
+                    && right_angled(&st))
                 || (field(c, "vertex") == Some("1")
                     && st.get("dashed") == Some(&"1")
                     && st.get("strokeColor") != Some(&"none")
@@ -2672,14 +2713,16 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(0),
                 sleek: is_sleek,
-                stroke: st_stroke,
-                orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
+                orthogonal: right_angled(&st),
+                segment: st.get("edgeStyle") == Some(&"segmentEdgeStyle"),
+                jetty: jetties(&st, &st_stroke),
                 elbow_vertical: (st.get("edgeStyle") == Some(&"elbowEdgeStyle"))
                     .then_some(st.get("elbow") == Some(&"vertical")),
                 entity: st.get("edgeStyle") == Some(&"entityRelationEdgeStyle")
                     && st.get("curved") != Some(&"1"),
                 sequence: st.get("edgeStyle") == Some(&"sequenceEdgeStyle")
                     && st.get("curved") != Some(&"1"),
+                stroke: st_stroke,
                 layer,
                 curved: st.get("curved") == Some(&"1"),
                 rounded,

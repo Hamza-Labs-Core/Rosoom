@@ -236,15 +236,26 @@ pub(crate) struct Pose {
     turns: u8,
     /// Fixed points on the border are mirrored with the shape as well.
     carried: bool,
+    /// The sides that the right-angled lines of draw.io keep away from.
+    pub barred: u8,
 }
 
 impl Pose {
     pub fn of(style: &str) -> Self {
+        let barred = if style.contains("portConstraint=") {
+            super::orth::barred(super::caption::style_value(style, "portConstraint"))
+        } else {
+            0
+        };
         if !style.contains("flip") && !style.contains("direction=") {
-            return Self::default();
+            return Self {
+                barred,
+                ..Self::default()
+            };
         }
         let is = |key: &str, value: &str| super::caption::style_value(style, key) == Some(value);
         Self {
+            barred,
             flip: (is("flipH", "1"), is("flipV", "1")),
             turns: match super::caption::style_value(style, "direction") {
                 _ if is("anchorPointDirection", "0") => 0,
@@ -703,6 +714,16 @@ pub(crate) fn entity_line(ends: [(Point, Option<&Site>, bool); 2]) -> Vec<Point>
 }
 
 impl DiagramEdge {
+    /// Does it go the way that draw.io finds? A line from a file without bends,
+    /// that Rosoom has not been asked to route.
+    fn drawio_route(&self) -> bool {
+        let same = self.from_node.map(|t| t.0) == self.to_node.map(|t| t.0);
+        self.right_angled()
+            && !self.auto_route
+            && self.waypoints.is_empty()
+            && !(same && self.from_node.is_some())
+    }
+
     /// Its line, when it is one of draw.io's simple elbows or runs between
     /// two tables.
     pub(crate) fn elbow_path(
@@ -771,6 +792,18 @@ pub(crate) fn met_on(edge: &DiagramEdge, sites: [Option<&Site>; 2]) -> Met {
             _ => (points[i], None),
         };
         super::route::right_angled(&edge.waypoints, [end(0), end(1)])
+    } else if edge.drawio_route() {
+        let tips = std::array::from_fn(|i| super::orth::Tip {
+            body: sites[i].map(Site::around),
+            at: match (sites[i], terminals[i]) {
+                (Some(_), Some((_, Port::Floating))) => None,
+                (Some(s), Some((_, port))) => Some(s.fixed(port, fixings[i])),
+                _ => points[i],
+            },
+            barred: sites[i].map_or(0, |s| s.pose.barred),
+            jetty: edge.jetty[i],
+        });
+        super::orth::bends(tips, edge.segment).unwrap_or_default()
     } else if edge.sequence && !edge.curved {
         let fixed = std::array::from_fn(|i| match (sites[i], terminals[i]) {
             (_, Some((_, Port::Floating))) => None,
@@ -982,6 +1015,8 @@ impl DiagramPage {
             elbow_vertical: None,
             sequence: false,
             entity: false,
+            segment: false,
+            jetty: [super::JETTY; 2],
             layer,
             curved,
             rounded: orthogonal.then_some(true),

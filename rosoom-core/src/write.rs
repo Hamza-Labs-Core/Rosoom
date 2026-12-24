@@ -1041,8 +1041,13 @@ pub(crate) fn canonical_page(
             .font_size
             .unwrap_or(if edge.sleek { 14.0 } else { 12.0 });
         let mut edge_style = if edge.orthogonal {
+            let way = if edge.segment {
+                "segment"
+            } else {
+                "orthogonal"
+            };
             format!(
-                "edgeStyle=orthogonalEdgeStyle;html=0;strokeColor={stroke_color};strokeWidth={};fontSize={font_size};",
+                "edgeStyle={way}EdgeStyle;html=0;strokeColor={stroke_color};strokeWidth={};fontSize={font_size};",
                 edge.stroke.width
             )
         } else {
@@ -1083,6 +1088,14 @@ pub(crate) fn canonical_page(
             Some(true) => edge_style.push_str("rounded=1;"),
             Some(false) => edge_style.push_str("rounded=0;"),
             None => {}
+        }
+        for (key, size) in ["sourceJettySize", "targetJettySize"]
+            .iter()
+            .zip(edge.jetty)
+        {
+            if edge.orthogonal && size != crate::edit::JETTY {
+                edge_style.push_str(&format!("{key}={size};"));
+            }
         }
         if edge.auto_route {
             let mark = crate::edit::route_mark(&edge.waypoints);
@@ -2193,7 +2206,9 @@ mod tests {
         assert_clean_ortho(&cs_pts[..2], &[Box2::new(220.0, 100.0, 80.0, 60.0)]);
 
         // 4i. Narrow positive gap (0.109px): East->East, source (160,120,80,160) rotated 30°,
-        //     target (274.75,190,100,60) — stub must clamp inside the narrow positive gap.
+        //     target (274.75,190,100,60). draw.io leaves 10px before the first bend whatever
+        //     stands there, so its line enters the target, and so does ours for its files.
+        //     Rosoom's own router must clamp the stub inside the narrow positive gap.
         let mut ng = DiagramSession::new_blank(800.0, 400.0).unwrap();
         let ng_src = ng
             .add_node(
@@ -2224,10 +2239,32 @@ mod tests {
                 "reversal in narrow-gap rotated East->East route: {ng_pts:?}"
             );
         }
-        assert_clean_ortho(
-            &ng_pts[1..],
-            &[rot_box, Box2::new(274.75, 190.0, 100.0, 60.0)],
-        );
+        let drawio = [
+            (284.65, 220.0),
+            (284.65, 180.0),
+            (384.75, 180.0),
+            (384.75, 220.0),
+        ];
+        assert_eq!(ng_pts.len(), 6, "{ng_pts:?}");
+        for (at, (x, y)) in ng_pts[1..5].iter().zip(drawio) {
+            assert!(
+                (at.0 - x).abs() < 0.1 && (at.1 - y).abs() < 0.1,
+                "{ng_pts:?}"
+            );
+        }
+        let ng_box = Box2::new(274.75, 190.0, 100.0, 60.0);
+        let east = Some(crate::edit::PortDir::East);
+        let mut own = vec![ng_pts[0]];
+        own.extend(crate::edit::orthogonal_elbows(
+            ng_pts[0],
+            ng_pts[5],
+            east,
+            east,
+            Some(rot_box),
+            Some(ng_box),
+        ));
+        own.push(ng_pts[5]);
+        assert_clean_ortho(&own[1..], &[rot_box, ng_box]);
 
         // 4j. East -> Center across 30px gap (aligned AND unaligned): zero self-overlap, zero loop.
         let assert_no_self_overlap = |pts: &[(f32, f32)]| {

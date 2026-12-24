@@ -55,8 +55,10 @@ fn moves(ui: &EditorWindow, top: f32) -> f64 {
     moved
 }
 
-/// A pool of ten lanes with 200 shapes in each. The first row is at 18.
-fn with_lanes() -> String {
+/// A pool of ten lanes with 200 shapes in each. The first row is at 18. The
+/// `lines` find their own way: from each shape to the next in its row, and from
+/// the last row of a lane over the border to the next lane.
+fn with_lanes(lines: bool) -> String {
     let mut xml = String::from(
         r#"<mxGraphModel pageWidth="5000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
     );
@@ -79,6 +81,22 @@ fn with_lanes() -> String {
         for i in 0..200 {
             let place = [i % 50 * 98 + 10, i / 50 * 98 + 10, 70, 50];
             cell(format!("s{lane}-{i}"), &name, "rounded=0;", place);
+        }
+    }
+    let mut line = |from: (usize, usize), to: (usize, usize)| {
+        xml.push_str(&format!(
+            r#"<mxCell id="e{0}-{1}-{2}" style="edgeStyle=orthogonalEdgeStyle;rosoomRoute=0;" edge="1" parent="1" source="s{0}-{1}" target="s{2}-{3}"><mxGeometry relative="1" as="geometry"/></mxCell>"#,
+            from.0, from.1, to.0, to.1
+        ));
+    };
+    for lane in 0..if lines { 10 } else { 0 } {
+        // None from the end of a row to the start of the next: it would run
+        // through every shape of the row, and a press there means the line.
+        for i in (0..199).filter(|i| i % 50 != 49) {
+            line((lane, i), (lane, i + 1));
+        }
+        for i in 150..if lane < 9 { 200 } else { 0 } {
+            line((lane, i), (lane + 1, i - 150));
         }
     }
     xml.push_str("</root></mxGraphModel>");
@@ -139,10 +157,12 @@ fn everyday_actions_in_a_large_drawing() {
     });
     println!("speed save {save:.3}");
     drop(ui);
-    std::fs::write(&file, with_lanes()).unwrap();
-    let ui = editor(Some(&file)).unwrap();
-    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
-    ui.show().unwrap();
-    println!("speed move-lanes {:.3}", moves(&ui, 998.));
+    for (name, lines) in [("lanes", false), ("lane-lines", true)] {
+        std::fs::write(&file, with_lanes(lines)).unwrap();
+        let ui = editor(Some(&file)).unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
+        println!("speed move-{name} {:.3}", moves(&ui, 998.));
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
