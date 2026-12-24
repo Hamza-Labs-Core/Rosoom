@@ -64,14 +64,10 @@ pub(super) fn list_key(
     })
 }
 
-/// What writing a label anew can take away, for the note under it.
+/// What writing a label anew can take away, for the note under it: 1 for a
+/// table, 2 for a line, 4 for a picture, and their sum.
 pub(super) fn holds(inside: rosoom_core::label::Inside) -> i32 {
-    match (inside.table, inside.rule, inside.picture) {
-        (true, ..) => 1,
-        (_, true, _) => 2,
-        (.., true) => 3,
-        _ => 0,
-    }
+    i32::from(inside.table) + 2 * i32::from(inside.rule) + 4 * i32::from(inside.picture)
 }
 
 impl Typing {

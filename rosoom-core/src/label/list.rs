@@ -2,6 +2,7 @@
 //! Labels with a list. Its marks, `• ` and `1. `, are a part of the text that
 //! is edited, and here they become rows of the list again.
 use super::rewrite::{Kind, Markup, Same, pieces};
+use super::rows::again;
 use super::{Changed, Seen, cut, inside, read_all};
 use crate::TextBox;
 use std::ops::Range;
@@ -129,7 +130,7 @@ fn remnants(marks: &[(Range<usize>, Vec<usize>)], same: &[Same], new: &str) -> V
 }
 
 /// The markup made anew row by row, with the lists that the text shows. True
-/// when something else had to go.
+/// when something else had to go: a line, a picture, a paragraph in a row.
 pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<(Changed, bool)> {
     if new.trim().is_empty() {
         return None;
@@ -197,6 +198,7 @@ pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
     let mut out = String::with_capacity(raw.len().min(16384));
     let mut want = String::with_capacity(new.len());
     let mut inside: Vec<usize> = Vec::new();
+    let mut opened = std::collections::HashSet::new();
     // The elements of the row before, without those of its words.
     let mut last: Vec<usize> = Vec::new();
     // How the text ends so far, as an element adds a line break only if there
@@ -269,7 +271,12 @@ pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
                 out.push_str("<br>");
             }
             for e in &base[same..] {
-                out.push_str(&m.elements[*e].open);
+                // One that goes on after a break counts from its own start.
+                if opened.insert(*e) {
+                    out.push_str(&m.elements[*e].open);
+                } else {
+                    out.push_str(&again(&m.elements[*e].open));
+                }
             }
             inside = base.clone();
         }
@@ -321,7 +328,13 @@ pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
     for e in inside.into_iter().rev() {
         out.push_str(&format!("</{}>", m.elements[e].name));
     }
-    settle(out, &want).map(|changed| (changed, m.drawn))
+    // A paragraph inside a row went too.
+    let paragraph = m.parts.iter().any(|p| {
+        let mut inner = p.around.iter().skip_while(|e| name(*e) != "li");
+        !p.text.is_empty() && inner.any(|e| m.elements[*e].kind == Kind::Paragraph)
+    });
+    let dropped = m.drawn || paragraph;
+    settle(out, &want).map(|changed| (changed, dropped))
 }
 
 /// The markup, if it reads as `want`, where every mark is a zero.

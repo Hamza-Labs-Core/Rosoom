@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 mod list;
 mod rewrite;
+mod rows;
 pub use list::{ListKey, list_key};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -118,6 +119,8 @@ enum Seen<'a> {
     Break(Range<usize>, usize),
     /// The bullet or the number of a row, after the row was opened.
     Mark(Range<usize>),
+    /// The next tag that opens or closes, and where it is in the markup.
+    Tag(Range<usize>),
     Open(&'a str, &'a str, usize),
     Close(&'a str, usize),
 }
@@ -193,6 +196,17 @@ pub(crate) fn inside(raw: &str) -> Inside {
     out
 }
 
+/// Lists and tables, and what they are made of.
+const NEST: [&str; 11] = [
+    "ul", "ol", "li", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption",
+];
+
+/// A number that a list or a row of it counts from.
+fn number(attrs: &str, key: &str) -> Option<usize> {
+    let n = attr(attrs, key)?.trim().parse().ok()?;
+    (n < 10_000).then_some(n)
+}
+
 /// `read` with the line breaks at the end. False when some text is left out.
 fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
     t.text.clear();
@@ -202,14 +216,28 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
     let mut input = &raw[..raw.floor_char_boundary(16384)];
     let mut whole = input.len() == raw.len();
     let mut lists: Vec<Option<usize>> = Vec::new();
+    // The lists and tables that are open, with their rows and cells.
+    let mut nest: Vec<String> = Vec::new();
+    // Where the last mark ends.
+    let mut marked = None;
     let mut ignored = 0usize;
     while !input.is_empty() && t.text.len() < 4096 {
-        let Some((head, tail)) = input.split_once('<') else {
-            whole &= piece(t, &run, raw, input, seen);
+        let (head, tail) = match input.split_once('<') {
+            Some((head, tail)) => (head, Some(tail)),
+            None => (input, None),
+        };
+        // White space between the rows of a list or a table is no text.
+        let between = nest.last().is_some_and(|name| {
+            !matches!(name.as_str(), "li" | "td" | "th" | "caption")
+                && head.bytes().all(|b| b.is_ascii_whitespace())
+        });
+        if !between {
+            whole &= piece(t, &run, raw, head, seen);
+        }
+        let Some(tail) = tail else {
             input = "";
             break;
         };
-        whole &= piece(t, &run, raw, head, seen);
         input = tail;
         if let Some(comment) = tail.strip_prefix("!--") {
             input = comment.split_once("-->").map_or("", |(_, rest)| rest);
@@ -244,7 +272,9 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
                 name.as_str(),
                 "div" | "/div" | "p" | "/p" | "li" | "/li" | "tr" | "/tr" | "hr"
             ) && !t.text.is_empty()
-                && !t.text.ends_with('\n'))
+                && !t.text.ends_with('\n')
+                // The first paragraph of a row stands beside its mark.
+                && !(marked == Some(t.text.len()) && matches!(name.as_str(), "div" | "p")))
         {
             if name == "br" {
                 let at = tail.as_ptr() as usize - raw.as_ptr() as usize;
@@ -252,6 +282,8 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
             }
             whole &= push(t, &run, "\n");
         }
+        let at = tail.as_ptr() as usize - raw.as_ptr() as usize;
+        seen(Seen::Tag(at - 1..at + i + 1));
         match name.strip_prefix('/') {
             Some(name) => seen(Seen::Close(name, t.text.len())),
             None => seen(Seen::Open(&name, attrs, t.text.len())),
@@ -260,19 +292,29 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
             whole &= push(t, &run, " ");
         }
         if matches!(name.as_str(), "ol" | "ul") {
-            lists.push((name == "ol").then_some(1));
+            let first = number(attrs, "start").unwrap_or(1);
+            lists.push((name == "ol").then_some(first));
         } else if matches!(name.as_str(), "/ol" | "/ul") {
             lists.pop();
         }
         if name == "li" {
             let start = t.text.len();
             if let Some(Some(n)) = lists.last_mut() {
+                *n = number(attrs, "value").unwrap_or(*n);
                 whole &= push(t, &run, &format!("{n}. "));
                 *n += 1;
             } else {
                 whole &= push(t, &run, "• ");
             }
+            marked = Some(t.text.len());
             seen(Seen::Mark(start..t.text.len()));
+        }
+        if let Some(name) = name.strip_prefix('/') {
+            if let Some(i) = nest.iter().rposition(|open| open == name) {
+                nest.truncate(i);
+            }
+        } else if NEST.contains(&name.as_str()) {
+            nest.push(name.clone());
         }
         if let Some(close) = name.strip_prefix('/') {
             if ignored > 0 {
@@ -574,9 +616,14 @@ pub(crate) fn parts(html: &str, em: f32) -> (String, Vec<Block>) {
         Close(String),
     }
     let mut steps = Vec::new();
+    let mut mark = 0..0;
     read(&mut t, html, &mut |s| match s {
+        Seen::Mark(at) => mark = at,
         Seen::Break(_, at) => steps.push((at, Step::Break)),
         Seen::Open(name @ ("p" | "div" | "hr"), attrs, at) => {
+            // The mark of a row is a part of its first paragraph.
+            let beside = name != "hr" && !mark.is_empty() && mark.end == at;
+            let at = if beside { mark.start } else { at };
             steps.push((at, Step::Open(name.into(), attrs.into())));
         }
         Seen::Close(name @ ("p" | "div"), at) => steps.push((at, Step::Close(name.into()))),
@@ -773,9 +820,16 @@ pub(crate) fn replace_text(raw: &str, old: &str, new: &str) -> Option<(Changed, 
         .or_else(|| rewrite::mixed(raw, old, new, &same).filter(real))
         .map(|changed| (changed, false))
         .or_else(|| {
-            has_list
-                .then(|| list::by_rows(raw, old, new, &same))
-                .flatten()
+            if !has_list {
+                return None;
+            }
+            let anew = list::by_rows(raw, old, new, &same);
+            if anew.as_ref().is_some_and(|(_, dropped)| !dropped) {
+                return anew;
+            }
+            // The rows made anew would cost a line, a picture or a table.
+            let kept = rows::in_place(raw, old, new).filter(real);
+            kept.map(|changed| (changed, false)).or(anew)
         })
         .or_else(|| rewrite::rebuild(raw, old, new, &same))
 }

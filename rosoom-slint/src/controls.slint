@@ -320,9 +320,11 @@ export component Entry inherits Rectangle {
             accessible-label: (root.accessible-name != "" ? root.accessible-name : root.label) + (root.disabled-reason == "" ? "" : " " + root.disabled-reason);
             edited => {
                 if !root.read-only {
+                    let listed = root.lists;
                     root.submit(self.text);
-                    // A list numbers its rows itself.
-                    if root.lists && self.text != root.value { self.text = root.value; }
+                    // A list numbers its rows itself, and its last mark goes
+                    // with it.
+                    if listed && self.text != root.value { self.text = root.value; }
                 }
             }
             changed has-focus => {

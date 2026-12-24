@@ -556,6 +556,157 @@ fn the_keys_of_a_list() {
     }
 }
 
+/// What a list stands beside, or in, stays when its rows change.
+#[test]
+fn the_keys_of_a_list_keep_the_rest_of_the_label() {
+    let one = "<b>T</b><hr><ul><li>One</li></ul>";
+    let two = "<b>T</b><hr><ul><li>One</li><li>Two</li></ul>";
+    let picture = r#"<img src="data:image/png;base64,AA==">"#;
+    let edits = |rest: &str| {
+        let with = |html: &str| html.replace("<hr>", rest);
+        // A new row, at the end and between two others, and one split in two.
+        steps(
+            &with(one),
+            &[
+                (
+                    "T\n• One\n• ",
+                    "T\n• One\n• ",
+                    &with("<b>T</b><hr><ul><li>One</li><li></li></ul>"),
+                ),
+                ("T\n• One\n• Two", "T\n• One\n• Two", &with(two)),
+            ],
+        );
+        steps(
+            &with(one),
+            &[("T\n• One\n• Two", "T\n• One\n• Two", &with(two))],
+        );
+        steps(
+            &with(two),
+            &[(
+                "T\n• One\n• T\n• wo",
+                "T\n• One\n• T\n• wo",
+                &with("<b>T</b><hr><ul><li>One</li><li>T</li><li>wo</li></ul>"),
+            )],
+        );
+        // One leaves the list.
+        steps(
+            &with(two),
+            &[(
+                "T\nOne\n• Two",
+                "T\nOne\n• Two",
+                &with("<b>T</b><hr><div>One</div><ul><li>Two</li></ul>"),
+            )],
+        );
+        // Two become one.
+        steps(
+            &with(two),
+            &[(
+                "T\n• OneTwo",
+                "T\n• OneTwo",
+                &with("<b>T</b><hr><ul><li>OneTwo</li></ul>"),
+            )],
+        );
+    };
+    for rest in ["<hr>", &format!("{picture}<br>"), "<!-- ask --><br>"] {
+        edits(rest);
+    }
+    let cells = "<table><tr><td>A</td><td><ul><li>One</li></ul></td></tr></table>";
+    let more = cells.replace("One", "One</li><li>Two");
+    steps(
+        cells,
+        &[
+            ("A \n• One\n• Two", "A \n• One\n• Two", &more),
+            (
+                "A \n• OneTwo",
+                "A \n• OneTwo",
+                &cells.replace("One", "OneTwo"),
+            ),
+        ],
+    );
+    // An empty row ends the list, and the text goes on.
+    let mut s = open("<ul><li>One</li><li></li></ul><hr>End");
+    let id = node(&s);
+    for new in ["• One\n\nEnd", "• One\nMore\nEnd"] {
+        s.set_node_label(0, id, new, None).unwrap();
+        assert_eq!(s.pages()[0].nodes[0].label, new, "{}", markup(&s));
+        assert!(markup(&s).contains("<hr>") && !s.lost_label_formatting());
+    }
+}
+
+#[test]
+fn white_space_between_the_rows_of_a_list_is_no_text() {
+    for gap in ["\n", "  ", "\n    "] {
+        let html = format!("<ol>{gap}<li>One</li>{gap}<li>Two</li>{gap}</ol>");
+        let mut s = open(&html);
+        let id = node(&s);
+        assert_eq!(s.pages()[0].nodes[0].label, "1. One\n2. Two");
+        s.set_node_label(0, id, "1. One\n2. Two\n3. Three", None)
+            .unwrap();
+        assert_eq!(s.pages()[0].nodes[0].label, "1. One\n2. Two\n3. Three");
+        assert_eq!(markup(&s).matches("<ol>").count(), 1, "{}", markup(&s));
+        assert_eq!(markup(&s).matches("<li>").count(), 3, "{}", markup(&s));
+        assert!(!s.lost_label_formatting());
+        let table = format!("<table>{gap}<tr>{gap}<td>A</td>{gap}<td>B</td>{gap}</tr></table>");
+        assert_eq!(open(&table).pages()[0].nodes[0].label, "A B");
+    }
+}
+
+#[test]
+fn a_list_counts_from_its_own_number() {
+    // A new row does not get the number that another one has set.
+    steps(
+        r#"<ol><li value="5">One</li></ol>"#,
+        &[(
+            "5. One\n6. Two",
+            "5. One\n6. Two",
+            r#"<ol><li value="5">One</li><li>Two</li></ol>"#,
+        )],
+    );
+    // The list after a row that left it is a new one.
+    steps(
+        r#"<ol start="5"><li>A</li><li>B</li><li>C</li></ol>"#,
+        &[(
+            "5. A\nB\n7. C",
+            "5. A\nB\n1. C",
+            r#"<ol start="5"><li>A</li></ol>B<ol><li>C</li></ol>"#,
+        )],
+    );
+    // A paragraph in a row stands beside its mark.
+    steps(
+        "<ul><li><p>One</p></li></ul>",
+        &[(
+            "• One\n• Two",
+            "• One\n• Two",
+            "<ul><li><p>One</p></li><li><p>Two</p></li></ul>",
+        )],
+    );
+}
+
+/// Spaces that were in another paragraph than the words do not cost the label
+/// its markup.
+#[test]
+fn spaces_from_another_paragraph_keep_the_markup() {
+    for (html, new) in [
+        ("<div>x</div><ol><li>1</li></ol><div>•  </div>", "   "),
+        ("<div>x</div><div>•• </div>", " • "),
+        ("xnew<div>•  12. قيد</div>", "   12. قيد"),
+        ("<div>x<br>1new1<br></div>• <div></div>", "x\n1  "),
+        ("<br>• <div>•12. قيد  </div>", "\n . قيد  "),
+        ("x<div>•  <b>One</b> two</div>", "   One two"),
+    ] {
+        let mut s = open(html);
+        let id = node(&s);
+        s.set_node_label(0, id, new.into(), None).unwrap();
+        assert_eq!(s.pages()[0].nodes[0].label, new, "{html}");
+        let mut t = TextBox::default();
+        rich(&mut t, markup(&s));
+        assert_eq!(t.text, new, "{html} -> {}", markup(&s));
+        assert!(!s.lost_label_formatting(), "{html} -> {}", markup(&s));
+        let bold = |html: &str| html.contains("<b>One</b>");
+        assert_eq!(bold(markup(&s)), bold(html), "{}", markup(&s));
+    }
+}
+
 /// Whatever is written over a list, nothing of it goes without a word.
 #[test]
 fn any_change_of_a_list_keeps_its_words() {

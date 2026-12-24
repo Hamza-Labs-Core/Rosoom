@@ -227,6 +227,7 @@ impl Markup {
                 around: open.clone(),
             }),
             Seen::Mark(at) => marks.push((at, open.clone())),
+            Seen::Tag(_) => {}
             Seen::Open("br" | "wbr", ..) => {}
             Seen::Open("hr" | "img" | "input" | "style" | "script", ..) => drawn = true,
             Seen::Open(name, attrs, _) => {
@@ -382,13 +383,23 @@ pub(super) fn rebuild(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
         inside = around;
     };
     let frame: Vec<usize> = common.iter().copied().filter(kept).collect();
+    let is_block = |e: &usize| elements[*e].kind != Kind::Words;
+    let blocks = frame.iter().rposition(is_block).map_or(0, |i| i + 1);
+    let blocks = frame[..blocks].to_vec();
     enter(&mut out, frame);
     for (range, part) in pieces {
         let text = &new[range];
         // A line break looks the same everywhere.
         if !text.trim_matches('\n').is_empty() {
             let around = part.map_or(&[][..], |p| &parts[p].around);
-            enter(&mut out, around.iter().copied().filter(kept).collect());
+            let mut around: Vec<usize> = around.iter().copied().filter(kept).collect();
+            // Spaces from another paragraph come into this one: to leave it
+            // would break the line.
+            if !around.starts_with(&blocks) && text.trim().is_empty() {
+                around.retain(|e| !is_block(e) && !blocks.contains(e));
+                around.splice(0..0, blocks.iter().copied());
+            }
+            enter(&mut out, around);
         }
         out.push_str(&super::markup(text));
     }

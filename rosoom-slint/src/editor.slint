@@ -260,9 +260,10 @@ component Inspector inherits Rectangle {
                 }
                 if root.item.label-holds > 0 && !root.item.long-label && !root.frozen: Caption {
                     font-size: 11.5px; font-weight: 400; wrap: word-wrap; color: Tokens.ink-secondary;
-                    text: root.item.label-holds == 1 ? (Tokens.rtl ? "عدّل النص داخل الخلايا. دمج الصفوف يزيل الجدول." : "Edit the words in the cells. Joining rows removes the table.")
-                        : root.item.label-holds == 2 ? (Tokens.rtl ? "دمج الجزأين يزيل الخط بينهما." : "Joining the parts removes the line between them.")
-                        : Tokens.rtl ? "إعادة كتابة التسمية كلها تزيل صورتها." : "Rewriting the whole label removes its picture.";
+                    // A sentence for each thing that the label has.
+                    property <string> table: Math.mod(root.item.label-holds, 2) == 0 ? "" : Tokens.rtl ? "عدّل النص داخل الخلايا. دمج صفوف الجدول يزيله. " : "Edit the words in the cells. Joining the rows of the table removes it. ";
+                    property <string> line: Math.mod(root.item.label-holds, 4) < 2 ? "" : Tokens.rtl ? "دمج الجزأين يزيل الخط بينهما. " : "Joining the parts removes the line between them. ";
+                    text: self.table + self.line + (root.item.label-holds < 4 ? "" : Tokens.rtl ? "إعادة كتابة التسمية كلها تزيل صورتها." : "Rewriting the whole label removes its picture.");
                 }
                 subtitle-entry := Entry {
                     live:true; visible:root.item.headline; height:self.visible ? 32px : 0px;

@@ -28,7 +28,7 @@ A list from draw.io stays a list. In the inspector:
 - <kbd>Backspace</kbd> right after a bullet or a number takes the row out of the list.
 - <kbd>Delete</kbd> at the end of a row joins the next row to it.
 
-The numbers always follow the order of the rows.
+The numbers always follow the order of the rows. A line, a picture or a table in the same label stays.
 
 A draw.io file can fill in parts of a label. Where the label has `%project%`, for example, the page shows the value from the shape, the page or the file. The inspector shows the name itself, and saving keeps it. The date, the time and the file name are not filled in yet.
 
