@@ -1,41 +1,33 @@
 // SPDX-License-Identifier: MPL-2.0
 //! New words for a label whose parts look different. Words that stay keep how
 //! they look, and new ones look like those that they replace.
-use super::{Piece, Run, Seen, fits, read_all, replace_part};
+use super::{Changed, Piece, Seen, fits, read_all, replace_part};
 use crate::TextBox;
 use std::ops::Range;
-use std::sync::Arc;
 
 /// More steps of comparing than this are not worth the wait.
 const STEPS: usize = 1_000_000;
 /// More changes than this in one edit are seen as one.
 const CHANGES: usize = 32;
 
-/// The markup with the words `new`, and whether something that is no
-/// formatting of words went: a list, a table, or a line between two parts.
-pub(super) fn rewrite(raw: &str, old: &str, new: &str) -> Option<(Arc<str>, Vec<Run>, bool)> {
-    let same = same(old, new);
-    if !same.is_empty()
-        && let Some((html, runs)) = in_place(raw, old, new, &same)
-    {
-        return Some((html, runs, false));
+/// Also new words for some that look different.
+pub(super) fn mixed(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<Changed> {
+    if same.is_empty() {
+        return None;
     }
-    let (html, dropped) = rebuild(raw, old, new, &same)?;
-    let (html, runs) = fits(html, new)?;
-    Some((html, runs, dropped))
+    in_place(raw, old, new, same)
 }
 
 /// Several changes in one edit, each in its own place. None for a single one.
-pub(super) fn one_by_one(raw: &str, old: &str, new: &str) -> Option<(Arc<str>, Vec<Run>)> {
-    let same = same(old, new);
-    if changes(old, new, &same).len() < 2 {
+pub(super) fn one_by_one(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<Changed> {
+    if changes(old, new, same).len() < 2 {
         return None;
     }
-    in_place(raw, old, new, &same)
+    in_place(raw, old, new, same)
 }
 
 /// A part that is in both texts, and where it is in them.
-type Same = (Range<usize>, Range<usize>);
+pub(super) type Same = (Range<usize>, Range<usize>);
 
 /// What is between the parts that stay.
 fn changes(old: &str, new: &str, same: &[Same]) -> Vec<Same> {
@@ -53,19 +45,20 @@ fn changes(old: &str, new: &str, same: &[Same]) -> Vec<Same> {
 
 /// One change after the other, each inside the markup that is there. The last
 /// comes first, so that the places of the others stay.
-fn in_place(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<(Arc<str>, Vec<Run>)> {
+fn in_place(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<Changed> {
     let changes = changes(old, new, same);
     if changes.len() > CHANGES {
         return None;
     }
     let mut now = old.to_owned();
-    let mut last: Option<(Arc<str>, Vec<Run>)> = None;
+    let mut last: Option<Changed> = None;
     for (o, n) in changes.into_iter().rev() {
-        let mut next = now.clone();
-        next.replace_range(o, &new[n]);
-        let html = last.as_ref().map_or(raw, |(html, _)| html);
-        last = Some(replace_part(html, &now, &next, true)?);
-        now = next;
+        // What was changed so far is behind this, so it is where it was.
+        let next = format!("{}{}{}", now.get(..o.start)?, &new[n], now.get(o.end..)?);
+        let html = last.as_ref().map_or(raw, |c| &c.html);
+        let changed = replace_part(html, &now, &next, true)?;
+        now.clone_from(&changed.text);
+        last = Some(changed);
     }
     last
 }
@@ -98,7 +91,7 @@ fn weight(word: &str) -> u16 {
 
 /// The parts of a text that an edit left alone, in their order. A space alone
 /// is nothing to go by, except at the start and at the end.
-fn same(old: &str, new: &str) -> Vec<Same> {
+pub(super) fn same(old: &str, new: &str) -> Vec<Same> {
     let (a, b) = (words(old), words(new));
     let head = a.iter().zip(&b).take_while(|(a, b)| a == b).count();
     let tail = a[head..]
@@ -165,22 +158,24 @@ fn same(old: &str, new: &str) -> Vec<Same> {
 }
 
 /// An element of the markup.
-struct Element {
-    name: String,
+pub(super) struct Element {
+    pub name: String,
     /// The tag that opens it, as it is in the file.
-    open: String,
-    kind: Kind,
+    pub open: String,
+    pub kind: Kind,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     /// It changes how words look.
     Words,
     /// A row without a look of its own.
     Row,
     /// A paragraph with margins, a side or something else.
     Paragraph,
-    /// A part of a list or a table.
+    /// A list or a row of it.
+    List,
+    /// A part of a table.
     Grid,
 }
 
@@ -189,77 +184,107 @@ fn kind(name: &str, attrs: &str) -> Kind {
         "div" if attrs.trim().is_empty() => Kind::Row,
         "div" | "p" | "center" | "blockquote" | "pre" | "section" | "h1" | "h2" | "h3" | "h4"
         | "h5" | "h6" => Kind::Paragraph,
-        "ul" | "ol" | "li" | "dl" | "dt" | "dd" | "table" | "thead" | "tbody" | "tfoot"
-        | "caption" | "tr" | "td" | "th" => Kind::Grid,
+        "ul" | "ol" | "li" => Kind::List,
+        "dl" | "dt" | "dd" | "table" | "thead" | "tbody" | "tfoot" | "caption" | "tr" | "td"
+        | "th" => Kind::Grid,
         _ => Kind::Words,
     }
 }
 
 /// A piece of the text with the elements around it, from the outside in.
-struct Part {
-    text: Range<usize>,
-    is_break: bool,
-    around: Vec<usize>,
+pub(super) struct Part {
+    pub text: Range<usize>,
+    pub is_break: bool,
+    pub around: Vec<usize>,
 }
 
-/// The label made anew from its words, with the formatting around each of
-/// them. The paragraph around all of them stays too.
-fn rebuild(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<(String, bool)> {
-    let mut elements: Vec<Element> = Vec::new();
-    let mut parts: Vec<Part> = Vec::new();
-    let mut open: Vec<usize> = Vec::new();
-    // Something that has no words and would go: a line, a picture, a comment.
-    let mut drawn = raw.contains("<!--");
-    read_all(&mut TextBox::default(), raw, &mut |s| match s {
-        Seen::Text(_, text) => parts.push(Part {
-            text,
-            is_break: false,
-            around: open.clone(),
-        }),
-        Seen::Break(_, at) => parts.push(Part {
-            text: at..at + 1,
-            is_break: true,
-            around: open.clone(),
-        }),
-        Seen::Open("br" | "wbr", ..) => {}
-        Seen::Open("hr" | "img" | "input" | "style" | "script", ..) => drawn = true,
-        Seen::Open(name, attrs, _) => {
-            let attrs = attrs.trim();
-            let gap = if attrs.is_empty() { "" } else { " " };
-            open.push(elements.len());
-            elements.push(Element {
-                name: name.into(),
-                open: format!("<{name}{gap}{attrs}>"),
-                kind: kind(name, attrs),
-            });
-        }
-        Seen::Close(name, _) => {
-            if let Some(i) = open.iter().rposition(|e| elements[*e].name == name) {
-                open.truncate(i);
+/// What a label is made of.
+pub(super) struct Markup {
+    pub elements: Vec<Element>,
+    pub parts: Vec<Part>,
+    /// The marks of the rows of lists, each with the elements around it.
+    pub marks: Vec<(Range<usize>, Vec<usize>)>,
+    /// Something that has no words and would go: a line, a picture, a comment.
+    pub drawn: bool,
+}
+
+impl Markup {
+    pub fn read(raw: &str) -> Self {
+        let mut elements: Vec<Element> = Vec::new();
+        let mut parts: Vec<Part> = Vec::new();
+        let mut marks = Vec::new();
+        let mut open: Vec<usize> = Vec::new();
+        let mut drawn = raw.contains("<!--");
+        read_all(&mut TextBox::default(), raw, &mut |s| match s {
+            Seen::Text(_, text) => parts.push(Part {
+                text,
+                is_break: false,
+                around: open.clone(),
+            }),
+            Seen::Break(_, at) => parts.push(Part {
+                text: at..at + 1,
+                is_break: true,
+                around: open.clone(),
+            }),
+            Seen::Mark(at) => marks.push((at, open.clone())),
+            Seen::Open("br" | "wbr", ..) => {}
+            Seen::Open("hr" | "img" | "input" | "style" | "script", ..) => drawn = true,
+            Seen::Open(name, attrs, _) => {
+                let attrs = attrs.trim();
+                let gap = if attrs.is_empty() { "" } else { " " };
+                open.push(elements.len());
+                elements.push(Element {
+                    name: name.into(),
+                    open: format!("<{name}{gap}{attrs}>"),
+                    kind: kind(name, attrs),
+                });
             }
+            Seen::Close(name, _) => {
+                if let Some(i) = open.iter().rposition(|e| elements[*e].name == name) {
+                    open.truncate(i);
+                }
+            }
+        });
+        Self {
+            elements,
+            parts,
+            marks,
+            drawn,
         }
-    });
-    let link = |p: &Part| p.around.iter().any(|e| elements[*e].name == "a");
-    // The part that a letter of the old text is in, or the one next to it.
-    let owner = |at: usize| {
+    }
+
+    fn link(&self, p: &Part) -> bool {
+        p.around.iter().any(|e| self.elements[*e].name == "a")
+    }
+
+    /// The part that a letter of the old text is in, or the one next to it.
+    pub fn owner(&self, at: usize) -> Option<usize> {
+        let parts = &self.parts;
         let words = |p: &Part| !p.is_break && !p.text.is_empty();
         let inside = parts.iter().position(|p| p.text.contains(&at));
         let next = || parts.iter().position(|p| p.text.start >= at && words(p));
         let before = || parts.iter().rposition(words);
         inside.or_else(next).or_else(before)
-    };
-    // The look of what was there first. A link that goes as a whole does not
-    // get the new words, unless there is nothing else.
-    let instead = |gone: &Range<usize>| {
+    }
+
+    /// The look of what was there first. A link that goes as a whole does not
+    /// get the new words, unless there is nothing else.
+    fn instead(&self, gone: &Range<usize>) -> Option<usize> {
         let over = |p: &Part| !p.is_break && p.text.start < gone.end && p.text.end > gone.start;
         let whole = |p: &Part| p.text.start >= gone.start && p.text.end <= gone.end;
-        parts
+        self.parts
             .iter()
-            .position(|p| over(p) && !(link(p) && whole(p)))
-            .or_else(|| parts.iter().position(over))
-    };
-    // Pieces of the new text and the part that each looks like.
-    let mut pieces: Vec<(Range<usize>, Option<usize>)> = Vec::new();
+            .position(|p| over(p) && !(self.link(p) && whole(p)))
+            .or_else(|| self.parts.iter().position(over))
+    }
+}
+
+/// A piece of the new text and the part of the old label that it looks like.
+type Look = (Range<usize>, Option<usize>);
+
+/// The new text in pieces.
+pub(super) fn pieces(m: &Markup, old: &str, new: &str, same: &[Same]) -> Option<Vec<Look>> {
+    let mut pieces: Vec<Look> = Vec::new();
     let mut add = |range: Range<usize>, part: Option<usize>| match pieces.last_mut() {
         Some((last, p)) if *p == part => last.end = range.end,
         _ => pieces.push((range, part)),
@@ -278,19 +303,38 @@ fn rebuild(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<(String, bo
                 continue;
             }
             let after_a_letter = gone.start > 0 && !old[..gone.start].ends_with('\n');
-            let look = instead(&gone).or_else(|| owner(gone.start - usize::from(after_a_letter)));
+            let look = m
+                .instead(&gone)
+                .or_else(|| m.owner(gone.start - usize::from(after_a_letter)));
             add(added, look);
         } else {
             let (o, n) = stays.next()?;
             for (i, c) in old[o.clone()].char_indices() {
                 let at = n.start + i;
-                add(at..at + c.len_utf8(), owner(o.start + i));
+                add(at..at + c.len_utf8(), m.owner(o.start + i));
             }
         }
     }
-    let used: Vec<&[usize]> = if new.trim().is_empty() {
+    Some(pieces)
+}
+
+/// The label made anew from its words, with the formatting around each of
+/// them. The paragraph around all of them stays too. True when something that
+/// is no formatting of words went: a list, a table, or a line between two
+/// parts.
+pub(super) fn rebuild(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<(Changed, bool)> {
+    let m = Markup::read(raw);
+    let pieces = pieces(&m, old, new, same)?;
+    let Markup {
+        elements,
+        parts,
+        drawn,
+        ..
+    } = &m;
+    let blank = new.trim().is_empty();
+    let used: Vec<&[usize]> = if blank {
         // All is gone. What is written next looks like the first word.
-        instead(&(0..old.len()))
+        m.instead(&(0..old.len()))
             .map(|p| parts[p].around.as_slice())
             .into_iter()
             .collect()
@@ -311,14 +355,18 @@ fn rebuild(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<(String, bo
     let kept = |e: &usize| match elements[*e].kind {
         Kind::Words => true,
         Kind::Paragraph | Kind::Row => common.contains(e),
-        Kind::Grid => false,
+        Kind::List | Kind::Grid => false,
     };
-    let grid = elements.iter().any(|e| e.kind == Kind::Grid);
+    // The bullets are a part of the text, so a list goes with all of it.
+    let list = |e: &Element| e.kind == Kind::List;
+    let grid = elements
+        .iter()
+        .any(|e| e.kind == Kind::Grid || (list(e) && !blank));
     let lost = used
         .iter()
         .flat_map(|around| around.iter())
-        .any(|e| !kept(e) && elements[*e].kind != Kind::Row);
-    let dropped = drawn || grid || lost;
+        .any(|e| !kept(e) && elements[*e].kind != Kind::Row && !list(&elements[*e]));
+    let dropped = *drawn || grid || lost;
 
     let mut out = String::with_capacity(raw.len().min(16384));
     let mut inside: Vec<usize> = Vec::new();
@@ -345,7 +393,7 @@ fn rebuild(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<(String, bo
         out.push_str(&super::markup(text));
     }
     enter(&mut out, Vec::new());
-    Some((out, dropped))
+    Some((fits(out, new)?, dropped))
 }
 
 /// Which of the pieces that go gets the new words, for `change`.

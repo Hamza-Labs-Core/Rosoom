@@ -203,8 +203,12 @@ export component Divider inherits Rectangle {
     Rectangle { x: 6px; width: 1px; background: Tokens.border-control; }
 }
 
+export struct ListEdit { done: bool, text: string, caret: int }
+
 export global TextOps {
     pure callback splice-preedit(string, string, int, int) -> string;
+    /// What a key does in a list, for a text and its anchor and cursor.
+    pure callback list-key(string, int, int, string) -> ListEdit;
 }
 
 export component Entry inherits Rectangle {
@@ -218,6 +222,8 @@ export component Entry inherits Rectangle {
     in property <bool> read-only: false;
     /// The text can have several lines. Shift+Enter begins a new one.
     in property <bool> multi-line;
+    /// The text has a list, with a mark before each of its rows.
+    in property <bool> lists;
     /// What the text belongs to. The text of another one starts at its first row.
     in property <string> subject;
     private property <length> scrolled;
@@ -295,6 +301,15 @@ export component Entry inherits Rectangle {
             key-pressed(e) => {
                 // Enter ends a line of its own only with Shift, as on the page.
                 if root.multi-line && e.text == Key.Return && !e.modifiers.shift { return accept; }
+                if root.lists && !root.read-only && input.preedit-text == "" && !e.modifiers.control && !e.modifiers.alt {
+                    let edit = TextOps.list-key(input.text, input.anchor-position-byte-offset, input.cursor-position-byte-offset, e.text);
+                    if edit.done {
+                        input.text = edit.text;
+                        input.set-selection-offsets(edit.caret, edit.caret);
+                        root.submit(edit.text);
+                        return accept;
+                    }
+                }
                 return reject;
             }
             text: root.value; font-size: 12px; color: root.disabled-reason != "" ? Tokens.ink-secondary : Tokens.ink;
@@ -303,7 +318,13 @@ export component Entry inherits Rectangle {
             vertical-alignment: center;
             horizontal-alignment: root.live && root.label == "" ? (root.rtl ? right : left) : Tokens.rtl ? left : right;
             accessible-label: (root.accessible-name != "" ? root.accessible-name : root.label) + (root.disabled-reason == "" ? "" : " " + root.disabled-reason);
-            edited => { if !root.read-only { root.submit(self.text); } }
+            edited => {
+                if !root.read-only {
+                    root.submit(self.text);
+                    // A list numbers its rows itself.
+                    if root.lists && self.text != root.value { self.text = root.value; }
+                }
+            }
             changed has-focus => {
                 if !self.has-focus && !root.live && !root.read-only {
                     if root.commit() { self.text = root.value; }
