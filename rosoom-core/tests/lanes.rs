@@ -4,7 +4,8 @@
 use rosoom_core::{
     Box2,
     edit::{
-        DiagramNode, DiagramPage, DiagramSession, NodeKind, PoolText, RouteKind, new_pool_size,
+        DiagramNode, DiagramPage, DiagramSession, NodeKind, PoolText, Port, RouteKind,
+        new_pool_size,
     },
     write::write_drawio,
 };
@@ -504,4 +505,222 @@ fn the_next_shape_stays_in_the_lane() {
     assert_eq!(node(&s, new).group_id, Some(lane));
     let (x, y) = node(&s, new).bounds.center();
     assert_eq!(s.hit_test_node(0, x, y), Some(new));
+}
+
+type Point = (f32, f32);
+
+fn corners(s: &DiagramSession, line: u64) -> Vec<Point> {
+    let edge = page(s).edges.iter().find(|e| e.id == line).unwrap();
+    page(s).outline(edge)
+}
+
+/// The parts between two bends: does each run upright, and where.
+fn middles(path: &[Point]) -> Vec<(bool, f32)> {
+    let inner = &path[1..path.len() - 1];
+    let part = |w: &[Point]| {
+        let upright = (w[0].0 - w[1].0).abs() < 0.01;
+        assert!(upright || (w[0].1 - w[1].1).abs() < 0.01, "{path:?}");
+        (upright, if upright { w[0].0 } else { w[0].1 })
+    };
+    inner.windows(2).map(part).collect()
+}
+
+/// How close a part between two bends comes to a border beside it.
+fn least_gap(s: &DiagramSession, pool: u64, path: &[Point]) -> f32 {
+    let mut borders = page(s).pool_lanes(pool);
+    borders.push(pool);
+    let mut least = f32::INFINITY;
+    for (upright, at) in middles(path) {
+        for id in &borders {
+            let b = node(s, *id).bounds;
+            let sides = if upright {
+                [b.x, b.x + b.w]
+            } else {
+                [b.y, b.y + b.h]
+            };
+            for side in sides {
+                least = least.min((side - at).abs());
+            }
+        }
+    }
+    least
+}
+
+/// A step of this size in the middle of a lane, moved along the lane.
+fn step_at(s: &mut DiagramSession, lane: u64, down: bool, along: f32, size: Point) -> u64 {
+    let (x, y) = node(s, lane).bounds.center();
+    let (x, y) = if down { (x + along, y) } else { (x, y + along) };
+    let b = Box2::new(x - size.0 / 2., y - size.1 / 2., size.0, size.1);
+    s.add_node(0, NodeKind::Rectangle, b, "Step").unwrap()
+}
+
+/// The sides through which a line goes to the next lane.
+fn sides(down: bool, rtl: bool) -> [Port; 2] {
+    match (down, rtl) {
+        (true, _) => [Port::South, Port::North],
+        (false, false) => [Port::East, Port::West],
+        (false, true) => [Port::West, Port::East],
+    }
+}
+
+/// Steps in the first two lanes, and the line from the first to the second.
+fn two_steps(down: bool, rtl: bool, size: Point) -> (DiagramSession, u64, [u64; 2], u64) {
+    let (mut s, pool) = with_pool(down, rtl);
+    let mut lanes = page(&s).pool_lanes(pool);
+    if rtl && !down {
+        lanes.reverse();
+    }
+    let a = step_at(&mut s, lanes[0], down, -100., size);
+    let b = step_at(&mut s, lanes[1], down, 100., size);
+    let [from, to] = sides(down, rtl);
+    let line = s.add_edge(0, (a, from), (b, to), true, "").unwrap();
+    (s, pool, [a, b], line)
+}
+
+const WAYS: [(bool, bool); 4] = [(true, false), (true, true), (false, false), (false, true)];
+
+#[test]
+fn a_line_to_the_next_lane_keeps_off_the_border() {
+    for (down, rtl) in WAYS {
+        let (mut s, pool, [a, b], line) = two_steps(down, rtl, (80., 40.));
+        let path = corners(&s, line);
+        assert_eq!(path.len(), 4, "{path:?}");
+        let gap = least_gap(&s, pool, &path);
+        assert!((gap - 8.).abs() < 0.02, "{down} {rtl}: {gap} {path:?}");
+        // The same line is there after the file was closed.
+        let again = reopened(&s);
+        let other = again.pages()[0].outline(&again.pages()[0].edges[0]);
+        assert_eq!(middles(&other), middles(&path));
+
+        // Along the lane the line stays where it is.
+        for by in [-30., -10., 5., 40.] {
+            let (dx, dy) = if down { (by, 0.) } else { (0., by) };
+            s.move_node(0, b, dx, dy).unwrap();
+            assert_eq!(middles(&corners(&s, line)), middles(&path));
+            s.undo();
+        }
+        // Toward the next lane it goes over the border once, and not back.
+        let border = node(&s, a).bounds.center();
+        let mut last = None;
+        let mut changes = 0;
+        for by in 0..=50 {
+            let by = by as f32 * if rtl && !down { -1. } else { 1. };
+            let (dx, dy) = if down { (0., by) } else { (by, 0.) };
+            if by != 0. {
+                s.move_node(0, a, dx, dy).unwrap();
+            }
+            let now = corners(&s, line);
+            let gap = least_gap(&s, pool, &now);
+            assert!(gap > 7.98, "{down} {rtl} {by}: {gap} {now:?}");
+            let from = if down { border.1 } else { border.0 };
+            let half = if down { 60. } else { 100. };
+            let over = (middles(&now)[0].1 - from).abs() > half;
+            changes += usize::from(last.is_some_and(|was| was != over));
+            last = Some(over);
+            if by != 0. {
+                s.undo();
+            }
+        }
+        assert_eq!((last, changes), (Some(true), 1), "{down} {rtl}");
+    }
+}
+
+#[test]
+fn without_room_a_line_keeps_the_widest_gap() {
+    for (down, rtl) in WAYS {
+        // 10 from each step to the border, of which a bend needs 8.
+        let size = if down { (80., 100.) } else { (180., 40.) };
+        let (s, pool, _, line) = two_steps(down, rtl, size);
+        let path = corners(&s, line);
+        assert_eq!(path.len(), 4, "{path:?}");
+        let gap = least_gap(&s, pool, &path);
+        assert!((gap - 2.).abs() < 0.02, "{down} {rtl}: {gap} {path:?}");
+    }
+}
+
+#[test]
+fn a_line_crosses_the_lane_between_two_others() {
+    for (down, rtl) in WAYS {
+        let (mut s, pool, [a, b], _) = two_steps(down, rtl, (80., 40.));
+        let mut lanes = page(&s).pool_lanes(pool);
+        if rtl && !down {
+            lanes.reverse();
+        }
+        let c = step_at(&mut s, lanes[2], down, -100., (80., 40.));
+        let [from, to] = sides(down, rtl);
+        let line = s.add_edge(0, (a, from), (c, to), true, "").unwrap();
+        assert_eq!(corners(&s, line).len(), 2, "straight across");
+        // A step in the way is still gone around, inside the pool.
+        let to = node(&s, a).bounds.center();
+        let at = node(&s, b).bounds.center();
+        let by = if down {
+            (to.0 - at.0, 0.)
+        } else {
+            (0., to.1 - at.1)
+        };
+        s.move_node(0, b, by.0, by.1).unwrap();
+        let path = corners(&s, line);
+        assert!(path.len() > 2, "{path:?}");
+        let p = node(&s, pool).bounds;
+        for (x, y) in &path {
+            assert!(p.contains(*x, *y), "{down} {rtl}: {path:?}");
+        }
+        assert!(least_gap(&s, pool, &path) > 7.98, "{down} {rtl}: {path:?}");
+    }
+}
+
+#[test]
+fn a_line_keeps_off_the_edge_of_a_pool() {
+    for rtl in [false, true] {
+        // From the last lane to a step as far below the pool.
+        let (mut s, pool) = with_pool(true, rtl);
+        let lane = *page(&s).pool_lanes(pool).last().unwrap();
+        let a = step_at(&mut s, lane, true, -100., (80., 40.));
+        let b = Box2::new(500., 80. + 392. + 40., 80., 40.);
+        let b = s.add_node(0, NodeKind::Rectangle, b, "After").unwrap();
+        assert_eq!(node(&s, b).group_id, None);
+        let ends = ((a, Port::South), (b, Port::North));
+        let line = s.add_edge(0, ends.0, ends.1, true, "").unwrap();
+        let path = corners(&s, line);
+        assert_eq!(path.len(), 4, "{path:?}");
+        assert!(least_gap(&s, pool, &path) > 7.98, "{path:?}");
+
+        // A line from a step back to itself.
+        let edge = node(&s, pool).bounds;
+        let place = Box2::new(edge.x + edge.w - 24. - 80., 140., 80., 40.);
+        let c = s.add_node(0, NodeKind::Rectangle, place, "Again").unwrap();
+        let ends = ((c, Port::East), (c, Port::South));
+        let line = s.add_edge(0, ends.0, ends.1, true, "").unwrap();
+        let path = corners(&s, line);
+        assert_eq!(path.len(), 5, "{path:?}");
+        assert!(least_gap(&s, pool, &path) > 7.98, "{path:?}");
+    }
+}
+
+#[test]
+fn a_line_keeps_off_the_edge_of_a_table_and_its_title() {
+    let file = |style: &str| {
+        format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="t" value="Orders" style="{style}strokeColor=#000000;" vertex="1" parent="1"><mxGeometry x="100" y="100" width="400" height="200" as="geometry"/></mxCell></root></mxGraphModel>"#
+        )
+    };
+    for style in ["shape=table;startSize=60;", "swimlane;startSize=60;"] {
+        let mut s = DiagramSession::from_drawio(file(style).as_bytes()).unwrap();
+        // Across the line below the title, and across the bottom edge.
+        for (from, to, border) in [
+            ((120., 110.), (400., 180.), 160.),
+            ((120., 250.), (400., 320.), 300.),
+        ] {
+            let [from, to] = [from, to].map(|(x, y)| {
+                let place = Box2::new(x, y, 60., 30.);
+                s.add_node(0, NodeKind::Rectangle, place, "").unwrap()
+            });
+            let ends = ((from, Port::South), (to, Port::North));
+            let line = s.add_edge(0, ends.0, ends.1, true, "").unwrap();
+            let path = corners(&s, line);
+            let parts = middles(&path);
+            assert_eq!(parts.len(), 1, "{path:?}");
+            assert_eq!(parts[0], (false, border - 8.), "{style} {path:?}");
+        }
+    }
 }
