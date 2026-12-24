@@ -1485,7 +1485,10 @@ fn settings_and_help() {
             let file = |what: &str| dir.join(format!("{what}-{locale}-{mode}@2x.png"));
             ui.global::<MaktabSettings>().invoke_open();
             let window = settings::window::<SettingsWindow>().unwrap();
-            large(window.window(), 560, 620);
+            // As tall as its sections, as on a real screen.
+            draw(window.window(), &file("settings"));
+            let height = window.global::<MaktabSettings>().get_needed();
+            large(window.window(), 560, height.ceil() as u32);
             draw(window.window(), &file("settings"));
             window.hide().unwrap();
             ui.global::<MaktabHelp>()
