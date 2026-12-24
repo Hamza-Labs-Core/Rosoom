@@ -208,9 +208,9 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
         .map(|&k| (k, b.get(k).copied()))
         .collect();
     if cell.has_attribute("locked")
-        && let Some(&Some(v)) = delta.get("locked")
+        && let Some(&v) = delta.get("locked")
     {
-        attribute(changes, cell, "locked", Some(v));
+        attribute(changes, cell, "locked", v);
     }
     if old.attribute("value") != new.attribute("value")
         && style_parts(input).get("html") == Some(&"1")
@@ -331,7 +331,13 @@ fn update_geometry(
         }
     }
     let mut added = String::new();
-    for role in ["sourcePoint", "targetPoint", "points", "offset"] {
+    for role in [
+        "sourcePoint",
+        "targetPoint",
+        "points",
+        "offset",
+        "alternateBounds",
+    ] {
         fn child<'a, 'b>(n: Node<'a, 'b>, role: &str) -> Option<Node<'a, 'b>> {
             n.children().find(|v| v.attribute("as") == Some(role))
         }

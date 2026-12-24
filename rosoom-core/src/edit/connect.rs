@@ -909,9 +909,10 @@ impl DiagramPage {
     /// The line a connector would get if this one took the place of the
     /// connector with the same number, or were added.
     pub fn preview(&self, edge: &DiagramEdge) -> Option<Route> {
-        let edge = &self.routed(edge.clone());
-        let near = self.touching([edge.from_node, edge.to_node]);
         let hidden = self.hidden();
+        let seen = |e: &DiagramEdge| e.to_folded(&hidden).unwrap_or_else(|| e.clone());
+        let edge = &self.routed(seen(edge));
+        let near = self.touching([edge.from_node, edge.to_node]);
         let mut placed = false;
         let mut edges: Vec<_> = self
             .edges
@@ -922,7 +923,7 @@ impl DiagramPage {
                     placed = true;
                     edge.clone()
                 } else {
-                    e.clone()
+                    seen(e)
                 }
             })
             .collect();
@@ -1021,6 +1022,8 @@ impl DiagramPage {
             curved,
             rounded: orthogonal.then_some(true),
             auto_route: orthogonal,
+            locked: false,
+            state: CellState::default(),
         }
     }
 
@@ -1248,11 +1251,16 @@ impl DiagramSession {
         self.move_edges(page, &[id], dx, dy)
     }
 
-    /// The same for several connectors in one step.
+    /// The same for several connectors in one step. One to a folded shape stays:
+    /// its own bends are not seen.
     pub fn move_edges(&mut self, page: usize, ids: &[u64], dx: f32, dy: f32) -> Result<bool> {
         let mut changed = Vec::new();
         for id in ids {
             let index = self.edge_index(page, *id)?;
+            let p = &self.pages[page];
+            if p.goes_to_folded(&p.edges[index]) {
+                continue;
+            }
             if let Some(edge) = self.moved_edge(page, index, dx, dy)? {
                 changed.push((index, edge));
             }

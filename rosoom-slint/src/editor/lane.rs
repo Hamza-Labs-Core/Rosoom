@@ -54,6 +54,7 @@ impl Editor {
         let inner = page.pool_lanes(id).first().copied();
         let inner = inner.and_then(|lane| page.pool_part(lane));
         let next = match (key, part.lane) {
+            (Nav::Accept, _) if self.is_shut(id) => None,
             (Nav::Accept, Some(_)) if inner.is_some() => {
                 inner.and_then(|p| in_reading(p.pool, p.down).first().copied())
             }
@@ -216,7 +217,7 @@ impl Editor {
         let lanes = self.active().pool_lanes(part.pool);
         s.table = if part.lane.is_some() { 5 } else { 4 };
         s.sideways = !part.down;
-        s.can_add_row = true;
+        s.can_add_row = !self.is_shut(part.pool);
         if let Some(at) = part.lane.and_then(|l| lanes.iter().position(|v| *v == l)) {
             s.can_remove_row = true;
             s.can_raise_row = at > 0;

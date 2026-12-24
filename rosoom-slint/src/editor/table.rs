@@ -158,6 +158,7 @@ impl Editor {
             list.get(at.checked_add_signed(by)?).copied()
         };
         let next = match (key, part.row, part.cell) {
+            (Nav::Accept, None, _) if self.is_shut(id) => None,
             (Nav::Accept, None, _) => page.table_rows(id).first().copied(),
             (Nav::Accept, Some(_), None) => {
                 let mut cells = page.table_cells(id);
@@ -294,7 +295,7 @@ impl Editor {
         } else {
             1
         };
-        s.can_add_row = !rows.is_empty();
+        s.can_add_row = !rows.is_empty() && !self.is_shut(part.table);
         s.writable = self.takes_text(id);
         if let Some(at) = part.row.and_then(|r| rows.iter().position(|v| *v == r)) {
             s.can_remove_row = rows.len() > 1;

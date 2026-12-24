@@ -340,7 +340,7 @@ impl DiagramSession {
                     let at = sheet
                         .nodes
                         .iter()
-                        .position(|n| n.id == id && sheet.layers[n.layer].editable())
+                        .position(|n| n.id == id && !n.locked && sheet.layers[n.layer].editable())
                         .context("node not found")?;
                     if sheet.nodes[at].group {
                         continue;

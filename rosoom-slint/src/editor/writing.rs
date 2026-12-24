@@ -89,7 +89,10 @@ impl Editor {
         let part = || {
             let there = |n: &&DiagramNode| {
                 let b = n.seen_bounds();
-                !n.group && b.contains(p.0, p.1) && page.group_root(n.id) == page.group_root(hit)
+                !n.group
+                    && b.contains(p.0, p.1)
+                    && page.group_root(n.id) == page.group_root(hit)
+                    && !page.is_hidden(n)
             };
             page.nodes.iter().rev().find(there).map(|n| n.id)
         };

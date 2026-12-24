@@ -1006,6 +1006,51 @@ fn pools() {
     write_diagrams("pools", process);
 }
 
+/// The process with its first step locked, a hidden note, and its last lane
+/// folded.
+fn states(ar: bool) -> String {
+    use rosoom_core::{
+        Box2,
+        edit::{DiagramSession, NodeKind},
+        write::write_drawio,
+    };
+    let mut s = DiagramSession::from_drawio(process(ar).as_bytes()).unwrap();
+    let page = &s.pages()[0];
+    let steps = page
+        .nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::RoundedRect);
+    let steps: Vec<u64> = steps.map(|n| n.id).collect();
+    let lanes = page.pool_lanes(page.nodes[0].id);
+    for (step, lane) in steps.iter().zip(&lanes) {
+        // Dropped where it is, a step becomes a part of its lane.
+        s.move_node(0, *step, 0., 0.).unwrap();
+        let mut nodes = s.pages()[0].nodes.iter();
+        let step = nodes.find(|n| n.id == *step).unwrap();
+        assert_eq!(step.group_id, Some(*lane));
+    }
+    s.lock(0, &steps[..1], &[], true).unwrap();
+    s.fold(0, lanes[2], true).unwrap();
+    let place = Box2::new(560., 420., 120., 40.);
+    let note = s.add_node(0, NodeKind::Rectangle, place, "").unwrap();
+    s.hide(0, &[note], &[]).unwrap();
+    write_drawio(&s).unwrap()
+}
+
+#[test]
+#[ignore = "writes locked, hidden and folded shapes"]
+fn locked_shapes() {
+    write_diagrams("states", states);
+    // The fonts are there now. Folded, no label gets too close to a line or runs
+    // out of its shape.
+    for ar in [false, true] {
+        let doc =
+            |xml: String| rosoom_core::edit::DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let issues = [process(ar), states(ar)].map(|xml| labels::label_issues(&doc(xml)));
+        assert!(issues.iter().all(Vec::is_empty), "{issues:#?}");
+    }
+}
+
 /// Filled and empty rings of "zero" ends, on the page and on a colored shape,
 /// and lines too short for both of their ends.
 fn line_ends(_: bool) -> String {
@@ -1118,6 +1163,17 @@ fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
                 }
                 assert_eq!(ui.get_selection().table, 5);
                 shot("lane");
+            }
+            if name == "states" {
+                // The locked step, ready to be unlocked.
+                let x = if rtl { 570. } else { 230. };
+                ui.invoke_pointer(Gesture::Down, x, 132., false);
+                ui.invoke_pointer(Gesture::Up, x, 132., false);
+                assert_eq!(ui.get_selection().locked, 1);
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-{name}-locked-{theme}.png")),
+                );
             }
             if name == "tables" {
                 use rosoom_slint::Command;

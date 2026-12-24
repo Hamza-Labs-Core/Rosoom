@@ -219,6 +219,11 @@ impl Editor {
             Command::Crop | Command::ResetCrop | Command::KeepRatio => {
                 return self.picture_command(ui, cmd);
             }
+            Command::Lock
+            | Command::UnlockAll
+            | Command::Hide
+            | Command::ShowHidden
+            | Command::Fold => return self.state_command(cmd),
             _ => return self.command(cmd),
         };
         self.cursor = Cursor {
