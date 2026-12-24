@@ -103,8 +103,8 @@ fn with_lanes(lines: bool) -> String {
     xml
 }
 
-/// 2,000 shapes, a line from each to the next in its row, and below them 200
-/// large areas that can be seen through.
+/// 2,000 shapes, a line from each to the next in its row, some long lines, and
+/// below them 200 large areas that can be seen through.
 fn with_areas() -> String {
     let mut xml = String::from(
         r#"<mxGraphModel pageWidth="5000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
@@ -128,6 +128,13 @@ fn with_areas() -> String {
         xml.push_str(&format!(
             r##"<mxCell id="e{i}" style="edgeStyle=orthogonalEdgeStyle;rosoomRoute=0;strokeColor=#1A237E;" edge="1" parent="1" source="s{i}" target="s{}"><mxGeometry relative="1" as="geometry"/></mxCell>"##,
             i + 1
+        ));
+    }
+    // From one side to the other between the rows, not near the shapes that move.
+    for i in (0..39).filter(|i| !(8..=12).contains(i)) {
+        let y = i * 98 + 84;
+        xml.push_str(&format!(
+            r##"<mxCell id="l{i}" style="strokeColor=#000000;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="30" y="{y}" as="sourcePoint"/><mxPoint x="4900" y="{y}" as="targetPoint"/></mxGeometry></mxCell>"##
         ));
     }
     xml.push_str("</root></mxGraphModel>");
