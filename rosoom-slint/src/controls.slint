@@ -211,15 +211,25 @@ export global TextOps {
     pure callback splice-preedit(string, string, int, int) -> string;
     /// What a key does in a list, for a text and its anchor and cursor.
     pure callback list-key(string, int, int, string) -> ListEdit;
+    /// Where a word in a row of a list is deleted to, for a text, the place of
+    /// the cursor, and true for the way on. -1: as in other text.
+    pure callback list-word(string, int, bool) -> int;
+    pure function deletes-word(e: KeyEvent) -> bool {
+        // On a Mac `control` is the Cmd key, and Option goes by words.
+        let mac = Platform.os == OperatingSystemType.macos;
+        return !e.modifiers.meta && (e.text == Key.Backspace || e.text == Key.Delete)
+            && e.modifiers.alt == mac && e.modifiers.control != mac;
+    }
     /// Is this a key for `list-key`? One that deletes a word is too: the mark of
     /// a row goes as a whole.
     public pure function for-list(e: KeyEvent) -> bool {
-        if e.modifiers.meta { return false; }
-        if !e.modifiers.control && !e.modifiers.alt { return true; }
-        // On a Mac `control` is the Cmd key, and Option goes by words.
-        let mac = Platform.os == OperatingSystemType.macos;
-        return (e.text == Key.Backspace || e.text == Key.Delete)
-            && e.modifiers.alt == mac && e.modifiers.control != mac;
+        return root.deletes-word(e) || (!e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta);
+    }
+    /// How far a key deletes in a list when `list-key` has nothing to do, or -1.
+    /// The field selects this, and then it deletes what is selected.
+    public pure function word-to-delete(e: KeyEvent, text: string, at: int, anchor: int) -> int {
+        if at != anchor || !root.deletes-word(e) { return -1; }
+        return root.list-word(text, at, e.text == Key.Delete);
     }
 }
 
@@ -321,6 +331,8 @@ export component Entry inherits Rectangle {
                         root.submit(edit.text);
                         return accept;
                     }
+                    let word = TextOps.word-to-delete(e, input.text, input.cursor-position-byte-offset, input.anchor-position-byte-offset);
+                    if word >= 0 { input.set-selection-offsets(input.anchor-position-byte-offset, word); }
                 }
                 return reject;
             }

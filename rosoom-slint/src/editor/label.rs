@@ -64,6 +64,26 @@ pub(super) fn list_key(
     })
 }
 
+/// Where a word is deleted to in a row of a list: not beyond the mark before the
+/// words of the row, and not beyond its end. None at these two, and on a Mac
+/// where Slint stays between them.
+pub(super) fn list_word(text: &str, at: usize, on: bool) -> Option<usize> {
+    let (before, after) = (text.get(..at)?, text.get(at..)?);
+    let start = before.rfind('\n').map_or(0, |i| i + 1);
+    let end = at + after.find('\n').unwrap_or(after.len());
+    let words = start + rosoom_core::label::mark(&text[start..end]).unwrap_or(0);
+    let rest = if on { at..end } else { words.min(at)..at };
+    if rest.is_empty() {
+        return None;
+    }
+    let limit = if on { rest.end } else { rest.start };
+    match maktab_kit::caret::word_beside(text, at, on) {
+        Some(to) if on => Some(to.min(limit)),
+        Some(to) => Some(to.max(limit)),
+        None => (!text[rest].contains(char::is_alphanumeric)).then_some(limit),
+    }
+}
+
 /// What writing a label anew can take away, for the note under it: 1 for a
 /// table, 2 for a line, 4 for a picture, and their sum.
 pub(super) fn holds(inside: rosoom_core::label::Inside) -> i32 {

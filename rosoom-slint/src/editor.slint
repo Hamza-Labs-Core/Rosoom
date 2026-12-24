@@ -698,6 +698,11 @@ component ShapeText inherits Rectangle {
                     self.set-selection-offsets(caret,caret);
                     return accept;
                 }
+                let word = TextOps.word-to-delete(e,self.text,self.cursor-position-byte-offset,self.anchor-position-byte-offset);
+                if word >= 0 {
+                    self.set-selection-offsets(self.anchor-position-byte-offset,word);
+                    return reject;
+                }
             }
             if !bare {
                 // The rules of the kit for a field: Cmd with an arrow.
@@ -2835,6 +2840,8 @@ export component EditorWindow inherits Window {
                                                 root.typed(edit.text);
                                                 return accept;
                                             }
+                                            let word = TextOps.word-to-delete(e,self.text,self.cursor-position-byte-offset,self.anchor-position-byte-offset);
+                                            if word >= 0 { self.set-selection-offsets(self.anchor-position-byte-offset,word); }
                                         }
                                         return reject;
                                     }
