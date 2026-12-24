@@ -4,16 +4,22 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
+import hashlib
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zlib
+from email.message import Message
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -200,6 +206,76 @@ class CompareTests(unittest.TestCase):
                 script = Path(compare.__file__).with_name("against.py")
                 run = subprocess.run([sys.executable, script, before, after], capture_output=True)
                 self.assertEqual(run.returncode, code, run.stderr)
+
+
+class FetchTests(unittest.TestCase):
+    """No server is asked: each answer is a status with its Retry-After, or
+    the bytes of the file."""
+
+    def fetch(self, answers, files=None, cached=None):
+        waits = []
+
+        def answer(request, timeout):
+            what = answers.pop(0)
+            if isinstance(what, bytes):
+                return io.BytesIO(what)
+            code, after = what
+            headers = Message()
+            if after:
+                headers["Retry-After"] = after
+            raise urllib.error.HTTPError(request.full_url, code, "no", headers, None)
+
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "out"
+            out.mkdir()
+            for name, data in (cached or {}).items():
+                (out / f"{name}.drawio").write_bytes(data)
+            entries = [
+                {
+                    "name": name,
+                    "url": f"https://example.invalid/{name}",
+                    "sha256": hashlib.sha256(b"good").hexdigest(),
+                }
+                for name in files or ["one"]
+            ]
+            manifest = Path(folder) / "external.json"
+            manifest.write_text(json.dumps({"files": entries}), encoding="utf-8")
+            args = argparse.Namespace(external=str(manifest), out=str(out))
+            with (
+                mock.patch.object(compare.urllib.request, "urlopen", answer),
+                mock.patch.object(compare.time, "sleep", waits.append),
+            ):
+                code = compare.cmd_fetch(args)
+            saved = {path.stem: path.read_bytes() for path in out.iterdir()}
+        self.assertEqual(answers, [], "not every answer was asked for")
+        return code, waits, saved
+
+    def test_a_busy_server_is_asked_again(self):
+        code, waits, saved = self.fetch([(429, None), (503, None), (429, "20"), b"good"])
+        self.assertEqual((code, waits, saved), (0, [2.0, 4.0, 20.0], {"one": b"good"}))
+
+    def test_waiting_ends(self):
+        code, waits, saved = self.fetch([(429, None)] * compare.TRIES)
+        self.assertEqual((code, len(waits), saved), (1, compare.TRIES - 1, {}))
+        # Longer than there is patience for all files together.
+        code, waits, _ = self.fetch([(429, "100"), (429, "100"), (429, "100")], ["one", "two"])
+        self.assertEqual((code, waits), (1, [100.0]))
+
+    def test_other_errors_are_not_repeated(self):
+        self.assertEqual(self.fetch([(404, None)]), (1, [], {}))
+
+    def test_a_cached_file_is_checked(self):
+        code, _, saved = self.fetch([], cached={"one": b"good"})
+        self.assertEqual((code, saved), (0, {"one": b"good"}))
+        code, _, saved = self.fetch([b"good"], cached={"one": b"bad"})
+        self.assertEqual((code, saved), (0, {"one": b"good"}))
+        self.assertEqual(self.fetch([b"bad"]), (1, [], {}))
+
+    def test_a_date_can_be_asked_for(self):
+        self.assertEqual(compare.asked_wait("Wed, 21 Oct 2015 07:28:00 GMT"), 0.0)
+        self.assertGreater(compare.asked_wait("Wed, 21 Oct 2099 07:28:00 GMT"), 1e6)
+        for value in (None, "", "soon"):
+            self.assertIsNone(compare.asked_wait(value))
 
 
 if __name__ == "__main__":
