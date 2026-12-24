@@ -304,7 +304,7 @@ fn any_change_keeps_the_words_and_their_looks() {
             let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
             assert_eq!(again.pages()[0].nodes[0].label, new, "{round}");
             // The words before the change.
-            let words = chars[..from].iter();
+            let mut words = chars[..from].iter();
             let head = words.rposition(|c| !c.is_alphanumeric()).unwrap_or(0);
             for (a, b) in before[..head].iter().zip(&after) {
                 assert!(a == b || a.0 == '\n', "{html} {old:?} -> {html_after}");
