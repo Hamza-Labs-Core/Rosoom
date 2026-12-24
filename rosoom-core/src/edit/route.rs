@@ -802,29 +802,38 @@ struct Kept {
     walls: Vec<Box2>,
     path: Option<Vec<Point>>,
     number: u64,
-    /// The last pass over a page that used it.
-    used: u64,
+    /// The last drawing of a whole page that used it, if any.
+    used: Option<u64>,
 }
 
 #[derive(Default)]
 struct KeptRoutes {
     /// By the ends of the route.
     routes: HashMap<Rc<[u32]>, VecDeque<Kept>>,
-    /// The oldest first. Some of them can be gone already.
+    /// The oldest first, about: one that has to stay moves to the back. Some of
+    /// them can be gone already, and count until they get to the front.
     order: VecDeque<(Rc<[u32]>, u64)>,
     /// How many walls there are in all of `routes`.
     walls: usize,
-    /// The number of the next route, and of this pass over a page.
+    /// The number of the next route.
     next: u64,
+    /// The number of this drawing of a whole page, or of the last one.
     pass: u64,
+    /// The whole page is being drawn, not only some of its lines.
+    whole: bool,
 }
 
 impl KeptRoutes {
+    fn begin(&mut self, whole: bool) {
+        self.whole = whole;
+        self.pass += u64::from(whole);
+    }
+
     fn find(&mut self, ends: &[u32], walls: &[Box2]) -> Option<Option<Vec<Point>>> {
-        let pass = self.pass;
+        let pass = self.whole.then_some(self.pass);
         let same = |k: &&mut Kept| walls.iter().filter(|w| meets(k.asked, **w)).eq(&k.walls);
         let kept = self.routes.get_mut(ends)?.iter_mut().find(same)?;
-        kept.used = pass;
+        kept.used = pass.or(kept.used);
         Some(kept.path.clone())
     }
 
@@ -850,7 +859,7 @@ impl KeptRoutes {
             walls,
             path,
             number,
-            used: self.pass,
+            used: self.whole.then_some(self.pass),
         });
         // With names in the way and without, before a drag and during it.
         if same_ends.len() > 4
@@ -861,8 +870,9 @@ impl KeptRoutes {
     }
 
     /// Drop the oldest routes until there is room for one with `more` walls.
-    /// Those of the last pass over the page stay: when a page needs more than
-    /// fits, dropping them would leave none that the next pass can use.
+    /// Those of the last drawing of the page stay: when a page needs more than
+    /// fits, dropping them would leave none that the next drawing can use. What a
+    /// drag needs for its own lines does not stay.
     fn make_room(&mut self, more: usize, (routes, walls): (usize, usize)) -> bool {
         let mut spared = 0;
         while self.order.len() >= routes || self.walls + more > walls {
@@ -875,7 +885,7 @@ impl KeptRoutes {
             let Some(at) = same_ends.iter().position(|k| k.number == number) else {
                 continue;
             };
-            if same_ends[at].used + 1 >= self.pass {
+            if same_ends[at].used.is_some_and(|used| used + 1 >= self.pass) {
                 self.order.push_back((ends, number));
                 spared += 1;
                 if spared == 8 {
@@ -906,9 +916,10 @@ pub fn forget_routes() {
     KEPT.take();
 }
 
-/// All lines of a page to folded shapes are about to be routed.
-pub(super) fn next_pass() {
-    KEPT.with_borrow_mut(|kept| kept.pass += 1);
+/// Lines to folded shapes are about to be routed: those of the `whole` page, or
+/// only some of them, as in a drag.
+pub(super) fn begin_routes(whole: bool) {
+    KEPT.with_borrow_mut(|kept| kept.begin(whole));
 }
 
 /// `folded_route`, or what it found before for the same ends, as long as
@@ -2405,14 +2416,14 @@ mod tests {
         // Dragging: the ends are new in each pass, and the last ones stay.
         let mut kept = KeptRoutes::default();
         for i in 0..20 {
-            kept.pass += 1;
+            kept.begin(true);
             keep(&mut kept, i, 30);
             assert!(has(&mut kept, i, 30));
         }
         assert!(!has(&mut kept, 0, 30) && has(&mut kept, 18, 30));
         // Without walls, their number has a limit.
         for i in 100..120 {
-            kept.pass += 1;
+            kept.begin(true);
             keep(&mut kept, i, 0);
         }
         assert!(!has(&mut kept, 18, 30) && !has(&mut kept, 100, 0));
@@ -2420,7 +2431,7 @@ mod tests {
         // More than fits, also with the pages drawn again and again.
         let mut kept = KeptRoutes::default();
         for pass in 0..5 {
-            kept.pass += 1;
+            kept.begin(true);
             let mut found = 0;
             for i in 0..5 {
                 if has(&mut kept, i, 30) {
@@ -2431,6 +2442,20 @@ mod tests {
             }
             assert_eq!(found, if pass == 0 { 0 } else { 3 }, "pass {pass}");
         }
+        // Drawing one line again and again, as in a drag, leaves the others.
+        let mut kept = KeptRoutes::default();
+        kept.begin(true);
+        for i in 0..3 {
+            keep(&mut kept, i, 30);
+        }
+        for i in 10..30 {
+            kept.begin(false);
+            keep(&mut kept, i, 5);
+            keep(&mut kept, i, 0);
+        }
+        assert!(has(&mut kept, 29, 0) && !has(&mut kept, 10, 0));
+        kept.begin(true);
+        assert!((0..3).all(|i| has(&mut kept, i, 30)));
         // One that is larger than all the room, and several with the same ends.
         let mut kept = KeptRoutes::default();
         keep(&mut kept, 1, 101);
