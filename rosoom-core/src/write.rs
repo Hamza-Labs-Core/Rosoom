@@ -823,10 +823,11 @@ pub(crate) fn canonical_page(
     out.push_str("\">\n    <mxGraphModel");
     optional_attr("background", page.background.as_deref(), &mut out);
     out.push_str(&format!(
-        " pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n\
-             <mxCell id=\"0\"/>\n",
+        " pageWidth=\"{}\" pageHeight=\"{}\">\n      <root>\n",
         page.width, page.height
     ));
+    let end = open_cell("0", None, page.data.as_deref(), &mut out);
+    out.push_str(&format!("/>{end}\n"));
     for (i, l) in page.layers.iter().enumerate() {
         out.push_str(&format!(
             "<mxCell id=\"{}\" parent=\"0\" visible=\"{}\" style=\"locked={};\" value=\"",
@@ -1045,33 +1046,35 @@ pub(crate) fn canonical_page(
         // Both snapshots omit the value of an untouched HTML label. The
         // overlay retains the original attribute, including its exact escaping.
         // An explicit empty value still signals deletion of the label.
-        out.push_str(&format!("        <mxCell id=\"n{}\"", node.id));
         if node.html_label.is_some() {
             style.push_str("html=1;");
         } else if node.lost_formatting {
             style.push_str("html=0;");
         }
+        let mut value = None;
         if node.html_label.is_none()
             || node.html_edited
             || (saving && !page.origin.contains_node(node.id))
         {
-            out.push_str(" value=\"");
-            escape_xml_attr(node.html_label.as_deref().unwrap_or(&node.label), &mut out);
+            let mut text = node.html_label.as_deref().unwrap_or(&node.label).to_owned();
             if node.html_label.is_none()
                 && style.contains("rosoomFallback=1;")
                 && let Some(service) = node.service_name()
                 && node.label.len() + 1 + service.len() <= crate::edit::MAX_LABEL_BYTES
             {
                 style.push_str("rosoomServiceLabel=1;");
-                out.push_str("&#10;");
-                escape_xml_attr(&service, &mut out);
+                text.push('\n');
+                text.push_str(&service);
             }
-            out.push('"');
+            value = Some(text);
         }
+        out.push_str("        ");
+        let key = format!("n{}", node.id);
+        let end = open_cell(&key, value.as_deref(), node.data.as_deref(), &mut out);
         out.push_str(&format!(
             " style=\"{style}\" vertex=\"1\" parent=\"{parent}\"{collapsed}{state}>\n\
                  <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"{other}\n\
-                 </mxCell>\n",
+                 </mxCell>{end}\n",
             b.x, b.y, b.w, b.h
         ));
     }
@@ -1324,12 +1327,14 @@ pub(crate) fn canonical_page(
             .to_node
             .map(|(nid, _)| format!(" target=\"n{nid}\""))
             .unwrap_or_default();
-        out.push_str(&format!("        <mxCell id=\"e{}\" value=\"", edge.id));
         if edge.html_label.is_some() {
             edge_style = edge_style.replace("html=0;", "html=1;");
         }
-        escape_xml_attr(edge.html_label.as_deref().unwrap_or(&edge.label), &mut out);
-        out.push_str("\" style=\"");
+        out.push_str("        ");
+        let key = format!("e{}", edge.id);
+        let value = edge.html_label.as_deref().unwrap_or(&edge.label);
+        let end = open_cell(&key, Some(value), edge.data.as_deref(), &mut out);
+        out.push_str(" style=\"");
         escape_xml_attr(&edge_style, &mut out);
         out.push_str(&format!(
             "\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}{state}>\n\
@@ -1366,18 +1371,20 @@ pub(crate) fn canonical_page(
             }
             out.push_str("          </Array>\n");
         }
-        out.push_str("        </mxGeometry>\n        </mxCell>\n");
+        out.push_str(&format!("        </mxGeometry>\n        </mxCell>{end}\n"));
         for label in &edge.labels {
-            out.push_str(&format!("        <mxCell id=\"l{}\" value=\"", label.id));
-            escape_xml_attr(label.html.as_deref().unwrap_or(&label.text), &mut out);
-            out.push_str("\" style=\"");
+            out.push_str("        ");
+            let key = format!("l{}", label.id);
+            let value = label.html.as_deref().unwrap_or(&label.text);
+            let end = open_cell(&key, Some(value), label.data.as_deref(), &mut out);
+            out.push_str(" style=\"");
             escape_xml_attr(&label.style, &mut out);
             let size = |name: &str, v: Option<f32>| {
                 v.map_or_else(String::new, |v| format!(" {name}=\"{v}\""))
             };
             out.push_str(&format!(
                 "\" vertex=\"1\" connectable=\"0\" parent=\"e{}\">\n\
-                 <mxGeometry{}{}{} relative=\"1\" as=\"geometry\">\n{}</mxGeometry>\n</mxCell>\n",
+                 <mxGeometry{}{}{} relative=\"1\" as=\"geometry\">\n{}</mxGeometry>\n</mxCell>{end}\n",
                 edge.id,
                 place_attrs(&label.place),
                 size("width", label.size.0),
@@ -1389,6 +1396,44 @@ pub(crate) fn canonical_page(
     out.push_str("      </root>\n    </mxGraphModel>\n  </diagram>\n");
     Ok(out)
 }
+/// Begin a cell with this name and label, up to its other attributes. Names and
+/// values stand in an element around it. What is returned closes that one.
+fn open_cell(
+    key: &str,
+    value: Option<&str>,
+    data: Option<&crate::edit::CellData>,
+    out: &mut String,
+) -> &'static str {
+    let set = |out: &mut String, name: &str, value: &str| {
+        out.push(' ');
+        out.push_str(name);
+        out.push_str("=\"");
+        escape_xml_attr(value, out);
+        out.push('"');
+    };
+    let Some(data) = data else {
+        out.push_str("<mxCell");
+        set(out, "id", key);
+        if let Some(value) = value {
+            set(out, "value", value);
+        }
+        return "";
+    };
+    out.push_str("<object");
+    if let Some(value) = value {
+        set(out, "label", value);
+    }
+    if data.fills {
+        set(out, "placeholders", "1");
+    }
+    for (name, value) in &data.entries {
+        set(out, name, value);
+    }
+    set(out, "id", key);
+    out.push_str("><mxCell");
+    "</object>"
+}
+
 /// The place of a label along a connector, unless it is the middle.
 fn place_attrs(place: &crate::edit::Place) -> String {
     let mut out = String::new();
@@ -1458,7 +1503,8 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     ensure!(!session.pages().is_empty(), "diagram has no pages");
     let mut out = String::with_capacity(2048);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    session.around.open(session.pages().len(), &mut out)?;
+    let vars = session.vars.as_deref();
+    session.around.open(session.pages().len(), vars, &mut out)?;
     for (p_idx, page) in session.pages().iter().enumerate() {
         let mut diagram = String::new();
         let generated = canonical_page(page, p_idx, true)?;
@@ -1493,7 +1539,7 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
             }
         }
     }
-    crate::formats::parse_cached(out.as_bytes(), None, &labels)
+    crate::formats::parse_cached(out.as_bytes(), None, &labels, &Default::default())
         .context("serialized .drawio exceeds reader compatibility limits")?;
     Ok(out)
 }

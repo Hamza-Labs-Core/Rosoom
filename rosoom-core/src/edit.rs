@@ -738,7 +738,7 @@ pub struct DiagramNode {
     pub group_id: Option<u64>,
     pub art: Option<crate::SvgTree>,
     pub(crate) picture: Option<std::sync::Arc<crate::embedded::Picture>>,
-    pub cloud_style: Option<std::sync::Arc<str>>,
+    pub cloud_style: Option<CloudStyle>,
     pub frame: Option<bool>,
     pub layer: usize,
     pub radius: Option<f32>,
@@ -746,6 +746,34 @@ pub struct DiagramNode {
     /// The color of the lines below the title, for the dark page on screen.
     /// No file says it.
     pub subtitle_color: Option<Color>,
+    /// Its names and values, if it has any.
+    pub(crate) data: Option<std::sync::Arc<CellData>>,
+}
+
+/// The draw.io style of a logo or sign. One pointer wide, as few shapes have
+/// one and every step of a move looks at every shape.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudStyle(std::sync::Arc<std::sync::Arc<str>>);
+impl From<std::sync::Arc<str>> for CloudStyle {
+    fn from(style: std::sync::Arc<str>) -> Self {
+        Self(std::sync::Arc::new(style))
+    }
+}
+impl From<String> for CloudStyle {
+    fn from(style: String) -> Self {
+        std::sync::Arc::<str>::from(style).into()
+    }
+}
+impl From<&str> for CloudStyle {
+    fn from(style: &str) -> Self {
+        std::sync::Arc::<str>::from(style).into()
+    }
+}
+impl std::ops::Deref for CloudStyle {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Editable connector edge between two ports or explicit terminal coordinates.
@@ -821,6 +849,7 @@ pub struct DiagramEdge {
     /// It is locked, or in something that is.
     pub locked: bool,
     pub state: CellState,
+    pub(crate) data: Option<std::sync::Arc<CellData>>,
 }
 
 /// A named drawing layer inside a [`DiagramSession`].
@@ -847,6 +876,7 @@ pub struct DiagramPage {
     pub nodes: Vec<DiagramNode>,
     pub edges: Vec<DiagramEdge>,
     pub layers: Vec<Layer>,
+    pub(crate) data: Option<std::sync::Arc<CellData>>,
 }
 
 #[derive(Clone, Debug)]
@@ -856,6 +886,7 @@ enum Change {
     // Structural edits have their own full snapshots. By the time this
     // change is replayed both indices refer to the original node again.
     Node(usize, usize, Box<DiagramNode>),
+    Data(Box<data::DataSwap>),
 }
 
 /// Positions are sufficient for moved nodes. Retain only edges whose
@@ -902,6 +933,9 @@ struct Snapshot {
 pub struct DiagramSession {
     pages: Vec<DiagramPage>,
     pub(crate) around: crate::preserve::Around,
+    /// The values of the file once they were changed.
+    pub(crate) vars: Option<std::sync::Arc<crate::placeholders::Vars>>,
+    shown: crate::placeholders::Shown,
     next_id: u64,
     revision: u64,
     next_revision: u64,
@@ -934,8 +968,11 @@ impl DiagramSession {
                 }],
                 nodes: Vec::new(),
                 edges: Vec::new(),
+                data: None,
             }],
             around: Default::default(),
+            vars: None,
+            shown: Default::default(),
             next_id: 2,
             revision: 0,
             next_revision: 1,
@@ -954,6 +991,8 @@ impl DiagramSession {
         Self {
             pages: vec![page],
             around: Default::default(),
+            vars: None,
+            shown: Default::default(),
             next_id: u64::MAX / 2,
             revision: 0,
             next_revision: 1,
@@ -1105,6 +1144,7 @@ impl DiagramSession {
                 std::mem::swap(node.as_mut(), &mut self.pages[*page].nodes[*index]);
                 node.history_size()
             }
+            Change::Data(data) => data.swap(&mut self.pages, &mut self.vars),
         };
         let to = if redo {
             &mut self.undo_stack
@@ -1213,6 +1253,7 @@ impl DiagramSession {
             }],
             nodes: Vec::new(),
             edges: Vec::new(),
+            data: None,
         });
         Ok(idx)
     }
@@ -1343,7 +1384,8 @@ impl DiagramSession {
             let node = self.pages[page].nodes.last_mut().unwrap();
             node.art = Some(art);
             node.headline = false;
-            node.cloud_style = Some(crate::cloud::portable_style(&icon.style, Some(&icon.light)));
+            let style = crate::cloud::portable_style(&icon.style, Some(&icon.light));
+            node.cloud_style = Some(style.into());
             return Ok(id);
         }
         let style = row
@@ -1646,7 +1688,7 @@ impl DiagramSession {
             &file.name,
         )?;
         let n = self.pages[page].nodes.last_mut().unwrap();
-        n.cloud_style = Some(style);
+        n.cloud_style = Some(style.into());
         n.set_local(image);
         Ok(id)
     }
@@ -1666,7 +1708,7 @@ impl DiagramSession {
         }
         for n in self.pages.iter_mut().flat_map(|page| &mut page.nodes) {
             if let Some((image, style)) = n.file_key().and_then(|key| loaded.get(key)) {
-                n.cloud_style = Some(style.clone());
+                n.cloud_style = Some(style.clone().into());
                 n.set_local(image.clone());
             }
         }
@@ -1703,13 +1745,15 @@ impl DiagramSession {
                 }
                 if let Some(art) = set.lookup_variant(raw, dark) {
                     n.rotation_deg = 0.;
-                    n.cloud_style = Some(crate::cloud::portable_style(raw, set.artwork(raw, dark)));
+                    let style = crate::cloud::portable_style(raw, set.artwork(raw, dark));
+                    n.cloud_style = Some(style.into());
                     n.art = Some(art);
                     n.picture = None;
                 } else if let Some(png) = set.lookup_png(raw, dark) {
                     n.rotation_deg = 0.;
                     n.art = None;
-                    n.cloud_style = Some(crate::cloud::inline_art(raw, "png", png.data()));
+                    let style = crate::cloud::inline_art(raw, "png", png.data());
+                    n.cloud_style = Some(style.into());
                     n.picture = Some(png.0);
                 }
             }
@@ -1934,7 +1978,8 @@ impl DiagramSession {
         )?;
         let node = self.pages[page].nodes.last_mut().unwrap();
         node.headline = false;
-        node.cloud_style = Some(crate::cloud::portable_style(&icon.style, Some(&icon.light)));
+        let style = crate::cloud::portable_style(&icon.style, Some(&icon.light));
+        node.cloud_style = Some(style.into());
         node.art = Some(art);
         node.rtl = Some(ar && icon.ar != icon.en);
         Ok(id)
@@ -2682,57 +2727,6 @@ impl DiagramSession {
             doc.pages.push(self.shown_page(i).lower()?);
         }
         Ok(doc)
-    }
-
-    /// Page `index` as people see it, with the values its `%name%` placeholders
-    /// stand for. Draw and export this one, and edit and save the page itself.
-    pub fn shown_page(&self, index: usize) -> Cow<'_, DiagramPage> {
-        self.shown_page_with(index, None)
-    }
-
-    /// Does the label of this shape have `%name%` placeholders?
-    pub fn has_values(&self, index: usize, id: u64) -> bool {
-        let fields = self.pages[index].origin.fields();
-        fields.is_some_and(|f| f.has(&format!("n{id}")))
-    }
-
-    /// [`Self::shown_page`], but with the label of the shape `raw` as it is written.
-    pub fn shown_page_with(&self, index: usize, raw: Option<u64>) -> Cow<'_, DiagramPage> {
-        let page = &self.pages[index];
-        let mut shown = Cow::Borrowed(page);
-        let Some(fields) = page.origin.fields() else {
-            return shown;
-        };
-        let place = crate::placeholders::Page::new(
-            &page.name,
-            index + 1,
-            self.pages.len(),
-            self.around.vars(),
-        );
-        for (i, node) in page.nodes.iter().enumerate() {
-            if raw == Some(node.id) {
-                continue;
-            }
-            let label = node.html_label.as_deref().unwrap_or(&node.label);
-            if let Some(filled) = fields.fill(&format!("n{}", node.id), label, &place) {
-                let node = &mut shown.to_mut().nodes[i];
-                let html = node.html_label.is_some();
-                let (label, runs) = crate::formats::drawio::content(&filled, html);
-                (node.label, node.runs) = (label, runs.into());
-                node.html_label = html.then(|| filled.into());
-            }
-        }
-        for (i, edge) in page.edges.iter().enumerate() {
-            let label = edge.html_label.as_deref().unwrap_or(&edge.label);
-            if let Some(filled) = fields.fill(&format!("e{}", edge.id), label, &place) {
-                let edge = &mut shown.to_mut().edges[i];
-                let html = edge.html_label.is_some();
-                let (label, runs) = crate::formats::drawio::content(&filled, html);
-                (edge.label, edge.runs) = (label, runs.into());
-                edge.html_label = html.then(|| filled.into());
-            }
-        }
-        shown
     }
 
     /// The file asks to be opened for reading.
@@ -3991,6 +3985,7 @@ fn approx_pages_bytes(pages: &[DiagramPage]) -> usize {
                             + e.text_len()
                             + e.labels.len() * 160
                             + e.waypoints.len() * 8
+                            + e.data.as_deref().map_or(0, CellData::bytes)
                     })
                     .fold(0usize, usize::saturating_add)
         })
@@ -4054,6 +4049,7 @@ impl DiagramNode {
             radius: (kind == NodeKind::RoundedRect).then_some(10.),
             headline: true,
             subtitle_color: None,
+            data: None,
         }
     }
 
@@ -4252,6 +4248,7 @@ impl DiagramNode {
             + self.source_style.len()
             + self.html_label.as_deref().map_or(0, str::len)
             + self.cloud_style.as_deref().map_or(0, str::len)
+            + self.data.as_deref().map_or(0, CellData::bytes)
     }
 
     pub(crate) fn frame_symbol(&self) -> &'static str {
@@ -4387,6 +4384,17 @@ impl DiagramNode {
 mod tests {
     use super::*;
 
+    /// Every step of a move looks at every shape. At 256 bytes they share a
+    /// quarter of the cache, and moving things in a group took a third longer.
+    #[test]
+    fn a_shape_stays_small() {
+        let size = std::mem::size_of::<DiagramNode>();
+        assert!(
+            size <= 248,
+            "{size} bytes: put rare things behind a pointer"
+        );
+    }
+
     #[test]
     fn diagram_session_nodes_port_connectors_align_zorder_and_undo_redo() {
         let mut s = DiagramSession::new_blank(1200.0, 800.0).unwrap();
@@ -4448,6 +4456,7 @@ mod tests {
 mod arrange;
 mod caption;
 mod connect;
+mod data;
 pub(crate) mod lane;
 pub(crate) mod links;
 mod look;
@@ -4472,6 +4481,7 @@ pub(crate) use connect::{
 };
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
+pub use data::{BadData, CellData, DataChange};
 pub use lane::{PoolPart, PoolText, new_pool_size};
 pub use look::{Look, Restyle};
 pub use next::Next;

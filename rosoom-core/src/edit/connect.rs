@@ -980,6 +980,7 @@ impl DiagramPage {
                 .collect(),
             edges,
             layers: self.layers.clone(),
+            data: None,
         };
         resolve_as_seen(&small, None, false, Some(own))
             .into_iter()
@@ -1055,6 +1056,7 @@ impl DiagramPage {
             extra: None,
             locked: false,
             state: CellState::default(),
+            data: None,
         }
     }
 

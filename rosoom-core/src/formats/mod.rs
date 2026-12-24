@@ -13,8 +13,9 @@ mod visio;
 mod weight;
 const MAX: usize = 8 * 1024 * 1024;
 pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
+pub(crate) const XML_TOO_LARGE: &str = "XML too large";
 fn xml(s: &str) -> Result<Xml<'_>> {
-    ensure!(s.len() <= XML_LIMIT, "XML too large");
+    ensure!(s.len() <= XML_LIMIT, XML_TOO_LARGE);
     parse_xml(s)
 }
 fn document_xml(s: &str) -> Result<Xml<'_>> {
@@ -25,7 +26,7 @@ fn document_xml(s: &str) -> Result<Xml<'_>> {
     let d = parse_xml(s)?;
     ensure!(
         matches!(tag(d.root_element()), "mxfile" | "mxGraphModel"),
-        "XML too large"
+        XML_TOO_LARGE
     );
     // Only the encoded image bytes are exempt from the structural XML budget.
     let pictures: usize = d
@@ -51,7 +52,7 @@ fn document_xml(s: &str) -> Result<Xml<'_>> {
         .sum();
     ensure!(
         s.len().saturating_sub(pictures + compressed) <= XML_LIMIT,
-        "XML too large"
+        XML_TOO_LARGE
     );
     Ok(d)
 }
@@ -211,13 +212,19 @@ pub fn parse(bytes: &[u8]) -> Result<Document> {
     parse_impl(bytes, None)
 }
 
+/// [`parse`], with what a label shows for the name of the file and the time.
+pub fn parse_as(bytes: &[u8], shown: &crate::Shown) -> Result<Document> {
+    parse_cached(bytes, None, &HashMap::new(), shown)
+}
+
 fn parse_impl(bytes: &[u8], fonts: Option<&svg::SvgFonts>) -> Result<Document> {
-    parse_cached(bytes, fonts, &HashMap::new())
+    parse_cached(bytes, fonts, &HashMap::new(), &Default::default())
 }
 pub(crate) fn parse_cached(
     bytes: &[u8],
     fonts: Option<&svg::SvgFonts>,
     cache: &HashMap<&str, &str>,
+    shown: &crate::Shown,
 ) -> Result<Document> {
     ensure!(
         bytes.len() <= crate::MAX_DOCUMENT_BYTES,
@@ -244,12 +251,12 @@ pub(crate) fn parse_cached(
         match tag(root) {
             "svg" => {
                 if let Some(content) = field(root, "content") {
-                    drawio::load(&mut d, xml(content)?.root_element())?
+                    drawio::load(&mut d, xml(content)?.root_element(), shown)?
                 } else {
                     svg::load(&mut d, s, root, fonts)?
                 }
             }
-            "mxfile" | "mxGraphModel" => drawio::load_cached(&mut d, root, cache)?,
+            "mxfile" | "mxGraphModel" => drawio::load_cached(&mut d, root, cache, shown)?,
             "sp" | "cxnSp" | "spPr" | "prstGeom" | "grpSp" | "wsDr" | "spTree" | "pic" => {
                 office::drawing(&mut d, root)?
             }

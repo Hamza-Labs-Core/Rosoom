@@ -329,6 +329,24 @@ fn view_only_and_open_in_english() {
 #[path = "support/vsdx.rs"]
 mod vsdx;
 
+/// How light the middle of a picture is, from 0 to 255: without the outer 22%
+/// on each side, as the website measures it.
+fn middle_light(path: &Path) -> f64 {
+    let picture = rosoom_render::sk::Pixmap::load_png(path).unwrap();
+    let part = |size: u32, by: f64| (f64::from(size) * by) as u32;
+    let (w, h) = (picture.width(), picture.height());
+    let (mut sum, mut count) = (0., 0.);
+    for y in part(h, 0.22)..part(h, 0.78) {
+        for x in part(w, 0.22)..part(w, 0.78) {
+            let c = picture.pixel(x, y).unwrap();
+            let [r, g, b] = [c.red(), c.green(), c.blue()].map(f64::from);
+            sum += 0.299 * r + 0.587 * g + 0.114 * b;
+            count += 1.;
+        }
+    }
+    sum / count
+}
+
 #[test]
 #[ignore = "writes PNG files; set ROSOOM_SHOTS"]
 fn visio_drawings() {
@@ -338,9 +356,27 @@ fn visio_drawings() {
     let dir = Path::new(&dir);
     std::fs::create_dir_all(dir).unwrap();
     init_renderer();
-    for (locale, rtl, name) in [("ar", true, "الطلبات.vsdx"), ("en", false, "Orders.vsdx")] {
+    let photo = vsdx::photo();
+    for (locale, rtl, name, picture, bytes) in [
+        ("ar", true, "الطلبات.vsdx", "", vsdx::sample(true, &photo)),
+        ("en", false, "Orders.vsdx", "", vsdx::sample(false, &photo)),
+        (
+            "ar",
+            true,
+            "شبكة المكتب.vsdx",
+            "network-",
+            vsdx::network(true),
+        ),
+        (
+            "en",
+            false,
+            "Office network.vsdx",
+            "network-",
+            vsdx::network(false),
+        ),
+    ] {
         let file = dir.join(name);
-        std::fs::write(&file, vsdx::sample(rtl, &vsdx::photo())).unwrap();
+        std::fs::write(&file, bytes).unwrap();
         let ui = editor(Some(&file)).unwrap();
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
@@ -350,7 +386,15 @@ fn visio_drawings() {
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
-            save(&ui, &dir.join(format!("editor-visio-{locale}-{theme}.png")));
+            let picture = format!("editor-visio-{picture}{locale}-{theme}");
+            save(&ui, &dir.join(format!("{picture}.png")));
+            if picture.contains("network") {
+                // What the website asks of its pictures.
+                let light = middle_light(&dir.join(format!("{picture}@2x.png")));
+                println!("{picture}: {light:.1}");
+                let fits = if dark { light < 100. } else { light > 190. };
+                assert!(fits, "{picture}: {light:.1}");
+            }
         }
         ui.hide().unwrap();
         std::fs::remove_file(file).unwrap();
@@ -1663,6 +1707,29 @@ fn style_states() {
             find("Apply", "تطبيق").invoke_accessible_default_action();
             assert!(ui.get_style_open() && ui.get_style_problem().contains("strokeWidth=wide"));
             shot("problem");
+            find("Cancel", "إلغاء").invoke_accessible_default_action();
+
+            ui.invoke_command(Command::EditData);
+            let data = if rtl {
+                [
+                    ("المالك", "سارة"),
+                    ("رقم_الجهاز", "SN-2048"),
+                    ("الملاحظات", "يُراجع كل ثلاثة أشهر\nمع فريق الصيانة"),
+                ]
+            } else {
+                [
+                    ("owner", "Sara"),
+                    ("serial", "SN-2048"),
+                    ("notes", "Checked every three months\nwith the service team"),
+                ]
+            };
+            let rows = data.map(|(name, value)| rosoom_slint::DataRow {
+                name: name.into(),
+                value: value.into(),
+            });
+            ui.set_data_shape(slint::ModelRc::new(slint::VecModel::from(rows.to_vec())));
+            ui.set_data_fills(true);
+            shot("data");
             ui.hide().unwrap();
         }
     }
