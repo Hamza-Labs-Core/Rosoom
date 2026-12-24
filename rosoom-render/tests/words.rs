@@ -108,6 +108,48 @@ fn each_paragraph_stands_at_its_own_side() {
 }
 
 #[test]
+fn underlined_words_of_two_sizes_have_a_line_each() {
+    let under = |size: Option<f32>| {
+        let run = |range, size, color| rosoom_core::label::Run {
+            range,
+            size,
+            color: Some(color),
+            ..Default::default()
+        };
+        let label = TextBox {
+            bounds: Box2::new(0., 0., 300., 100.),
+            text: "Order today".into(),
+            size: 40.,
+            underline: true,
+            runs: vec![
+                run(0..6, None, [200, 0, 0, 255]),
+                run(
+                    6..11,
+                    size,
+                    [if size.is_some() { 0 } else { 200 }, 0, 0, 255],
+                ),
+            ],
+            ..Default::default()
+        };
+        let items = rosoom_render::TextEngine::layout(&rosoom_render::LocalText, &label).unwrap();
+        let lines = items.iter().filter_map(|item| match item {
+            Item::Shape(s) if s.path.bounds().height() < 3. => {
+                Some((s.path.bounds(), s.fill.clone()))
+            }
+            _ => None,
+        });
+        lines.collect::<Vec<_>>()
+    };
+    let lines = under(Some(20.));
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!((lines[0].0.height() - 2.4).abs() < 0.01, "{lines:?}");
+    assert!((lines[1].0.height() - 1.2).abs() < 0.01, "{lines:?}");
+    assert!((lines[0].0.right() - lines[1].0.left()).abs() < 0.5);
+    assert_ne!(lines[0].1, lines[1].1);
+    assert_eq!(under(None).len(), 1);
+}
+
+#[test]
 fn a_long_label_of_a_line_is_not_cut() {
     for (text, style) in [
         ("ERmandOne / ERzeroToMany and more", ""),

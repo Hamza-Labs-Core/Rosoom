@@ -79,6 +79,35 @@ impl TextBox {
         self.drawn().sizes.iter().sum::<f32>() * 1.3
     }
 
+    /// Make room for all its lines, from where they are anchored: what its
+    /// file shows outside the box is not left out. A line that was as wide as
+    /// the box before it was rounded is not broken either.
+    pub(crate) fn fit_lines(&mut self) {
+        let over = self.natural().width - self.content_box().w;
+        if !self.no_wrap && over > 0. && over <= 1. {
+            self.bounds.x -= over / 2. + 0.01;
+            self.bounds.w += over + 0.02;
+        }
+        let room = self.content_box().h;
+        let mut tall = self.clone();
+        tall.bounds.h = 100000.;
+        let sizes = tall.drawn().sizes;
+        // As many lines as `shaped_lines` allows.
+        let runs = self.runs.iter().map(|r| r.size.unwrap_or(self.size));
+        let least = runs.reduce(f32::min).unwrap_or(self.size);
+        let shown = (room / (least * 1.3)).ceil().max(1.);
+        if room > 0. && sizes.len() as f32 <= shown {
+            return;
+        }
+        let more = (sizes.iter().sum::<f32>() * 1.3 - room).max(0.);
+        self.bounds.h += more;
+        self.bounds.y -= match self.anchor {
+            Anchor::Top => 0.,
+            Anchor::Middle => more / 2.,
+            Anchor::Bottom => more,
+        };
+    }
+
     /// The highest and the lowest place of its letters.
     pub(crate) fn letters_reach(&self) -> (f32, f32) {
         let drawn = self.drawn();

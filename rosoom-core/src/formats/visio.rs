@@ -707,7 +707,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         if sheet.lost_master {
             self.state.name(Part::Master, sheet.name);
         }
-        if !self.state.plain && self.book.lacks_color(&sheet) {
+        if !self.state.plain && self.book.lacks_color(&sheet, &mut self.state.work) {
             self.state.plain = true;
             self.state.name(Part::Theme, "");
         }
@@ -1315,6 +1315,9 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             label.insets = [0.; 4];
         }
         label.bounds = bounds;
+        // Its letters are measured, up to three times.
+        self.state.work += label.text.len() * 3;
+        label.fit_lines();
         if let Some(line) = line {
             let b = crate::edit::letters(&label, false);
             let mut corners = [

@@ -447,7 +447,7 @@ impl<'a, 'b> Book<'a, 'b> {
     }
 
     /// Whether a color that is seen is left to a theme that does not have it.
-    pub fn lacks_color(&self, sheet: &Sheet<'a, 'b>) -> bool {
+    pub fn lacks_color(&self, sheet: &Sheet<'a, 'b>, work: &mut usize) -> bool {
         if !sheet.scope.has_colors() {
             return false;
         }
@@ -458,9 +458,10 @@ impl<'a, 'b> Book<'a, 'b> {
             self.drawn_fill(sheet, &lacks).is_some() && lacks.get()
         };
         let line = sheet.has_geometry() || sheet.cells.contains_key("BeginX");
-        let text = || {
+        let mut text = || {
             let content = sheet.text.map(|text| written(text, 4096));
             content.is_some_and(|content| {
+                *work += content.seen + content.letters.len() * 16;
                 let mut rows = rows(&content.letters, content.text.len());
                 rows.any(|(range, row)| {
                     !content.text[range].trim().is_empty()

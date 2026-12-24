@@ -733,7 +733,101 @@ fn damaged_marks_in_a_text_only_lose_their_look() {
     assert!(label.text.len() >= 4_000);
     assert_eq!((label.runs.len(), label.paragraphs.len()), (128, 128));
     assert_eq!(label.runs[127].range.end, label.text.len());
-    label.shaped_lines().unwrap();
+    if has_fonts() {
+        label.shaped_lines().unwrap();
+    }
+}
+
+/// Not in the tests for the web, where the host gives them.
+fn has_fonts() -> bool {
+    let text = TextBox {
+        bounds: Box2::new(0., 0., 100., 100.),
+        text: "a".into(),
+        ..Default::default()
+    };
+    text.shaped_lines().is_ok()
+}
+fn assert_whole(label: &TextBox, count: usize) {
+    let lines = label.shaped_lines().unwrap();
+    let last = lines.last().unwrap();
+    assert_eq!(lines.len(), count, "{label:?}");
+    assert!(last.range.end == label.text.len() && !last.truncated);
+}
+
+#[test]
+fn a_text_that_is_higher_than_its_box_keeps_its_last_word() {
+    if !has_fonts() {
+        return;
+    }
+    let look = cells(&[("Font", "Arial"), ("Size", "0.138889")]);
+    let margins = ["LeftMargin", "TopMargin", "RightMargin", "BottomMargin"];
+    let label = |margin: &str, more: &[(&str, &str)]| {
+        let room = cells(&margins.map(|m| (m, margin))) + &cells(more);
+        let xml = shape(
+            "ID='1' Type='Shape'",
+            (5., 5.),
+            (1.05, 0.25),
+            &format!(
+                "{room}<Section N='Character'><Row IX='0'>{look}</Row></Section><Text>Check the stock</Text>"
+            ),
+        );
+        let items = items(&page(&xml));
+        words(&items)[0].clone()
+    };
+    // The box is from 468 to 492. It grows from where the text stands.
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} {b}");
+    let middle = label("0.0556", &[]);
+    assert_whole(&middle, 2);
+    near(middle.bounds.center().1, 480.);
+    let top = label("0.0556", &[("VerticalAlign", "0")]);
+    assert_whole(&top, 2);
+    near(top.bounds.y, 468.);
+    let bottom = label("0.0556", &[("VerticalAlign", "2")]);
+    assert_whole(&bottom, 2);
+    near(bottom.bounds.y + bottom.bounds.h, 492.);
+    let turned = label("0.0556", &[("VerticalAlign", "0"), ("TxtAngle", "1")]);
+    assert_whole(&turned, 2);
+    near(turned.bounds.y, 0.);
+    // Margins that leave no room at all.
+    let tight = label("0.0556", &[("TopMargin", "0.2"), ("BottomMargin", "0.2")]);
+    assert_whole(&tight, 2);
+    // With room for it, the box stays as it is.
+    near(label("0", &[]).bounds.h, 24.);
+}
+
+#[test]
+fn the_label_of_a_line_that_just_fits_is_not_broken() {
+    if !has_fonts() {
+        return;
+    }
+    let label = |width: f32| {
+        let (wide, high) = (format!("{width:.3}"), "0.181");
+        let more = cells(&[
+            ("BeginX", "3"),
+            ("BeginY", "5"),
+            ("EndX", "7"),
+            ("EndY", "5"),
+            ("TxtWidth", &wide),
+            ("TxtHeight", high),
+        ]);
+        let look = cells(&[("Font", "Arial"), ("Size", "0.138889")]);
+        let xml = shape(
+            "ID='1' Type='Shape'",
+            (5., 5.),
+            (4., 0.),
+            &format!(
+                "{more}<Section N='Character'><Row IX='0'>{look}</Row></Section><Text>Check the stock</Text>"
+            ),
+        );
+        let items = items(&page(&xml));
+        words(&items)[0].clone()
+    };
+    let width = label(3.).shaped_lines().unwrap()[0].width;
+    // A little too narrow, as after rounding, and much too narrow.
+    let near = label(width / 96. - 0.002);
+    assert_whole(&near, 1);
+    assert!((near.bounds.center().0 - 480.).abs() < 0.1, "{near:?}");
+    assert_whole(&label(width / 96. - 0.1), 2);
 }
 
 #[test]

@@ -4,7 +4,7 @@ Rosoom does not have these features in this version.
 
 - **Save as another file type.** Saving writes `.drawio` only. SVG and PNG are for export. See [Open and save](02-open-and-save.md).
 - **Edit or save a view-only drawing.** SVG files, Visio drawings and some `.drawio` files open to look at only. See [A file opens view only](11-fix-problems.md#a-file-opens-view-only).
-- **Show everything in a Visio drawing.** Hatch patterns, square gradients and some arrowheads look simpler than in Visio. Text shows without bullets, indents, spacing between paragraphs, raised or lowered letters, and lines through words, and justified text is not stretched. Shadows and other effects are not shown. Pictures in EMF or WMF format, objects of other programs and ink are not shown.
+- **Show everything in a Visio drawing.** Hatch patterns, square gradients and some arrowheads look simpler than in Visio. Text shows without bullets, indents, spacing between paragraphs, raised or lowered letters, and lines through words. Justified text is not stretched, and text that Visio shows in capitals only by its format appears as it was typed: "ORDER" can show as "Order". Shadows and other effects are not shown. Pictures in EMF or WMF format, objects of other programs and ink are not shown.
 - **Open FODG files** (`.fodg`). The **Open** dialog does not offer them.
 - **Open a file larger than 80 MB, or make more than 64 pages.**
 - **Rename or reorder pages.** You can add and delete them.
