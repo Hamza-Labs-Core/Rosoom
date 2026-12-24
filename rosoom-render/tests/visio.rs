@@ -195,6 +195,13 @@ fn shadows_do_not_cost_a_page_its_shapes() {
     let beside = pix.pixel(58, 58).unwrap();
     let away = pix.pixel(2, 2).unwrap();
     assert!(beside != away, "{beside:?} {away:?}");
+
+    // Many that are not in the view take no room from it.
+    let far = Item::Shadow(vec![boxed([900., 900., 48., 48.], black(128))]);
+    let mut items = vec![far; 30_000];
+    items.extend(page.items.clone());
+    let same = render(&sheet(items), 64, 64, &LocalText).unwrap();
+    assert!(same.data() == pix.data());
 }
 
 /// Counts what is drawn on paper.
@@ -204,6 +211,8 @@ struct Paper {
     fills: Vec<Ink>,
     lines: Vec<(Ink, Pen)>,
     pictures: usize,
+    /// All that was filled, and all that was drawn with a pen.
+    paths: Vec<(sk::Path, Option<Pen>)>,
 }
 impl Surface for Paper {
     fn push_transform(&mut self, _: sk::Transform) {
@@ -218,10 +227,12 @@ impl Surface for Paper {
     fn pop(&mut self) {
         self.open -= 1;
     }
-    fn fill(&mut self, _: &sk::Path, ink: &Ink, _: bool) {
+    fn fill(&mut self, path: &sk::Path, ink: &Ink, _: bool) {
+        self.paths.push((path.clone(), None));
         self.fills.push(ink.clone());
     }
-    fn stroke(&mut self, _: &sk::Path, ink: &Ink, pen: &Pen) {
+    fn stroke(&mut self, path: &sk::Path, ink: &Ink, pen: &Pen) {
+        self.paths.push((path.clone(), Some(pen.clone())));
         self.lines.push((ink.clone(), pen.clone()));
     }
     fn text(&mut self, _: &str, _: &Line, _: f32, _: f32, _: &dyn Fn(&Glyph) -> (Color, f32)) {}
@@ -260,4 +271,101 @@ fn a_hatch_and_a_shadow_are_lines_and_shapes_on_paper() {
     let shadow = Item::Shadow(vec![boxed([12., 12., 48., 48.], Fill::Solid(gray))]);
     let paper = draw(vec![shadow, boxed([8., 8., 48., 48.], Fill::Solid(SAND))]);
     assert_eq!(paper.fills, [Ink::Solid(gray), Ink::Solid(SAND)]);
+}
+
+const VIEW: Option<Box2> = Some(Box2 {
+    x: 0.,
+    y: 0.,
+    w: 64.,
+    h: 64.,
+});
+/// Larger than the page on all sides.
+fn wide(tile: [u8; 8], more: f32) -> Item {
+    let fill = Fill::Hatch {
+        foreground: RED,
+        background: SAND,
+        tile,
+    };
+    boxed([-more, -more, 2. * more, 2. * more], fill)
+}
+
+#[test]
+fn many_large_hatches_do_not_fill_the_paper() {
+    for tile in [rosoom_core::hatch::FALLING, TILE] {
+        for (more, view) in [(30_000., VIEW), (900., None)] {
+            let mut paper = Paper::default();
+            let page = sheet(vec![wide(tile, more); 3_000]);
+            assert!(!draw_page(&page, view, &mut paper, &|| false).unwrap());
+            let points = paper.paths.iter().map(|(path, _)| path.points().len());
+            let points: usize = points.sum();
+            // Four for a line, and the outline of each shape at most twice.
+            assert!(points < 65_536 * 4 + 3_000 * 10, "{points} points");
+            // The first ones have their lines, the last ones have one color.
+            assert!(paper.fills.contains(&Ink::Solid(SAND)));
+            let mean = rosoom_core::hatch::mean(RED, SAND, &tile);
+            assert_eq!(paper.fills.last(), Some(&Ink::Solid(mean)));
+        }
+    }
+    // It can be stopped inside a page.
+    let asked = std::cell::Cell::new(0);
+    let stop = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 3
+    };
+    let page = sheet(vec![wide(TILE, 900.)]);
+    let mut paper = Paper::default();
+    assert!(draw_page(&page, VIEW, &mut paper, &stop).is_err());
+    assert!(paper.open == 0 && paper.lines.len() < 8);
+}
+
+#[test]
+fn a_hatch_that_ends_at_the_sheet_has_the_same_lines() {
+    // What a hatch looks like on the page, and the points that it takes.
+    let picture = |tile, there: sk::Transform, view| {
+        let group = Item::Group {
+            opacity: 1.,
+            transform: there,
+            clip: None,
+            items: vec![wide(tile, 1_000.)],
+        };
+        let mut paper = Paper::default();
+        draw_page(&sheet(vec![group]), view, &mut paper, &|| false).unwrap();
+        let mut pix = sk::Pixmap::new(64, 64).unwrap();
+        let mut paint = sk::Paint::default();
+        paint.set_color_rgba8(0, 0, 0, 255);
+        // The first one is the background.
+        for (path, pen) in &paper.paths[1..] {
+            match pen {
+                None => pix.fill_path(path, &paint, sk::FillRule::Winding, there, None),
+                Some(pen) => {
+                    let stroke = sk::Stroke {
+                        width: pen.width,
+                        dash: sk::StrokeDash::new(pen.dash.clone(), pen.dash_offset),
+                        ..Default::default()
+                    };
+                    pix.stroke_path(path, &paint, &stroke, there, None);
+                }
+            }
+        }
+        let points = paper.paths.iter().map(|(path, _)| path.points().len());
+        (pix, points.sum::<usize>())
+    };
+    let turned = sk::Transform::from_rotate(30.).pre_translate(130., -70.);
+    for there in [
+        sk::Transform::from_translate(-333., 205.),
+        sk::Transform::from_scale(1.5, 1.5).pre_translate(21., -400.),
+        turned,
+    ] {
+        for tile in [rosoom_core::hatch::FALLING, TILE] {
+            let (cut, few) = picture(tile, there, VIEW);
+            let (whole, many) = picture(tile, there, None);
+            assert!(few * 3 < many, "{few} of {many} points");
+            let ink = whole.pixels().iter().filter(|p| p.alpha() > 128).count();
+            assert!(ink > 100, "nothing to compare: {ink}");
+            let pairs = cut.pixels().iter().zip(whole.pixels());
+            let off = pairs.filter(|(a, b)| a.alpha().abs_diff(b.alpha()) > 48);
+            let off = off.count();
+            assert!(off < 40, "{off} pixels differ");
+        }
+    }
 }

@@ -90,14 +90,18 @@ pub fn draw_page(
         cancel,
         // Room for the arrowheads, which reach over the end of their line.
         view: view.and_then(|v| box_rect(v)?.outset(64., 64.)),
+        hatches: HATCHES,
         partial: false,
     };
     walker.items(&page.items, Transform::identity(), 0)?;
+    ensure!(!cancel(), "cancelled");
     Ok(walker.partial)
 }
 
-/// A pattern or a dash with more parts than this is not worth its file size.
+/// A line with more dashes than this is not worth its file size.
 const PARTS: f32 = 16384.;
+/// The lines that all hatches of a page have together.
+const HATCHES: f32 = 65536.;
 /// The edge of the picture that a repeated picture is put together to.
 const BLOCK: u32 = 1024;
 
@@ -105,6 +109,8 @@ struct Walker<'a> {
     on: &'a mut dyn Surface,
     cancel: &'a dyn Fn() -> bool,
     view: Option<sk::Rect>,
+    /// How many of [`HATCHES`] are left.
+    hatches: f32,
     partial: bool,
 }
 
@@ -132,7 +138,9 @@ impl Walker<'_> {
 
     fn item(&mut self, item: &Item, tr: Transform, depth: u8) -> Result<()> {
         match item {
-            Item::Shape(s) => self.shape(&s.path, s.fill.as_ref(), s.stroke.as_ref(), s.rule),
+            Item::Shape(s) => {
+                self.shape(&s.path, s.fill.as_ref(), s.stroke.as_ref(), s.rule, tr);
+            }
             Item::Connector { points, stroke } => self.connector(points, stroke)?,
             Item::Text(t) => self.text(t),
             Item::Shadow(items) => {
@@ -159,7 +167,7 @@ impl Walker<'_> {
                     tile: rosoom_core::hatch::FALLING,
                 };
                 for s in preset("rect", *bounds, &[])? {
-                    self.shape(&s.path, Some(&hatch), s.stroke.as_ref(), s.rule);
+                    self.shape(&s.path, Some(&hatch), s.stroke.as_ref(), s.rule, tr);
                 }
             }
             Item::Group {
@@ -278,9 +286,10 @@ impl Walker<'_> {
         fill: Option<&Fill>,
         stroke: Option<&Stroke>,
         rule: rosoom_core::FillRule,
+        tr: Transform,
     ) {
         if let Some(fill) = fill {
-            self.fill(path, fill, rule == rosoom_core::FillRule::EvenOdd);
+            self.fill(path, fill, rule == rosoom_core::FillRule::EvenOdd, tr);
         }
         let Some(s) = stroke else { return };
         if !valid(s) {
@@ -311,7 +320,15 @@ impl Walker<'_> {
         }
     }
 
-    fn fill(&mut self, path: &Path, fill: &Fill, even_odd: bool) {
+    /// The part of an area that can be seen on the sheet.
+    fn on_sheet(&self, area: sk::Rect, tr: Transform) -> Option<sk::Rect> {
+        let Some(view) = self.view else {
+            return Some(area);
+        };
+        area.intersect(&view.transform(tr.invert()?)?)
+    }
+
+    fn fill(&mut self, path: &Path, fill: &Fill, even_odd: bool, tr: Transform) {
         let b = path.bounds();
         // A straight line has no inside.
         if b.width() == 0. || b.height() == 0. {
@@ -344,12 +361,16 @@ impl Walker<'_> {
                 background,
                 tile,
             } => {
-                let Some(lines) = hatch::lines(tile, b, PARTS) else {
-                    // From so far away it is one color.
+                let Some(area) = self.on_sheet(b, tr) else {
+                    return;
+                };
+                let Some((lines, count)) = hatch::lines(tile, area, self.hatches) else {
+                    // From so far away, or after so many others, it is one color.
                     let mean = rosoom_core::hatch::mean(*foreground, *background, tile);
                     self.on.fill(path, &Ink::Solid(mean), even_odd);
                     return;
                 };
+                self.hatches -= count;
                 self.on.fill(path, &Ink::Solid(*background), even_odd);
                 let ink = Ink::Solid(*foreground);
                 self.on.push_clip(path, even_odd);
@@ -357,6 +378,10 @@ impl Walker<'_> {
                     hatch::Lines::Bars(bars) => self.on.fill(&bars, &ink, false),
                     hatch::Lines::Dashes(list) => {
                         for hatch::Dashes { path, width, dash } in list {
+                            // The page ends with an error then.
+                            if (self.cancel)() {
+                                break;
+                            }
                             self.on
                                 .stroke(&path, &ink, &Pen::new(width).dashed(&dash, 0.));
                         }

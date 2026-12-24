@@ -447,6 +447,8 @@ pub enum Part {
     Theme,
     /// The other shapes of a page that has too many.
     Rest,
+    /// The other shadows of a page, or of a file, that has too many.
+    Shadows,
 }
 
 /// Resolve a DrawingML prstGeom into paintable layers. Adjustments use raw

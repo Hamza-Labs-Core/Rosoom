@@ -2,9 +2,12 @@
 //! Hatch patterns, as pixels for the screen and as lines for paper.
 use super::*;
 use rosoom_core::hatch::{Tile, is_set, mean, over};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The largest number of pixels on the screen for one of a tile.
 const LARGE: f32 = 16.;
+/// So many dashes are as much work as one line on paper.
+const DASHES: f32 = 32.;
 
 /// How a hatch is painted where a page pixel is this many pixels wide.
 pub(super) enum Look {
@@ -12,7 +15,40 @@ pub(super) enum Look {
     Mean(Color),
     /// The tile, so many times as large, and whether its pixels fall on those of
     /// the screen.
-    Tile(Pixmap, f32, bool),
+    Tile(Arc<Pixmap>, f32, bool),
+}
+
+/// Colors, tile and how many times as large.
+type Key = (Color, Color, Tile, u32);
+/// The last pictures of tiles. A page is drawn again and again, on a thread
+/// of its own each time, and many of its shapes have the same hatch.
+static KEPT: Mutex<Vec<(Key, Arc<Pixmap>)>> = Mutex::new(Vec::new());
+/// Together these are at most 4 MB.
+const KEPT_MOST: usize = 64;
+
+fn picture(key: Key) -> Option<Arc<Pixmap>> {
+    let kept = || KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, pix)) = kept().iter().find(|(other, _)| *other == key) {
+        return Some(pix.clone());
+    }
+    let (front, back, tile, times) = key;
+    let mut pix = Pixmap::new(8 * times, 8 * times)?;
+    let [set, clear] = [over(front, back), back].map(|c| rgba(c).premultiply().to_color_u8());
+    for (at, pixel) in (0u32..).zip(pix.pixels_mut()) {
+        let (x, y) = (at % (8 * times) / times, at / (8 * times) / times);
+        *pixel = if is_set(&tile, x as usize, y as usize) {
+            set
+        } else {
+            clear
+        };
+    }
+    let pix = Arc::new(pix);
+    let mut kept = kept();
+    if kept.len() >= KEPT_MOST {
+        kept.remove(0);
+    }
+    kept.push((key, pix.clone()));
+    Some(pix)
 }
 
 pub(super) fn look(front: Color, back: Color, tile: &Tile, scale: f32) -> Option<Look> {
@@ -22,18 +58,8 @@ pub(super) fn look(front: Color, back: Color, tile: &Tile, scale: f32) -> Option
     let whole = scale.round();
     let exact = scale > LARGE || (scale - whole).abs() < 0.02;
     let times = if exact { whole } else { scale.ceil() }.clamp(1., LARGE);
-    let times = times as u32;
-    let mut pix = Pixmap::new(8 * times, 8 * times)?;
-    let [set, clear] = [over(front, back), back].map(|c| rgba(c).premultiply().to_color_u8());
-    for (at, pixel) in (0u32..).zip(pix.pixels_mut()) {
-        let (x, y) = (at % (8 * times) / times, at / (8 * times) / times);
-        *pixel = if is_set(tile, x as usize, y as usize) {
-            set
-        } else {
-            clear
-        };
-    }
-    Some(Look::Tile(pix, times as f32, exact))
+    let pix = picture((front, back, *tile, times as u32))?;
+    Some(Look::Tile(pix, times, exact))
 }
 
 /// Lines with one pen. A dash begins where each of them begins.
@@ -61,8 +87,9 @@ fn parts(set: impl Fn(usize) -> bool) -> Vec<(usize, usize)> {
     begins.map(|at| (at, long(at))).collect()
 }
 
-/// `None` when that takes more than `most` lines, or there is nothing to draw.
-pub(super) fn lines(tile: &Tile, area: sk::Rect, most: f32) -> Option<Lines> {
+/// With how many lines that takes. `None` when these are more than `most`, or
+/// there is nothing to draw.
+pub(super) fn lines(tile: &Tile, area: sk::Rect, most: f32) -> Option<(Lines, f32)> {
     let set = |x: usize, y: usize| is_set(tile, x, y);
     let every = |check: &dyn Fn(usize, usize) -> bool| (0..64).all(|i| check(i % 8, i / 8));
     let row = |y: usize| (0..8).all(|x| set(x, y));
@@ -92,44 +119,13 @@ pub(super) fn lines(tile: &Tile, area: sk::Rect, most: f32) -> Option<Lines> {
 
     // Bands between two lines, by where they begin and end, and by the rule for
     // where a line is at the top and at the bottom of the area.
-    let mut path = PathBuilder::new();
-    let mut left_over = most;
+    let mut all = vec![];
     let mut bands = |list: Vec<(usize, usize)>, shift: f32, from: f32, to: f32, kind: Band| {
         for (begin, long) in list {
             let (begin, long) = (begin as f32 + shift, long as f32);
             let first = ((from - begin - long) / 8.).floor();
             let last = ((to - begin) / 8.).ceil();
-            left_over -= last - first;
-            if left_over.is_nan() || left_over < 0. {
-                return;
-            }
-            for i in first as i32..=last as i32 {
-                let a = begin + i as f32 * 8.;
-                let b = a + long;
-                // All go around the same way, so where two of them meet there
-                // is no hole.
-                let corners = match kind {
-                    Band::Row => [(left, a), (right, a), (right, b), (left, b)],
-                    Band::Column => [(a, top), (b, top), (b, bottom), (a, bottom)],
-                    Band::Falling => [
-                        (a + top, top),
-                        (b + top, top),
-                        (b + bottom, bottom),
-                        (a + bottom, bottom),
-                    ],
-                    Band::Rising => [
-                        (a - top, top),
-                        (b - top, top),
-                        (b - bottom, bottom),
-                        (a - bottom, bottom),
-                    ],
-                };
-                path.move_to(corners[0].0, corners[0].1);
-                for (x, y) in &corners[1..] {
-                    path.line_to(*x, *y);
-                }
-                path.close();
-            }
+            all.push((begin, long, first, last, kind));
         }
     };
     bands(parts(row), 0., top, bottom, Band::Row);
@@ -143,10 +139,45 @@ pub(super) fn lines(tile: &Tile, area: sk::Rect, most: f32) -> Option<Lines> {
         let (from, to) = (left + top, right + bottom);
         bands(parts(rising), 0.5, from, to, Band::Rising);
     }
-    if left_over.is_nan() || left_over < 0. {
+    // Nothing is built before it is known to fit.
+    let count: f32 = all
+        .iter()
+        .map(|(_, _, first, last, _)| last - first + 1.)
+        .sum();
+    if count.is_nan() || count > most {
         return None;
     }
-    path.finish().map(Lines::Bars)
+    let mut path = PathBuilder::new();
+    for (begin, long, first, last, kind) in all {
+        for i in first as i32..=last as i32 {
+            let a = begin + i as f32 * 8.;
+            let b = a + long;
+            // All go around the same way, so where two of them meet there is
+            // no hole.
+            let corners = match kind {
+                Band::Row => [(left, a), (right, a), (right, b), (left, b)],
+                Band::Column => [(a, top), (b, top), (b, bottom), (a, bottom)],
+                Band::Falling => [
+                    (a + top, top),
+                    (b + top, top),
+                    (b + bottom, bottom),
+                    (a + bottom, bottom),
+                ],
+                Band::Rising => [
+                    (a - top, top),
+                    (b - top, top),
+                    (b - bottom, bottom),
+                    (a - bottom, bottom),
+                ],
+            };
+            path.move_to(corners[0].0, corners[0].1);
+            for (x, y) in &corners[1..] {
+                path.line_to(*x, *y);
+            }
+            path.close();
+        }
+    }
+    Some((Lines::Bars(path.finish()?), count))
 }
 
 #[derive(Clone, Copy)]
@@ -158,10 +189,11 @@ enum Band {
 }
 
 /// Each row of the tile as a dashed line. Rows that are the same are one line.
-fn dashes(tile: &Tile, area: sk::Rect, most: f32) -> Option<Lines> {
-    let rows = area.height() / 8. + 2.;
+fn dashes(tile: &Tile, area: sk::Rect, most: f32) -> Option<(Lines, f32)> {
+    let rows = (area.height() / 8. + 2.).ceil();
     let first = (area.top() / 8.).floor() - 1.;
     let mut out = vec![];
+    let mut count = 0.;
     let mut done = 0;
     while done < 8 {
         let long = tile[done..]
@@ -178,12 +210,14 @@ fn dashes(tile: &Tile, area: sk::Rect, most: f32) -> Option<Lines> {
             if row[0].1 == 8 {
                 dash.clear();
             }
-            if rows * (out.len() + 1) as f32 > most {
+            let across = (area.width() / 8. + 1.) * row.len() as f32;
+            count += (rows + 1.) * (1. + across / DASHES);
+            if count.is_nan() || count > most {
                 return None;
             }
             let x = begin as f32 + ((area.left() - begin as f32) / 8.).floor() * 8.;
             let mut path = PathBuilder::new();
-            for i in 0..=rows.ceil() as i32 {
+            for i in 0..=rows as i32 {
                 let y = (first + i as f32) * 8. + done as f32 + long as f32 / 2.;
                 path.move_to(x, y);
                 path.line_to(area.right() + 1., y);
@@ -196,7 +230,7 @@ fn dashes(tile: &Tile, area: sk::Rect, most: f32) -> Option<Lines> {
         }
         done += long;
     }
-    (!out.is_empty()).then_some(Lines::Dashes(out))
+    (!out.is_empty()).then_some((Lines::Dashes(out), count))
 }
 
 #[cfg(test)]
@@ -216,7 +250,7 @@ mod tests {
                 ..Default::default()
             };
             paint.set_color(rgba([0, 0, 0, 255]));
-            match lines(&tile, area, 16384.).unwrap() {
+            match lines(&tile, area, 16384.).unwrap().0 {
                 Lines::Bars(path) => {
                     pix.fill_path(&path, &paint, FillRule::Winding, there, None);
                 }
@@ -262,6 +296,25 @@ mod tests {
         assert!(lines(&FALLING, area, 10.).is_none());
         assert!(lines(&[0; 8], area, 16384.).is_none());
         assert!(lines(&[0x55; 8], area, 16384.).is_some());
+        // Dashes count too, 32 of them as one line.
+        let dots = [0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA];
+        let (_, count) = lines(&dots, area, 16384.).unwrap();
+        assert!((2_000. ..4_000.).contains(&count), "{count}");
+        assert!(lines(&dots, area, count - 1.).is_none());
+    }
+
+    #[test]
+    fn the_pictures_of_tiles_are_kept_up_to_a_limit() {
+        let one = ([1, 2, 3, 255], [4, 5, 6, 255], FALLING, 2);
+        let first = picture(one).unwrap();
+        assert!(Arc::ptr_eq(&first, &picture(one).unwrap()));
+        for red in 0..=255 {
+            picture(([red, 2, 3, 255], [7, 8, 9, 255], FALLING, 1)).unwrap();
+        }
+        assert!(KEPT.lock().unwrap().len() <= KEPT_MOST);
+        let again = picture(one).unwrap();
+        assert!(!Arc::ptr_eq(&first, &again));
+        assert_eq!(first.data(), again.data());
     }
 
     #[test]

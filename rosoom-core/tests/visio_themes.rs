@@ -624,14 +624,19 @@ fn a_shadow_comes_from_the_look_of_the_theme() {
         "ShapeShdwBlur",
     ]
     .map(|name| (name, "Themed"));
-    let items = |theme: &str, matrix: &str| {
+    let look = |theme: &str, matrix: &str, own: &[(&str, &str)]| {
         let quick = [
             ("QuickStyleShadowColor", "2"),
             ("QuickStyleEffectsMatrix", matrix),
         ];
-        let doc = with_theme(theme, &[&themed[..], &quick].concat(), "");
+        let themed = themed.iter().copied();
+        let themed: Vec<_> = themed
+            .filter(|(name, _)| own.iter().all(|(other, _)| name != other))
+            .collect();
+        let doc = with_theme(theme, &[&themed[..], &quick, own].concat(), "");
         doc.pages[0].items.clone()
     };
+    let items = |theme: &str, matrix: &str| look(theme, matrix, &[]);
     // The first choice of the variant is this look too.
     for matrix in ["1", "100"] {
         let all = items(&theme, matrix);
@@ -648,6 +653,21 @@ fn a_shadow_comes_from_the_look_of_the_theme() {
     }
     assert_eq!(items(&theme, "2").len(), 1);
     assert_eq!(items(&theme, "0").len(), 1);
+    // A shape can have one of its own and leave the other to the theme.
+    let [r, g, b, _] = BLUE;
+    for (own, color) in [
+        (("ShdwForegnd", "#102030"), [0x10, 0x20, 0x30, 64]),
+        (("ShdwForegndTrans", "0.2"), [r, g, b, 204]),
+    ] {
+        let all = look(&theme, "1", &[own]);
+        let Item::Shadow(layers) = &all[0] else {
+            panic!("{own:?}: {all:?}")
+        };
+        let Item::Shape(layer) = &layers[0] else {
+            panic!("{own:?}: {layers:?}")
+        };
+        assert_eq!(layer.fill, Some(Fill::Solid(color)), "{own:?}");
+    }
     // A theme that says nothing about shadows.
     let other = THEME.replace("Cambria", "Georgia");
     assert_eq!(items(&other, "1").len(), 1);

@@ -153,6 +153,22 @@ fn with_areas() -> String {
     xml
 }
 
+/// 2,000 shapes with a hatch, close together.
+fn with_hatches() -> String {
+    let px = |v: usize| v * 9525;
+    let shapes: String = (0..2000)
+        .map(|i| {
+            let (x, y) = (px(i % 50 * 28 + 10), px(i / 50 * 22 + 10));
+            format!(
+                "<sp><spPr><xfrm><off x='{x}' y='{y}'/><ext cx='{}' cy='{}'/></xfrm><prstGeom prst='rect'/><pattFill/><ln><noFill/></ln></spPr></sp>",
+                px(24),
+                px(18)
+            )
+        })
+        .collect();
+    format!("<wsDr>{shapes}</wsDr>")
+}
+
 #[test]
 #[ignore = "measures time; run by tools/speed/compare.py"]
 fn everyday_actions_in_a_large_drawing() {
@@ -233,5 +249,16 @@ fn everyday_actions_in_a_large_drawing() {
         ui.show().unwrap();
         println!("speed move-{name} {:.3}", moves(&ui, 998.));
     }
+    // A drawing that is only shown is drawn away from the window, so this is
+    // the drawing alone.
+    let hatches = rosoom_core::parse(with_hatches().as_bytes()).unwrap();
+    let frame = best(10, || {
+        let there = rosoom_core::Transform::identity();
+        let start = Instant::now();
+        let text = &rosoom_render::LocalText;
+        rosoom_render::viewport(&hatches.pages[0], 1440, 900, there, text).unwrap();
+        ms(start)
+    });
+    println!("speed frame-hatches {frame:.3}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

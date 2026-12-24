@@ -61,6 +61,10 @@ impl Reader<'_, '_, '_> {
     /// Put the shadow of what was drawn since `start` behind it.
     pub(super) fn shade(&mut self, start: usize, shadow: &Shadow) {
         if self.state.shades >= SHADES {
+            let items = &self.state.items[start..];
+            if !self.state.unshaded && items.iter().any(casts) {
+                self.say_unshaded();
+            }
             return;
         }
         let [r, g, b, alpha] = shadow.color;
@@ -76,6 +80,7 @@ impl Reader<'_, '_, '_> {
         let count = if soft { SOFT } else { 1 };
         let cost = self.state.shade_cost + cost * count;
         if cost > SHADE_COST {
+            self.say_unshaded();
             return;
         }
 
@@ -84,29 +89,21 @@ impl Reader<'_, '_, '_> {
         let scale = shadow.cast.scale;
         let scale = if scale > 0. { scale.min(2.) as f32 } else { 1. };
         let middle = ((left + right) / 2., (top + bottom) / 2.);
+        let there = Transform::from_translate(middle.0 + x as f32, middle.1 - y as f32)
+            .pre_scale(scale, scale)
+            .pre_translate(-middle.0, -middle.1);
         let layer = |at: usize| {
             // Half of the soft edge is inside the outline.
-            let more = if soft {
-                blur * (0.5 - at as f32 / (SOFT - 1) as f32)
+            let parts = if soft {
+                let more = blur * (0.5 - at as f32 / (SOFT - 1) as f32);
+                parts.iter().filter_map(|part| wider(part, more)).collect()
             } else {
-                0.
+                parts.clone()
             };
-            let wider = |size: f32| {
-                let good = size > 1.;
-                scale
-                    * if good {
-                        ((size + 2. * more) / size).max(0.)
-                    } else {
-                        1.
-                    }
-            };
-            let there = Transform::from_translate(middle.0 + x as f32, middle.1 - y as f32)
-                .pre_scale(wider(right - left), wider(bottom - top))
-                .pre_translate(-middle.0, -middle.1);
             // Each adds as much as the others where all lie over each other, and
             // together they have the color of the shadow.
             let step = f32::from(alpha) / 255. / count as f32;
-            one(&parts, there, step / (1. - step * at as f32))
+            one(parts, there, step / (1. - step * at as f32))
         };
         let layers: Vec<Item> = (0..count).filter_map(layer).collect();
         if !layers.is_empty() {
@@ -115,15 +112,65 @@ impl Reader<'_, '_, '_> {
             self.state.items.insert(start, Item::Shadow(layers));
         }
     }
+
+    fn say_unshaded(&mut self) {
+        if !self.state.unshaded {
+            self.state.unshaded = true;
+            self.state.name(Part::Shadows, "");
+        }
+    }
+}
+
+fn casts(item: &Item) -> bool {
+    matches!(item, Item::Shape(_) | Item::Connector { .. })
+}
+
+/// A part whose sides are so much farther out, or nothing when none is left.
+fn wider(part: &Item, more: f32) -> Option<Item> {
+    let [left, top, right, bottom] = bounds(std::slice::from_ref(part))?;
+    let by = |size: f32| {
+        if size > 1. {
+            (size + 2. * more) / size
+        } else {
+            1.
+        }
+    };
+    let (x, y) = (by(right - left), by(bottom - top));
+    if x <= 0. || y <= 0. {
+        return None;
+    }
+    let middle = ((left + right) / 2., (top + bottom) / 2.);
+    let grow = Transform::from_translate(middle.0, middle.1)
+        .pre_scale(x, y)
+        .pre_translate(-middle.0, -middle.1);
+    Some(match part {
+        Item::Shape(shape) => Item::Shape(Shape {
+            path: shape.path.clone().transform(grow)?,
+            ..shape.clone()
+        }),
+        Item::Connector { points, stroke } => {
+            let place = |(px, py): &(f32, f32)| {
+                (
+                    middle.0 + (px - middle.0) * x,
+                    middle.1 + (py - middle.1) * y,
+                )
+            };
+            Item::Connector {
+                points: points.iter().map(place).collect(),
+                stroke: stroke.clone(),
+            }
+        }
+        other => other.clone(),
+    })
 }
 
 /// All parts together, so that none is seen through another one.
-fn one(parts: &[Item], there: Transform, opacity: f32) -> Option<Item> {
+fn one(parts: Vec<Item>, there: Transform, opacity: f32) -> Option<Item> {
     // A width of nothing cannot be turned back.
-    if there.sx <= 0. || there.sy <= 0. {
+    if parts.is_empty() || there.sx <= 0. || there.sy <= 0. {
         return None;
     }
-    if let [Item::Shape(shape)] = parts
+    if let [Item::Shape(shape)] = &parts[..]
         && let Some(Fill::Solid([r, g, b, _])) = shape.fill
     {
         let alpha = (opacity * 255.).round() as u8;
@@ -137,7 +184,7 @@ fn one(parts: &[Item], there: Transform, opacity: f32) -> Option<Item> {
         opacity,
         transform: there,
         clip: None,
-        items: parts.to_vec(),
+        items: parts,
     })
 }
 

@@ -192,6 +192,8 @@ struct State {
     full: bool,
     /// It was said that this page lacks colors of a theme.
     plain: bool,
+    /// It was said that this page lacks shadows.
+    unshaded: bool,
     page: usize,
     items: Vec<Item>,
     /// How many of them are shadows, and what all shadows of the file took.
@@ -204,7 +206,7 @@ impl State {
         self.items.len() - self.shades
     }
     fn name(&mut self, part: Part, name: &str) {
-        if self.unshown.len() < NAMED || part == Part::Rest {
+        if self.unshown.len() < NAMED || matches!(part, Part::Rest | Part::Shadows) {
             self.unshown.push(Unshown {
                 page: self.page,
                 part,
@@ -585,7 +587,7 @@ fn draw(d: &mut Document, file: &File, left: &mut Left) -> Result<State> {
             continue;
         }
         state.page = count;
-        (state.full, state.plain) = (false, false);
+        (state.full, state.plain, state.unshaded) = (false, false, false);
         count += 1;
         let mut layers = vec![at];
         while let Some(next) = behind(&pages[layers[layers.len() - 1]])

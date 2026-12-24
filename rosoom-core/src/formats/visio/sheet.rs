@@ -707,7 +707,13 @@ impl<'a, 'b> Book<'a, 'b> {
             Some(quick?.color(shade.map(|shade| &shade.tone)))
         });
         let clear = self.clear(sheet, SHADE, "ShdwForegndTrans");
-        let color = thinned(color.unwrap_or([0, 0, 0, 255]), clear);
+        let mut color = thinned(color.unwrap_or([0, 0, 0, 255]), clear);
+        // One with a color of its own can still be as clear as the theme says.
+        if let Some(quick) = quick
+            && self.said(sheet, SHADE, "ShdwForegndTrans") == Some(THEMED)
+        {
+            color[3] = quick.color(shade.map(|shade| &shade.tone))[3];
+        }
         let blur = get("ShapeShdwBlur", |shade| shade.blur).unwrap_or(0.);
         (color[3] > 0).then_some(Shadow {
             color,

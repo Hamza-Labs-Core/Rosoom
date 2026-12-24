@@ -66,7 +66,8 @@ fn shadows_never_take_the_room_of_shapes() {
     // More shapes than shadows can be.
     let many: String = (0..2_500).map(|id| put(id, 2)).collect();
     let (d, state, _) = read_file(&page(&many).write());
-    assert_eq!(d.unshown, []);
+    // It is said once that some are missing.
+    assert_eq!((d.unshown.len(), count(&d, &Part::Shadows)), (1, 1));
     assert_eq!(shades(&d.pages[0]), shade::SHADES);
     assert_eq!(d.pages[0].items.len(), 2_500 + shade::SHADES);
     assert!(state.shade_cost <= shade::SHADE_COST);
@@ -76,7 +77,7 @@ fn shadows_never_take_the_room_of_shapes() {
         .map(|id| shape(&format!("ID='{id}' Master='1'"), (5., 5.), (2., 1.), ""))
         .collect();
     let (d, state, _) = read_file(&page(&large).master(1, &put(1, 10_000)).write());
-    assert_eq!(d.unshown, []);
+    assert_eq!((d.unshown.len(), count(&d, &Part::Shadows)), (1, 1));
     let count = shades(&d.pages[0]);
     assert_eq!(d.pages[0].items.len(), 45 + count);
     assert!((10..45).contains(&count), "{count} shadows");

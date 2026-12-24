@@ -1243,6 +1243,21 @@ fn a_group_has_one_shadow_for_all_that_is_in_it() {
         panic!("not together")
     };
     assert!((opacity - 0.5).abs() < 0.01 && items.len() == 2);
+    // A soft edge is as wide around each of them.
+    let soft = [SHADOW, &[("ShapeShdwBlur", "0.1")]].concat();
+    let (_, items) = count(&soft, &[]);
+    let layers = shadow(&items[0]);
+    assert_eq!(layers.len(), 4);
+    for (at, more) in [(0, 0.05), (3, -0.05)] {
+        let Item::Group { items, .. } = &layers[at] else {
+            panic!("not together")
+        };
+        for (item, x) in items.iter().zip([4.25, 5.25]) {
+            let (left, top) = (x - more, 4.75 - more);
+            let (right, bottom) = (x + 0.5 + more, 5.25 + more);
+            assert_sides(item, [left, top, right, bottom]);
+        }
+    }
 
     assert_eq!(count(&[], SHADOW).0, "sxsx");
     let all = [SHADOW, &[("ShapeShdwShow", "2")]].concat();

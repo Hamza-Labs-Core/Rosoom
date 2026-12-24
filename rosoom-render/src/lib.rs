@@ -956,6 +956,11 @@ impl Painter<'_> {
         mask: Option<&Mask>,
         depth: u8,
     ) -> Result<()> {
+        // One outside of the view takes no room from the others.
+        let place = group_bounds(items, tr, depth + 1);
+        if place.is_none_or(|b| self.visible(b, 1.).is_none()) {
+            return Ok(());
+        }
         let partial = self.partial;
         let own = (self.budget, self.work);
         (self.budget, self.work) = self.spare;
@@ -1246,11 +1251,13 @@ impl Painter<'_> {
             .and_then(|s| sharp::snap_rect_transform(path, s.width, tr));
         let draw_tr = snapped.map_or(tr, |(t, _)| t);
         if let Some(f) = fill {
+            let place = path.bounds().transform(draw_tr);
             let tile = if let Fill::Hatch {
                 foreground,
                 background,
                 tile,
             } = f
+                && place.is_some_and(|b| self.visible(b, 1.).is_some())
             {
                 let area = draw_tr.sx * draw_tr.sy - draw_tr.kx * draw_tr.ky;
                 let look = hatch::look(*foreground, *background, tile, area.abs().sqrt());
@@ -1362,7 +1369,7 @@ impl Painter<'_> {
                                 (sk::FilterQuality::Bilinear, IMAGE)
                             };
                             paint.shader = sk::Pattern::new(
-                                pix.as_ref(),
+                                Pixmap::as_ref(pix),
                                 SpreadMode::Repeat,
                                 quality,
                                 1.,

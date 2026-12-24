@@ -1179,9 +1179,14 @@ fn line_places(text: &TextBox, t: Transform) -> Vec<(f32, f32)> {
 }
 
 /// Whether letters need the same there: the page, and the white shapes on it
-/// that are shown dark, both ask for light ones.
+/// that are shown dark, both ask for light ones. A light tint on the page does
+/// not, as black can be read on it.
 fn is_like(a: Seen, b: Seen) -> bool {
-    a == b || matches!((a, b), (Seen::Page(_), Seen::Page(_)))
+    let light_only = |under| contrast([0, 0, 0, 255], under) < TEXT_RATIO;
+    match (a, b) {
+        (Seen::Page(a), Seen::Page(b)) => a == b || light_only(a) && light_only(b),
+        _ => a == b,
+    }
 }
 
 /// What most lines of a text lie on. Its box can reach over other shapes, or
@@ -1201,13 +1206,14 @@ fn ground(text: &TextBox, t: Transform, painted: &Painted) -> Seen {
         let seen = painted.seen(place);
         match all.iter_mut().find(|(known, _)| is_like(*known, seen)) {
             Some((known, count)) => {
-                *count += 1;
-                // The lightest of them is the hardest for light letters.
+                // The lightest of them is the hardest for light letters. The
+                // middle alone is no line.
                 if let (Seen::Page(a), Seen::Page(b)) = (*known, seen)
-                    && contrast(look.ink, b) < contrast(look.ink, a)
+                    && (*count == 0 || contrast(look.ink, b) < contrast(look.ink, a))
                 {
                     *known = seen;
                 }
+                *count += 1;
             }
             None => all.push((seen, 1)),
         }
@@ -1970,20 +1976,24 @@ mod tests {
             seen
         }
 
-        /// A place on what most lines of a text lie on.
-        fn text_place(&self, text: &TextBox, t: Transform, look: Dark) -> (f32, f32) {
+        /// What most lines of a text lie on, how many these are, and the color
+        /// under every line that has one.
+        fn under_text(
+            &self,
+            text: &TextBox,
+            t: Transform,
+            look: Dark,
+        ) -> (Seen, usize, Vec<Color>) {
             let mut places = line_places(text, t);
             places.insert(0, moved(text.content_box().center(), t));
             let seen: Vec<_> = places.iter().map(|p| self.seen_at(*p, look)).collect();
-            // The page and a white shape that is shown dark need the same letters.
-            let lines = |at: &usize| {
-                let here = &seen[*at];
-                let same =
-                    |s: &&Seen| *s == here || matches!((s, here), (Seen::Page(_), Seen::Page(_)));
-                seen[1..].iter().filter(same).count()
-            };
-            let most = (0..places.len()).rev().max_by_key(lines);
-            places[most.unwrap_or(0)]
+            let lines = |at: &usize| seen[1..].iter().filter(|s| **s == seen[*at]).count();
+            let most = (0..places.len()).rev().max_by_key(lines).unwrap_or(0);
+            let colors = seen[1..].iter().filter_map(|s| match s {
+                Seen::Page(c) | Seen::Own(c) | Seen::Mixed(c) => Some(*c),
+                _ => None,
+            });
+            (seen[most], lines(&most), colors.collect())
         }
 
         fn file_fill(&mut self, place: Box2, fill: &Fill, look: Dark) {
@@ -2118,20 +2128,23 @@ mod tests {
                         self.read_line(&points, stroke.color, file.unwrap_or([0, 0, 0, 255]), look);
                     }
                     Item::Text(text) if !text.text.trim().is_empty() => {
-                        let place = self.text_place(text, t, look);
-                        let (Seen::Page(under) | Seen::Own(under) | Seen::Mixed(under)) =
-                            self.seen_at(place, look)
+                        let (seen, lines, all) = self.under_text(text, t, look);
+                        let (Seen::Page(under) | Seen::Own(under) | Seen::Mixed(under)) = seen
                         else {
                             continue;
                         };
                         self.texts += 1;
                         let runs = text.runs.iter().filter_map(|r| r.color);
-                        let on_own = matches!(self.seen_at(place, look), Seen::Own(_));
+                        let on_own = matches!(seen, Seen::Own(_));
                         for c in runs.chain([text.color]) {
                             if on_own && self.file.contains(&(text.text.clone(), c)) {
                                 continue;
                             }
-                            if ratio(c, under) < 4.5 {
+                            // Or it can be read in at least as many other lines.
+                            let good = |under: &&Color| ratio(c, **under) >= 4.5;
+                            if ratio(c, under) < 4.5
+                                && all.iter().filter(good).count() < lines.max(1)
+                            {
                                 self.faults
                                     .push(format!("text {:?} {c:?} on {under:?}", text.text));
                             }
@@ -2930,6 +2943,35 @@ mod tests {
             };
             for under in [look.paper, look.panel] {
                 assert!(contrast(text.color, under) >= 4.5, "{:?}", text.color);
+            }
+        }
+    }
+
+    #[test]
+    fn a_light_tint_under_one_line_does_not_decide_for_the_others() {
+        let text = TextBox {
+            text: "1\n2\n3\n4\n5".into(),
+            bounds: Box2::new(100., 100., 200., 300.),
+            anchor: Anchor::Top,
+            size: 16.,
+            color: [0, 0, 0, 255],
+            ..Default::default()
+        };
+        // White that is seen through, under the first line or under none of
+        // them but the middle of the box. The other lines are on the page.
+        for (top, alpha) in [(98., 102), (240., 102), (98., 127), (240., 60)] {
+            let tint = Some(Fill::Solid([255, 255, 255, alpha]));
+            let items = vec![
+                path_box([100., top, 200., 21.], tint, None),
+                Item::Text(text.clone()),
+            ];
+            for look in looks() {
+                let page = viewed_items(items.clone(), look);
+                let Item::Text(text) = &page.items[1] else {
+                    panic!("no text")
+                };
+                let seen = contrast(text.color, look.paper);
+                assert!(seen >= 4.5, "{top} {alpha}: {:?}", text.color);
             }
         }
     }
