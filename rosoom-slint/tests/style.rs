@@ -527,6 +527,35 @@ fn a_locked_shape_does_not_use_up_the_format_painter() {
 }
 
 #[test]
+fn a_connector_is_painted_at_the_border_of_a_locked_shape() {
+    let locked = FILE.replace(
+        r#"value="A" style="html=0;""#,
+        r#"value="A" style="html=0;locked=1;""#,
+    );
+    let hand = Hand::open(false, &locked);
+    let told = "Skipped 1 of the selected items: it is locked.";
+    hand.click(RED);
+    hand.tap("Format painter", 1);
+    hand.click(A);
+    assert_eq!(hand.0.get_error(), told);
+    // Enter says the same.
+    hand.0.set_error(Default::default());
+    hand.with(&[], Key::Return);
+    assert_eq!(
+        (hand.0.get_error().as_str(), hand.0.get_painting()),
+        (told, 1)
+    );
+    // The line leaves the shape at its right side.
+    assert_eq!(hand.pointer((455., 80.)), 3);
+    hand.click((455., 80.));
+    assert_eq!(
+        (hand.0.get_error().as_str(), hand.0.get_painting()),
+        ("", 0)
+    );
+    assert_eq!(hand.page().edges[0].stroke.width, 3.);
+}
+
+#[test]
 fn a_right_click_puts_the_brush_away_and_is_for_what_is_there() {
     let hand = Hand::new(false);
     hand.click(RED);
@@ -613,6 +642,11 @@ fn enter_says_that_the_style_was_given() {
             hand.with(&[], Key::Tab);
             assert!(!said());
             hand.with(&[], Key::Return);
+            assert!(said());
+            // It stays until the user goes on.
+            hand.0.invoke_refresh_view();
+            hand.pointer(RED);
+            wait(3000);
             assert!(said());
         }
     }

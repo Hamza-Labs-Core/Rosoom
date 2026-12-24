@@ -13,7 +13,11 @@ const SHELF_BYTES: u64 = 16 * 1024;
 /// After this time a style is no longer offered to a window without one.
 const KEEPS: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// When a file was written, and its size. The same means the same file.
+/// Two files written so close together can have the same time.
+const CLOSE: Duration = Duration::from_secs(5);
+
+/// When a file was written, and its size. The same means the same file, once
+/// it is not a new one.
 type Stamp = (SystemTime, u64);
 
 /// The copied style. It stays when another drawing opens in the window. The
@@ -23,8 +27,9 @@ struct Copied {
     style: Option<CellStyle>,
     /// Where the other windows find it, and look for theirs. Absent in tests.
     shelf: Option<PathBuf>,
-    /// The file that was there the last time. Another is from another window.
-    seen: Option<Stamp>,
+    /// The file that was there the last time, and the text in it. Another text
+    /// is from another window.
+    seen: Option<(Stamp, String)>,
 }
 
 thread_local! {static COPIED: RefCell<Copied> = RefCell::default();}
@@ -49,38 +54,50 @@ fn read_shelf(file: &Path) -> Option<String> {
 
 impl Copied {
     /// Take over what another window has copied since. The file is read only
-    /// when it is another one, as the folder can be a slow one.
+    /// when it is another one or a new one, as the folder can be a slow one.
     fn look(&mut self) {
         let Some(shelf) = &self.shelf else {
             return;
         };
-        let Some(now) = stamp(shelf).ok().filter(|now| self.seen != Some(*now)) else {
+        let Ok(now) = stamp(shelf) else {
             return;
         };
-        let old = now.0.elapsed().is_ok_and(|age| age > KEEPS);
-        if !old || self.style.is_some() {
-            // Not there for a moment: the next look finds it.
-            let Some(text) = read_shelf(shelf) else {
-                return;
-            };
-            if let Some(style) = CellStyle::from_text(&text) {
-                self.style = Some(style);
-            }
+        let age = now.0.elapsed();
+        // The clock of another computer can be a little ahead.
+        let new = age.as_ref().map_or_else(|e| e.duration(), |age| *age) < CLOSE;
+        if !new && self.seen.as_ref().is_some_and(|(then, _)| *then == now) {
+            return;
         }
-        self.seen = Some(now);
+        if self.style.is_none() && age.is_ok_and(|age| age > KEEPS) {
+            self.seen = Some((now, String::new()));
+            return;
+        }
+        // Not there for a moment: the next look finds it.
+        let Some(text) = read_shelf(shelf) else {
+            return;
+        };
+        if self.seen.as_ref().is_none_or(|(_, seen)| *seen != text)
+            && let Some(style) = CellStyle::from_text(&text)
+        {
+            self.style = Some(style);
+        }
+        self.seen = Some((now, text));
     }
 
     /// False when the other windows do not get it.
     fn put(&mut self, style: CellStyle) -> bool {
         let mut shared = true;
         if let Some(shelf) = &self.shelf {
-            self.seen = match style.to_text().and_then(|text| write_whole(shelf, &text)) {
+            let written = style
+                .to_text()
+                .and_then(|text| Ok((write_whole(shelf, &text)?, text)));
+            self.seen = match written {
                 Ok(new) => Some(new),
                 Err(error) => {
                     tracing::warn!(%error, "the copied style stays in this window");
                     shared = false;
                     // What is there is older than this one.
-                    stamp(shelf).ok()
+                    stamp(shelf).ok().zip(read_shelf(shelf))
                 }
             };
         }
@@ -179,8 +196,7 @@ impl Editor {
         ui.set_has_default_style(self.session.has_default_style());
         let brush = self.brush.as_ref();
         ui.set_painting(brush.map_or(0, |b| 1 + i32::from(b.stays)));
-        // Said once. Whatever comes next takes it away.
-        ui.set_style_given(self.style_given.take());
+        ui.set_style_given(self.style_given);
     }
 
     fn take_brush(&mut self, stays: bool) -> Result<()> {
@@ -237,11 +253,13 @@ impl Editor {
         if let Some(line) = across {
             return Some(Cell::Line(line));
         }
-        if let Some(id) = shape {
-            return Some(Cell::Shape(id));
+        let shape = shape.map(Cell::Shape);
+        if shape.is_some_and(|cell| !self.is_locked(cell)) {
+            return shape;
         }
-        let line = self.line_at(p, 8. / scale).map(|(id, _)| id);
-        line.map(Cell::Line)
+        // A connector close by is meant rather than a locked shape.
+        let line = self.line_at(p, 8. / scale).map(|(id, _)| Cell::Line(id));
+        line.or(shape)
     }
 
     fn is_locked(&self, cell: Cell) -> bool {
@@ -325,8 +343,22 @@ impl Editor {
                 None => self.take_brush(true)?,
             },
             Command::GiveStyle => {
-                let given = self.brush_cells(ui, &self.style_targets())?;
-                self.style_given.set(given);
+                let mut cells = self.style_targets();
+                if cells.is_empty() {
+                    // Something locked says that it is.
+                    let page = self.active();
+                    let line = |id: u64| page.edges.iter().any(|e| e.id == id);
+                    let fixed = self.cursor.fixed.iter();
+                    let cell = |id: &u64| {
+                        if line(*id) {
+                            Cell::Line(*id)
+                        } else {
+                            Cell::Shape(*id)
+                        }
+                    };
+                    cells = fixed.map(cell).collect();
+                }
+                self.style_given = self.brush_cells(ui, &cells)?;
             }
             Command::ClearStyle => {
                 let cells = self.style_targets();
@@ -450,6 +482,38 @@ mod tests {
         std::fs::write(b.shelf.as_ref().unwrap(), "not a style").unwrap();
         b.look();
         assert!(b.style.is_some());
+    }
+
+    #[test]
+    fn a_file_with_the_same_time_and_size_is_read_while_it_is_new() {
+        let dir = tempfile::tempdir().unwrap();
+        let [first, _] = styles();
+        let (mut a, mut b) = (shared(dir.path()), shared(dir.path()));
+        assert!(a.put(first.clone()));
+        b.look();
+        let one = first.to_text().unwrap();
+        let other = one.replace("shape 80 40", "shape 90 40");
+        assert!(one != other && one.len() == other.len());
+        let shelf = a.shelf.clone().unwrap();
+        let write = |text: &str, time: SystemTime| {
+            std::fs::write(&shelf, text).unwrap();
+            let file = std::fs::File::options().write(true).open(&shelf);
+            file.unwrap().set_modified(time).unwrap();
+        };
+        let text = |c: &Copied| c.style.as_ref().unwrap().to_text().unwrap();
+        let now = SystemTime::now();
+        write(&one, now);
+        b.look();
+        write(&other, now);
+        b.look();
+        assert_eq!(text(&b), other);
+        // Later it is the same file.
+        let before = now - Duration::from_secs(60);
+        write(&other, before);
+        b.look();
+        write(&one, before);
+        b.look();
+        assert_eq!(text(&b), other);
     }
 
     #[test]
