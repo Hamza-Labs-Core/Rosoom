@@ -1042,6 +1042,151 @@ fn entities(ar: bool) -> String {
     )
 }
 
+/// The orders of a shop: four tables that fill the page. In Arabic all is mirrored.
+fn shop_tables(ar: bool) -> String {
+    const WIDE: i32 = 230;
+    const PAGE: [i32; 2] = [628, 462];
+    let word = |en: &'static str, name: &'static str| if ar { name } else { en };
+    let mirror = |x: i32, width: i32, within: i32| if ar { within - x - width } else { x };
+    let align = if ar {
+        "right;spacingRight=6"
+    } else {
+        "left;spacingLeft=6"
+    };
+    let (int, text) = (word("integer", "عدد"), word("text", "نص"));
+    let (date, money) = (word("date", "تاريخ"), word("money", "مبلغ"));
+    let number = word("id", "المعرّف");
+    let mut cells = String::new();
+    for (id, title, [x, y], rows) in [
+        (
+            "customer",
+            word("Customer", "العميل"),
+            [22, 22],
+            [
+                ["PK", number, int],
+                ["", word("name", "الاسم"), text],
+                ["", word("email", "البريد"), text],
+                ["", word("city", "المدينة"), text],
+                ["", word("joined_at", "تاريخ التسجيل"), date],
+            ],
+        ),
+        (
+            "order",
+            word("Order", "الطلب"),
+            [348, 22],
+            [
+                ["PK", number, int],
+                ["FK", word("customer_id", "معرّف العميل"), int],
+                ["", word("placed_at", "وقت الطلب"), date],
+                ["", word("paid_at", "وقت الدفع"), date],
+                ["", word("total", "الإجمالي"), money],
+            ],
+        ),
+        (
+            "product",
+            word("Product", "المنتج"),
+            [22, 260],
+            [
+                ["PK", number, int],
+                ["", word("name", "الاسم"), text],
+                ["", word("color", "اللون"), text],
+                ["", word("price", "السعر"), money],
+                ["", word("in_stock", "المتوفر"), int],
+            ],
+        ),
+        (
+            "line",
+            word("Order line", "بند الطلب"),
+            [348, 260],
+            [
+                ["PK", number, int],
+                ["FK", word("order_id", "معرّف الطلب"), int],
+                ["FK", word("product_id", "معرّف المنتج"), int],
+                ["", word("amount", "الكمية"), int],
+                ["", word("price", "السعر"), money],
+            ],
+        ),
+    ] {
+        let x = mirror(x, WIDE, PAGE[0]);
+        cells += &format!(
+            r#"<mxCell id="{id}" value="{title}" style="shape=table;startSize=30;container=1;collapsible=1;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;html=1;whiteSpace=wrap;fillColor=#DAE8FC;strokeColor=#6C8EBF;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="{WIDE}" height="{}" as="geometry"/></mxCell>"#,
+            30 + 30 * rows.len()
+        );
+        for (r, row) in rows.iter().enumerate() {
+            let line = i32::from(r == 0);
+            cells += &format!(
+                r#"<mxCell id="{id}-{r}" value="" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom={line};html=1;" vertex="1" parent="{id}"><mxGeometry y="{}" width="{WIDE}" height="30" as="geometry"/></mxCell>"#,
+                30 + 30 * r
+            );
+            let mut parts: Vec<_> = row.iter().zip([40, 112, 78]).collect();
+            if ar {
+                parts.reverse();
+            }
+            let bold = if r == 0 { "fontStyle=5;" } else { "" };
+            let mut left = 0;
+            for (c, (text, width)) in parts.into_iter().enumerate() {
+                cells += &format!(
+                    r#"<mxCell id="{id}-{r}-{c}" value="{text}" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;align={align};overflow=hidden;whiteSpace=wrap;html=1;{bold}" vertex="1" parent="{id}-{r}"><mxGeometry x="{left}" width="{width}" height="30" as="geometry"/></mxCell>"#
+                );
+                left += width;
+            }
+        }
+    }
+    for (id, from, to, [exit, entry]) in [
+        ("1", "customer-0", "order-1", [1, 0]),
+        ("2", "order-0", "line-1", [1, 1]),
+        ("3", "product-0", "line-2", [1, 0]),
+    ] {
+        let (exit, entry) = (mirror(exit, 0, 1), mirror(entry, 0, 1));
+        // Between two left sides, the entity relation route turns into the tables.
+        let route = if ar && exit == entry {
+            "orthogonalEdgeStyle;rounded=1"
+        } else {
+            "entityRelationEdgeStyle"
+        };
+        cells += &format!(
+            r#"<mxCell id="e{id}" style="edgeStyle={route};fontSize=12;html=1;endArrow=ERzeroToMany;startArrow=ERmandOne;endFill=0;strokeColor=#6C8EBF;exitX={exit};exitY=0.5;exitDx=0;exitDy=0;entryX={entry};entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
+        );
+    }
+    let [width, height] = PAGE;
+    format!(
+        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="{width}" pageHeight="{height}"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+    )
+}
+
+/// The picture of database tables for the website.
+#[test]
+#[ignore = "writes the tables of a shop"]
+fn shop_table_pictures() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    let folder = std::env::temp_dir().join(format!("rosoom-shop-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    for (locale, rtl, name) in [
+        ("en", false, "Shop_orders.drawio"),
+        ("ar", true, "طلبات_المتجر.drawio"),
+    ] {
+        let file = folder.join(name);
+        std::fs::write(&file, shop_tables(rtl)).unwrap();
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(Some(&file)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            speak(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            save(&ui, &dir.join(format!("editor-{locale}-shop-{theme}.png")));
+            ui.hide().unwrap();
+        }
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// A process across three departments, with a step in each.
 fn process(ar: bool) -> String {
     use rosoom_core::{
