@@ -224,7 +224,7 @@ impl DiagramPage {
     fn holds(&self, n: &DiagramNode) -> Holds {
         let lane = |c: &DiagramNode| c.group_id == Some(n.id) && is_lane(c);
         match n.holds() {
-            Holds::List if self.nodes.iter().any(lane) => Holds::Loose,
+            Holds::List if self.nodes.iter().any(lane) || self.is_empty_pool(n) => Holds::Loose,
             holds => holds,
         }
     }
@@ -611,21 +611,23 @@ impl DiagramPage {
         })
     }
 
-    /// Put the rows and what is in them in this order, also in the file.
+    /// Put the rows and what is in them in this order, also in the file. Any other
+    /// shape that was in front of one of them stays in front of all.
     pub(super) fn sort_rows(&mut self, rows: &[u64]) {
         let mut owner = HashMap::new();
         for (i, &row) in rows.iter().enumerate() {
             owner.insert(row, i);
             owner.extend(self.below(vec![row]).into_iter().map(|id| (id, i)));
         }
-        let slots: Vec<_> = (0..self.nodes.len())
-            .filter(|&i| owner.contains_key(&self.nodes[i].id))
-            .collect();
-        let mut taken: Vec<_> = slots.iter().map(|&i| self.nodes[i].clone()).collect();
-        taken.sort_by_key(|n| owner[&n.id]);
-        for (i, n) in slots.into_iter().zip(taken) {
-            self.nodes[i] = n;
-        }
+        let mine = |n: &DiagramNode| owner.contains_key(&n.id);
+        let Some(first) = self.nodes.iter().position(mine) else {
+            return;
+        };
+        let (mut rows, others): (Vec<_>, Vec<_>) =
+            self.nodes.split_off(first).into_iter().partition(mine);
+        rows.sort_by_key(|n| owner[&n.id]);
+        self.nodes.extend(rows);
+        self.nodes.extend(others);
     }
 
     /// Which place a row takes when it is let go this much lower. It passes a
