@@ -54,18 +54,20 @@ fn apply(run: &mut Run, k: &str, v: &str) {
         _ => {}
     }
 }
-fn push(t: &mut TextBox, run: &Run, value: &str) {
+/// False when the label is full and something is left out.
+fn push(t: &mut TextBox, run: &Run, value: &str) -> bool {
     let start = t.text.len();
-    t.text
-        .push_str(&value[..value.floor_char_boundary(4096 - start)]);
-    if t.text.len() == start {
-        return;
+    let fits = &value[..value.floor_char_boundary(4096 - start)];
+    let whole = fits.len() == value.len();
+    t.text.push_str(fits);
+    if fits.is_empty() {
+        return whole;
     }
     if t.runs.len() >= 128 {
         if let Some(last) = t.runs.last_mut() {
             last.range.end = t.text.len();
         }
-        return;
+        return whole;
     }
     if let Some(last) = t.runs.last_mut()
         && last.range.end == start
@@ -83,6 +85,7 @@ fn push(t: &mut TextBox, run: &Run, value: &str) {
             ..run.clone()
         });
     }
+    whole
 }
 fn tag_parts(tag: &str) -> (&str, &str) {
     let tag = tag.trim_end_matches('/');
@@ -119,11 +122,12 @@ pub fn rich(t: &mut TextBox, raw: &str) {
 }
 
 /// Add `text`, a part of the markup `raw`.
-fn piece(t: &mut TextBox, run: &Run, raw: &str, text: &str, seen: &mut dyn FnMut(Seen)) {
+fn piece(t: &mut TextBox, run: &Run, raw: &str, text: &str, seen: &mut dyn FnMut(Seen)) -> bool {
     let start = t.text.len();
-    push(t, run, &html_escape::decode_html_entities(text));
+    let whole = push(t, run, &html_escape::decode_html_entities(text));
     let at = text.as_ptr() as usize - raw.as_ptr() as usize;
     seen(Seen::Text(at..at + text.len(), start..t.text.len()));
+    whole
 }
 
 fn read(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) {
@@ -141,33 +145,52 @@ fn cut(t: &mut TextBox, end: usize) {
     }
 }
 
-/// `read` with the line breaks at the end.
-fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) {
+/// The label is too long to be read to its end, so its words must not change:
+/// the rest of them would go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TooLong;
+
+impl std::fmt::Display for TooLong {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the label is too long to be changed")
+    }
+}
+impl std::error::Error for TooLong {}
+
+/// Is there more in the markup than `rich` reads?
+pub(crate) fn is_cut(raw: &str) -> bool {
+    !read_all(&mut TextBox::default(), raw, &mut |_| {})
+}
+
+/// `read` with the line breaks at the end. False when some text is left out.
+fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
     t.text.clear();
     t.runs.clear();
     let mut run = Run::default();
     let mut stack = Vec::new();
     let mut input = &raw[..raw.floor_char_boundary(16384)];
+    let mut whole = input.len() == raw.len();
     let mut lists: Vec<Option<usize>> = Vec::new();
     let mut ignored = 0usize;
     while !input.is_empty() && t.text.len() < 4096 {
         let Some((head, tail)) = input.split_once('<') else {
-            piece(t, &run, raw, input, seen);
+            whole &= piece(t, &run, raw, input, seen);
+            input = "";
             break;
         };
-        piece(t, &run, raw, head, seen);
+        whole &= piece(t, &run, raw, head, seen);
         input = tail;
         if let Some(comment) = tail.strip_prefix("!--") {
             input = comment.split_once("-->").map_or("", |(_, rest)| rest);
             continue;
         }
         if !tail.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') {
-            push(t, &run, "<");
+            whole &= push(t, &run, "<");
             continue;
         }
         let Some(i) = end_of_tag(tail) else {
-            push(t, &run, "<");
-            push(t, &run, &html_escape::decode_html_entities(tail));
+            whole &= push(t, &run, "<");
+            whole &= push(t, &run, &html_escape::decode_html_entities(tail));
             break;
         };
         let tag = tail[..i].trim_end();
@@ -196,14 +219,14 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) {
                 let at = tail.as_ptr() as usize - raw.as_ptr() as usize;
                 seen(Seen::Break(at - 1..at + i + 1, t.text.len()));
             }
-            push(t, &run, "\n");
+            whole &= push(t, &run, "\n");
         }
         match name.strip_prefix('/') {
             Some(name) => seen(Seen::Close(name, t.text.len())),
             None => seen(Seen::Open(&name, attrs, t.text.len())),
         }
         if matches!(name.as_str(), "td" | "th") && !t.text.is_empty() && !t.text.ends_with('\n') {
-            push(t, &run, " ");
+            whole &= push(t, &run, " ");
         }
         if matches!(name.as_str(), "ol" | "ul") {
             lists.push((name == "ol").then_some(1));
@@ -212,10 +235,10 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) {
         }
         if name == "li" {
             if let Some(Some(n)) = lists.last_mut() {
-                push(t, &run, &format!("{n}. "));
+                whole &= push(t, &run, &format!("{n}. "));
                 *n += 1;
             } else {
-                push(t, &run, "• ");
+                whole &= push(t, &run, "• ");
             }
         }
         if let Some(close) = name.strip_prefix('/') {
@@ -285,6 +308,11 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) {
             }
         }
     }
+    // What is left may be nothing but the ends of elements.
+    let mut rest = TextBox::default();
+    whole
+        && (t.text.len() < 4096
+            || (read_all(&mut rest, input, &mut |_| {}) && rest.text.is_empty()))
 }
 /// A label from top to bottom, as a browser lays out its paragraphs.
 #[derive(Clone, Debug, PartialEq)]

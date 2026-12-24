@@ -208,8 +208,8 @@ fn rebuild(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<(String, bo
     let mut elements: Vec<Element> = Vec::new();
     let mut parts: Vec<Part> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
-    // Something that has no words and would go.
-    let mut drawn = false;
+    // Something that has no words and would go: a line, a picture, a comment.
+    let mut drawn = raw.contains("<!--");
     read_all(&mut TextBox::default(), raw, &mut |s| match s {
         Seen::Text(_, text) => parts.push(Part {
             text,
@@ -222,7 +222,7 @@ fn rebuild(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<(String, bo
             around: open.clone(),
         }),
         Seen::Open("br" | "wbr", ..) => {}
-        Seen::Open("hr" | "img" | "input", ..) => drawn = true,
+        Seen::Open("hr" | "img" | "input" | "style" | "script", ..) => drawn = true,
         Seen::Open(name, attrs, _) => {
             let attrs = attrs.trim();
             let gap = if attrs.is_empty() { "" } else { " " };
@@ -313,11 +313,12 @@ fn rebuild(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<(String, bo
         Kind::Paragraph | Kind::Row => common.contains(e),
         Kind::Grid => false,
     };
+    let grid = elements.iter().any(|e| e.kind == Kind::Grid);
     let lost = used
         .iter()
         .flat_map(|around| around.iter())
         .any(|e| !kept(e) && elements[*e].kind != Kind::Row);
-    let dropped = !new.trim().is_empty() && (drawn || lost);
+    let dropped = drawn || grid || lost;
 
     let mut out = String::with_capacity(raw.len().min(16384));
     let mut inside: Vec<usize> = Vec::new();

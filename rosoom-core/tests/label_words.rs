@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! New words in a label whose parts look different.
 use rosoom_core::edit::DiagramSession;
-use rosoom_core::{TextBox, label::rich, write::write_drawio};
+use rosoom_core::{
+    TextBox,
+    label::{TooLong, rich},
+    write::write_drawio,
+};
 
 fn escaped(html: &str) -> String {
     html.replace('&', "&amp;")
@@ -226,6 +230,61 @@ fn a_list_or_a_table_that_cannot_stay_is_reported() {
         let expected = html.replace("12", "15").replace("Two", "Three");
         assert_eq!(markup(&s), expected);
         assert!(!s.lost_label_formatting());
+    }
+}
+
+#[test]
+fn a_label_that_is_not_read_to_its_end_keeps_its_words() {
+    let long = format!("<b>Start</b> {}END", "word ".repeat(1000));
+    let tagged = format!("<b>Start</b> {}END", "<i></i>".repeat(3000));
+    for html in [long, tagged] {
+        let mut s = open(&html);
+        let id = node(&s);
+        assert!(s.pages()[0].nodes[0].label_is_cut());
+        let old = s.pages()[0].nodes[0].label.clone();
+        let edge = &s.pages()[0].edges[0];
+        let (line, more) = (edge.id, edge.labels[0].id);
+        let new = old.replacen('t', "", 1);
+        for error in [
+            s.set_node_label(0, id, new.clone(), None).unwrap_err(),
+            s.set_label(0, line, None, new.clone(), None).unwrap_err(),
+            s.set_label(0, line, Some(more), new, None).unwrap_err(),
+        ] {
+            assert!(error.is::<TooLong>(), "{error}");
+        }
+        assert!(!s.can_undo());
+        assert_eq!(s.pages()[0].nodes[0].label, old);
+        // Its direction can change.
+        s.set_node_label(0, id, old, Some(true)).unwrap();
+        let saved = write_drawio(&s).unwrap();
+        assert_eq!(saved.matches(&escaped(&html)).count(), 3);
+    }
+    // One that is just as long as it may be is no problem, tags after it too.
+    let full = format!("<div><b>{}</b></div>", "a".repeat(4096));
+    let mut s = open(&full);
+    let id = node(&s);
+    assert!(!s.pages()[0].nodes[0].label_is_cut());
+    s.set_node_label(0, id, "a".repeat(4095), None).unwrap();
+    assert_eq!(markup(&s), full.replacen('a', "", 1));
+}
+
+#[test]
+fn a_list_or_comment_that_goes_with_its_words_is_reported() {
+    for html in [
+        "<b>To do</b><ul><li>One</li><li>Two</li></ul>",
+        "<table><tr><td>A</td><td>B</td></tr></table>",
+        "<b>To do</b><!-- ask first --> <i>now</i>",
+    ] {
+        for new in ["", "Something else"] {
+            let mut s = open(html);
+            let id = node(&s);
+            s.set_node_label(0, id, new, None).unwrap();
+            assert_eq!(s.pages()[0].nodes[0].label, new);
+            let kept = ["<ul>", "<table>", "<!--"]
+                .iter()
+                .all(|part| markup(&s).contains(part) == html.contains(part));
+            assert!(kept || s.lost_label_formatting(), "{html} -> {new:?}");
+        }
     }
 }
 
