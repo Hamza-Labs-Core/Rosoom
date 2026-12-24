@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! New words in a label whose parts look different.
 use rosoom_core::edit::DiagramSession;
-use rosoom_core::{TextBox, label::rich, write_drawio};
+use rosoom_core::{TextBox, label::rich, write::write_drawio};
 
 fn escaped(html: &str) -> String {
     html.replace('&', "&amp;")
