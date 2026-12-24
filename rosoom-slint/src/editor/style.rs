@@ -438,6 +438,15 @@ mod tests {
         })
     }
 
+    fn text(c: &Copied) -> String {
+        c.style.as_ref().unwrap().to_text().unwrap()
+    }
+
+    /// The style as another window has it, which can say the same in more words.
+    fn read(text: &str) -> String {
+        CellStyle::from_text(text).unwrap().to_text().unwrap()
+    }
+
     fn shared(folder: &Path) -> Copied {
         Copied {
             shelf: Some(folder.join("Rosoom").join(SHELF)),
@@ -454,15 +463,27 @@ mod tests {
         assert!(a.style.is_none(), "there is none yet");
         assert!(a.put(first.clone()));
         b.look();
-        let text = |c: &Copied| c.style.as_ref().unwrap().to_text().unwrap();
-        assert_eq!(text(&b), first.to_text().unwrap());
+        assert_eq!(text(&b), read(&first.to_text().unwrap()));
         assert!(!text(&b).contains("Secret"));
         assert!(b.put(second.clone()));
         a.look();
-        assert_eq!(text(&a), second.to_text().unwrap());
+        assert_eq!(text(&a), read(&second.to_text().unwrap()));
         // Nothing else is left in the folder.
         let left = std::fs::read_dir(dir.path().join("Rosoom")).unwrap();
         assert_eq!(left.count(), 1);
+    }
+
+    #[test]
+    fn an_own_copy_is_not_taken_for_one_of_another_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let [first, second] = styles();
+        let mut a = shared(dir.path());
+        assert!(a.put(first));
+        // The file is new, so it is read, but nobody else wrote it.
+        let own = second.to_text().unwrap();
+        a.style = Some(second);
+        a.look();
+        assert_eq!(text(&a), own);
     }
 
     #[test]
@@ -493,27 +514,26 @@ mod tests {
         b.look();
         let one = first.to_text().unwrap();
         let other = one.replace("shape 80 40", "shape 90 40");
-        assert!(one != other && one.len() == other.len());
+        assert!(read(&one) != read(&other) && one.len() == other.len());
         let shelf = a.shelf.clone().unwrap();
         let write = |text: &str, time: SystemTime| {
             std::fs::write(&shelf, text).unwrap();
             let file = std::fs::File::options().write(true).open(&shelf);
             file.unwrap().set_modified(time).unwrap();
         };
-        let text = |c: &Copied| c.style.as_ref().unwrap().to_text().unwrap();
         let now = SystemTime::now();
         write(&one, now);
         b.look();
         write(&other, now);
         b.look();
-        assert_eq!(text(&b), other);
+        assert_eq!(text(&b), read(&other));
         // Later it is the same file.
         let before = now - Duration::from_secs(60);
         write(&other, before);
         b.look();
         write(&one, before);
         b.look();
-        assert_eq!(text(&b), other);
+        assert_eq!(text(&b), read(&other));
     }
 
     #[test]

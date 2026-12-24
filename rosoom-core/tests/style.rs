@@ -640,6 +640,16 @@ fn a_style_from_another_window_does_the_same() {
 }
 
 #[test]
+fn a_style_that_was_passed_on_is_the_same_text_again() {
+    let mut s = session();
+    let b = Box2::new(40., 400., 120., 60.);
+    s.insert_shape(0, 0, NodeKind::Rectangle, b, "Box").unwrap();
+    let style = s.pages()[0].style_of(cell(&s, "Box")).unwrap();
+    let text = style.to_text().unwrap();
+    assert_eq!(passed_on(&style).to_text().unwrap(), text);
+}
+
+#[test]
 fn a_style_for_another_window_has_nothing_of_the_drawing() {
     let mut s = session();
     let red = cell(&s, "Red");

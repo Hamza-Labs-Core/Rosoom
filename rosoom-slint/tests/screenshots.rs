@@ -1687,7 +1687,11 @@ fn style_states() {
             shot("row");
             ui.invoke_command(Command::KeepPainting);
             assert_eq!(ui.get_painting(), 2);
+            // The pointer has a brush. It is over the shape in the middle.
+            let position = LogicalPosition::new(740., 258.);
+            send(WindowEvent::PointerMoved { position });
             shot("painter");
+            send(WindowEvent::PointerExited);
             ui.invoke_command(Command::Cancel);
             assert!(ui.get_painting() == 0 && ui.get_selection().can_edit_style);
 

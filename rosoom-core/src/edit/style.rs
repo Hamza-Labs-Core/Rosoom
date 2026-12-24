@@ -260,7 +260,24 @@ fn shape_look(style: &str) -> String {
         // Another name has become the first part.
         out.insert_str(0, "rect;");
     }
-    out
+    in_order(&out)
+}
+
+/// The same parts in an order that does not depend on how the style was made.
+/// A name can say something else than a value before it, so all up to the last
+/// name stays where it is.
+fn in_order(style: &str) -> String {
+    let parts: Vec<&str> = style.split(';').filter(|part| !part.is_empty()).collect();
+    let name = parts.iter().rposition(|part| !part.contains('='));
+    let (names, values) = parts.split_at(name.map_or(0, |at| at + 1));
+    // The last value of a key counts.
+    let values: std::collections::BTreeMap<_, _> = values
+        .iter()
+        .filter_map(|part| part.split_once('='))
+        .collect();
+    let names = names.iter().map(|name| format!("{name};"));
+    let values = values.iter().map(|(key, value)| format!("{key}={value};"));
+    names.chain(values).collect()
 }
 
 /// The same for a connector.
@@ -270,8 +287,8 @@ fn line_look(style: &str) -> String {
             LINE_KEYS.contains(&key) || LINE_PAINT.contains(&key) || INKS[1..].contains(&key)
         })
     };
-    let parts = style.split(';').filter(used);
-    parts.map(|part| format!("{part};")).collect()
+    let parts: Vec<&str> = style.split(';').filter(used).collect();
+    in_order(&parts.join(";"))
 }
 
 /// The styles that new shapes, text boxes and connectors get.
