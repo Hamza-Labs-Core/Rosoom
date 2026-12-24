@@ -1150,7 +1150,8 @@ impl Editor {
                 self.cursor = Cursor::default();
             }
             Remove => {
-                if self.drop_grip()? || self.drop_label()? {
+                // What is locked stays.
+                if !self.cursor.fixed.is_empty() || self.drop_grip()? || self.drop_label()? {
                     return Ok(());
                 }
                 if self.cursor.edge.is_some() {
@@ -1596,7 +1597,10 @@ impl Editor {
                             })
                             .map(|r| r.id)
                             .collect();
-                        self.choose(chosen.into_iter().chain(inside));
+                        // A click keeps what it picked, such as a locked shape.
+                        if !inside.is_empty() {
+                            self.choose(chosen.into_iter().chain(inside));
+                        }
                         return Ok(());
                     }
                     if !add.is_empty() {

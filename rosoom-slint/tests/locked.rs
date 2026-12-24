@@ -137,6 +137,8 @@ fn a_locked_shape_can_be_picked_only_to_unlock_it() {
     let before = shape(&hand.page(), "Fixed").bounds;
     hand.key(Key::RightArrow);
     hand.key(Key::Delete);
+    assert_eq!(hand.0.get_error(), "");
+    assert_eq!(hand.said(), "Locked shape «Fixed»");
     hand.drag(FIXED, (FIXED.0 + 60., FIXED.1 + 60.));
     assert_eq!(shape(&hand.page(), "Fixed").bounds, before);
     assert_eq!(hand.0.get_boxes().row_count(), 0, "drawn across it");
