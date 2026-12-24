@@ -658,14 +658,15 @@ fn grounds(
 
 /// The colours that a line can get, each with its luminance: the ones that change
 /// it least come first. A plain line gets the light ink or a gray, any other one
-/// a lighter tone of its own colour. The last part tells whether a tone is only
-/// for a page where the ones before it cannot be seen: too little is left of the
-/// colour.
-type Tones = Vec<(Color, f32, bool)>;
+/// a lighter tone of its own colour. The last part is the contrast on a shape
+/// that the ones before it must miss for this one to be better: the more white it
+/// has, the less is left of the colour.
+type Tones = Vec<(Color, f32, f32)>;
 fn tones(c: Color, look: Dark) -> Tones {
     let black = [0, 0, 0, 255];
     let mut all = vec![];
-    let mut kept = usize::MAX;
+    let gray = c[0] == c[1] && c[1] == c[2];
+    let mut is_colored = false;
     if neutral(c) || c == look.ink {
         all.push(look.ink);
         let grays = (0..=255u8).map(|v| [v, v, v, 255]);
@@ -678,14 +679,24 @@ fn tones(c: Color, look: Dark) -> Tones {
         let c = over(c, look.paper);
         let steps = (0..=51u8).map(|step| over([255, 255, 255, step * 5], c));
         all.extend(steps);
-        if c[0] != c[1] || c[1] != c[2] {
-            // Up to 65% white.
-            kept = 34;
-        }
+        is_colored = !gray;
     }
     all.push(black);
     let all = all.into_iter().enumerate();
-    all.map(|(i, c)| (c, luminance(c), i >= kept)).collect()
+    all.map(|(step, c)| {
+        let [r, g, b, _] = c;
+        let has_hue = r.max(g).max(b) - r.min(g).min(b) >= 16;
+        let below = match step {
+            _ if !is_colored => f32::MAX,
+            // Up to 65% white, and up to 78%.
+            0..=33 => f32::MAX,
+            34..=40 if has_hue => 2.,
+            // Only where the ones before it cannot be seen on the page.
+            _ => 0.,
+        };
+        (c, luminance(c), below)
+    })
+    .collect()
 }
 
 /// The colour for a line over these grounds. It keeps its own one when that can
@@ -716,7 +727,7 @@ fn line_color(
         .collect();
     let whole: f32 = grounds.iter().filter(|g| g.2).map(|g| g.1).sum();
     let mut best = (c, -1f32, 0f32);
-    for (tone, light, faded) in known.entry(c).or_insert_with(|| tones(c, look)) {
+    for (tone, light, below) in known.entry(c).or_insert_with(|| tones(c, look)) {
         let (mut page, mut worst) = (0f32, LINE_RATIO);
         for (under, long, is_page) in &grounds {
             let ratio = ratio(*light, *under);
@@ -726,7 +737,8 @@ fn line_color(
                 page += long;
             }
         }
-        if page > best.1 + 0.01 || page > best.1 - 0.01 && worst > best.2 + 0.001 && !*faded {
+        if page > best.1 + 0.01 || page > best.1 - 0.01 && worst > best.2 + 0.001 && best.2 < *below
+        {
             best = (*tone, page, worst);
         }
         if page > whole - 0.01 && worst >= LINE_RATIO {
@@ -1785,8 +1797,10 @@ mod tests {
         /// Texts as the file has them. On a shape with a colour of its own,
         /// both stay as they were chosen.
         file: Vec<(String, Color)>,
-        /// The colours of the lines in the file.
+        /// The colours of the lines in the file, in their order, and how many
+        /// of them were read. Lines are black where there is no file.
         file_lines: Vec<Color>,
+        read_lines: usize,
     }
 
     /// What the judge sees through a color. It does not use the code it judges.
@@ -1836,7 +1850,7 @@ mod tests {
         }
 
         /// A line that is hard to see somewhere, although it could be seen.
-        fn read_line(&mut self, points: &[(f32, f32)], c: Color, look: Dark) {
+        fn read_line(&mut self, points: &[(f32, f32)], c: Color, file: Color, look: Dark) {
             let ratio = |c: Color, under: Color| contrast(mix(c, under), under);
             let (mut pages, mut shapes) = (vec![], vec![]);
             for (i, p) in points.windows(2).enumerate() {
@@ -1858,19 +1872,29 @@ mod tests {
                     self.faults.push(format!("line {c:?} on {under:?}"));
                 }
             }
-            if self.file_lines.contains(&c) {
+            if c == file {
                 return;
             }
             // Some shapes leave no colour that is clear on all of them. A line in
-            // a colour gets at most 65% white, so that it keeps some of it.
-            let plain = c == look.ink || c[0] == c[1] && c[1] == c[2];
-            let possible = (0..=if plain { 255u8 } else { 165 })
-                .map(|v| [v, v, v, 255])
-                .any(|gray| {
-                    let mut pages = pages.iter().chain([&look.panel]);
-                    pages.all(|under| ratio(gray, *under) >= 3.)
-                        && shapes.iter().all(|under| ratio(gray, *under) >= 2.2)
-                });
+            // a colour of its own gets at most 65% white, or 78% where enough of
+            // the colour is left, so grays up to these are as light.
+            let hue = |[r, g, b, _]: Color| r.max(g).max(b) - r.min(g).min(b);
+            let brightest = match hue(file) {
+                _ if neutral(file) => 255,
+                0 => 255,
+                1..80 => 165u8,
+                _ => 200,
+            };
+            let mut possible = (0..=brightest).map(|v| [v, v, v, 255]).filter(|gray| {
+                let mut pages = pages.iter().chain([&look.panel]);
+                pages.all(|under| ratio(*gray, *under) >= 3.)
+            });
+            if brightest == 200 && hue(c) < 16 && possible.clone().next().is_some() {
+                self.faults
+                    .push(format!("line {c:?} lost the hue of {file:?}"));
+            }
+            let possible =
+                possible.any(|gray| shapes.iter().all(|under| ratio(gray, *under) >= 2.2));
             for under in shapes.iter().filter(|_| possible) {
                 if ratio(c, *under) < 2. {
                     self.faults.push(format!("line {c:?} on a shape {under:?}"));
@@ -1933,11 +1957,13 @@ mod tests {
                         self.file_fill(place, &Fill::Solid(fill), look);
                     }
                     Item::Connector { points, stroke } => {
+                        let file = self.file_lines.get(self.read_lines).copied();
+                        self.read_lines += 1;
                         if stroke.color[3] == 0 {
                             continue;
                         }
                         let points: Vec<_> = points.iter().map(|p| moved(*p, t)).collect();
-                        self.read_line(&points, stroke.color, look);
+                        self.read_line(&points, stroke.color, file.unwrap_or([0, 0, 0, 255]), look);
                     }
                     Item::Text(text) if !text.text.trim().is_empty() => {
                         let place = moved(text.content_box().center(), t);
@@ -2008,6 +2034,7 @@ mod tests {
                         let mut judge = Judge::default();
                         strokes(&source.lower().unwrap().items, &mut judge.file_lines);
                         judge.read(&on_page(source, look).items, Transform::identity(), look);
+                        assert_eq!(judge.read_lines, judge.file_lines.len(), "{name} {i}");
                         assert!(judge.texts + judge.lines > 0, "{name} {i} is empty");
                         for fault in judge.faults {
                             faults.push(format!("{name} {i} {:?}: {fault}", look.paper));
@@ -2089,6 +2116,7 @@ mod tests {
                     texts(&page.items, &mut judge.file);
                     strokes(&page.items, &mut judge.file_lines);
                     judge.read(&dark.items, Transform::identity(), look);
+                    assert_eq!(judge.read_lines, judge.file_lines.len(), "{here}");
                     faults.extend(judge.faults.iter().map(|f| format!("{here}: {f}")));
                 }
             }
@@ -2409,7 +2437,14 @@ mod tests {
 
     #[test]
     fn a_line_in_a_color_keeps_its_hue_over_a_strong_shape() {
-        for shape in ["#FF9900", "#82B366", "#808080"] {
+        // The lowest contrast of the blue and of the red line on each shape.
+        for (shape, fill, least) in [
+            ("#FF9900", [0xFF, 0x99, 0x00, 255], [1.65, 1.65]),
+            ("#82B366", [0x82, 0xB3, 0x66, 255], [1.55, 1.8]),
+            ("#808080", [0x80, 0x80, 0x80, 255], [2., 2.4]),
+            ("#6C8EBF", [0x6C, 0x8E, 0xBF, 255], [2., 2.]),
+            ("#9673A6", [0x96, 0x73, 0xA6, 255], [2., 2.4]),
+        ] {
             let style = format!("html=1;strokeColor=none;fillColor={shape};");
             let cells = [
                 cell("shape", &style, 100, 0, 200, 300),
@@ -2420,14 +2455,49 @@ mod tests {
             for look in looks() {
                 let lines = line_colors(&shown(&cells, look));
                 assert_eq!(lines.len(), 2);
-                for (c, strong) in lines.into_iter().zip([2, 0]) {
+                for ((c, strong), least) in lines.into_iter().zip([2, 0]).zip(least) {
                     assert!(contrast(c, look.paper) >= LINE_RATIO, "{c:?} over {shape}");
+                    let seen = contrast(c, fill);
+                    assert!(seen >= least, "{c:?} over {shape}: {seen}");
                     for other in (0..3).filter(|i| *i != strong) {
-                        assert!(c[strong] >= c[other] + 30, "{c:?} over {shape}");
+                        assert!(c[strong] >= c[other] + 16, "{c:?} over {shape}");
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_judge_knows_a_line_that_lost_its_hue() {
+        let green = [0x82, 0xB3, 0x66, 255];
+        let (dark_gray, blue) = ([0x33, 0x33, 0x33, 255], [0x1A, 0x23, 0x7E, 255]);
+        let look = looks()[0];
+        let faults = |file: Color, color: Color| {
+            let mut judge = Judge::default();
+            judge.file_lines.push(file);
+            let items = [
+                path_box([100., 0., 200., 300.], Some(Fill::Solid(green)), None),
+                Item::Connector {
+                    points: vec![(20., 100.), (400., 100.)],
+                    stroke: Stroke {
+                        color,
+                        ..Default::default()
+                    },
+                },
+            ];
+            judge.read(&items, Transform::identity(), look);
+            judge.faults
+        };
+        // White is fine for a gray line, and a darker gray is not enough.
+        assert_eq!(faults(dark_gray, [255; 4]), [""; 0]);
+        assert!(!faults(dark_gray, [200, 200, 200, 255]).is_empty());
+        // A blue one stays blue, although white can be seen better.
+        assert_eq!(faults(blue, [206, 208, 227, 255]), [""; 0]);
+        let lost = faults(blue, [255; 4]);
+        assert!(
+            lost.len() == 1 && lost[0].contains("lost the hue"),
+            "{lost:?}"
+        );
     }
 
     #[test]
