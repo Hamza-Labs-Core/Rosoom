@@ -59,6 +59,44 @@ const LINE_PAINT: [&str; 13] = [
     "flowAnimationDirection",
 ];
 
+/// What else a style that is passed on says of a shape.
+const SHAPE_KEYS: [&str; 10] = [
+    "shape",
+    "rounded",
+    "arcSize",
+    "absoluteArcSize",
+    "strokeWidth",
+    "fontSize",
+    "fontFamily",
+    "fontStyle",
+    "rosoomTitle",
+    "opacity",
+];
+
+/// The same of a connector.
+const LINE_KEYS: [&str; 20] = [
+    "rounded",
+    "strokeWidth",
+    "fontSize",
+    "fontFamily",
+    "fontStyle",
+    "opacity",
+    "dashed",
+    "dashPattern",
+    "fixDash",
+    "startArrow",
+    "startFill",
+    "startSize",
+    "endArrow",
+    "endFill",
+    "endSize",
+    "jumpStyle",
+    "jumpSize",
+    "rosoomAutoCurve",
+    "strokeOpacity",
+    "textOpacity",
+];
+
 /// What the text of a style leaves out, because something else says it: what
 /// the label has inside, a frame, and bends that Rosoom finds.
 const APART: [&str; 3] = ["html", "rosoomFrame", "rosoomRoute"];
@@ -116,6 +154,7 @@ impl CellStyle {
                             // would take over.
                             set_style(&mut style, "spacing", None);
                         }
+                        let style = shape_look(&style);
                         format!("{PASSED}\nshape {w} {h}\n{style}\n")
                     });
                     if let Some(text) = text.ok().filter(|t| Self::from_text(t).is_some()) {
@@ -132,14 +171,14 @@ impl CellStyle {
                 plain.rounded = e.rounded;
                 plain.id = 2;
                 page.edges.push(plain);
-                let style = written(&page, "edge")?;
+                let style = line_look(&written(&page, "edge")?);
                 return Ok(format!("{PASSED}\nline 0 0\n{style}\n"));
             }
         };
         // A picture or an icon gives nothing else.
         let mut n = DiagramNode::fresh(2, NodeKind::TextBox, SPOT, String::new(), 0);
         n.set_letters(&letters)?;
-        let style = n.style_text(1000., 1000.)?;
+        let style = shape_look(&n.style_text(1000., 1000.)?);
         Ok(format!("{PASSED}\nletters 0 0\n{style}\n"))
     }
 
@@ -185,6 +224,56 @@ impl CellStyle {
     }
 }
 
+/// The parts of a shape's style that others take over. The rest can be about
+/// the drawing, such as a name that somebody gave it.
+fn shape_look(style: &str) -> String {
+    use crate::shapes;
+    let key = shapes::key(style);
+    let strange = shapes::unknown(style).is_some() && !shapes::titled(style);
+    let named = style_value(style, "shape").is_some();
+    let mut out = String::new();
+    if strange {
+        out.push_str("shape=other;");
+    }
+    for (at, part) in style.split(';').enumerate() {
+        let used = match part.split_once('=') {
+            Some(("shape", _)) => !strange,
+            Some((key, _)) => {
+                SHAPE_KEYS.contains(&key)
+                    || PAINT.contains(&key)
+                    || SIDES.contains(&key)
+                    || INKS.contains(&key)
+                    || SHARES.contains(&key)
+            }
+            // What shape it is, or a style that draw.io has a name for.
+            None => {
+                !part.is_empty()
+                    && (at == 0 && !strange && !named || !drawio::shape_style(part).is_empty())
+            }
+        };
+        if used {
+            out.push_str(part);
+            out.push(';');
+        }
+    }
+    if !strange && shapes::key(&out) != key {
+        // Another name has become the first part.
+        out.insert_str(0, "rect;");
+    }
+    out
+}
+
+/// The same for a connector.
+fn line_look(style: &str) -> String {
+    let used = |part: &&str| {
+        part.split_once('=').is_some_and(|(key, _)| {
+            LINE_KEYS.contains(&key) || LINE_PAINT.contains(&key) || INKS[1..].contains(&key)
+        })
+    };
+    let parts = style.split(';').filter(used);
+    parts.map(|part| format!("{part};")).collect()
+}
+
 /// The styles that new shapes, text boxes and connectors get.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Defaults {
@@ -219,6 +308,8 @@ pub struct Worn {
 pub enum Unworn {
     LongStyle,
     LongLabel,
+    /// It is locked.
+    Locked,
     /// Something else, or not the same for all.
     #[default]
     Other,
@@ -954,7 +1045,11 @@ impl DiagramSession {
         let mut failed = Vec::new();
         let mut nodes = Vec::new();
         for (at, n) in sheet.nodes.iter().enumerate() {
-            if n.group || n.locked || !shapes.contains(&n.id) || !open(n.layer) {
+            if n.group || !shapes.contains(&n.id) || !open(n.layer) {
+                continue;
+            }
+            if n.locked {
+                failed.push(Unworn::Locked);
                 continue;
             }
             let mut new = n.clone();
@@ -966,7 +1061,11 @@ impl DiagramSession {
         }
         let mut edges = Vec::new();
         for (at, e) in sheet.edges.iter().enumerate() {
-            if e.locked || !lines.contains(&e.id) || !open(e.layer) {
+            if !lines.contains(&e.id) || !open(e.layer) {
+                continue;
+            }
+            if e.locked {
+                failed.push(Unworn::Locked);
                 continue;
             }
             let mut new = e.clone();

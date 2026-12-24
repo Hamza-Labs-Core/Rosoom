@@ -4,11 +4,17 @@
 use super::*;
 use rosoom_core::edit::{BadStyle, Cell, CellStyle, RouteKind, Unworn, Worn};
 use std::io::Read;
+use std::time::{Duration, SystemTime};
 
 /// The name of the file for the other windows, each of which is a process.
 const SHELF: &str = "copied-style.txt";
 /// A style is never longer.
 const SHELF_BYTES: u64 = 16 * 1024;
+/// After this time a style is no longer offered to a window without one.
+const KEEPS: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// When a file was written, and its size. The same means the same file.
+type Stamp = (SystemTime, u64);
 
 /// The copied style. It stays when another drawing opens in the window. The
 /// clipboard keeps what is on it.
@@ -17,8 +23,8 @@ struct Copied {
     style: Option<CellStyle>,
     /// Where the other windows find it, and look for theirs. Absent in tests.
     shelf: Option<PathBuf>,
-    /// What was there the last time. Other words are from another window.
-    seen: Option<String>,
+    /// The file that was there the last time. Another is from another window.
+    seen: Option<Stamp>,
 }
 
 thread_local! {static COPIED: RefCell<Copied> = RefCell::default();}
@@ -29,52 +35,76 @@ pub fn share_styles(folder: &Path) {
     COPIED.with_borrow_mut(|c| c.shelf = Some(folder.join(SHELF)));
 }
 
-impl Copied {
-    fn on_shelf(&self) -> Option<String> {
-        let file = std::fs::File::open(self.shelf.as_ref()?).ok()?;
-        let mut text = String::new();
-        file.take(SHELF_BYTES).read_to_string(&mut text).ok()?;
-        Some(text)
-    }
+fn stamp(file: &Path) -> std::io::Result<Stamp> {
+    let about = std::fs::metadata(file)?;
+    Ok((about.modified()?, about.len()))
+}
 
-    /// Take over what another window has copied since.
+fn read_shelf(file: &Path) -> Option<String> {
+    let file = std::fs::File::open(file).ok()?;
+    let mut text = String::new();
+    file.take(SHELF_BYTES).read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+impl Copied {
+    /// Take over what another window has copied since. The file is read only
+    /// when it is another one, as the folder can be a slow one.
     fn look(&mut self) {
-        let Some(text) = self.on_shelf() else {
+        let Some(shelf) = &self.shelf else {
             return;
         };
-        if self.seen.as_ref() != Some(&text) {
+        let Some(now) = stamp(shelf).ok().filter(|now| self.seen != Some(*now)) else {
+            return;
+        };
+        let old = now.0.elapsed().is_ok_and(|age| age > KEEPS);
+        if !old || self.style.is_some() {
+            // Not there for a moment: the next look finds it.
+            let Some(text) = read_shelf(shelf) else {
+                return;
+            };
             if let Some(style) = CellStyle::from_text(&text) {
                 self.style = Some(style);
             }
-            self.seen = Some(text);
         }
+        self.seen = Some(now);
     }
 
-    fn put(&mut self, style: CellStyle) {
+    /// False when the other windows do not get it.
+    fn put(&mut self, style: CellStyle) -> bool {
+        let mut shared = true;
         if let Some(shelf) = &self.shelf {
-            self.seen = match style.to_text().and_then(|text| write_whole(shelf, text)) {
-                Ok(text) => Some(text),
+            self.seen = match style.to_text().and_then(|text| write_whole(shelf, &text)) {
+                Ok(new) => Some(new),
                 Err(error) => {
                     tracing::warn!(%error, "the copied style stays in this window");
+                    shared = false;
                     // What is there is older than this one.
-                    self.on_shelf()
+                    stamp(shelf).ok()
                 }
             };
         }
         self.style = Some(style);
+        shared
     }
 }
 
 /// Others see the old file or the new one, never a part of it.
-fn write_whole(file: &Path, text: String) -> Result<String> {
+fn write_whole(file: &Path, text: &str) -> Result<Stamp> {
     std::fs::create_dir_all(file.parent().context("no folder")?)?;
     let new = file.with_extension(format!("{}.new", std::process::id()));
-    let done = std::fs::write(&new, &text).and_then(|()| std::fs::rename(&new, file));
+    let write = || -> std::io::Result<Stamp> {
+        std::fs::write(&new, text)?;
+        // Afterwards another window can have put its own there.
+        let stamp = stamp(&new)?;
+        std::fs::rename(&new, file)?;
+        Ok(stamp)
+    };
+    let done = write();
     if done.is_err() {
         let _ = std::fs::remove_file(&new);
     }
-    done?;
-    Ok(text)
+    Ok(done?)
 }
 
 /// Is there a style to paste, from this window or another one?
@@ -103,6 +133,7 @@ fn tell_skipped(ui: &EditorWindow, done: Worn) {
         let why = match done.why {
             Unworn::LongStyle => " لأن نمطه سيصبح أطول من المسموح",
             Unworn::LongLabel => " لأن تسميته أطول من أن يعدّلها رسوم",
+            Unworn::Locked => " لأنه مقفل",
             Unworn::Other => "",
         };
         format!("لم يتغير بعض ما حددته (العدد: {count}){why}.")
@@ -112,6 +143,8 @@ fn tell_skipped(ui: &EditorWindow, done: Worn) {
             (Unworn::LongStyle, _) => ": their styles would be too long",
             (Unworn::LongLabel, 1) => ": its label is too long to edit in Rosoom",
             (Unworn::LongLabel, _) => ": their labels are too long to edit in Rosoom",
+            (Unworn::Locked, 1) => ": it is locked",
+            (Unworn::Locked, _) => ": they are locked",
             (Unworn::Other, _) => "",
         };
         format!("Skipped {count} of the selected items{why}.")
@@ -146,6 +179,8 @@ impl Editor {
         ui.set_has_default_style(self.session.has_default_style());
         let brush = self.brush.as_ref();
         ui.set_painting(brush.map_or(0, |b| 1 + i32::from(b.stays)));
+        // Said once. Whatever comes next takes it away.
+        ui.set_style_given(self.style_given.take());
     }
 
     fn take_brush(&mut self, stays: bool) -> Result<()> {
@@ -164,22 +199,59 @@ impl Editor {
         Ok(())
     }
 
-    /// Give the selected shapes and connectors the style of the format painter.
-    fn brush_selection(&mut self, ui: &EditorWindow) -> Result<()> {
-        let cells = self.style_targets();
+    /// Give shapes and connectors the style of the format painter. True when
+    /// something has changed.
+    fn brush_cells(&mut self, ui: &EditorWindow, cells: &[Cell]) -> Result<bool> {
         let Some(brush) = &self.brush else {
-            return Ok(());
+            return Ok(false);
         };
         // It has its own style already, so this is not the one that was meant.
-        if cells.is_empty() || (self.page, &cells[..]) == (brush.from.0, &[brush.from.1][..]) {
-            return Ok(());
+        if cells.is_empty() || (self.page, cells) == (brush.from.0, &[brush.from.1][..]) {
+            return Ok(false);
         }
-        let done = self.session.paste_style(self.page, &cells, &brush.style)?;
+        let done = self.session.paste_style(self.page, cells, &brush.style)?;
         tell_skipped(ui, done);
         if !brush.stays && (done.changed || done.skipped == 0) {
             self.brush = None;
         }
-        Ok(())
+        Ok(done.changed)
+    }
+
+    /// What a click there is for: the very shape, connector, cell or lane under
+    /// the pointer, also in a group. It can be locked.
+    fn brush_target(&mut self, p: Point, scale: f32) -> Option<Cell> {
+        if let Some((edge, _)) = self.label_at(p, scale) {
+            return Some(Cell::Line(edge));
+        }
+        let shape = self.active().shape_at(p.0, p.1);
+        let near = self.line_at(p, 3. / scale).map(|(id, _)| id);
+        let near = near.or_else(|| self.fixed_line(p, 3. / scale));
+        // Where a line only meets its own shape, the shape is meant.
+        let across = near.filter(|line| {
+            let mut edges = self.active().edges.iter();
+            edges.any(|e| {
+                let mut ends = [e.from_node, e.to_node].into_iter().flatten();
+                e.id == *line && !ends.any(|(id, _)| Some(id) == shape)
+            })
+        });
+        if let Some(line) = across {
+            return Some(Cell::Line(line));
+        }
+        if let Some(id) = shape {
+            return Some(Cell::Shape(id));
+        }
+        let line = self.line_at(p, 8. / scale).map(|(id, _)| id);
+        line.map(Cell::Line)
+    }
+
+    fn is_locked(&self, cell: Cell) -> bool {
+        match cell {
+            Cell::Shape(id) => self.shape(id).is_some_and(|n| n.locked),
+            Cell::Line(id) => {
+                let mut edges = self.active().edges.iter();
+                edges.any(|e| e.id == id && e.locked)
+            }
+        }
     }
 
     /// The pointer while the format painter is on. False when it is not.
@@ -195,27 +267,27 @@ impl Editor {
         if phase != Gesture::Down {
             return Ok(true);
         }
-        let label = self.label_at(p, ui.get_scale().max(0.05));
+        let target = self.brush_target(p, ui.get_scale().max(0.05));
         self.cursor = Cursor::default();
-        if let Some((edge, _)) = label {
-            self.cursor.edge = Some(edge);
-        } else {
-            self.select_down(ui, p, false)?;
-            // Nothing is dragged with it.
-            self.cursor.drag = None;
-            self.cursor.marquee = None;
-            self.cursor.deeper = None;
-            self.cursor.duplicate = false;
+        let Some(cell) = target else {
+            return Ok(true);
+        };
+        match cell {
+            // It stays as it is, and the message says so.
+            Cell::Shape(id) | Cell::Line(id) if self.is_locked(cell) => {
+                self.cursor.fixed = self.active().lock_of(id).into_iter().collect();
+            }
+            Cell::Shape(id) => self.cursor.nodes = vec![id],
+            Cell::Line(id) => self.cursor.edge = Some(id),
         }
-        self.brush_selection(ui)?;
+        self.brush_cells(ui, &[cell])?;
         Ok(true)
     }
 
     /// Would a click there give the style to something?
     pub(super) fn brush_hits(&mut self, p: Point, scale: f32) -> bool {
-        self.session.hit_test_node(self.page, p.0, p.1).is_some()
-            || self.line_at(p, 8. / scale).is_some()
-            || self.label_at(p, scale).is_some()
+        let target = self.brush_target(p, scale);
+        target.is_some_and(|cell| !self.is_locked(cell))
     }
 
     pub(super) fn style_command(&mut self, ui: &EditorWindow, cmd: Command) -> Result<()> {
@@ -224,7 +296,16 @@ impl Editor {
             Command::CopyStyle => {
                 let cell = self.style_source().context("nothing with a style")?;
                 let style = self.active().style_of(cell).context("no style")?;
-                COPIED.with_borrow_mut(|c| c.put(style));
+                if !COPIED.with_borrow_mut(|c| c.put(style)) {
+                    ui.set_error(
+                        if ui.get_rtl() {
+                            "يمكن لصق هذا النمط في هذه النافذة فقط."
+                        } else {
+                            "This style can be pasted in this window only."
+                        }
+                        .into(),
+                    );
+                }
             }
             Command::PasteStyle => {
                 look_for_style();
@@ -243,7 +324,10 @@ impl Editor {
                 Some(brush) => brush.stays = true,
                 None => self.take_brush(true)?,
             },
-            Command::GiveStyle => self.brush_selection(ui)?,
+            Command::GiveStyle => {
+                let given = self.brush_cells(ui, &self.style_targets())?;
+                self.style_given.set(given);
+            }
             Command::ClearStyle => {
                 let cells = self.style_targets();
                 let done = self.session.clear_style(page, &cells)?;
@@ -336,12 +420,12 @@ mod tests {
         let (mut a, mut b) = (shared(dir.path()), shared(dir.path()));
         a.look();
         assert!(a.style.is_none(), "there is none yet");
-        a.put(first.clone());
+        assert!(a.put(first.clone()));
         b.look();
         let text = |c: &Copied| c.style.as_ref().unwrap().to_text().unwrap();
         assert_eq!(text(&b), first.to_text().unwrap());
         assert!(!text(&b).contains("Secret"));
-        b.put(second.clone());
+        assert!(b.put(second.clone()));
         a.look();
         assert_eq!(text(&a), second.to_text().unwrap());
         // Nothing else is left in the folder.
@@ -356,14 +440,36 @@ mod tests {
         // A file is where the folder should be.
         std::fs::write(dir.path().join("Rosoom"), "x").unwrap();
         let mut a = shared(dir.path());
-        a.put(first.clone());
+        assert!(!a.put(first.clone()), "it is said");
         a.look();
         assert!(a.style.is_some());
         // Something else in the file does not take the style away.
         let other = tempfile::tempdir().unwrap();
         let mut b = shared(other.path());
-        b.put(first);
+        assert!(b.put(first));
         std::fs::write(b.shelf.as_ref().unwrap(), "not a style").unwrap();
+        b.look();
+        assert!(b.style.is_some());
+    }
+
+    #[test]
+    fn a_style_of_another_day_is_not_offered_to_a_new_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let [first, second] = styles();
+        let (mut a, mut b) = (shared(dir.path()), shared(dir.path()));
+        assert!(a.put(first));
+        let shelf = std::fs::File::options()
+            .write(true)
+            .open(a.shelf.as_ref().unwrap())
+            .unwrap();
+        let hour = Duration::from_secs(60 * 60);
+        shelf.set_modified(SystemTime::now() - 25 * hour).unwrap();
+        drop(shelf);
+        b.look();
+        assert!(b.style.is_none());
+        assert!(a.style.is_some(), "its own window keeps it");
+        // The next one counts again.
+        assert!(a.put(second));
         b.look();
         assert!(b.style.is_some());
     }

@@ -452,6 +452,8 @@ struct Editor {
     kind: rosoom_core::edit::RouteKind,
     /// The format painter, while it is on.
     brush: Option<style::Brush>,
+    /// Enter has just given a style, which a screen reader says.
+    style_given: std::cell::Cell<bool>,
     /// Not before then are the lines of dragged shapes worked out again.
     next_follow: Option<std::time::Instant>,
     install_dir: Option<PathBuf>,
@@ -568,6 +570,7 @@ impl Editor {
             shown: None,
             kind: Default::default(),
             brush: None,
+            style_given: Default::default(),
             next_follow: None,
             install_dir,
             current_file,
@@ -3187,7 +3190,10 @@ fn editor_internal(
                 }
                 return;
             }
-            w.set_error(Default::default());
+            // What the format painter says about a click stays after it.
+            if s.brush.is_none() || !matches!(phase, Gesture::Up | Gesture::Double) {
+                w.set_error(Default::default());
+            }
             if phase == Gesture::Down {
                 s.cursor.writing = None;
             }
@@ -3350,6 +3356,7 @@ mod tests {
             shown: None,
             kind: rosoom_core::edit::RouteKind::Curved,
             brush: None,
+            style_given: Default::default(),
             next_follow: None,
             rendered: None,
             install_dir: None,
@@ -3395,6 +3402,7 @@ mod tests {
             shown: None,
             kind: rosoom_core::edit::RouteKind::Curved,
             brush: None,
+            style_given: Default::default(),
             next_follow: None,
             rendered: None,
             install_dir: None,
@@ -3580,6 +3588,7 @@ mod tests {
             shown: None,
             kind: rosoom_core::edit::RouteKind::Curved,
             brush: None,
+            style_given: Default::default(),
             next_follow: None,
             install_dir: None,
             current_file: None,

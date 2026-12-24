@@ -159,8 +159,11 @@ export component BrushButton inherits Rectangle {
             return reject;
         }
     }
-    // A double click is two clicks first, and then this.
-    hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } double-clicked => { root.double-clicked(); } }
+    // A double click is two clicks first, and then this. A third one right after
+    // it is a slip of the hand.
+    property <bool> doubled;
+    Timer { interval: 500ms; running: root.doubled; triggered => { root.doubled = false; } }
+    hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { if !root.doubled { root.clicked(); } } double-clicked => { root.doubled = true; root.double-clicked(); } }
     Tooltip { width: 100%; height: 100%; text: root.text; hovered: hit.has-hover; }
 }
 

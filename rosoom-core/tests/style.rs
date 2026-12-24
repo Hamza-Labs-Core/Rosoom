@@ -72,7 +72,11 @@ fn saved(s: &DiagramSession, label: &str) -> String {
 fn a_style_is_pasted_on_many_in_one_step() {
     let mut s = session();
     let before = s.pages()[0].clone();
-    assert!(paste(&mut s, "Red", &["شكل", "Round", "Fixed", "Thin"]));
+    let style = before.style_of(cell(&s, "Red")).unwrap();
+    let to = ["شكل", "Round", "Fixed", "Thin"].map(|label| cell(&s, label));
+    let done = s.paste_style(0, &to, &style).unwrap();
+    assert_eq!((done.changed, done.skipped), (true, 1));
+    assert_eq!(done.why, Unworn::Locked);
     let red = shape(&s, "Red").clone();
     for label in ["شكل", "Round"] {
         let n = shape(&s, label);
@@ -317,6 +321,16 @@ fn a_group_or_a_picture_has_no_text() {
     let style = page.style_of(cell(&s, "B")).unwrap();
     assert!(s.paste_style(0, &[group], &style).unwrap().changed);
     assert_eq!(shape(&s, "A").fill, shape(&s, "B").fill);
+    // A locked one in it is not passed over in silence.
+    let a = shape(&s, "A").id;
+    s.lock(0, &[a], &[], true).unwrap();
+    let done = s.clear_style(0, &[group]).unwrap();
+    assert_eq!((done.changed, done.skipped), (false, 1));
+    assert_eq!(done.why, Unworn::Locked);
+    // The place under the pointer is the shape's, not the group's.
+    let page = &s.pages()[0];
+    assert_eq!(page.shape_at(20., 20.), Some(a));
+    assert_eq!(page.shape_at(150., 90.), None);
 }
 
 /// A file with one page of these cells.
@@ -632,6 +646,31 @@ fn a_style_for_another_window_has_nothing_of_the_drawing() {
     let given = s.pages()[0].style_of(red).unwrap().to_text().unwrap();
     assert!(!given.contains("Red"), "{given}");
     assert_eq!(given.lines().count(), 3, "{given}");
+
+    // What somebody wrote in it for another program stays here.
+    for (from, own) in [
+        (
+            boxed("from", 0, "ellipse;whiteSpace=wrap;strokeWidth=4;"),
+            "myKey=secret;link=https://example.com/secret;",
+        ),
+        (
+            boxed("from", 0, "secret;strokeWidth=4;"),
+            "shape=secret;blue;",
+        ),
+        (
+            r#"<mxCell id="from" value="from" style="strokeWidth=4;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="0" y="200" as="sourcePoint"/><mxPoint x="90" y="200" as="targetPoint"/></mxGeometry></mxCell>"#.into(),
+            "myKey=secret;secret;",
+        ),
+    ] {
+        let from = from.replace("strokeWidth=4;", &format!("strokeWidth=4;{own}"));
+        let mut s = open(&(from + &boxed("to", 300, "html=0;")));
+        let style = s.pages()[0].style_of(cell(&s, "from")).unwrap();
+        let given = style.to_text().unwrap();
+        assert!(!given.contains("secret") && !given.contains("myKey"), "{given}");
+        let to = [cell(&s, "to")];
+        s.paste_style(0, &to, &passed_on(&style)).unwrap();
+        assert_eq!(shape(&s, "to").stroke_width, 4.);
+    }
 
     // An icon gives its letters alone, also there.
     let icon = r##"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Logo" style="shape=image;html=0;fontSize=22;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz48L3N2Zz4=;" vertex="1" parent="1"><mxGeometry width="80" height="80" as="geometry"/></mxCell></root></mxGraphModel>"##;

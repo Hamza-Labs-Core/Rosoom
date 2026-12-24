@@ -1390,6 +1390,8 @@ export component EditorWindow inherits Window {
     callback print();
     /// What the last print or save as PDF did, until the drawing changes.
     in-out property <string> told;
+    // Enter has just given the style of the format painter to something.
+    in property <bool> style-given;
     changed dirty => { root.told = ""; }
     changed doc-name => { root.told = ""; }
     function request-print() {
@@ -2418,7 +2420,7 @@ export component EditorWindow inherits Window {
                     }
                     // A connector or a cell takes what is typed as its text, before any
                     // letter counts as a shortcut.
-                    if self.has-focus && root.painting == 0 && (root.selection.edge || root.selection.writable) && !e.modifiers.alt && !e.modifiers.meta {
+                    if self.has-focus && (root.selection.edge || root.selection.writable) && !e.modifiers.alt && !e.modifiers.meta {
                         if (e.text == Key.F2 || e.text == Key.Return) && root.start-typing("") { return accept; }
                         if e.text != Key.F2 && e.text != Key.Return && root.start-typing(e.text) { return accept; }
                     }
@@ -2996,7 +2998,10 @@ export component EditorWindow inherits Window {
                                             keys.focus();
                                             self.remember();
                                             root.duplicate-drag=false;
-                                            if !root.connecting && root.painting == 0 {
+                                            // The menu is for what is under the pointer, so the brush goes first.
+                                            if root.painting > 0 { root.command(Command.cancel); }
+                                            if root.painting > 0 { self.button = PointerEventButton.other; return; }
+                                            if !root.connecting {
                                                 root.pointer(Gesture.down,self.px,self.py,false);
                                                 // Right-click keeps an existing multi-selection intact.
                                                 root.pointer(Gesture.cancel,self.px,self.py,false);
@@ -3208,6 +3213,12 @@ export component EditorWindow inherits Window {
                                     accessible-role: AccessibleRole.text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite;
                                 }
                                 TouchArea { }
+                            }
+                            // For a screen reader. The style itself is seen.
+                            if root.style-given: Text {
+                                width: 1px; height: 1px; color: transparent; font-size: 8px; overflow: clip;
+                                text: root.rtl ? "طُبّق النمط" : "Style applied";
+                                accessible-role: AccessibleRole.text; accessible-label: self.text; accessible-live-region: AccessibleLiveness.polite;
                             }
                             if root.connecting || root.error != "": Rectangle {
                                 x: 12px; y: 8px; width: parent.width - 24px; height: 30px;
