@@ -74,6 +74,7 @@ The PDF keeps the text, so you can search and copy it, in Arabic too. Text insid
 Limits of printing:
 
 - On Windows, each page goes to the printer as a picture of up to 600 dots per inch. A PDF you save keeps the text as text.
+- On macOS and Linux, a print job uses one paper size: that of the first page, or the usual paper of the printer if it does not have that size. A larger page becomes smaller to fit.
 - The PDF has no accessibility tags. A screen reader can read its words, but does not learn what is a shape and what is a line between shapes.
 
 You can print a view-only drawing too.
