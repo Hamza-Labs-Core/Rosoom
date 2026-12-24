@@ -681,8 +681,9 @@ fn sequence(ar: bool) -> String {
     );
     shape("b", "1", life, word("Shop", "المتجر"), [320, 40, 120, 440]);
     shape("c", "1", life, word("Bank", "البنك"), [580, 40, 120, 440]);
-    // As draw.io 20 wrote it: the name stands below the figure.
-    let actor = "shape=umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=36;outlineConnect=0;fillColor=#DAE8FC;strokeColor=#6C8EBF;";
+    // The name stands above the figure. Below it, where draw.io 20 put it, the
+    // line runs through the name, in draw.io as well.
+    let actor = "shape=umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=bottom;spacingBottom=42;outlineConnect=0;fillColor=#DAE8FC;strokeColor=#6C8EBF;";
     shape(
         "d",
         "1",
@@ -1543,6 +1544,60 @@ fn dark_page() {
         ui.invoke_toggle_page_color();
         capture(&ui, &dir.join(format!("dark-page-{locale}-white@2x.png")));
         ui.invoke_toggle_page_color();
+        ui.hide().unwrap();
+    }
+}
+
+/// A cloud, a class and a sequence diagram and a floor plan on each dark page.
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn dark_page_colors() {
+    use maktab_kit::{settings, shared};
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    let cloud = std::fs::read_to_string(docs.join("orders-en.drawio")).unwrap();
+    // Dividers, an accent and a dark floor without a line, once they are not on
+    // the background of the page.
+    let plan = std::fs::read_to_string(docs.join("gallery/floor-plan.drawio")).unwrap();
+    let plan = plan.replace(r##"background="#191D23""##, "");
+    let dark = plan.match_indices("<diagram ").nth(2).unwrap().0;
+    let end = dark + plan[dark..].find("</diagram>").unwrap();
+    let plan = format!("<mxfile>{}</diagram></mxfile>", &plan[dark..end]);
+    for (name, rtl, text) in [
+        ("cloud", false, cloud),
+        ("classes", false, classes(false)),
+        ("sequence", true, sequence(true)),
+        ("shapes", false, plan),
+    ] {
+        let file = std::env::temp_dir().join(format!("rosoom-color-{name}.drawio"));
+        std::fs::write(&file, text).unwrap();
+        let ui = editor(Some(&file)).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        ui.show().unwrap();
+        let window = ui.window();
+        let size = PhysicalSize::new(2880, 1800);
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+        window.set_size(size);
+        window.dispatch_event(WindowEvent::Resized {
+            size: size.to_logical(2.),
+        });
+        speak(rtl);
+        for (color, page) in [
+            ("graphite", shared::DarkPage::Graphite),
+            ("slate", shared::DarkPage::Slate),
+            ("warm-charcoal", shared::DarkPage::WarmCharcoal),
+        ] {
+            settings::change(shared::Choices {
+                theme: Some(shared::Theme::Dark),
+                dark_page: Some(page),
+                dark_pages: Some(true),
+                ..Default::default()
+            });
+            assert!(ui.get_page_dark() && !ui.get_page_own_look(), "{name}");
+            capture(&ui, &dir.join(format!("dark-page-{color}-{name}@2x.png")));
+        }
         ui.hide().unwrap();
     }
 }

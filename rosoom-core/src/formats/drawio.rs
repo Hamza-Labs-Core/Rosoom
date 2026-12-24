@@ -2293,6 +2293,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     .get("rosoomFrame")
                     .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),
                 layer,
+                subtitle_color: None,
                 headline: match st.get("rosoomTitle") {
                     Some(v) => *v == "1",
                     None => st.get("fontStyle") == Some(&"1"),

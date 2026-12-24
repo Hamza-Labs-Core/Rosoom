@@ -90,8 +90,8 @@ pub(crate) fn install(ui: &EditorWindow) {
     maktab_kit::install_settings! {
         ui: *ui, app: App::Rosoom, types: crate::editor, window: SettingsWindow,
         applied: |ui: &EditorWindow, look: &Look| {
-            // Rosoom draws one dark page of its own, whichever was chosen.
             ui.set_page_white(look.page < 0);
+            editor::set_dark_page(ui, look.page.abs());
             ui.invoke_look_changed();
         },
     }
