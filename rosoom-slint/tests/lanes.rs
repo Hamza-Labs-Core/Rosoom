@@ -4,7 +4,7 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use rosoom_core::edit::{DiagramNode, DiagramPage, DiagramSession};
 use rosoom_slint::{Command, EditorWindow, editor};
 use slint::{
-    ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString,
+    ComponentHandle, LogicalPosition, LogicalSize, SharedString,
     platform::{Key, PointerEventButton, WindowEvent},
 };
 
