@@ -675,6 +675,27 @@ fn spaced(
     if moved { corners(&path) } else { path }
 }
 
+/// Where the name of a lane, a pool or a table is written.
+fn name_box(n: &DiagramNode, b: Box2) -> Option<Box2> {
+    if n.label.trim().is_empty() || !n.source_style.titled() || n.rotation_deg != 0. {
+        return None;
+    }
+    let title = n.source_style.at(n.kind, n.radius, b).ok()?.text_rect;
+    let letters = n.label.lines().map(|l| l.chars().count()).max()?;
+    let long = letters as f32 * n.font_size * 0.6;
+    let high = n.label.lines().count() as f32 * n.font_size * 1.4;
+    let upright = style_value(&n.source_style, "horizontal") == Some("0");
+    let (w, h) = if upright { (high, long) } else { (long, high) };
+    let (w, h) = (w.min(title.w), h.min(title.h));
+    let (x, y) = title.center();
+    let x = match style_value(&n.source_style, "align") {
+        Some("left") if !upright => title.x + w / 2.,
+        Some("right") if !upright => title.x + title.w - w / 2.,
+        _ => x,
+    };
+    Some(Box2::new(x - w / 2., y - h / 2., w, h))
+}
+
 /// A page as automatic routes see it, with some shapes already moved.
 pub(crate) struct Scene<'a> {
     page: &'a DiagramPage,
@@ -811,6 +832,29 @@ impl<'a> Scene<'a> {
         rules
     }
 
+    /// The names of the lanes, and of what an end lies in. The rest of these
+    /// shapes is not in the way of a line.
+    fn names(&self, ends: [&Exit; 2]) -> Vec<Box2> {
+        let named = self.holders.iter().filter_map(|i| {
+            let n = &self.page.nodes[*i];
+            let b = self.moved.get(&n.id).copied().unwrap_or(n.bounds);
+            let holds = |e: &Exit| {
+                let (x, y) = e.middle();
+                b.contains(x, y)
+            };
+            if !self.lanes.contains(&n.id) && !ends.into_iter().any(holds) {
+                return None;
+            }
+            Some(grown(name_box(n, b)?, LABEL_CLEAR))
+        });
+        named
+            .filter(|r| {
+                let on = |e: &&Exit| e.from.iter().any(|(p, _)| r.contains(p.0, p.1));
+                !ends.iter().any(on)
+            })
+            .collect()
+    }
+
     /// The route, clear of the borders of what the connector lies in.
     fn off_borders(
         &self,
@@ -828,6 +872,14 @@ impl<'a> Scene<'a> {
         if rules.is_empty() {
             return path;
         }
+        // What the route runs into already keeps it from nothing, but it stays
+        // off the shape that stands in the room around a wall.
+        let walls: Vec<Box2> = walls
+            .iter()
+            .flat_map(|r| [*r, grown(*r, 1. - CLEAR)])
+            .filter(|r| r.w > 0. && r.h > 0. && !blocked_path(&path, &[*r]))
+            .collect();
+        let walls = &walls[..];
         let itself = own[0].is_some() && own[0] == own[1];
         let bodies = || ends.into_iter().filter_map(|e| e.body);
         let (mut xs, mut ys) = (Vec::new(), Vec::new());
@@ -852,7 +904,7 @@ impl<'a> Scene<'a> {
                 return path.windows(2).enumerate().all(|(i, w)| {
                     let by = if i == 0 || i + 2 == n { 0. } else { 8. };
                     bodies().all(|b| !crosses(w[0], w[1], grown(b, by)))
-                });
+                }) && !blocked_path(path, walls);
             }
             leaves_well(path[0], path[1], dirs[0], 8.)
                 && leaves_well(path[n - 1], path[n - 2], dirs[1], 8.)
@@ -953,16 +1005,22 @@ impl<'a> Scene<'a> {
             && let Some(site) = &sites[0]
         {
             let ends = [from, to];
-            let path = self.off_borders(edge, ends, &[], loop_around(site.around(), ends));
+            let mut walls = self.walls(edge, ends, true);
+            walls.extend(self.names(ends));
+            let path = self.off_borders(edge, ends, &walls, loop_around(site.around(), ends));
             return path[1..path.len() - 1].to_vec();
         }
         let ends = [from, to];
         let mut found = None;
+        let names = self.names(ends);
         for labels in [true, false] {
-            if labels && self.labels.is_empty() {
+            if labels && self.labels.is_empty() && names.is_empty() {
                 continue;
             }
-            let walls = self.walls(edge, ends, labels);
+            let mut walls = self.walls(edge, ends, labels);
+            if labels {
+                walls.extend(&names);
+            }
             if let Some(best) = around_walls(ends, &walls) {
                 let path = match kept(&edge.waypoints, ends, &walls) {
                     Some(old)
@@ -984,7 +1042,9 @@ impl<'a> Scene<'a> {
                 let middle = orthogonal_elbows(p.0, q.0, p.1, q.1, from.body, to.body);
                 std::iter::once(p.0).chain(middle).chain([q.0]).collect()
             });
-            self.off_borders(edge, ends, &[], path)
+            let mut walls = self.walls(edge, ends, true);
+            walls.extend(&names);
+            self.off_borders(edge, ends, &walls, path)
         });
         let n = path.len();
         if n > 2 {

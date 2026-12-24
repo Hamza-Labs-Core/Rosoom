@@ -4,7 +4,7 @@
 use rosoom_core::{
     Box2,
     edit::{
-        DiagramNode, DiagramPage, DiagramSession, NodeKind, PoolText, Port, RouteKind,
+        DiagramNode, DiagramPage, DiagramSession, NodeKind, PoolText, Port, RouteKind, Terminal,
         new_pool_size,
     },
     write::write_drawio,
@@ -153,7 +153,6 @@ fn lanes_are_added_moved_and_removed_with_their_shapes() {
 
 #[test]
 fn the_lines_of_a_deleted_lane_go_with_it() {
-    use rosoom_core::edit::{Port, RouteKind, Terminal};
     let (mut s, pool) = with_pool(true, false);
     let lanes = page(&s).pool_lanes(pool);
     let steps = [0, 1, 2].map(|i| step(&mut s, lanes[i]));
@@ -563,6 +562,13 @@ fn sides(down: bool, rtl: bool) -> [Port; 2] {
     }
 }
 
+/// A right-angled line drawn as in the window, where it finds its own way.
+fn draw_line(s: &mut DiagramSession, from: (u64, Port), to: (u64, Port)) -> u64 {
+    let [from, to] = [from, to].map(|(id, port)| Terminal::Node(id, port));
+    s.connect(0, 0, from, to, RouteKind::RightAngled, "")
+        .unwrap()
+}
+
 /// Steps in the first two lanes, and the line from the first to the second.
 fn two_steps(down: bool, rtl: bool, size: Point) -> (DiagramSession, u64, [u64; 2], u64) {
     let (mut s, pool) = with_pool(down, rtl);
@@ -573,7 +579,7 @@ fn two_steps(down: bool, rtl: bool, size: Point) -> (DiagramSession, u64, [u64; 
     let a = step_at(&mut s, lanes[0], down, -100., size);
     let b = step_at(&mut s, lanes[1], down, 100., size);
     let [from, to] = sides(down, rtl);
-    let line = s.add_edge(0, (a, from), (b, to), true, "").unwrap();
+    let line = draw_line(&mut s, (a, from), (b, to));
     (s, pool, [a, b], line)
 }
 
@@ -648,7 +654,7 @@ fn a_line_crosses_the_lane_between_two_others() {
         }
         let c = step_at(&mut s, lanes[2], down, -100., (80., 40.));
         let [from, to] = sides(down, rtl);
-        let line = s.add_edge(0, (a, from), (c, to), true, "").unwrap();
+        let line = draw_line(&mut s, (a, from), (c, to));
         assert_eq!(corners(&s, line).len(), 2, "straight across");
         // A step in the way is still gone around, inside the pool.
         let to = node(&s, a).bounds.center();
@@ -680,7 +686,7 @@ fn a_line_keeps_off_the_edge_of_a_pool() {
         let b = s.add_node(0, NodeKind::Rectangle, b, "After").unwrap();
         assert_eq!(node(&s, b).group_id, None);
         let ends = ((a, Port::South), (b, Port::North));
-        let line = s.add_edge(0, ends.0, ends.1, true, "").unwrap();
+        let line = draw_line(&mut s, ends.0, ends.1);
         let path = corners(&s, line);
         assert_eq!(path.len(), 4, "{path:?}");
         assert!(least_gap(&s, pool, &path) > 7.98, "{path:?}");
@@ -690,7 +696,7 @@ fn a_line_keeps_off_the_edge_of_a_pool() {
         let place = Box2::new(edge.x + edge.w - 24. - 80., 140., 80., 40.);
         let c = s.add_node(0, NodeKind::Rectangle, place, "Again").unwrap();
         let ends = ((c, Port::East), (c, Port::South));
-        let line = s.add_edge(0, ends.0, ends.1, true, "").unwrap();
+        let line = draw_line(&mut s, ends.0, ends.1);
         let path = corners(&s, line);
         assert_eq!(path.len(), 5, "{path:?}");
         assert!(least_gap(&s, pool, &path) > 7.98, "{path:?}");
@@ -716,11 +722,62 @@ fn a_line_keeps_off_the_edge_of_a_table_and_its_title() {
                 s.add_node(0, NodeKind::Rectangle, place, "").unwrap()
             });
             let ends = ((from, Port::South), (to, Port::North));
-            let line = s.add_edge(0, ends.0, ends.1, true, "").unwrap();
+            let line = draw_line(&mut s, ends.0, ends.1);
             let path = corners(&s, line);
             let parts = middles(&path);
             assert_eq!(parts.len(), 1, "{path:?}");
             assert_eq!(parts[0], (false, border - 8.), "{style} {path:?}");
         }
     }
+}
+
+/// Does a level or upright part of the line run through the box?
+fn through(path: &[Point], b: Box2) -> bool {
+    path.windows(2).any(|w| {
+        w[0].0.min(w[1].0) < b.x + b.w
+            && w[0].0.max(w[1].0) > b.x
+            && w[0].1.min(w[1].1) < b.y + b.h
+            && w[0].1.max(w[1].1) > b.y
+    })
+}
+
+#[test]
+fn a_detour_keeps_off_the_names_of_the_lanes() {
+    let (mut s, pool) = with_pool(false, false);
+    let lanes: Vec<Box2> = page(&s)
+        .pool_lanes(pool)
+        .into_iter()
+        .map(|id| node(&s, id).bounds)
+        .collect();
+    // Right below the titles. The one between is tall, so the way over it,
+    // through the title, is the shorter one.
+    let mut at = |i: usize, h: f32| {
+        let b = Box2::new(lanes[i].x + 60., lanes[i].y + 38., 80., h);
+        s.add_node(0, NodeKind::Rectangle, b, "Step").unwrap()
+    };
+    let (a, _, c) = (at(0, 40.), at(1, 90.), at(2, 40.));
+    let line = draw_line(&mut s, (a, Port::East), (c, Port::West));
+    let path = corners(&s, line);
+    assert!(path.len() > 2, "{path:?}");
+    for lane in lanes {
+        let name = Box2::new(lane.x + lane.w / 2. - 15., lane.y + 9., 30., 14.);
+        assert!(!through(&path, name), "{name:?} {path:?}");
+    }
+}
+
+#[test]
+fn a_line_from_a_step_to_itself_is_not_moved_onto_another() {
+    let (mut s, pool) = with_pool(true, false);
+    let edge = node(&s, pool).bounds;
+    let right = edge.x + edge.w - 24.;
+    let place = Box2::new(right - 80., 140., 80., 40.);
+    let c = s.add_node(0, NodeKind::Rectangle, place, "Again").unwrap();
+    // Just inside the edge of the pool, where the line would go.
+    let other = Box2::new(right + 11., 186., 8., 10.);
+    s.add_node(0, NodeKind::Rectangle, other, "").unwrap();
+    let line = draw_line(&mut s, (c, Port::East), (c, Port::South));
+    let path = corners(&s, line);
+    assert_eq!(path.len(), 5, "{path:?}");
+    assert!(!through(&path, other), "{path:?}");
+    assert!(least_gap(&s, pool, &path) > 7.98, "{path:?}");
 }
