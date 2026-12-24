@@ -177,6 +177,31 @@ fn the_buttons_of_the_panel_change_the_lanes() {
 }
 
 #[test]
+fn the_last_lane_can_go_and_another_one_come() {
+    for rtl in [false, true] {
+        let hand = Hand::new("pool", rtl);
+        hand.key(Key::Return);
+        let (remove, add) = if rtl {
+            ("حذف المسار", "إضافة مسار")
+        } else {
+            ("Remove lane", "Add lane")
+        };
+        for left in [2, 1, 0] {
+            hand.button(remove);
+            assert_eq!(hand.0.get_error(), "");
+            assert_eq!(names(&hand.page()).len(), left);
+        }
+        // The pool is selected now.
+        assert_eq!(hand.0.get_selection().table, 4);
+        hand.button(add);
+        assert_eq!(hand.0.get_error(), "");
+        let name = if rtl { "المسار 1" } else { "Lane 1" };
+        assert_eq!(names(&hand.page()), [name]);
+        assert_eq!(hand.0.get_selection().table, 5);
+    }
+}
+
+#[test]
 fn a_shape_is_dropped_into_a_lane() {
     let hand = Hand::new("pool", false);
     let p = hand.page();

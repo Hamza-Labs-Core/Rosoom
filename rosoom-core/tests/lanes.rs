@@ -994,3 +994,179 @@ fn the_next_shape_keeps_off_a_title_at_the_side() {
         assert!(new.x >= from && new.x + new.w <= to, "{new:?}");
     }
 }
+
+/// A pool with the lanes A, B and C, and these cells written right after A.
+fn with_loose(cells: &str, more: i32) -> DiagramSession {
+    let stack = "childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
+    let cell = |id: &str, parent: &str, style: &str, y: i32, h: i32| {
+        format!(
+            r#"<mxCell id="{id}" value="{id}" style="swimlane;startSize=32;swimlaneFillColor=#FFFFFF;{style}" vertex="1" parent="{parent}"><mxGeometry x="0" y="{y}" width="640" height="{h}" as="geometry"/></mxCell>"#
+        )
+    };
+    let file = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="0"/>{}{}{cells}{}{}</root></mxGraphModel>"#,
+        cell("p", "1", stack, 0, 392 + more),
+        cell("A", "p", "horizontal=0;", 32, 120),
+        cell("B", "p", "horizontal=0;", 152 + more, 120),
+        cell("C", "p", "horizontal=0;", 272 + more, 120),
+    );
+    DiagramSession::from_drawio(file.as_bytes()).unwrap()
+}
+
+fn plain(id: &str, parent: &str, [x, y, w, h]: [i32; 4]) -> String {
+    format!(
+        r#"<mxCell id="{id}" value="{id}" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+    )
+}
+
+fn named(s: &DiagramSession, name: &str) -> u64 {
+    let nodes = &page(s).nodes;
+    nodes.iter().find(|n| n.label == name).unwrap().id
+}
+
+#[test]
+fn lanes_in_another_order_cover_no_other_shape() {
+    let own = plain("own", "p", [60, 60, 80, 40]);
+    let above = plain("above", "2", [200, 60, 80, 40]);
+    let mut s = with_loose(&(own + &above), 0);
+    let [pool, a, own, above] = ["p", "A", "own", "above"].map(|n| named(&s, n));
+    let before = page(&s).clone();
+    let in_front = |s: &DiagramSession| {
+        let place = |id| page(s).nodes.iter().position(|n| n.id == id).unwrap();
+        for lane in page(s).pool_lanes(pool) {
+            assert!(place(own) > place(lane) && place(above) > place(lane));
+        }
+        let xml = write_drawio(s).unwrap();
+        for lane in ["A", "B", "C"] {
+            assert!(at(&xml, "own") > at(&xml, lane), "{xml}");
+        }
+    };
+    s.move_lane(0, a, 2).unwrap();
+    assert_eq!(names(&s, pool), ["B", "C", "A"]);
+    in_front(&s);
+    // The one in the pool goes along with the lane under it.
+    let old = |id| before.nodes.iter().find(|n| n.id == id).unwrap().bounds;
+    let moved = node(&s, own).bounds;
+    assert_eq!((moved.y, moved.h), (old(own).y + 240., old(own).h));
+    assert_eq!(node(&s, own).group_id, Some(pool));
+    assert_eq!(node(&s, above).bounds, old(above));
+    let again = reopened(&s);
+    assert_eq!(node(&again, named(&again, "own")).bounds, moved);
+    s.undo();
+    assert_eq!(*page(&s), before);
+    s.add_lane(0, a, false, "new").unwrap();
+    in_front(&s);
+    assert_eq!(node(&s, own).bounds.y, old(own).y + 120.);
+    // The lane does not get too small for it.
+    let b = node(&s, a).bounds;
+    s.resize_node(0, a, Box2 { h: 10., ..b }).unwrap();
+    let (lane, shape) = (node(&s, a).bounds, node(&s, own).bounds);
+    assert_eq!(lane.y + lane.h, shape.y + shape.h);
+}
+
+#[test]
+fn a_shape_among_the_lanes_keeps_its_place_there() {
+    let mut s = with_loose(&plain("strip", "p", [0, 152, 640, 40]), 40);
+    let [pool, a, b, strip] = ["p", "A", "B", "strip"].map(|n| named(&s, n));
+    let before = page(&s).clone();
+    let stack = |s: &DiagramSession, ids: &[(u64, f32)]| {
+        let mut y = node(s, pool).bounds.y + 32.;
+        for &(id, h) in ids {
+            let b = node(s, id).bounds;
+            assert_eq!((b.y, b.h, b.w), (y, h, 640.));
+            y += h;
+        }
+        let end = node(s, pool).bounds;
+        assert_eq!(end.y + end.h, y);
+    };
+    let c = named(&s, "C");
+    stack(&s, &[(a, 120.), (strip, 40.), (b, 120.), (c, 120.)]);
+    s.move_lane(0, a, 1).unwrap();
+    stack(&s, &[(strip, 40.), (b, 120.), (a, 120.), (c, 120.)]);
+    s.undo();
+    s.move_lane(0, c, 1).unwrap();
+    stack(&s, &[(a, 120.), (strip, 40.), (c, 120.), (b, 120.)]);
+    s.undo();
+    let new = s.add_lane(0, a, true, "new").unwrap();
+    stack(
+        &s,
+        &[(a, 120.), (new, 120.), (strip, 40.), (b, 120.), (c, 120.)],
+    );
+    s.undo();
+    s.remove_selection(0, &[a]).unwrap();
+    stack(&s, &[(strip, 40.), (b, 120.), (c, 120.)]);
+    s.undo();
+    s.remove_selection(0, &[strip]).unwrap();
+    stack(&s, &[(a, 120.), (b, 120.), (c, 120.)]);
+    s.undo();
+    assert_eq!(*page(&s), before);
+}
+
+#[test]
+fn a_pool_without_lanes_is_still_a_pool() {
+    for (down, rtl) in [(true, false), (true, true), (false, false)] {
+        let (mut s, pool) = with_pool(down, rtl);
+        let lanes = page(&s).pool_lanes(pool);
+        let steps = [0, 1].map(|i| step(&mut s, lanes[i]));
+        let end = |i: usize| {
+            rosoom_core::edit::Terminal::Node(steps[i], rosoom_core::edit::Port::Floating)
+        };
+        s.connect(0, 0, end(0), end(1), RouteKind::RightAngled, "")
+            .unwrap();
+        let before = page(&s).clone();
+        let xml = page(&s).clipboard_xml(&[lanes[0]], None).unwrap();
+        let copy = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        s.remove_selection(0, &lanes).unwrap();
+        let bounds = node(&s, pool).bounds;
+        assert_eq!((page(&s).nodes.len(), page(&s).edges.len()), (1, 0));
+        assert_eq!(bounds, before.nodes[0].bounds);
+        // Also in the file.
+        let mut again = reopened(&s);
+        let id = page(&again).nodes[0].id;
+        assert!(page(&again).pool_part(id).is_some_and(|p| p.lane.is_none()));
+        assert_eq!(page(&again).table_part(id), None);
+        let wide = Box2 {
+            w: bounds.w + 40.,
+            ..bounds
+        };
+        again.resize_node(0, id, wide).unwrap();
+        assert_eq!(node(&again, id).bounds, wide);
+        let name = if rtl { "المسار 1" } else { "Lane 1" };
+        let new = again.add_lane(0, id, true, name).unwrap();
+        assert_eq!(names(&again, id), [name]);
+        check(&again, id, down);
+        assert_eq!(node(&again, id).bounds, wide);
+        step(&mut again, new);
+        let flipped = node(&again, new).source_style.contains("flipH=1");
+        assert_eq!(flipped, rtl && down);
+        again.add_lane(0, new, true, "next").unwrap();
+        check(&again, id, down);
+        // A copied lane goes in it as well, and the pool gets as long as that.
+        let made = s.paste_in_pool(0, pool, page(&copy)).unwrap().unwrap();
+        assert_eq!(page(&s).pool_lanes(pool), [made]);
+        check(&s, pool, down);
+        assert_eq!(page(&s).nodes.len(), 3);
+        s.undo();
+        s.undo();
+        assert_eq!(*page(&s), before);
+    }
+    // Nor does a shape that is left in it change that.
+    let mut s = with_loose(&plain("own", "p", [60, 60, 80, 40]), 0);
+    let ids = ["p", "A", "B", "C", "own"].map(|n| named(&s, n));
+    let place = node(&s, ids[4]).bounds;
+    s.remove_selection(0, &ids[1..4]).unwrap();
+    let mut s = reopened(&s);
+    let [pool, own] = ["p", "own"].map(|n| named(&s, n));
+    let new = s.add_lane(0, pool, true, "new").unwrap();
+    assert_eq!(names(&s, pool), ["new"]);
+    check(&s, pool, true);
+    assert_eq!(node(&s, own).bounds, place);
+    let at = |id| page(&s).nodes.iter().position(|n| n.id == id).unwrap();
+    assert!(at(own) > at(new));
+    // An empty list of rows is none.
+    let list = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="c" value="c" style="swimlane;childLayout=stackLayout;horizontal=1;startSize=26;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;" vertex="1" parent="1"><mxGeometry width="140" height="26" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let s = DiagramSession::from_drawio(list.as_bytes()).unwrap();
+    let id = page(&s).nodes[0].id;
+    assert_eq!(page(&s).pool_part(id), None);
+    assert!(page(&s).table_part(id).is_some());
+}
