@@ -123,7 +123,7 @@ const OFFERS: [NodeKind; 6] = [
 ];
 
 impl Editor {
-    fn shape(&self, id: u64) -> Option<&DiagramNode> {
+    pub(super) fn shape(&self, id: u64) -> Option<&DiagramNode> {
         self.active().nodes.iter().find(|n| n.id == id)
     }
 
@@ -1106,7 +1106,7 @@ impl Editor {
     }
 
     /// Shapes in reading order.
-    fn in_order(&self, rtl: bool) -> Vec<u64> {
+    pub(super) fn in_order(&self, rtl: bool) -> Vec<u64> {
         let page = self.active();
         let mut open: std::collections::HashSet<_> = page.selectable().into_iter().collect();
         if self.cursor.connecting {
@@ -1209,6 +1209,9 @@ impl Editor {
             return Ok(true);
         }
         if let Some(done) = self.table_key(key, rtl)? {
+            return Ok(done);
+        }
+        if let Some(done) = self.pool_key(key, rtl)? {
             return Ok(done);
         }
         let Some((dx, dy)) = dir else {
@@ -1340,7 +1343,7 @@ impl Editor {
                 format!("Connector from {from} to {to}")
             };
         }
-        if let Some(text) = self.describe_part(rtl) {
+        if let Some(text) = self.describe_part(rtl).or_else(|| self.describe_lane(rtl)) {
             return text;
         }
         match self.cursor.nodes[..] {

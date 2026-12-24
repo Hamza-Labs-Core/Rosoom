@@ -417,7 +417,9 @@ impl DiagramSession {
         if proposed.is_empty() {
             return Ok(false);
         }
-        let next = page.translated(&proposed)?;
+        let mut next = page.translated(&proposed)?;
+        let moved: Vec<_> = proposed.iter().map(|(i, _)| next.nodes[*i].id).collect();
+        next.raise(&moved);
         self.checkpoint();
         self.pages[page_idx] = next;
         Ok(true)
@@ -489,6 +491,7 @@ impl DiagramSession {
             changed.push(node.id);
         }
         next.settle(&changed);
+        next.raise(&changed);
         self.checkpoint();
         self.pages[page_idx] = next;
         Ok(true)

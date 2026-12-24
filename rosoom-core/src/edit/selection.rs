@@ -12,13 +12,57 @@ impl DiagramEdge {
             self.group_id = parent;
         }
     }
+
+    /// Whether it joins at least one shape, and no other ones than these.
+    pub(super) fn joins_only(&self, these: impl Fn(u64) -> bool) -> bool {
+        let mut ends = [self.from_node, self.to_node]
+            .into_iter()
+            .flatten()
+            .peekable();
+        ends.peek().is_some() && ends.all(|(id, _)| these(id))
+    }
+
+    /// When its shapes went to another lane or frame, a line that was in the old
+    /// one goes to the nearest that both are in. A line on the page stays there.
+    pub(super) fn follow(&mut self, moved: &HashMap<u64, (f32, f32)>, holders: &Holders) {
+        let (Some(_), Some((from, _)), Some((to, _))) =
+            (self.group_id, self.from_node, self.to_node)
+        else {
+            return;
+        };
+        if !moved.contains_key(&from) && !moved.contains_key(&to) {
+            return;
+        }
+        let above = |id: u64| {
+            let up = |id: &u64| holders.get(id).and_then(|(parent, _)| *parent);
+            std::iter::successors(up(&id), up).take(64)
+        };
+        let shared = above(from)
+            .find(|id| above(to).any(|other| other == *id))
+            .filter(|id| {
+                holders
+                    .get(id)
+                    .is_some_and(|(_, layer)| *layer == self.layer)
+            });
+        self.reparent_selection(shared);
+    }
 }
 
+/// What each shape is in, and its layer.
+pub(super) type Holders = HashMap<u64, (Option<u64>, usize)>;
+
 impl DiagramPage {
-    /// What can be selected at once. The rows and cells of a table go with it.
+    pub(super) fn holders(&self) -> Holders {
+        let of = |n: &DiagramNode| (n.id, (n.group_id, n.layer));
+        self.nodes.iter().map(of).collect()
+    }
+
+    /// What can be selected at once. The rows and cells of a table go with it,
+    /// and so do the lanes of a pool.
     pub fn selectable(&self) -> Vec<u64> {
         let hidden = self.hidden();
-        let inside = self.table_insides();
+        let mut inside = self.table_insides();
+        inside.extend(self.all_lanes());
         let groups: HashSet<_> = self
             .nodes
             .iter()
@@ -108,7 +152,8 @@ impl DiagramPage {
                 && (edges.contains(&e.id)
                     || (e.from_node.is_some_and(|(id, _)| keep.contains(&id))
                         && e.to_node.is_some_and(|(id, _)| keep.contains(&id)))
-                    || e.group_id.is_some_and(|id| keep.contains(&id)))
+                    || e.group_id.is_some_and(|id| keep.contains(&id))
+                        && !e.joins_only(|id| !keep.contains(&id)))
         });
         for e in &mut p.edges {
             e.reparent_selection(e.group_id.filter(|id| keep.contains(id)));
@@ -219,10 +264,14 @@ impl DiagramSession {
     }
 
     pub fn remove_selection(&mut self, page: usize, ids: &[u64]) -> Result<()> {
-        if ids.is_empty() || self.remove_with_rows(page, ids)? {
+        if ids.is_empty() {
             return Ok(());
         }
-        self.take_away(page, ids)
+        let pools = self.open_pools(page, ids)?;
+        if !self.remove_with_rows(page, ids)? {
+            self.take_away(page, ids)?;
+        }
+        self.close_pools(page, pools)
     }
 
     pub(super) fn take_away(&mut self, page: usize, ids: &[u64]) -> Result<()> {
@@ -285,6 +334,13 @@ impl DiagramSession {
                 self.move_selection(page, &kept, dx, dy)
             };
         }
+        if let Some(kept) = self.drag_lanes(page, ids, (dx, dy))? {
+            return if kept.is_empty() {
+                Ok(())
+            } else {
+                self.move_selection(page, &kept, dx, dy)
+            };
+        }
         if let [id] = ids {
             return self.move_node(page, *id, dx, dy);
         }
@@ -321,7 +377,7 @@ impl DiagramSession {
             } else {
                 let parent = if n
                     .group_id
-                    .is_some_and(|id| p.nodes.iter().any(|v| v.id == id && v.frame.is_none()))
+                    .is_some_and(|id| p.nodes.iter().any(|v| v.id == id && !v.takes_shapes()))
                 {
                     n.group_id
                 } else {
@@ -334,7 +390,7 @@ impl DiagramSession {
         }
         p.moved_edges(&mut delta, &moves, &positions)?;
         let bytes = delta.swap(&mut self.pages[page]);
-        self.record(bytes, Some(Change::Move(page, delta)));
+        self.moved(page, delta, bytes);
         Ok(())
     }
 

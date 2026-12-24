@@ -257,6 +257,9 @@ fn a_table_keeps_its_rows_in_place() {
     let s = hand.0.get_selection();
     assert!(s.has_table && !s.placed);
     let before = hand.page();
+    // All of a new table is on the page.
+    let b = before.nodes[0].bounds;
+    assert!(b.x >= 0. && b.y >= 0., "{b:?}");
     hand.0.invoke_edit(Field::Rotation, "30".into());
     let at = hand.cell(1, 1);
     for kind in [2, 3] {

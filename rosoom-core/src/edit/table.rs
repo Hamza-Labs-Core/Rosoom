@@ -116,7 +116,7 @@ pub(crate) fn painted_lines(path: Path, color: Color, width: f32) -> Shape {
 }
 
 fn is_lane(n: &DiagramNode) -> bool {
-    crate::shapes::key(&n.source_style) == "swimlane"
+    n.source_style.lanes() != lane::Lanes::None
 }
 
 fn is_row(n: &DiagramNode) -> bool {
@@ -152,7 +152,7 @@ impl DiagramNode {
         self.source_style.holds()
     }
 
-    fn wipe(&mut self) {
+    pub(super) fn wipe(&mut self) {
         self.label.clear();
         self.html_label = None;
         self.runs = Default::default();
@@ -160,7 +160,7 @@ impl DiagramNode {
     }
 
     /// Another size in the same place. Other shapes keep the outline they share.
-    fn sized(&mut self, b: Box2) {
+    pub(super) fn sized(&mut self, b: Box2) {
         self.local_position = self.local_after_move(b, self.group_id);
         self.source_style = self.source_style.to_string().into();
         self.bounds = b;
@@ -246,23 +246,27 @@ impl DiagramPage {
             .flatten()
     }
 
-    /// Is this a table, or part of one?
+    /// Is this a table or a pool, or part of one?
     pub(super) fn in_table(&self, n: &DiagramNode) -> bool {
-        (n.group_id.is_some() || n.holds() != Holds::Loose) && self.table_part(n.id).is_some()
+        (n.group_id.is_some() || n.holds() != Holds::Loose || is_lane(n))
+            && (self.table_part(n.id).is_some() || self.pool_part(n.id).is_some())
     }
 
-    /// Is a row or a cell among these?
+    /// Is a row, a cell or a lane among these?
     pub(super) fn has_part(&self, ids: &[u64]) -> bool {
-        self.nodes.iter().any(|n| n.holds() != Holds::Loose)
-            && ids
-                .iter()
-                .any(|id| self.table_part(*id).is_some_and(|p| p.row.is_some()))
+        let table = self.nodes.iter().any(|n| n.holds() != Holds::Loose);
+        let lanes = self.all_lanes();
+        ids.iter().any(|id| {
+            lanes.contains(id) || table && self.table_part(*id).is_some_and(|p| p.row.is_some())
+        })
     }
 
-    /// Is a table or a list among these?
+    /// Is a table, a list or a pool among these?
     pub fn has_table(&self, ids: &HashSet<u64>) -> bool {
         self.nodes.iter().any(|n| {
-            n.holds() != Holds::Loose && ids.contains(&n.id) && self.holds(n) != Holds::Loose
+            ids.contains(&n.id)
+                && (n.holds() != Holds::Loose && self.holds(n) != Holds::Loose
+                    || is_lane(n) && self.pool_part(n.id).is_some())
         })
     }
 
@@ -608,7 +612,7 @@ impl DiagramPage {
     }
 
     /// Put the rows and what is in them in this order, also in the file.
-    fn sort_rows(&mut self, rows: &[u64]) {
+    pub(super) fn sort_rows(&mut self, rows: &[u64]) {
         let mut owner = HashMap::new();
         for (i, &row) in rows.iter().enumerate() {
             owner.insert(row, i);
