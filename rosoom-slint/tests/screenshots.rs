@@ -11,6 +11,8 @@ use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize};
 use std::{path::Path, time::Duration};
 
+include!("support/speak.rs");
+
 fn save(ui: &EditorWindow, path: &Path) {
     save_checked(ui, path, || {});
 }
@@ -98,7 +100,7 @@ fn screenshots() {
         let mut ui = editor(Some(Path::new(path))).unwrap();
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
-        ui.set_rtl(rtl);
+        speak(rtl);
         let start = if rtl { 816. } else { 194. };
         ui.invoke_pointer(Gesture::Down, start, 100., false);
         ui.invoke_pointer(Gesture::Up, start, 100., false);
@@ -110,7 +112,7 @@ fn screenshots() {
                 ui = editor(Some(&light)).unwrap();
                 ui.window().set_size(PhysicalSize::new(1440, 900));
                 ui.show().unwrap();
-                ui.set_rtl(rtl);
+                speak(rtl);
             }
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
@@ -180,7 +182,7 @@ fn screenshots() {
             save(&ui, &dir.join("editor-en-light-tooltip.png"));
         }
         ui.window().dispatch_event(WindowEvent::PointerExited);
-        ui.set_rtl(true);
+        speak(true);
         if hover(&ui, &["موصل"]) {
             save(&ui, &dir.join("editor-ar-light-tooltip.png"));
         }
@@ -215,8 +217,8 @@ fn view_only_and_open(locale: &str, rtl: bool, file: &str, name: &str) {
             let ui = editor(Some(path)).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
-            if dark {
+            speak(rtl);
+            if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
             ui
@@ -415,7 +417,7 @@ fn cloud_panel() {
         let ui = editor(Some(&path)).unwrap();
         ui.window().set_size(PhysicalSize::new(1440, 900));
         ui.show().unwrap();
-        ui.set_rtl(rtl);
+        speak(rtl);
         ui.invoke_pointer(Gesture::Down, x, y, false);
         ui.invoke_pointer(Gesture::Up, x, y, false);
         assert_eq!(ui.get_selection().label.as_str(), "Pod 01");
@@ -478,7 +480,7 @@ fn design45() {
             let ui = editor(Some(&path)).unwrap();
             ui.window().set_size(PhysicalSize::new(1110, 609));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -640,7 +642,7 @@ fn all_shapes() {
                 let ui = editor(Some(&file)).unwrap();
                 ui.window().set_size(PhysicalSize::new(1440, 900));
                 ui.show().unwrap();
-                ui.set_rtl(rtl);
+                speak(rtl);
                 if ui.get_dark() != dark {
                     ui.invoke_toggle_theme();
                 }
@@ -676,7 +678,7 @@ fn shape_library() {
             let ui = editor(Some(&file.join(name))).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -744,7 +746,7 @@ fn selection_tools() {
             let ui = editor(Some(&file.join(name))).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -811,7 +813,7 @@ fn gallery_window() {
             window.dispatch_event(WindowEvent::Resized {
                 size: size.to_logical(2.),
             });
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -863,7 +865,7 @@ fn letter_states() {
             let ui = editor(Some(&file.join(name))).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -949,7 +951,7 @@ fn picture_states() {
             let ui = editor(None).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1002,7 +1004,7 @@ fn arrange_states() {
             let ui = editor(None).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1094,7 +1096,7 @@ fn connector_states() {
             let ui = editor(Some(&file.join(name))).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1236,7 +1238,7 @@ fn update_windows() {
             let ui = editor(Some(&folder.join(file))).unwrap();
             ui.window().set_size(PhysicalSize::new(1440, 900));
             ui.show().unwrap();
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1287,13 +1289,14 @@ fn dark_page() {
         window.dispatch_event(WindowEvent::Resized {
             size: size.to_logical(2.),
         });
-        ui.set_rtl(rtl);
+        speak(rtl);
         if !ui.get_dark() {
             ui.invoke_toggle_theme();
         }
         capture(&ui, &dir.join(format!("dark-page-{locale}@2x.png")));
         ui.invoke_toggle_page_color();
         capture(&ui, &dir.join(format!("dark-page-{locale}-white@2x.png")));
+        ui.invoke_toggle_page_color();
         ui.hide().unwrap();
     }
 }
@@ -1316,7 +1319,7 @@ fn about_window() {
             window.dispatch_event(WindowEvent::Resized {
                 size: size.to_logical(2.),
             });
-            ui.set_rtl(rtl);
+            speak(rtl);
             if ui.get_dark() != dark {
                 ui.invoke_toggle_theme();
             }
@@ -1325,4 +1328,65 @@ fn about_window() {
             ui.hide().unwrap();
         }
     }
+}
+
+/// Settings, help and the question before help opens the website.
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn settings_and_help() {
+    use maktab_kit::settings;
+    use rosoom_slint::{HelpWindow, MaktabHelp, MaktabSettings, SettingsWindow};
+    fn large(window: &slint::Window, width: u32, height: u32) {
+        let size = PhysicalSize::new(width * 2, height * 2);
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+        window.set_size(size);
+        window.dispatch_event(WindowEvent::Resized {
+            size: size.to_logical(2.),
+        });
+    }
+    fn draw(window: &slint::Window, path: &Path) {
+        // Layout that depends on the size settles over a few frames.
+        for _ in 0..3 {
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+            window.take_snapshot().unwrap();
+        }
+        let shot = window.take_snapshot().unwrap();
+        let size = rosoom_render::sk::IntSize::from_wh(shot.width(), shot.height()).unwrap();
+        rosoom_render::sk::Pixmap::from_vec(shot.as_bytes().to_vec(), size)
+            .unwrap()
+            .save_png(path)
+            .unwrap();
+    }
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    let ui = editor(Some(&docs.join("example.drawio"))).unwrap();
+    ui.show().unwrap();
+    large(ui.window(), 1440, 900);
+    for (locale, rtl) in [("en", false), ("ar", true)] {
+        speak(rtl);
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let file = |what: &str| dir.join(format!("{what}-{locale}-{mode}@2x.png"));
+            ui.global::<MaktabSettings>().invoke_open();
+            let window = settings::window::<SettingsWindow>().unwrap();
+            large(window.window(), 560, 620);
+            draw(window.window(), &file("settings"));
+            window.hide().unwrap();
+            ui.global::<MaktabHelp>()
+                .invoke_open("settings-and-themes".into());
+            let window = settings::window::<HelpWindow>().unwrap();
+            large(window.window(), 940, 640);
+            draw(window.window(), &file("help"));
+            window.global::<MaktabHelp>().invoke_online();
+            window.hide().unwrap();
+            assert!(!ui.get_link_prompt().is_empty(), "the question shows");
+            capture(&ui, &file("help-online"));
+            ui.set_link_prompt("".into());
+        }
+    }
+    ui.hide().unwrap();
 }

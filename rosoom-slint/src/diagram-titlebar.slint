@@ -2,8 +2,9 @@
 // Adapted from Maktab-Kit v0.9.4 ui/titlebar.slint. The shared title bar
 // has no slots for labeled actions. Keep its switcher and palette behavior
 // until the kit provides responsive labels.
-import { Tokens, KitText, IconPaths, Glyph, Tooltip, IconButton, IconLabelButton,
-         StateIcon, StateKind, AppIcons, SuiteApp, Suite, PaletteItem } from "@maktab-kit/kit.slint";
+import { Tokens, KitText, IconPaths, Glyph, Tooltip, IconButton,
+         StateIcon, StateKind, SuiteApp, Suite, PaletteItem,
+         MaktabSettings, SettingsButton, MaktabHelp, HelpButton } from "@maktab-kit/kit.slint";
 import { DiagramIcons } from "icons.slint";
 
 component Row inherits Rectangle {
@@ -110,8 +111,6 @@ export component TitleBar inherits Rectangle {
     in property <bool> unsaved;
     /// Show the quick-save button (only for apps that save documents).
     in property <bool> show-save;
-    /// Show the language button (only for apps that switch Arabic and English).
-    in property <bool> show-language;
     /// Let the user rename the document by clicking its title.
     in property <bool> can-rename;
     /// The window is maximized: the maximize button shows restore. Bind it
@@ -138,8 +137,6 @@ export component TitleBar inherits Rectangle {
     callback chrome(string);
     callback save();
     callback rename(string);
-    callback toggle-theme();
-    callback toggle-language();
     /// Run the app command with this id.
     callback command(int);
     /// The user picked this suite app; launch it or open the suite website.
@@ -149,7 +146,11 @@ export component TitleBar inherits Rectangle {
 
     private property <string> query;
     private property <int> chosen;
-    private property <[PaletteItem]> results: root.filter(root.commands, root.query);
+    private property <[PaletteItem]> own-results: root.filter(root.commands, root.query);
+    private property <[PaletteItem]> with-settings: MaktabSettings.ready
+        ? MaktabSettings.commands(root.own-results, root.query) : root.own-results;
+    private property <[PaletteItem]> results: MaktabHelp.ready
+        ? MaktabHelp.commands(root.with-settings, root.query) : root.with-settings;
     private property <bool> wide: root.width >= 1200px;
     in property <bool> hide-field;
     private property <bool> show-field: !root.hide-field && root.width >= 900px;
@@ -351,28 +352,9 @@ export component TitleBar inherits Rectangle {
         height: parent.height;
         gap: 6px;
         pack: end;
-        if root.wide: IconLabelButton {
-            icon: Tokens.dark ? AppIcons.sun : AppIcons.moon;
-            label: Tokens.rtl ? "المظهر" : "Appearance";
-            tooltip: KitText.theme-hint; accessible-label: self.tooltip;
-            clicked => { root.toggle-theme(); }
-        }
-        if root.wide && root.show-language: IconLabelButton {
-            icon: AppIcons.language; label: Tokens.rtl ? "عربي" : "English";
-            tooltip: KitText.language-hint; accessible-label: self.tooltip;
-            clicked => { root.toggle-language(); }
-        }
-        // The icon shows the appearance a click switches to.
-        if !root.wide: IconButton {
-            icon: Tokens.dark ? AppIcons.sun : AppIcons.moon;
-            text: KitText.theme-hint;
-            clicked => { root.toggle-theme(); }
-        }
-        if root.show-language && !root.wide: IconButton {
-            icon: AppIcons.language;
-            text: KitText.language-hint;
-            clicked => { root.toggle-language(); }
-        }
+        // Language and theme are in Settings, one choice for all Maktab apps.
+        if MaktabHelp.ready: HelpButton { }
+        if MaktabSettings.ready: SettingsButton { }
         // The window buttons, 32×28 with 2px between them.
         Row {
             width: 4px + 3 * 32px + 2 * 2px;
@@ -630,7 +612,10 @@ export component TitleBar inherits Rectangle {
 
     function run(id: int) {
         palette.close();
-        root.command(id);
+        // The Kit's own rows: Settings and Help.
+        if MaktabSettings.ready && id == 9200 { MaktabSettings.open(); }
+        else if MaktabHelp.ready && id == 9201 { MaktabHelp.open(""); }
+        else { root.command(id); }
     }
 
 }

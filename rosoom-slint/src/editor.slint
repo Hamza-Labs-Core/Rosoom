@@ -5,12 +5,16 @@ import {
     IconShape, ChromeKeys, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase, SaveDialog, SaveQuestion,
+    MaktabSettings, SettingsWindow, PageView, PageSample,
+    MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
 import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
+// The Settings and help windows of the Kit, and what fills them.
+export { MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
 export struct TemplateCard { index:int, title:string, art:image }
 export struct ShapeTile { key:string, label:string, art:image, top:int, col:int }
@@ -552,10 +556,23 @@ export component EditorWindow inherits Window {
     preferred-width: 1360px; preferred-height: 840px;
     min-width: 1024px; min-height: 540px;
     background: Tokens.base;
+    // The app menu of macOS.
+    in property <bool> app-menu;
+    if root.app-menu: MenuBar {
+        Menu {
+            title: root.rtl ? "رسوم" : "Rosoom";
+            MenuItem { title: KitText.settings; activated => { MaktabSettings.open(); } }
+            MenuItem { title: KitText.help; activated => { MaktabHelp.open(""); } }
+            MenuSeparator {}
+            // Asks about unsaved changes, like the close button.
+            MenuItem { title: root.rtl ? "إنهاء رسوم" : "Quit Rosoom"; role: quit; activated => { root.chrome("close"); } }
+        }
+    }
     in-out property <bool> rtl <=> Tokens.rtl;
     out property <bool> dark <=> Tokens.dark;
     /// The dark appearance shows a diagram without a background of its own on
-    /// a dark page, unless white was chosen. The file keeps its real colours.
+    /// a dark page, unless white was chosen in Settings or with the button. The
+    /// file keeps its real colours.
     in-out property <bool> page-white;
     out property <bool> page-dark: root.dark && !root.page-white;
     /// The page has a background of its own.
@@ -1044,11 +1061,21 @@ export component EditorWindow inherits Window {
     callback paint(Field,color);
     callback switch-page(int);
     callback write-file(string,bool);
-    public function toggle-language() { root.rtl = !root.rtl; root.refresh-language(); }
     callback refresh-theme;
-    public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); if root.cloud-open {root.show-library(root.library-open);} }
+    // One choice for all Maktab apps: Rust changes it there, and every window
+    // follows through `look-changed`.
+    callback toggle-language();
+    callback toggle-theme();
+    callback flip-page();
+    /// The language, the theme or the page is another one: draw what depends on it.
+    public function look-changed() {
+        root.refresh-language();
+        root.refresh-theme();
+        if root.cloud-open { root.show-library(root.library-open); }
+        if root.templates-open { root.filter-templates(root.template-group); }
+    }
     public function toggle-page-color() {
-        if root.dark && !root.page-own-look && !root.update-installing { root.page-white = !root.page-white; root.refresh-theme(); }
+        if root.dark && !root.page-own-look && !root.update-installing { root.flip-page(); }
     }
     public function toggle-rail() { root.rail-open = !root.rail-open; }
     public function toggle-inspector() { if !root.view-only && !root.update-installing && root.flush() { root.inspector-open = !root.inspector-open; } }
@@ -1423,7 +1450,6 @@ export component EditorWindow inherits Window {
                 app: 5;
                 show-save: !root.templates-open;
                 hide-field: root.templates-open;
-                show-language: true;
                 can-rename: false;
                 maximize-hovered: root.maximize-hovered;
                 maximize-pressed: root.maximize-pressed;
@@ -1435,8 +1461,6 @@ export component EditorWindow inherits Window {
                 commands: root.templates-open || root.confirm-close || root.dialog-open || root.asking || root.save-warning != "" || root.update-installing ? [] : root.palette;
                 chrome(action) => { root.chrome(action); }
                 save => { if !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing { root.file-menu = !root.file-menu; } }
-                toggle-theme => { root.toggle-theme(); if root.templates-open {root.filter-templates(root.template-group);} }
-                toggle-language => { root.toggle-language(); if root.templates-open {root.filter-templates(root.template-group);} }
                 launch(i) => { if !root.update-installing { root.launch(i); } }
                 command(id) => { root.palette-run(id); }
                 filter(items, query) => { return root.filter-commands(items, query); }

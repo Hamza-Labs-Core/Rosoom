@@ -2004,6 +2004,24 @@ fn wire_open(
     });
 }
 
+/// Show the whole address and ask, for a link that is not in the drawing. A
+/// question the window already asks comes first. Either way it comes forward.
+pub(crate) fn ask_to_open(ui: &EditorWindow, url: &str) {
+    let busy = ui.get_dialog_open()
+        || ui.get_confirm_close()
+        || ui.get_asking()
+        || ui.get_update_installing()
+        || !ui.get_save_warning().is_empty();
+    if let Some(url) = web_link(url).filter(|_| !busy) {
+        ui.set_link_prompt(url.into());
+    }
+    use slint::winit_030::WinitWindowAccessor;
+    ui.window().with_winit_window(|window| {
+        window.set_minimized(false);
+        window.focus_window();
+    });
+}
+
 /// Links of a viewed drawing. A click shows the whole address and asks; only
 /// the answer opens it, in the browser. Rosoom itself fetches nothing.
 fn wire_links(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
@@ -2056,6 +2074,7 @@ fn editor_internal(
         0,
     )?;
     install_chrome(&ui);
+    crate::shared::install(&ui);
     ui.set_kubernetes_license(include_str!("../../packaging/KUBERNETES-LICENSE.txt").into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.on_copy_version(|| clipboard::copy_version().is_ok());

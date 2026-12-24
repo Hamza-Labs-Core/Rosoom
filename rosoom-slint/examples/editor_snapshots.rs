@@ -39,7 +39,9 @@ fn main() -> Result<()> {
         ("english", false, false),
         ("english-dark", false, true),
     ] {
-        ui.set_rtl(rtl);
+        if ui.get_rtl() != rtl {
+            ui.invoke_toggle_language();
+        }
         if ui.get_dark() != dark {
             ui.invoke_toggle_theme();
         }
