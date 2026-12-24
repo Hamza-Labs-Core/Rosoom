@@ -790,6 +790,10 @@ pub struct DiagramEdge {
     pub(crate) sequence: bool,
     /// A line between tables (`entityRelationEdgeStyle` in the file).
     pub(crate) entity: bool,
+    /// A right-angled line that goes level first (`segmentEdgeStyle` in the file).
+    pub(crate) segment: bool,
+    /// How far draw.io keeps its bends from the shape at each end.
+    pub(crate) jetty: [f32; 2],
     pub layer: usize,
     pub curved: bool,
     /// Explicit draw.io `rounded` key (`None` = omitted -> rounded bends matching draw.io default,
@@ -4369,6 +4373,7 @@ mod connect;
 pub(crate) mod lane;
 mod look;
 mod next;
+mod orth;
 mod photo;
 mod route;
 mod selection;
@@ -4387,6 +4392,7 @@ pub use connect::{Route, Terminal};
 pub use lane::{PoolPart, PoolText, new_pool_size};
 pub use look::{Look, Restyle};
 pub use next::Next;
+pub(crate) use orth::{JETTY, Tip, bends as drawio_bends, jetty};
 use route::Scene;
 pub use route::{Grip, RouteKind};
 pub(crate) use route::{is_route, right_angled, route_mark};

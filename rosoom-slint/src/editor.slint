@@ -2849,7 +2849,7 @@ export component EditorWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment: end; spacing: 8px;
-                            IconButton { icon: AppIcons.close; text: root.rtl ? "إلغاء" : "Cancel"; clicked => { root.dialog-open = false; root.error = ""; root.focus-editor(); } }
+                            Tool { ghost: true; label: root.rtl ? "إلغاء" : "Cancel"; clicked => { root.dialog-open = false; root.error = ""; root.focus-editor(); } }
                             Tool { primary: true; enabled: !root.update-installing; label: root.exporting ? (root.rtl ? "تصدير" : "Export") : (root.rtl ? "حفظ" : "Save"); clicked => { root.write-file(filename.text,root.exporting); } }
                         }
                     }
