@@ -86,6 +86,17 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+D</kbd> | Copy the row to the place below it |
 | <kbd>Delete</kbd> | Delete the selected row. In a cell, clear the cell |
 
+## In a pool
+
+| Keys | What it does |
+| --- | --- |
+| <kbd>Enter</kbd> | Go into the selected pool. On a lane, select the first shape in it |
+| <kbd>Esc</kbd> | Go back from the lane to the pool |
+| Arrow keys | Move the selected lane to the next place |
+| <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | Go to the next or the previous lane |
+| <kbd>Ctrl+Enter</kbd> | Add a lane |
+| <kbd>Delete</kbd> | Delete the selected lane and the shapes in it |
+
 ## In the File menu
 
 | Keys | What it does |

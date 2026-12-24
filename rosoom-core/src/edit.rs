@@ -2035,7 +2035,9 @@ impl DiagramSession {
             .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         ensure!(!self.pages[page_idx].nodes[pos].locked, "node is locked");
-        if self.resize_table(page_idx, node_id, new_bounds)? {
+        if self.resize_table(page_idx, node_id, new_bounds)?
+            || self.resize_pool(page_idx, node_id, new_bounds)?
+        {
             return Ok(());
         }
         let page = &self.pages[page_idx];
@@ -2708,14 +2710,10 @@ impl DiagramPage {
         self.nodes
             .iter()
             .filter(|n| {
-                let f = n.bounds;
-                !hidden.contains(&n.id)
+                n.layer == layer
+                    && n.takes(b)
+                    && !hidden.contains(&n.id)
                     && !excluded.contains(&n.id)
-                    && n.layer == layer
-                    && n.frame == Some(false)
-                    && (f.w > b.w || f.h > b.h)
-                    && f.contains(b.x, b.y)
-                    && f.contains(b.x + b.w, b.y + b.h)
             })
             .min_by(|a, b| (a.bounds.w * a.bounds.h).total_cmp(&(b.bounds.w * b.bounds.h)))
             .map(|n| n.id)
@@ -2794,7 +2792,7 @@ impl DiagramPage {
             && !self
                 .nodes
                 .iter()
-                .any(|n| n.frame.is_some() || n.group_id == Some(root.id))
+                .any(|n| n.takes_shapes() || n.group_id == Some(root.id))
         {
             delta.nodes.push((index, next, None, None));
             return Ok(delta);
@@ -2805,7 +2803,7 @@ impl DiagramPage {
         let children = self.below(vec![root.id]);
         let parent = if root
             .group_id
-            .is_some_and(|id| self.nodes.iter().any(|p| p.id == id && p.frame.is_none()))
+            .is_some_and(|id| self.nodes.iter().any(|p| p.id == id && !p.takes_shapes()))
         {
             root.group_id
         } else {
@@ -2921,7 +2919,7 @@ impl DiagramPage {
             }
             // Resizing can place an ancestor entirely inside one of its descendants.
             if n.group_id
-                .is_some_and(|id| page.nodes.iter().any(|p| p.id == id && p.frame.is_none()))
+                .is_some_and(|id| page.nodes.iter().any(|p| p.id == id && !p.takes_shapes()))
             {
                 continue;
             }
@@ -4241,6 +4239,7 @@ mod tests {
 mod arrange;
 mod caption;
 mod connect;
+pub(crate) mod lane;
 mod look;
 mod photo;
 mod route;
@@ -4257,6 +4256,7 @@ pub(crate) use connect::{
 };
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
+pub use lane::{PoolPart, PoolText, new_pool_size};
 pub use look::{Look, Restyle};
 use route::Scene;
 pub use route::{Grip, RouteKind};

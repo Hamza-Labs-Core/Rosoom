@@ -6,6 +6,49 @@ use rosoom_core::{
 };
 use std::collections::HashMap;
 
+/// Whether this is a pool, and if its lanes lie one below the other.
+fn pool(key: &str) -> Option<bool> {
+    match key {
+        "pool" => Some(true),
+        "poolVertical" => Some(false),
+        _ => None,
+    }
+}
+
+/// The lines between the lanes in the small picture of a pool.
+fn draw_lanes(page: &mut rosoom_core::Page, down: bool) {
+    let area = |s: &rosoom_core::Shape| s.path.bounds().width() * s.path.bounds().height();
+    let outlines = page.items.iter().filter_map(|item| match item {
+        rosoom_core::Item::Shape(s) if s.stroke.is_some() => Some(s),
+        _ => None,
+    });
+    let Some(line) = outlines.max_by(|a, b| area(a).total_cmp(&area(b))).cloned() else {
+        return;
+    };
+    let b = line.path.bounds();
+    let mut path = rosoom_core::PathBuilder::new();
+    for i in 1..3 {
+        let k = i as f32 / 3.;
+        if down {
+            let y = b.top() + b.height() * k;
+            path.move_to(b.left() + b.width() * 0.2, y);
+            path.line_to(b.right(), y);
+        } else {
+            let x = b.left() + b.width() * k;
+            path.move_to(x, b.top() + b.height() * 0.25);
+            path.line_to(x, b.bottom());
+        }
+    }
+    if let Some(path) = path.finish() {
+        page.items
+            .push(rosoom_core::Item::Shape(rosoom_core::Shape {
+                path,
+                fill: None,
+                ..line
+            }));
+    }
+}
+
 #[derive(Default)]
 struct Shelf {
     recent: Vec<&'static Entry>,
@@ -18,9 +61,12 @@ impl Shelf {
         if let std::collections::hash_map::Entry::Occupied(v) = slot {
             return Ok(v.get().clone());
         }
-        let page = Row::Shape(entry)
+        let mut page = Row::Shape(entry)
             .preview(dark)?
             .context("missing preview")?;
+        if let Some(down) = pool(entry.key) {
+            draw_lanes(&mut page, down);
+        }
         let output = rosoom_render::render_surface(
             &page,
             128,
@@ -159,6 +205,8 @@ impl Editor {
         }
         let id = if key == "table" {
             self.place_table(ui, b)?
+        } else if let Some(down) = pool(key) {
+            self.place_pool(ui, b, down)?
         } else {
             self.session.insert_panel_node(
                 self.page,

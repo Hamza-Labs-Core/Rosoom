@@ -30,6 +30,9 @@ impl Editor {
     /// What a press on this shape selects, and what a click without a drag goes
     /// on to: first the table, then the row, then the cell.
     pub(super) fn table_pick(&self, hit: u64, shift: bool) -> (u64, Option<u64>) {
+        if let Some(picked) = self.pool_pick(hit, shift) {
+            return picked;
+        }
         let page = self.active();
         let Some((part, row)) = self.part(hit).and_then(|p| Some((p, p.row?))) else {
             return (page.group_root(hit), None);
@@ -189,6 +192,9 @@ impl Editor {
     }
 
     pub(super) fn row_command(&mut self, cmd: Command) -> Result<()> {
+        if self.lane_command(cmd)? {
+            return Ok(());
+        }
         let (id, part) = self.chosen_part().context("select a table")?;
         let page = self.page;
         // Stay in the same column of the other row.

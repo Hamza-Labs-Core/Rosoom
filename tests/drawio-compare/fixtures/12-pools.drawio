@@ -1,0 +1,67 @@
+<mxfile>
+  <diagram name="Pools">
+    <mxGraphModel dx="920" dy="552" grid="1" gridSize="10" page="1" pageScale="1" pageWidth="920" pageHeight="552" background="#ffffff">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="p" value="Order" style="swimlane;startSize=32;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontal=1;horizontalStack=0;fontStyle=1;fillColor=#D7EEF4;swimlaneFillColor=#FFFFFF;container=1;collapsible=0;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;" vertex="1" parent="1">
+          <mxGeometry x="40" y="40" width="400" height="232" as="geometry"/>
+        </mxCell>
+        <mxCell id="p-0" value="Sales" style="swimlane;startSize=32;horizontal=0;fillColor=#EEF3F8;swimlaneFillColor=#FFFFFF;container=1;collapsible=0;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;" vertex="1" parent="p">
+          <mxGeometry x="0" y="32" width="400" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="p-1" value="Stock" style="swimlane;startSize=32;horizontal=0;fillColor=#EEF3F8;swimlaneFillColor=#FFFFFF;container=1;collapsible=0;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;" vertex="1" parent="p">
+          <mxGeometry x="0" y="132" width="400" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="s1" value="Receive" style="rounded=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#06B6D4;" vertex="1" parent="p-0">
+          <mxGeometry x="60" y="30" width="100" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="s2" value="Pack" style="rounded=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#06B6D4;" vertex="1" parent="p-1">
+          <mxGeometry x="240" y="30" width="100" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="q" value="الطلب" style="swimlane;startSize=32;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontal=1;horizontalStack=0;fontStyle=1;fillColor=#D7EEF4;swimlaneFillColor=#FFFFFF;container=1;collapsible=0;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;" vertex="1" parent="1">
+          <mxGeometry x="480" y="40" width="400" height="232" as="geometry"/>
+        </mxCell>
+        <mxCell id="q-0" value="المبيعات" style="swimlane;startSize=32;horizontal=0;flipH=1;fillColor=#EEF3F8;swimlaneFillColor=#FFFFFF;container=1;collapsible=0;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;" vertex="1" parent="q">
+          <mxGeometry x="0" y="32" width="400" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="q-1" value="المخزن" style="swimlane;startSize=32;horizontal=0;flipH=1;fillColor=#EEF3F8;swimlaneFillColor=#FFFFFF;container=1;collapsible=0;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;" vertex="1" parent="q">
+          <mxGeometry x="0" y="132" width="400" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="t1" value="الاستلام" style="rounded=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#06B6D4;" vertex="1" parent="q-0">
+          <mxGeometry x="240" y="30" width="100" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="t2" value="التغليف" style="rounded=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#06B6D4;" vertex="1" parent="q-1">
+          <mxGeometry x="60" y="30" width="100" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="v" value="Release" style="swimlane;startSize=32;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontal=1;fontStyle=1;fillColor=#D7EEF4;swimlaneFillColor=#FFFFFF;container=1;collapsible=0;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;" vertex="1" parent="1">
+          <mxGeometry x="40" y="312" width="480" height="200" as="geometry"/>
+        </mxCell>
+        <mxCell id="v-0" value="Plan" style="swimlane;startSize=32;horizontal=1;fillColor=#EEF3F8;swimlaneFillColor=#FFFFFF;container=1;collapsible=0;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;" vertex="1" parent="v">
+          <mxGeometry x="0" y="32" width="160" height="168" as="geometry"/>
+        </mxCell>
+        <mxCell id="v-1" value="Build" style="swimlane;startSize=32;horizontal=1;fillColor=#EEF3F8;swimlaneFillColor=#FFFFFF;container=1;collapsible=0;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;" vertex="1" parent="v">
+          <mxGeometry x="160" y="32" width="160" height="168" as="geometry"/>
+        </mxCell>
+        <mxCell id="v-2" value="Ship" style="swimlane;startSize=32;horizontal=1;fillColor=#EEF3F8;swimlaneFillColor=#FFFFFF;container=1;collapsible=0;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;" vertex="1" parent="v">
+          <mxGeometry x="320" y="32" width="160" height="168" as="geometry"/>
+        </mxCell>
+        <mxCell id="u1" value="Scope" style="rounded=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#06B6D4;" vertex="1" parent="v-0">
+          <mxGeometry x="30" y="60" width="100" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="u2" value="Code" style="rounded=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#06B6D4;" vertex="1" parent="v-1">
+          <mxGeometry x="30" y="60" width="100" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="e0" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=block;" edge="1" parent="1" source="s1" target="s2">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=block;" edge="1" parent="1" source="t1" target="t2">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=block;" edge="1" parent="1" source="u1" target="u2">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

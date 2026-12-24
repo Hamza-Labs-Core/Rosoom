@@ -116,7 +116,7 @@ pub(crate) fn painted_lines(path: Path, color: Color, width: f32) -> Shape {
 }
 
 fn is_lane(n: &DiagramNode) -> bool {
-    crate::shapes::key(&n.source_style) == "swimlane"
+    n.source_style.lanes() != lane::Lanes::None
 }
 
 impl DiagramNode {
@@ -124,7 +124,7 @@ impl DiagramNode {
         self.source_style.holds()
     }
 
-    fn wipe(&mut self) {
+    pub(super) fn wipe(&mut self) {
         self.label.clear();
         self.html_label = None;
         self.runs = Default::default();
@@ -132,7 +132,7 @@ impl DiagramNode {
     }
 
     /// Another size in the same place. Other shapes keep the outline they share.
-    fn sized(&mut self, b: Box2) {
+    pub(super) fn sized(&mut self, b: Box2) {
         self.local_position = self.local_after_move(b, self.group_id);
         self.source_style = self.source_style.to_string().into();
         self.bounds = b;
@@ -483,7 +483,7 @@ impl DiagramPage {
     }
 
     /// Put the rows and what is in them in this order, also in the file.
-    fn sort_rows(&mut self, rows: &[u64]) {
+    pub(super) fn sort_rows(&mut self, rows: &[u64]) {
         let mut owner = HashMap::new();
         for (i, &row) in rows.iter().enumerate() {
             owner.insert(row, i);

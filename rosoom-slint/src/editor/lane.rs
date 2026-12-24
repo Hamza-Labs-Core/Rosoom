@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Pools by hand: which part a click picks, the keys on a lane, and the
+//! commands for lanes.
+use super::*;
+use rosoom_core::edit::{PoolPart, PoolText, new_pool_size};
+
+impl Editor {
+    /// The pool or lane that is selected alone.
+    pub(super) fn chosen_lane(&self) -> Option<(u64, PoolPart)> {
+        match self.cursor.nodes[..] {
+            [id] if self.cursor.edge.is_none() => Some((id, self.active().pool_part(id)?)),
+            _ => None,
+        }
+    }
+
+    /// What a press on a pool or a lane selects, and what a click without a
+    /// drag goes on to: first the pool, then the lane.
+    pub(super) fn pool_pick(&self, hit: u64, shift: bool) -> Option<(u64, Option<u64>)> {
+        let page = self.active();
+        let part = page.pool_part(hit)?;
+        let whole = page.group_root(part.pool);
+        if shift {
+            return Some((whole, None));
+        }
+        Some(match self.chosen_lane() {
+            Some((id, now)) if now.pool == part.pool => match now.lane {
+                None => (id, part.lane),
+                Some(_) => (hit, None),
+            },
+            _ => (whole, None),
+        })
+    }
+
+    /// A key on a pool or a lane. None when the key is not about it.
+    pub(super) fn pool_key(&mut self, key: Nav, rtl: bool) -> Result<Option<bool>> {
+        let Some((id, part)) = self.chosen_lane() else {
+            return Ok(None);
+        };
+        let page = self.active();
+        let mut lanes = page.pool_lanes(part.pool);
+        if rtl && !part.down {
+            lanes.reverse();
+        }
+        let next = match (key, part.lane) {
+            (Nav::Accept, None) => lanes.first().copied(),
+            // Into the lane: the first shape in it.
+            (Nav::Accept, Some(lane)) => {
+                let open: std::collections::HashSet<_> = page.selectable().into_iter().collect();
+                self.in_order(rtl).into_iter().find(|id| {
+                    open.contains(id)
+                        && page
+                            .nodes
+                            .iter()
+                            .any(|n| n.id == *id && n.group_id == Some(lane))
+                })
+            }
+            (Nav::Next | Nav::Previous, Some(_)) => {
+                let by = if key == Nav::Next { 1 } else { -1 };
+                let at = lanes.iter().position(|v| *v == id);
+                let next = at.and_then(|at| lanes.get(at.checked_add_signed(by)?).copied());
+                if next.is_none() {
+                    // On to what comes before or after the pool.
+                    self.cursor.nodes = vec![page.group_root(part.pool)];
+                    return Ok((key == Nav::Previous).then_some(true));
+                }
+                next
+            }
+            (Nav::Up | Nav::Down | Nav::Left | Nav::Right, Some(lane)) => {
+                if part.down == matches!(key, Nav::Up | Nav::Down) {
+                    let on = matches!(key, Nav::Down | Nav::Right);
+                    self.session.nudge_lane(self.page, lane, on)?;
+                }
+                return Ok(Some(true));
+            }
+            _ => None,
+        };
+        Ok(next.map(|id| {
+            self.choose_shape(id);
+            true
+        }))
+    }
+
+    fn choose_shape(&mut self, id: u64) {
+        self.cursor = Cursor {
+            nodes: vec![id],
+            ..Default::default()
+        };
+    }
+
+    /// Escape goes from the lane to its pool.
+    pub(super) fn leave_lane(&mut self) -> bool {
+        match self.chosen_lane() {
+            Some((_, part)) if part.lane.is_some() => {
+                self.cursor.nodes = vec![part.pool];
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Right to left, new lanes side by side come on the left.
+    fn grows_on(&self, part: PoolPart) -> bool {
+        part.down || !self.rtl
+    }
+
+    /// The commands of the panel. False when no pool is selected.
+    pub(super) fn lane_command(&mut self, cmd: Command) -> Result<bool> {
+        let Some((id, part)) = self.chosen_lane() else {
+            return Ok(false);
+        };
+        let page = self.page;
+        let lanes = self.active().pool_lanes(part.pool);
+        match cmd {
+            Command::RowAdd => {
+                let n = lanes.len() + 1;
+                let name = if self.rtl {
+                    format!("المسار {n}")
+                } else {
+                    format!("Lane {n}")
+                };
+                let on = self.grows_on(part);
+                let new = self.session.add_lane(page, id, on, &name)?;
+                self.choose_shape(new);
+            }
+            Command::RowRemove => {
+                let lane = part.lane.context("select a lane")?;
+                let at = lanes.iter().position(|v| *v == lane).context("lane")?;
+                self.session.remove_selection(page, &[lane])?;
+                let near = lanes.get(at + 1).or(at.checked_sub(1).map(|i| &lanes[i]));
+                self.choose_shape(near.copied().unwrap_or(part.pool));
+            }
+            _ => {
+                let lane = part.lane.context("select a lane")?;
+                self.session
+                    .nudge_lane(page, lane, cmd == Command::RowDown)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Another empty lane with the same name.
+    pub(super) fn duplicate_lane(&mut self) -> Result<Option<u64>> {
+        match self.chosen_lane() {
+            Some((id, part)) if part.lane.is_some() => {
+                let name = self.shape(id).map(|n| n.label.clone()).unwrap_or_default();
+                let on = self.grows_on(part);
+                self.session.add_lane(self.page, id, on, &name).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// What the panel says about the selected pool or lane.
+    pub(super) fn pool_selection(&self, s: &mut Selection) {
+        let Some((_, part)) = self.chosen_lane() else {
+            return;
+        };
+        let lanes = self.active().pool_lanes(part.pool);
+        s.table = if part.lane.is_some() { 5 } else { 4 };
+        s.sideways = !part.down;
+        s.can_add_row = !lanes.is_empty();
+        if let Some(at) = part.lane.and_then(|l| lanes.iter().position(|v| *v == l)) {
+            s.can_remove_row = lanes.len() > 1;
+            s.can_raise_row = at > 0;
+            s.can_lower_row = at + 1 < lanes.len();
+            // It stays straight in its pool.
+            s.can_flip = false;
+            s.can_turn = false;
+        }
+    }
+
+    pub(super) fn describe_lane(&self, rtl: bool) -> Option<String> {
+        let (id, part) = self.chosen_lane()?;
+        let label = &self.shape(id)?.label;
+        let words = label.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name = if words.is_empty() {
+            String::new()
+        } else {
+            format!(" «\u{2068}{words}\u{2069}»")
+        };
+        let mut lanes = self.active().pool_lanes(part.pool);
+        let count = lanes.len();
+        if part.lane.is_none() {
+            return Some(if rtl {
+                format!("مجموعة مسارات{name}، عدد المسارات: {count}")
+            } else {
+                format!("Pool{name}, lanes: {count}")
+            });
+        }
+        if rtl && !part.down {
+            lanes.reverse();
+        }
+        let at = lanes.iter().position(|v| *v == id)? + 1;
+        Some(if rtl {
+            format!("المسار {at} من {count}{name}")
+        } else {
+            format!("Lane {at} of {count}{name}")
+        })
+    }
+
+    /// Put a new pool with three lanes around the middle of this box.
+    pub(super) fn place_pool(&mut self, ui: &EditorWindow, b: Box2, down: bool) -> Result<u64> {
+        let rtl = ui.get_rtl();
+        let lanes = if rtl {
+            ["المسار 1", "المسار 2", "المسار 3"]
+        } else {
+            ["Lane 1", "Lane 2", "Lane 3"]
+        };
+        let (w, h) = new_pool_size(lanes.len(), down);
+        let (x, y) = b.center();
+        self.session.insert_pool(
+            self.page,
+            ui.get_layer() as usize,
+            (x - w / 2., y - h / 2.),
+            &PoolText {
+                title: if rtl { "العملية" } else { "Process" },
+                lanes: &lanes,
+                down,
+                rtl,
+            },
+        )
+    }
+
+    /// While a shape is dragged: the frame or lane that it would become a part of.
+    pub(super) fn show_landing(&self, ui: &EditorWindow, by: Point) {
+        let page = self.active();
+        let place = match self.cursor.nodes[..] {
+            [id] => page.landing(id, by),
+            _ => None,
+        };
+        ui.set_landing(place.map_or_else(Default::default, |b| box_view(b, 0.)));
+    }
+}

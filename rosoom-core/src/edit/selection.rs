@@ -15,10 +15,12 @@ impl DiagramEdge {
 }
 
 impl DiagramPage {
-    /// What can be selected at once. The rows and cells of a table go with it.
+    /// What can be selected at once. The rows and cells of a table go with it,
+    /// and so do the lanes of a pool.
     pub fn selectable(&self) -> Vec<u64> {
         let hidden = self.hidden();
-        let inside = self.table_insides();
+        let mut inside = self.table_insides();
+        inside.extend(self.all_lanes());
         let groups: HashSet<_> = self
             .nodes
             .iter()
@@ -219,10 +221,14 @@ impl DiagramSession {
     }
 
     pub fn remove_selection(&mut self, page: usize, ids: &[u64]) -> Result<()> {
-        if ids.is_empty() || self.remove_with_rows(page, ids)? {
+        if ids.is_empty() {
             return Ok(());
         }
-        self.take_away(page, ids)
+        let pools = self.open_pools(page, ids)?;
+        if !self.remove_with_rows(page, ids)? {
+            self.take_away(page, ids)?;
+        }
+        self.close_pools(page, pools)
     }
 
     pub(super) fn take_away(&mut self, page: usize, ids: &[u64]) -> Result<()> {
@@ -285,6 +291,13 @@ impl DiagramSession {
                 self.move_selection(page, &kept, dx, dy)
             };
         }
+        if let Some(kept) = self.drag_lanes(page, ids, (dx, dy))? {
+            return if kept.is_empty() {
+                Ok(())
+            } else {
+                self.move_selection(page, &kept, dx, dy)
+            };
+        }
         if let [id] = ids {
             return self.move_node(page, *id, dx, dy);
         }
@@ -321,7 +334,7 @@ impl DiagramSession {
             } else {
                 let parent = if n
                     .group_id
-                    .is_some_and(|id| p.nodes.iter().any(|v| v.id == id && v.frame.is_none()))
+                    .is_some_and(|id| p.nodes.iter().any(|v| v.id == id && !v.takes_shapes()))
                 {
                     n.group_id
                 } else {

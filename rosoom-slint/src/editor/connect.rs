@@ -1113,6 +1113,9 @@ impl Editor {
         if let Some(done) = self.table_key(key, rtl)? {
             return Ok(done);
         }
+        if let Some(done) = self.pool_key(key, rtl)? {
+            return Ok(done);
+        }
         let Some((dx, dy)) = dir else {
             if matches!(key, Nav::Later | Nav::Earlier) {
                 return Ok(self.walk_grips(key == Nav::Earlier));
@@ -1242,7 +1245,7 @@ impl Editor {
                 format!("Connector from {from} to {to}")
             };
         }
-        if let Some(text) = self.describe_part(rtl) {
+        if let Some(text) = self.describe_part(rtl).or_else(|| self.describe_lane(rtl)) {
             return text;
         }
         match self.cursor.nodes[..] {

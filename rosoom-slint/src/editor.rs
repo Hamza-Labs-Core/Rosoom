@@ -32,6 +32,7 @@ mod connect;
 mod dark;
 mod guides;
 mod label;
+mod lane;
 mod letters;
 mod look;
 mod picture;
@@ -395,6 +396,8 @@ struct Editor {
     install_dir: Option<PathBuf>,
     current_file: Option<PathBuf>,
     saving: saving::Saving,
+    /// The window reads from right to left.
+    rtl: bool,
 }
 
 fn model<T: Clone + 'static>(items: impl Iterator<Item = T>) -> ModelRc<T> {
@@ -486,6 +489,7 @@ impl Editor {
             install_dir,
             current_file,
             saving: Default::default(),
+            rtl: false,
         }
     }
     fn page_count(&self) -> usize {
@@ -730,6 +734,7 @@ impl Editor {
         selection.can_flip = flips > 0;
         selection.can_turn = turns > 0;
         self.table_selection(&mut selection);
+        self.pool_selection(&mut selection);
         if members.len() > 1 {
             let first = members[0];
             selection.multiple = true;
@@ -1042,6 +1047,7 @@ impl Editor {
         cmd: Command,
         lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
     ) -> Result<()> {
+        self.rtl = ui.get_rtl();
         let prev_session = self.session.clone();
         let prev_page = self.page;
         let prev_cursor = self.cursor.clone();
@@ -1834,6 +1840,7 @@ fn replace_document(
 fn clear_drag(ui: &EditorWindow) {
     ui.set_drag_box(Default::default());
     ui.set_drag_art(Default::default());
+    ui.set_landing(Default::default());
     ui.set_marquee(Default::default());
     ui.set_guide_x(NO_GUIDE);
     ui.set_guide_y(NO_GUIDE);
@@ -2748,6 +2755,7 @@ fn editor_internal(
                             w.set_drag_art(s.drag_image(&w, d.bounds).unwrap_or_default());
                         }
                         w.set_drag_box(box_view(b, 0.));
+                        s.show_landing(&w, (b.x - d.bounds.x, b.y - d.bounds.y));
                         w.set_boxes(model(
                             s.active()
                                 .nodes
@@ -2923,6 +2931,7 @@ mod tests {
             install_dir: None,
             current_file: None,
             saving: Default::default(),
+            rtl: false,
         };
         editor
             .sync_with(&ui, |p| {
@@ -2965,6 +2974,7 @@ mod tests {
             install_dir: None,
             current_file: None,
             saving: Default::default(),
+            rtl: false,
         };
         editor.sync(&ui).unwrap();
         let before_frame = ui.get_frame().size();
@@ -3146,6 +3156,7 @@ mod tests {
             install_dir: None,
             current_file: None,
             saving: Default::default(),
+            rtl: false,
         };
         editor.sync(&ui).unwrap();
         assert_eq!(editor.page, 2);

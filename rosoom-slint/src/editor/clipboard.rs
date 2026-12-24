@@ -145,7 +145,11 @@ impl Editor {
                 )?
             }
             Command::Duplicate => {
-                if let Some(row) = self.duplicate_row()? {
+                let part = match self.duplicate_row()? {
+                    None => self.duplicate_lane()?,
+                    row => row,
+                };
+                if let Some(row) = part {
                     self.cursor = Cursor {
                         nodes: vec![row],
                         ..Default::default()
@@ -178,7 +182,7 @@ impl Editor {
             }
             Command::Cancel => {
                 clear_drag(ui);
-                if !self.give_up() && !self.leave_part() {
+                if !self.give_up() && !self.leave_part() && !self.leave_lane() {
                     self.cursor = Cursor::default();
                 }
                 return Ok(());
