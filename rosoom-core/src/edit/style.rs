@@ -144,13 +144,14 @@ fn copy_keys<'a>(to: &mut String, from: &str, keys: impl IntoIterator<Item = &'a
 }
 
 impl DiagramNode {
+    /// Is it more than a group, a picture or an icon?
+    fn is_plain(&self) -> bool {
+        !self.group && self.cloud_style.is_none() && self.picture.is_none() && self.art.is_none()
+    }
+
     /// Does it have an outline and a fill of its own?
     fn painted(&self) -> bool {
-        self.kind != NodeKind::TextBox
-            && !self.group
-            && self.cloud_style.is_none()
-            && self.picture.is_none()
-            && self.art.is_none()
+        self.kind != NodeKind::TextBox && self.is_plain()
     }
 
     fn letters(&self) -> Letters {
@@ -311,6 +312,22 @@ impl DiagramEdge {
 }
 
 impl DiagramPage {
+    /// Can its look be copied? A group has none.
+    pub fn has_style(&self, cell: Cell) -> bool {
+        match cell {
+            Cell::Shape(id) => self.nodes.iter().any(|n| n.id == id && !n.group),
+            Cell::Line(id) => self.edges.iter().any(|e| e.id == id),
+        }
+    }
+
+    /// Can its style be edited as text? See [`Self::style_text`].
+    pub fn has_style_text(&self, cell: Cell) -> bool {
+        match cell {
+            Cell::Shape(id) => self.nodes.iter().any(|n| n.id == id && n.is_plain()),
+            Cell::Line(_) => self.has_style(cell),
+        }
+    }
+
     /// The look of a shape or a connector. None for a group, which has none.
     pub fn style_of(&self, cell: Cell) -> Option<CellStyle> {
         Some(CellStyle(match cell {
@@ -374,13 +391,7 @@ impl DiagramPage {
 
 impl DiagramNode {
     fn style_text(&self, width: f32, height: f32) -> Result<String> {
-        ensure!(
-            !self.group
-                && self.cloud_style.is_none()
-                && self.picture.is_none()
-                && self.art.is_none(),
-            "a picture or a group"
-        );
+        ensure!(self.is_plain(), "a picture or a group");
         let mut page = blank(width, height)?;
         let mut n = self.clone();
         n.html_label = None;

@@ -879,6 +879,7 @@ impl UpdateHost for EditorWindow {
     fn show_save_question(&self) {
         self.set_dialog_open(false);
         self.set_link_prompt(Default::default());
+        self.set_style_open(false);
         self.set_save_warning(Default::default());
         self.set_opening(false);
         self.set_asking_update(true);

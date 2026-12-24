@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Styles in the editor: copied and pasted, set for new shapes, cleared, and
+//! edited as text, with the keys, the menu, the inspector and the commands.
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use rosoom_core::edit::{DiagramNode, DiagramPage, DiagramSession, RouteKind};
+use rosoom_slint::{EditorWindow, editor};
+use slint::{
+    ComponentHandle, LogicalPosition, LogicalSize, SharedString,
+    platform::{Key, PointerEventButton, WindowEvent},
+};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+const FILE: &str = r##"<mxGraphModel pageWidth="900" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="red" value="Red" style="html=0;fillColor=#FFCCCC;strokeColor=#CC0000;strokeWidth=3;fontSize=20;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="80" as="geometry"/></mxCell>
+<mxCell id="a" value="A" style="html=0;" vertex="1" parent="1"><mxGeometry x="300" y="40" width="160" height="80" as="geometry"/></mxCell>
+<mxCell id="b" value="B" style="html=0;" vertex="1" parent="1"><mxGeometry x="600" y="40" width="160" height="80" as="geometry"/></mxCell>
+<mxCell id="blue" value="" style="html=0;edgeStyle=orthogonalEdgeStyle;strokeColor=#0000FF;strokeWidth=4;" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"/></mxCell>
+</root></mxGraphModel>"##;
+
+const RED: (f32, f32) = (120., 80.);
+const A: (f32, f32) = (380., 80.);
+const B: (f32, f32) = (680., 80.);
+const LINE: (f32, f32) = (530., 80.);
+
+fn new_path() -> std::path::PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("rosoom-style-{}-{n}.drawio", std::process::id()))
+}
+
+fn wait(ms: u64) {
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+}
+
+struct Hand(EditorWindow);
+
+impl Hand {
+    fn new(rtl: bool) -> Self {
+        thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+        BACKEND.with(|()| ());
+        let path = new_path();
+        std::fs::write(&path, FILE).unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        std::fs::remove_file(path).unwrap();
+        ui.set_rtl(rtl);
+        ui.show().unwrap();
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        Self(ui)
+    }
+    fn send(&self, event: WindowEvent) {
+        self.0.window().dispatch_event(event);
+    }
+    fn press(&self, (x, y): (f32, f32), button: PointerEventButton) {
+        // Slow clicks, not double ones.
+        wait(2000);
+        let ui = &self.0;
+        let position = LogicalPosition::new(
+            ui.get_sheet_x() + x * ui.get_scale(),
+            ui.get_sheet_y() + y * ui.get_scale(),
+        );
+        self.send(WindowEvent::PointerMoved { position });
+        self.send(WindowEvent::PointerPressed { position, button });
+        self.send(WindowEvent::PointerReleased { position, button });
+        wait(1);
+    }
+    fn click(&self, p: (f32, f32)) {
+        self.press(p, PointerEventButton::Left);
+    }
+    fn with(&self, held: &[Key], key: impl Into<SharedString>) {
+        let text = key.into();
+        for k in held {
+            self.send(WindowEvent::KeyPressed { text: (*k).into() });
+        }
+        self.send(WindowEvent::KeyPressed { text: text.clone() });
+        self.send(WindowEvent::KeyReleased { text });
+        for k in held.iter().rev() {
+            self.send(WindowEvent::KeyReleased { text: (*k).into() });
+        }
+        wait(1);
+    }
+    fn ctrl(&self, key: &str) {
+        self.with(&[Key::Control], key);
+        assert_eq!(self.0.get_error(), "");
+    }
+    fn ctrl_shift(&self, key: &str) {
+        self.with(&[Key::Control, Key::Shift], key);
+        assert_eq!(self.0.get_error(), "");
+    }
+    fn page(&self) -> DiagramPage {
+        let path = new_path();
+        self.0
+            .invoke_write_file(path.to_str().unwrap().into(), true);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        DiagramSession::from_drawio(&bytes).unwrap().pages()[0].clone()
+    }
+    fn shape(&self, label: &str) -> DiagramNode {
+        let mut nodes = self.page().nodes.into_iter();
+        nodes.find(|n| n.label == label).unwrap()
+    }
+    fn find(&self, label: &str, role: AccessibleRole) -> Option<ElementHandle> {
+        ElementHandle::find_by_accessible_label(&self.0, label)
+            .find(|e| e.accessible_role() == Some(role) && e.size().width > 0.)
+    }
+    fn button(&self, label: &str) -> ElementHandle {
+        self.find(label, AccessibleRole::Button)
+            .unwrap_or_else(|| panic!("no button {label}"))
+    }
+    fn field(&self, label: &str) -> Option<ElementHandle> {
+        self.find(label, AccessibleRole::TextInput)
+    }
+}
+
+const BUTTONS: [(&str, &str); 6] = [
+    ("Copy style", "نسخ النمط"),
+    ("Paste style", "لصق النمط"),
+    ("Clear formatting", "مسح التنسيق"),
+    ("Set as default style", "جعله النمط الافتراضي"),
+    ("Clear default style", "إلغاء النمط الافتراضي"),
+    ("Edit style", "تحرير النمط"),
+];
+
+#[test]
+fn a_style_is_copied_once_and_pasted_again_and_again_with_the_keys() {
+    let hand = Hand::new(false);
+    hand.click(RED);
+    hand.ctrl_shift("C");
+    assert_eq!(hand.0.get_nodes(), 3, "nothing is added");
+    assert!(!hand.0.get_dirty() && hand.0.get_style_copied());
+    for place in [A, B] {
+        hand.click(place);
+        hand.ctrl_shift("V");
+    }
+    let red = hand.shape("Red");
+    for label in ["A", "B"] {
+        let n = hand.shape(label);
+        assert_eq!((n.fill, n.stroke), (red.fill, red.stroke), "{label}");
+        assert_eq!((n.stroke_width, n.font_size), (3., 20.), "{label}");
+    }
+    assert_eq!(hand.0.get_nodes(), 3);
+    // Each paste is one step.
+    hand.ctrl("z");
+    assert_ne!(hand.shape("B").fill, red.fill);
+    assert_eq!(hand.shape("A").fill, red.fill);
+    // Several at once, and with the Arabic letters of the keys.
+    hand.click(LINE);
+    hand.ctrl_shift("ؤ");
+    hand.ctrl("a");
+    hand.ctrl_shift("ر");
+    for label in ["Red", "A", "B"] {
+        assert_eq!(hand.shape(label).stroke_width, 4., "{label}");
+    }
+    hand.ctrl("z");
+    assert_eq!(hand.shape("Red").stroke_width, 3.);
+}
+
+#[test]
+fn new_shapes_get_the_style_that_was_set() {
+    let hand = Hand::new(false);
+    hand.click(RED);
+    hand.ctrl_shift("D");
+    assert!(hand.0.get_has_default_style() && !hand.0.get_dirty());
+    let red = hand.shape("Red");
+    let known: Vec<u64> = hand.page().nodes.iter().map(|n| n.id).collect();
+    hand.0.invoke_insert(2);
+    let page = hand.page();
+    let new = page.nodes.iter().find(|n| !known.contains(&n.id)).unwrap();
+    assert_eq!((new.fill, new.stroke_width), (red.fill, 3.));
+
+    // A connector drawn next looks and runs like the one that was set.
+    hand.click(LINE);
+    hand.ctrl_shift("D");
+    hand.click(RED);
+    hand.with(&[Key::Control], Key::DownArrow);
+    let page = hand.page();
+    let mut edges = page.edges.iter();
+    let new = edges
+        .find(|e| e.from_node.is_some_and(|(id, _)| id == red.id))
+        .expect("a new connector");
+    assert_eq!(new.stroke.width, 4.);
+    assert_eq!(new.route_kind(), RouteKind::RightAngled);
+
+    hand.ctrl_shift("R");
+    assert!(!hand.0.get_has_default_style());
+    let known: Vec<u64> = page.nodes.iter().map(|n| n.id).collect();
+    hand.0.invoke_insert(0);
+    let page = hand.page();
+    let new = page.nodes.iter().find(|n| !known.contains(&n.id)).unwrap();
+    assert_eq!(new.stroke_width, 1.5);
+}
+
+#[test]
+fn the_inspector_has_a_named_button_for_each_command() {
+    for rtl in [false, true] {
+        let hand = Hand::new(rtl);
+        let name = |i: usize| {
+            if rtl { BUTTONS[i].1 } else { BUTTONS[i].0 }
+        };
+        let enabled = |i: usize| hand.button(name(i)).accessible_enabled() == Some(true);
+        hand.click(RED);
+        // A style from another drawing can be pasted here as well.
+        assert_eq!(enabled(1), hand.0.get_style_copied());
+        assert!(!enabled(4), "no default was set");
+        for i in [0, 2, 3, 5] {
+            assert!(enabled(i), "{}", name(i));
+        }
+        for i in [0, 3] {
+            hand.button(name(i)).invoke_accessible_default_action();
+            wait(1);
+        }
+        assert!(enabled(1) && enabled(4));
+        hand.click(A);
+        hand.button(name(1)).invoke_accessible_default_action();
+        assert_eq!(hand.shape("A").stroke_width, 3.);
+        hand.button(name(2)).invoke_accessible_default_action();
+        assert_eq!(hand.shape("A").stroke_width, 1.5);
+        hand.button(name(4)).invoke_accessible_default_action();
+        assert!(!hand.0.get_has_default_style());
+        assert_eq!(hand.0.get_error(), "");
+    }
+}
+
+#[test]
+fn the_menu_offers_a_style_only_when_there_is_one() {
+    let hand = Hand::new(false);
+    let row = |label: &str| {
+        ElementHandle::find_by_accessible_label(&hand.0, label)
+            .find(|e| e.size().width > 0.)
+            .unwrap_or_else(|| panic!("no row {label}"))
+    };
+    hand.press(RED, PointerEventButton::Right);
+    let paste = row("Paste style Ctrl+Shift+V");
+    let copied = hand.0.get_style_copied();
+    assert_eq!(paste.accessible_enabled(), Some(copied));
+    row("Copy style Ctrl+Shift+C").invoke_accessible_default_action();
+    wait(1);
+    hand.press(B, PointerEventButton::Right);
+    row("Paste style Ctrl+Shift+V").invoke_accessible_default_action();
+    assert_eq!(hand.shape("B").stroke_width, 3.);
+}
+
+#[test]
+fn a_style_is_edited_as_text_with_the_keys() {
+    let hand = Hand::new(false);
+    hand.click(RED);
+    hand.ctrl("e");
+    assert!(hand.0.get_style_open() && hand.0.get_asking());
+    let field = hand.field("Style").expect("the text field");
+    let text = field.accessible_value().unwrap().to_string();
+    assert!(text.contains("strokeWidth=3;"), "{text}");
+    // What is typed goes into the text, and no key reaches the drawing.
+    hand.with(&[Key::Control], "a");
+    hand.with(&[], "x");
+    assert_eq!(
+        hand.field("Style").unwrap().accessible_value().unwrap(),
+        "x"
+    );
+    hand.with(&[], Key::Delete);
+    assert_eq!(hand.0.get_nodes(), 3);
+
+    // A wrong part is named, and the text stays open.
+    field.set_accessible_value(text.replace("strokeWidth=3", "strokeWidth=wide"));
+    hand.with(&[Key::Control], Key::Return);
+    assert!(hand.0.get_style_open());
+    assert_eq!(
+        hand.0.get_style_problem(),
+        "Check this part: strokeWidth=wide"
+    );
+    assert!(!hand.0.get_dirty());
+
+    field.set_accessible_value(text.replace("strokeWidth=3", "strokeWidth=6"));
+    hand.with(&[Key::Control], Key::Return);
+    assert!(!hand.0.get_style_open());
+    assert_eq!(hand.0.get_style_problem(), "");
+    assert_eq!(hand.shape("Red").stroke_width, 6.);
+    // The keys are for the drawing again.
+    hand.ctrl("z");
+    assert_eq!(hand.shape("Red").stroke_width, 3.);
+
+    // Escape leaves everything as it was.
+    hand.ctrl("ث");
+    let field = hand.field("Style").unwrap();
+    field.set_accessible_value("ellipse;");
+    hand.with(&[], Key::Escape);
+    assert!(!hand.0.get_style_open());
+    assert_eq!(hand.shape("Red").stroke_width, 3.);
+
+    // Two shapes have two styles.
+    hand.ctrl("a");
+    assert!(!hand.0.get_selection().can_edit_style);
+    hand.ctrl("e");
+    assert!(!hand.0.get_style_open());
+}
+
+#[test]
+fn the_text_of_a_style_works_in_arabic_with_the_buttons() {
+    let hand = Hand::new(true);
+    hand.click(RED);
+    hand.button("تحرير النمط")
+        .invoke_accessible_default_action();
+    wait(1);
+    let field = hand.field("النمط").expect("the text field");
+    field.set_accessible_value("fillColor=reddish;");
+    hand.button("تطبيق").invoke_accessible_default_action();
+    let problem = hand.0.get_style_problem();
+    assert!(problem.contains("fillColor=reddish"), "{problem}");
+    hand.button("إلغاء").invoke_accessible_default_action();
+    assert!(!hand.0.get_style_open() && !hand.0.get_dirty());
+}

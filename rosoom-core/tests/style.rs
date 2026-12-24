@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The style of a shape or a connector: pasted on others, kept for new ones,
+//! cleared, and written as draw.io's text.
+use rosoom_core::{
+    Arrow, Box2,
+    edit::{
+        BadStyle, Cell, DiagramEdge, DiagramNode, DiagramSession, NodeKind, RouteKind, Terminal,
+    },
+    write::write_drawio,
+};
+
+const FILE: &str = r##"<mxGraphModel pageWidth="900" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="red" value="Red" style="rounded=1;arcSize=20;html=0;fillColor=#FFCCCC;strokeColor=#CC0000;strokeWidth=3;dashed=1;shadow=1;fontSize=20;fontColor=#CC0000;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="plain" value="شكل" style="html=0;textDirection=rtl;" vertex="1" parent="1"><mxGeometry x="240" y="40" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="round" value="Round" style="ellipse;html=0;" vertex="1" parent="1"><mxGeometry x="440" y="40" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="fixed" value="Fixed" style="html=0;locked=1;movable=0;editable=0;" vertex="1" parent="1"><mxGeometry x="640" y="40" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="words" value="Words" style="text;html=0;strokeColor=none;fillColor=none;" vertex="1" parent="1"><mxGeometry x="40" y="200" width="120" height="30" as="geometry"/></mxCell>
+<mxCell id="thick" value="Thick" style="html=0;strokeColor=#0000FF;strokeWidth=4;endArrow=block;endFill=0;flowAnimation=1;sourceMark=keep;" edge="1" parent="1" source="red" target="plain"><mxGeometry relative="1" as="geometry"/></mxCell>
+<mxCell id="thin" value="Thin" style="edgeStyle=orthogonalEdgeStyle;html=0;targetMark=stay;" edge="1" parent="1" source="plain" target="round"><mxGeometry relative="1" as="geometry"/></mxCell>
+</root></mxGraphModel>"##;
+
+fn session() -> DiagramSession {
+    DiagramSession::from_drawio(FILE.as_bytes()).unwrap()
+}
+
+fn shape<'a>(s: &'a DiagramSession, label: &str) -> &'a DiagramNode {
+    let mut nodes = s.pages()[0].nodes.iter();
+    nodes.find(|n| n.label == label).unwrap()
+}
+
+fn line<'a>(s: &'a DiagramSession, label: &str) -> &'a DiagramEdge {
+    let mut edges = s.pages()[0].edges.iter();
+    edges.find(|e| e.label == label).unwrap()
+}
+
+fn cell(s: &DiagramSession, label: &str) -> Cell {
+    let page = &s.pages()[0];
+    let node = page.nodes.iter().find(|n| n.label == label);
+    node.map(|n| Cell::Shape(n.id))
+        .unwrap_or_else(|| Cell::Line(line(s, label).id))
+}
+
+/// Paste the style of one on others.
+fn paste(s: &mut DiagramSession, from: &str, to: &[&str]) -> bool {
+    let style = s.pages()[0].style_of(cell(s, from)).unwrap();
+    let to: Vec<Cell> = to.iter().map(|label| cell(s, label)).collect();
+    s.paste_style(0, &to, &style).unwrap()
+}
+
+fn text(s: &DiagramSession, label: &str) -> String {
+    s.pages()[0].style_text(cell(s, label)).unwrap()
+}
+
+fn set_text(s: &mut DiagramSession, label: &str, style: &str) -> anyhow::Result<bool> {
+    let cell = cell(s, label);
+    s.set_style_text(0, cell, style)
+}
+
+/// The style of a cell in the saved file.
+fn saved(s: &DiagramSession, label: &str) -> String {
+    let xml = write_drawio(s).unwrap();
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let mut cells = doc.descendants();
+    let cell = cells.find(|n| n.attribute("value") == Some(label)).unwrap();
+    cell.attribute("style").unwrap().to_owned()
+}
+
+#[test]
+fn a_style_is_pasted_on_many_in_one_step() {
+    let mut s = session();
+    let before = s.pages()[0].clone();
+    assert!(paste(&mut s, "Red", &["شكل", "Round", "Fixed", "Thin"]));
+    let red = shape(&s, "Red").clone();
+    for label in ["شكل", "Round"] {
+        let n = shape(&s, label);
+        assert_eq!(
+            (n.fill, n.stroke, n.stroke_width, n.font_size, n.text_color),
+            (
+                red.fill,
+                red.stroke,
+                red.stroke_width,
+                red.font_size,
+                red.text_color
+            ),
+            "{label}"
+        );
+    }
+    // What it is, its text and its direction stay, and so does a locked shape.
+    assert_eq!(shape(&s, "Round").kind, NodeKind::Ellipse);
+    assert_eq!(shape(&s, "شكل").rtl, Some(true));
+    let fixed = |nodes: &[DiagramNode]| nodes.iter().find(|n| n.label == "Fixed").cloned();
+    assert_eq!(fixed(&s.pages()[0].nodes), fixed(&before.nodes));
+    // A connector takes the outline and the letters.
+    let thin = line(&s, "Thin");
+    assert_eq!((thin.stroke.color, thin.stroke.width), (red.stroke, 3.));
+    assert!(!thin.stroke.dash.is_empty());
+    // Again changes nothing, and one step takes all of it back.
+    assert!(!paste(&mut s, "Red", &["شكل", "Round", "Thin"]));
+    assert!(s.undo());
+    assert_eq!(s.pages()[0].nodes, before.nodes);
+    assert_eq!(s.pages()[0].edges, before.edges);
+}
+
+#[test]
+fn a_connector_gives_its_look_and_not_its_way() {
+    let mut s = session();
+    assert!(paste(&mut s, "Thick", &["Thin", "شكل"]));
+    let (thick, thin) = (line(&s, "Thick").clone(), line(&s, "Thin"));
+    assert_eq!(thin.stroke.color, thick.stroke.color);
+    assert_eq!(thin.stroke.width, 4.);
+    assert_eq!(
+        (thin.stroke.end_kind, thin.stroke.end_fill),
+        (Arrow::Block, false)
+    );
+    assert_eq!(thin.route_kind(), RouteKind::RightAngled);
+    assert_eq!(thick.route_kind(), RouteKind::Straight);
+    let n = shape(&s, "شكل");
+    assert_eq!((n.stroke, n.stroke_width), (thick.stroke.color, 4.));
+    // The file has what draw.io knows and Rosoom does not show, and nothing of
+    // the other connector is lost.
+    let thin = saved(&s, "Thin");
+    assert!(thin.contains("flowAnimation=1;"), "{thin}");
+    assert!(thin.contains("targetMark=stay;"), "{thin}");
+    assert!(!thin.contains("sourceMark"), "{thin}");
+    assert!(saved(&s, "Thick").contains("sourceMark=keep;"));
+}
+
+#[test]
+fn a_text_box_takes_only_the_letters() {
+    let mut s = session();
+    assert!(paste(&mut s, "Red", &["Words"]));
+    let words = shape(&s, "Words");
+    assert_eq!((words.kind, words.fill), (NodeKind::TextBox, None));
+    assert_eq!(words.font_size, 20.);
+    assert_eq!(words.text_color, shape(&s, "Red").text_color);
+}
+
+#[test]
+fn what_was_pasted_is_the_same_when_the_file_opens_again() {
+    let mut s = session();
+    paste(&mut s, "Red", &["شكل", "Round"]);
+    paste(&mut s, "Thick", &["Thin"]);
+    let again = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+    // The file keeps the order that it had.
+    let parts = |s: &DiagramSession, label: &str| {
+        let mut parts: Vec<String> = text(s, label).split(';').map(str::to_owned).collect();
+        parts.sort();
+        parts
+    };
+    for label in ["Red", "شكل", "Round", "Words", "Thick", "Thin"] {
+        assert_eq!(parts(&again, label), parts(&s, label), "{label}");
+    }
+}
+
+#[test]
+fn new_shapes_and_connectors_get_the_default_style() {
+    let mut s = session();
+    let add = |s: &mut DiagramSession, kind, label: &str| {
+        let bounds = Box2::new(500., 400., 100., 50.);
+        s.insert_shape(0, 0, kind, bounds, label).unwrap();
+    };
+    let connect = |s: &mut DiagramSession, label: &str| {
+        let (a, b) = (Terminal::Point(10., 500.), Terminal::Point(90., 600.));
+        s.connect(0, 0, a, b, RouteKind::Straight, label).unwrap();
+    };
+    add(&mut s, NodeKind::Rectangle, "first");
+    connect(&mut s, "first line");
+    assert!(!s.has_default_style());
+    for label in ["Red", "Thick"] {
+        let style = s.pages()[0].style_of(cell(&s, label)).unwrap();
+        s.set_default_style(style);
+    }
+    assert!(s.has_default_style());
+    add(&mut s, NodeKind::Ellipse, "second");
+    add(&mut s, NodeKind::TextBox, "note");
+    connect(&mut s, "second line");
+    let (red, second) = (shape(&s, "Red"), shape(&s, "second"));
+    assert_eq!(second.kind, NodeKind::Ellipse);
+    assert_eq!((second.fill, second.stroke), (red.fill, red.stroke));
+    assert_eq!(second.font_size, 20.);
+    // A text box has a default of its own.
+    assert_eq!(shape(&s, "note").font_size, 15.);
+    let (thick, second) = (line(&s, "Thick"), line(&s, "second line"));
+    assert_eq!(second.stroke.color, thick.stroke.color);
+    assert_eq!(second.stroke.width, 4.);
+    // The new shape is one step to undo.
+    s.undo();
+    s.undo();
+    s.undo();
+    let mut nodes = s.pages()[0].nodes.iter();
+    assert!(!nodes.any(|n| n.label == "second"));
+
+    s.clear_default_styles();
+    assert!(!s.has_default_style());
+    add(&mut s, NodeKind::Rectangle, "third");
+    connect(&mut s, "third line");
+    assert_eq!(shape(&s, "third").fill, shape(&s, "first").fill);
+    assert_eq!(shape(&s, "third").stroke, shape(&s, "first").stroke);
+    assert_eq!(line(&s, "third line").stroke, line(&s, "first line").stroke);
+}
+
+#[test]
+fn clearing_leaves_a_shape_as_a_new_one() {
+    let mut s = session();
+    let (a, b) = (Box2::new(0., 300., 9., 9.), NodeKind::Rectangle);
+    s.insert_shape(0, 0, b, a, "new").unwrap();
+    let all = [cell(&s, "Red"), cell(&s, "Thick")];
+    assert!(s.clear_style(0, &all).unwrap());
+    let (red, new) = (shape(&s, "Red"), shape(&s, "new"));
+    assert_eq!((red.fill, red.stroke), (new.fill, new.stroke));
+    assert_eq!(red.stroke_width, new.stroke_width);
+    assert_eq!((red.font_size, red.text_color), (15., new.text_color));
+    let style = saved(&s, "Red");
+    assert!(
+        !style.contains("shadow=1") && !style.contains("dashed=1"),
+        "{style}"
+    );
+    // Its corners say what shape it is.
+    assert!(style.contains("rounded=1"), "{style}");
+    assert_eq!(line(&s, "Thick").route_kind(), RouteKind::Straight);
+    assert_ne!(line(&s, "Thick").stroke.width, 4.);
+    assert!(!s.clear_style(0, &all).unwrap());
+    assert!(s.undo());
+    assert_eq!(shape(&s, "Red").stroke_width, 3.);
+}
+
+#[test]
+fn a_style_is_edited_as_text() {
+    let mut s = session();
+    let before = text(&s, "Red");
+    assert!(
+        before.contains("shadow=1;") && before.contains("strokeWidth=3;"),
+        "{before}"
+    );
+    // The same text, also on lines of its own, changes nothing.
+    assert!(!set_text(&mut s, "Red", &before.replace(';', ";\n")).unwrap());
+    assert!(!s.can_undo());
+
+    let wide = before.replace("strokeWidth=3;", "strokeWidth=5;");
+    assert!(set_text(&mut s, "Red", &format!("{wide}madeUp=yes")).unwrap());
+    let red = shape(&s, "Red");
+    assert_eq!((red.stroke_width, red.font_size), (5., 20.));
+    assert_eq!(red.label, "Red");
+    let style = saved(&s, "Red");
+    assert!(style.contains("madeUp=yes;"), "{style}");
+    assert!(style.contains("shadow=1;"), "{style}");
+    assert!(s.undo());
+    assert_eq!(text(&s, "Red"), before);
+
+    // Another shape, by its bare name.
+    let round = format!("ellipse;{}", text(&s, "شكل"));
+    assert!(set_text(&mut s, "شكل", &round).unwrap());
+    assert_eq!(shape(&s, "شكل").kind, NodeKind::Ellipse);
+    assert!(saved(&s, "شكل").starts_with("ellipse;"));
+}
+
+#[test]
+fn the_text_of_a_connector_can_change_its_way() {
+    let mut s = session();
+    let before = text(&s, "Thick");
+    assert!(before.contains("sourceMark=keep;"), "{before}");
+    let angled = format!("{before}edgeStyle=orthogonalEdgeStyle;");
+    assert!(set_text(&mut s, "Thick", &angled).unwrap());
+    let thick = line(&s, "Thick");
+    assert_eq!(thick.route_kind(), RouteKind::RightAngled);
+    assert_eq!((thick.stroke.width, thick.label.as_str()), (4., "Thick"));
+    assert!(thick.from_node.is_some() && thick.to_node.is_some());
+    assert!(saved(&s, "Thick").contains("edgeStyle=orthogonalEdgeStyle"));
+}
+
+#[test]
+fn a_part_that_means_nothing_is_named_and_nothing_changes() {
+    let mut s = session();
+    for bad in [
+        "fillColor=reddish",
+        "strokeWidth=wide",
+        "fontSize=0",
+        "opacity=200",
+        "edgeStyle=wavy",
+        "locked=1",
+        "group",
+        "=5",
+    ] {
+        let before = s.pages()[0].clone();
+        let error = set_text(&mut s, "Red", &format!("{};{bad};", text(&s, "Red"))).unwrap_err();
+        let part = error.downcast_ref::<BadStyle>().unwrap_or_else(|| {
+            panic!("{bad}: {error}");
+        });
+        assert_eq!(part.0, bad);
+        assert_eq!(s.pages()[0].nodes, before.nodes);
+    }
+    assert!(!s.can_undo());
+    // A locked shape keeps its style.
+    assert!(set_text(&mut s, "Fixed", "ellipse;").is_err());
+}
+
+#[test]
+fn a_group_or_a_picture_has_no_text() {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="g" value="" style="group" vertex="1" connectable="0" parent="1"><mxGeometry x="10" y="10" width="200" height="100" as="geometry"/></mxCell>
+<mxCell id="a" value="A" style="html=0;" vertex="1" parent="g"><mxGeometry x="0" y="0" width="80" height="40" as="geometry"/></mxCell>
+<mxCell id="b" value="B" style="html=0;fillColor=#00FF00;" vertex="1" parent="1"><mxGeometry x="300" y="0" width="80" height="40" as="geometry"/></mxCell>
+</root></mxGraphModel>"#;
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let group = s.pages()[0].nodes.iter().find(|n| n.group).unwrap().id;
+    let group = Cell::Shape(group);
+    let page = &s.pages()[0];
+    assert!(!page.has_style(group) && !page.has_style_text(group));
+    assert!(page.style_of(group).is_none() && page.style_text(group).is_none());
+    // Pasted on the group, a style is for the shapes in it.
+    let style = page.style_of(cell(&s, "B")).unwrap();
+    assert!(s.paste_style(0, &[group], &style).unwrap());
+    assert_eq!(shape(&s, "A").fill, shape(&s, "B").fill);
+}
