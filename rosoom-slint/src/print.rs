@@ -364,6 +364,8 @@ struct Leaves<'a> {
     paper: &'a Paper,
     leaves: Vec<Leaf>,
     partial: Cell<bool>,
+    /// The drawings in which some patterns became one color.
+    flat: RefCell<BTreeSet<usize>>,
     /// The drawings that failed while they were drawn, and why the last did.
     failed: RefCell<Vec<usize>>,
     error: RefCell<Option<Error>>,
@@ -405,8 +407,8 @@ impl Pages for Leaves<'_> {
         canvas.pop();
         canvas.pop();
         cancel.check()?;
-        let partial = match drawn {
-            Ok(partial) => partial,
+        let drawn = match drawn {
+            Ok(drawn) => drawn,
             Err(error) => {
                 // Nothing of it is printed. The sheets are made again without.
                 self.failed.borrow_mut().push(leaf.drawing);
@@ -414,7 +416,10 @@ impl Pages for Leaves<'_> {
                 return Ok(());
             }
         };
-        self.partial.set(self.partial.get() | partial);
+        self.partial.set(self.partial.get() | drawn.partial);
+        if drawn.flat {
+            self.flat.borrow_mut().insert(leaf.drawing);
+        }
         Ok(())
     }
 
@@ -477,6 +482,7 @@ impl Source for Paper {
                 paper: self,
                 leaves: leaves.clone(),
                 partial: Cell::new(false),
+                flat: RefCell::default(),
                 failed: RefCell::default(),
                 error: RefCell::default(),
             };
@@ -495,6 +501,7 @@ impl Source for Paper {
             printout.notes.extend(self.left_out(&missing));
             let shown: BTreeSet<usize> = leaves.iter().map(|leaf| leaf.drawing).collect();
             printout.notes.extend(self.not_shown(&shown));
+            printout.notes.extend(self.flattened(&pages.flat.take()));
             return Ok(printout);
         }
     }
@@ -514,15 +521,44 @@ impl Paper {
         }
     }
 
-    /// Says which pages are missing, in English and Arabic.
-    fn left_out(&self, missing: &BTreeSet<usize>) -> Option<(String, String)> {
+    /// The names of these pages, in English and Arabic.
+    fn list(&self, pages: &BTreeSet<usize>) -> (String, String) {
         let list = |comma: &str, arabic| {
-            let names = missing.iter().take(NAMED);
+            let names = pages.iter().take(NAMED);
             let names: Vec<_> = names.map(|&page| self.name(page, arabic)).collect();
-            let more = if missing.len() > NAMED { "…" } else { "" };
+            let more = if pages.len() > NAMED { "…" } else { "" };
             names.join(comma) + more
         };
-        let (english, arabic) = (list(", ", false), list("، ", true));
+        (list(", ", false), list("، ", true))
+    }
+
+    /// Says that some patterns are not on the paper as they are on the screen.
+    fn flattened(&self, pages: &BTreeSet<usize>) -> Option<(String, String)> {
+        let (english, arabic) = self.list(pages);
+        match pages.len() {
+            0 => None,
+            _ if self.drawings.len() < 2 => Some((
+                "There are too many patterns. Some of them are printed as one color.".into(),
+                "النقوش كثيرة جدًا، فيُطبع بعضها بلون واحد.".into(),
+            )),
+            1 => Some((
+                format!(
+                    "Page {english} has too many patterns. Some of them are printed as one color."
+                ),
+                format!("النقوش كثيرة جدًا في الصفحة {arabic}، فيُطبع بعضها بلون واحد."),
+            )),
+            _ => Some((
+                format!(
+                    "These pages have too many patterns, and some are printed as one color: {english}."
+                ),
+                format!("النقوش كثيرة جدًا في هذه الصفحات، فيُطبع بعضها بلون واحد: {arabic}."),
+            )),
+        }
+    }
+
+    /// Says which pages are missing, in English and Arabic.
+    fn left_out(&self, missing: &BTreeSet<usize>) -> Option<(String, String)> {
+        let (english, arabic) = self.list(missing);
         match missing.len() {
             0 => None,
             1 => Some((
@@ -939,6 +975,53 @@ mod tests {
         assert_eq!(english(notes(1, 1, "")), [first, third]);
         // Only of what is printed.
         assert_eq!(english(notes(0, 1, "2-3")), [third]);
+    }
+
+    #[test]
+    fn patterns_that_became_one_color_are_told() {
+        use_fonts().unwrap();
+        // A0 in bricks, so many times over each other.
+        let page = |name: &str, count| {
+            let (w, h) = (3311., 4681.);
+            let mut page = Page::new(name, w, h);
+            let mut shape = rosoom_core::preset("rect", Box2::new(0., 0., w, h), &[])
+                .unwrap()
+                .remove(0);
+            shape.fill = Some(rosoom_core::Fill::Hatch {
+                foreground: [200, 0, 0, 255],
+                background: [255; 4],
+                tile: [0x55, 0xEE, 0x55, 0xBB, 0x55, 0xEE, 0x55, 0xBB],
+            });
+            page.items = vec![Item::Shape(shape); count];
+            Arc::new(page)
+        };
+        let build = |pages: &[Arc<Page>]| {
+            let paper = Paper::viewed(pages, 0, "Plan").unwrap();
+            let mut setup = paper.config(false).setup;
+            setup.options.insert("what", usize::from(pages.len() > 1));
+            paper.build(&setup, &Cancel::default()).unwrap()
+        };
+        let one = build(&[page("One", 1)]);
+        assert!(one.notes.is_empty() && !one.partial);
+        // A dashed line is short in the file.
+        assert!(one.pdf.len() < 1 << 20, "{} bytes", one.pdf.len());
+        let two = build(&[page("Two", 2)]);
+        let told = |en: &str, ar: &str| [(en.to_string(), ar.to_string())];
+        assert_eq!(
+            two.notes,
+            told(
+                "There are too many patterns. Some of them are printed as one color.",
+                "النقوش كثيرة جدًا، فيُطبع بعضها بلون واحد."
+            )
+        );
+        let both = build(&[page("One", 1), page("Two", 2)]);
+        assert_eq!(
+            both.notes,
+            told(
+                "Page “\u{2068}Two\u{2069}” has too many patterns. Some of them are printed as one color.",
+                "النقوش كثيرة جدًا في الصفحة «\u{2068}Two\u{2069}»، فيُطبع بعضها بلون واحد."
+            )
+        );
     }
 
     /// Letters that no font has, and text without a size, are told.

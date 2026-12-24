@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 /// The largest number of pixels on the screen for one of a tile.
 const LARGE: f32 = 16.;
-/// So many dashes are as much work as one line on paper.
-const DASHES: f32 = 32.;
+/// The most dashes in one path, so that a viewer never holds all of a page.
+const TOGETHER: f32 = 65536.;
 
 /// How a hatch is painted where a page pixel is this many pixels wide.
 pub(super) enum Look {
@@ -68,11 +68,18 @@ pub(super) struct Dashes {
     pub width: f32,
     pub dash: Vec<f32>,
 }
+/// What hatches take on paper. A dashed line is short in the file, but whoever
+/// shows it works on each dash.
+#[derive(Clone, Copy)]
+pub(super) struct Room {
+    pub lines: f32,
+    pub dashes: f32,
+}
 /// The foreground of a hatch over an area.
 pub(super) enum Lines {
     /// To be filled. Its parts can lie over each other.
     Bars(Path),
-    /// These do not touch each other.
+    /// These do not touch each other. There can be none.
     Dashes(Vec<Dashes>),
 }
 
@@ -87,9 +94,8 @@ fn parts(set: impl Fn(usize) -> bool) -> Vec<(usize, usize)> {
     begins.map(|at| (at, long(at))).collect()
 }
 
-/// With how many lines that takes. `None` when these are more than `most`, or
-/// there is nothing to draw.
-pub(super) fn lines(tile: &Tile, area: sk::Rect, most: f32) -> Option<(Lines, f32)> {
+/// With what is left of the room after it, or `None` when it does not fit.
+pub(super) fn lines(tile: &Tile, area: sk::Rect, room: Room) -> Option<(Lines, Room)> {
     let set = |x: usize, y: usize| is_set(tile, x, y);
     let every = |check: &dyn Fn(usize, usize) -> bool| (0..64).all(|i| check(i % 8, i / 8));
     let row = |y: usize| (0..8).all(|x| set(x, y));
@@ -114,7 +120,7 @@ pub(super) fn lines(tile: &Tile, area: sk::Rect, most: f32) -> Option<(Lines, f3
     };
     let (left, top, right, bottom) = (area.left(), area.top(), area.right(), area.bottom());
     let Some((falls, rises)) = kinds else {
-        return dashes(tile, area, most);
+        return dashes(tile, area, room);
     };
 
     // Bands between two lines, by where they begin and end, and by the rule for
@@ -144,7 +150,7 @@ pub(super) fn lines(tile: &Tile, area: sk::Rect, most: f32) -> Option<(Lines, f3
         .iter()
         .map(|(_, _, first, last, _)| last - first + 1.)
         .sum();
-    if count.is_nan() || count > most {
+    if count.is_nan() || count > room.lines {
         return None;
     }
     let mut path = PathBuilder::new();
@@ -177,7 +183,15 @@ pub(super) fn lines(tile: &Tile, area: sk::Rect, most: f32) -> Option<(Lines, f3
             path.close();
         }
     }
-    Some((Lines::Bars(path.finish()?), count))
+    let lines = path.finish().map_or(Lines::Dashes(vec![]), Lines::Bars);
+    let lines_left = room.lines - count;
+    Some((
+        lines,
+        Room {
+            lines: lines_left,
+            ..room
+        },
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -188,55 +202,104 @@ enum Band {
     Rising,
 }
 
-/// Each row of the tile as a dashed line. Rows that are the same are one line.
-fn dashes(tile: &Tile, area: sk::Rect, most: f32) -> Option<(Lines, f32)> {
-    let rows = (area.height() / 8. + 2.).ceil();
-    let first = (area.top() / 8.).floor() - 1.;
-    let mut out = vec![];
-    let mut count = 0.;
+/// One or more rows of the tile that are the same and lie below each other.
+struct Row {
+    /// The middle of the line in the first tile, and where its dashes begin.
+    middle: f32,
+    begin: f32,
+    width: f32,
+    dash: Vec<f32>,
+    /// The tiles, counted from the origin, in which it reaches the area.
+    tiles: std::ops::RangeInclusive<i32>,
+}
+
+/// Each row of the tile as a dashed line. Lines with the same dashes are drawn
+/// together, also when they begin at another place.
+fn dashes(tile: &Tile, area: sk::Rect, room: Room) -> Option<(Lines, Room)> {
+    let mut rows: Vec<Row> = vec![];
+    let mut left = room;
     let mut done = 0;
     while done < 8 {
-        let long = tile[done..]
-            .iter()
-            .take_while(|r| **r == tile[done])
-            .count();
-        let row = parts(|x| is_set(tile, x, done));
-        if let Some((begin, _)) = row.first().copied() {
-            let mut dash = vec![];
-            for (at, (from, long)) in row.iter().enumerate() {
-                let next = row.get(at + 1).map_or(begin + 8, |next| next.0);
-                dash.extend([*long as f32, (next - from - long) as f32]);
-            }
-            if row[0].1 == 8 {
-                dash.clear();
-            }
-            let across = (area.width() / 8. + 1.) * row.len() as f32;
-            count += (rows + 1.) * (1. + across / DASHES);
-            if count.is_nan() || count > most {
-                return None;
-            }
-            let x = begin as f32 + ((area.left() - begin as f32) / 8.).floor() * 8.;
-            let mut path = PathBuilder::new();
-            for i in 0..=rows as i32 {
-                let y = (first + i as f32) * 8. + done as f32 + long as f32 / 2.;
+        let same = tile[done..].iter().take_while(|r| **r == tile[done]);
+        let (top, width) = (done as f32, same.count() as f32);
+        let set = parts(|x| is_set(tile, x, done));
+        done += width as usize;
+        let Some((begin, _)) = set.first().copied() else {
+            continue;
+        };
+        let mut dash = vec![];
+        for (at, (from, long)) in set.iter().enumerate() {
+            let next = set.get(at + 1).map_or(begin + 8, |next| next.0);
+            dash.extend([*long as f32, (next - from - long) as f32]);
+        }
+        if set[0].1 == 8 {
+            dash.clear();
+        }
+        let first = ((area.top() - top - width) / 8.).ceil();
+        let last = ((area.bottom() - top) / 8.).floor();
+        let count = (last - first + 1.).max(0.);
+        left.lines -= count;
+        left.dashes -= count * in_line(area, &dash);
+        rows.push(Row {
+            middle: top + width / 2.,
+            begin: begin as f32,
+            width,
+            dash,
+            tiles: first as i32..=last as i32,
+        });
+    }
+    // Nothing is built before all of it is known to fit.
+    if left.lines < 0. || left.dashes < 0. {
+        return None;
+    }
+    let mut out = vec![];
+    while let Some(Row { width, dash, .. }) = rows.first() {
+        let (width, dash) = (*width, dash.clone());
+        let (same, others): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|row| row.width == width && row.dash == dash);
+        rows = others;
+        let mut path = PathBuilder::new();
+        let mut held = 0.;
+        let mut end = |path: PathBuilder| {
+            out.extend(path.finish().map(|path| Dashes {
+                path,
+                width,
+                dash: dash.clone(),
+            }));
+        };
+        for row in same {
+            let x = row.begin + ((area.left() - row.begin) / 8.).floor() * 8.;
+            for tile in row.tiles {
+                if held > TOGETHER {
+                    end(std::mem::take(&mut path));
+                    held = 0.;
+                }
+                let y = tile as f32 * 8. + row.middle;
                 path.move_to(x, y);
                 path.line_to(area.right() + 1., y);
+                held += in_line(area, &dash);
             }
-            out.push(Dashes {
-                path: path.finish()?,
-                width: long as f32,
-                dash,
-            });
         }
-        done += long;
+        end(path);
     }
-    (!out.is_empty()).then_some((Lines::Dashes(out), count))
+    Some((Lines::Dashes(out), left))
+}
+
+/// The dashes of one line over the area.
+fn in_line(area: sk::Rect, dash: &[f32]) -> f32 {
+    (area.width() / 8. + 2.) * (dash.len() / 2) as f32
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use rosoom_core::hatch::FALLING;
+
+    const ROOM: Room = Room {
+        lines: 16384.,
+        dashes: 100_000.,
+    };
 
     /// All pixels of the tile, drawn as lines, are those of the tile.
     fn assert_same(tile: Tile) {
@@ -250,7 +313,7 @@ mod tests {
                 ..Default::default()
             };
             paint.set_color(rgba([0, 0, 0, 255]));
-            match lines(&tile, area, 16384.).unwrap().0 {
+            match lines(&tile, area, ROOM).unwrap().0 {
                 Lines::Bars(path) => {
                     pix.fill_path(&path, &paint, FillRule::Winding, there, None);
                 }
@@ -293,14 +356,25 @@ mod tests {
             assert_same(tile);
         }
         let area = sk::Rect::from_xywh(0., 0., 400., 400.).unwrap();
-        assert!(lines(&FALLING, area, 10.).is_none());
-        assert!(lines(&[0; 8], area, 16384.).is_none());
-        assert!(lines(&[0x55; 8], area, 16384.).is_some());
-        // Dashes count too, 32 of them as one line.
-        let dots = [0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA];
-        let (_, count) = lines(&dots, area, 16384.).unwrap();
-        assert!((2_000. ..4_000.).contains(&count), "{count}");
-        assert!(lines(&dots, area, count - 1.).is_none());
+        let short = |lines| Room { lines, ..ROOM };
+        assert!(lines(&FALLING, area, short(10.)).is_none());
+        let nothing = lines(&[0; 8], area, ROOM).unwrap();
+        assert!(matches!(nothing.0, Lines::Dashes(list) if list.is_empty()));
+        // A chessboard: a line for each pixel of the height, which is short in
+        // the file, and four dashes for each eight pixels of it.
+        let board = [0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA];
+        let (found, left) = lines(&board, area, ROOM).unwrap();
+        // All of it has the same dashes, but one path does not hold that many.
+        assert!(matches!(found, Lines::Dashes(list) if list.len() == 2));
+        let (rows, dashes) = (ROOM.lines - left.lines, ROOM.dashes - left.dashes);
+        assert!((400. ..=408.).contains(&rows), "{rows}");
+        assert!((dashes - rows * 52. * 4.).abs() < 1., "{dashes}");
+        assert!(lines(&board, area, short(rows - 1.)).is_none());
+        let few = Room {
+            dashes: dashes - 1.,
+            ..ROOM
+        };
+        assert!(lines(&board, area, few).is_none());
     }
 
     #[test]
