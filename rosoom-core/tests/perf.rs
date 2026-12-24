@@ -208,16 +208,23 @@ fn moved_among_lanes() {
         }
     }
     xml.push_str("</root></mxGraphModel>");
-    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
-    let shapes = s.pages()[0].nodes[40..].iter().map(|n| n.id);
+    let opened = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let shapes = opened.pages()[0].nodes[40..].iter().map(|n| n.id);
     let shapes: Vec<u64> = shapes.collect();
-    let t = Instant::now();
-    for _ in 0..3 {
-        s.move_selection(0, &shapes, 80., 50.).unwrap();
+    // A few milliseconds: one slow moment of the computer would show in one run.
+    let mut times = vec![];
+    for turn in 0..41 {
+        let mut s = opened.clone();
+        let t = Instant::now();
+        for _ in 0..3 {
+            s.move_selection(0, &shapes, 80., 50.).unwrap();
+        }
+        times.push(t.elapsed().as_secs_f64() * 1000.0);
+        if turn == 0 {
+            println!("MOVED_LANES: {:016x}", result(&s));
+        }
     }
-    let ms = t.elapsed().as_secs_f64() * 1000.0;
-    println!("MOVED_LANES: {:016x}", result(&s));
-    println!("SPEED_LANES: moveall3={ms:.2}");
+    println!("SPEED_LANES: moveall3={:.2}", median(times));
 }
 
 /// Drawing 100 lines into 10 lanes among 600 other shapes, with the lanes open
