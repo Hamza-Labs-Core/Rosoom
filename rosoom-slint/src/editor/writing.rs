@@ -118,12 +118,25 @@ fn address(text: &str) -> Option<String> {
         }
     }
     let host = text.split(['/', '?', '#']).next()?;
-    let (name, port) = host.split_once(':').unwrap_or((host, "80"));
-    let port = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
-    let whole = format!("https://{text}");
-    web_link(&whole)
-        .filter(|_| port && (name.contains('.') || name.eq_ignore_ascii_case("localhost")))
-        .map(str::to_owned)
+    // An IPv6 address has colons of its own, in brackets.
+    let name = match host.find(']') {
+        Some(end) => &host[..=end],
+        None => host.split(':').next()?,
+    };
+    let port = host[name.len()..].strip_prefix(':').unwrap_or("80");
+    if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // A server on this computer rarely has a certificate.
+    let own = ["localhost", "127.0.0.1", "[::1]"];
+    let scheme = if own.iter().any(|own| name.eq_ignore_ascii_case(own)) {
+        "http"
+    } else if name.contains('.') {
+        "https"
+    } else {
+        return None;
+    };
+    web_link(&format!("{scheme}://{text}")).map(str::to_owned)
 }
 
 impl Editor {
@@ -459,7 +472,13 @@ mod tests {
             ("example.com:8080/a", "https://example.com:8080/a"),
             ("example.com/?u=http://x", "https://example.com/?u=http://x"),
             ("http://localhost:3000", "http://localhost:3000"),
-            ("localhost:3000", "https://localhost:3000"),
+            ("localhost:3000", "http://localhost:3000"),
+            ("Localhost/a?b#c", "http://Localhost/a?b#c"),
+            ("127.0.0.1:8080/a", "http://127.0.0.1:8080/a"),
+            ("[::1]", "http://[::1]"),
+            ("[::1]:3000/a", "http://[::1]:3000/a"),
+            ("https://localhost:3000", "https://localhost:3000"),
+            ("localhost.example.com", "https://localhost.example.com"),
             (" HTTP://intranet/page ", "http://intranet/page"),
             ("https://مثال.example/صفحة", "https://مثال.example/صفحة"),
         ] {
@@ -468,6 +487,9 @@ mod tests {
         for typed in [
             "",
             "plan",
+            "localhost:",
+            "localhost:port",
+            "[::1]3000",
             "https://",
             "example.com and more",
             "http://a b",

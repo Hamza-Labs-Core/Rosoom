@@ -179,14 +179,18 @@ impl LabelRows {
                 later.min_by_key(|(place, ..)| *place)
             })
             .or_else(|| sides().max_by_key(|(place, ..)| *place));
-        let empty = if self.from_right(row) { r.letters() } else { 0 };
+        let empty = if self.starts_right(row) {
+            r.letters()
+        } else {
+            0
+        };
         let left = left.map_or(empty, |(_, left, _)| left);
         Spot { row, at, left }
     }
 
     /// Is the row read from right to left? One without letters goes on in the
     /// way of the nearest before it, or else after it.
-    fn from_right(&self, row: usize) -> bool {
+    fn starts_right(&self, row: usize) -> bool {
         let (before, after) = self.rows.split_at(row + 1);
         let mut near = before.iter().rev().chain(after);
         near.find(|r| r.stop > r.text.start)
@@ -221,7 +225,7 @@ impl LabelRows {
         if let Some(to) = self.over(from, right) {
             return Some((self.outer(to, anchor), left_down));
         }
-        let left_down = left_down.unwrap_or_else(|| self.from_right(from.row));
+        let left_down = left_down.unwrap_or_else(|| self.starts_right(from.row));
         let row = if right != left_down {
             Some(from.row + 1).filter(|row| *row < self.rows.len())
         } else {
@@ -237,7 +241,7 @@ impl LabelRows {
         let further = if a.row == b.row {
             (b.left > a.left) == right
         } else {
-            (b.row > a.row) == (right != self.from_right(a.row))
+            (b.row > a.row) == (right != self.starts_right(a.row))
         };
         if further { b } else { a }
     }
@@ -283,7 +287,7 @@ impl LabelRows {
         if side(false) == side(true) || ends.contains(&spot.at) {
             return spot;
         }
-        let at = ends[usize::from(side(false) == self.from_right(spot.row))];
+        let at = ends[usize::from(side(false) == self.starts_right(spot.row))];
         match anchor {
             Some(from) if spot.at.abs_diff(from) >= at.abs_diff(from) => spot,
             _ => Spot { at, ..spot },
@@ -296,7 +300,7 @@ impl LabelRows {
             return from;
         };
         let at = if end { row.stop } else { row.text.start };
-        let left = end == self.from_right(from.row);
+        let left = end == self.starts_right(from.row);
         Spot {
             at,
             ..self.enter(from.row, left)
