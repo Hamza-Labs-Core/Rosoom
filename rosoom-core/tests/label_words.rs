@@ -767,6 +767,52 @@ fn spaces_from_another_paragraph_keep_the_markup() {
     }
 }
 
+/// Spaces and empty rows beside a list that is alone in a row of another one.
+#[test]
+fn a_row_with_only_a_list_can_be_changed() {
+    let middle = "<p style=\"text-align:left\">Top</p><ul><li>A</li><li><ul><li>B</li></ul></li><li>C</li></ul>";
+    let first = "<ul><li><ul><li>B</li></ul></li><li>C</li></ul>";
+    let last = "<ul><li>A</li><li><ul><li>B</li></ul></li></ul>";
+    let line = "<b>T</b><hr><ul><li><ul><li>B</li></ul></li></ul>";
+    let gap = "<b>T</b><hr><ul><li>  <ul><li>B</li></ul></li></ul>";
+    let indented = "<b>T</b><hr><ul>\n  <li>\n    One\n  </li>\n  <li>\n    Two\n  </li>\n</ul>";
+    for (html, new, rows) in [
+        (middle, "Top\n\n•  \n• B\n• C", 3),
+        (middle, "Top\n• A\n•  \n• B\n• C", 4),
+        (middle, "Top\n• A\n• new\n• B\n• C", 4),
+        (middle, "Top\n• A\n\n• B\n• C", 3),
+        (first, "•  \n• B\n• C", 3),
+        (first, "\n• B\n• C", 2),
+        (first, "x\n• \n• B\n• C", 3),
+        (last, "• A\n•  \n• B", 3),
+        (last, "• A\n•   \n• B", 3),
+        (last, "•  \n• \n• B", 3),
+        ("<ul><li></li><li>A</li></ul>", "•  \n• A", 2),
+        ("<ul><li>One <ul><li>B</li></ul></li></ul>", "•  \n• B", 2),
+        ("<ul><li><p>One</p></li></ul>", "• \nOne", 1),
+        (line, "T\n•  \n• B", 2),
+        (line, "T\n• new\n• B", 2),
+        (gap, "T\n• new\n• B", 2),
+        (indented, "T\n• OneTwo", 1),
+        (indented, "T\nOne\n• Two", 1),
+        (indented, "T\n• One\n• \n• Two", 3),
+    ] {
+        let xml = file(html).replace('\n', "&#10;");
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let id = node(&s);
+        s.set_node_label(0, id, new, None).unwrap();
+        let now = markup(&s);
+        assert_eq!(s.pages()[0].nodes[0].label, new, "{html} -> {now}");
+        let mut t = TextBox::default();
+        rich(&mut t, now);
+        assert_eq!(t.text, new, "{html} -> {now}");
+        assert_eq!(now.matches("<li>").count(), rows, "{html} -> {now}");
+        assert_eq!(now.contains("<hr>"), html.contains("<hr>"), "{now}");
+        assert_eq!(now.contains("text-align"), html.contains("text-align"));
+        assert!(!s.lost_label_formatting(), "{html} -> {now}");
+    }
+}
+
 /// Whatever is written over a list, nothing of it goes without a word.
 #[test]
 fn any_change_of_a_list_keeps_its_words() {

@@ -3,7 +3,7 @@
 //! is edited, and here they become rows of the list again.
 use super::rewrite::{Kind, Markup, Same, pieces};
 use super::rows::again;
-use super::{Changed, Seen, cut, inside, read_all};
+use super::{Changed, Seen, all_typed, cut, inside, read_all};
 use crate::TextBox;
 use std::ops::Range;
 
@@ -204,6 +204,8 @@ pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
     // How the text ends so far, as an element adds a line break only if there
     // is something before it.
     let (mut empty, mut broken) = (true, false);
+    // A mark without words: a paragraph would stand beside it.
+    let mut bare = false;
     for i in 0..rows.len() {
         let mut marked = rows[i].marked;
         let mut base = Vec::new();
@@ -262,8 +264,9 @@ pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
             // Every mark starts a row of its own.
             let same = same.min(base.len() - usize::from(marked));
             let breaks = |e: &usize| matches!(name(e), "div" | "p" | "li");
+            let opens = |e: &usize| breaks(e) && (!bare || name(e) == "li");
             let ends = !empty && !broken;
-            added = ends && (inside[same..].iter().any(breaks) || base[same..].iter().any(breaks));
+            added = ends && (inside[same..].iter().any(breaks) || base[same..].iter().any(opens));
             for e in inside.drain(same..).rev() {
                 out.push_str(&format!("</{}>", m.elements[e].name));
             }
@@ -288,6 +291,7 @@ pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
             want.push('\0');
         }
         let mut some = marked;
+        bare = marked;
         for (range, part) in &looks {
             let (start, end) = (range.start.max(body), range.end.min(text.end));
             if start >= end {
@@ -315,7 +319,7 @@ pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
             inside = around;
             out.push_str(&super::markup(&words));
             want.push_str(&words);
-            some = true;
+            (some, bare) = (true, false);
         }
         if some {
             (empty, broken) = (false, false);
@@ -339,6 +343,7 @@ pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
 
 /// The markup, if it reads as `want`, where every mark is a zero.
 fn settle(html: String, want: &str) -> Option<Changed> {
+    let html = all_typed(&html);
     if html.len() > 16384 {
         return None;
     }

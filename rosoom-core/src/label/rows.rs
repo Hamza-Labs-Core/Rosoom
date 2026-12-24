@@ -4,7 +4,7 @@
 //! rest of the markup stays letter for letter.
 use super::list::mark;
 use super::rewrite::{Same, changes};
-use super::{Changed, Seen, attr, fits, is_white, list, read_all, replace_part};
+use super::{Changed, Seen, attr, fits, in_a_row, is_white, list, read_all, replace_part, typed};
 use crate::TextBox;
 use std::ops::Range;
 
@@ -129,14 +129,16 @@ impl Scan {
             )
         };
         let from = here.around.iter().position(|e| e == li)?;
-        let mut out = raw[..here.at.start].to_owned() + &before;
+        let mut out = raw[..here.at.start].to_owned();
+        let end = format!("</{}>", self.tags[*here.around.last()?].name);
+        out.push_str(&typed(before, &out, &end));
         for e in here.around[from..].iter().rev() {
             out.push_str(&format!("</{}>", self.tags[*e].name));
         }
         for e in &here.around[from..] {
             out.push_str(&again(&raw[self.tags[*e].open.clone()]));
         }
-        out.push_str(&after);
+        out.push_str(&typed(after, &out, &raw[here.at.end..]));
         out.push_str(&raw[here.at.end..]);
         Some(out)
     }
@@ -150,7 +152,7 @@ impl Scan {
         let words = self.text[mark.end..].split('\n').next()?;
         // An empty row needs something to be one.
         let filler = if words.trim().is_empty() { "<br>" } else { "" };
-        let inner = &raw[row.open.end..row_end.start];
+        let inner = in_a_row(&raw[row.open.end..row_end.start], "li", "/li");
         let (mut out, first) = (raw.to_owned(), &raw[list.open.end..row.open.start]);
         // From the back, so that the places before it stay.
         if is_white(&raw[row_end.end..list_end.start]) {
@@ -197,7 +199,8 @@ impl Scan {
                 _ => break,
             }
         }
-        let mut inner = raw[row.open.end..row_end.start].to_owned();
+        let inner = in_a_row(&raw[row.open.end..row_end.start], "li", "/li");
+        let mut inner = inner.to_owned();
         let tag = again(&raw[row.open.clone()]);
         if tag.contains("style=") {
             inner = format!("<span{}{inner}</span>", &tag[3..]);
