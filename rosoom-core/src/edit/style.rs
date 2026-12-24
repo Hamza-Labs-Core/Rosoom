@@ -112,9 +112,44 @@ impl std::error::Error for BadStyle {}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Worn {
     pub changed: bool,
-    /// How many stay as they were, because their style would be too long.
+    /// How many stay as they were.
     pub skipped: usize,
+    /// Why they do.
+    pub why: Unworn,
 }
+
+/// Why a shape or a connector did not take a style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Unworn {
+    LongStyle,
+    LongLabel,
+    /// Something else, or not the same for all.
+    #[default]
+    Other,
+}
+
+impl Unworn {
+    fn of(error: &anyhow::Error) -> Self {
+        if error.is::<LongStyle>() {
+            Self::LongStyle
+        } else if error.is::<crate::label::TooLong>() {
+            Self::LongLabel
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// The style would not be read back from a file.
+#[derive(Clone, Copy, Debug)]
+struct LongStyle;
+
+impl std::fmt::Display for LongStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("style limit")
+    }
+}
+impl std::error::Error for LongStyle {}
 
 /// Say the opacity of each part, and not of the whole as well: draw.io
 /// multiplies the two. What the new style leaves out is as in the old one.
@@ -271,7 +306,7 @@ impl DiagramNode {
 
     fn set_source(&mut self, style: String) -> Result<()> {
         if style != self.own_style() {
-            ensure!(style.len() <= MAX_STYLE, "style limit");
+            ensure!(style.len() <= MAX_STYLE, LongStyle);
             self.source_style = style.into();
         }
         Ok(())
@@ -353,7 +388,7 @@ impl DiagramEdge {
         let mut extra = self.extra.as_deref().unwrap_or_default().to_owned();
         let theirs = e.extra.as_deref().unwrap_or_default();
         copy_keys(&mut extra, theirs, LINE_PAINT);
-        ensure!(extra.len() <= MAX_STYLE, "style limit");
+        ensure!(extra.len() <= MAX_STYLE, LongStyle);
         self.extra = (!extra.trim_matches(';').is_empty()).then(|| extra.into());
         Ok(())
     }
@@ -403,6 +438,10 @@ impl DiagramPage {
         let Some(n) = holder.and_then(|id| self.nodes.iter().find(|n| n.id == id)) else {
             return Some(drawio::unsaid_color(key));
         };
+        if n.group {
+            // It has no colors to pass on.
+            return Some(drawio::unsaid_color(key));
+        }
         match key {
             "fillColor" => n.fill,
             "strokeColor" => (n.stroke_width > 0.).then_some(n.stroke),
@@ -410,7 +449,8 @@ impl DiagramPage {
         }
     }
 
-    /// Is this color still the one it was told to inherit?
+    /// Is this color still the one it was told to inherit? In a group it is
+    /// written itself: a file can say `none` for the group.
     pub(crate) fn inherits(
         &self,
         style: &str,
@@ -420,6 +460,7 @@ impl DiagramPage {
     ) -> bool {
         style.contains("=inherit")
             && style_value(style, key) == Some("inherit")
+            && !holder.is_some_and(|id| self.nodes.iter().any(|n| n.id == id && n.group))
             && rgb(self.passed_on(key, holder)) == rgb(own)
     }
 
@@ -813,16 +854,16 @@ impl DiagramSession {
         let inside = sheet.below(groups.map(|n| n.id).collect());
         shapes.extend(inside);
         let open = |layer: usize| sheet.layers[layer].editable();
-        // A style that would be too long does not keep it from the others.
-        let mut skipped = 0;
+        // One that cannot take the style does not keep it from the others.
+        let mut failed = Vec::new();
         let mut nodes = Vec::new();
         for (at, n) in sheet.nodes.iter().enumerate() {
             if n.group || n.locked || !shapes.contains(&n.id) || !open(n.layer) {
                 continue;
             }
             let mut new = n.clone();
-            if shape(&mut new).is_err() {
-                skipped += 1;
+            if let Err(error) = shape(&mut new) {
+                failed.push(Unworn::of(&error));
             } else if new != *n {
                 nodes.push((at, new));
             }
@@ -833,8 +874,8 @@ impl DiagramSession {
                 continue;
             }
             let mut new = e.clone();
-            if line(&mut new).is_err() {
-                skipped += 1;
+            if let Err(error) = line(&mut new) {
+                failed.push(Unworn::of(&error));
             } else if new != *e {
                 edges.push((at, new));
             }
@@ -849,7 +890,16 @@ impl DiagramSession {
         for (at, edge) in edges {
             self.pages[page].edges[at] = edge;
         }
-        Ok(Worn { changed, skipped })
+        let why = failed.first().copied().unwrap_or_default();
+        Ok(Worn {
+            changed,
+            skipped: failed.len(),
+            why: if failed.iter().all(|w| *w == why) {
+                why
+            } else {
+                Unworn::Other
+            },
+        })
     }
 
     /// New shapes, text boxes or connectors get this style, whichever it is of.

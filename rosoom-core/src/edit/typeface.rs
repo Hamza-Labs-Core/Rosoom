@@ -122,7 +122,9 @@ impl Retype {
         let Some(plain) = html.as_deref().and_then(|raw| label::without(raw, part)) else {
             return Ok(false);
         };
-        ensure!(plain.len() <= 16384, "text limit");
+        if plain.len() > 16384 {
+            return Err(label::TooLong.into());
+        }
         let mut parsed = TextBox::default();
         label::rich(&mut parsed, &plain);
         *html = Some(plain.into());

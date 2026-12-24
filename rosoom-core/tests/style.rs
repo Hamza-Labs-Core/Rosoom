@@ -5,6 +5,7 @@ use rosoom_core::{
     Arrow, Box2,
     edit::{
         BadStyle, Cell, DiagramEdge, DiagramNode, DiagramSession, NodeKind, RouteKind, Terminal,
+        Unworn,
     },
     write::write_drawio,
 };
@@ -541,6 +542,51 @@ fn a_style_that_would_be_too_long_is_left_out() {
     let to = [cell(&s, "long"), cell(&s, "short")];
     let done = s.paste_style(0, &to, &style).unwrap();
     assert_eq!((done.changed, done.skipped), (true, 1));
+    assert_eq!(done.why, Unworn::LongStyle);
     assert_eq!(*shape(&s, "long"), before);
     assert!(saved(&s, "short").contains("shadow=1;"));
+}
+
+#[test]
+fn a_label_that_would_be_too_long_is_named_as_such() {
+    // The markup without its bold words is longer than with them.
+    let long = "&lt;b&gt;a&lt;/b&gt;".repeat(1900);
+    let cells = format!(
+        r#"<mxCell id="long" value="{long}" style="html=1;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="120" height="60" as="geometry"/></mxCell>"#
+    ) + &boxed("red", 300, "html=0;strokeWidth=4;");
+    let mut s = open(&cells);
+    let all: Vec<Cell> = s.pages()[0]
+        .nodes
+        .iter()
+        .map(|n| Cell::Shape(n.id))
+        .collect();
+    let done = s.clear_style(0, &all).unwrap();
+    assert_eq!((done.changed, done.skipped), (true, 1));
+    assert_eq!(done.why, Unworn::LongLabel);
+}
+
+#[test]
+fn a_group_has_no_color_to_inherit() {
+    let xml = r##"<mxCell id="g" value="" style="group" vertex="1" connectable="0" parent="1"><mxGeometry x="10" y="10" width="200" height="100" as="geometry"/></mxCell>
+<mxCell id="in" value="in" style="html=0;fillColor=#00FF00;strokeColor=#0000FF;" vertex="1" parent="g"><mxGeometry width="80" height="40" as="geometry"/></mxCell>"##;
+    let from_file = open(xml);
+    // One that is grouped here is written in another way.
+    let mut made = open(
+        &(boxed("in", 0, "html=0;fillColor=#00FF00;strokeColor=#0000FF;")
+            + &boxed("other", 200, "html=0;")),
+    );
+    let ids: Vec<u64> = made.pages()[0].nodes.iter().map(|n| n.id).collect();
+    made.group_selection(0, &ids).unwrap();
+    for mut s in [from_file, made] {
+        let style = text(&s, "in")
+            .replace("fillColor=#00ff00", "fillColor=inherit")
+            .replace("strokeColor=#0000ff", "strokeColor=inherit");
+        assert!(set_text(&mut s, "in", &style).unwrap());
+        let now = shape(&s, "in").clone();
+        assert_eq!((now.fill, now.stroke), (Some([255; 4]), [0, 0, 0, 255]));
+        let again = DiagramSession::from_drawio(write_drawio(&s).unwrap().as_bytes()).unwrap();
+        let then = shape(&again, "in");
+        assert_eq!((then.fill, then.stroke), (now.fill, now.stroke));
+        assert!(then.stroke_width > 0.);
+    }
 }

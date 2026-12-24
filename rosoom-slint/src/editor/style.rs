@@ -2,7 +2,7 @@
 //! The style of shapes and connectors by hand: copied and pasted, cleared, set
 //! for new ones, and edited as text.
 use super::*;
-use rosoom_core::edit::{BadStyle, Cell, CellStyle, RouteKind, Worn};
+use rosoom_core::edit::{BadStyle, Cell, CellStyle, RouteKind, Unworn, Worn};
 
 // It stays when another drawing opens in the window. The clipboard keeps what
 // is on it.
@@ -13,16 +13,24 @@ fn tell_skipped(ui: &EditorWindow, done: Worn) {
     if count == 0 {
         return;
     }
-    ui.set_error(
-        if ui.get_rtl() {
-            format!("لم يتغير بعض ما حددته (العدد: {count}) لأن نمطه سيصبح أطول من المسموح.")
-        } else if count == 1 {
-            "Skipped 1 of the selected items: its style would be too long.".into()
-        } else {
-            format!("Skipped {count} of the selected items: their styles would be too long.")
-        }
-        .into(),
-    );
+    let text = if ui.get_rtl() {
+        let why = match done.why {
+            Unworn::LongStyle => " لأن نمطه سيصبح أطول من المسموح",
+            Unworn::LongLabel => " لأن تسميته أطول من أن يعدّلها رسوم",
+            Unworn::Other => "",
+        };
+        format!("لم يتغير بعض ما حددته (العدد: {count}){why}.")
+    } else {
+        let why = match (done.why, count) {
+            (Unworn::LongStyle, 1) => ": its style would be too long",
+            (Unworn::LongStyle, _) => ": their styles would be too long",
+            (Unworn::LongLabel, 1) => ": its label is too long to edit in Rosoom",
+            (Unworn::LongLabel, _) => ": their labels are too long to edit in Rosoom",
+            (Unworn::Other, _) => "",
+        };
+        format!("Skipped {count} of the selected items{why}.")
+    };
+    ui.set_error(text.into());
 }
 
 impl Editor {
