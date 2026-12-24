@@ -454,6 +454,11 @@ fn insert_files(ui: &EditorWindow, state: &RefCell<Editor>, files: &[PathBuf], a
     }
 }
 
+/// Nothing is in front of the drawing, and no update closes it.
+fn takes_files(ui: &EditorWindow, installing: &AtomicBool) -> bool {
+    !is_update_installing(installing, ui) && ui.invoke_takes_files()
+}
+
 pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &Arc<AtomicBool>) {
     let weak = ui.as_weak();
     let (editor, frozen) = (state.clone(), installing.clone());
@@ -476,7 +481,11 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
         if let Some(folder) = folder.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(folder);
         }
-        if let Some(files) = dialog.pick_files() {
+        // The answer may come after an update asked its question or took over.
+        if let Some(files) = dialog.pick_files()
+            && takes_files(&w, &frozen)
+            && !w.get_view_only()
+        {
             let at = w.invoke_view_centre();
             insert_files(&w, &editor, &files, (at.x, at.y));
         }
@@ -485,7 +494,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
     let (editor, frozen) = (state.clone(), installing.clone());
     ui.on_drop_files(move |files, x, y| {
         let Some(w) = weak.upgrade() else { return };
-        if is_update_installing(&frozen, &w) || !w.invoke_takes_files() {
+        if !takes_files(&w, &frozen) {
             return;
         }
         let files: Vec<PathBuf> = files.iter().map(|f| f.as_str().into()).collect();

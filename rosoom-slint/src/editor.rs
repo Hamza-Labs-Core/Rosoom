@@ -48,6 +48,8 @@ mod style;
 mod table;
 #[path = "templates.rs"]
 mod templates;
+mod unsaved;
+mod unshown;
 mod writing;
 
 /// This app in the Maktab suite.
@@ -488,6 +490,8 @@ struct Viewed {
     page: Arc<rosoom_core::Page>,
     /// It has a background of its own, so it stays as it is.
     own_look: bool,
+    /// What it leaves out, in English and in Arabic.
+    unshown: [String; 2],
     /// As it was last shown on a dark page, and on which.
     dark: std::cell::RefCell<Option<(Dark, Arc<rosoom_core::Page>)>>,
 }
@@ -499,6 +503,7 @@ impl Viewed {
         Self {
             page: Arc::new(page),
             own_look,
+            unshown: Default::default(),
             dark: Default::default(),
         }
     }
@@ -934,6 +939,13 @@ impl Editor {
             }
         }
         self.page = target;
+        let [en, ar] = self
+            .view
+            .as_ref()
+            .map(|pages| pages[target].unshown.clone())
+            .unwrap_or_default();
+        ui.set_unshown(en.into());
+        ui.set_unshown_ar(ar.into());
         ui.set_page_own_look(self.has_own_look(target));
         ui.set_page(target as i32);
         ui.set_doc_width(size.0.max(1.));
@@ -1917,8 +1929,10 @@ fn page_error(rtl: bool) -> &'static str {
 
 /// Why a file was not opened, for the person who chose it.
 fn open_error(error: &anyhow::Error, path: &Path, rtl: bool) -> String {
-    if error.to_string() == rosoom_core::FILE_TOO_LARGE
-        && let Some((en, ar)) = rosoom_core::FILE_TOO_LARGE.split_once(" / ")
+    let error = error.to_string();
+    let limits = [rosoom_core::FILE_TOO_LARGE, rosoom_core::TOO_MANY_PARTS];
+    if limits.contains(&error.as_str())
+        && let Some((en, ar)) = error.split_once(" / ")
     {
         return if rtl { ar } else { en }.into();
     }
@@ -2036,12 +2050,18 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) ->
         ui.set_can_replace(saving::replaceable(file));
         return Ok(());
     };
-    let pages = match rosoom_core::parse(&bytes) {
-        Ok(doc) if !doc.pages.is_empty() => doc.pages,
+    let (pages, unshown) = match rosoom_core::parse(&bytes) {
+        Ok(doc) if !doc.pages.is_empty() => (doc.pages, doc.unshown),
         _ => return Err(error),
     };
     tracing::warn!(%error, "the editor cannot take this drawing; showing it");
-    let pages = pages.into_iter().map(Viewed::new);
+    let pages = pages.into_iter().enumerate().map(|(at, page)| {
+        let parts: Vec<_> = unshown.iter().filter(|part| part.page == at).collect();
+        Viewed {
+            unshown: [false, true].map(|rtl| unshown::line(&parts, rtl)),
+            ..Viewed::new(page)
+        }
+    });
     let stand_in = DiagramSession::new_blank(1., 1.)?;
     replace_document(ui, editor, stand_in, Some(pages.collect()), Some(file))?;
     ui.set_file_locked(locked);
@@ -2178,7 +2198,11 @@ fn wire_open(
         if let Some(folder) = folder.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(folder);
         }
-        if let Some(path) = dialog.pick_file() {
+        // An update may have asked about unsaved changes meanwhile. The user
+        // answers that first.
+        if let Some(path) = dialog.pick_file()
+            && !w.get_confirm_close()
+        {
             open(&path, false);
         }
     });
@@ -2300,6 +2324,7 @@ fn editor_internal(
             splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()
         });
     ui.global::<TextOps>().on_list_key(label::list_key);
+    maktab_kit::install_unsaved! { ui: ui, types: crate::editor }
     ui.global::<TextOps>().on_list_word(|text, at, on| {
         let to = label::list_word(&text, at.max(0) as usize, on);
         to.map_or(-1, |to| to as i32)
@@ -2397,24 +2422,14 @@ fn editor_internal(
                 }
                 // A window that agreed to an update has nothing left to save.
                 let agreed = is_update_installing(&installing_close, &w);
-                // A job on its way to the printer: the print window asks first.
-                if !agreed && print_window::hold_close(&w) {
+                // A job on its way to the printer: the print window asks first. So
+                // does the window that asks where to save the PDF.
+                if !agreed && (print_window::hold_close(&w) || print_window::busy(&w)) {
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
                 let saved = agreed || w.invoke_flush();
                 if !saved || w.get_dirty() || state_close.borrow().session.is_dirty() {
-                    // The question must not end up under the print window.
-                    let print = w.global::<crate::PrintState>();
-                    if print.get_open() {
-                        print.invoke_close();
-                    }
-                    w.set_dialog_open(false);
-                    w.set_link_prompt(Default::default());
-                    w.set_style_open(false);
-                    w.set_opening(false);
-                    w.set_save_warning(Default::default());
-                    w.invoke_focus_editor();
-                    w.set_confirm_close(true);
+                    w.invoke_ask_unsaved(false);
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
             }
@@ -2530,6 +2545,7 @@ fn editor_internal(
         if s.pending.is_empty() && s.cursor.typing.is_none() {
             return true;
         }
+        let waited = !s.pending.is_empty();
         let result = s.flush();
         let synced = s.sync(&w);
         if synced.is_err() || result.is_err() {
@@ -2545,6 +2561,10 @@ fn editor_internal(
                 .into(),
             );
             return false;
+        }
+        if waited {
+            // What was said about them is over.
+            w.set_error(Default::default());
         }
         true
     });
@@ -2770,6 +2790,7 @@ fn editor_internal(
     }
     wire_open(&ui, &state, &installing, &catalog, &update_handle);
     picture::wire(&ui, &state, &installing);
+    unsaved::wire(&ui, &state);
     wire_links(&ui, &state);
     wire_print(&ui, &state, &installing);
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {

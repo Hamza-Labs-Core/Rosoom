@@ -6,7 +6,7 @@ Rosoom looks for updates by itself. When one is ready, a bar under the title bar
 
 - To look for an update yourself, run **Check for updates** from the command field, or open **About Rosoom** and choose **Check for updates**.
 - Nothing is installed until you choose it.
-- The update covers every open Rosoom window. If a diagram has unsaved changes, Rosoom asks: “Save your changes before Rosoom updates?” Choose **Save**, or choose **Cancel update** to keep every window open.
+- The update covers every open Rosoom window. If a diagram has unsaved changes, Rosoom asks whether to save them before updating. Choose **Save** or **Discard changes** to go on, or **Cancel update** to keep every window open.
 - After the update, each saved diagram opens again on the same page, with the same zoom. If a file was moved or deleted in the meantime, Rosoom names it and opens the others.
 
 If the update fails, the bar says **Update failed.** Choose **Try again**.
@@ -47,6 +47,13 @@ The message **Could not display the selected page.** means that the page could n
 ## A drawing looks unfinished
 
 The status bar says **Partial preview: this drawing is very complex.** Rosoom shows what it could draw of a very complex view-only drawing.
+
+## A part of a Visio drawing is missing
+
+The status bar starts with **Not shown:** and lists what this page leaves out, such as pictures in EMF format or objects of other programs. One or two parts are named, more are counted. The rest of the page is shown. A page with more than 32 MB of data is left out and named too.
+
+- To see everything, open the file in Visio.
+- If a picture is missing, replace it in Visio with a PNG or JPEG picture and save the file again.
 
 ## A save or export is refused
 

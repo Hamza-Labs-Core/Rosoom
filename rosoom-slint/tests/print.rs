@@ -433,6 +433,9 @@ fn ctrl_p_prints_and_saves() {
     assert!(state.get_open());
     ui.window().dispatch_event(WindowEvent::CloseRequested);
     assert!(!state.get_open() && ui.get_confirm_close());
+    // And nothing prints over the question.
+    ctrl_p(&ui);
+    assert!(!state.get_open() && ui.get_confirm_close());
 }
 
 /// The print window at twice the size, in both languages and appearances.

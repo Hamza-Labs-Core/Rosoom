@@ -3034,8 +3034,8 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.9.34"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=b0d03ffea6752d47530ec3436a09bd7985839c64#b0d03ffea6752d47530ec3436a09bd7985839c64"
+version = "0.9.36"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=264383d47be66e639f955f9f56bdac90aba500d5#264383d47be66e639f955f9f56bdac90aba500d5"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -3062,8 +3062,8 @@ dependencies = [
 
 [[package]]
 name = "maktab-print"
-version = "0.9.34"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=b0d03ffea6752d47530ec3436a09bd7985839c64#b0d03ffea6752d47530ec3436a09bd7985839c64"
+version = "0.9.36"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=264383d47be66e639f955f9f56bdac90aba500d5#264383d47be66e639f955f9f56bdac90aba500d5"
 dependencies = [
  "hayro",
  "hayro-write",
@@ -4355,7 +4355,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.60"
+version = "0.1.64"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4365,6 +4365,7 @@ dependencies = [
  "html-escape",
  "image",
  "libc",
+ "memchr",
  "nosos-text",
  "percent-encoding",
  "png",
@@ -4379,7 +4380,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.60"
+version = "0.1.64"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4392,7 +4393,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-sets"
-version = "0.1.60"
+version = "0.1.64"
 dependencies = [
  "anyhow",
  "rosoom-core",
@@ -4404,7 +4405,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.60"
+version = "0.1.64"
 dependencies = [
  "anyhow",
  "arboard",

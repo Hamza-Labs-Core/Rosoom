@@ -199,6 +199,10 @@ impl Budget {
                 crate::cloud::read_svg(&bytes).context(UNSAFE)?,
             ));
         }
+        self.raster(mime, bytes)
+    }
+    /// A picture made of pixels, with as many of them as there is room for.
+    pub fn raster(&mut self, mime: &str, bytes: Vec<u8>) -> Result<Content> {
         ensure!(self.decoded < READ_PIXELS, LIMIT);
         let original = raster(mime, &bytes)?;
         let (w, h) = (original.width(), original.height());
