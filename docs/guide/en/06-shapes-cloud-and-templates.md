@@ -41,7 +41,7 @@ To add one, choose **All shapes**, search for **lanes**, and click **Horizontal 
 - Drag a selected lane to another place in its pool. Its shapes go along.
 - To copy a lane with its shapes, press <kbd>Ctrl+D</kbd>, or copy it and paste it with a lane of the same kind selected. You can also hold <kbd>Alt</kbd> and drag it.
 - When you remove a lane, the lines connected to its shapes are removed too. Undo brings everything back.
-- Drag a handle of a lane or of the pool to resize it. The other lanes make room.
+- Drag a handle of a lane or of the pool to resize it. The other lanes make room. A lane does not get smaller than the shapes in it.
 
 The keys are under [Keyboard shortcuts](09-keyboard-shortcuts.md#in-a-pool).
 

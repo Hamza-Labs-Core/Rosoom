@@ -76,7 +76,7 @@ impl DiagramPage {
             let holder = self.nodes.iter().find(|n| n.id == id);
             // Nothing new goes in a table by itself.
             let place = holder.filter(|n| !n.group && part.is_none());
-            home = home.or(place.map(|n| n.bounds));
+            home = home.or(place.map(|n| (n.id, n.bounds)));
             parent = holder.and_then(|n| n.group_id);
         }
         let hidden = self.hidden();
@@ -165,11 +165,20 @@ impl DiagramPage {
         let clear = |b: &Box2| {
             apart(*b, whole_from, ROOM) && others.iter().all(|(_, other)| apart(*b, *other, ROOM))
         };
+        // The lanes beside this one need no room from what is in it.
+        let lanes = home.map(|_| self.all_lanes()).unwrap_or_default();
+        let in_lane = home.is_some_and(|(id, _)| lanes.contains(&id));
+        let clear_inside = |b: &Box2| {
+            let mut others = others
+                .iter()
+                .filter(|(n, _)| !in_lane || !lanes.contains(&n.id));
+            apart(*b, whole_from, ROOM) && others.all(|(_, other)| apart(*b, *other, ROOM))
+        };
         // What is in a lane or a frame goes on in it while there is room, and
         // not over its title.
-        let at_home = home.and_then(|home| {
+        let at_home = home.and_then(|(_, home)| {
             let top = (home.y + TITLE).min(from.y);
-            places().find(|b| holds(home, *b) && b.y >= top && clear(b))
+            places().find(|b| holds(home, *b) && b.y >= top && clear_inside(b))
         });
         // On a full page further that way, and over its border at last.
         let further = || {
