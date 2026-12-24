@@ -5,7 +5,7 @@
 use rosoom_core::{
     Box2, Color, Fill, FillRule, INK, Item, Page, Path, PathBuilder, PresetPathFill, Shape,
     SvgTree, Transform,
-    edit::{DiagramEdge, DiagramNode, DiagramPage},
+    edit::{DiagramEdge, DiagramPage},
 };
 use rosoom_render::sk::Rect;
 use std::{
