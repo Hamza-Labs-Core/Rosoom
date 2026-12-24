@@ -50,11 +50,7 @@ fn large_drawing() {
         }
         type_v.push(t.elapsed().as_secs_f64() * 1000.0);
 
-        let t = Instant::now();
-        for _ in 0..100 {
-            s.move_node(0, id0, 1.0, 0.5).unwrap();
-        }
-        drag_flat_v.push(t.elapsed().as_secs_f64() * 1000.0);
+        drag_flat_v.push(drags(&mut s, id0, 1.0));
 
         let t = Instant::now();
         for _ in 0..10 {
@@ -68,11 +64,7 @@ fn large_drawing() {
         let b = sc.pages()[0].nodes[1].id;
         sc.add_edge(0, (a, Port::East), (b, Port::West), true, "link")
             .unwrap();
-        let t = Instant::now();
-        for _ in 0..100 {
-            sc.move_node(0, a, 1.0, 0.5).unwrap();
-        }
-        drag_conn_v.push(t.elapsed().as_secs_f64() * 1000.0);
+        drag_conn_v.push(drags(&mut sc, a, 1.0));
 
         // Shape in a group/container on 2,000-shape diagram
         let grp_xml = xml2k.replace(
@@ -86,11 +78,7 @@ fn large_drawing() {
             .find(|n| n.label == "G")
             .unwrap()
             .id;
-        let t = Instant::now();
-        for _ in 0..100 {
-            sg.move_node(0, gchild, 0.5, 0.5).unwrap();
-        }
-        drag_grp_v.push(t.elapsed().as_secs_f64() * 1000.0);
+        drag_grp_v.push(drags(&mut sg, gchild, 0.5));
 
         // Shape in a cloud frame on 2,000-shape diagram
         let mut sf = DiagramSession::from_drawio(xml2k.as_bytes()).unwrap();
@@ -105,11 +93,7 @@ fn large_drawing() {
                 "InFrame",
             )
             .unwrap();
-        let t = Instant::now();
-        for _ in 0..100 {
-            sf.move_node(0, fchild, 0.5, 0.5).unwrap();
-        }
-        drag_frm_v.push(t.elapsed().as_secs_f64() * 1000.0);
+        drag_frm_v.push(drags(&mut sf, fchild, 0.5));
     }
 
     println!(
@@ -157,6 +141,21 @@ fn large_drawing() {
             median(pv)
         );
     }
+}
+
+/// The time of 100 steps of a drag, in ms. That is so short that one slow moment
+/// shows, so this is the middle one of many drags, there and back.
+fn drags(s: &mut DiagramSession, id: u64, dx: f32) -> f64 {
+    let mut times = vec![];
+    for turn in 0..41 {
+        let way = if turn % 2 == 0 { 1. } else { -1. };
+        let t = Instant::now();
+        for _ in 0..100 {
+            s.move_node(0, id, dx * way, 0.5 * way).unwrap();
+        }
+        times.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    median(times)
 }
 
 /// One number for where every shape and connector is, and what it is in. It is
