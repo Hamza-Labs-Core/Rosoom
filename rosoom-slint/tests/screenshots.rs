@@ -866,6 +866,62 @@ fn sequence_diagram() {
     write_diagrams("sequence", sequence);
 }
 
+/// Filled and empty rings of "zero" ends, on the page and on a colored shape,
+/// and lines too short for both of their ends.
+fn line_ends(_: bool) -> String {
+    let mut cells = String::from(
+        r##"<mxCell id="back" style="fillColor=#DAE8FC;strokeColor=none;" vertex="1" parent="1"><mxGeometry x="60" y="200" width="560" height="100" as="geometry"/></mxCell>"##,
+    );
+    let mut line = |id: usize, style: &str, x: i32, y: i32, length: i32| {
+        cells += &format!(
+            r#"<mxCell id="e{id}" style="html=1;strokeWidth=2;endSize=14;startSize=14;{style}" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{x}" y="{y}" as="sourcePoint"/><mxPoint x="{}" y="{y}" as="targetPoint"/></mxGeometry></mxCell>"#,
+            x + length
+        );
+    };
+    for (i, y) in [60, 100, 230, 270].into_iter().enumerate() {
+        let fill = ["", "startFill=0;endFill=0;"][i % 2];
+        let style = format!("startArrow=ERzeroToOne;endArrow=ERzeroToMany;{fill}");
+        line(i, &style, 100, y, 460);
+    }
+    for (i, kind) in [
+        "circle",
+        "cross",
+        "doubleBlock",
+        "ERzeroToMany",
+        "oval",
+        "circlePlus",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let style = format!("startArrow={kind};endArrow={kind};startFill=0;endFill=0;");
+        line(10 + i, &style, 80 + 90 * i as i32, 360, 40);
+        line(20 + i, &style, 80 + 90 * i as i32, 420, 20);
+    }
+    // The same ends on short lines that Rosoom drew.
+    for (i, kind) in ["classic", "doubleBlock", "ERzeroToMany", "circle"]
+        .into_iter()
+        .enumerate()
+    {
+        for (j, length) in [20, 40].into_iter().enumerate() {
+            let (x, y) = (80 + 90 * i as i32, 470 + 40 * j as i32);
+            cells += &format!(
+                r#"<mxCell id="r{i}{j}" style="html=1;strokeWidth=2;rosoomAutoCurve=1;startArrow={kind};endArrow={kind};startFill=0;endFill=0;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{x}" y="{y}" as="sourcePoint"/><mxPoint x="{}" y="{y}" as="targetPoint"/></mxGeometry></mxCell>"#,
+                x + length
+            );
+        }
+    }
+    format!(
+        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="680" pageHeight="560"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+    )
+}
+
+#[test]
+#[ignore = "writes line ends"]
+fn line_end_diagram() {
+    write_diagrams("ends", line_ends);
+}
+
 fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
     let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
         return;

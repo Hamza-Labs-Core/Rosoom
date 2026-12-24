@@ -590,6 +590,7 @@ impl Editor {
             };
             let (first, sub) = n.label.split_once('\n').unwrap_or((&n.label, ""));
             Selection {
+                subject: format!("shape {} {}", self.page, n.id).into(),
                 headline: n.headline,
                 first_line: first.into(),
                 subtitle: sub.into(),
@@ -627,6 +628,7 @@ impl Editor {
         {
             let label = edge.label_text(self.shown_label()).unwrap_or_default();
             Selection {
+                subject: format!("line {} {} {:?}", self.page, edge.id, self.shown_label()).into(),
                 edge: true,
                 route: match edge.route_kind() {
                     rosoom_core::edit::RouteKind::Straight => 0,

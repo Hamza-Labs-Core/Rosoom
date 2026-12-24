@@ -218,7 +218,10 @@ export component Entry inherits Rectangle {
     in property <bool> read-only: false;
     /// The text can have several lines. Shift+Enter begins a new one.
     in property <bool> multi-line;
+    /// What the text belongs to. The text of another one starts at its first row.
+    in property <string> subject;
     private property <length> scrolled;
+    private property <length> hidden: max(0px, input.height - box.height);
     out property <bool> has-composition: input.preedit-text != "";
     out property <bool> input-has-focus: input.has-focus;
     callback submit(string);
@@ -256,7 +259,18 @@ export component Entry inherits Rectangle {
     background: root.disabled-reason != "" ? Tokens.surface : Look.field; border-radius: 6px;
     border-width: 1px; border-color: root.disabled-reason != "" ? transparent : input.has-focus ? Tokens.focus : field-hover.has-hover ? Tokens.border-control : Look.field-border;
     changed value => { if input.text != root.value { input.text = root.value; } }
-    field-hover := TouchArea { }
+    changed subject => { root.scrolled = 0px; }
+    field-hover := TouchArea {
+        scroll-event(e) => {
+            // At its ends the wheel moves the panel instead.
+            if !root.multi-line || e.delta-y == 0 { return reject; }
+            let from = clamp(root.scrolled, 0px, root.hidden);
+            let to = clamp(from - e.delta-y, 0px, root.hidden);
+            if to == from { return reject; }
+            root.scrolled = to;
+            return accept;
+        }
+    }
     if root.disabled-reason != "": Tooltip { width:100%; height:100%; text:root.disabled-reason; hovered:field-hover.has-hover; }
     box := Rectangle {
         x: 8px; width: parent.width - 16px;
@@ -271,7 +285,7 @@ export component Entry inherits Rectangle {
         input := TextInput {
             x: Tokens.rtl ? 0px : parent.width - self.width;
             width: max(0px, parent.width - caption.width - (root.label == "" ? 0px : 5px));
-            y: root.multi-line ? -clamp(root.scrolled, 0px, max(0px, self.height - box.height)) : 0px;
+            y: root.multi-line ? -clamp(root.scrolled, 0px, root.hidden) : 0px;
             height: root.multi-line ? max(box.height, self.preferred-height) : box.height;
             single-line: !root.multi-line; wrap: root.multi-line ? word-wrap : no-wrap;
             cursor-position-changed(at) => {
