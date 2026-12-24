@@ -900,3 +900,28 @@ fn a_locked_file_opens_for_reading_and_can_be_edited_after_asking() {
     assert!(ui.get_view_only() && !ui.get_file_locked());
     assert!(shown(&ui, "تحرير").is_empty());
 }
+
+#[test]
+fn a_large_drawing_with_two_lines_in_each_shape_opens_for_editing() {
+    use rosoom_core::{Box2, edit::DiagramSession, edit::NodeKind, write::write_drawio};
+    let dir = Folder::new("large");
+    let mut session = DiagramSession::new_blank(5000., 4000.).unwrap();
+    for i in 0..2000 {
+        let (x, y) = ((i % 50) as f32 * 98. + 10., (i / 50) as f32 * 98. + 10.);
+        let place = Box2::new(x, y, 70., 50.);
+        session
+            .add_node(0, NodeKind::Rectangle, place, "Order\nPaid today")
+            .unwrap();
+    }
+    let file = dir.file("large.drawio", write_drawio(&session).unwrap());
+    let ui = start(Some(&file));
+    assert!(!ui.get_view_only());
+    assert_eq!(ui.get_nodes(), 2000);
+    // All of it is drawn again on the other page.
+    ui.invoke_toggle_theme();
+    assert!(ui.get_error().is_empty(), "{}", ui.get_error());
+    ui.invoke_pointer(Gesture::Down, 45., 35., false);
+    ui.invoke_pointer(Gesture::Up, 45., 35., false);
+    let selected = ui.get_selection();
+    assert!(selected.node && selected.left == 10. && selected.top == 10.);
+}

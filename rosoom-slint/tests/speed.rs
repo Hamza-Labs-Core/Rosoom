@@ -21,6 +21,7 @@ fn ms(start: Instant) -> f64 {
 
 /// Move six shapes of the row at this height, and take it back.
 fn moves(ui: &EditorWindow, top: f32) -> f64 {
+    assert!(!ui.get_view_only(), "the file opened as view only");
     // Another shape each time, far from the last one: a selected shape is
     // so small here that its resize handles cover it. It goes half a
     // column on, or the guides would pull it back into its place.
@@ -217,8 +218,9 @@ fn everyday_actions_in_a_large_drawing() {
     println!("speed save {save:.3}");
     drop(ui);
     // The boxes of a title and of the line under it reach out of the shape, so
-    // on a dark page it takes longer to find what they lie on.
-    let titles = with_labels("Order\nPaid today");
+    // on a dark page it takes longer to find what they lie on. The words are
+    // short, because 0.1.74 and earlier open 2,000 longer ones as view only.
+    let titles = with_labels("Ab\nCd");
     for (name, content) in [("areas", with_areas()), ("titles", titles)] {
         std::fs::write(&file, content).unwrap();
         let ui = editor(Some(&file)).unwrap();
