@@ -182,8 +182,14 @@ fn a_table_draws_the_lines_between_its_rows_and_columns() {
             }
         }
         let svg = write_svg(&s, 0).unwrap();
-        assert_eq!(svg.contains(r#"d="M40 110L240 110""#), rows, "{svg}");
-        assert_eq!(svg.contains(r#"d="M120 70L120 150""#), columns);
+        // One path holds both, so the next line or the end of the path follows.
+        let drawn = |line: &str| {
+            ["\"", "M"]
+                .iter()
+                .any(|end| svg.contains(&format!("{line}{end}")))
+        };
+        assert_eq!(drawn("M40 110L240 110"), rows, "{svg}");
+        assert_eq!(drawn("M120 70L120 150"), columns, "{svg}");
     }
 }
 
