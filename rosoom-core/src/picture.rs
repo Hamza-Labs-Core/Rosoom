@@ -121,7 +121,7 @@ fn behind(
             }
             return None;
         }
-        if let Some(fill) = n.fill {
+        if let Some(fill) = n.fill_at(lx, ly) {
             if fill[3] == 255 && end < page.nodes.len() {
                 return None;
             }
@@ -141,35 +141,33 @@ fn crossings(
 ) -> Vec<f32> {
     let mut cuts = vec![0., 1.];
     for n in &page.nodes {
-        if hidden.contains(&n.id)
-            || n.cloud_style.is_some()
-            || n.fill.is_none_or(|fill| fill[3] == 0)
-        {
+        if hidden.contains(&n.id) || n.cloud_style.is_some() {
             continue;
         }
-        let bounds = n.bounds;
-        let local = |p| crate::edit::rotate_point(p, bounds.center(), -n.rotation_deg);
+        let local = |p| crate::edit::rotate_point(p, n.bounds.center(), -n.rotation_deg);
         let (x, y) = local(a);
         let (u, v) = local(b);
-        let mut start = 0_f32;
-        let mut end = 1_f32;
-        for (from, delta, min, max) in [
-            (x, u - x, bounds.x, bounds.x + bounds.w),
-            (y, v - y, bounds.y, bounds.y + bounds.h),
-        ] {
-            if delta == 0. {
-                if from < min || from > max {
-                    end = 0.;
+        for (bounds, _) in n.fills().filter(|(_, c)| c[3] != 0) {
+            let mut start = 0_f32;
+            let mut end = 1_f32;
+            for (from, delta, min, max) in [
+                (x, u - x, bounds.x, bounds.x + bounds.w),
+                (y, v - y, bounds.y, bounds.y + bounds.h),
+            ] {
+                if delta == 0. {
+                    if from < min || from > max {
+                        end = 0.;
+                    }
+                } else {
+                    let lo = (min - from) / delta;
+                    let hi = (max - from) / delta;
+                    start = start.max(lo.min(hi));
+                    end = end.min(lo.max(hi));
                 }
-            } else {
-                let lo = (min - from) / delta;
-                let hi = (max - from) / delta;
-                start = start.max(lo.min(hi));
-                end = end.min(lo.max(hi));
             }
-        }
-        if start < end {
-            cuts.extend([start, end]);
+            if start < end {
+                cuts.extend([start, end]);
+            }
         }
     }
     cuts.sort_unstable_by(f32::total_cmp);

@@ -1036,6 +1036,7 @@ pub(crate) fn canonical_page(
         } else {
             let way = match edge.elbow_vertical {
                 _ if edge.sequence => "edgeStyle=sequenceEdgeStyle;",
+                _ if edge.entity => "edgeStyle=entityRelationEdgeStyle;",
                 Some(true) => "edgeStyle=elbowEdgeStyle;elbow=vertical;",
                 Some(false) => "edgeStyle=elbowEdgeStyle;",
                 None => "",

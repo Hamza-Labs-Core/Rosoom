@@ -672,19 +672,56 @@ pub(crate) fn elbow_line(
     line
 }
 
+/// How far a line between tables goes sideways before it turns.
+const ENTITY_STUB: f32 = 30.;
+
+/// draw.io's line between two tables. It leaves both sideways, on the sides
+/// that face each other, or goes around one side when they do not. For each
+/// end: its place, its shape while it is free on it, and whether it has one.
+pub(crate) fn entity_line(ends: [(Point, Option<&Site>, bool); 2]) -> Vec<Point> {
+    let [a, b] = ends.map(|(at, site, _)| match site {
+        Some(site) => site.around(),
+        None => Box2::new(at.0, at.1, 0., 0.),
+    });
+    let left = [ends[0].2 && b.x + b.w < a.x, !ends[1].2 || a.x + a.w < b.x];
+    let side = |r: Box2, left: bool| (if left { r.x } else { r.x + r.w }, r.center().1);
+    let out = |p: Point, left: bool| p.0 + if left { -ENTITY_STUB } else { ENTITY_STUB };
+    let (from, to) = (side(a, left[0]), side(b, left[1]));
+    let (p, q) = (out(from, left[0]), out(to, left[1]));
+    let mut line = vec![from];
+    if left[0] == left[1] {
+        let x = if left[0] { p.min(q) } else { p.max(q) };
+        line.extend([(x, from.1), (x, to.1)]);
+    } else if (p < q) == left[0] {
+        let y = (from.1 + to.1) / 2.;
+        line.extend([(p, from.1), (p, y), (q, y), (q, to.1)]);
+    } else {
+        line.extend([(p, from.1), (q, to.1)]);
+    }
+    line.push(to);
+    line
+}
+
 impl DiagramEdge {
-    /// Its line, when it is one of draw.io's simple elbows.
+    /// Its line, when it is one of draw.io's simple elbows or runs between
+    /// two tables.
     pub(crate) fn elbow_path(
         &self,
         sites: [Option<&Site>; 2],
         at: [Point; 2],
     ) -> Option<Vec<Point>> {
-        let vertical = self.elbow_vertical.filter(|_| !self.curved)?;
         let terminals = [self.from_node, self.to_node];
-        let ends = std::array::from_fn(|i| {
+        let free = |i: usize| {
             let free = matches!(terminals[i], Some((_, Port::Floating)));
-            (at[i], sites[i].filter(|_| free))
-        });
+            sites[i].filter(|_| free)
+        };
+        if self.entity && !self.curved {
+            return Some(entity_line(std::array::from_fn(|i| {
+                (at[i], free(i), sites[i].is_some())
+            })));
+        }
+        let vertical = self.elbow_vertical.filter(|_| !self.curved)?;
+        let ends = std::array::from_fn(|i| (at[i], free(i)));
         Some(elbow_line(ends, vertical, &self.waypoints))
     }
 }
@@ -944,6 +981,7 @@ impl DiagramPage {
             orthogonal,
             elbow_vertical: None,
             sequence: false,
+            entity: false,
             layer,
             curved,
             rounded: orthogonal.then_some(true),

@@ -171,7 +171,14 @@ fn a_table_draws_the_lines_between_its_rows_and_columns() {
             // and cells draw no sides of their own.
             let inner = usize::from(rows) + usize::from(columns);
             let title = usize::from(has(&lines, (40., 70.), (240., 70.)));
-            assert_eq!(lines.len(), inner + title, "{lines:?}");
+            // The outline of the table is a line too.
+            let side = |l: &&[(f32, f32); 2]| {
+                let [a, b] = **l;
+                a.0 == b.0 && [40., 240.].contains(&a.0) || a.1 == b.1 && [40., 150.].contains(&a.1)
+            };
+            let sides = lines.iter().filter(side).count();
+            assert!(sides <= 4, "{lines:?}");
+            assert_eq!(lines.len() - sides, inner + title, "{lines:?}");
             for item in &page.items {
                 if let Item::Shape(s) = item
                     && let Some(stroke) = &s.stroke
@@ -647,4 +654,145 @@ fn a_locked_table_does_not_change() {
     assert!(s.remove_selection(0, &[rows[0]]).is_err());
     assert!(s.move_selection(0, &[rows[0]], 0., 60.).is_err());
     assert_eq!(s.pages()[0], before);
+}
+
+/// draw.io fills the title. The body has a color of its own, or none.
+#[test]
+fn the_fill_of_a_table_or_a_lane_is_for_its_title() {
+    let cell = |style: &str| {
+        format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" style="{style}fillColor=#112233;strokeColor=#FF0000;" vertex="1" parent="1"><mxGeometry x="100" y="50" width="200" height="120" as="geometry"/></mxCell></root></mxGraphModel>"#
+        )
+    };
+    let title = [17, 34, 51, 255];
+    let body = [170, 187, 204, 255];
+    let (upper, left) = ([100., 50., 200., 40.], [100., 50., 40., 120.]);
+    for (style, first, rest) in [
+        ("swimlane;startSize=40;", upper, [100., 90., 200., 80.]),
+        ("shape=table;startSize=40;", upper, [100., 90., 200., 80.]),
+        (
+            "swimlane;startSize=40;rounded=1;",
+            upper,
+            [100., 90., 200., 80.],
+        ),
+        (
+            "swimlane;startSize=40;horizontal=0;",
+            left,
+            [140., 50., 160., 120.],
+        ),
+        (
+            "swimlane;startSize=40;horizontal=0;flipH=1;",
+            [260., 50., 40., 120.],
+            [100., 50., 160., 120.],
+        ),
+    ] {
+        for own in ["", "swimlaneFillColor=#AABBCC;", "swimlaneFillColor=none;"] {
+            let xml = cell(&format!("{style}{own}"));
+            let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+            for page in [
+                s.pages()[0].lower().unwrap(),
+                rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0),
+            ] {
+                let mut found = Vec::new();
+                for item in &page.items {
+                    if let Item::Shape(s) = item
+                        && let Some(rosoom_core::Fill::Solid(c)) = s.fill
+                    {
+                        let b = s.path.compute_tight_bounds().unwrap();
+                        found.push((c, [b.left(), b.top(), b.width(), b.height()]));
+                    }
+                }
+                let mut wanted = vec![(title, first)];
+                if own.contains('#') {
+                    wanted.insert(0, (body, rest));
+                }
+                assert_eq!(found.len(), wanted.len(), "{style}{own}");
+                for (a, b) in found.iter().zip(&wanted) {
+                    assert_eq!(a.0, b.0, "{style}{own}");
+                    let same = a.1.iter().zip(&b.1).all(|(a, b)| (a - b).abs() < 0.1);
+                    assert!(same, "{style}{own}: {a:?} {b:?}");
+                }
+            }
+            let n = &s.pages()[0].nodes[0];
+            let at = |[x, y, w, h]: [f32; 4]| n.fill_at(x + w / 2., y + h / 2.);
+            assert_eq!(at(first), Some(title));
+            assert_eq!(at(rest), own.contains('#').then_some(body));
+            assert!(write_drawio(&s).unwrap().contains(own));
+        }
+    }
+}
+
+/// The usual line between two tables leaves them sideways, as in draw.io.
+#[test]
+fn an_entity_line_leaves_its_tables_sideways() {
+    let xml = |style: &str, x: i32| {
+        format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" vertex="1" parent="1"><mxGeometry x="200" y="0" width="100" height="40" as="geometry"/></mxCell><mxCell id="b" vertex="1" parent="1"><mxGeometry x="{x}" y="200" width="100" height="40" as="geometry"/></mxCell><mxCell id="e" style="edgeStyle=entityRelationEdgeStyle;rounded=0;{style}" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>"#
+        )
+    };
+    let right = "exitX=1;exitY=0.5;entryX=1;entryY=0.5;";
+    for (style, x, want) in [
+        // Side by side, on either side.
+        (
+            "",
+            500,
+            vec![(300., 20.), (330., 20.), (470., 220.), (500., 220.)],
+        ),
+        (
+            "",
+            0,
+            vec![(200., 20.), (170., 20.), (130., 220.), (100., 220.)],
+        ),
+        // Above each other, around the right side.
+        (
+            "",
+            240,
+            vec![(300., 20.), (370., 20.), (370., 220.), (340., 220.)],
+        ),
+        (
+            right,
+            200,
+            vec![(300., 20.), (330., 20.), (330., 220.), (300., 220.)],
+        ),
+        // Too close for both stubs.
+        (
+            "",
+            320,
+            vec![
+                (300., 20.),
+                (330., 20.),
+                (330., 120.),
+                (290., 120.),
+                (290., 220.),
+                (320., 220.),
+            ],
+        ),
+    ] {
+        let xml = xml(style, x);
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        for page in [
+            s.pages()[0].lower().unwrap(),
+            rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0),
+        ] {
+            let points = page.items.iter().find_map(|i| match i {
+                Item::Connector { points, .. } => Some(points.clone()),
+                _ => None,
+            });
+            assert_eq!(points.unwrap(), want, "{style} {x}");
+        }
+        let id = s.pages()[0].edges[0].id;
+        assert_eq!(s.pages()[0].edges[0].route_kind(), RouteKind::RightAngled);
+        // It stays one when a table moves, and only a bend by hand ends that.
+        s.move_node(0, s.pages()[0].nodes[0].id, 0., 5.).unwrap();
+        assert!(
+            write_drawio(&s)
+                .unwrap()
+                .contains("entityRelationEdgeStyle")
+        );
+        let grip = s.pages()[0].grips(id)[1].0;
+        assert!(s.bend(0, id, grip, (400., 400.), 0., false).unwrap());
+        let saved = write_drawio(&s).unwrap();
+        assert!(!saved.contains("entityRelationEdgeStyle"), "{saved}");
+        assert!(saved.contains("mxPoint"), "{saved}");
+    }
 }

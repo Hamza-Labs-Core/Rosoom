@@ -1105,9 +1105,11 @@ impl DiagramPage {
             .enumerate()
             .filter(|(_, w)| length(w) >= 4.)
             .map(|(i, w)| (Grip::Leg(i), middle(w)));
+        // A line between tables has no bends of its own until one is made.
         let bends = edge
             .waypoints
             .iter()
+            .filter(|_| !edge.entity)
             .enumerate()
             .map(|(i, p)| (Grip::Bend(i), *p));
         bends.chain(legs).collect()
@@ -1180,6 +1182,7 @@ impl DiagramPage {
         };
         edge.local_waypoints = None;
         edge.auto_route = false;
+        edge.entity = false;
         if edge.elbow() {
             edge.waypoints = match path[..] {
                 // The loop of a message to itself keeps its two heights.
@@ -1337,7 +1340,7 @@ impl DiagramEdge {
     pub fn route_kind(&self) -> RouteKind {
         if self.curved {
             RouteKind::Curved
-        } else if self.orthogonal || self.elbow_vertical.is_some() || self.sequence {
+        } else if self.orthogonal || self.elbow_vertical.is_some() || self.sequence || self.entity {
             RouteKind::RightAngled
         } else {
             RouteKind::Straight
@@ -1355,6 +1358,7 @@ impl DiagramEdge {
         }
         self.auto_route = false;
         self.sequence = false;
+        self.entity = false;
         self.curved = kind == RouteKind::Curved;
         self.orthogonal = kind == RouteKind::RightAngled && self.elbow_vertical.is_none();
         match kind {
