@@ -564,7 +564,7 @@ fn clicks_on_an_empty_place_leave_the_keys_to_the_drawing() {
 #[test]
 fn clicks_on_an_empty_place_leave_the_keys_to_a_field() {
     use i_slint_backend_testing::{AccessibleRole, ElementHandle};
-    speak(false);
+    // A new window is in Arabic. The places below are those of the test above.
     let ui = window();
     ui.window().set_size(slint::LogicalSize::new(1360., 840.));
     ui.invoke_insert(0);
@@ -574,7 +574,7 @@ fn clicks_on_an_empty_place_leave_the_keys_to_a_field() {
         ("caption", 32., 455.),
     ] {
         // The caption above the field has the same words.
-        let field = ElementHandle::find_by_accessible_label(&ui, "Shape label")
+        let field = ElementHandle::find_by_accessible_label(&ui, "تسمية الشكل")
             .find(|e| e.accessible_role() != Some(AccessibleRole::None))
             .expect("the field");
         let (p, s) = (field.absolute_position(), field.size());
