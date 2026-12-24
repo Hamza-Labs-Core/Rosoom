@@ -32,6 +32,7 @@ fn kind(part: &Part, rtl: bool) -> String {
             "pages after the first 256 MB or 12 million values",
             "صفحات بعد أول 256 MB أو 12 مليون قيمة",
         ),
+        Part::Theme => ("theme colors", "ألوان السمة"),
         Part::Rest => ("shapes over the limit", "أشكال زائدة على الحد"),
     };
     if rtl { ar } else { en }.into()
@@ -51,7 +52,7 @@ pub(super) fn line(parts: &[&Unshown], rtl: bool) -> String {
         .into_iter()
         .map(|(part, names)| {
             let kind = kind(part, rtl);
-            if *part == Part::Rest {
+            if matches!(part, Part::Rest | Part::Theme) {
                 kind
             } else if names.len() > 2 || names.iter().any(|name| name.trim().is_empty()) {
                 format!("{kind} ({})", names.len())
@@ -95,6 +96,10 @@ mod tests {
             line(&parts[..3], true),
             "لا يظهر هنا: صور بصيغة EMF («Logo»)، كائنات من برامج أخرى («Budget»، «Plan»)"
         );
+        // A theme has no name that says anything.
+        let theme = one(Part::Theme, "");
+        assert_eq!(line(&[&theme], false), "Not shown: theme colors");
+        assert_eq!(line(&[&theme], true), "لا يظهر هنا: ألوان السمة");
         assert_eq!(line(&[], true), "");
     }
 }

@@ -19,8 +19,10 @@ use std::{
 mod budget;
 mod outline;
 mod sheet;
+mod theme;
 use outline::{Outline, P};
 use sheet::{Book, Kept, Links, Masters, Names, Sheet, Styles};
+use theme::{Scope, Themes};
 
 /// Shapes inside groups inside groups.
 const DEPTH: usize = 32;
@@ -49,6 +51,9 @@ const PICTURE_BYTES: usize = 16 * 1024 * 1024;
 const PAGE_NODES: usize = 3_000_000;
 const KEPT_NODES: usize = 4_000_000;
 const NODES: usize = 12_000_000;
+/// The same for all themes of a file. One has about a thousand.
+const THEME_NODES: usize = 200_000;
+const THEMES: usize = 64;
 /// Visio writes no more than a few for an element.
 const ATTRIBUTES: usize = 256;
 
@@ -116,6 +121,7 @@ struct PageInfo<'a> {
     background: bool,
     behind: Option<String>,
     hidden: HashSet<u32>,
+    scope: Scope,
 }
 impl<'a> PageInfo<'a> {
     /// A page that nothing is said about: a letter page.
@@ -131,6 +137,7 @@ impl<'a> PageInfo<'a> {
             background: false,
             behind: None,
             hidden: HashSet::new(),
+            scope: Scope::default(),
         }
     }
 }
@@ -140,6 +147,7 @@ struct Holder<'a> {
     map: Map,
     size: P,
     ids: Vec<&'a str>,
+    scope: Scope,
 }
 
 /// Where a shape is.
@@ -173,6 +181,8 @@ struct State {
     boxes: usize,
     /// It was said that a part of this page is missing.
     full: bool,
+    /// It was said that this page lacks colors of a theme.
+    plain: bool,
     page: usize,
     items: Vec<Item>,
 }
@@ -205,10 +215,12 @@ struct Reader<'r, 'a, 'b> {
 pub(super) fn part(d: &mut Document, root: Node, name: &str) -> Result<()> {
     let (masters, styles) = (Masters::new(), Styles::new());
     let (kept, links, none) = (HashMap::new(), Links::new(), HashMap::new());
+    let themes = Themes::default();
     let info = PageInfo::plain(name, None, &none);
     let book = Book {
         masters: &masters,
         styles: &styles,
+        themes: &themes,
         kept: &kept,
         links: &links,
         none: &none,
@@ -279,6 +291,7 @@ struct File<'t, 'p> {
     pages: &'t [PageInfo<'t>],
     masters: Masters<'t>,
     styles: Styles<'t>,
+    themes: Themes,
     links: &'t Links,
     none: &'t HashMap<String, String>,
     loose: bool,
@@ -388,6 +401,19 @@ fn read(d: &mut Document, files: &Package) -> Result<(State, Left)> {
             pages.push(PageInfo::plain(part, Some(part), rels(part)));
         }
     }
+    let mut themes = Themes::default();
+    let mut room = THEME_NODES;
+    let is_theme = |name: &&str| name.starts_with("visio/theme/") && name.ends_with(".xml");
+    for name in files.names().filter(is_theme).take(THEMES) {
+        // Without it the shapes that need it are plain, and the page says so.
+        let Ok(text) = text(files, name) else {
+            continue;
+        };
+        if let Ok((doc, nodes)) = left.parse(&text, room) {
+            room -= nodes;
+            themes.add(doc.root_element());
+        }
+    }
     let file = File {
         files,
         pages: &pages,
@@ -396,6 +422,7 @@ fn read(d: &mut Document, files: &Package) -> Result<(State, Left)> {
             links.get("visio/masters/masters.xml"),
         ),
         styles: sheet::styles(docs.get("visio/document.xml")),
+        themes,
         links: &links,
         none: &none,
         loose: !files.names().any(|name| name == "visio/document.xml"),
@@ -482,6 +509,10 @@ fn page_info<'a>(
         })
         .filter_map(|row| field(row, "IX")?.parse().ok())
         .collect();
+    let said = |key: &str| {
+        let mut cells = sheet?.children();
+        field(cells.find(|n| field(*n, "N") == Some(key))?, "V")
+    };
     PageInfo {
         name: field(page, "Name")
             .or_else(|| field(page, "NameU"))
@@ -496,6 +527,7 @@ fn page_info<'a>(
         background: matches!(field(page, "Background"), Some("1" | "true")),
         behind: field(page, "BackPage").map(str::to_owned),
         hidden,
+        scope: Scope::new(Scope::default(), said),
     }
 }
 
@@ -534,7 +566,7 @@ fn draw(d: &mut Document, file: &File, left: &mut Left) -> Result<State> {
             continue;
         }
         state.page = count;
-        state.full = false;
+        (state.full, state.plain) = (false, false);
         count += 1;
         let mut layers = vec![at];
         while let Some(next) = behind(&pages[layers[layers.len() - 1]])
@@ -576,6 +608,7 @@ fn draw(d: &mut Document, file: &File, left: &mut Left) -> Result<State> {
                     let book = Book {
                         masters: &file.masters,
                         styles: &file.styles,
+                        themes: &file.themes,
                         kept: &shelf.parts,
                         links: file.links,
                         none: file.none,
@@ -619,6 +652,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             },
             size: (page.width / self.scale, page.height / self.scale),
             ids: vec![],
+            scope: page.scope,
         };
         for shape in sheet::shapes(root) {
             self.shape(shape, page.rels, false, &holder, 0);
@@ -657,7 +691,8 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             return;
         }
         self.state.shapes += 1;
-        let sheet = self.book.sheet(node, rels, taken, &mut self.state.work);
+        let mut sheet = self.book.sheet(node, rels, taken, &mut self.state.work);
+        sheet.scope = self.book.scope(&sheet, holder.scope);
         let layers = sheet.cells.get("LayerMember").map_or("", |cell| cell.v);
         if sheet.kind == Some("Guide") || self.is_hidden(layers) {
             return;
@@ -668,6 +703,10 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         }
         if sheet.lost_master {
             self.state.name(Part::Master, sheet.name);
+        }
+        if !self.state.plain && self.book.lacks_color(&sheet) {
+            self.state.plain = true;
+            self.state.name(Part::Theme, "");
         }
         let outer = Names {
             size: (None, None),
@@ -714,6 +753,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             map,
             size: (w, h),
             ids: sheet.ids.clone(),
+            scope: sheet.scope,
         };
         let children = self.book.children(&sheet, &mut self.state.work);
         for (child, rels, taken) in children {
@@ -841,7 +881,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         let line = sheet.cells.contains_key("BeginX");
         let picture = sheet.foreign;
         let stroke = self.book.stroke(sheet);
-        let fill = self.book.fill(sheet);
+        let fill = self.book.fill(sheet).map(|paint| paint.on(map, size));
         let rounding = self.book.rounding(sheet);
         let mut outlines = vec![];
         for section in sheet.geometry() {
@@ -1240,13 +1280,17 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         }
         let get = |key: &str, default: f64| sheet.length(key, names).unwrap_or(default);
         let (tw, th) = (get("TxtWidth", w).max(0.), get("TxtHeight", h).max(0.));
-        let map = map.after(Map::placed(
+        let own = Map::placed(
             (get("TxtPinX", w / 2.), get("TxtPinY", h / 2.)),
             (get("TxtLocPinX", tw / 2.), get("TxtLocPinY", th / 2.)),
             get("TxtAngle", 0.),
             (false, false),
-        ));
-        let mut label = self.book.label(sheet, node);
+        );
+        let (x, y) = own.at((tw / 2., th / 2.));
+        let within = |v: f64, size: f64| (size.min(0.)..=size.max(0.)).contains(&v);
+        let map = map.after(own);
+        let inside = within(x, w) && within(y, h);
+        let mut label = self.book.label(sheet, node, inside);
         // A line has no height, and its text is around it.
         let least = f64::from(label.size) * 1.3 / self.scale;
         let (wide, high) = (tw.max(1. / self.scale), th.max(least));
