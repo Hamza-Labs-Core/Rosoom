@@ -339,6 +339,33 @@ fn a_lane_folds_and_the_others_close_up() {
 }
 
 #[test]
+fn containers_fold_also_when_nothing_is_in_them() {
+    for (style, folds) in [
+        ("swimlane;", true),
+        ("container=1;", true),
+        ("", false),
+        ("swimlane;collapsible=0;", false),
+        ("swimlane;container=0;", false),
+        ("swimlane;resizable=0;", false),
+    ] {
+        let mut s = open(&file(&[shape("box", "1", "", style, [40, 40, 300, 200])]));
+        let whole = id(&s, "box");
+        let can = s.pages()[0].folding(whole) == Some(false);
+        assert_eq!(can, folds, "{style}");
+        assert_eq!(s.fold(0, whole, true).is_ok(), folds, "{style}");
+        if !folds {
+            continue;
+        }
+        assert_eq!(node(&s, "box").bounds.h, 23., "{style}");
+        let mut s = open(&write_drawio(&s).unwrap());
+        let whole = id(&s, "box");
+        assert_eq!(s.pages()[0].folding(whole), Some(true), "{style}");
+        s.fold(0, whole, false).unwrap();
+        assert_eq!(node(&s, "box").bounds.h, 200., "{style}");
+    }
+}
+
+#[test]
 fn a_copy_keeps_the_state_of_what_is_in_it() {
     let mut s = open(&file(&[
         shape("lane", "1", "", "swimlane;", [40, 40, 300, 200]),

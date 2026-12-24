@@ -1016,10 +1016,17 @@ fn states(ar: bool) -> String {
     };
     let mut s = DiagramSession::from_drawio(process(ar).as_bytes()).unwrap();
     let page = &s.pages()[0];
-    let first = page.nodes.iter().find(|n| n.kind == NodeKind::RoundedRect);
-    let first = first.unwrap().id;
+    let steps = page.nodes.iter().filter(|n| n.kind == NodeKind::RoundedRect);
+    let steps: Vec<u64> = steps.map(|n| n.id).collect();
     let lanes = page.pool_lanes(page.nodes[0].id);
-    s.lock(0, &[first], &[], true).unwrap();
+    for (step, lane) in steps.iter().zip(&lanes) {
+        // Dropped where it is, a step becomes a part of its lane.
+        s.move_node(0, *step, 0., 0.).unwrap();
+        let mut nodes = s.pages()[0].nodes.iter();
+        let step = nodes.find(|n| n.id == *step).unwrap();
+        assert_eq!(step.group_id, Some(*lane));
+    }
+    s.lock(0, &steps[..1], &[], true).unwrap();
     s.fold(0, lanes[2], true).unwrap();
     let place = Box2::new(560., 420., 120., 40.);
     let note = s.add_node(0, NodeKind::Rectangle, place, "").unwrap();

@@ -269,9 +269,16 @@ impl DiagramPage {
         if n.state.folded() {
             return Some(true);
         }
-        ((n.state.fold.is_some() || shapes::key(&n.source_style) == "swimlane")
-            && style_value(&n.source_style, "collapsible") != Some("0")
-            && self.nodes.iter().any(|c| c.group_id == Some(id)))
+        // As in draw.io, also when nothing is in it. Tables keep their rows.
+        let style = |key| style_value(&n.source_style, key);
+        let contains = match shapes::key(&n.source_style) {
+            "swimlane" => style("container") != Some("0"),
+            "table" => false,
+            _ => style("container") == Some("1") && !n.group,
+        };
+        ((n.state.fold.is_some() || contains)
+            && style("collapsible") != Some("0")
+            && style("resizable") != Some("0"))
         .then_some(false)
     }
 }
