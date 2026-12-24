@@ -428,7 +428,7 @@ fn a_list_of_fields_keeps_its_rows_together() {
             .collect::<Vec<_>>()
     };
     let rows = s.pages()[0].table_rows(id);
-    s.move_selection(0, &[rows[2]], 0., -40.).unwrap();
+    s.move_selection(0, &[rows[2]], 0., -30.).unwrap();
     assert_eq!(
         names(&s),
         [

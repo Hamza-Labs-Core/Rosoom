@@ -17,6 +17,16 @@ impl Editor {
         }
     }
 
+    /// A row of a table is connected at its two ends only.
+    pub(super) fn is_row(&self, id: u64) -> bool {
+        self.part(id).is_some_and(|p| p.row == Some(id))
+    }
+
+    /// One cell is selected. Nothing for connecting then covers its neighbors.
+    pub(super) fn in_cell(&self) -> bool {
+        self.chosen_part().is_some_and(|(_, p)| p.cell.is_some())
+    }
+
     /// What a press on this shape selects, and what a click without a drag goes
     /// on to: first the table, then the row, then the cell.
     pub(super) fn table_pick(&self, hit: u64, shift: bool) -> (u64, Option<u64>) {
