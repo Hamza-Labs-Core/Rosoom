@@ -1004,6 +1004,33 @@ fn pools() {
     write_diagrams("pools", process);
 }
 
+/// The process with its first step locked, a hidden note, and its last lane
+/// folded.
+fn states(ar: bool) -> String {
+    use rosoom_core::{
+        Box2,
+        edit::{DiagramSession, NodeKind},
+        write::write_drawio,
+    };
+    let mut s = DiagramSession::from_drawio(process(ar).as_bytes()).unwrap();
+    let page = &s.pages()[0];
+    let first = page.nodes.iter().find(|n| n.kind == NodeKind::RoundedRect);
+    let first = first.unwrap().id;
+    let lanes = page.pool_lanes(page.nodes[0].id);
+    s.lock(0, &[first], &[], true).unwrap();
+    s.fold(0, lanes[2], true).unwrap();
+    let place = Box2::new(560., 420., 120., 40.);
+    let note = s.add_node(0, NodeKind::Rectangle, place, "").unwrap();
+    s.hide(0, &[note], &[]).unwrap();
+    write_drawio(&s).unwrap()
+}
+
+#[test]
+#[ignore = "writes locked, hidden and folded shapes"]
+fn locked_shapes() {
+    write_diagrams("states", states);
+}
+
 /// Filled and empty rings of "zero" ends, on the page and on a colored shape,
 /// and lines too short for both of their ends.
 fn line_ends(_: bool) -> String {
@@ -1116,6 +1143,17 @@ fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
                 }
                 assert_eq!(ui.get_selection().table, 5);
                 shot("lane");
+            }
+            if name == "states" {
+                // The locked step, ready to be unlocked.
+                let x = if rtl { 570. } else { 230. };
+                ui.invoke_pointer(Gesture::Down, x, 132., false);
+                ui.invoke_pointer(Gesture::Up, x, 132., false);
+                assert_eq!(ui.get_selection().locked, 1);
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-{name}-locked-{theme}.png")),
+                );
             }
             if name == "tables" {
                 use rosoom_slint::Command;
