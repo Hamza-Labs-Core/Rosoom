@@ -56,9 +56,11 @@ fn document_xml(s: &str) -> Result<Xml<'_>> {
     Ok(d)
 }
 fn parse_xml(s: &str) -> Result<Xml<'_>> {
+    let weight = weight::weigh(s);
+    ensure!(weight.crowded <= 4096, "too many attributes in one element");
     ensure!(
-        weight::weigh(s).crowded <= 4096,
-        "too many attributes in one element"
+        weight.namespaces <= weight::NAMESPACES,
+        "too many XML namespaces"
     );
     let d = Xml::parse_with_options(
         s,

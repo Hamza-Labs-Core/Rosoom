@@ -59,6 +59,8 @@ pub(super) struct Kept<'b> {
     /// The one shape of a master, or what holds all of them.
     root: NodeId,
     shapes: HashMap<String, NodeId>,
+    /// How wide and high that one shape is.
+    size: [Option<f64>; 2],
     /// The masters that its shapes name.
     pub masters: Vec<String>,
 }
@@ -97,10 +99,15 @@ pub(super) struct Book<'a, 'b> {
 impl<'b> Kept<'b> {
     pub fn new(doc: Xml<'b>) -> Self {
         let node = doc.root_element();
-        let root = {
+        let (root, size) = {
             let mut top = shapes(node);
             let first = top.next().filter(|_| top.next().is_none());
-            first.unwrap_or(node).id()
+            let root = first.unwrap_or(node);
+            let size = ["Width", "Height"].map(|key| {
+                let cell = root.children().find(|n| field(*n, "N") == Some(key))?;
+                number(field(cell, "V")?)
+            });
+            (root.id(), size)
         };
         let shapes = node.descendants().filter(|n| tag(*n) == "Shape");
         let shapes = shapes
@@ -111,6 +118,7 @@ impl<'b> Kept<'b> {
             doc,
             root,
             shapes,
+            size,
             masters,
         }
     }
@@ -203,6 +211,12 @@ impl<'a, 'b> Book<'a, 'b> {
         let kept = self.kept.get(part)?.as_ref().ok()?;
         let rels = self.links.get(part).unwrap_or(self.none);
         Some(Master { kept, rels })
+    }
+
+    /// The size that a shape has from its master.
+    pub fn size(&self, node: Node) -> [Option<f64>; 2] {
+        let master = field(node, "Master").and_then(|id| self.master(id));
+        master.map_or([None; 2], |master| master.kept.size)
     }
 
     /// Everything a shape says, or its master for it.
@@ -330,7 +344,8 @@ impl<'a, 'b> Book<'a, 'b> {
         mode.unwrap_or(2.)
     }
 
-    /// The radius of the corners between straight lines.
+    /// The radius of the corners between straight lines. Like a width it is a
+    /// size in the drawing and not on paper: Visio gives it the unit `DL`.
     pub fn rounding(&self, sheet: &Sheet<'a, 'b>) -> f64 {
         let radius = self.styled(sheet, LINE, "Rounding").and_then(number);
         radius.unwrap_or(0.)
@@ -346,12 +361,14 @@ impl<'a, 'b> Book<'a, 'b> {
     fn lettered(
         &self,
         sheet: &Sheet<'a, 'b>,
-        section: &str,
+        section: &'static str,
         row: u32,
         key: &str,
     ) -> Option<&'a str> {
         let find = |sections: &Sections<'a>, row: u32| {
-            let section = sections.iter().find(|((name, _), _)| *name == section)?.1;
+            // The first one with this name, without a look at the others.
+            let mut found = sections.range((section, 0)..).inspect(|_| looked());
+            let (_, section) = found.next().filter(|((name, _), _)| *name == section)?;
             Some(section.rows.get(&row)?.cells.get(key)?.v)
         };
         let known = |v: &&str| *v != "Themed";
@@ -457,6 +474,16 @@ impl<'a, 'b> Book<'a, 'b> {
             ..Default::default()
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sections that were looked at for the letters and lines of texts.
+    pub(super) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+fn looked() {
+    #[cfg(test)]
+    LOOKED.with(|count| count.set(count.get() + 1));
 }
 
 /// The shapes that a part, a master or a group has at its first level. Some

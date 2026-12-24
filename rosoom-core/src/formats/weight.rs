@@ -12,13 +12,21 @@ pub(super) struct Weight {
     pub crowded: usize,
     /// The most elements inside each other.
     pub depth: usize,
+    /// The most prefixes that are known at one place. The parser copies all of
+    /// them for each element that declares one.
+    pub namespaces: usize,
 }
+
+/// More than any program writes. The rest is not weighed.
+pub(super) const NAMESPACES: usize = 64;
 
 /// Right for XML that can be parsed. Of a damaged one it is right up to the
 /// damage, where the parser stops too.
 pub(super) fn weigh(xml: &str) -> Weight {
     let mut out = Weight::default();
-    let mut open = 0_usize;
+    // The prefixes, and how many of them each open element brought.
+    let mut known: Vec<&str> = vec![];
+    let mut open: Vec<usize> = vec![];
     let mut at = 0;
     let after = |from: usize, end: &str| {
         let rest = xml.get(from..).unwrap_or("");
@@ -30,7 +38,7 @@ pub(super) fn weigh(xml: &str) -> Weight {
         at += found;
         let rest = &xml[at..];
         if rest.starts_with("</") {
-            open = open.saturating_sub(1);
+            known.truncate(known.len() - open.pop().unwrap_or(0));
             at = after(at, ">");
             continue;
         }
@@ -43,14 +51,22 @@ pub(super) fn weigh(xml: &str) -> Weight {
             at = after(at, "?>");
         } else {
             let mut own = 0;
+            let outside = known.len();
             let mut quote = None;
             let mut before = b'<';
-            let end = rest.bytes().position(|c| {
+            let end = rest.bytes().enumerate().position(|(i, c)| {
                 match (quote, c) {
                     (Some(q), _) if q == c => quote = None,
                     (Some(_), _) => {}
                     (None, b'"' | b'\'') => quote = Some(c),
-                    (None, b'=') => own += 1,
+                    (None, b'=') => {
+                        own += 1;
+                        let new = declared(&rest[..i]).filter(|name| !known.contains(name));
+                        known.extend(new);
+                        if known.len() > NAMESPACES {
+                            return true;
+                        }
+                    }
                     (None, b'>') => return true,
                     _ => {}
                 }
@@ -59,12 +75,31 @@ pub(super) fn weigh(xml: &str) -> Weight {
             });
             out.attributes += own;
             out.crowded = out.crowded.max(own);
-            out.depth = out.depth.max(open + 1);
-            open += usize::from(before != b'/');
+            out.depth = out.depth.max(open.len() + 1);
+            out.namespaces = out.namespaces.max(known.len());
+            if known.len() > NAMESPACES {
+                return out;
+            }
+            if before == b'/' {
+                known.truncate(outside);
+            } else {
+                open.push(known.len() - outside);
+            }
             at = end.map_or(xml.len(), |end| at + end + 1);
         }
     }
     out
+}
+
+/// The prefix that an attribute declares, whose name ends here.
+fn declared(before: &str) -> Option<&str> {
+    let end = |c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\'' | '=');
+    let name = before.trim_end().rsplit(end).next()?;
+    let prefix = name.strip_prefix("xmlns")?;
+    if prefix.is_empty() {
+        return Some("");
+    }
+    prefix.strip_prefix(':')
 }
 
 #[cfg(test)]
@@ -94,5 +129,26 @@ mod tests {
         ] {
             weigh(damaged);
         }
+    }
+
+    #[test]
+    fn known_prefixes_are_counted_and_not_declarations() {
+        let mut nested = String::new();
+        for level in 0..100 {
+            let names = (0..256).map(|i| format!(" xmlns:p{level}_{i}='u'"));
+            nested += &format!("<a{}>", names.collect::<String>());
+        }
+        nested += "<a xmlns:q='q'/>";
+        nested += &"</a>".repeat(100);
+        assert!(weigh(&nested).namespaces > NAMESPACES);
+
+        let each = "<b xmlns='u' xmlns:r='r'/>".repeat(10_000);
+        assert_eq!(weigh(&format!("<a>{each}</a>")).namespaces, 2);
+        // The same ones again inside each other.
+        let again = "<b xmlns='u' xmlns:r = \"r\">".repeat(100) + &"</b>".repeat(100);
+        assert_eq!(weigh(&again).namespaces, 2);
+        // They end with their element, and a value is not a name.
+        let after = "<a><b xmlns:x='1'><c xmlns:y='2'/></b><d xmlns:z='3' e=\" xmlns:w='4'\"/></a>";
+        assert_eq!(weigh(after).namespaces, 2);
     }
 }

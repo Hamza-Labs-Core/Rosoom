@@ -36,6 +36,8 @@ const COST: usize = SCENE_LIMIT - 100_000;
 /// things that a page has together with them.
 const BOXES: usize = 2_000;
 const TOP: usize = 9_990;
+/// What one of them takes of the scene, or a little less.
+const BOX_COST: usize = 48;
 const NAMED: usize = 512;
 const REACH: f64 = 100_000.;
 const DPI: f64 = 96.;
@@ -249,7 +251,10 @@ impl Left {
     fn parse<'t>(&mut self, text: &'t str, most: usize) -> Result<(Xml<'t>, usize), Unread> {
         // The part is measured before anything is made of it.
         let weight = weight::weigh(text);
-        if weight.crowded > ATTRIBUTES || weight.depth > 4 * DEPTH {
+        if weight.crowded > ATTRIBUTES
+            || weight.depth > 4 * DEPTH
+            || weight.namespaces > weight::NAMESPACES
+        {
             return Err(Unread::Damaged);
         }
         let nodes = weight.nodes + weight.attributes;
@@ -286,6 +291,8 @@ type Texts<'t> = HashMap<&'t str, OnceCell<String>>;
 struct Shelf<'t> {
     texts: &'t Texts<'t>,
     parts: HashMap<&'t str, Result<Kept<'t>, Unread>>,
+    /// Those whose masters are here too.
+    followed: HashSet<&'t str>,
 }
 impl<'t> Shelf<'t> {
     fn fetch(&mut self, files: &Package, part: &str, left: &mut Left) {
@@ -299,18 +306,27 @@ impl<'t> Shelf<'t> {
         self.parts.insert(name, doc.map(Kept::new));
     }
     /// The masters with these numbers, and those that they name themselves.
-    fn fetch_masters(&mut self, file: &File, mut ids: Vec<String>, left: &mut Left) {
-        let mut seen = HashSet::new();
+    /// Each name counts as work, and those in a part are followed once.
+    fn fetch_masters(
+        &mut self,
+        file: &File,
+        mut ids: Vec<String>,
+        left: &mut Left,
+        work: &mut usize,
+    ) {
         while let Some(id) = ids.pop() {
-            let Some(part) = file.masters.get(id.as_str()).copied() else {
-                continue;
-            };
-            if seen.insert(part) {
+            *work += 1;
+            if let Some(part) = file.masters.get(id.as_str()) {
                 self.fetch(file.files, part, left);
-                if let Some(Ok(kept)) = self.parts.get(part) {
-                    ids.extend(kept.masters.iter().cloned());
-                }
+                ids.extend(self.names(part));
             }
+        }
+    }
+    /// The masters that a part names, the first time that this is asked.
+    fn names(&mut self, part: &str) -> Vec<String> {
+        match self.parts.get_key_value(part) {
+            Some((part, Ok(kept))) if self.followed.insert(part) => kept.masters.clone(),
+            _ => vec![],
         }
     }
 }
@@ -508,6 +524,7 @@ fn draw(d: &mut Document, file: &File, left: &mut Left) -> Result<State> {
     let mut shelf = Shelf {
         texts: &texts,
         parts: HashMap::new(),
+        followed: HashSet::new(),
     };
     let mut count = 0;
     for at in (0..pages.len()).filter(|at| !used.contains(at)) {
@@ -542,12 +559,9 @@ fn draw(d: &mut Document, file: &File, left: &mut Left) -> Result<State> {
             let masters = match &own {
                 Some(Ok(doc)) => sheet::named_masters(doc.root_element()),
                 Some(Err(_)) => vec![],
-                None => match shelf.parts.get(part) {
-                    Some(Ok(kept)) => kept.masters.clone(),
-                    _ => vec![],
-                },
+                None => shelf.names(part),
             };
-            shelf.fetch_masters(file, masters, left);
+            shelf.fetch_masters(file, masters, left, &mut state.work);
             let doc = match &own {
                 Some(Ok(doc)) => Ok(doc),
                 Some(Err(why)) => Err(*why),
@@ -766,7 +780,9 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
                 });
             }
         } else {
-            let (w, h) = (get("Width", 1.), get("Height", 0.5));
+            let [wide, high] = self.book.size(node);
+            let w = get("Width", wide.unwrap_or(1.));
+            let h = get("Height", high.unwrap_or(0.5));
             let map = holder.map.after(Map::placed(
                 (get("PinX", 1.), get("PinY", 1.)),
                 (get("LocPinX", w / 2.), get("LocPinY", h / 2.)),
@@ -780,6 +796,11 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
                 let name = field(node, "NameU").or(field(node, "Name"));
                 self.by_name(name.unwrap_or(""), map, (w, h), None);
             }
+            // A text only when the boxes that can still come have room.
+            if !self.charge(start, SCENE_LIMIT) {
+                return;
+            }
+            let start = self.state.items.len();
             let text = own.iter().find(|n| tag(**n) == "Text");
             let text = text.filter(|_| says("HideText") != "1");
             let text = text.map_or(String::new(), |n| written(*n, 256).0);
@@ -792,6 +813,9 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
                 };
                 self.put(transform, None, Item::Text(label));
             }
+            let boxes = (BOXES - self.state.boxes) * BOX_COST;
+            self.charge(start, SCENE_LIMIT - boxes);
+            return;
         }
         self.charge(start, SCENE_LIMIT);
     }
