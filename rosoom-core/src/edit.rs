@@ -1057,6 +1057,15 @@ impl DiagramSession {
         self.replay(true)
     }
 
+    /// Take back the last two edits together, as one.
+    pub fn join_undo(&mut self) {
+        if self.undo_stack.len() > 1
+            && let Some(last) = self.undo_stack.pop_back()
+        {
+            self.history_bytes = self.history_bytes.saturating_sub(last.approx_bytes);
+        }
+    }
+
     fn replay(&mut self, redo: bool) -> bool {
         let from = if redo {
             &mut self.redo_stack
@@ -3782,7 +3791,8 @@ fn update_label(
         return;
     }
     if let Some(raw) = html.take() {
-        if let Some((markup, parsed)) = crate::label::replace_text(&raw, plain, &new) {
+        if let Some((markup, parsed, dropped)) = crate::label::replace_text(&raw, plain, &new) {
+            *lost |= dropped;
             *html = Some(markup);
             *runs = parsed.into();
         } else {

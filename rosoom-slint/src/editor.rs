@@ -188,6 +188,8 @@ struct Cursor {
     /// The label being dragged, and the one being written.
     held: Option<label::Held>,
     typing: Option<label::Typing>,
+    /// The field of the panel that wrote the label last, and the diagram then.
+    typed: Option<(Field, u64)>,
     connecting: bool,
     link: Option<connect::Link>,
     offer: Option<connect::Offer>,
@@ -1195,7 +1197,20 @@ impl Editor {
         result
     }
 
+    /// An edit from the panel. What is typed into a label is one step to undo.
     fn edit(&mut self, field: Field, value: &str) -> Result<()> {
+        let before = self.session.revision();
+        self.edit_one(field, value)?;
+        if matches!(field, Field::Label | Field::Title | Field::Subtitle) {
+            if self.cursor.typed == Some((field, before)) {
+                self.session.join_undo();
+            }
+            self.cursor.typed = Some((field, self.session.revision()));
+        }
+        Ok(())
+    }
+
+    fn edit_one(&mut self, field: Field, value: &str) -> Result<()> {
         let page = self.page;
         let s = self.selection();
         if field == Field::Outline {

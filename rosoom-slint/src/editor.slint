@@ -1137,7 +1137,7 @@ export component EditorWindow inherits Window {
     }
     pure callback writes-drawio(string) -> bool;
     out property <string> file-hint: root.error != "" ? root.error : root.label-formatting-lost && root.writes-drawio(root.dialog-path)
-        ? (root.rtl ? "ستُحفظ التسميات التي تعذّر الاحتفاظ بتنسيقها كنص عادي، دون تنسيق الكلمات أو الروابط المضمّنة. اختر مسارًا جديدًا." : "Edited labels that could not keep their formatting will be saved as plain text, without inline styles or embedded links. Choose a new path.")
+        ? (root.rtl ? "ستُحفظ بعض التسميات التي عدّلتها دون قوائمها أو جداولها أو خطوطها الفاصلة. اختر مسارًا جديدًا." : "Some labels you edited will be saved without their lists, tables or dividing lines. Choose a new path.")
         : root.simplified
         ? (root.rtl ? "تظهر بعض التفاصيل مبسّطة في المحرّر. يحتفظ الملف بالتفاصيل التي لم تعدّلها." : "Some details look simpler in the editor. The file keeps the details you did not edit.")
         : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
