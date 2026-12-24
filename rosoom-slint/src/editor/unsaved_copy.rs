@@ -213,23 +213,23 @@ fn answer_offer(
     state: &Rc<RefCell<Editor>>,
     answer: crate::RecoveredAnswer,
 ) -> bool {
+    if state.borrow().copies.found.offers.is_empty() {
+        return false;
+    }
+    let restored = answer == crate::RecoveredAnswer::Restore && restore(ui, state);
+    let mut s = state.borrow_mut();
+    if restored {
+        // The others wait for the next start.
+        s.copies.found.offers.clear();
+        return true;
+    }
+    let found = s.copies.found.offers.remove(0);
+    drop(s);
     match answer {
-        crate::RecoveredAnswer::Restore => {
-            let restored = restore(ui, state);
-            if !restored {
-                ui.set_error(unread(ui.get_rtl()).into());
-            }
-            // The others wait for the next start.
-            state.borrow_mut().copies.found.offers.clear();
-            return restored;
-        }
-        crate::RecoveredAnswer::Later => state.borrow_mut().copies.found.offers.clear(),
-        crate::RecoveredAnswer::Delete => {
-            let offers = &mut state.borrow_mut().copies.found.offers;
-            if !offers.is_empty() {
-                offers.remove(0).discard();
-            }
-        }
+        // The copy stays for the next start.
+        crate::RecoveredAnswer::Restore => ui.set_error(unread(ui.get_rtl()).into()),
+        crate::RecoveredAnswer::Later => {}
+        crate::RecoveredAnswer::Delete => found.discard(),
     }
     false
 }
@@ -266,6 +266,7 @@ fn restore(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) -> bool {
     };
     s.copies.stamp = stamp;
     s.copies.missing = missing;
+    s.tell_losses(ui);
     s.copies.recovery = Some(found.adopt());
     ui.set_can_replace(path.as_deref().is_some_and(saving::replaceable));
     drop(s);

@@ -1026,7 +1026,7 @@ export component EditorWindow inherits Window {
     in property <string> offer-name;
     in property <string> offer-when;
     in property <string> offer-note;
-    out property <bool> offer-open: recovered.open;
+    out property <bool> work-offered: recovered.open;
     /// Says what is on offer, in the language that the window has now.
     callback tell-offer();
     callback answer-offer(RecoveredAnswer);
@@ -1133,7 +1133,8 @@ export component EditorWindow inherits Window {
     /// Ask about unsaved changes, for closing or for an update. That comes before
     /// everything that is open in the window.
     public function ask-unsaved(updating: bool) {
-        if recovered.open { recovered.open = false; root.answer-offer(RecoveredAnswer.later); }
+        // Work on offer was not answered. It is on offer again when nothing else is asked.
+        recovered.open = false;
         root.then-do = 0;
         root.dialog-open = false;
         root.link-prompt = "";
@@ -1284,6 +1285,8 @@ export component EditorWindow inherits Window {
     callback copy-version() -> bool;
     in property <bool> simplified;
     in property <bool> label-formatting-lost;
+    /// The file of this work has parts that a new file will not have.
+    in property <bool> parts-lost;
     in-out property <string> default-save-path;
     in-out property <string> default-export-path;
     out property <string> dialog-path;
@@ -1653,7 +1656,10 @@ export component EditorWindow inherits Window {
         }
     }
     pure callback writes-drawio(string) -> bool;
-    out property <string> file-hint: root.error != "" ? root.error : root.label-formatting-lost && root.writes-drawio(root.dialog-path)
+    out property <string> file-hint: root.error != "" ? root.error : root.parts-lost && root.writes-drawio(root.dialog-path)
+        ? (root.rtl ? "لن يحتوي الملف الجديد على أجزاء الملف الأصلي التي لا يعرضها رسوم." : "The new file will not have the parts of the original file that Rosoom does not show.")
+            + (!root.label-formatting-lost ? "" : root.rtl ? "\nستُحفظ بعض التسميات التي عدّلتها دون جزء من تنسيقها." : "\nSome labels you edited will be saved without part of their formatting.")
+        : root.label-formatting-lost && root.writes-drawio(root.dialog-path)
         ? (root.rtl ? "ستُحفظ بعض التسميات التي عدّلتها دون قوائمها أو جداولها أو خطوطها الفاصلة. اختر مسارًا جديدًا." : "Some labels you edited will be saved without their lists, tables or dividing lines. Choose a new path.")
         : root.simplified
         ? (root.rtl ? "تظهر بعض التفاصيل مبسّطة في المحرّر. يحتفظ الملف بالتفاصيل التي لم تعدّلها." : "Some details look simpler in the editor. The file keeps the details you did not edit.")

@@ -128,6 +128,16 @@ fn leave(folder: &Path, note: &str) -> PathBuf {
     copy
 }
 
+/// A copy that can be read, and a newer one that cannot. The newer one is offered first.
+fn leave_two(folder: &Path) {
+    let good = leave(folder, NOTE);
+    std::fs::write(folder.join("1a-1-1.txt"), NOTE).unwrap();
+    std::fs::write(folder.join("1a-1-1.drawio"), b"not a document").unwrap();
+    let good = std::fs::File::options().write(true).open(good).unwrap();
+    let earlier = std::time::SystemTime::now() - Duration::from_secs(3600);
+    good.set_modified(earlier).unwrap();
+}
+
 #[test]
 fn a_copy_is_made_after_a_pause_and_goes_with_a_save_or_a_discard() {
     let dir = tempfile::tempdir().unwrap();
@@ -165,11 +175,11 @@ fn a_copy_is_made_after_a_pause_and_goes_with_a_save_or_a_discard() {
 fn restored_work_is_unsaved_work_of_its_file() {
     let (_dir, file, left) = crashed();
     let ui = window(&left.path(), None);
-    assert!(ui.get_offer_open());
+    assert!(ui.get_work_offered());
     assert_eq!(ui.get_offer_name(), "plan.drawio");
     assert_eq!(ui.get_offer_note(), "");
     press(&ui, Key::Return);
-    assert!(!ui.get_offer_open());
+    assert!(!ui.get_work_offered());
     assert!(ui.get_dirty() && ui.get_can_replace());
     assert_eq!(ui.get_doc_name(), "plan.drawio");
     assert_eq!(ui.get_page(), 1);
@@ -184,7 +194,7 @@ fn restored_work_is_unsaved_work_of_its_file() {
     assert_eq!(shapes(&file), [1, 2]);
     assert!(copies(&left.path()).is_empty());
     let again = window(&left.path(), Some(&file));
-    assert!(!again.get_offer_open());
+    assert!(!again.get_work_offered());
 }
 
 #[test]
@@ -205,23 +215,23 @@ fn later_keeps_the_copy_and_delete_removes_it() {
     let (dir, file, left) = crashed();
     let other = plan(&dir, "other.drawio");
     let ui = window(&left.path(), Some(&other));
-    assert!(!ui.get_offer_open(), "it belongs to another file");
+    assert!(!ui.get_work_offered(), "it belongs to another file");
     drop(ui);
     let ui = window(&left.path(), Some(&file));
-    assert!(ui.get_offer_open() && ui.get_asking());
+    assert!(ui.get_work_offered() && ui.get_asking());
     press(&ui, Key::Escape);
-    assert!(!ui.get_offer_open() && !ui.get_dirty());
+    assert!(!ui.get_work_offered() && !ui.get_dirty());
     assert_eq!(copies(&left.path()).len(), 1);
     wait(10_000);
-    assert!(!ui.get_offer_open(), "it asks once");
+    assert!(!ui.get_work_offered(), "it asks once");
     drop(ui);
 
     let ui = window(&left.path(), None);
-    assert!(ui.get_offer_open());
+    assert!(ui.get_work_offered());
     for key in [Key::Tab, Key::Tab, Key::Return] {
         press(&ui, key);
     }
-    assert!(!ui.get_offer_open() && !ui.get_dirty());
+    assert!(!ui.get_work_offered() && !ui.get_dirty());
     assert!(copies(&left.path()).is_empty());
 }
 
@@ -239,10 +249,42 @@ fn opening_another_file_looks_for_its_copy() {
     wait(1);
     assert_eq!(ui.get_doc_name(), "plan.drawio");
     assert_eq!(copies(&left.path()).len(), 1);
-    assert!(ui.get_offer_open());
+    assert!(ui.get_work_offered());
     press(&ui, Key::Return);
     assert!(ui.get_dirty() && ui.get_page() == 1);
     assert_eq!(shapes(&copies(&left.path())[0]), [1, 2]);
+}
+
+#[test]
+fn after_a_copy_that_cannot_be_read_the_next_one_is_offered() {
+    let folder = Folder::new();
+    leave_two(&folder.path());
+    let ui = window(&folder.path(), None);
+    let first = ui.get_offer_when();
+    press(&ui, Key::Return);
+    let text = ui.get_error();
+    assert!(text.contains("could not be restored"), "{text}");
+    assert!(ui.get_work_offered() && !ui.get_dirty());
+    assert_ne!(ui.get_offer_when(), first);
+    press(&ui, Key::Return);
+    assert!(!ui.get_work_offered() && ui.get_dirty());
+    assert_eq!(copies(&folder.path()).len(), 2, "both are still there");
+}
+
+#[test]
+fn after_later_the_next_copy_is_offered() {
+    let folder = Folder::new();
+    leave_two(&folder.path());
+    let ui = window(&folder.path(), None);
+    let first = ui.get_offer_when();
+    press(&ui, Key::Escape);
+    assert!(ui.get_work_offered() && !ui.get_dirty());
+    assert_ne!(ui.get_offer_when(), first);
+    press(&ui, Key::Escape);
+    assert!(!ui.get_work_offered());
+    wait(10_000);
+    assert!(!ui.get_work_offered(), "it asks once for each");
+    assert_eq!(copies(&folder.path()).len(), 2);
 }
 
 #[test]
@@ -250,7 +292,7 @@ fn only_one_window_offers_a_copy() {
     let (_dir, _file, left) = crashed();
     let first = window(&left.path(), None);
     let second = window(&left.path(), None);
-    assert!(first.get_offer_open() && !second.get_offer_open());
+    assert!(first.get_work_offered() && !second.get_work_offered());
 }
 
 /// The first format. Every later version has to read it.
@@ -259,7 +301,7 @@ fn copies_of_the_first_format_are_read() {
     let folder = Folder::new();
     leave(&folder.path(), NOTE);
     let ui = window(&folder.path(), None);
-    assert!(ui.get_offer_open() && ui.get_offer_name().is_empty());
+    assert!(ui.get_work_offered() && ui.get_offer_name().is_empty());
     let note = ui.get_offer_note();
     assert!(
         note.contains("formatting") && note.contains("does not show"),
@@ -277,6 +319,13 @@ fn copies_of_the_first_format_are_read() {
     press(&ui, Key::Return);
     assert!(ui.get_dirty() && !ui.get_can_replace());
     assert_eq!((ui.get_page(), ui.get_zoom()), (1, 1.5));
+    ui.invoke_save_as();
+    let hint = ui.get_file_hint();
+    assert!(
+        hint.contains("does not show") && hint.contains("formatting"),
+        "{hint}"
+    );
+    ui.set_dialog_open(false);
     ui.invoke_answer_offer(RecoveredAnswer::Restore);
     assert_eq!(ui.get_page(), 1, "there is no other one");
 }
@@ -287,7 +336,7 @@ fn a_copy_from_a_newer_version_stays_as_it_is() {
     let note = NOTE.replace("format 1", "format 99");
     let copy = leave(&folder.path(), &note);
     let ui = window(&folder.path(), None);
-    assert!(!ui.get_offer_open());
+    assert!(!ui.get_work_offered());
     wait(2_000);
     let text = ui.get_error();
     assert!(text.contains("newer version of Rosoom"), "{text}");

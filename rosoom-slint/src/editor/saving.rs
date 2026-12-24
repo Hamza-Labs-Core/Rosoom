@@ -113,6 +113,14 @@ pub(super) fn offer(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
 }
 
 impl Editor {
+    /// What a new file will not have, for the hint below its name.
+    pub(super) fn tell_losses(&self, ui: &EditorWindow) {
+        let missing = self.missing();
+        let formatting = missing.contains(&Loss::Formatting);
+        ui.set_label_formatting_lost(formatting || self.session.lost_label_formatting());
+        ui.set_parts_lost(missing.contains(&Loss::Unshown));
+    }
+
     /// What the next save would lose. The writer keeps everything else.
     fn lost(&self, rtl: bool) -> String {
         let missing = self.missing();

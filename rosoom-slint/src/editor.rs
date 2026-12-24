@@ -698,7 +698,7 @@ impl Editor {
         if self.view.is_some() {
             return self.sync_view(ui);
         }
-        ui.set_label_formatting_lost(self.session.lost_label_formatting());
+        self.tell_losses(ui);
         let target_page = self.page.min(self.session.pages().len() - 1);
         let page = &self.session.pages()[target_page];
         // Compute fit with the candidate dimensions before committing a page switch.
@@ -956,6 +956,7 @@ impl Editor {
         ui.set_nodes(0);
         ui.set_edges(0);
         ui.set_label_formatting_lost(false);
+        ui.set_parts_lost(false);
         ui.set_can_undo(false);
         ui.set_can_redo(false);
         ui.set_dirty(false);
