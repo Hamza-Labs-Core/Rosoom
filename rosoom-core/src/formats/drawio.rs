@@ -756,21 +756,33 @@ fn edge_label(
             .all(|k| val(g, k, 0.).is_ok_and(|v| v > 0.));
     let (tw, th) = crate::arrow::estimate_label_size(&text, font_size);
     // As wide as in the editor, so that it has the same lines.
-    if !sized && stroke.sleek {
+    let usual = if stroke.sleek { "Alexandria" } else { "" };
+    let natural = || {
         let look = TextBox {
             text: text.clone(),
             runs: runs.clone(),
             size: font_size,
-            font: (*st.get("fontFamily").unwrap_or(&"Alexandria")).into(),
+            font: (*st.get("fontFamily").unwrap_or(&usual)).into(),
             bold: st
                 .get("fontStyle")
                 .and_then(|v| v.parse::<u8>().ok())
                 .is_some_and(|v| v & 1 != 0),
             ..Default::default()
         };
-        w = w.max(look.natural_width().max(tw) + 12.0);
+        look.natural_width()
+    };
+    if !sized && stroke.sleek {
+        w = w.max(natural().max(tw) + 12.0);
         h = h.max(th + 8.0);
     } else {
+        // draw.io neither breaks nor cuts such a label. Text is cut at its box.
+        // Measure only what may be too wide.
+        if !sized
+            && st.get("whiteSpace") != Some(&"wrap")
+            && text.chars().count() as f32 * font_size * 1.1 + 12.0 > w
+        {
+            w = w.max(natural() + 12.0);
+        }
         h = h.max(th);
     }
     let bounds = if sized {
