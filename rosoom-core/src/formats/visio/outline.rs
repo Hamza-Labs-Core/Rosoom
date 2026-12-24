@@ -516,7 +516,7 @@ impl<'a> Outline<'a> {
 fn arc_between(from: P, corner: P, to: P, radius: f64) -> Option<(P, P, P, P)> {
     let way = |a: P, b: P| {
         let long = (b.0 - a.0).hypot(b.1 - a.1);
-        (long > TINY).then(|| ((b.0 - a.0) / long, (b.1 - a.1) / long, long))
+        (long > TINY).then_some(((b.0 - a.0) / long, (b.1 - a.1) / long, long))
     };
     let (u, v) = (way(from, corner)?, way(corner, to)?);
     let turn = (u.0 * v.0 + u.1 * v.1).clamp(-1., 1.).acos();
