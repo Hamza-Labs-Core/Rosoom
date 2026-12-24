@@ -11,16 +11,48 @@ pub(crate) mod office;
 pub(crate) mod svg;
 const MAX: usize = 8 * 1024 * 1024;
 pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
+/// How much a diagram may hold.
+pub(crate) struct Room {
+    /// Bytes of the file, and of its pages once they are unpacked.
+    pub file: usize,
+    /// Bytes of it that are no pictures.
+    pub xml: usize,
+    pub nodes: u32,
+    /// On one page, with its layers and the root of them.
+    pub cells: usize,
+    /// All labels together.
+    pub text: usize,
+    pub scene: usize,
+}
+/// For a file from anywhere.
+pub(crate) const USUAL: Room = Room {
+    file: crate::MAX_DOCUMENT_BYTES,
+    xml: XML_LIMIT,
+    nodes: 30_000,
+    cells: crate::edit::MAX_CELLS_PER_PAGE + 2,
+    text: crate::edit::MAX_SESSION_TEXT_BYTES,
+    scene: SCENE_LIMIT,
+};
+/// For a recovery copy. This app wrote it, and a save would have refused to if
+/// it holds more than a file may.
+pub(crate) const WIDE: Room = Room {
+    file: 512 * 1024 * 1024,
+    xml: 512 * 1024 * 1024,
+    nodes: u32::MAX,
+    cells: usize::MAX,
+    text: usize::MAX,
+    scene: usize::MAX,
+};
 fn xml(s: &str) -> Result<Xml<'_>> {
     ensure!(s.len() <= XML_LIMIT, "XML too large");
-    parse_xml(s)
+    parse_xml(s, USUAL.nodes)
 }
-fn document_xml(s: &str) -> Result<Xml<'_>> {
-    if s.len() <= XML_LIMIT {
-        return xml(s);
+fn document_xml<'a>(s: &'a str, room: &Room) -> Result<Xml<'a>> {
+    if s.len() <= room.xml {
+        return parse_xml(s, room.nodes);
     }
-    ensure!(s.len() <= crate::MAX_DOCUMENT_BYTES, crate::FILE_TOO_LARGE);
-    let d = parse_xml(s)?;
+    ensure!(s.len() <= room.file, crate::FILE_TOO_LARGE);
+    let d = parse_xml(s, room.nodes)?;
     ensure!(
         matches!(tag(d.root_element()), "mxfile" | "mxGraphModel"),
         "XML too large"
@@ -48,16 +80,16 @@ fn document_xml(s: &str) -> Result<Xml<'_>> {
         .map(str::len)
         .sum();
     ensure!(
-        s.len().saturating_sub(pictures + compressed) <= XML_LIMIT,
+        s.len().saturating_sub(pictures + compressed) <= room.xml,
         "XML too large"
     );
     Ok(d)
 }
-fn parse_xml(s: &str) -> Result<Xml<'_>> {
+fn parse_xml(s: &str, nodes_limit: u32) -> Result<Xml<'_>> {
     let d = Xml::parse_with_options(
         s,
         roxmltree::ParsingOptions {
-            nodes_limit: 30000,
+            nodes_limit,
             allow_dtd: false,
             ..Default::default()
         },
@@ -231,7 +263,7 @@ pub(crate) fn parse_cached(
         } else {
             std::str::from_utf8(bytes)?
         };
-        let doc = document_xml(s)?;
+        let doc = document_xml(s, &USUAL)?;
         let root = doc.root_element();
         match tag(root) {
             "svg" => {

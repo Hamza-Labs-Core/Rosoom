@@ -14,6 +14,7 @@ pub mod photo;
 pub mod picture;
 mod placeholders;
 mod preserve;
+pub mod recovery;
 mod sections;
 pub mod shapes;
 pub mod templates;

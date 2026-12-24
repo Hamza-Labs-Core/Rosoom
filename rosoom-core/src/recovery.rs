@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MPL-2.0
+//! A copy of a diagram with unsaved changes, for the case that the app does not get to
+//! close. It is a draw.io file, whatever the diagram was opened from.
+//!
+//! A save may refuse: the new file would hold more than one may, or it cannot be put
+//! together with the file it is from. A copy never does for these reasons. It then holds
+//! what the editor holds, and names the rest.
+use crate::{edit::DiagramSession, formats::WIDE, write::write_wide};
+use anyhow::{Result, ensure};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+/// What the opened file has and a copy, or the diagram made from one, has not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Loss {
+    /// Part of the formatting of a label that was edited.
+    Formatting,
+    /// What the file has and Rosoom does not show.
+    Unshown,
+}
+
+impl Loss {
+    const ALL: [Self; 2] = [Self::Formatting, Self::Unshown];
+
+    /// The name in the note beside a copy. It never changes.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Formatting => "formatting",
+            Self::Unshown => "unshown",
+        }
+    }
+
+    /// The loss with this name. One that only another version knows is
+    /// [`Unshown`](Self::Unshown).
+    pub fn named(name: &str) -> Self {
+        let mut known = Self::ALL.into_iter();
+        known
+            .find(|loss| loss.name() == name)
+            .unwrap_or(Self::Unshown)
+    }
+}
+
+/// A copy of unsaved work.
+#[derive(Debug, Clone)]
+pub struct WorkCopy {
+    pub bytes: Vec<u8>,
+    /// It lacks what the opened file has and Rosoom does not show.
+    pub unshown: bool,
+}
+
+/// A mistake in the writer is no reason to lose the work either.
+fn tried<T>(what: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(what)).unwrap_or_else(|_| Err(anyhow::anyhow!("it failed")))
+}
+
+fn cells(session: &DiagramSession) -> usize {
+    let pages = session.pages().iter();
+    pages
+        .map(|p| p.nodes.len() + p.edges.iter().map(|e| 1 + e.labels.len()).sum::<usize>())
+        .sum()
+}
+
+/// Write a copy, and count what is there when it is read again. What nobody can read is no
+/// copy.
+fn readable(session: &DiagramSession, keep: bool) -> Result<(WorkCopy, usize)> {
+    let (xml, unshown) = write_wide(session, keep)?;
+    let bytes = xml.into_bytes();
+    let again = open(&bytes)?;
+    ensure!(
+        again.pages().len() == session.pages().len(),
+        "a page is missing"
+    );
+    Ok((WorkCopy { bytes, unshown }, cells(&again)))
+}
+
+pub fn write(session: &DiagramSession) -> Result<WorkCopy> {
+    let whole = tried(|| readable(session, true));
+    if let Ok((copy, found)) = &whole
+        && *found >= cells(session)
+    {
+        return Ok(copy.clone());
+    }
+    // Without what belongs to the opened file, if that has more of the work.
+    let plain = tried(|| readable(session, false));
+    match (whole, plain) {
+        (Ok(whole), Ok(plain)) if plain.1 > whole.1 => Ok(plain.0),
+        (Ok(whole), _) => Ok(whole.0),
+        (Err(_), plain) => Ok(plain?.0),
+    }
+}
+
+/// Read a copy again. It is our own file, and may hold more than one that a save writes.
+pub fn open(bytes: &[u8]) -> Result<DiagramSession> {
+    DiagramSession::from_drawio_in(bytes, &WIDE)
+}
+
+/// Say what a copy does not have. Empty if it has everything.
+pub fn message(lost: &[Loss], rtl: bool) -> String {
+    let say = |loss: &Loss| match (loss, rtl) {
+        (Loss::Formatting, false) => "A label that was edited has lost part of its formatting.",
+        (Loss::Formatting, true) => "فقدت تسمية عُدّلت جزءًا من تنسيقها.",
+        (Loss::Unshown, false) => {
+            "The copy does not have the parts of the file that Rosoom does not show."
+        }
+        (Loss::Unshown, true) => "ليس في النسخة ما كان في الملف من أجزاء لا يعرضها رسوم.",
+    };
+    lost.iter().map(say).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_loss_has_a_name_of_its_own() {
+        for loss in Loss::ALL {
+            assert_eq!(Loss::named(loss.name()), loss);
+        }
+        assert_eq!(Loss::named("holograms"), Loss::Unshown);
+        assert_eq!(message(&[], true), "");
+        assert_eq!(message(&Loss::ALL, false).lines().count(), 2);
+    }
+
+    const FILE: &str = r#"<mxfile host="x" keep="me"><diagram id="d" name="One"><mxGraphModel grid="1"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="First" style="html=0;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="90" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+
+    #[test]
+    fn a_diagram_can_be_written_without_the_file_it_is_from() {
+        let session = DiagramSession::from_drawio(FILE.as_bytes()).unwrap();
+        let (whole, found) = readable(&session, true).unwrap();
+        let text = String::from_utf8(whole.bytes).unwrap();
+        assert!(!whole.unshown && found == 1);
+        assert!(text.contains("keep=\"me\"") && text.contains("grid=\"1\""));
+
+        let (plain, found) = readable(&session, false).unwrap();
+        let text = String::from_utf8(plain.bytes.clone()).unwrap();
+        assert!(plain.unshown && found == 1 && !text.contains("grid"));
+        let again = open(&plain.bytes).unwrap();
+        let (a, b) = (&session.pages()[0], &again.pages()[0]);
+        assert_eq!(a.name, b.name);
+        assert_eq!(a.nodes[0].label, b.nodes[0].label);
+        assert_eq!(a.nodes[0].bounds, b.nodes[0].bounds);
+
+        // A new diagram has no file that anything could be missing from.
+        let new = DiagramSession::new_blank(800., 600.).unwrap();
+        assert!(!readable(&new, false).unwrap().0.unshown);
+    }
+}

@@ -812,6 +812,9 @@ fn whole_opacity(node: &crate::edit::DiagramNode) -> Option<&str> {
     let whole = crate::edit::style_value(raw, "opacity")?;
     crate::formats::num(whole).is_ok().then_some(raw)
 }
+/// One page, before a save looks at the size of the whole file.
+const PAGE_MOST: usize = crate::formats::WIDE.file;
+
 pub(crate) fn canonical_page(
     page: &crate::edit::DiagramPage,
     p_idx: usize,
@@ -946,7 +949,7 @@ pub(crate) fn canonical_page(
             && !page.origin.contains_node(node.id)
         {
             ensure!(
-                out.len() + pic.style.len() <= crate::MAX_DOCUMENT_BYTES,
+                out.len() + pic.style.len() <= PAGE_MOST,
                 crate::FILE_TOO_LARGE
             );
             let mut own = std::borrow::Cow::Borrowed(&*pic.style);
@@ -1013,7 +1016,7 @@ pub(crate) fn canonical_page(
             crate::edit::split_opacity(&mut style, from);
         }
         ensure!(
-            out.len() + style.len() <= crate::MAX_DOCUMENT_BYTES,
+            out.len() + style.len() <= PAGE_MOST,
             "diagram exceeds expanded page limit"
         );
         escape_xml_attr(&style, &mut escaped);
@@ -1496,6 +1499,38 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     crate::formats::parse_cached(out.as_bytes(), None, &labels)
         .context("serialized .drawio exceeds reader compatibility limits")?;
     Ok(out)
+}
+
+/// The document for a recovery copy, larger than a save makes a file. `keep`
+/// what its file has around the shapes, wherever that is possible. Also says
+/// whether something of it had to go.
+pub(crate) fn write_wide(session: &DiagramSession, keep: bool) -> Result<(String, bool)> {
+    let mut lost = false;
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    let bare = crate::preserve::Around::default();
+    let around = if keep { &session.around } else { &bare };
+    around.open(session.pages().len(), &mut out)?;
+    for (index, page) in session.pages().iter().enumerate() {
+        let mut generated = canonical_page(page, index, true)?;
+        let mut diagram = String::new();
+        if !keep || page.origin.write(&generated, &mut diagram).is_err() {
+            if page.origin.is_some() {
+                lost = true;
+                // Written once more, now that the file has nothing of it.
+                let mut page = page.clone();
+                page.origin = Default::default();
+                generated = canonical_page(&page, index, true)?;
+            }
+            diagram = generated;
+        }
+        out.push_str(&diagram);
+        ensure!(
+            out.len() <= crate::formats::WIDE.file,
+            crate::FILE_TOO_LARGE
+        );
+    }
+    around.close(&mut out);
+    Ok((out, lost || !keep && session.around.is_some()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

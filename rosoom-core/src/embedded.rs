@@ -39,8 +39,9 @@ pub(crate) struct Picture {
     pub fixed: bool,
     pub pose: crate::edit::Pose,
 }
-#[derive(Default)]
 pub(crate) struct Budget {
+    /// The most bytes of all pictures together.
+    most: usize,
     bytes: usize,
     /// Pixels kept for the screen, and those that were read for them.
     pixels: u64,
@@ -148,7 +149,26 @@ fn pixmap(picture: image::RgbaImage, turn: Orientation) -> Result<tiny_skia::Pix
         .context(INVALID)
 }
 
+impl Default for Budget {
+    fn default() -> Self {
+        Self::of(crate::MAX_DOCUMENT_BYTES)
+    }
+}
 impl Budget {
+    pub fn of(most: usize) -> Self {
+        Self {
+            most,
+            bytes: 0,
+            pixels: 0,
+            decoded: 0,
+            count: 0,
+        }
+    }
+    /// The file is a recovery copy. It has the pictures that the window had,
+    /// however many those became.
+    fn wide(&self) -> bool {
+        self.most > crate::MAX_DOCUMENT_BYTES
+    }
     fn decode(&mut self, url: &str, tail: &str) -> Result<Content> {
         if !url.starts_with("data:") {
             ensure!(url.len() <= 4096, LIMIT);
@@ -184,7 +204,7 @@ impl Budget {
             LIMIT
         );
         ensure!(
-            self.bytes + payload.len() <= crate::MAX_DOCUMENT_BYTES && self.count < 1024,
+            self.bytes + payload.len() <= self.most && (self.count < 1024 || self.wide()),
             LIMIT
         );
         self.bytes += payload.len();
@@ -199,7 +219,7 @@ impl Budget {
                 crate::cloud::read_svg(&bytes).context(UNSAFE)?,
             ));
         }
-        ensure!(self.decoded < READ_PIXELS, LIMIT);
+        ensure!(self.decoded < READ_PIXELS || self.wide(), LIMIT);
         let original = raster(mime, &bytes)?;
         let (w, h) = (original.width(), original.height());
         self.decoded += u64::from(w) * u64::from(h);
