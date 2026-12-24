@@ -721,6 +721,12 @@ fn a_line_to_a_folded_lane_gets_a_route_of_its_own() {
             let place = Box2::new(x, 107. + 120. * i, 140., 50.);
             steps.push(s.add_node(0, NodeKind::RoundedRect, place, step).unwrap());
         }
+        // One more in the last lane.
+        let place = Box2::new(if rtl { 500. } else { 160. }, 347., 140., 50.);
+        steps.push(
+            s.add_node(0, NodeKind::RoundedRect, place, "Check")
+                .unwrap(),
+        );
         for w in steps.windows(2) {
             let from = Terminal::Node(w[0], Port::South);
             let to = Terminal::Node(w[1], Port::North);
@@ -735,11 +741,19 @@ fn a_line_to_a_folded_lane_gets_a_route_of_its_own() {
             let page = &s.pages()[0];
             page.route(page.edges[i].id).unwrap().points
         };
-        let before = [path(&s, 0), path(&s, 1)];
+        let written = |s: &DiagramSession| {
+            let xml = write_drawio(s).unwrap();
+            let lines = xml.split("<mxCell ").filter(|c| c.contains(" edge="));
+            lines.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let before = [path(&s, 0), path(&s, 1), path(&s, 2)];
+        let saved = written(&s);
+        assert_eq!(saved.len(), 3);
         let last = s.pages()[0].edges[1].id;
         assert!(!s.pages()[0].grips(last).is_empty());
         s.fold(0, lanes[2], true).unwrap();
         assert_eq!(path(&s, 0), before[0]);
+        assert_eq!(written(&s), saved, "the bends wait in the file");
         for s in [&s, &open(&write_drawio(&s).unwrap())] {
             let (pack, lane) = (node(s, "Pack").bounds, node(s, "Shipping").bounds);
             let path = path(s, 1);
@@ -757,9 +771,41 @@ fn a_line_to_a_folded_lane_gets_a_route_of_its_own() {
             assert!((end.0 - to.0).abs() < 0.1 && end.1 < to.1, "{path:?}");
             let line = s.pages()[0].edges[1].id;
             assert!(s.pages()[0].grips(line).is_empty());
+            // The line between two steps of the lane is not seen.
+            assert!(s.pages()[0].route(s.pages()[0].edges[2].id).is_none());
         }
         s.fold(0, lanes[2], false).unwrap();
-        assert_eq!([path(&s, 0), path(&s, 1)], before);
+        assert_eq!([path(&s, 0), path(&s, 1), path(&s, 2)], before);
+    }
+}
+
+/// Bends that somebody made stay, as in draw.io, also with an old mark of
+/// Rosoom's. The file keeps every line as it was.
+#[test]
+fn only_a_route_of_its_own_changes_for_a_folded_lane() {
+    for (mark, own) in [
+        ("", false),
+        ("rosoomRoute=150,205,300,205;", false),
+        ("rosoomRoute=150,205.3,500.5,205.3;", true),
+    ] {
+        let line = format!(
+            r#"<mxCell id="bent" style="edgeStyle=orthogonalEdgeStyle;html=0;exitX=0.5;exitY=1;entryX=0.5;entryY=0;{mark}" edge="1" parent="1" source="step" target="last"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="150" y="205.25"/><mxPoint x="500.5" y="205.25"/></Array></mxGeometry></mxCell>"#
+        );
+        let mut s = pool(&[
+            shape("step", "one", "", "", [60, 40, 100, 60]),
+            shape("last", "two", "", "", [410, 40, 100, 60]),
+            line.clone(),
+        ]);
+        let two = id(&s, "two");
+        s.fold(0, two, true).unwrap();
+        let page = &s.pages()[0];
+        let points = page.route(page.edges[0].id).unwrap().points;
+        let right = points.iter().fold(0f32, |x, p| x.max(p.0));
+        // The middle of the lane is at 340.
+        assert_eq!(right < 342., own, "{mark} {points:?}");
+        assert!(own || right > 490., "{mark} {points:?}");
+        let saved = write_drawio(&s).unwrap();
+        assert!(saved.contains(&line), "{mark}\n{saved}");
     }
 }
 

@@ -1041,6 +1041,14 @@ fn states(ar: bool) -> String {
 #[ignore = "writes locked, hidden and folded shapes"]
 fn locked_shapes() {
     write_diagrams("states", states);
+    // The fonts are there now. Folded, no label gets too close to a line or runs
+    // out of its shape.
+    for ar in [false, true] {
+        let doc =
+            |xml: String| rosoom_core::edit::DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let issues = [process(ar), states(ar)].map(|xml| labels::label_issues(&doc(xml)));
+        assert!(issues.iter().all(Vec::is_empty), "{issues:#?}");
+    }
 }
 
 /// Filled and empty rings of "zero" ends, on the page and on a colored shape,

@@ -710,6 +710,7 @@ pub(crate) struct Scene<'a> {
     lanes: HashSet<u64>,
     /// The shapes that hold others, by their place on the page.
     holders: Vec<usize>,
+    hidden: super::state::Hidden,
 }
 
 impl<'a> Scene<'a> {
@@ -778,6 +779,7 @@ impl<'a> Scene<'a> {
                 })
                 .map(|(i, _)| i)
                 .collect(),
+            hidden,
         }
     }
 
@@ -1086,7 +1088,16 @@ impl<'a> Scene<'a> {
     }
 
     /// Does the drawn line of a connector run through a shape that moved here?
+    /// One to a hidden shape waits with its bends until that is seen.
     pub(super) fn disturbed(&self, edge: &DiagramEdge) -> bool {
+        let ends = [edge.from_node, edge.to_node];
+        if ends
+            .iter()
+            .flatten()
+            .any(|(id, _)| self.hidden.contains(id))
+        {
+            return false;
+        }
         // Most lines are nowhere near. Their course cannot leave this box.
         let mut reach: Option<Box2> = None;
         for b in [edge.from_node, edge.to_node]
