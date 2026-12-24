@@ -1427,6 +1427,11 @@ fn model(
 
     for c in cells.filter(|n| field(*n, "edge") == Some("1")) {
         let st = edge_style(field(c, "style").unwrap_or(""));
+        // Points of a line in a container count from the corner of that one.
+        let (dx, dy) = cell_id(c)
+            .and_then(|id| offsets.get(id))
+            .copied()
+            .unwrap_or_default();
         let resolve_end = |key: &str, x_key: &str, y_key: &str| -> Result<Endpoint> {
             if let Some(id) = field(c, key)
                 && let Some(&b) = boxes.get(id)
@@ -1455,7 +1460,8 @@ fn model(
                 .descendants()
                 .find(|n| field(*n, "as") == Some(&attr))
                 .context("missing endpoint")?;
-            Ok(((val(pt, "x", 0.)?, val(pt, "y", 0.)?), None, true, None))
+            let at = (dx + val(pt, "x", 0.)?, dy + val(pt, "y", 0.)?);
+            Ok((at, None, true, None))
         };
         let (Ok(src), Ok(dst)) = (
             resolve_end("source", "exitX", "exitY"),
@@ -1469,7 +1475,7 @@ fn model(
             .filter(|n| tag(*n) == "mxPoint" && field(*n, "as").is_none())
         {
             if let (Ok(x), Ok(y)) = (val(pt, "x", 0.), val(pt, "y", 0.)) {
-                waypoints.push((x, y))
+                waypoints.push((dx + x, dy + y))
             }
         }
         let mut stroke = edge_stroke(&st);
