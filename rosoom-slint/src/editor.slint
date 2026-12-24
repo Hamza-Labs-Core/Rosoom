@@ -1521,11 +1521,13 @@ export component EditorWindow inherits Window {
     public function toggle-rail() { root.rail-open = !root.rail-open; }
     public function toggle-inspector() { if !root.view-only && !root.update-installing && root.flush() { root.inspector-open = !root.inspector-open; } }
     public function focus-editor() {
+        // The drawing rests behind the print window.
+        if PrintState.open { return; }
         if root.save-warning != "" { save-dialog.take-focus(); }
         else if !root.update-installing { keys.focus(); }
     }
     public function focus-update-banner() -> bool {
-        if !update-banner.shown || root.save-warning != "" || root.dialog-open || root.confirm-close || root.update-installing || root.has-inline-focus || root.has-composition { return false; }
+        if PrintState.open || !update-banner.shown || root.save-warning != "" || root.dialog-open || root.confirm-close || root.update-installing || root.has-inline-focus || root.has-composition { return false; }
         banner-scope.focus();
         return true;
     }

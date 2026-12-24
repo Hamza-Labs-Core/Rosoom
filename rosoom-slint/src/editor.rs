@@ -2336,6 +2336,7 @@ fn editor_internal(
     let installing = Arc::new(AtomicBool::new(false));
     let guards = {
         let (file, unsaved, dragging) = (state.clone(), state.clone(), state.clone());
+        let window = ui.as_weak();
         crate::update::HostGuards {
             current_file: Box::new(move || file.borrow().current_file.clone()),
             has_unsaved_changes: Box::new(move || {
@@ -2345,7 +2346,10 @@ fn editor_internal(
                     || s.cursor.typing.is_some()
                     || s.crop_is_new()
             }),
-            is_dragging: Box::new(move || dragging.borrow().cursor.drag.is_some()),
+            is_busy: Box::new(move || {
+                let printing = window.upgrade().is_some_and(|ui| print_window::busy(&ui));
+                printing || dragging.borrow().cursor.drag.is_some()
+            }),
         }
     };
     let update_handle = match custom_updater {

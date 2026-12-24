@@ -110,7 +110,7 @@ fn a_page_is_the_drawing_on_screen() {
         let job = build(&paper, &setup);
         assert_eq!(job.sheets.len(), 1);
         let pdf = Preview::open(Arc::new(job.pdf.clone())).unwrap();
-        let printed = pdf.page(0, 96. / 72., &Cancel::default()).unwrap();
+        let printed = pdf.page(0, 100. / 72., &Cancel::default()).unwrap();
         let (w, h) = (printed.width, printed.height);
         let options = PictureOptions {
             target: Background::White,
@@ -398,9 +398,14 @@ fn ctrl_p_prints_and_saves() {
     });
     // Typing goes to the window and not into the drawing, and a file that is
     // dropped there does not change the drawing below.
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: "x".into() });
-    assert!(!ui.get_dirty());
+    // The drawing rests, also when something hands it the keyboard.
+    for _ in 0..2 {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: "x".into() });
+        assert!(!ui.get_dirty());
+        ui.invoke_focus_editor();
+        assert!(!ui.invoke_focus_update_banner());
+    }
     assert!(!ui.invoke_takes_files());
     ui.invoke_open_dropped("other.drawio".into());
     assert!(ui.get_dropped_file().is_empty());

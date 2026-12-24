@@ -65,7 +65,7 @@ Exporting is not saving. If your diagram had unsaved changes, they are still uns
 1. Press <kbd>Ctrl+P</kbd>, click **Print** on the toolbar, or choose **File** > **Print**.
 2. Look at the sheets. They are the sheets that will come out.
 3. If the diagram has more than one page, choose **This page** or **All pages**.
-4. Under **Fit to**, choose **One sheet**, or up to **4 sheets across** to make a poster. **Overlap for gluing** repeats a strip at the edges, so the sheets are easy to join.
+4. Under **Fit to**, choose **One sheet**, or up to **4 sheets across** to make a poster. **Overlap for gluing** repeats a strip at the edges, so the sheets are easy to join. **Scale** goes with one sheet: **Fit to page** makes a large drawing smaller and leaves a small one as it is, **Actual size** uses the size of the page in the diagram, and **Custom** takes a percentage. A poster sets the scale itself.
 5. Choose the printer, copies, paper, margins, sides and color.
 6. Click **Print**, or click **Save as PDF** and choose a name.
 
@@ -73,6 +73,8 @@ The PDF keeps the text, so you can search and copy it, in Arabic too. Text insid
 
 Limits of printing:
 
+- A page that cannot be drawn is left out of **All pages**, and the window says so.
+- The sheets of a poster have no numbers and no cutting marks.
 - On Windows, each page goes to the printer as a picture of up to 600 dots per inch. A PDF you save keeps the text as text.
 - On macOS and Linux, a print job uses one paper size: that of the first page, or the usual paper of the printer if it does not have that size. A larger page becomes smaller to fit.
 - The PDF has no accessibility tags. A screen reader can read its words, but does not learn what is a shape and what is a line between shapes.

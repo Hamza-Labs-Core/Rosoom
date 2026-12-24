@@ -21,8 +21,9 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Points in one pixel of a drawing at 100%.
-const POINTS: f32 = 0.75;
+/// Points in one unit of a drawing at 100%: a drawing counts 100 units to an
+/// inch of its paper, so A4 is 827 x 1169.
+const POINTS: f32 = 0.72;
 /// The edge of a chosen paper, 10 mm, which most printers cannot print on.
 const EDGE: f32 = 28.35;
 /// What neighbours of a poster share when they are glued together, 10 mm.
@@ -53,7 +54,8 @@ struct Drawing {
 
 /// The drawing as it was when the print window opened.
 pub struct Paper {
-    drawings: Vec<Drawing>,
+    /// `None` is a page that cannot be drawn. The others still can.
+    drawings: Vec<Option<Drawing>>,
     current: usize,
     title: String,
     paper: Sized,
@@ -74,12 +76,13 @@ impl Paper {
         let drawings = (0..session.pages().len())
             .map(|index| {
                 let p = &*session.shown_page(index);
-                Ok(Drawing {
-                    page: Arc::new(p.lower_with_frame_ink(Some(options.frame_ink(p)))?),
+                let page = p.lower_with_frame_ink(Some(options.frame_ink(p))).ok()?;
+                Some(Drawing {
+                    page: Arc::new(page),
                     area: p.picture_bounds(),
                 })
             })
-            .collect::<anyhow::Result<Vec<_>>>()?;
+            .collect();
         Self::of(drawings, current, title)
     }
 
@@ -90,30 +93,36 @@ impl Paper {
         title: impl Into<String>,
     ) -> anyhow::Result<Self> {
         use_fonts()?;
-        let drawings = pages.iter().map(|page| Drawing {
-            area: Box2::new(0., 0., page.width, page.height),
-            page: page.clone(),
+        let drawings = pages.iter().map(|page| {
+            Some(Drawing {
+                area: Box2::new(0., 0., page.width, page.height),
+                page: page.clone(),
+            })
         });
         Self::of(drawings.collect(), current, title)
     }
 
     fn of(
-        mut drawings: Vec<Drawing>,
+        mut drawings: Vec<Option<Drawing>>,
         current: usize,
         title: impl Into<String>,
     ) -> anyhow::Result<Self> {
-        for d in &mut drawings {
-            let a = &mut d.area;
-            anyhow::ensure!(
-                [a.x, a.y, a.w, a.h].iter().all(|v| v.is_finite()),
-                "page bounds"
-            );
-            (a.w, a.h) = (a.w.max(1.), a.h.max(1.));
+        for drawing in &mut drawings {
+            let Some(a) = drawing.as_mut().map(|d| &mut d.area) else {
+                continue;
+            };
+            if [a.x, a.y, a.w, a.h].iter().all(|v| v.is_finite()) {
+                (a.w, a.h) = (a.w.max(1.), a.h.max(1.));
+            } else {
+                *drawing = None;
+            }
         }
         let current = current.min(drawings.len().saturating_sub(1));
-        // Drawings count 100 units to an inch of their paper.
-        let page = &drawings.get(current).context("no page")?.page;
-        let paper = Sized::matching(page.width * 0.72, page.height * 0.72);
+        let shown = drawings.get(current).context("no page")?.as_ref();
+        let paper = shown.and_then(|d| {
+            let page = &d.page;
+            Sized::matching(page.width * POINTS, page.height * POINTS)
+        });
         Ok(Self {
             drawings,
             current,
@@ -143,6 +152,7 @@ impl Paper {
                 ("4 sheets across", "4 أوراق عرضًا"),
             ],
         });
+        config.fits = Some("sheets");
         config.extras.push(Extra {
             id: "overlap",
             label: ("Overlap for gluing", "تداخل للصق الأوراق"),
@@ -164,7 +174,7 @@ impl Paper {
             }
         }
         let mut votes = 0;
-        for drawing in &self.drawings {
+        for drawing in self.drawings.iter().flatten() {
             count(&drawing.page.items, &mut votes);
         }
         votes > 0
@@ -176,7 +186,7 @@ struct Leaf {
     drawing: usize,
     /// The sheet in points.
     size: (f32, f32),
-    /// Points in one pixel of the drawing.
+    /// Points in one unit of the drawing.
     scale: f32,
     /// The part shown, and where its corner lies on the sheet.
     view: Box2,
@@ -217,7 +227,17 @@ fn cut(area: Box2, drawing: usize, setup: &Setup) -> Vec<Leaf> {
     let layouts = match setup.orientation {
         Orientation::Portrait => vec![upright],
         Orientation::Landscape => vec![lying],
+        // Where both are as good, the paper lies as the drawing does.
+        Orientation::Document if whole.0 > whole.1 => vec![lying, upright],
         Orientation::Document => vec![upright, lying],
+    };
+    // The size that was asked for, if one was.
+    let asked = match setup.scale {
+        Scale::Actual => Some(1.),
+        Scale::Percent(p) => {
+            Some(f32::from(p.clamp(*Scale::RANGE.start(), *Scale::RANGE.end())) / 100.)
+        }
+        _ => None,
     };
     struct Grid {
         size: (f32, f32),
@@ -232,18 +252,22 @@ fn cut(area: Box2, drawing: usize, setup: &Setup) -> Vec<Leaf> {
         if m[1] + m[3] > size.0 * 0.8 || m[0] + m[2] > size.1 * 0.8 {
             m = [EDGE / 2.; 4];
         }
+        // A drawing that fills its paper has its margins in itself: cutting it
+        // up for ours would make four sheets of one.
+        let fills = |s: f32| whole.0 * s <= size.0 + 1. && whole.1 * s <= size.1 + 1.;
+        if margins.is_none() && asked.is_some_and(fills) {
+            m = [0.; 4];
+        }
         let room = (size.0 - m[1] - m[3], size.1 - m[0] - m[2]);
         let step = (
             (room.0 - overlap).max(room.0 / 2.),
             (room.1 - overlap).max(room.1 / 2.),
         );
-        let scale = match setup.scale {
-            Scale::Actual => 1.,
-            Scale::Percent(p) => {
-                f32::from(p.clamp(*Scale::RANGE.start(), *Scale::RANGE.end())) / 100.
-            }
-            _ if across > 1. => (room.0 + step.0 * (across - 1.)) / whole.0,
-            _ => (room.0 / whole.0).min(room.1 / whole.1),
+        let scale = match asked {
+            Some(scale) => scale,
+            None if across > 1. => (room.0 + step.0 * (across - 1.)) / whole.0,
+            // A small drawing stays small; only a poster is made larger.
+            None => (room.0 / whole.0).min(room.1 / whole.1).min(1.),
         };
         let sheets = |length: f32, room: f32, step: f32| {
             // A hair over the edge is rounding, not another sheet.
@@ -296,8 +320,17 @@ fn cut(area: Box2, drawing: usize, setup: &Setup) -> Vec<Leaf> {
                 view: Box2::new(
                     area.x + x,
                     area.y + y,
-                    (room.0 / g.scale).min(area.w - x),
-                    (room.1 / g.scale).min(area.h - y),
+                    // One sheet shows all, also what is a hair over its edge.
+                    if g.count.0 == 1 {
+                        area.w
+                    } else {
+                        (room.0 / g.scale).min(area.w - x)
+                    },
+                    if g.count.1 == 1 {
+                        area.h
+                    } else {
+                        (room.1 / g.scale).min(area.h - y)
+                    },
                 ),
                 at,
             });
@@ -309,6 +342,8 @@ fn cut(area: Box2, drawing: usize, setup: &Setup) -> Vec<Leaf> {
 struct Leaves<'a> {
     paper: &'a Paper,
     leaves: Vec<Leaf>,
+    /// Other pages come too, which one that cannot be drawn does not stop.
+    several: bool,
     partial: Cell<bool>,
 }
 
@@ -323,7 +358,9 @@ impl Pages for Leaves<'_> {
 
     fn draw(&self, page: usize, canvas: &mut Canvas<'_>, cancel: &Cancel) -> Result<()> {
         let leaf = &self.leaves[page];
-        let page = &self.paper.drawings[leaf.drawing].page;
+        let Some(Drawing { page, .. }) = &self.paper.drawings[leaf.drawing] else {
+            return Err(Error::Document("a page that cannot be drawn".into()));
+        };
         let (s, v) = (leaf.scale, leaf.view);
         canvas.push_transform([s, 0., 0., s, leaf.at.0 - v.x * s, leaf.at.1 - v.y * s]);
         canvas.push_clip_rect(v.x, v.y, v.w, v.h);
@@ -346,7 +383,11 @@ impl Pages for Leaves<'_> {
         canvas.pop();
         canvas.pop();
         cancel.check()?;
-        let partial = drawn.map_err(|error| Error::Document(format!("{error:#}")))?;
+        let partial = match drawn {
+            Ok(partial) => partial,
+            Err(_) if self.several => true,
+            Err(error) => return Err(Error::Document(format!("{error:#}"))),
+        };
         self.partial.set(self.partial.get() | partial);
         Ok(())
     }
@@ -356,8 +397,9 @@ impl Pages for Leaves<'_> {
         let mut last = None;
         for (page, leaf) in self.leaves.iter().enumerate() {
             if last.replace(leaf.drawing) != Some(leaf.drawing) {
+                let drawing = self.paper.drawings[leaf.drawing].as_ref();
                 marks.push(Bookmark {
-                    title: self.paper.drawings[leaf.drawing].page.name.clone(),
+                    title: drawing.map_or_else(String::new, |d| d.page.name.clone()),
                     level: 1,
                     page,
                     top: 0.,
@@ -376,14 +418,22 @@ impl Source for Paper {
         } else {
             self.current..self.current + 1
         };
-        let mut leaves = Vec::new();
+        let several = chosen.len() > 1;
+        let (mut leaves, mut missing) = (Vec::new(), 0);
         for index in chosen {
             cancel.check()?;
-            let sheets = cut(self.drawings[index].area, index, setup);
+            let Some(drawing) = &self.drawings[index] else {
+                missing += 1;
+                continue;
+            };
+            let sheets = cut(drawing.area, index, setup);
             if sheets.is_empty() || leaves.len() + sheets.len() > SHEETS {
                 return Err(Error::TooManyPages);
             }
             leaves.extend(sheets);
+        }
+        if leaves.is_empty() {
+            return Err(Error::Document("no page can be drawn".into()));
         }
         let rtl = self.arabic();
         let info = Info {
@@ -395,6 +445,7 @@ impl Source for Paper {
         let pages = Leaves {
             paper: self,
             leaves,
+            several,
             partial: Cell::new(false),
         };
         // The sheets have their size and margins already.
@@ -403,9 +454,26 @@ impl Source for Paper {
             ..Setup::default()
         };
         let mut printout = compose(&info, &pages, &whole, cancel)?;
-        printout.partial |= pages.partial.get();
+        printout.partial |= pages.partial.get() || missing > 0;
+        printout.notes.extend(left_out(missing));
         Ok(printout)
     }
+}
+
+/// Says that pages are missing, in English and Arabic.
+fn left_out(pages: usize) -> Option<(String, String)> {
+    let english = match pages {
+        0 => return None,
+        1 => "One page is left out.".into(),
+        n => format!("{n} pages are left out."),
+    };
+    let arabic = match (pages, pages % 100) {
+        (1, _) => "تُركت صفحة واحدة.".into(),
+        (2, _) => "تُركت صفحتان.".into(),
+        (n, 3..=10) => format!("تُركت {n} صفحات."),
+        (n, _) => format!("تُركت {n} صفحة."),
+    };
+    Some((english, arabic))
 }
 
 /// A page drawn on a sheet of the PDF.
@@ -606,8 +674,78 @@ mod tests {
         let area = Box2::new(-10., -10., 400., 200.);
         let mut s = Setup::default();
         let leaf = &whole(area, &s)[0];
-        assert_eq!((leaf.size, leaf.at), ((300., 150.), (0., 0.)));
+        assert_eq!((leaf.size, leaf.at), ((288., 144.), (0., 0.)));
         s.margins = Margins::Narrow;
-        assert_eq!(whole(area, &s)[0].size, (372., 222.));
+        assert_eq!(whole(area, &s)[0].size, (360., 216.));
+    }
+
+    #[test]
+    fn a_drawing_that_fills_its_paper_is_one_sheet() {
+        let full = Box2::new(0., 0., 827., 1169.);
+        for area in [full, Box2::new(0., 0., 1169., 827.)] {
+            for scale in [Scale::Actual, Scale::Percent(100), Scale::Fit] {
+                let mut s = setup(1);
+                s.scale = scale;
+                let leaves = cut(area, 0, &s);
+                assert_eq!(leaves.len(), 1, "{scale:?}");
+                let leaf = &leaves[0];
+                assert_eq!(leaf.size.0 > leaf.size.1, area.w > area.h);
+                assert_eq!((leaf.view.w, leaf.view.h), (area.w, area.h));
+                assert!(leaf.at.0 + area.w * leaf.scale <= leaf.size.0 + 1.);
+                assert!(leaf.at.1 + area.h * leaf.scale <= leaf.size.1 + 1.);
+                assert_eq!(scale == Scale::Fit, leaf.scale < POINTS);
+            }
+        }
+        // Margins that were asked for are kept.
+        let mut s = setup(1);
+        (s.scale, s.margins) = (Scale::Actual, Margins::Normal);
+        assert!(whole(full, &s).len() > 1);
+    }
+
+    #[test]
+    fn a_small_drawing_stays_small() {
+        let small = Box2::new(10., 10., 200., 100.);
+        let leaf = &whole(small, &setup(1))[0];
+        assert_eq!(leaf.scale, POINTS);
+        assert!(leaf.size.0 > leaf.size.1, "the paper lies as the drawing");
+        let (left, right) = (leaf.at.0, leaf.at.0 + 200. * leaf.scale);
+        assert!((left - (leaf.size.0 - right)).abs() < 0.1, "in the middle");
+        // A poster is large.
+        assert!(whole(small, &setup(2))[0].scale > 4. * POINTS);
+        let mut half_more = setup(1);
+        half_more.scale = Scale::Percent(150);
+        assert!((whole(small, &half_more)[0].scale - 1.5 * POINTS).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_drawn_does_not_stop_the_others() {
+        use_fonts().unwrap();
+        let drawing = |w, h| {
+            Some(Drawing {
+                page: Arc::new(Page::new("Page", w, h)),
+                area: Box2::new(0., 0., w, h),
+            })
+        };
+        let build = |current, what| {
+            let bad = drawing(f32::NAN, 10.);
+            let pages = vec![drawing(827., 1169.), None, bad, drawing(850., 1100.)];
+            let paper = Paper::of(pages, current, "Plan").unwrap();
+            let mut setup = paper.config(false).setup;
+            setup.options.insert("what", what);
+            let job = paper.build(&setup, &Cancel::default());
+            (paper.paper, job)
+        };
+        let (paper, job) = build(0, 0);
+        let job = job.unwrap();
+        assert_eq!(
+            (paper, job.sheets.len(), job.partial),
+            (Sized::A4, 1, false)
+        );
+        assert!(job.notes.is_empty());
+        assert_eq!(build(3, 0).0, Sized::Letter);
+        assert!(matches!(build(1, 0).1, Err(Error::Document(_))));
+        let all = build(1, 1).1.unwrap();
+        assert_eq!((all.sheets.len(), all.partial), (2, true));
+        assert_eq!(all.notes[0].0, "2 pages are left out.");
     }
 }
