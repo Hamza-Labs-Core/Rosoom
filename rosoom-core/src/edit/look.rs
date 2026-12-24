@@ -180,9 +180,7 @@ impl DiagramSession {
         kind: RouteKind,
     ) -> Option<DiagramEdge> {
         let mut edge = self.pages.get(page)?.draft(layer, from, to, kind);
-        if let Some(look) = &self.look {
-            edge.wear(look);
-        }
+        self.dress_line(&mut edge);
         Some(edge)
     }
 
