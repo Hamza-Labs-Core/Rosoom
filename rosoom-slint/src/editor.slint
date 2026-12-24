@@ -37,7 +37,7 @@ export struct LineView { commands: string, box: BoxView }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
     multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
-    dark-preview:bool, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
+    dark-preview:bool, dark-white:color, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
     // 0 straight, 1 right-angled, 2 curved.
     route:int, rounded:bool, jumps:bool, bent:bool,
     // The number of selected connectors. What differs between them is blank or -1.
@@ -312,7 +312,7 @@ component Inspector inherits Rectangle {
             if !root.item.edge && !root.item.multiple && !root.item.text-box: VerticalLayout {
                 padding: 12px; spacing: 8px;
                 Caption { text: root.item.dark-preview ? (Tokens.rtl ? "التعبئة · أبيض في الملف" : "Fill · white in file") : Tokens.rtl ? "التعبئة" : "Fill"; accessible-role: none; }
-                Swatches { fill-row: true; dark-preview:root.item.dark-preview; enabled: !root.frozen; selected: root.item.fill; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.fill,c); } } }
+                Swatches { fill-row: true; dark-preview:root.item.dark-preview; dark-white:root.item.dark-white; enabled: !root.frozen; selected: root.item.fill; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.fill,c); } } }
             }
             if root.item.letters: Rule {}
             Rectangle {
@@ -582,6 +582,9 @@ export component EditorWindow inherits Window {
     /// file keeps its real colours.
     in-out property <bool> page-white;
     out property <bool> page-dark: root.dark && !root.page-white;
+    /// The dark page chosen in Settings by its number, and its color.
+    in property <int> dark-page: 1;
+    in property <color> dark-paper;
     /// The page has a background of its own.
     in property <bool> page-own-look;
     in property <[bool]> installed;
@@ -1990,7 +1993,7 @@ export component EditorWindow inherits Window {
                                 x: root.origin(parent.width,self.width / root.pixel,root.pan-x) * root.pixel;
                                 y: root.origin(parent.height,self.height / root.pixel,root.pan-y) * root.pixel;
                                 width: max(1,round(root.doc-width * root.raster-scale)) * root.pixel; height: max(1,round(root.doc-height * root.raster-scale)) * root.pixel;
-                                background: root.dark && root.page-white ? white : transparent;
+                                background: !root.dark || root.page-own-look && !root.page-white ? transparent : root.page-white ? white : root.dark-paper;
                                 clip: true;
                                 for tile in root.tiles: Image {
                                     x:tile.left * root.pixel * root.image-scale; y:tile.top * root.pixel * root.image-scale;
@@ -2067,7 +2070,7 @@ export component EditorWindow inherits Window {
                                 all := Rectangle {
                                     x: sheet.x + root.crop-whole.left * parent.unit; y: sheet.y + root.crop-whole.top * parent.unit;
                                     width: root.crop-whole.w * parent.unit; height: root.crop-whole.h * parent.unit;
-                                    background: root.page-dark && !root.page-own-look ? #191c22 : white; clip: true;
+                                    background: root.page-dark && !root.page-own-look ? root.dark-paper : white; clip: true;
                                     Image { width: parent.width; height: parent.height; source: root.crop-art; image-fit: fill; }
                                 }
                                 // The part that goes: above, below, left and right.
@@ -2453,7 +2456,7 @@ export component EditorWindow inherits Window {
                         Rectangle {
                             y:0px; height:grid.tile * 0.59; border-radius:10px; border-width:root.template-index == i || hit.has-hover ? 2px : 1px;
                             border-color:root.template-index == i || hit.has-hover ? Tokens.accent : Tokens.border-control;
-                            background:root.dark ? #1b1e24 : card.index == 0 ? #f5fafa : #fff;
+                            background:root.dark ? root.dark-paper : card.index == 0 ? #f5fafa : #fff;
                             if card.index == 0: Text { color:root.dark ? #23cdd4 : #007980; font-size:40px; horizontal-alignment:center; text:"+"; }
                             if card.index != 0: Image { x:10px;y:10px;width:parent.width - 20px;height:parent.height - 20px;image-fit:contain;source:card.art; }
                         }

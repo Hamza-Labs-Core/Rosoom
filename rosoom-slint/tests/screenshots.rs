@@ -1547,6 +1547,52 @@ fn dark_page() {
     }
 }
 
+/// A cloud diagram, a class diagram and a sequence diagram on each dark page.
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn dark_page_colors() {
+    use maktab_kit::{settings, shared};
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    let cloud = std::fs::read_to_string(docs.join("orders-en.drawio")).unwrap();
+    for (name, rtl, text) in [
+        ("cloud", false, cloud),
+        ("classes", false, classes(false)),
+        ("sequence", true, sequence(true)),
+    ] {
+        let file = std::env::temp_dir().join(format!("rosoom-color-{name}.drawio"));
+        std::fs::write(&file, text).unwrap();
+        let ui = editor(Some(&file)).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        ui.show().unwrap();
+        let window = ui.window();
+        let size = PhysicalSize::new(2880, 1800);
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+        window.set_size(size);
+        window.dispatch_event(WindowEvent::Resized {
+            size: size.to_logical(2.),
+        });
+        speak(rtl);
+        for (color, page) in [
+            ("graphite", shared::DarkPage::Graphite),
+            ("slate", shared::DarkPage::Slate),
+            ("warm-charcoal", shared::DarkPage::WarmCharcoal),
+        ] {
+            settings::change(shared::Choices {
+                theme: Some(shared::Theme::Dark),
+                dark_page: Some(page),
+                dark_pages: Some(true),
+                ..Default::default()
+            });
+            assert!(ui.get_page_dark() && !ui.get_page_own_look(), "{name}");
+            capture(&ui, &dir.join(format!("dark-page-{color}-{name}@2x.png")));
+        }
+        ui.hide().unwrap();
+    }
+}
+
 /// About Rosoom, with the version and its copy button.
 #[test]
 #[ignore = "writes PNG files; set ROSOOM_SHOTS"]

@@ -308,6 +308,8 @@ export component Swatches inherits Rectangle {
     in property <color> selected;
     in property <bool> fill-row;
     in property <bool> dark-preview;
+    /// How a white fill looks on the dark page.
+    in property <color> dark-white;
     in property <bool> enabled: true;
     callback picked(color);
     height: 28px;
@@ -323,7 +325,7 @@ export component Swatches inherits Rectangle {
         border-width: 2px; border-color: root.selected == shade ? Tokens.accent : transparent;
         Rectangle {
             width: 20px; height: 20px; x: 3px; y: 3px;
-            background: i == 6 && root.dark-preview ? #1c1f24 : shade; border-radius: 10px;
+            background: i == 6 && root.dark-preview ? root.dark-white : shade; border-radius: 10px;
             border-width: 1.5px; border-color: Tokens.border-control;
             if i == 7: Icon { x: 3px; y: 3px; width: 14px; height: 14px; icon: FormatIcons.transparent; color: Tokens.ink-body; }
         }

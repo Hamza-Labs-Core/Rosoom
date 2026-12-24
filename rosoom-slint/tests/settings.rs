@@ -6,7 +6,7 @@ use i_slint_backend_testing::{
 };
 use maktab_kit::{
     settings,
-    shared::{Choices, Language, Store, Theme},
+    shared::{Choices, DarkPage, Language, Store, Theme},
 };
 use rosoom_slint::{
     EditorWindow, Gesture, HelpWindow, MaktabHelp, MaktabSettings, SettingsWindow, editor,
@@ -86,6 +86,73 @@ fn a_choice_in_one_window_applies_in_all_and_is_kept() {
     for ui in [&one, &two] {
         assert_eq!(look(ui), (true, false, false));
         assert!(ui.get_page_dark());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The page has the chosen color at once in every window. What is saved and
+/// exported does not depend on it.
+#[test]
+fn the_dark_page_has_the_chosen_color_and_files_keep_theirs() {
+    init_no_event_loop();
+    let dir = folder("color");
+    settings::start_in(Some(Store::at(&dir)), ENGLISH);
+    settings::change(Choices {
+        theme: Some(Theme::Light),
+        ..Choices::default()
+    });
+    let (one, two) = (
+        editor(Some(&example())).unwrap(),
+        editor(Some(&example())).unwrap(),
+    );
+    for ui in [&one, &two] {
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        ui.show().unwrap();
+    }
+    let pixels = |ui: &EditorWindow| {
+        let tiles = ui.get_tiles();
+        let art = |tile: rosoom_slint::RasterTile| tile.art.to_rgba8_premultiplied().unwrap();
+        tiles
+            .iter()
+            .flat_map(|tile| art(tile).as_bytes().to_vec())
+            .collect::<Vec<_>>()
+    };
+    let files = || {
+        ["a.drawio", "a.png", "a.svg"].map(|name| {
+            let file = dir.join(name);
+            one.invoke_write_file(file.to_str().unwrap().into(), true);
+            assert_eq!(one.get_error(), "", "{name}");
+            let bytes = std::fs::read(&file).unwrap();
+            std::fs::remove_file(&file).unwrap();
+            bytes
+        })
+    };
+    let real = files();
+    let mut seen = vec![pixels(&one)];
+    for (page, paper) in [
+        (DarkPage::Graphite, [57, 58, 60]),
+        (DarkPage::Slate, [52, 61, 72]),
+        (DarkPage::WarmCharcoal, [64, 58, 55]),
+    ] {
+        // As another Maktab app does it.
+        Store::at(&dir)
+            .change(&Choices {
+                theme: Some(Theme::Dark),
+                dark_page: Some(page),
+                ..ENGLISH
+            })
+            .unwrap();
+        settings::refresh();
+        let shown = pixels(&one);
+        assert!(!seen.contains(&shown), "{page:?} looks like another page");
+        assert_eq!(pixels(&two), shown, "{page:?}");
+        for ui in [&one, &two] {
+            let color = ui.get_dark_paper().to_argb_u8();
+            assert_eq!([color.red, color.green, color.blue], paper);
+            assert!(!ui.get_dirty());
+        }
+        assert!(files() == real, "{page:?} is in a file");
+        seen.push(shown);
     }
     let _ = std::fs::remove_dir_all(dir);
 }

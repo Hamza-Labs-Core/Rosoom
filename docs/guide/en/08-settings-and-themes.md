@@ -22,12 +22,12 @@ The command field also has **Switch dark and light appearance**, and a command t
 
 ## The dark page
 
-In dark, a diagram without a background color of its own is shown on a dark page. White shapes are shown dark, and text and lines that would be hard to read are shown lighter. Shapes with other colors, logos and pictures look as they were made.
+In dark, a diagram without a background color of its own is shown on a dark page. White shapes are shown dark, and text and lines that would be hard to read are shown lighter. Shapes with other colors, logos and pictures keep their colors. A dark shape gets a lighter edge, so that you can see where it ends.
 
 To see the page in white, press <kbd>Ctrl+Shift+9</kbd> or choose **White page** on the toolbar. Press the keys again, or choose **Dark page**, to go back. In a view-only drawing, the button is next to **Open**.
 
 - **Dark pages** in Settings is the same choice, for all Maktab apps.
-- Rosoom has one dark page. **Dark page color** in Settings is for the apps that offer several.
+- **Dark page color** in Settings has three colors: Graphite, Slate and Warm charcoal. The page changes at once, in every open window and in all Maktab apps.
 - Only the view changes. Saved files, exports and copies keep the real colors.
 - A page with its own background color keeps it, so the button is not available there.
 - The button is shown only in dark.

@@ -87,18 +87,21 @@ fn matches(t: &Template, q: &str, group: i32) -> bool {
             .any(|s| s.to_lowercase().contains(q))
 }
 
-fn thumbnail(t: &Template, ar: bool, dark: bool) -> Result<Image> {
+fn thumbnail(t: &Template, ar: bool, dark: Option<Dark>) -> Result<Image> {
     if t.id == "blank" {
         return Ok(Image::default());
     }
-    let session = (t.create)(ar, dark)?;
+    let session = (t.create)(ar, dark.is_some())?;
     let original = &session.pages()[0];
-    let page = if dark && original.background_color().is_none() {
-        dark_page(original)
-    } else {
-        original.clone()
+    let page = match dark {
+        Some(look) if original.background_color().is_none() => {
+            let mut page = dark_page(original, look);
+            page.background = Some(outline(look.paper).as_str().into());
+            page
+        }
+        _ => original.clone(),
     };
-    let target = if dark {
+    let target = if dark.is_some() {
         rosoom_core::picture::Background::Dark
     } else {
         rosoom_core::picture::Background::Light
@@ -128,7 +131,8 @@ pub(super) fn wire(ui: &EditorWindow, state: Rc<RefCell<Editor>>) {
     let weak = ui.as_weak();
     ui.on_search_templates(move |query, group| {
         let Some(w) = weak.upgrade() else { return };
-        let (ar, dark) = (w.get_rtl(), w.get_dark());
+        let ar = w.get_rtl();
+        let dark = w.get_dark().then(|| Dark::of(w.get_dark_page()));
         let q = query.trim().to_lowercase();
         let mut cache = cache.borrow_mut();
         let mut cards = Vec::new();
