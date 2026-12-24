@@ -54,6 +54,8 @@ pub enum BadData {
     /// The value of this name is too long or has signs that no file can hold.
     Value(String),
     TooMany,
+    /// With it the file would be too large to be opened again.
+    TooLarge,
     /// The file has values that cannot be read, so that they would be lost.
     Unreadable,
 }
@@ -83,8 +85,16 @@ fn is_name(name: &str) -> bool {
     chars.next().is_some_and(start) && chars.all(more) && name != "xmlns"
 }
 
-/// Only what differs from `old` is looked at: what a file came with stays.
-fn check(new: &[(String, String)], old: &[(String, String)]) -> std::result::Result<(), BadData> {
+/// Only what differs from `old` is looked at: what a file came with stays. A
+/// name of the `file` is not that of an attribute, so it can have any signs.
+fn check(
+    new: &[(String, String)],
+    old: &[(String, String)],
+    file: bool,
+) -> std::result::Result<(), BadData> {
+    let holds = |c: char| {
+        matches!(c, '\n' | '\r' | '\t') || c >= ' ' && !matches!(c, '\u{FFFE}' | '\u{FFFF}')
+    };
     if new.len() > MAX_ENTRIES.max(old.len()) {
         return Err(BadData::TooMany);
     }
@@ -96,16 +106,18 @@ fn check(new: &[(String, String)], old: &[(String, String)]) -> std::result::Res
         }
         let before = known.get(name.as_str());
         if before.is_none() {
-            if matches!(name.as_str(), "id" | "label" | "placeholders") {
+            if !file && matches!(name.as_str(), "id" | "label" | "placeholders") {
                 return Err(BadData::Reserved(name.clone()));
             }
-            if name.len() > MAX_NAME_BYTES || !is_name(name) {
+            let usable = if file {
+                !name.trim().is_empty() && name.chars().all(holds)
+            } else {
+                is_name(name)
+            };
+            if name.len() > MAX_NAME_BYTES || !usable {
                 return Err(BadData::Name(name.clone()));
             }
         }
-        let holds = |c: char| {
-            matches!(c, '\n' | '\r' | '\t') || c >= ' ' && !matches!(c, '\u{FFFE}' | '\u{FFFF}')
-        };
         if before != Some(&value.as_str())
             && (value.len() > MAX_VALUE_BYTES || !value.chars().all(holds))
         {
@@ -191,6 +203,21 @@ impl DiagramPage {
                 .edges
                 .iter()
                 .any(|e| on(&e.data) || e.labels.iter().any(|l| on(&l.data)))
+    }
+
+    /// Does a label ask for the name of the file?
+    fn names_file(&self) -> bool {
+        let asks = |held: &Held, label: &str| {
+            held.as_ref().is_some_and(|d| d.fills) && label.contains("%filename%")
+        };
+        let node = |n: &DiagramNode| asks(&n.data, n.html_label.as_deref().unwrap_or(&n.label));
+        let edge = |e: &DiagramEdge| {
+            asks(&e.data, e.html_label.as_deref().unwrap_or(&e.label))
+                || e.labels
+                    .iter()
+                    .any(|l| asks(&l.data, l.html.as_deref().unwrap_or(&l.text)))
+        };
+        self.nodes.iter().any(node) || self.edges.iter().any(edge)
     }
 }
 
@@ -362,9 +389,11 @@ impl DiagramSession {
     }
 
     /// What the placeholders for the file name and the clock show. It is not
-    /// part of the drawing.
-    pub fn show_as(&mut self, shown: Shown) {
+    /// part of the drawing. True when a label shows the name and it is new.
+    pub fn show_as(&mut self, shown: Shown) -> bool {
+        let renamed = self.shown.file_name != shown.file_name;
         self.shown = shown;
+        renamed && self.pages.iter().any(DiagramPage::names_file)
     }
 
     pub(crate) fn vars(&self) -> &Vars {
@@ -399,7 +428,7 @@ impl DiagramSession {
         if let Some((id, new)) = change.cell {
             let old = p.data(id).context("no such cell")?;
             let known = old.as_deref().map_or(&[][..], |d| &d.entries[..]);
-            check(&new.entries, known)?;
+            check(&new.entries, known, false)?;
             let new = held(new);
             if new != *old {
                 swap.cells.push((id, new));
@@ -407,7 +436,7 @@ impl DiagramSession {
         }
         if let Some(new) = change.page {
             let known = p.data.as_deref().map_or(&[][..], |d| &d.entries[..]);
-            check(&new.entries, known)?;
+            check(&new.entries, known, false)?;
             let new = held(new);
             if new != p.data {
                 swap.own = Some(new);
@@ -416,7 +445,7 @@ impl DiagramSession {
         if let Some(new) = change.file {
             let old = self.vars();
             let known = old.entries().ok_or(BadData::Unreadable)?;
-            check(&new, &known)?;
+            check(&new, &known, true)?;
             if new != known {
                 swap.file = Some(Some(Arc::new(old.with(&new))));
             }
@@ -424,7 +453,7 @@ impl DiagramSession {
         if swap.cells.is_empty() && swap.own.is_none() && swap.file.is_none() {
             return Ok(false);
         }
-        self.use_data(swap);
+        self.use_data(swap)?;
         Ok(true)
     }
 
@@ -452,7 +481,7 @@ impl DiagramSession {
                 }
             }
             let known = old.as_deref().map_or(&[][..], |d| &d.entries[..]);
-            check(&new.entries, known)?;
+            check(&new.entries, known, false)?;
             let new = held(new);
             if new != *old {
                 swap.cells.push((*id, new));
@@ -461,16 +490,28 @@ impl DiagramSession {
         if swap.cells.is_empty() {
             return Ok(false);
         }
-        self.use_data(swap);
+        self.use_data(swap)?;
         Ok(true)
     }
 
-    fn use_data(&mut self, mut swap: DataSwap) {
+    fn use_data(&mut self, mut swap: DataSwap) -> Result<()> {
         // After the swap it holds what was there before.
+        let bytes = self.swap_data(&mut swap);
+        if crate::write::write_drawio(self).is_err() {
+            // Not if the file could not be saved before either.
+            self.swap_data(&mut swap);
+            ensure!(crate::write::write_drawio(self).is_err(), BadData::TooLarge);
+            self.swap_data(&mut swap);
+        }
+        self.record(bytes, Some(Change::Data(Box::new(swap))));
+        Ok(())
+    }
+
+    fn swap_data(&mut self, swap: &mut DataSwap) -> usize {
         let (mut pages, mut vars) = (std::mem::take(&mut self.pages), self.vars.take());
         let bytes = swap.swap(&mut pages, &mut vars);
         (self.pages, self.vars) = (pages, vars);
-        self.record(bytes, Some(Change::Data(Box::new(swap))));
+        bytes
     }
 }
 
@@ -494,8 +535,8 @@ mod tests {
     fn what_a_file_came_with_is_not_checked_again() {
         let pair = |n: &str, v: &str| (n.to_owned(), v.to_owned());
         let old = [pair("two words", "\u{1}")];
-        assert_eq!(check(&old, &old), Ok(()));
-        let wrong = |new: &[(String, String)]| check(new, &old).unwrap_err();
+        assert_eq!(check(&old, &old, false), Ok(()));
+        let wrong = |new: &[(String, String)]| check(new, &old, false).unwrap_err();
         assert!(matches!(
             wrong(&[pair("two words", "\u{2}")]),
             BadData::Value(_)
@@ -506,6 +547,12 @@ mod tests {
             wrong(&[pair("a", ""), pair("a", "")]),
             BadData::Twice(_)
         ));
+        // Names of the file can have spaces.
+        assert_eq!(check(&[pair("more words", "")], &[], true), Ok(()));
+        for name in ["", " ", "\u{1}"] {
+            let bad = check(&[pair(name, "")], &[], true);
+            assert_eq!(bad, Err(BadData::Name(name.into())));
+        }
         let long = "x".repeat(MAX_VALUE_BYTES + 1);
         assert!(matches!(wrong(&[pair("a", &long)]), BadData::Value(_)));
     }

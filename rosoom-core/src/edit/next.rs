@@ -265,6 +265,15 @@ impl DiagramSession {
             copy.runs = Default::default();
             copy.lost_formatting = false;
         }
+        // Its names and values, and its link, are of the first shape. Words that
+        // stay still show the values of the page and the file.
+        let fills = words && copy.data.as_ref().is_some_and(|d| d.fills);
+        copy.data = fills.then(|| {
+            std::sync::Arc::new(CellData {
+                fills,
+                ..Default::default()
+            })
+        });
         let (dx, dy) = (place.x - seen.x, place.y - seen.y);
         let new = self.paste_nodes(page, layer, &[copy], dx, dy)?[0];
         let before = self.revision;

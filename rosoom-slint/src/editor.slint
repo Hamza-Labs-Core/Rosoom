@@ -1069,6 +1069,9 @@ export component EditorWindow inherits Window {
     in property <[DataRow]> data-file;
     /// The label shows the value of each %name%.
     in-out property <bool> data-fills;
+    /// What is selected is locked: its data is only shown.
+    in property <bool> data-locked;
+    private property <bool> data-frozen: root.update-installing || (root.data-tab == 0 && root.data-locked) || (root.data-tab == 2 && root.data-unreadable);
     /// The file has values that cannot be read.
     in property <bool> data-unreadable;
     in-out property <string> data-problem;
@@ -1085,6 +1088,7 @@ export component EditorWindow inherits Window {
         return side == 0 ? root.rtl : side > 0;
     }
     function add-data() {
+        if root.data-frozen { return; }
         root.data-add(root.data-tab);
         root.data-go = root.data-rows.length - 1;
     }
@@ -3428,7 +3432,7 @@ export component EditorWindow inherits Window {
             }
             if root.data-open: Rectangle {
                 init => {
-                    if root.data-rows.length > 0 { root.data-go = 0; } else { add-entry.focus-button(); }
+                    if root.data-rows.length > 0 { root.data-go = 0; } else if root.data-frozen { shape-tab.take-focus(); } else { add-entry.focus-button(); }
                 }
                 background:Tokens.scrim;
                 TouchArea {}
@@ -3449,27 +3453,29 @@ export component EditorWindow inherits Window {
                                 x:root.rtl ? parent.width - self.width : 0px;
                                 label:root.data-kind == 2 ? (root.rtl ? "الموصل" : "Connector") : root.data-kind == 3 ? (root.rtl ? "التسمية" : "Label") : root.rtl ? "الشكل" : "Shape";
                                 accessible-role:button; accessible-checkable:true; accessible-checked:self.active; accessible-enabled:self.enabled;
-                                clicked => { root.data-tab = 0; } }
+                                // The field with the keys goes away with its list.
+                                clicked => { root.data-tab = 0; shape-tab.take-focus(); } }
                             page-tab := Tool { tab:true; active:root.data-tab == 1;
                                 x:root.rtl ? shape-tab.x - self.width - 4px : shape-tab.width + 4px;
                                 label:root.rtl ? "الصفحة" : "Page";
                                 accessible-role:button; accessible-checkable:true; accessible-checked:self.active;
-                                clicked => { root.data-tab = 1; } }
-                            Tool { tab:true; active:root.data-tab == 2;
+                                clicked => { root.data-tab = 1; page-tab.take-focus(); } }
+                            file-tab := Tool { tab:true; active:root.data-tab == 2;
                                 x:root.rtl ? page-tab.x - self.width - 4px : page-tab.x + page-tab.width + 4px;
                                 label:root.rtl ? "الملف" : "File";
                                 accessible-role:button; accessible-checkable:true; accessible-checked:self.active;
-                                clicked => { root.data-tab = 2; } }
+                                clicked => { root.data-tab = 2; file-tab.take-focus(); } }
                         }
                         Text { font-size:12.5px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
-                            text:root.data-tab == 0 ? (root.rtl ? "اكتب الاسم بين علامتي % في التسمية، مثل %المالك%، لتظهر قيمته مكانه." : "Write a name between % signs in the label, such as %owner%, to show its value there.")
+                            text:root.data-tab == 0 && root.data-locked ? (root.data-kind == 2 ? (root.rtl ? "هذا الموصل مقفل. ألغِ قفله لتغيير بياناته." : "This connector is locked. Unlock it to change its data.") : root.rtl ? "هذا الشكل مقفل. ألغِ قفله لتغيير بياناته." : "This shape is locked. Unlock it to change its data.")
+                                : root.data-tab == 0 ? (root.rtl ? "اكتب الاسم بين علامتي % في التسمية، مثل %المالك%، لتظهر قيمته مكانه." : "Write a name between % signs in the label, such as %owner%, to show its value there.")
                                 : root.data-tab == 1 ? (root.rtl ? "يمكن لكل تسمية في هذه الصفحة أن تعرض هذه القيم." : "Every label on this page can show these values.")
                                 : root.data-unreadable ? (root.rtl ? "في هذا الملف قيم لا يستطيع رسوم قراءتها. ستبقى كما هي." : "This file has values that Rosoom cannot read. They stay as they are.")
                                 : root.rtl ? "يمكن لكل تسمية في الملف أن تعرض هذه القيم." : "Every label in the file can show these values."; }
                         if root.data-tab == 0: Rectangle {
                             height:24px;
                             fills := SettingsSwitch { x:root.rtl ? parent.width - self.width : 0px; y:1px;
-                                label:fills-text.text; checked:root.data-fills; enabled:!root.update-installing;
+                                label:fills-text.text; checked:root.data-fills; enabled:!root.data-frozen;
                                 toggled(on) => { root.data-fills = on; } }
                             fills-text := Text { x:root.rtl ? 0px : fills.width + 8px; width:parent.width - fills.width - 8px; height:100%;
                                 text:root.rtl ? "إظهار القيم في التسمية" : "Show values in the label"; accessible-role:none;
@@ -3493,7 +3499,7 @@ export component EditorWindow inherits Window {
                                         height:max(name.needed,value.needed);
                                         name := DataField {
                                             x:root.rtl ? parent.width - self.width : 0px; width:(parent.width - 44px) * 0.36; height:parent.height;
-                                            wrap:char-wrap; read-only:root.update-installing;
+                                            wrap:char-wrap; read-only:root.data-frozen;
                                             name:(root.rtl ? "الاسم " : "Name ") + (i + 1);
                                             value:entry.name; rtl:root.data-rtl(entry.name);
                                             edited(text) => { entry.name = text; }
@@ -3501,7 +3507,7 @@ export component EditorWindow inherits Window {
                                         }
                                         value := DataField {
                                             x:root.rtl ? 36px : parent.width - 36px - self.width; width:(parent.width - 44px) * 0.64; height:parent.height;
-                                            read-only:root.update-installing;
+                                            read-only:root.data-frozen;
                                             name:(root.rtl ? "القيمة " : "Value ") + (entry.name == "" ? (i + 1) : entry.name);
                                             value:entry.value; rtl:root.data-rtl(entry.value);
                                             edited(text) => { entry.value = text; }
@@ -3509,7 +3515,7 @@ export component EditorWindow inherits Window {
                                         }
                                         IconButton { x:root.rtl ? 0px : parent.width - self.width; y:2px; size:28px;
                                             icon:EditIcons.delete; text:root.rtl ? "حذف" : "Delete"; accessible-role:button; accessible-description:entry.name;
-                                            enabled:!root.update-installing;
+                                            enabled:!root.data-frozen;
                                             clicked => {
                                                 let row = i;
                                                 root.data-remove(root.data-tab,row);
@@ -3526,7 +3532,7 @@ export component EditorWindow inherits Window {
                             height:30px;
                             add-entry := IconButton { x:root.rtl ? parent.width - self.width : 0px; y:1px; size:28px; icon:DiagramIcons.add-layer;
                                 text:root.rtl ? "إضافة بيان" : "Add entry";
-                                enabled:!root.update-installing && !(root.data-tab == 2 && root.data-unreadable);
+                                enabled:!root.data-frozen;
                                 clicked => { root.add-data(); } }
                             Tool { ghost:true; x:root.rtl ? apply-data-button.width + 8px : apply-data-button.x - self.width - 8px;
                                 label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-data();} }

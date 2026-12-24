@@ -80,7 +80,7 @@ A shape, a connector, the page and the file can each hold data: names with value
 - **Delete** removes the row.
 - Press <kbd>Ctrl+Enter</kbd> or **Apply** to use the changes, or <kbd>Esc</kbd> to leave everything as it was.
 
-A name has letters, digits, `_`, `-` and dots, in English or Arabic, without spaces, and begins with a letter. If a name or a value cannot be used, Rosoom tells you which one and changes nothing.
+A name has letters, digits, `_`, `-` and dots, in English or Arabic, without spaces, and begins with a letter. In the data of the file, a name can also have spaces and other signs, but labels cannot show those names. If a name or a value cannot be used, Rosoom tells you which one and changes nothing.
 
 ### Copy data to other shapes
 
@@ -102,7 +102,11 @@ Rosoom looks for the name in the shape first, then in what the shape is in, on t
 | `%filename%` | The name of the file, once it is saved |
 | `%date%`, `%time%`, `%timestamp%` | The date, the time, or both, when the page is drawn |
 
-draw.io shows the same data, and what you do not change stays in the file as it was.
+Rosoom writes the date as year, month and day. draw.io writes it as the language of the computer does.
+
+draw.io shows the same data, and what you do not change stays in the file as it was. Some programs add data whose names have a colon, such as `x:kept`. Rosoom does not show it, and a copy of the shape does not have it.
+
+A locked shape shows its data, but you have to unlock it to change it.
 
 ## Several shapes selected
 

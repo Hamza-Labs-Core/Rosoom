@@ -133,6 +133,10 @@ fn problem(bad: &BadData, rtl: bool) -> String {
         ),
         BadData::TooMany if rtl => "لا يمكن حفظ أكثر من 1000 بيان.".into(),
         BadData::TooMany => "There can be at most 1,000 entries.".into(),
+        BadData::TooLarge if rtl => "سيصبح الملف أكبر من أن يُحفظ. اختصر بعض القيم.".into(),
+        BadData::TooLarge => {
+            "The file would be too large to save. Make some values shorter.".into()
+        }
         BadData::Unreadable if rtl => "في هذا الملف قيم لا يستطيع رسوم قراءتها.".into(),
         BadData::Unreadable => "This file has values that Rosoom cannot read.".into(),
     }
@@ -193,7 +197,12 @@ impl Editor {
 
     /// Open the window with the lists as they are now.
     pub(super) fn open_data(&mut self, ui: &EditorWindow) {
-        let cell = self.data_cell().and_then(|(id, kind)| {
+        // What is locked shows its data, but it cannot be changed.
+        let locked = match (self.data_cell(), &self.cursor.fixed[..]) {
+            (None, [id]) => Some((*id, if self.shape(*id).is_some() { 1 } else { 2 })),
+            _ => None,
+        };
+        let cell = self.data_cell().or(locked).and_then(|(id, kind)| {
             let data = self.session.cell_data(self.page, id)?;
             Some((data, kind))
         });
@@ -201,6 +210,7 @@ impl Editor {
         let data = cell.map(|(data, _)| data).unwrap_or_default();
         let file = self.session.file_data();
         ui.set_data_kind(kind);
+        ui.set_data_locked(locked.is_some());
         ui.set_data_fills(data.fills);
         ui.set_data_shape(rows(&data.entries));
         ui.set_data_page(rows(&self.session.page_data(self.page).entries));
@@ -286,6 +296,8 @@ impl Editor {
         | BadData::Twice(name)
         | BadData::Value(name)) = bad
         else {
+            // The keys go on in the list that is shown now.
+            ui.set_data_go(0);
             return;
         };
         let rows: Vec<_> = list(ui, tab).iter().collect();

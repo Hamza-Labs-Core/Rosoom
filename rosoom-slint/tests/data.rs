@@ -83,7 +83,12 @@ impl Hand {
         }
         // A row that is new, and then the keys that go to it.
         wait(1);
+        self.draw();
         wait(1);
+    }
+    /// Lay the window out, as for a frame on the screen: that makes new rows.
+    fn draw(&self) {
+        ElementHandle::find_by_accessible_label(&self.0, "Name 1").count();
     }
     fn key(&self, key: impl Into<SharedString>) {
         self.with(&[], key);
@@ -127,6 +132,7 @@ impl Hand {
             .unwrap_or_else(|| panic!("no button {label}"));
         button.invoke_accessible_default_action();
         wait(1);
+        self.draw();
         wait(1);
     }
     fn has_field(&self, label: &str) -> bool {
@@ -270,6 +276,7 @@ fn a_wrong_name_is_shown_and_nothing_changes() {
     hand.write("words");
     hand.press("Add entry");
     hand.write("words");
+    assert_eq!(hand.rows(), pairs(&[("words", ""), ("words", "")]));
     hand.apply();
     let problem = hand.0.get_data_problem();
     assert!(problem.contains("twice"), "{problem}");
@@ -277,6 +284,13 @@ fn a_wrong_name_is_shown_and_nothing_changes() {
     hand.press("Cancel");
     assert!(!hand.0.get_data_open());
     assert_eq!(hand.data(1), CellData::default());
+
+    // Another list takes the place of the field with the keys. Escape still works.
+    hand.open("m");
+    hand.press("Add entry");
+    hand.press("File");
+    hand.key(Key::Escape);
+    assert!(!hand.0.get_data_open());
 
     // Values that cannot be read are neither shown nor lost.
     let file = FILE.replace("{&quot;client", "[&quot;client");
@@ -290,6 +304,36 @@ fn a_wrong_name_is_shown_and_nothing_changes() {
     hand.apply();
     assert!(!hand.0.get_data_open(), "{}", hand.0.get_data_problem());
     assert_eq!(hand.saved().file_data(), None);
+}
+
+#[test]
+fn a_locked_shape_shows_its_data_and_keeps_it() {
+    let file = FILE.replacen(
+        "html=0;",
+        "html=0;movable=0;resizable=0;rotatable=0;deletable=0;editable=0;connectable=0;locked=1;",
+        1,
+    );
+    let hand = Hand::with_file(false, &file);
+    hand.click(RED);
+    assert_eq!(hand.0.get_selection().locked, 1);
+    hand.open("m");
+    assert!(hand.0.get_data_locked());
+    let old = pairs(&[("owner", "Sara"), ("note", "two\nlines")]);
+    assert_eq!(hand.rows(), old);
+    // The keys, the buttons and the switch leave it as it is.
+    hand.write("x");
+    hand.press("Add entry");
+    hand.press("Delete");
+    assert_eq!(hand.rows(), old);
+    // The page can still be changed.
+    hand.press("Page");
+    hand.press("Add entry");
+    hand.write("floor");
+    hand.apply();
+    assert!(!hand.0.get_data_open(), "{}", hand.0.get_data_problem());
+    assert_eq!(hand.data(0).entries, old);
+    let page = hand.saved().page_data(0).entries;
+    assert_eq!(page, pairs(&[("floor", "")]));
 }
 
 #[test]
