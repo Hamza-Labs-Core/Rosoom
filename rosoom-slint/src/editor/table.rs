@@ -27,6 +27,47 @@ impl Editor {
         self.chosen_part().is_some_and(|(_, p)| p.cell.is_some())
     }
 
+    /// Tables place their rows and cells and pools their lanes, so nothing else
+    /// can.
+    pub(super) fn is_placed(&self) -> bool {
+        self.chosen_part().is_some_and(|(_, p)| p.row.is_some())
+            || self.chosen_lane().is_some_and(|(_, p)| p.lane.is_some())
+    }
+
+    /// The row to go on with when the selected one goes.
+    pub(super) fn next_row(&self) -> Option<u64> {
+        let (id, part) = self.chosen_part()?;
+        let rows = self.active().table_rows(part.table);
+        let at = rows.iter().position(|v| *v == id)?;
+        let near = rows.get(at + 1).or(at.checked_sub(1).map(|i| &rows[i]));
+        Some(near.copied().unwrap_or(part.table))
+    }
+
+    /// Paste in the selected part of a table, if the copy fits there.
+    pub(super) fn paste_in_part(&mut self, copied: &DiagramPage) -> Result<bool> {
+        let Some((id, _)) = self.chosen_part() else {
+            return Ok(false);
+        };
+        let made = self.session.paste_in_table(self.page, id, copied)?;
+        if let Some(id) = made {
+            self.cursor = Cursor {
+                nodes: vec![id],
+                ..Default::default()
+            };
+        }
+        Ok(made.is_some())
+    }
+
+    /// Alt and a drag copy the row to where it is let go.
+    pub(super) fn drop_copy(&mut self, dy: f32) -> Result<bool> {
+        let Some((id, _)) = self.chosen_part().filter(|(_, p)| p.row.is_some()) else {
+            return Ok(false);
+        };
+        let row = self.session.copy_table_row(self.page, id, dy)?;
+        self.cursor.nodes = vec![row];
+        Ok(true)
+    }
+
     /// What a press on this shape selects, and what a click without a drag goes
     /// on to: first the table, then the row, then the cell.
     pub(super) fn table_pick(&self, hit: u64, shift: bool) -> (u64, Option<u64>) {
@@ -259,7 +300,8 @@ impl Editor {
             s.can_remove_row = rows.len() > 1;
             s.can_raise_row = at > 0;
             s.can_lower_row = at + 1 < rows.len();
-            // They stay straight in their table.
+            // They stay straight in their table, where it puts them.
+            s.placed = true;
             s.can_flip = false;
             s.can_turn = false;
         }

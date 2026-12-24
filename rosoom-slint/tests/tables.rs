@@ -218,6 +218,71 @@ fn a_dragged_row_moves_and_a_dragged_table_takes_all_along() {
 }
 
 #[test]
+fn a_row_dragged_with_alt_leaves_a_copy_behind() {
+    let hand = Hand::new(false);
+    let (first, third) = (hand.cell(0, 1), hand.cell(2, 1));
+    hand.click(first);
+    hand.0.set_duplicate_drag(true);
+    hand.drag(first, (third.0, third.1 + 4.));
+    hand.0.set_duplicate_drag(false);
+    assert_eq!(hand.0.get_error(), "");
+    let rows = hand.rows();
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert_eq!((&*rows[0], &*rows[3]), ("PK|id|integer", "PK|id|integer"));
+    assert_eq!(hand.said(), "Row 4 of 4 «PK id integer»");
+    hand.0.invoke_command(Command::Undo);
+    assert_eq!(hand.rows().len(), 3);
+}
+
+#[test]
+fn a_cleared_cell_is_written_in_at_once() {
+    let hand = Hand::new(false);
+    let at = hand.cell(1, 1);
+    hand.click(at);
+    hand.click(at);
+    assert_eq!(hand.said(), "Row 2, column 2 «name»");
+    hand.key(Key::Delete);
+    assert_eq!(hand.said(), "Row 2, column 2, empty");
+    hand.write("phone");
+    hand.key(Key::Return);
+    assert_eq!(hand.rows()[1], "|phone|text");
+}
+
+#[test]
+fn a_table_keeps_its_rows_in_place() {
+    use rosoom_slint::Field;
+    let hand = Hand::new(false);
+    let s = hand.0.get_selection();
+    assert!(s.has_table && !s.placed);
+    let before = hand.page();
+    hand.0.invoke_edit(Field::Rotation, "30".into());
+    let at = hand.cell(1, 1);
+    for kind in [2, 3] {
+        hand.click(at);
+        let s = hand.0.get_selection();
+        assert!(s.table == kind && s.has_table && s.placed);
+        hand.0.invoke_edit(Field::X, "7".into());
+        hand.0.invoke_edit(Field::Y, "7".into());
+        hand.0.invoke_edit(Field::Rotation, "30".into());
+        for command in [
+            Command::Front,
+            Command::Back,
+            Command::Forward,
+            Command::Backward,
+        ] {
+            hand.0.invoke_command(command);
+        }
+        assert_eq!(hand.0.get_error(), "");
+    }
+    let bounds = |p: &DiagramPage| p.nodes.iter().map(|n| n.bounds).collect::<Vec<_>>();
+    assert_eq!(bounds(&hand.page()), bounds(&before));
+    assert!(hand.page().nodes.iter().all(|n| n.rotation_deg == 0.));
+    // Nothing of this is in the history: one undo takes the table away.
+    hand.0.invoke_command(Command::Undo);
+    assert_eq!(hand.0.get_nodes(), 0);
+}
+
+#[test]
 fn the_buttons_of_the_panel_change_the_rows() {
     let hand = Hand::new(false);
     let at = hand.cell(1, 1);

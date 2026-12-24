@@ -138,13 +138,42 @@ impl Editor {
         Ok(true)
     }
 
-    /// Another empty lane with the same name.
+    /// The lane to go on with when the selected one goes.
+    pub(super) fn next_lane(&self) -> Option<u64> {
+        let (id, part) = self.chosen_lane()?;
+        let lanes = self.active().pool_lanes(part.pool);
+        let at = lanes.iter().position(|v| *v == id)?;
+        let near = lanes.get(at + 1).or(at.checked_sub(1).map(|i| &lanes[i]));
+        Some(near.copied().unwrap_or(part.pool))
+    }
+
+    /// Paste lanes in the selected pool, if the copy is made of such lanes.
+    pub(super) fn paste_in_pool(&mut self, copied: &DiagramPage) -> Result<bool> {
+        let Some((id, _)) = self.chosen_lane() else {
+            return Ok(false);
+        };
+        let made = self.session.paste_in_pool(self.page, id, copied)?;
+        if let Some(id) = made {
+            self.choose_shape(id);
+        }
+        Ok(made.is_some())
+    }
+
+    /// Alt and a drag copy the lane to where it is let go.
+    pub(super) fn drop_lane_copy(&mut self, by: Point) -> Result<bool> {
+        let Some((id, _)) = self.chosen_lane().filter(|(_, p)| p.lane.is_some()) else {
+            return Ok(false);
+        };
+        let lane = self.session.copy_lane(self.page, id, Some(by))?;
+        self.cursor.nodes = vec![lane];
+        Ok(true)
+    }
+
+    /// Another lane with the same shapes after it.
     pub(super) fn duplicate_lane(&mut self) -> Result<Option<u64>> {
         match self.chosen_lane() {
             Some((id, part)) if part.lane.is_some() => {
-                let name = self.shape(id).map(|n| n.label.clone()).unwrap_or_default();
-                let on = self.grows_on(part);
-                self.session.add_lane(self.page, id, on, &name).map(Some)
+                self.session.copy_lane(self.page, id, None).map(Some)
             }
             _ => Ok(None),
         }
@@ -163,7 +192,8 @@ impl Editor {
             s.can_remove_row = lanes.len() > 1;
             s.can_raise_row = at > 0;
             s.can_lower_row = at + 1 < lanes.len();
-            // It stays straight in its pool.
+            // It stays straight in its pool, where that puts it.
+            s.placed = true;
             s.can_flip = false;
             s.can_turn = false;
         }

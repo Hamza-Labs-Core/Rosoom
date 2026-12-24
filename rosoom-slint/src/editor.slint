@@ -56,8 +56,9 @@ export struct Selection {
     // What the commands that arrange shapes can work on here.
     can-spread:bool, can-match:bool, can-flip:bool, can-turn:bool,
     // 1 a table, 2 one of its rows, 3 a cell, 4 a pool, 5 one of its lanes. A
-    // writable one takes typed text. Sideways: the lanes lie side by side.
-    table:int, sideways:bool, writable:bool, can-add-row:bool, can-remove-row:bool, can-raise-row:bool, can-lower-row:bool,
+    // writable one takes typed text. A placed one is where its table or pool
+    // puts it. Sideways: the lanes lie side by side.
+    table:int, sideways:bool, writable:bool, placed:bool, has-table:bool, can-add-row:bool, can-remove-row:bool, can-raise-row:bool, can-lower-row:bool,
     letters:bool, font:string, text-size:string, bold:bool, italic:bool, underline:bool, aligns:bool, text-align:int, text-anchor:int
 }
 
@@ -284,8 +285,8 @@ component Inspector inherits Rectangle {
                     }
                     FlexboxLayout {
                         flex-direction:Tokens.rtl ? row-reverse : row; spacing:8px;
-                        x-entry := Entry { width: 94px; label: Tokens.rtl ? "س" : "X"; value: "" + root.short(root.item.left); enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.x,v); } } commit => { return !root.frozen ? root.commit() : false; } }
-                        y-entry := Entry { width: 94px; label: Tokens.rtl ? "ص" : "Y"; value: "" + root.short(root.item.top); enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.y,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        x-entry := Entry { width: 94px; label: Tokens.rtl ? "س" : "X"; value: "" + root.short(root.item.left); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.placed; submit(v) => { if !root.frozen && !root.item.placed { root.stage-edit(Field.x,v); } } commit => { return !root.frozen && !root.item.placed ? root.commit() : false; } }
+                        y-entry := Entry { width: 94px; label: Tokens.rtl ? "ص" : "Y"; value: "" + root.short(root.item.top); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.placed; submit(v) => { if !root.frozen && !root.item.placed { root.stage-edit(Field.y,v); } } commit => { return !root.frozen && !root.item.placed ? root.commit() : false; } }
                     }
                     if root.item.multiple: Caption { text: Tokens.rtl ? "الأبعاد المشتركة" : "Shared dimensions"; }
                     FlexboxLayout {
@@ -293,12 +294,12 @@ component Inspector inherits Rectangle {
                         w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: root.item.mixed-width ? "" : "" + root.short(root.item.w); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                         h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: root.item.mixed-height ? "" : "" + root.short(root.item.h); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
-                    rot-entry := Entry { disabled-reason: root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.official-logo ? root.commit() : false; } }
+                    rot-entry := Entry { disabled-reason: root.item.table > 3 ? (Tokens.rtl ? "استخدم أزرار التدوير إلى اليسار أو اليمين للمجموعة كلها. تبقى المسارات مستقيمة فيها." : "Turn a whole pool with Turn left and Turn right. Its lanes stay straight.") : root.item.has-table ? (Tokens.rtl ? "استخدم أزرار التدوير إلى اليسار أو اليمين للجدول كله. تبقى الصفوف مستقيمة فيه." : "Turn a whole table with Turn left and Turn right. Its rows stay straight.") : root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.has-table && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.has-table || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo ? root.commit() : false; } }
                     // Left and right are the page's, in both languages.
                     if root.item.node: Rectangle {
                         height: 28px;
                         for op[i] in [Command.forward,Command.backward,Command.flip-across,Command.flip-down,Command.turn-left,Command.turn-right]: IconButton {
-                            x: Tokens.rtl ? parent.width - 28px - i * 32px : i * 32px; size: 28px; enabled: !root.frozen && [true,true,root.item.can-flip,root.item.can-flip,root.item.can-turn,root.item.can-turn][i];
+                            x: Tokens.rtl ? parent.width - 28px - i * 32px : i * 32px; size: 28px; enabled: !root.frozen && [!root.item.placed,!root.item.placed,root.item.can-flip,root.item.can-flip,root.item.can-turn,root.item.can-turn][i];
                             icon: [DiagramIcons.bring-forward,DiagramIcons.send-backward,DiagramIcons.flip-across,DiagramIcons.flip-down,DiagramIcons.turn-left,DiagramIcons.turn-right][i];
                             text: Tokens.rtl ? ["إحضار خطوة للأمام","إرسال خطوة للخلف","قلب أفقي","قلب عمودي","تدوير إلى اليسار","تدوير إلى اليمين"][i]
                                 : ["Bring forward","Send backward","Flip horizontally","Flip vertically","Turn left","Turn right"][i];
@@ -1284,8 +1285,8 @@ export component EditorWindow inherits Window {
         else if id == 4 { root.command(Command.select); }
         else if id == 5 { root.command(Command.connect); }
         else if id == 6 { if root.selection.node || root.selection.edge { root.command(Command.remove); } }
-        else if id == 7 { if root.selection.node { root.command(Command.front); } }
-        else if id == 8 { if root.selection.node { root.command(Command.back); } }
+        else if id == 7 { if root.selection.node && !root.selection.placed { root.command(Command.front); } }
+        else if id == 8 { if root.selection.node && !root.selection.placed { root.command(Command.back); } }
         else if id >= 9 && id <= 14 {
             if root.boxes.length > 1 { root.command([Command.left,Command.center,Command.right,Command.top,Command.middle,Command.bottom][id - 9]); }
         }
@@ -1308,7 +1309,7 @@ export component EditorWindow inherits Window {
         else if id == 65 { if root.selection.cropped { root.command(Command.reset-crop); } }
         else if id == 66 { if root.selection.node && root.selection.kind != 7 { root.command(Command.keep-ratio); } }
         else if id >= 67 && id <= 79 {
-            if id <= 68 ? root.selection.node : id <= 72 ? root.selection.can-spread : id <= 75 ? root.selection.can-match : id <= 77 ? root.selection.can-flip : root.selection.can-turn {
+            if id <= 68 ? root.selection.node && !root.selection.placed : id <= 72 ? root.selection.can-spread : id <= 75 ? root.selection.can-match : id <= 77 ? root.selection.can-flip : root.selection.can-turn {
                 root.command([Command.forward,Command.backward,Command.gaps-across,Command.gaps-down,Command.centres-across,Command.centres-down,Command.same-width,Command.same-height,Command.same-size,Command.flip-across,Command.flip-down,Command.turn-left,Command.turn-right][id - 67]);
             }
         }
@@ -1779,8 +1780,8 @@ export component EditorWindow inherits Window {
                             Divider {}
                             IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف" : "Delete"; enabled: !root.update-installing && (root.selection.node || root.selection.edge); clicked => { root.command(Command.remove); } }
                             Divider {}
-                            IconButton { icon: DiagramIcons.bring-front; text: root.rtl ? "إحضار للأمام" : "Bring to front"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.front); } }
-                            IconButton { icon: DiagramIcons.send-back; text: root.rtl ? "إرسال للخلف" : "Send to back"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.back); } }
+                            IconButton { icon: DiagramIcons.bring-front; text: root.rtl ? "إحضار للأمام" : "Bring to front"; enabled: !root.update-installing && root.selection.node && !root.selection.placed; clicked => { root.command(Command.front); } }
+                            IconButton { icon: DiagramIcons.send-back; text: root.rtl ? "إرسال للخلف" : "Send to back"; enabled: !root.update-installing && root.selection.node && !root.selection.placed; clicked => { root.command(Command.back); } }
                             if root.boxes.length > 1: Divider {}
                             if !root.compact-tools && root.boxes.length > 1: AlignmentActions {
                                 frozen:root.update-installing; multiple:root.boxes.length > 1;

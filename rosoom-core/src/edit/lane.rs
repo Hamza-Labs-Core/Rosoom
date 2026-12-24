@@ -264,6 +264,43 @@ impl DiagramPage {
         Ok(page)
     }
 
+    /// This page with these loose lanes at this place in the pool.
+    fn with_lanes(&self, part: PoolPart, place: usize, new: &[u64]) -> Result<Self> {
+        let (start, mut lanes) = self.lane_sizes(part)?;
+        let before = place.checked_sub(1);
+        let next_to = lanes.get(before.unwrap_or(0)).context("lane")?.0;
+        let side = self.boxed(next_to).context("lane")?.bounds;
+        let mut inside = self.below(new.to_vec());
+        inside.extend(new);
+        let mut page = self.clone();
+        let (mut added, rest): (Vec<_>, Vec<_>) =
+            page.nodes.into_iter().partition(|n| inside.contains(&n.id));
+        page.nodes = rest;
+        let mut longer = 0.;
+        for n in &mut added {
+            n.local_position = None;
+        }
+        for (i, id) in new.iter().enumerate() {
+            let n = added.iter_mut().find(|n| n.id == *id).context("lane")?;
+            let len = along(n.bounds, part.down).1;
+            n.group_id = Some(part.pool);
+            // It is as wide as the lanes that are there.
+            n.sized(put(n.bounds, !part.down, along(side, !part.down)));
+            lanes.insert(place + i, (*id, len));
+            longer += len + self.lane_gap(part.pool);
+        }
+        let own = page.below(vec![next_to]);
+        let mine = |n: &DiagramNode| n.id == next_to || own.contains(&n.id);
+        let at = if before.is_some() {
+            page.nodes.iter().rposition(mine).map(|i| i + 1)
+        } else {
+            page.nodes.iter().position(mine)
+        };
+        let at = at.context("lane")?;
+        page.nodes.splice(at..at, added);
+        page.laid(part, start, &lanes, longer, 0.)
+    }
+
     /// A pool or a lane with another size, and all that goes with it.
     fn pool_resized(&self, id: u64, next: Box2) -> Result<Option<Self>> {
         let Some(part) = self.pool_part(id) else {
@@ -477,15 +514,95 @@ impl DiagramSession {
     }
 
     pub(super) fn resize_pool(&mut self, page: usize, id: u64, b: Box2) -> Result<bool> {
-        let Some(next) = self.pages[page].pool_resized(id, b)? else {
+        let old = &self.pages[page];
+        let Some(next) = old.pool_resized(id, b)? else {
             return Ok(false);
         };
+        // A lane has no place of its own.
+        let same = |(a, b): (&DiagramNode, &DiagramNode)| a.bounds == b.bounds;
+        if next.nodes.iter().zip(&old.nodes).all(same) {
+            return Ok(true);
+        }
         self.checkpoint();
         self.pages[page] = next;
         Ok(true)
     }
 
+    /// Paste copied lanes with the shapes in them after the selected lane, or at
+    /// the end of the selected pool. None when the copy is not made of lanes like
+    /// these: then it is a shape like any other. Returns the last new lane.
+    pub fn paste_in_pool(
+        &mut self,
+        page: usize,
+        id: u64,
+        source: &DiagramPage,
+    ) -> Result<Option<u64>> {
+        let Some(part) = self.pages.get(page).and_then(|p| p.pool_part(id)) else {
+            return Ok(None);
+        };
+        let place = part.lane.and_then(|lane| {
+            let lanes = self.pages[page].pool_lanes(part.pool);
+            lanes.iter().position(|l| *l == lane).map(|i| i + 1)
+        });
+        self.put_lanes(page, part, source, place)
+    }
+
+    /// Copy a lane with the shapes in it to where it is let go, this much
+    /// farther, or to the place after it. Returns the copy.
+    pub fn copy_lane(&mut self, page: usize, id: u64, by: Option<(f32, f32)>) -> Result<u64> {
+        let (p, part) = self.pool_of(page, id)?;
+        let lane = part.lane.context("not a lane")?;
+        let lanes = p.pool_lanes(part.pool);
+        let own = lanes.iter().position(|l| *l == lane).context("lane")?;
+        let place = match by {
+            Some((dx, dy)) => {
+                let by = if part.down { dy } else { dx };
+                // Unlike a lane that moves, the first one keeps its place.
+                let place = p.lane_place(part, lane, by)?;
+                place + usize::from(place > own || place == own && by > 0.)
+            }
+            None => own + 1,
+        };
+        let source = p.fragment(&[lane], None)?;
+        self.put_lanes(page, part, &source, Some(place))?
+            .context("not a lane")
+    }
+
+    fn put_lanes(
+        &mut self,
+        page: usize,
+        part: PoolPart,
+        source: &DiagramPage,
+        place: Option<usize>,
+    ) -> Result<Option<u64>> {
+        let p = &self.pages[page];
+        let lanes = p.pool_lanes(part.pool);
+        let place = place.unwrap_or(lanes.len());
+        let next_to = place.saturating_sub(1).min(lanes.len() - 1);
+        let like = p.boxed(lanes[next_to]).context("lane")?;
+        let across = |n: &DiagramNode| style_value(&n.source_style, "horizontal") == Some("0");
+        let mut roots = source.nodes.iter().filter(|n| n.group_id.is_none());
+        let Some(first) = roots.clone().next() else {
+            return Ok(None);
+        };
+        if !roots.all(|n| n.source_style.lanes() == Lanes::Open && across(n) == across(like)) {
+            return Ok(None);
+        }
+        self.pool_of(page, part.pool)?;
+        let (layer, to, from) = (like.layer, like.bounds, first.bounds);
+        let made = self.paste_page(page, layer, source, to.x - from.x, to.y - from.y)?;
+        match self.pages[page].with_lanes(part, place, &made) {
+            Ok(next) => self.pages[page] = next,
+            Err(e) => {
+                self.undo();
+                return Err(e);
+            }
+        }
+        Ok(made.last().copied())
+    }
+
     /// The pools that lose lanes with this selection, to be closed up after it.
+    /// The lines of a lane go with it: a loose end would point into the next one.
     pub(super) fn open_pools(&self, page: usize, ids: &[u64]) -> Result<Vec<Closing>> {
         let p = self.pages.get(page).context("page")?;
         let all = p.all_lanes();
@@ -500,8 +617,20 @@ impl DiagramSession {
             let gone = lanes.iter().filter(|l| ids.contains(&l.0));
             let shorter: f32 = gone.map(|l| l.1 + gap).sum();
             lanes.retain(|l| !ids.contains(&l.0));
+            let gone = p.pool_lanes(part.pool).into_iter();
+            let mut ends: HashSet<_> = gone.filter(|id| ids.contains(id)).collect();
+            ends.extend(p.below(ends.iter().copied().collect()));
+            let mut lines = Vec::new();
+            for e in &p.edges {
+                let on = |t: Option<(u64, Port)>| t.is_some_and(|(id, _)| ends.contains(&id));
+                if on(e.from_node) || on(e.to_node) {
+                    ensure!(p.layers[e.layer].editable(), "a line is locked");
+                    lines.push(e.id);
+                }
+            }
             if !lanes.is_empty() {
                 plans.push(Closing {
+                    lines,
                     part,
                     start,
                     lanes,
@@ -515,6 +644,7 @@ impl DiagramSession {
     /// The lanes that are left take the place of those that are gone.
     pub(super) fn close_pools(&mut self, page: usize, plans: Vec<Closing>) -> Result<()> {
         for c in plans {
+            self.pages[page].edges.retain(|e| !c.lines.contains(&e.id));
             match self.pages[page].laid(c.part, c.start, &c.lanes, -c.shorter, 0.) {
                 Ok(next) => self.pages[page] = next,
                 Err(e) => {
@@ -533,4 +663,6 @@ pub(super) struct Closing {
     start: f32,
     lanes: Vec<(u64, f32)>,
     shorter: f32,
+    /// The lines that go with them.
+    lines: Vec<u64>,
 }

@@ -124,13 +124,27 @@ impl Editor {
         let nodes = match cmd {
             Command::Copy => return copy_text(self.active().clipboard_xml(ids, edges)?),
             Command::Cut => {
+                // The next row is where a cut one can be pasted again.
+                let next = if self.in_cell() {
+                    ids.first().copied()
+                } else if self.is_placed() {
+                    self.next_row().or_else(|| self.next_lane())
+                } else {
+                    None
+                };
                 self.session.cut_selection(page, ids, edges, copy_text)?;
-                self.cursor = Cursor::default();
+                self.cursor = Cursor {
+                    nodes: next.into_iter().collect(),
+                    ..Default::default()
+                };
                 return Ok(());
             }
             Command::Paste => {
                 let doc = copied_drawing(read_clipboard()?)?;
                 let source = &doc.pages()[0];
+                if self.paste_in_part(source)? || self.paste_in_pool(source)? {
+                    return Ok(());
+                }
                 let (x, y) = source
                     .selection_bounds(&source.nodes.iter().map(|n| n.id).collect::<Vec<_>>())
                     .map(|b| (b.x, b.y))
@@ -239,6 +253,30 @@ mod tests {
         );
         b.invoke_command(Command::Undo);
         assert_eq!(b.get_nodes(), 0);
+    }
+    #[test]
+    fn a_cut_row_is_pasted_in_its_table() {
+        i_slint_backend_testing::init_no_event_loop();
+        TEST_TEXT.set(Some(String::new()));
+        let ui = editor(None).unwrap();
+        ui.invoke_place_shape("table".into(), false, 0., 0.);
+        let shapes = ui.get_nodes();
+        // Into the table: its first row.
+        ui.invoke_navigate(Nav::Accept, false);
+        assert_eq!(ui.get_selection().table, 2);
+        ui.invoke_command(Command::Cut);
+        assert_eq!((ui.get_nodes(), ui.get_selection().table), (shapes - 4, 2));
+        for _ in 0..2 {
+            ui.invoke_command(Command::Paste);
+            assert_eq!(ui.get_error(), "");
+            assert_eq!(ui.get_selection().table, 2);
+        }
+        assert_eq!(ui.get_nodes(), shapes + 4);
+        assert!(ui.get_selection_text().contains("PK"));
+        for _ in 0..3 {
+            ui.invoke_command(Command::Undo);
+        }
+        assert_eq!(ui.get_nodes(), shapes);
     }
     #[test]
     fn about_copies_the_name_and_version() {

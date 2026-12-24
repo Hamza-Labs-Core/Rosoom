@@ -20,6 +20,8 @@ To add one, choose **All shapes**, search for **Table** and click it.
 - Double-click a cell to write in it, or select the cell and type. <kbd>Enter</kbd> finishes. <kbd>Tab</kbd> finishes and goes to the next cell.
 - With a row or a cell selected, choose **Add row**, **Remove row**, **Move row up** or **Move row down** in the inspector. The table grows and shrinks with its rows.
 - Drag a selected row to another place in its table.
+- To copy a row, select it and press <kbd>Ctrl+C</kbd>, then select a row in this or another table with as many columns and press <kbd>Ctrl+V</kbd>. The copy goes below the selected row. In a selected cell, <kbd>Ctrl+V</kbd> puts the copied text in the cell. You can also hold <kbd>Alt</kbd> and drag a row to copy it.
+- When you remove a row, the lines connected to it are removed too. Undo brings them back.
 - Drag a handle of the table to resize it with its rows and columns. With a row selected, drag its handle to change its height.
 
 To connect two tables from row to row, choose the **Connect** tool and drag from a row to a row of the other table. The line moves with its row. For the usual ends, such as **Exactly one** and **Zero or more**, see [Draw and connect](03-draw-and-connect.md).
@@ -36,6 +38,8 @@ To add one, choose **All shapes**, search for **lanes**, and click **Horizontal 
 - Click the pool to select it, and click again for the lane under the pointer. <kbd>Esc</kbd> goes back to the pool. Change the names under **Label** in the inspector.
 - With the pool or a lane selected, choose **Add lane**. With a lane selected, choose **Remove lane** or one of the **Move lane** buttons. Removing a lane also removes the shapes in it.
 - Drag a selected lane to another place in its pool. Its shapes go along.
+- To copy a lane with its shapes, press <kbd>Ctrl+D</kbd>, or copy it and paste it with a lane of the same kind selected. You can also hold <kbd>Alt</kbd> and drag it.
+- When you remove a lane, the lines connected to its shapes are removed too. Undo brings everything back.
 - Drag a handle of a lane or of the pool to resize it. The other lanes make room.
 
 The keys are under [Keyboard shortcuts](09-keyboard-shortcuts.md#in-a-pool).

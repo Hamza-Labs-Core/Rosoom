@@ -149,6 +149,65 @@ fn lanes_are_added_moved_and_removed_with_their_shapes() {
 }
 
 #[test]
+fn the_lines_of_a_deleted_lane_go_with_it() {
+    use rosoom_core::edit::{Port, RouteKind, Terminal};
+    let (mut s, pool) = with_pool(true, false);
+    let lanes = page(&s).pool_lanes(pool);
+    let steps = [0, 1, 2].map(|i| step(&mut s, lanes[i]));
+    for [a, b] in [[0, 1], [1, 2], [0, 2]] {
+        let end = |i: usize| Terminal::Node(steps[i], Port::Floating);
+        s.connect(0, 0, end(a), end(b), RouteKind::RightAngled, "")
+            .unwrap();
+    }
+    let kept = page(&s).edges[2].id;
+    let before = page(&s).clone();
+    s.remove_selection(0, &[lanes[1]]).unwrap();
+    check(&s, pool, true);
+    let edges = &page(&s).edges;
+    assert_eq!(edges.iter().map(|e| e.id).collect::<Vec<_>>(), [kept]);
+    assert!(s.undo());
+    assert_eq!(*page(&s), before);
+}
+
+#[test]
+fn a_copied_lane_goes_in_the_pool_with_its_shapes() {
+    for down in [true, false] {
+        let (mut s, pool) = with_pool(down, false);
+        let lanes = page(&s).pool_lanes(pool);
+        let first = step(&mut s, lanes[0]);
+        let inset = node(&s, first).bounds.x - node(&s, lanes[0]).bounds.x;
+        let before = page(&s).clone();
+        let xml = page(&s).clipboard_xml(&[lanes[0]], None).unwrap();
+        let copy = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let made = s.paste_in_pool(0, lanes[1], page(&copy)).unwrap().unwrap();
+        check(&s, pool, down);
+        assert_eq!(names(&s, pool), ["Sales", "Stock", "Sales", "Shipping"]);
+        let mut inside = page(&s).nodes.iter().filter(|n| n.group_id == Some(made));
+        let moved = inside.next().unwrap();
+        assert_eq!(moved.label, "Step");
+        assert!((moved.bounds.x - node(&s, made).bounds.x - inset).abs() < 0.01);
+        assert!(inside.next().is_none());
+        let again = reopened(&s);
+        assert_eq!(page(&again).nodes.len(), page(&s).nodes.len());
+        assert!(s.undo());
+        assert_eq!(*page(&s), before);
+        // Let go before the first one, after itself and at the end.
+        for (by, place) in [(-150., 0), (30., 2), (900., 3)] {
+            let copy = s.copy_lane(0, lanes[1], Some((by, by))).unwrap();
+            check(&s, pool, down);
+            assert_eq!(page(&s).pool_lanes(pool)[place], copy, "{by}");
+            assert!(s.undo());
+        }
+        s.rotate_nodes(0, &[pool, lanes[0]], 30.).unwrap();
+        assert_eq!(*page(&s), before);
+        // A shape is not a lane.
+        let xml = page(&s).clipboard_xml(&[first], None).unwrap();
+        let copy = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        assert_eq!(s.paste_in_pool(0, lanes[1], page(&copy)).unwrap(), None);
+    }
+}
+
+#[test]
 fn a_new_size_moves_the_other_lanes_and_keeps_the_shapes() {
     for down in [true, false] {
         let (mut s, pool) = with_pool(down, false);
