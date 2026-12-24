@@ -1,6 +1,6 @@
 # Change properties
 
-Select a shape or a connector. The inspector shows its properties. If nothing is selected, it says: *Select a shape to edit it*.
+Select a shape or a connector. The inspector shows its properties. If nothing is selected, it says: “Select a shape to edit it”.
 
 ## Type and label
 
@@ -36,7 +36,7 @@ Under **Geometry**, type a number and press <kbd>Enter</kbd>:
 
 When several shapes are selected, **X** and **Y** move them together, and **W** and **H** only show the size.
 
-A group turns by 90° with the buttons, not by any angle. The field says: *Ungroup shapes to rotate them.* An official logo always stays upright.
+A group turns by 90° with the buttons, not by any angle. The field says: “Ungroup shapes to rotate them.” An official logo always stays upright.
 
 ## Colors
 

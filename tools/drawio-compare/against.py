@@ -10,11 +10,15 @@ TOLERANCE = 0.05
 
 def load(path):
     with open(path, encoding="utf-8") as f:
-        return {d["name"]: d for d in json.load(f)["diagrams"]}
+        scores = json.load(f)
+    return {d["name"]: d for d in scores["diagrams"]}, scores.get("measure")
 
 
 def main():
-    before, after = load(sys.argv[1]), load(sys.argv[2])
+    (before, one), (after, other) = load(sys.argv[1]), load(sys.argv[2])
+    if one != other:
+        print(f"Not measured alike: {one} and {other}", file=sys.stderr)
+        return 1
     lower = []
     print("\n### Against main\n\n| Diagram | main | branch |\n|---|---|---|")
     for name, old in sorted(before.items()):

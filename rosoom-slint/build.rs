@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Compile the editor UI with the Maktab-Kit `.slint` library, which the kit's
-//! own build script publishes as `DEP_MAKTAB_KIT_UI_DIR`.
+//! own build script publishes as `DEP_MAKTAB_KIT_UI_DIR`, and put the user guide
+//! into the app for the help window.
 fn main() {
+    maktab_kit::guide::embed("../docs/guide");
     let kit = std::env::var_os("DEP_MAKTAB_KIT_UI_DIR").expect("maktab-kit is a dependency");
     println!(
         "cargo:rustc-env=KIT_FONTS={}/fonts",

@@ -3,7 +3,11 @@
 // window. `console` keeps the errors from being lost.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 use anyhow::{Context, Result};
-use maktab_kit::{console, update::reopen};
+use maktab_kit::{
+    console, settings,
+    shared::{Choices, Theme},
+    update::reopen,
+};
 use slint::ComponentHandle;
 use std::{
     cell::RefCell,
@@ -148,14 +152,16 @@ fn open(file: Option<&Path>) -> Result<rosoom_slint::EditorWindow> {
     })
 }
 
-/// Draw the window with a file in it to a picture, and close it.
+/// Draw the window with a file in it to a picture, and close it. Dark or light
+/// is what the command says, for this picture only.
 fn snapshot(file: &Path, output: PathBuf, dark: bool) -> Result<()> {
     let install_dir = maktab_kit::update::default_install_dir("Rosoom").ok();
     validate_snapshot_output(&output, install_dir.as_deref())?;
+    settings::for_this_run(Choices {
+        theme: Some(if dark { Theme::Dark } else { Theme::Light }),
+        ..Choices::default()
+    });
     let ui = open(Some(file))?;
-    if dark {
-        ui.invoke_toggle_theme();
-    }
     let outcome = Rc::new(RefCell::new(None));
     let delay = std::time::Duration::from_millis(700);
     schedule_snapshot(&ui, output, install_dir, delay, outcome.clone());
@@ -172,6 +178,7 @@ fn run() -> Result<()> {
         );
         return Ok(());
     }
+    rosoom_slint::start_settings();
     // Only a start without arguments brings back what an update closed.
     let (window, failed) = reopen::plain_start(&args, rosoom_slint::update::default_update_config);
     match start(args.into_iter()) {
@@ -181,6 +188,7 @@ fn run() -> Result<()> {
                     .context("Unable to open Rosoom / تعذّر فتح رسوم")?,
                 file => open(file.as_deref())?,
             };
+            ui.set_app_menu(cfg!(target_os = "macos"));
             // The window outlives the terminal the app was started from. A
             // snapshot is a command of the terminal, and stays with it.
             console::detach();
