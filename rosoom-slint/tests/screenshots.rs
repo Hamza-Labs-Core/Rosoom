@@ -959,7 +959,7 @@ fn entities(ar: bool) -> String {
 fn process(ar: bool) -> String {
     use rosoom_core::{
         Box2,
-        edit::{DiagramSession, NodeKind, PoolText, Port},
+        edit::{DiagramSession, NodeKind, PoolText, Port, RouteKind, Terminal},
         write::write_drawio,
     };
     let (title, lanes, steps) = if ar {
@@ -990,8 +990,10 @@ fn process(ar: bool) -> String {
         let place = Box2::new(x, 107. + 120. * i, 140., 50.);
         let id = s.add_node(0, NodeKind::RoundedRect, place, step).unwrap();
         if let Some(from) = last {
-            let ends = ((from, Port::South), (id, Port::North));
-            s.add_edge(0, ends.0, ends.1, true, "").unwrap();
+            // As a person draws it: Rosoom's own route, off the lane borders.
+            let ends = [(from, Port::South), (id, Port::North)];
+            let [a, b] = ends.map(|(shape, port)| Terminal::Node(shape, port));
+            s.connect(0, 0, a, b, RouteKind::RightAngled, "").unwrap();
         }
         last = Some(id);
     }
