@@ -14,20 +14,25 @@ impl Editor {
     }
 
     /// What a press on a pool or a lane selects, and what a click without a
-    /// drag goes on to: first the pool, then the lane.
+    /// drag goes on to: first the pool, then the lane, and in a pool in a pool
+    /// one more step each time.
     pub(super) fn pool_pick(&self, hit: u64, shift: bool) -> Option<(u64, Option<u64>)> {
         let page = self.active();
-        let part = page.pool_part(hit)?;
-        let whole = page.group_root(part.pool);
-        if shift {
-            return Some((whole, None));
+        let path = page.pool_path(hit);
+        let whole = (page.group_root(*path.first()?), None);
+        let Some((id, _)) = self.chosen_lane().filter(|_| !shift) else {
+            return Some(whole);
+        };
+        // As far as the way to the selected one goes along.
+        let chosen = page.pool_path(id);
+        let shared = path.iter().zip(&chosen).take_while(|(a, b)| a == b).count();
+        if shared == 0 {
+            return Some(whole);
         }
-        Some(match self.chosen_lane() {
-            Some((id, now)) if now.pool == part.pool => match now.lane {
-                None => (id, part.lane),
-                Some(_) => (hit, None),
-            },
-            _ => (whole, None),
+        Some(if shared == chosen.len() {
+            (id, path.get(shared).copied())
+        } else {
+            (path.get(shared).copied().unwrap_or(path[shared - 1]), None)
         })
     }
 
@@ -37,11 +42,21 @@ impl Editor {
             return Ok(None);
         };
         let page = self.active();
-        let mut lanes = page.pool_lanes(part.pool);
-        if rtl && !part.down {
-            lanes.reverse();
-        }
+        let in_reading = |pool: u64, down: bool| {
+            let mut lanes = page.pool_lanes(pool);
+            if rtl && !down {
+                lanes.reverse();
+            }
+            lanes
+        };
+        let lanes = in_reading(part.pool, part.down);
+        // A lane can be a pool with lanes of its own.
+        let inner = page.pool_lanes(id).first().copied();
+        let inner = inner.and_then(|lane| page.pool_part(lane));
         let next = match (key, part.lane) {
+            (Nav::Accept, Some(_)) if inner.is_some() => {
+                inner.and_then(|p| in_reading(p.pool, p.down).first().copied())
+            }
             (Nav::Accept, None) => lanes.first().copied(),
             // Into the lane: the first shape in it.
             (Nav::Accept, Some(lane)) => {
@@ -55,15 +70,29 @@ impl Editor {
                 })
             }
             (Nav::Next | Nav::Previous, Some(_)) => {
-                let by = if key == Nav::Next { 1 } else { -1 };
-                let at = lanes.iter().position(|v| *v == id);
-                let next = at.and_then(|at| lanes.get(at.checked_add_signed(by)?).copied());
-                if next.is_none() {
-                    // On to what comes before or after the pool.
-                    self.cursor.nodes = vec![page.group_root(part.pool)];
-                    return Ok((key == Nav::Previous).then_some(true));
+                let beside = |id: u64, part: PoolPart, by: isize| {
+                    let lanes = in_reading(part.pool, part.down);
+                    let at = lanes.iter().position(|v| *v == id)?;
+                    lanes.get(at.checked_add_signed(by)?).copied()
+                };
+                if key == Nav::Previous {
+                    beside(id, part, -1).or(Some(part.pool))
+                } else {
+                    // After the last lane of a pool in a lane comes the next lane
+                    // of the pool around it.
+                    let path = page.pool_path(id);
+                    let next = path.iter().rev().find_map(|&id| {
+                        let part = page.pool_part(id).filter(|p| p.lane.is_some())?;
+                        beside(id, part, 1)
+                    });
+                    if next.is_none() {
+                        // On to what comes after the pool.
+                        let outer = path.first().copied().unwrap_or(part.pool);
+                        self.cursor.nodes = vec![page.group_root(outer)];
+                        return Ok(None);
+                    }
+                    next
                 }
-                next
             }
             (Nav::Up | Nav::Down | Nav::Left | Nav::Right, Some(lane)) => {
                 if part.down == matches!(key, Nav::Up | Nav::Down) {

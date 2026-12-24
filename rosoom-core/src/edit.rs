@@ -2025,8 +2025,30 @@ impl DiagramSession {
         validate_box(next)?;
         let mut movement = self.pages[page_idx].movement(pos, next)?;
         let bytes = movement.swap(&mut self.pages[page_idx]);
-        self.record(bytes, Some(Change::Move(page_idx, movement)));
+        self.moved(page_idx, movement, bytes);
         Ok(())
+    }
+
+    /// Remember a move. A shape that lands in a lane or frame that is painted
+    /// after it goes above that, or it could no longer be seen.
+    fn moved(&mut self, page: usize, mut movement: Movement, bytes: usize) {
+        let nodes = &self.pages[page].nodes;
+        let joined: Vec<_> = movement
+            .nodes
+            .iter()
+            .map(|(i, _, parent, _)| (&nodes[*i], *parent))
+            .filter(|(n, parent)| n.group_id.is_some() && n.group_id != *parent)
+            .map(|(n, _)| n.id)
+            .collect();
+        let raised = self.pages[page].raised(&joined);
+        let Some(order) = raised else {
+            self.record(bytes, Some(Change::Move(page, movement)));
+            return;
+        };
+        movement.swap(&mut self.pages[page]);
+        self.checkpoint();
+        movement.swap(&mut self.pages[page]);
+        self.pages[page].nodes = order;
     }
 
     /// Resize node `node_id` to `new_bounds`.
@@ -2055,6 +2077,7 @@ impl DiagramSession {
         }
         node.bounds = new_bounds;
         self.pages[page_idx].settle(&[node_id]);
+        self.pages[page_idx].raise(&[node_id]);
         Ok(())
     }
 
@@ -2469,7 +2492,9 @@ impl DiagramSession {
             proposed.push((i, b));
         }
 
-        let page = self.pages[page_idx].translated(&proposed)?;
+        let mut page = self.pages[page_idx].translated(&proposed)?;
+        let moved: Vec<_> = proposed.iter().map(|(i, _)| page.nodes[*i].id).collect();
+        page.raise(&moved);
         self.checkpoint();
         self.pages[page_idx] = page;
         Ok(())
@@ -2883,6 +2908,38 @@ impl DiagramPage {
             }
         }
         Ok(())
+    }
+
+    /// The shapes in another order, if one of these is painted before the lane or
+    /// frame that it is in.
+    fn raised(&self, ids: &[u64]) -> Option<Vec<DiagramNode>> {
+        let mut order: Option<Vec<DiagramNode>> = None;
+        for id in ids {
+            let nodes = order.as_ref().unwrap_or(&self.nodes);
+            let at = nodes.iter().position(|n| n.id == *id)?;
+            let Some(holder) = nodes[at].group_id else {
+                continue;
+            };
+            if !nodes[at..].iter().any(|n| n.id == holder && !n.group) {
+                continue;
+            }
+            let mut own = self.below(vec![*id]);
+            own.insert(*id);
+            let (up, mut rest): (Vec<_>, Vec<_>) =
+                nodes.iter().cloned().partition(|n| own.contains(&n.id));
+            let mut inside = self.below(vec![holder]);
+            inside.insert(holder);
+            let last = rest.iter().rposition(|n| inside.contains(&n.id))?;
+            rest.splice(last + 1..last + 1, up);
+            order = Some(rest);
+        }
+        order
+    }
+
+    fn raise(&mut self, ids: &[u64]) {
+        if let Some(order) = self.raised(ids) {
+            self.nodes = order;
+        }
     }
 
     /// Apply one coherent edit so selected frames and their descendants travel once.

@@ -26,6 +26,19 @@ impl Hand {
         assert_eq!(ui.get_selection().table, 4);
         Self(ui)
     }
+    /// A window with this file.
+    fn open(xml: &str) -> Self {
+        let hand = Self::new("pool", false);
+        let path =
+            std::env::temp_dir().join(format!("rosoom-nested-{}.drawio", std::process::id()));
+        std::fs::write(&path, xml).unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        std::fs::remove_file(path).unwrap();
+        drop(hand);
+        ui.show().unwrap();
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        Self(ui)
+    }
     fn at(&self, (x, y): (f32, f32)) -> LogicalPosition {
         let ui = &self.0;
         LogicalPosition::new(
@@ -208,4 +221,60 @@ fn right_to_left_the_first_lane_is_on_the_right() {
     assert!(hand.said().starts_with("المسار 1 من 3"), "{}", hand.said());
     hand.key(Key::Tab);
     assert!(hand.said().starts_with("المسار 2 من 3"), "{}", hand.said());
+}
+
+#[test]
+fn the_lanes_of_a_pool_in_a_pool_are_selected_and_changed() {
+    let cell = |id: &str, parent: &str, style: &str, [x, y, w, h]: [i32; 4]| {
+        format!(
+            r#"<mxCell id="{id}" value="{id}" style="swimlane;startSize=20;{style}" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+        )
+    };
+    let stack = "childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
+    let hand = Hand::open(&format!(
+        r#"<mxGraphModel pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}{}{}{}</root></mxGraphModel>"#,
+        cell("outer", "1", stack, [40, 40, 400, 340]),
+        cell("inner", "outer", stack, [0, 20, 400, 220]),
+        cell("a", "inner", "horizontal=0;", [0, 20, 400, 100]),
+        cell("b", "inner", "horizontal=0;", [0, 120, 400, 100]),
+        cell("c", "outer", "horizontal=0;", [0, 240, 400, 100]),
+    ));
+    let (a, b, c) = ((240., 130.), (240., 230.), (240., 330.));
+    // One step in with each click.
+    for said in [
+        "Pool «outer», lanes: 2",
+        "Lane 1 of 2 «inner»",
+        "Lane 2 of 2 «b»",
+        "Lane 2 of 2 «b»",
+    ] {
+        hand.click(b);
+        assert_eq!(hand.said(), said);
+    }
+    // From there straight to a lane beside it or around it.
+    hand.click(a);
+    assert_eq!(hand.said(), "Lane 1 of 2 «a»");
+    hand.click(c);
+    assert_eq!(hand.said(), "Lane 2 of 2 «c»");
+    hand.click(a);
+    assert_eq!(hand.said(), "Lane 1 of 2 «inner»");
+    // The keys go in, along and out.
+    hand.key(Key::Return);
+    assert_eq!(hand.said(), "Lane 1 of 2 «a»");
+    hand.key(Key::Tab);
+    assert_eq!(hand.said(), "Lane 2 of 2 «b»");
+    hand.key(Key::Tab);
+    assert_eq!(hand.said(), "Lane 2 of 2 «c»");
+    hand.key(Key::Escape);
+    hand.key(Key::Return);
+    hand.key(Key::Return);
+    hand.button("Add lane");
+    assert_eq!(hand.said(), "Lane 2 of 3 «Lane 3»");
+    let p = hand.page();
+    let inner = p.nodes.iter().find(|n| n.label == "inner").unwrap();
+    let names: Vec<_> = p.pool_lanes(inner.id);
+    let names: Vec<_> = names.iter().map(|id| &node(&p, *id).label).collect();
+    assert_eq!(names, ["a", "Lane 3", "b"]);
+    assert_eq!(inner.bounds.h, 320.);
+    hand.key(Key::Escape);
+    assert_eq!(hand.said(), "Lane 1 of 2 «inner»");
 }

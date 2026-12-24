@@ -308,3 +308,186 @@ fn a_locked_pool_does_not_change() {
     assert!(s.remove_selection(0, &[lane]).is_err());
     assert_eq!(page(&s).nodes, before);
 }
+
+/// The place of these labels in the saved file, in its order.
+fn in_file(s: &DiagramSession, labels: &[&str]) -> Vec<String> {
+    let again = reopened(s);
+    let all = page(&again).nodes.iter().map(|n| n.label.clone());
+    all.filter(|l| labels.contains(&l.as_str())).collect()
+}
+
+#[test]
+fn the_file_has_the_lanes_in_their_order() {
+    let all = ["Sales", "Billing", "Stock", "Shipping"];
+    let (mut s, pool) = with_pool(true, false);
+    let lanes = page(&s).pool_lanes(pool);
+    // Its shape stands after all the lanes.
+    step(&mut s, lanes[0]);
+    s.add_lane(0, lanes[0], true, "Billing").unwrap();
+    assert_eq!(in_file(&s, &all), all);
+    s.undo();
+    let copy = s.copy_lane(0, lanes[0], None).unwrap();
+    s.set_node_label(0, copy, "Billing", None).unwrap();
+    assert_eq!(in_file(&s, &all), all);
+    assert_eq!(names(&s, pool), all);
+}
+
+#[test]
+fn a_shape_from_before_the_pool_is_seen_in_a_lane() {
+    let mut s = DiagramSession::new_blank(1200., 900.).unwrap();
+    let old = Box2::new(900., 700., 80., 40.);
+    let [a, b] = [0., 100.].map(|x| {
+        let b = Box2 {
+            x: old.x + x,
+            ..old
+        };
+        s.add_node(0, NodeKind::Rectangle, b, "Old").unwrap()
+    });
+    let text = PoolText {
+        title: "Order",
+        lanes: &["Sales", "Stock"],
+        down: true,
+        rtl: false,
+    };
+    let pool = s.insert_pool(0, 0, (100., 80.), &text).unwrap();
+    let lane = page(&s).pool_lanes(pool)[0];
+    let before = page(&s).clone();
+    s.move_selection(0, &[a], -500., -530.).unwrap();
+    let (x, y) = node(&s, a).bounds.center();
+    assert_eq!(node(&s, a).group_id, Some(lane));
+    assert_eq!(s.hit_test_node(0, x, y), Some(a));
+    let after = page(&s).clone();
+    assert!(s.undo());
+    assert_eq!(*page(&s), before);
+    assert!(s.redo());
+    assert_eq!(*page(&s), after);
+    s.undo();
+    // Both at once, and by a new place in the panel.
+    s.move_selection(0, &[a, b], -500., -530.).unwrap();
+    for id in [a, b] {
+        let (x, y) = node(&s, id).bounds.center();
+        assert_eq!(s.hit_test_node(0, x, y), Some(id));
+    }
+    s.undo();
+    let place = Box2::new(300., 170., 80., 40.);
+    s.resize_node(0, a, place).unwrap();
+    let (x, y) = place.center();
+    assert_eq!(s.hit_test_node(0, x, y), Some(a));
+    assert!(s.undo());
+    assert_eq!(*page(&s), before);
+}
+
+#[test]
+fn a_pool_in_a_pool_keeps_its_lanes_together() {
+    let cell = |id: &str, parent: &str, style: &str, [x, y, w, h]: [i32; 4]| {
+        format!(
+            r#"<mxCell id="{id}" value="{id}" style="swimlane;startSize=20;{style}" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+        )
+    };
+    let stack = "childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}{}{}{}</root></mxGraphModel>"#,
+        cell("outer", "1", stack, [40, 40, 400, 340]),
+        cell("inner", "outer", stack, [0, 20, 400, 220]),
+        cell("a", "inner", "horizontal=0;", [0, 20, 400, 100]),
+        cell("b", "inner", "horizontal=0;", [0, 120, 400, 100]),
+        cell("c", "outer", "horizontal=0;", [0, 240, 400, 100]),
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let [outer, inner, a, b, c] = ["outer", "inner", "a", "b", "c"]
+        .map(|name| page(&s).nodes.iter().find(|n| n.label == name).unwrap().id);
+    assert_eq!(page(&s).pool_path(b), [outer, inner, b]);
+    let place = |s: &DiagramSession, id| {
+        let b = node(s, id).bounds;
+        (b.x, b.y, b.w, b.h)
+    };
+    let before = page(&s).clone();
+    // The pool gets wider: every lane does.
+    let whole = node(&s, outer).bounds;
+    s.resize_node(0, outer, Box2 { w: 500., ..whole }).unwrap();
+    for id in [outer, inner, a, b, c] {
+        assert_eq!(node(&s, id).bounds.w, 500.);
+    }
+    s.undo();
+    // The inner pool gets higher: its last lane fills it, and the next makes room.
+    let own = node(&s, inner).bounds;
+    s.resize_node(0, inner, Box2 { h: 260., ..own }).unwrap();
+    assert_eq!(place(&s, b), (40., 180., 400., 140.));
+    assert_eq!(place(&s, c), (40., 320., 400., 100.));
+    assert_eq!(place(&s, outer), (40., 40., 400., 380.));
+    s.undo();
+    // So it does for a new lane, a wider lane and a removed one.
+    s.add_lane(0, a, true, "new").unwrap();
+    assert_eq!(place(&s, inner), (40., 60., 400., 320.));
+    assert_eq!(place(&s, c), (40., 380., 400., 100.));
+    assert_eq!(place(&s, outer), (40., 40., 400., 440.));
+    s.undo();
+    let lane = node(&s, a).bounds;
+    s.resize_node(0, a, Box2 { w: 460., ..lane }).unwrap();
+    for id in [outer, inner, a, b, c] {
+        assert_eq!(node(&s, id).bounds.w, 460.);
+    }
+    s.undo();
+    s.remove_selection(0, &[a]).unwrap();
+    assert_eq!(place(&s, c), (40., 180., 400., 100.));
+    assert_eq!(place(&s, outer), (40., 40., 400., 240.));
+    s.undo();
+    // Lanes of both pools at once.
+    s.remove_selection(0, &[a, c]).unwrap();
+    assert_eq!(place(&s, b), (40., 80., 400., 100.));
+    assert_eq!(place(&s, inner), (40., 60., 400., 120.));
+    assert_eq!(place(&s, outer), (40., 40., 400., 140.));
+    s.undo();
+    // It gets no smaller than its lanes can.
+    s.resize_node(0, inner, Box2 { h: 30., ..own }).unwrap();
+    assert_eq!(place(&s, a).3, 40.);
+    assert_eq!(place(&s, b), (40., 120., 400., 40.));
+    assert_eq!(place(&s, c), (40., 160., 400., 100.));
+    s.undo();
+    // A copy of it has copies of its lanes.
+    let copy = s.copy_lane(0, inner, None).unwrap();
+    assert_eq!(names(&s, copy), ["a", "b"]);
+    assert_eq!(names(&s, outer), ["inner", "inner", "c"]);
+    s.undo();
+    assert_eq!(*page(&s), before);
+    // After a pool comes a plain lane, which takes shapes.
+    let new = s.add_lane(0, inner, true, "new").unwrap();
+    assert_eq!(names(&s, outer), ["inner", "new", "c"]);
+    step(&mut s, new);
+}
+
+#[test]
+fn untouched_lanes_are_written_back_as_they_were() {
+    let stack = "childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;own=7;";
+    let mut body = String::from(r#"<root><mxCell id="0"/><mxCell id="1" parent="0"/>"#);
+    for (id, parent, style, more, [y, h]) in [
+        ("outer", "1", stack, "", [40, 340]),
+        ("inner", "outer", stack, "", [20, 220]),
+        ("a", "inner", "horizontal=0;locked=1;", "", [20, 100]),
+        (
+            "b",
+            "inner",
+            "horizontal=0;",
+            r#" collapsed="1""#,
+            [120, 100],
+        ),
+        ("c", "outer", "horizontal=0;", "", [240, 100]),
+        ("step", "c", "rounded=1;", "", [20, 40]),
+    ] {
+        let kind = if id == "step" {
+            ""
+        } else {
+            "swimlane;startSize=20;"
+        };
+        body.push_str(&format!(
+            r#"<mxCell id="{id}" value="{id}" style="{kind}{style}"{more} vertex="1" parent="{parent}"><mxGeometry x="0" y="{y}" width="400" height="{h}" as="geometry"/></mxCell>"#
+        ));
+    }
+    body.push_str("</root>");
+    let file = format!("<mxGraphModel>{body}</mxGraphModel>");
+    let s = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    for cell in body.split_inclusive("</mxCell>") {
+        assert!(saved.contains(cell), "{cell}\n{saved}");
+    }
+}

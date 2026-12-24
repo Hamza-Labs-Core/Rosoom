@@ -347,7 +347,7 @@ impl DiagramSession {
         }
         p.moved_edges(&mut delta, &moves, &positions)?;
         let bytes = delta.swap(&mut self.pages[page]);
-        self.record(bytes, Some(Change::Move(page, delta)));
+        self.moved(page, delta, bytes);
         Ok(())
     }
 
