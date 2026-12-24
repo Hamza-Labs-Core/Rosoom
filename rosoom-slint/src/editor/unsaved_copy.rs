@@ -129,7 +129,7 @@ pub(super) fn install(
     ui.on_let_work_go(move || {
         let mut s = shared.borrow_mut();
         s.copies.let_go = true;
-        s.drop_copy();
+        s.drop_unsaved_copy();
     });
     let weak = ui.as_weak();
     let (shared, catalog, updates) = (state.clone(), catalog.clone(), updates.clone());
@@ -414,7 +414,7 @@ impl Editor {
 
     /// The work is saved, or not wanted, and the window goes. A copy that is being written
     /// ends first, so that the end of the app does not leave it behind.
-    fn drop_copy(&mut self) {
+    fn drop_unsaved_copy(&mut self) {
         if let Some(recovery) = &mut self.copies.recovery {
             recovery.clear();
             recovery.finish();
@@ -424,7 +424,7 @@ impl Editor {
     /// The window is closed, and its changes are saved or discarded.
     pub(super) fn close_copies(&mut self) {
         self.copies.timer.stop();
-        self.drop_copy();
+        self.drop_unsaved_copy();
     }
 
     /// The work is in its file, which has these bytes now, and nothing of it is missing.
