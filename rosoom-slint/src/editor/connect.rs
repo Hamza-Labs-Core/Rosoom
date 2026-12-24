@@ -147,7 +147,8 @@ impl Editor {
         if let Some(id) = self.session.hit_test_node(self.page, p.0, p.1) {
             return held(id);
         }
-        let near = self.active().nodes.iter().rev().filter_map(|n| {
+        let shapes = self.active().nodes.iter().rev();
+        let near = shapes.filter(|n| !n.locked).filter_map(|n| {
             let b = rotated_aabb(n.bounds, n.rotation_deg);
             let inside = (
                 p.0.clamp(b.x + b.w * 0.01, b.x + b.w * 0.99),
@@ -156,8 +157,8 @@ impl Editor {
             let gap = distance(p, inside);
             (gap <= reach + 0.01 * (b.w + b.h)).then_some((gap, n, inside))
         });
-        near.min_by(|a, b| a.0.total_cmp(&b.0))
-            .filter(|(_, n, (x, y))| self.session.hit_test_node(self.page, *x, *y) == Some(n.id))
+        near.filter(|(_, n, (x, y))| self.session.hit_test_node(self.page, *x, *y) == Some(n.id))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
             .and_then(|(_, n, _)| held(n.id))
     }
 
@@ -405,6 +406,11 @@ impl Editor {
 
     /// The topmost connector within `reach` of a place, and the distance.
     pub(super) fn line_at(&mut self, p: Point, reach: f32) -> Option<(u64, f32)> {
+        self.near_line(p, reach, false)
+    }
+
+    /// The same among the locked connectors, or among all others.
+    pub(super) fn near_line(&mut self, p: Point, reach: f32, locked: bool) -> Option<(u64, f32)> {
         self.trace();
         let page = &self.session.pages()[self.page];
         let near: std::collections::HashMap<u64, f32> = self
@@ -426,7 +432,7 @@ impl Editor {
         page.edges
             .iter()
             .rev()
-            .filter(|e| page.layers[e.layer].editable())
+            .filter(|e| e.locked == locked && page.layers[e.layer].editable())
             .filter_map(|e| Some((e.id, *near.get(&e.id)?)))
             // The nearest wins. Of two that cross, the one on top.
             .min_by(|a, b| {
@@ -1072,6 +1078,7 @@ impl Editor {
             | c.bend.take().is_some()
             | c.held.take().is_some()
             | c.typing.take().is_some()
+            | c.writing.take().is_some()
             | c.grip.take().is_some()
             | c.label.take().is_some()
             | c.offer.take().is_some()
@@ -1224,23 +1231,26 @@ impl Editor {
             // Tab walks the drawing once something is selected. Before that,
             // and after Escape, it moves on through the window.
             let now = self.cursor.edge.or(self.cursor.nodes.last().copied());
+            let now = now.or(self.cursor.fixed.last().copied());
             if now.is_none() {
                 return Ok(false);
             }
             let page = self.active();
             let mut list = self.in_order(rtl);
-            let lines = page
-                .edges
-                .iter()
-                .filter(|e| page.layers[e.layer].editable())
-                .map(|e| e.id);
             let shapes = list.len();
-            list.extend(lines);
+            list.extend(page.open_lines());
+            // What is locked comes last. It can only be unlocked.
+            let free = list.len();
+            list.extend(page.locked_cells());
             let next = cycle(&list, now);
-            let is_shape = next.is_some_and(|id| list[..shapes].contains(&id));
+            let at = next.and_then(|id| list.iter().position(|v| *v == id));
+            let within = |from: usize, to: usize| {
+                next.filter(|_| at.is_some_and(|at| (from..to).contains(&at)))
+            };
             self.cursor = Cursor {
-                nodes: next.filter(|_| is_shape).into_iter().collect(),
-                edge: next.filter(|_| !is_shape),
+                nodes: within(0, shapes).into_iter().collect(),
+                edge: within(shapes, free),
+                fixed: within(free, list.len()).into_iter().collect(),
                 ..Default::default()
             };
             return Ok(true);
@@ -1258,8 +1268,14 @@ impl Editor {
         if self.cursor.edge.is_some() {
             self.session
                 .move_edges(self.page, &self.chosen(), dx * step, dy * step)?;
+        } else if !self.cursor.fixed.is_empty() {
+            // It stays where it is.
         } else if self.cursor.nodes.is_empty() {
             self.cursor.nodes = self.in_order(rtl).first().copied().into_iter().collect();
+            if self.cursor.nodes.is_empty() {
+                let locked = self.active().locked_cells();
+                self.cursor.fixed = locked.first().copied().into_iter().collect();
+            }
         } else {
             self.session
                 .move_selection(self.page, &self.cursor.nodes, dx * step, dy * step)?;
@@ -1344,15 +1360,19 @@ impl Editor {
             };
         }
         if let Some(text) = self.describe_part(rtl).or_else(|| self.describe_lane(rtl)) {
+            return text + self.folded_words(rtl);
+        }
+        if let Some(text) = self.describe_fixed(rtl, name) {
             return text;
         }
         match self.cursor.nodes[..] {
             [] => (if rtl { "الرسم" } else { "Drawing" }).into(),
             [id] => {
+                let folded = self.folded_words(rtl);
                 if rtl {
-                    format!("شكل {}", name(id))
+                    format!("شكل {}{folded}", name(id))
                 } else {
-                    format!("Shape {}", name(id))
+                    format!("Shape {}{folded}", name(id))
                 }
             }
             _ => {

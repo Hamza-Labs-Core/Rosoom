@@ -381,6 +381,33 @@ impl Site {
         (at.0 + fixing.dx, at.1 + fixing.dy)
     }
 
+    /// The fixed point that is at this place on the border, however the shape is
+    /// turned or mirrored.
+    pub fn port_at(&self, at: Point) -> Option<Port> {
+        if self.turn.abs() > 0.01 {
+            return SIDES.into_iter().find(|p| self.is_at(*p, at));
+        }
+        let part = |v: f32, long: f32| {
+            let v = v / long.max(1e-3);
+            let near = [0., 0.5, 1.].into_iter().find(|n| (v - n).abs() < 1e-4);
+            near.unwrap_or(v)
+        };
+        let (x, y) = (
+            part(at.0 - self.b.x, self.b.w),
+            part(at.1 - self.b.y, self.b.h),
+        );
+        [(x, y), (1. - x, y), (x, 1. - y), (1. - x, 1. - y)]
+            .into_iter()
+            .flat_map(|(x, y)| [(x, y), (y, x)])
+            .map(|(x, y)| Port::at(x, y))
+            .find(|p| self.is_at(*p, at))
+    }
+
+    fn is_at(&self, port: Port, at: Point) -> bool {
+        let p = self.fixed(port, Fixing::default());
+        (p.0 - at.0).abs() < 0.05 && (p.1 - at.1).abs() < 0.05
+    }
+
     /// The middle of a side of the box.
     pub fn side(&self, port: Port) -> Point {
         self.placed(port, Fixing::default())
@@ -909,9 +936,13 @@ impl DiagramPage {
     /// The line a connector would get if this one took the place of the
     /// connector with the same number, or were added.
     pub fn preview(&self, edge: &DiagramEdge) -> Option<Route> {
-        let edge = &self.routed(edge.clone());
-        let near = self.touching([edge.from_node, edge.to_node]);
         let hidden = self.hidden();
+        let seen = |e: &DiagramEdge| e.to_folded(&hidden).unwrap_or_else(|| e.clone());
+        let own = edge;
+        let edge = &self
+            .folded_line(&hidden, edge)
+            .unwrap_or_else(|| self.routed(edge.clone()));
+        let near = self.touching([edge.from_node, edge.to_node]);
         let mut placed = false;
         let mut edges: Vec<_> = self
             .edges
@@ -922,7 +953,7 @@ impl DiagramPage {
                     placed = true;
                     edge.clone()
                 } else {
-                    e.clone()
+                    seen(e)
                 }
             })
             .collect();
@@ -950,7 +981,7 @@ impl DiagramPage {
             edges,
             layers: self.layers.clone(),
         };
-        resolve_connectors(&small, None, false)
+        resolve_as_seen(&small, None, false, Some(own))
             .into_iter()
             .find(|c| c.edge == Some(edge.id))
             .and_then(ResolvedConnector::route)
@@ -1021,6 +1052,8 @@ impl DiagramPage {
             curved,
             rounded: orthogonal.then_some(true),
             auto_route: orthogonal,
+            locked: false,
+            state: CellState::default(),
         }
     }
 
@@ -1248,11 +1281,16 @@ impl DiagramSession {
         self.move_edges(page, &[id], dx, dy)
     }
 
-    /// The same for several connectors in one step.
+    /// The same for several connectors in one step. One to a folded shape stays:
+    /// its own bends are not seen.
     pub fn move_edges(&mut self, page: usize, ids: &[u64], dx: f32, dy: f32) -> Result<bool> {
         let mut changed = Vec::new();
         for id in ids {
             let index = self.edge_index(page, *id)?;
+            let p = &self.pages[page];
+            if p.goes_to_folded(&p.edges[index]) {
+                continue;
+            }
             if let Some(edge) = self.moved_edge(page, index, dx, dy)? {
                 changed.push((index, edge));
             }

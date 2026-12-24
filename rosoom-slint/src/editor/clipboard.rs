@@ -205,6 +205,9 @@ impl Editor {
             Command::Bold | Command::Italic | Command::Underline => {
                 return self.letter_command(cmd);
             }
+            Command::Bullets | Command::Numbers => {
+                return self.list_command(cmd == Command::Numbers);
+            }
             Command::Link => return self.link_selection(ui),
             Command::Reverse => return self.session.reverse_edges(page, &edges),
             Command::RouteStraight
@@ -216,6 +219,11 @@ impl Editor {
             Command::Crop | Command::ResetCrop | Command::KeepRatio => {
                 return self.picture_command(ui, cmd);
             }
+            Command::Lock
+            | Command::UnlockAll
+            | Command::Hide
+            | Command::ShowHidden
+            | Command::Fold => return self.state_command(cmd),
             _ => return self.command(cmd),
         };
         self.cursor = Cursor {

@@ -359,6 +359,8 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
             }
             optional_attr("font-weight", run.bold.then_some("700"), out);
             optional_attr("font-style", run.italic.then_some("italic"), out);
+            let line = run.underline.then_some("underline");
+            optional_attr("text-decoration", line, out);
             let size = font_size(Some(index), run.size.unwrap_or(t.size));
             if size != base_size {
                 write!(out, r#" font-size="{size}""#)?;
@@ -911,7 +913,11 @@ pub(crate) fn canonical_page(
                 out.len() + pic.style.len() <= crate::MAX_DOCUMENT_BYTES,
                 crate::FILE_TOO_LARGE
             );
-            escape_xml_attr(&pic.style, &mut escaped);
+            if crate::edit::CellState::locks(&pic.style) {
+                escape_xml_attr(&crate::edit::unlocked(&pic.style), &mut escaped);
+            } else {
+                escape_xml_attr(&pic.style, &mut escaped);
+            }
             escaped.push(';');
         } else if node.cloud_style.is_none()
             && let Some(pic) = &node.picture
@@ -962,6 +968,7 @@ pub(crate) fn canonical_page(
         if !node.font_family.is_empty() && !style.contains("fontFamily=") {
             style.push_str(&format!("fontFamily={};", node.font_family));
         }
+        style.push_str(node.state.style());
         ensure!(
             out.len() + style.len() <= crate::MAX_DOCUMENT_BYTES,
             "diagram exceeds expanded page limit"
@@ -972,6 +979,13 @@ pub(crate) fn canonical_page(
             r#" collapsed="1""#
         } else {
             ""
+        };
+        let state = node.state.attributes();
+        let other = match node.state.fold.and_then(|f| f.other) {
+            Some((w, h)) => format!(
+                "><mxRectangle width=\"{w}\" height=\"{h}\" as=\"alternateBounds\"/></mxGeometry>"
+            ),
+            None => "/>".to_owned(),
         };
         let mut parent = (node.layer + 1).to_string();
         if let Some(container) = node
@@ -1012,8 +1026,8 @@ pub(crate) fn canonical_page(
             out.push('"');
         }
         out.push_str(&format!(
-            " style=\"{style}\" vertex=\"1\" parent=\"{parent}\"{collapsed}>\n\
-                 <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/>\n\
+            " style=\"{style}\" vertex=\"1\" parent=\"{parent}\"{collapsed}{state}>\n\
+                 <mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"{other}\n\
                  </mxCell>\n",
             b.x, b.y, b.w, b.h
         ));
@@ -1226,6 +1240,8 @@ pub(crate) fn canonical_page(
                 "textDirection=ltr;"
             });
         }
+        edge_style.push_str(edge.state.style());
+        let state = edge.state.attributes();
         let mut parent = (edge.layer + 1).to_string();
         let mut origin = (0., 0.);
         if let Some(n) = edge
@@ -1252,7 +1268,7 @@ pub(crate) fn canonical_page(
         out.push_str("\" style=\"");
         escape_xml_attr(&edge_style, &mut out);
         out.push_str(&format!(
-            "\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}>\n\
+            "\" edge=\"1\" parent=\"{parent}\"{src_attr}{tgt_attr}{state}>\n\
                  <mxGeometry{} width=\"120\" height=\"28\" relative=\"1\" as=\"geometry\">\n",
             place_attrs(&edge.place)
         ));

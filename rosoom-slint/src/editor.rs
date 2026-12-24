@@ -42,9 +42,11 @@ pub mod print;
 mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
+mod state;
 mod table;
 #[path = "templates.rs"]
 mod templates;
+mod writing;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
@@ -206,11 +208,15 @@ struct Cursor {
     edge: Option<u64>,
     /// The other selected connectors.
     more: Vec<u64>,
+    /// Locked shapes and lines that were picked, to unlock them.
+    fixed: Vec<u64>,
     /// The selected label of `edge`: its own, or the one with that number.
     label: Option<Option<u64>>,
     /// The label being dragged, and the one being written.
     held: Option<label::Held>,
     typing: Option<label::Typing>,
+    /// The label that is written on its shape.
+    writing: Option<writing::Writing>,
     /// A label was to be written that is too long for it.
     refused: bool,
     /// The label that the panel wrote last, and the diagram then.
@@ -240,6 +246,8 @@ struct PendingEdit {
     origin: (usize, u64),
     field: Field,
     value: slint::SharedString,
+    /// The words of the label that it is for.
+    words: Option<writing::Words>,
 }
 
 // Split only unusually large visible areas. Each render stays within the
@@ -309,7 +317,7 @@ fn raster_tiles(
 }
 
 /// The revision, the page, the dark page it is on, and whether it is in Arabic.
-type PaintKey = (u64, usize, Option<Dark>, bool);
+type PaintKey = (u64, usize, Option<Dark>, bool, Option<u64>);
 
 /// The dark page chosen in Settings, while pages are shown on one.
 fn dark_look(ui: &EditorWindow) -> Option<Dark> {
@@ -419,6 +427,8 @@ struct Editor {
     rendered: Option<Rendered>,
     /// Absent only in unit tests, which then draw at once.
     painter: Option<Rc<Painter>>,
+    /// The letters of the label that is written on its shape.
+    rows: writing::Rows,
     /// Uncommitted inspector drafts, at most one per field, oldest first.
     pending: Vec<PendingEdit>,
     /// The pointer on the page, while it is over the drawing.
@@ -527,6 +537,7 @@ impl Editor {
             cursor: Cursor::default(),
             rendered: None,
             painter: None,
+            rows: Default::default(),
             pending: Vec::new(),
             at: None,
             shift: false,
@@ -564,6 +575,7 @@ impl Editor {
             page,
             self.dark_look(ui, page),
             self.view.is_none() && ui.get_rtl(),
+            self.raw_label(page),
         )
     }
     /// The layout of the window depends on these, so set them before drawing.
@@ -606,7 +618,7 @@ impl Editor {
                 subtitle: sub.into(),
                 node: true,
                 kind: if n.group { 7 } else { n.kind as i32 },
-                radius: n.radius.unwrap_or(n.bounds.h.min(n.bounds.w) / 6.),
+                radius: n.corner_radius(),
                 outline: outline(n.stroke),
                 text_box: n.kind == NodeKind::TextBox,
                 left: b.x,
@@ -695,14 +707,15 @@ impl Editor {
             None
         } else {
             // Keep the last successful frame until both lowering and painting succeed.
+            let shown = || self.session.shown_page_with(target_page, key.4);
             let lowered = if let Some(r) = cached {
                 Arc::clone(&r.page)
             } else if let Some(look) = key.2 {
-                let mut page = lower(&dark_page(&self.session.shown_page(target_page), look))?;
+                let mut page = lower(&dark_page(&shown(), look))?;
                 dark::readable(&mut page, look);
                 Arc::new(page)
             } else {
-                Arc::new(lower(&self.session.shown_page(target_page))?)
+                Arc::new(lower(&shown())?)
             };
             let area = with_margin(crop, (page.width, page.height), raster_scale);
             let (tiles, _) = raster_tiles(&lowered, raster_scale, &area, false, &|| false)?;
@@ -719,23 +732,16 @@ impl Editor {
         };
         self.page = target_page;
         let page = &self.session.pages()[self.page];
-        self.cursor.nodes.retain(|id| {
-            page.nodes
-                .iter()
-                .any(|n| n.id == *id && page.layers[n.layer].editable())
-        });
-        let open: std::collections::HashSet<_> = page
-            .edges
-            .iter()
-            .filter(|e| page.layers[e.layer].editable())
-            .map(|e| e.id)
-            .collect();
+        page.retain_open(&mut self.cursor.nodes);
+        let open: std::collections::HashSet<_> = page.open_lines().into_iter().collect();
         self.cursor.more.retain(|id| open.contains(id));
         if !self.cursor.edge.is_some_and(|id| open.contains(&id)) {
             self.cursor.edge = self.cursor.more.pop();
         }
         self.check_grip();
         self.check_label();
+        self.check_fixed();
+        let fixed = self.fixed_boxes();
         let page = &self.session.pages()[self.page];
         if ui.get_page() != self.page as i32 || ui.get_layer() as usize >= page.layers.len() {
             ui.set_layer(0);
@@ -748,6 +754,28 @@ impl Editor {
         // A new list would end the writing of a name in the old one.
         if !ui.get_layers().iter().eq(layers.clone()) {
             ui.set_layers(model(layers));
+        }
+        let signs: Vec<_> = page
+            .fold_signs()
+            .into_iter()
+            .map(|sign| FoldView {
+                left: sign.at.x,
+                top: sign.at.y,
+                size: sign.at.w,
+                beside: sign.room.0,
+                above: sign.room.1,
+                name: page
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == sign.id)
+                    .map(|n| n.label.as_str().into())
+                    .unwrap_or_default(),
+                opens: sign.opens,
+            })
+            .collect();
+        // A new list would take the sign from under the pointer.
+        if !ui.get_fold_signs().iter().eq(signs.iter().cloned()) {
+            ui.set_fold_signs(model(signs.into_iter()));
         }
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);
@@ -762,6 +790,7 @@ impl Editor {
         let mut selection = self.selection();
         self.look_selection(ui, &mut selection);
         self.letter_selection(&mut selection);
+        self.words_selection(&mut selection);
         self.picture_selection(&mut selection);
         if selection.picture {
             selection.resource_type = if ui.get_rtl() { "صورة" } else { "Picture" }.into();
@@ -796,6 +825,9 @@ impl Editor {
         selection.can_turn = turns > 0;
         self.table_selection(&mut selection);
         self.pool_selection(&mut selection);
+        self.state_selection(&mut selection);
+        ui.set_has_hidden(page.hidden_cells() > 0);
+        ui.set_has_locked(page.has_locked());
         selection.has_table = selection.table > 0 || page.has_table(&selected);
         if members.len() > 1 {
             let first = members[0];
@@ -834,12 +866,14 @@ impl Editor {
                             n.rotation_deg
                         },
                     )
-                }),
+                })
+                .chain(fixed),
         ));
         self.show_crop(ui);
         self.show_marks(ui);
         self.show_offer(ui);
         self.show_typing(ui);
+        self.show_writing(ui);
         ui.set_selection_text(self.describe(ui.get_rtl()).into());
         if let Some((frame, rendered)) = new_frame {
             ui.set_pages(model(
@@ -916,6 +950,7 @@ impl Editor {
         ui.set_ports(Default::default());
         ui.set_route(Default::default());
         ui.set_label_boxes(Default::default());
+        ui.set_fold_signs(Default::default());
         Ok(())
     }
 
@@ -1157,7 +1192,8 @@ impl Editor {
                 self.cursor = Cursor::default();
             }
             Remove => {
-                if self.drop_grip()? || self.drop_label()? {
+                // What is locked stays.
+                if !self.cursor.fixed.is_empty() || self.drop_grip()? || self.drop_label()? {
                     return Ok(());
                 }
                 if self.cursor.edge.is_some() {
@@ -1234,7 +1270,12 @@ impl Editor {
             if Some(edit.origin) != self.origin() {
                 continue;
             }
-            if let Err(error) = self.edit(edit.field, &edit.value) {
+            let done = if edit.field == Field::TextSize {
+                self.edit_words(edit.words.clone(), edit.field, &edit.value)
+            } else {
+                self.edit(edit.field, &edit.value)
+            };
+            if let Err(error) = done {
                 self.pending.push(edit);
                 if result.is_ok() {
                     result = Err(error);
@@ -1246,6 +1287,10 @@ impl Editor {
 
     /// An edit from the panel. What is typed into a label is one step to undo.
     fn edit(&mut self, field: Field, value: &str) -> Result<()> {
+        if matches!(field, Field::Label | Field::Title | Field::Subtitle) {
+            // The label is written here now, and no longer on its shape.
+            self.cursor.writing = None;
+        }
         let before = self.session.revision();
         let written = Written {
             field,
@@ -1451,24 +1496,33 @@ impl Editor {
         let scale = ui.get_scale().max(0.05);
         let tolerance = 6. / scale;
         self.cursor.marquee = None;
+        self.cursor.fixed.clear();
         self.cursor.deeper = None;
         self.cursor.others.take();
         self.cursor.duplicate = ui.get_duplicate_drag();
         let hit = self.session.hit_test_node(page, p.0, p.1);
         // A line drawn across a shape or inside a container can be picked there.
         // Where it only meets its own shape, the shape is meant.
-        let line = self
-            .line_at(p, 3. / scale)
+        let across = |page: &DiagramPage, line: u64| {
+            page.edges.iter().any(|e| {
+                e.id == line
+                    && ![e.from_node, e.to_node]
+                        .iter()
+                        .any(|t| t.is_some_and(|(id, _)| Some(id) == hit))
+            })
+        };
+        let near = self.line_at(p, 3. / scale);
+        let line = near
             .filter(|_| hit.is_some() && (!shift || self.cursor.nodes.is_empty()))
             .map(|(id, _)| id)
-            .filter(|id| {
-                self.active().edges.iter().any(|e| {
-                    e.id == *id
-                        && ![e.from_node, e.to_node]
-                            .iter()
-                            .any(|t| t.is_some_and(|(id, _)| Some(id) == hit))
-                })
-            });
+            .filter(|id| across(self.active(), *id));
+        // The same for one that is locked, or its label: a click picks it.
+        let fixed = !shift
+            && near.is_none()
+            && self
+                .fixed_line(p, 3. / scale)
+                .is_some_and(|id| across(self.active(), id));
+        let hit = hit.filter(|_| !fixed);
         let picked = hit
             .filter(|_| line.is_none())
             .map(|id| self.table_pick(id, shift));
@@ -1525,11 +1579,14 @@ impl Editor {
                     });
                 }
             }
-        } else if !shift {
+        } else if !shift && !fixed {
             self.cursor.edge = self.line_at(p, 8. / scale).map(|(id, _)| id);
         }
         if hit.is_none() && self.cursor.edge.is_none() {
             self.cursor.marquee = Some(p);
+            if !shift {
+                self.cursor.fixed = self.fixed_at(p, 3. / scale).into_iter().collect();
+            }
         }
         Ok(())
     }
@@ -1550,7 +1607,9 @@ impl Editor {
                 self.cursor.held = None;
                 if !self.bend_double(ui, p)? && !self.cursor.connecting && !self.label_double(ui, p)
                 {
-                    self.cell_double(p);
+                    // A locked line there is not the shape behind it.
+                    let _ = self.cursor.fixed.is_empty()
+                        && (self.cell_double(p) || self.shape_double(p));
                 }
             }
             // Answered before the drawing is synced.
@@ -1565,6 +1624,10 @@ impl Editor {
                     return Ok(());
                 }
                 if let Some((x, y)) = self.cursor.marquee.take() {
+                    if (x, y) != p {
+                        // Drawn across it, not a click on it.
+                        self.cursor.fixed.clear();
+                    }
                     let rect = Box2::new(x.min(p.0), y.min(p.1), (p.0 - x).abs(), (p.1 - y).abs());
                     let page = self.active();
                     let available: std::collections::HashSet<_> =
@@ -1595,7 +1658,10 @@ impl Editor {
                             })
                             .map(|r| r.id)
                             .collect();
-                        self.choose(chosen.into_iter().chain(inside));
+                        // A click keeps what it picked, such as a locked shape.
+                        if !inside.is_empty() {
+                            self.choose(chosen.into_iter().chain(inside));
+                        }
                         return Ok(());
                     }
                     if !add.is_empty() {
@@ -1893,6 +1959,7 @@ fn replace_document(
         file.map(crate::update::resolve_against_cwd),
     );
     next.painter = editor.painter.clone();
+    next.rows = editor.rows.clone();
     ui.set_error(Default::default());
     next.show_mode(ui);
     ui.set_layer(0);
@@ -1951,6 +2018,8 @@ fn set_default_paths(ui: &EditorWindow, editor: &Editor) {
 fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) -> Result<()> {
     crate::store::restore_missing(file);
     let bytes = read_file(file)?;
+    // Those of the drawing that is open until now. Reading a file finds its own.
+    rosoom_core::edit::forget_routes();
     let mut locked = false;
     let edited = DiagramSession::from_drawio(&bytes).and_then(|session| {
         locked = session.locked() && !edit;
@@ -2239,6 +2308,10 @@ fn editor_internal(
             splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()
         });
     ui.global::<TextOps>().on_list_key(label::list_key);
+    ui.global::<TextOps>().on_list_word(|text, at, on| {
+        let to = label::list_word(&text, at.max(0) as usize, on);
+        to.map_or(-1, |to| to as i32)
+    });
 
     let install_dir = match &custom_updater {
         Some((cfg, _, _)) => Some(cfg.install_dir.clone()),
@@ -2351,6 +2424,7 @@ fn editor_internal(
             if let Some(h) = handle_close.as_ref() {
                 h.shutdown();
             }
+            rosoom_core::edit::forget_routes();
             slint::CloseRequestResponse::HideWindow
         });
     }
@@ -2383,6 +2457,7 @@ fn editor_internal(
                 if let Some(h) = handle_discard.as_ref() {
                     h.shutdown();
                 }
+                rosoom_core::edit::forget_routes();
                 let _ = w.hide();
             }
         });
@@ -2416,14 +2491,33 @@ fn editor_internal(
                     .into(),
                 );
             }
+            let words = s.written_words();
             s.pending.push(PendingEdit {
                 origin,
                 field,
                 value,
+                words,
             });
             w.set_dirty(true);
             w.set_can_undo(true);
         }
+    });
+    let weak = ui.as_weak();
+    let drafts = state.clone();
+    ui.on_drop_draft(move |field| {
+        let mut s = drafts.borrow_mut();
+        let before = s.pending.len();
+        s.pending.retain(|e| e.field != field);
+        let dropped = s.pending.len() < before;
+        let Some(w) = weak.upgrade().filter(|_| dropped) else {
+            return false;
+        };
+        w.set_error(Default::default());
+        let _ = s.sync(&w);
+        if !s.pending.is_empty() {
+            w.set_dirty(true);
+        }
+        true
     });
     let weak = ui.as_weak();
     let drafts = state.clone();
@@ -2651,6 +2745,7 @@ fn editor_internal(
         &key,
         drag.then_some((x, y))
     ));
+    bind!(on_unfold, |s, _w, index| s.open_sign(index));
     let catalog = cloud_window::wire(&ui);
     {
         let catalog = catalog.clone();
@@ -2878,6 +2973,8 @@ fn editor_internal(
         ui.on_navigate(move |key, large| keys(key, large, false));
         ui.on_grow(move |key, choose| grow(key, choose, true));
     }
+    let rows = state.borrow().rows.clone();
+    writing::wire(&ui, &state, &rows, &installing);
     saving::install(&ui, &state, &installing);
     saving::offer(&ui, &state);
     let weak = ui.as_weak();
@@ -2957,6 +3054,9 @@ fn editor_internal(
                 return;
             }
             w.set_error(Default::default());
+            if phase == Gesture::Down {
+                s.cursor.writing = None;
+            }
             // The double click that opened a label ends with this.
             let typing = (phase == Gesture::Up)
                 .then(|| s.cursor.typing.take())
@@ -3104,6 +3204,7 @@ mod tests {
         session.add_page("active", 200., 150.).unwrap();
         let mut editor = Editor {
             painter: None,
+            rows: Default::default(),
             session,
             view: None,
             page: 1,
@@ -3147,6 +3248,7 @@ mod tests {
         session.add_page("broken", 300., 200.).unwrap();
         let mut editor = Editor {
             painter: None,
+            rows: Default::default(),
             session,
             view: None,
             page: 0,
@@ -3334,6 +3436,7 @@ mod tests {
             cursor: Cursor::default(),
             rendered: None,
             painter: None,
+            rows: Default::default(),
             pending: Vec::new(),
             at: None,
             shift: false,

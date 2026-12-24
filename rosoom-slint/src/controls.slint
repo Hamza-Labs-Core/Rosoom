@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { ChromeKeys, Tokens, Tooltip, Icon, FormatIcons } from "@maktab-kit/kit.slint";
+import { ChromeKeys, Tokens, Tooltip, Icon, FormatIcons, Field as TextField } from "@maktab-kit/kit.slint";
 export { Tokens }
 
 /// Rosoom chrome shades the kit's tokens do not name: input fields and the
@@ -20,6 +20,8 @@ export component WindowKeys inherits FocusScope {
         return reject;
     }
     ChromeKeys {
+        // A click on an empty place leaves the keys to what had them.
+        focus-on-click: false;
         open-palette => { root.open-palette(); }
         @children
     }
@@ -186,7 +188,7 @@ export component MenuRow inherits Rectangle {
     opacity: root.enabled ? 1 : 0.55;
     background: root.active && root.enabled ? Tokens.accent-soft : transparent;
     accessible-role: button;
-    accessible-label: root.label + " " + root.shortcut;
+    accessible-label: root.shortcut == "" ? root.label : root.label + " " + root.shortcut;
     accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
     Caption { x: 10px; width: parent.width - 20px; text: root.label; accessible-role: none; }
@@ -209,6 +211,26 @@ export global TextOps {
     pure callback splice-preedit(string, string, int, int) -> string;
     /// What a key does in a list, for a text and its anchor and cursor.
     pure callback list-key(string, int, int, string) -> ListEdit;
+    /// Where a word in a row of a list is deleted to, for a text, the place of
+    /// the cursor, and true for the way on. -1: as in other text.
+    pure callback list-word(string, int, bool) -> int;
+    pure function deletes-word(e: KeyEvent) -> bool {
+        // On a Mac `control` is the Cmd key, and Option goes by words.
+        let mac = Platform.os == OperatingSystemType.macos;
+        return !e.modifiers.meta && (e.text == Key.Backspace || e.text == Key.Delete)
+            && e.modifiers.alt == mac && e.modifiers.control != mac;
+    }
+    /// Is this a key for `list-key`? One that deletes a word is too: the mark of
+    /// a row goes as a whole.
+    public pure function for-list(e: KeyEvent) -> bool {
+        return root.deletes-word(e) || (!e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta);
+    }
+    /// How far a key deletes in a list when `list-key` has nothing to do, or -1.
+    /// The field selects this, and then it deletes what is selected.
+    public pure function word-to-delete(e: KeyEvent, text: string, at: int, anchor: int) -> int {
+        if at != anchor || !root.deletes-word(e) { return -1; }
+        return root.list-word(text, at, e.text == Key.Delete);
+    }
 }
 
 export component Entry inherits Rectangle {
@@ -288,7 +310,7 @@ export component Entry inherits Rectangle {
             text: root.label; font-size: 11.5px; color: root.disabled-reason != "" ? Tokens.ink-secondary : Tokens.ink-body;
             vertical-alignment: center; accessible-role: none;
         }
-        input := TextInput {
+        input := TextField {
             x: Tokens.rtl ? 0px : parent.width - self.width;
             width: max(0px, parent.width - caption.width - (root.label == "" ? 0px : 5px));
             y: root.multi-line ? -clamp(root.scrolled, 0px, root.hidden) : 0px;
@@ -298,10 +320,10 @@ export component Entry inherits Rectangle {
                 // A long text moves so that the cursor stays in view.
                 root.scrolled = clamp(root.scrolled, at.y + 18px - box.height, max(at.y, at.y + 18px - box.height));
             }
-            key-pressed(e) => {
+            pressed(e) => {
                 // Enter ends a line of its own only with Shift, as on the page.
                 if root.multi-line && e.text == Key.Return && !e.modifiers.shift { return accept; }
-                if root.lists && !root.read-only && input.preedit-text == "" && !e.modifiers.control && !e.modifiers.alt {
+                if root.lists && !root.read-only && input.preedit-text == "" && TextOps.for-list(e) {
                     let edit = TextOps.list-key(input.text, input.anchor-position-byte-offset, input.cursor-position-byte-offset, e.text);
                     if edit.done {
                         input.text = edit.text;
@@ -309,6 +331,8 @@ export component Entry inherits Rectangle {
                         root.submit(edit.text);
                         return accept;
                     }
+                    let word = TextOps.word-to-delete(e, input.text, input.cursor-position-byte-offset, input.anchor-position-byte-offset);
+                    if word >= 0 { input.set-selection-offsets(input.anchor-position-byte-offset, word); }
                 }
                 return reject;
             }

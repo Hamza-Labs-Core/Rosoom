@@ -1006,6 +1006,51 @@ fn pools() {
     write_diagrams("pools", process);
 }
 
+/// The process with its first step locked, a hidden note, and its last lane
+/// folded.
+fn states(ar: bool) -> String {
+    use rosoom_core::{
+        Box2,
+        edit::{DiagramSession, NodeKind},
+        write::write_drawio,
+    };
+    let mut s = DiagramSession::from_drawio(process(ar).as_bytes()).unwrap();
+    let page = &s.pages()[0];
+    let steps = page
+        .nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::RoundedRect);
+    let steps: Vec<u64> = steps.map(|n| n.id).collect();
+    let lanes = page.pool_lanes(page.nodes[0].id);
+    for (step, lane) in steps.iter().zip(&lanes) {
+        // Dropped where it is, a step becomes a part of its lane.
+        s.move_node(0, *step, 0., 0.).unwrap();
+        let mut nodes = s.pages()[0].nodes.iter();
+        let step = nodes.find(|n| n.id == *step).unwrap();
+        assert_eq!(step.group_id, Some(*lane));
+    }
+    s.lock(0, &steps[..1], &[], true).unwrap();
+    s.fold(0, lanes[2], true).unwrap();
+    let place = Box2::new(560., 420., 120., 40.);
+    let note = s.add_node(0, NodeKind::Rectangle, place, "").unwrap();
+    s.hide(0, &[note], &[]).unwrap();
+    write_drawio(&s).unwrap()
+}
+
+#[test]
+#[ignore = "writes locked, hidden and folded shapes"]
+fn locked_shapes() {
+    write_diagrams("states", states);
+    // The fonts are there now. Folded, no label gets too close to a line or runs
+    // out of its shape.
+    for ar in [false, true] {
+        let doc =
+            |xml: String| rosoom_core::edit::DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let issues = [process(ar), states(ar)].map(|xml| labels::label_issues(&doc(xml)));
+        assert!(issues.iter().all(Vec::is_empty), "{issues:#?}");
+    }
+}
+
 /// Filled and empty rings of "zero" ends, on the page and on a colored shape,
 /// and lines too short for both of their ends.
 fn line_ends(_: bool) -> String {
@@ -1118,6 +1163,17 @@ fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
                 }
                 assert_eq!(ui.get_selection().table, 5);
                 shot("lane");
+            }
+            if name == "states" {
+                // The locked step, ready to be unlocked.
+                let x = if rtl { 570. } else { 230. };
+                ui.invoke_pointer(Gesture::Down, x, 132., false);
+                ui.invoke_pointer(Gesture::Up, x, 132., false);
+                assert_eq!(ui.get_selection().locked, 1);
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-{name}-locked-{theme}.png")),
+                );
             }
             if name == "tables" {
                 use rosoom_slint::Command;
@@ -1963,7 +2019,7 @@ fn formatted_label() {
             "ar",
             true,
             r##"<b><font style="font-size: 20px;">مراجعة المورّد</font></b><br><font color="#0b6e6e">الموعد <i>الاثنين</i></font><ul><li><b>راجع</b> العقد</li><li>اتصل بالمالية</li></ul>"##,
-            "اعتماد العقد\nالموعد الخميس، Room 10\n• اقرأ العقد الجديد\n• اتصل بالفريق القانوني",
+            "اعتماد العقد\nالموعد الخميس، قاعة 10\n• اقرأ العقد الجديد\n• اتصل بالفريق القانوني",
         ),
     ] {
         let value = label
@@ -2009,10 +2065,89 @@ fn formatted_label() {
                 "Send the copy"
             };
             let last = rows[3].trim_start_matches("• ");
-            let list = format!("{}\n{}\n{}, {last}\n• {more}", rows[0], rows[1], rows[2]);
+            let comma = if rtl { "،" } else { "," };
+            let list = format!(
+                "{}\n{}\n{}{comma} {last}\n• {more}",
+                rows[0], rows[1], rows[2]
+            );
             ui.invoke_edit(Field::Label, list.into());
             assert!(ui.get_error().is_empty() && !ui.get_label_formatting_lost());
             shot("list");
+            ui.hide().unwrap();
+        }
+    }
+}
+
+/// Words of a label that are selected on the shape, and the address of a link.
+#[test]
+#[ignore = "writes label previews; set ROSOOM_SHOTS"]
+fn label_written_on_its_shape() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("words.drawio");
+    for (locale, rtl, rows) in [
+        (
+            "en",
+            false,
+            ["Order review", "Check stock", "Send invoice 12"],
+        ),
+        (
+            "ar",
+            true,
+            ["مراجعة الطلب", "فحص المخزون", "إرسال فاتورة PDF"],
+        ),
+    ] {
+        let [title, first, second] = rows;
+        let value = format!("<b>{title}</b><ul><li>{first}</li><li>{second}</li></ul>");
+        let value = value.replace('<', "&lt;");
+        let direction = if rtl { "textDirection=rtl;" } else { "" };
+        std::fs::write(&path, format!(
+            r##"<mxGraphModel pageWidth="1000" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" vertex="1" parent="1" value="{value}" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fontSize=20;fillColor=#d9f0ee;strokeColor=#0b6e6e;fontColor=#17323a;{direction}"><mxGeometry x="340" y="240" width="320" height="160" as="geometry"/></mxCell></root></mxGraphModel>"##
+        )).unwrap();
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(Some(&path)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            speak(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            for phase in [
+                Gesture::Down,
+                Gesture::Up,
+                Gesture::Down,
+                Gesture::Double,
+                Gesture::Up,
+            ] {
+                ui.invoke_pointer(phase, 500., 320., false);
+            }
+            assert!(ui.get_text_open());
+            // The caret at the end of the title, and then the last row.
+            ui.set_text_from(title.len() as i32);
+            ui.set_text_to(title.len() as i32);
+            ui.set_text_again(ui.get_text_again() + 1);
+            save(
+                &ui,
+                &dir.join(format!("editor-words-{locale}-caret-{theme}.png")),
+            );
+            let label = ui.get_selection().label;
+            ui.set_text_from((label.len() - second.len()) as i32);
+            ui.set_text_to(label.len() as i32);
+            ui.set_text_again(ui.get_text_again() + 1);
+            save(
+                &ui,
+                &dir.join(format!("editor-words-{locale}-selected-{theme}.png")),
+            );
+            ui.set_address_open(true);
+            save(
+                &ui,
+                &dir.join(format!("editor-words-{locale}-link-{theme}.png")),
+            );
             ui.hide().unwrap();
         }
     }

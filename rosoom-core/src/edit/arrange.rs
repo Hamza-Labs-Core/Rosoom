@@ -209,7 +209,6 @@ impl DiagramPage {
                 validate_box(node.bounds)?;
             }
             for n in page.nodes.iter_mut().filter(|n| inside.contains(&n.id)) {
-                ensure!(!n.locked, "locked child");
                 let (x, y) = motion.about(n.bounds.center(), middle);
                 n.bounds.x = x - n.bounds.w / 2.;
                 n.bounds.y = y - n.bounds.h / 2.;

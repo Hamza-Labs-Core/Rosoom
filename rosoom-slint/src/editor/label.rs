@@ -64,6 +64,26 @@ pub(super) fn list_key(
     })
 }
 
+/// Where a word is deleted to in a row of a list: not beyond the mark before the
+/// words of the row, and not beyond its end. None at these two, and on a Mac
+/// where Slint stays between them.
+pub(super) fn list_word(text: &str, at: usize, on: bool) -> Option<usize> {
+    let (before, after) = (text.get(..at)?, text.get(at..)?);
+    let start = before.rfind('\n').map_or(0, |i| i + 1);
+    let end = at + after.find('\n').unwrap_or(after.len());
+    let words = start + rosoom_core::label::mark(&text[start..end]).unwrap_or(0);
+    let rest = if on { at..end } else { words.min(at)..at };
+    if rest.is_empty() {
+        return None;
+    }
+    let limit = if on { rest.end } else { rest.start };
+    match maktab_kit::caret::word_beside(text, at, on) {
+        Some(to) if on => Some(to.min(limit)),
+        Some(to) => Some(to.max(limit)),
+        None => (!text[rest].contains(char::is_alphanumeric)).then_some(limit),
+    }
+}
+
 /// What writing a label anew can take away, for the note under it: 1 for a
 /// table, 2 for a line, 4 for a picture, and their sum.
 pub(super) fn holds(inside: rosoom_core::label::Inside) -> i32 {
@@ -104,15 +124,25 @@ impl Editor {
     /// The label under the pointer. On top of a shape at the end of its own
     /// line, the shape is meant, unless that line is the selected one.
     pub(super) fn label_at(&mut self, p: Point, scale: f32) -> Option<(u64, Option<u64>)> {
+        self.near_label(p, 2. / scale, false)
+    }
+
+    /// The same among the labels of the locked connectors, or of all others.
+    pub(super) fn near_label(
+        &mut self,
+        p: Point,
+        reach: f32,
+        locked: bool,
+    ) -> Option<(u64, Option<u64>)> {
         self.trace();
-        let reach = 2. / scale;
-        let chosen = self.drawn_edge().map(|e| e.id);
+        let chosen = self.drawn_edge().map(|e| e.id).filter(|_| !locked);
         let page = self.active();
         let shape = self.session.hit_test_node(self.page, p.0, p.1);
         let free = |spot: &&LabelSpot| {
             Some(spot.edge) == chosen
                 || page.edges.iter().any(|e| {
                     e.id == spot.edge
+                        && e.locked == locked
                         && page.layers[e.layer].editable()
                         && (shape.is_none()
                             || ![e.from_node, e.to_node]
@@ -324,7 +354,8 @@ impl Editor {
             return false;
         }
         let Some(edge) = self.drawn_edge() else {
-            return self.type_in_cell((!first.is_empty()).then(|| first.to_owned()));
+            let letter = (!first.is_empty()).then(|| first.to_owned());
+            return self.type_in_cell(letter) || (first.is_empty() && self.write_on_selected());
         };
         let id = edge.id;
         let own = !edge.label.trim().is_empty();

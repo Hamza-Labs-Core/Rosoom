@@ -44,7 +44,7 @@ jobs:
       # The same check as in the release, with the Kit of release.yml.
       - name: Every library in the app has its license text
         if: ${{ !cancelled() }}
-        uses: Hamza-Labs-Core/Maktab-Kit/.github/actions/library-notices@a3f784ad0295169aaa70e36af206566025ff5a02
+        uses: Hamza-Labs-Core/Maktab-Kit/.github/actions/library-notices@v0.9.34
         with:
           package: rosoom-slint
           title: Rosoom
@@ -75,7 +75,7 @@ jobs:
           if grep '^nosos-text ' <<< "$parents"; then
             exit 1
           fi
-      - run: cargo test -p rosoom-core -p rosoom-render --no-default-features --locked
+      - run: cargo test -p rosoom-core -p rosoom-render --no-default-features --locked --no-fail-fast
 
   viewer:
     strategy:
@@ -337,7 +337,7 @@ jobs:
         run: |
           git worktree add --detach "$RUNNER_TEMP/main" HEAD^1
           cp rosoom-core/tests/perf.rs "$RUNNER_TEMP/main/rosoom-core/tests/perf.rs"
-          time_it() { cargo test --release --locked -p rosoom-core --test perf -- --ignored --nocapture --test-threads=1 | grep -E 'SPEED|SAVE'; }
+          time_it() { cargo test --release --locked -p rosoom-core --test perf -- --ignored --nocapture --test-threads=1 | grep -E 'SPEED|SAVE|MOVED'; }
           # Twice in turns, so a slow moment of the runner shows.
           for round in 1 2; do
             for tree in "$RUNNER_TEMP/main" "$PWD"; do
@@ -346,3 +346,21 @@ jobs:
             done
           done | tee "$RUNNER_TEMP/speed.txt"
           { echo '```'; cat "$RUNNER_TEMP/speed.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # The time of a short action also depends on where the compiler puts its
+      # code. The number of instructions does not, so an action only counts as
+      # slower when it also takes more of them.
+      - name: Count the instructions on main and on this branch
+        run: |
+          sudo apt-get install -y valgrind
+          built() {
+            (cd "$1" && CARGO_TARGET_DIR="$RUNNER_TEMP/target-$(basename "$1")" \
+              cargo test --release --locked -p rosoom-core --test perf --no-run --message-format=json) \
+              | jq -r 'select(.reason == "compiler-artifact" and .target.name == "perf") | .executable // empty'
+          }
+          python3 tools/speed/count.py "$RUNNER_TEMP/speed.txt" \
+            "$(built "$RUNNER_TEMP/main")" "$(built "$PWD")" "$RUNNER_TEMP/counts.txt"
+      - name: Compare
+        run: |
+          set -o pipefail
+          python3 tools/speed/test_connectors.py
+          python3 tools/speed/connectors.py "$RUNNER_TEMP/speed.txt" "$RUNNER_TEMP/counts.txt" | tee -a "$GITHUB_STEP_SUMMARY"

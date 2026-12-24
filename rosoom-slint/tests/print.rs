@@ -41,7 +41,9 @@ fn slanted() -> DiagramSession {
             r#"<mxCell id="{id}" value="{text}" style="rounded=0;fontFamily=Alexandria;fontSize=90;fontStyle=2" vertex="1" parent="1"><mxGeometry x="20" y="{y}" width="620" height="160" as="geometry"/></mxCell>"#
         )
     };
-    let cells = cell(2, 20, "Hillside") + &cell(3, 220, "الطلبات");
+    // One word with a line under it, among others.
+    let words = r#"<mxCell id="4" value="One &lt;u&gt;word&lt;/u&gt; only" style="html=1;fontSize=60" vertex="1" parent="1"><mxGeometry x="20" y="420" width="620" height="120" as="geometry"/></mxCell>"#;
+    let cells = cell(2, 20, "Hillside") + &cell(3, 220, "الطلبات") + words;
     let xml = format!(
         r#"<mxfile><diagram id="a" name="A"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
     );
@@ -74,7 +76,7 @@ fn a_page_is_the_drawing_on_screen() {
         ("orders-ar", &["عنقود الطلبات", "موازن الحمل"][..]),
         ("web-ar", &[][..]),
         ("example", &[][..]),
-        ("slanted", &["Hillside", "الطلبات"][..]),
+        ("slanted", &["Hillside", "الطلبات", "One word only"][..]),
     ] {
         let drawing = match name {
             "slanted" => slanted(),
@@ -296,10 +298,14 @@ fn ctrl_p_prints_and_saves() {
     wait(&ui, |s| {
         !s.get_busy() && s.get_can_print() && s.get_preview().size().width > 0
     });
-    // Typing goes to the window and not into the drawing.
+    // Typing goes to the window and not into the drawing, and a file that is
+    // dropped there does not change the drawing below.
     ui.window()
         .dispatch_event(WindowEvent::KeyPressed { text: "x".into() });
     assert!(!ui.get_dirty());
+    assert!(!ui.invoke_takes_files());
+    ui.invoke_open_dropped("other.drawio".into());
+    assert!(ui.get_dropped_file().is_empty());
     state.invoke_write("copies".into(), "2".into());
     state.invoke_print();
     wait(&ui, |s| !s.get_open());

@@ -197,13 +197,7 @@ impl Walker<'_> {
         let mut baseline = t.first_baseline(&sizes);
         // Text that does not fit ends at its box, as on the screen.
         self.on.push_clip(&PathBuilder::from_rect(bounds), false);
-        let color = |g: &Glyph| {
-            let run = g.span.and_then(|i| t.runs.get(i));
-            let mut color = run.and_then(|r| r.color).unwrap_or(t.color);
-            color[3] = t.color[3];
-            color
-        };
-        let look = |g: &Glyph| (color(g), text::slant(t, g));
+        let look = |g: &Glyph| (text::ink(t, g), text::slant(t, g));
         for (i, line) in lines.iter().enumerate() {
             let left = match t.align {
                 Align::Left => b.x,
@@ -211,14 +205,13 @@ impl Walker<'_> {
                 Align::Right => b.x + b.w - line.width,
             };
             self.on.text(&t.text, line, left, baseline, &look);
-            if t.underline
-                && line.width > 0.
-                && let Some(rect) =
-                    sk::Rect::from_xywh(left, baseline + t.size * 0.1, line.width, t.size * 0.06)
-            {
-                let ink = line.glyphs.last().map_or(t.color, color);
-                self.on
-                    .fill(&PathBuilder::from_rect(rect), &Ink::Solid(ink), false);
+            for (from, to, size, ink) in text::underlines(t, line) {
+                let y = baseline + size * 0.1;
+                if let Some(rect) = sk::Rect::from_ltrb(left + from, y, left + to, y + size * 0.06)
+                {
+                    let path = PathBuilder::from_rect(rect);
+                    self.on.fill(&path, &Ink::Solid(ink), false);
+                }
             }
             baseline += sizes.get(i + 1).copied().unwrap_or(t.size) * 1.3;
         }

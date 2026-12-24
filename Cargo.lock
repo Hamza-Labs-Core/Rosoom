@@ -2046,6 +2046,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hayro-write"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7dca43d223ab0fbcfad71f32d900528512b7349d8822174f1aa203a760195c31"
+dependencies = [
+ "flate2",
+ "hayro-syntax",
+ "pdf-writer",
+ "rustc-hash 2.1.4",
+]
+
+[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3022,14 +3034,15 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.9.26"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=a3f784ad0295169aaa70e36af206566025ff5a02#a3f784ad0295169aaa70e36af206566025ff5a02"
+version = "0.9.34"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.34#0000000000000000000000000000000000000000"
 dependencies = [
  "ed25519-dalek",
  "flate2",
  "getrandom 0.3.4",
  "libc",
  "maktab-print",
+ "objc2-app-kit 0.3.2",
  "rfd",
  "semver",
  "serde",
@@ -3039,17 +3052,21 @@ dependencies = [
  "tar",
  "tempfile",
  "tracing",
+ "unicode-bidi",
+ "unicode-segmentation",
  "ureq",
  "url",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]
 name = "maktab-print"
-version = "0.9.13"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=a3f784ad0295169aaa70e36af206566025ff5a02#a3f784ad0295169aaa70e36af206566025ff5a02"
+version = "0.9.34"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?tag=v0.9.34#0000000000000000000000000000000000000000"
 dependencies = [
  "hayro",
+ "hayro-write",
  "image",
  "krilla",
  "tempfile",
@@ -4338,7 +4355,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.52"
+version = "0.1.57"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4362,7 +4379,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.52"
+version = "0.1.57"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4375,7 +4392,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-sets"
-version = "0.1.52"
+version = "0.1.57"
 dependencies = [
  "anyhow",
  "rosoom-core",
@@ -4387,7 +4404,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.52"
+version = "0.1.57"
 dependencies = [
  "anyhow",
  "arboard",

@@ -41,12 +41,12 @@ pub struct Typeface {
     pub align: Option<(Align, Anchor)>,
 }
 
-const BOLD: u8 = 1;
-const ITALIC: u8 = 2;
-const UNDERLINE: u8 = 4;
+pub(super) const BOLD: u8 = 1;
+pub(super) const ITALIC: u8 = 2;
+pub(super) const UNDERLINE: u8 = 4;
 
 impl Typeface {
-    fn of(text: &TextBox, align: bool) -> Self {
+    pub(super) fn of(text: &TextBox, align: bool) -> Self {
         // Formatting inside the label counts when all of it has the same.
         let runs = &text.runs;
         let first = runs.first();
@@ -65,7 +65,7 @@ impl Typeface {
             size: size.unwrap_or(text.size),
             bold: text.bold || same(&|r| r.bold),
             italic: text.italic || same(&|r| r.italic),
-            underline: text.underline,
+            underline: text.underline || same(&|r| r.underline),
             color: color.unwrap_or(text.color),
             align: align.then_some((text.align, text.anchor)),
         }
@@ -73,7 +73,7 @@ impl Typeface {
 }
 
 impl Retype {
-    fn check(&self) -> Result<()> {
+    pub(super) fn check(&self) -> Result<()> {
         match self {
             Self::Font(name) => ensure!(
                 !name.trim().is_empty()
@@ -88,7 +88,7 @@ impl Retype {
     }
 
     /// What this replaces inside a formatted label.
-    fn part(&self) -> Option<Part> {
+    pub(super) fn part(&self) -> Option<Part> {
         Some(match self {
             Self::Font(_) => Part::Font,
             Self::Size(_) => Part::Size,
@@ -100,7 +100,7 @@ impl Retype {
         })
     }
 
-    fn bits(&self, bits: u8) -> Option<u8> {
+    pub(super) fn bits(&self, bits: u8) -> Option<u8> {
         let (bit, on) = match self {
             Self::Bold(on) => (BOLD, on),
             Self::Italic(on) => (ITALIC, on),
@@ -153,11 +153,11 @@ impl DiagramNode {
     }
 
     /// Its label can be moved to a side of the shape.
-    fn aligns(&self) -> bool {
+    pub(super) fn aligns(&self) -> bool {
         self.frame.is_none() && self.cloud_style.is_none() && self.picture.is_none()
     }
 
-    fn retype(&mut self, change: &Retype) -> Result<()> {
+    pub(super) fn retype(&mut self, change: &Retype) -> Result<()> {
         let cloud = self.cloud_style.is_some();
         let mut style = self.own_style().to_owned();
         let before = style.clone();
@@ -340,7 +340,7 @@ impl DiagramSession {
                     let at = sheet
                         .nodes
                         .iter()
-                        .position(|n| n.id == id && sheet.layers[n.layer].editable())
+                        .position(|n| n.id == id && !n.locked && sheet.layers[n.layer].editable())
                         .context("node not found")?;
                     if sheet.nodes[at].group {
                         continue;

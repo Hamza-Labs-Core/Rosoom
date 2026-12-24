@@ -47,6 +47,8 @@ pub struct TableText<'a> {
 }
 
 const LEAST: f32 = 8.;
+/// How far from a folded container a copy goes that has no place in it.
+const BESIDE: f32 = 40.;
 const ROW: f32 = 30.;
 const COLUMNS: [f32; 3] = [44., 120., 96.];
 
@@ -157,6 +159,8 @@ impl DiagramNode {
         self.html_label = None;
         self.runs = Default::default();
         self.lost_formatting = false;
+        self.state = Default::default();
+        self.locked = false;
     }
 
     /// Another size in the same place. Other shapes keep the outline they share.
@@ -447,7 +451,8 @@ impl DiagramPage {
     }
 
     /// A table, a row or a cell with another size, and all that goes with it.
-    /// None for a table without rows, which is a shape like any other.
+    /// None for a table without rows, which is a shape like any other, and for a
+    /// folded one: its rows keep the size they have when it is open.
     fn table_resized(&self, id: u64, next: Box2) -> Result<Option<Self>> {
         let Some(part) = self.table_part(id) else {
             return Ok(None);
@@ -458,6 +463,9 @@ impl DiagramPage {
         else {
             return Ok(None);
         };
+        if part.row.is_none() && table.state.folded() {
+            return Ok(None);
+        }
         let old = old.bounds;
         let is_list = table.holds() == Holds::List;
         let mut whole = table.bounds;
@@ -649,7 +657,24 @@ impl DiagramSession {
         let part = p.table_part(id).context("not in a table")?;
         let n = p.node(part.table).context("node not found")?;
         ensure!(!n.locked && p.layers[n.layer].editable(), "node is locked");
+        ensure!(!n.state.folded(), "a folded table");
         Ok((p, part))
+    }
+
+    /// Paste beside a folded container, which has no place for it to be seen.
+    /// Returns the last new shape.
+    pub(super) fn paste_beside(
+        &mut self,
+        page: usize,
+        holder: u64,
+        source: &DiagramPage,
+    ) -> Result<Option<u64>> {
+        let holder = self.pages[page].node(holder).context("container")?;
+        let (b, layer) = (holder.seen_bounds(), holder.layer);
+        let from = source.nodes.first().context("empty selection")?.bounds;
+        let (dx, dy) = (b.x + b.w + BESIDE - from.x, b.y - from.y);
+        let made = self.paste_page(page, layer, source, dx, dy)?;
+        Ok(made.last().copied())
     }
 
     /// Put a real table on the page: a title, and rows with a key, a name and a
@@ -843,6 +868,9 @@ impl DiagramSession {
         if !roots.all(fits) {
             return Ok(None);
         }
+        if p.node(part.table).is_some_and(|n| n.state.folded()) {
+            return self.paste_beside(page, part.table, source);
+        }
         self.part_of(page, id)?;
         let place = rows.iter().position(|r| *r == like).context("row")? + 1;
         let (layer, to) = (model.layer, model.bounds);
@@ -1008,7 +1036,7 @@ impl DiagramSession {
         let mut lines = HashSet::new();
         for e in &p.edges {
             let on = |t: Option<(u64, Port)>| t.is_some_and(|(id, _)| ends.contains(&id));
-            if on(e.from_node) || on(e.to_node) {
+            if !e.locked && (on(e.from_node) || on(e.to_node)) {
                 ensure!(p.layers[e.layer].editable(), "a line is locked");
                 lines.insert(e.id);
             }

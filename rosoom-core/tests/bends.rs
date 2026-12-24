@@ -204,6 +204,158 @@ fn automatic_routes_go_around_and_stay_calm() {
     ));
 }
 
+/// A wide shape, and one beside each of its sides that it only partly faces.
+fn partly_facing() -> [(Box2, Box2, bool); 4] {
+    let (wide, tall) = (
+        Box2::new(300., 300., 300., 30.),
+        Box2::new(300., 300., 30., 300.),
+    );
+    [
+        (wide, Box2::new(660., 277., 100., 60.), true),
+        (wide, Box2::new(140., 277., 100., 60.), true),
+        (tall, Box2::new(277., 660., 60., 100.), false),
+        (tall, Box2::new(277., 140., 60., 100.), false),
+    ]
+}
+
+/// The line, also after it is saved and in the viewer.
+fn everywhere(s: &DiagramSession) -> [Vec<Point>; 3] {
+    let again = reopen(s);
+    let viewed = rosoom_core::parse(write_drawio(s).unwrap().as_bytes()).unwrap();
+    let line = viewed.pages[0].items.iter().find_map(|i| match i {
+        rosoom_core::Item::Connector { points, .. } => Some(points.clone()),
+        _ => None,
+    });
+    let of = |s: &DiagramSession| route(&s.pages()[0], s.pages()[0].edges[0].id);
+    [of(s), of(&again), line.expect("a connector")]
+}
+
+#[test]
+fn a_straight_line_has_no_step_where_shapes_partly_face() {
+    let mut wrong = Vec::new();
+    for (a, b, level) in partly_facing() {
+        let across = |p: &Point| if level { p.1 } else { p.0 };
+        for turned in [false, true] {
+            for fixed in [false, true] {
+                let mut s = DiagramSession::new_blank(1200., 900.).unwrap();
+                let mut ids = [a, b].map(|b| s.add_node(0, NodeKind::Rectangle, b, "").unwrap());
+                let mut ends = ids.map(floating);
+                if fixed {
+                    // At the middle of the small shape, on the side that faces.
+                    let port = match (level, b.x > a.x, b.y > a.y) {
+                        (true, true, _) => Port::West,
+                        (true, false, _) => Port::East,
+                        (false, _, true) => Port::North,
+                        (false, _, false) => Port::South,
+                    };
+                    ends[1] = Terminal::Node(ids[1], port);
+                }
+                if turned {
+                    ids.reverse();
+                    ends.reverse();
+                }
+                let [from, to] = ends;
+                let e = s
+                    .connect(0, 0, from, to, RouteKind::RightAngled, "")
+                    .unwrap();
+                let mut check = |s: &DiagramSession, when: &str, at: Option<f32>| {
+                    for path in everywhere(s) {
+                        let straight = path
+                            .iter()
+                            .all(|p| (across(p) - at.unwrap_or(across(&path[0]))).abs() < 0.02);
+                        if !straight {
+                            wrong.push(format!("{when}, turned {turned}, fixed {fixed}: {path:?}"));
+                        }
+                    }
+                };
+                check(&s, "drawn", None);
+                assert!(s.pages()[0].edges[0].finds_its_way());
+                if fixed {
+                    continue;
+                }
+                // Put somewhere else by hand, it is still straight.
+                let (part, at) = s.pages()[0].grips(e)[0];
+                let to = if level { (at.0, 322.) } else { (322., at.1) };
+                assert!(s.bend(0, e, part, to, 0.5, false).unwrap());
+                check(&s, "dragged", Some(322.));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Where the ends are round, a line close to a corner would stop beside the
+/// shape. This one is 36 high, with half circles at its ends.
+#[test]
+fn a_line_stays_off_the_round_corners_of_a_low_shape() {
+    let mut straight = 0;
+    for y in (230..=350).step_by(5) {
+        let mut s = DiagramSession::new_blank(1200., 900.).unwrap();
+        let pill = Box2::new(300., 300., 300., 36.);
+        let pill = s.add_node(0, NodeKind::RoundedRect, pill, "").unwrap();
+        s.set_radius(0, pill, 18.).unwrap();
+        let other = Box2::new(660., y as f32, 100., 60.);
+        let other = s.add_node(0, NodeKind::Rectangle, other, "").unwrap();
+        let (from, to) = (floating(pill), floating(other));
+        s.connect(0, 0, from, to, RouteKind::RightAngled, "")
+            .unwrap();
+        for path in everywhere(&s) {
+            let level = path.iter().all(|p| (p.1 - path[0].1).abs() < 0.02);
+            straight += usize::from(level);
+            // It leaves the right side, or the middle of the top or the bottom.
+            let (x, y) = path[0];
+            assert!(x < 590. || (308.9..=327.1).contains(&y), "{path:?}");
+        }
+    }
+    assert!(straight >= 3, "some lines are straight");
+}
+
+#[test]
+fn a_part_that_gets_level_with_its_neighbours_keeps_the_other_corners() {
+    let bends = [
+        (160., 60.),
+        (300., 60.),
+        (300., 20.),
+        (450., 20.),
+        (450., 60.),
+        (560., 60.),
+    ];
+    let xml = drawn_elsewhere("edgeStyle=orthogonalEdgeStyle;html=0;", &bends);
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let e = s.pages()[0].edges[0].id;
+    let grips = s.pages()[0].grips(e);
+    let (part, at) = *grips.iter().find(|(_, at)| at.1 == 20.).unwrap();
+    assert!(s.bend(0, e, part, (at.0, 59.), 4., false).unwrap());
+    let expected = [(160., 100.), (160., 60.), (560., 60.), (560., 300.)];
+    assert_eq!(corners(&s.pages()[0], e), expected);
+    assert_eq!(corners(&reopen(&s).pages()[0], e), expected);
+}
+
+#[test]
+fn a_part_that_gets_level_with_its_neighbours_leaves_the_last_leg() {
+    let points: String = [(200, 30), (200, 100), (300, 100), (300, 210)]
+        .map(|(x, y)| format!(r#"<mxPoint x="{x}" y="{y}"/>"#))
+        .concat();
+    let cell = |id: &str, [x, y, w, h]: [i32; 4]| {
+        format!(
+            r#"<mxCell id="{id}" style="html=0;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+        )
+    };
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}<mxCell id="e" style="edgeStyle=orthogonalEdgeStyle;html=0;" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"><Array as="points">{points}</Array></mxGeometry></mxCell></root></mxGraphModel>"#,
+        cell("a", [0, 0, 100, 60]),
+        cell("b", [400, 180, 100, 100])
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let e = s.pages()[0].edges[0].id;
+    let grips = s.pages()[0].grips(e);
+    let (part, at) = *grips.iter().find(|(_, at)| at.1 == 100.).unwrap();
+    assert!(s.bend(0, e, part, (at.0, 31.), 4., false).unwrap());
+    let expected = [(100., 30.), (300., 30.), (300., 210.), (400., 210.)];
+    assert_eq!(corners(&s.pages()[0], e), expected);
+    assert_eq!(corners(&reopen(&s).pages()[0], e), expected);
+}
+
 #[test]
 fn a_line_back_to_its_own_shape_goes_around_it() {
     let mut s = DiagramSession::new_blank(1000., 800.).unwrap();

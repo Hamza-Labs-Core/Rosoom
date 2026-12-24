@@ -730,7 +730,9 @@ pub struct DiagramNode {
     pub font_size: f32,
     pub font_family: String,
     pub text_color: Color,
+    /// It is locked, or in something that is.
     pub locked: bool,
+    pub state: CellState,
     pub group: bool,
     /// Immediate parent vertex. Bounds remain in page coordinates while editing.
     pub group_id: Option<u64>,
@@ -814,6 +816,9 @@ pub struct DiagramEdge {
     /// True for Rosoom-authored sleek connectors (`rosoomAutoCurve=1` / new curved edges);
     /// false for imported draw.io files so they keep draw.io's native head sizing and typography.
     pub sleek: bool,
+    /// It is locked, or in something that is.
+    pub locked: bool,
+    pub state: CellState,
 }
 
 /// A named drawing layer inside a [`DiagramSession`].
@@ -1250,6 +1255,7 @@ impl DiagramSession {
             .iter()
             .position(|n| {
                 n.id == id
+                    && !n.locked
                     && self.pages[page].layers[n.layer].editable()
                     && n.kind == NodeKind::RoundedRect
             })
@@ -1400,6 +1406,7 @@ impl DiagramSession {
         }
         for (i, edge) in original.edges.iter().enumerate() {
             if original.layers[edge.layer].editable()
+                && !edge.locked
                 && let Some(label) = edge.html_label.as_deref()
             {
                 recolor(i, true, label, paper)?;
@@ -1433,7 +1440,7 @@ impl DiagramSession {
             n.text_color = palette.text;
         }
         for edge in &mut p.edges {
-            if p.layers[edge.layer].editable() {
+            if p.layers[edge.layer].editable() && !edge.locked {
                 edge.stroke.color = palette.border;
                 edge.label_color = Some(palette.text);
                 edge.label_color_explicit = true;
@@ -1511,6 +1518,7 @@ impl DiagramSession {
                 || !edge.curved
                 || !edge.waypoints.is_empty()
                 || !updated.layers[edge.layer].editable()
+                || edge.locked
             {
                 continue;
             }
@@ -1624,6 +1632,7 @@ impl DiagramSession {
             font_family: "Alexandria".into(),
             text_color: INK,
             locked: false,
+            state: CellState::default(),
             group: false,
             group_id: parent,
             cloud_style: None,
@@ -2148,7 +2157,9 @@ impl DiagramSession {
         let pos = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
+            .position(|n| {
+                n.id == node_id && !n.locked && self.pages[page_idx].layers[n.layer].editable()
+            })
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         let old = &self.pages[page_idx].nodes[pos];
         ensure_whole(old.html_label.as_deref(), old.label != label)?;
@@ -2289,7 +2300,9 @@ impl DiagramSession {
         let pos = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
+            .position(|n| {
+                n.id == node_id && !n.locked && self.pages[page_idx].layers[n.layer].editable()
+            })
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         if let Some(sw) = stroke_width {
             ensure!(
@@ -2330,14 +2343,15 @@ impl DiagramSession {
             .filter(|n| ids.contains(&n.id) && n.frame.is_none())
             .map(|n| n.id)
             .collect();
+        // What is locked goes only with what it is in.
+        let locked = page.nodes.iter().any(|n| n.locked && ids.contains(&n.id));
+        ensure!(!locked, "locked node");
         ids.extend(page.below(containers));
         let positions: HashMap<_, _> = self.pages[page_idx]
             .nodes
             .iter()
             .enumerate()
-            .filter(|(_, n)| {
-                ids.contains(&n.id) && !n.locked && self.pages[page_idx].layers[n.layer].editable()
-            })
+            .filter(|(_, n)| ids.contains(&n.id) && self.pages[page_idx].layers[n.layer].editable())
             .map(|(i, n)| (n.id, i))
             .collect();
         ensure!(positions.len() == ids.len(), "missing or locked node");
@@ -2430,7 +2444,7 @@ impl DiagramSession {
         let node = page
             .nodes
             .iter()
-            .find(|n| n.id == node_id && page.layers[n.layer].editable())
+            .find(|n| n.id == node_id && !n.locked && page.layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         let parent = node.group_id;
         let mut ids = page.below(vec![node_id]);
@@ -2571,7 +2585,7 @@ impl DiagramSession {
             .and_then(|p| {
                 p.nodes
                     .iter()
-                    .position(|n| n.id == id && p.layers[n.layer].editable())
+                    .position(|n| n.id == id && !n.locked && p.layers[n.layer].editable())
             })
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         self.checkpoint();
@@ -2585,7 +2599,7 @@ impl DiagramSession {
             .and_then(|p| {
                 p.edges
                     .iter()
-                    .position(|e| e.id == id && p.layers[e.layer].editable())
+                    .position(|e| e.id == id && !e.locked && p.layers[e.layer].editable())
             })
             .ok_or_else(|| anyhow::anyhow!("edge not found"))
     }
@@ -2676,25 +2690,18 @@ impl DiagramSession {
     }
 
     /// Topmost node hit-test at canvas coordinates `(x, y)` (rotation-aware).
+    /// None for a locked shape: see [`DiagramPage::locked_at`].
     pub fn hit_test_node(&self, page_idx: usize, x: f32, y: f32) -> Option<u64> {
         let page = self.pages.get(page_idx)?;
-        let hidden = page.hidden();
-        page.nodes
-            .iter()
-            .filter(|n| !hidden.contains(&n.id))
-            .rev()
-            .find(|n| {
-                if !page.layers[n.layer].editable() {
-                    return false;
-                }
-                let (lx, ly) = if n.rotation_deg.abs() > 0.01 {
-                    rotate_point((x, y), n.bounds.center(), -n.rotation_deg)
-                } else {
-                    (x, y)
-                };
-                n.bounds.contains(lx, ly)
-            })
-            .map(|n| n.id)
+        let mut hit = page.seen_at(x, y)?;
+        // A locked shape in a group or a table that is not locked goes with it.
+        while hit.locked {
+            hit = page.nodes.iter().find(|n| Some(n.id) == hit.group_id)?;
+            if !hit.locked && !page.is_whole(hit) {
+                return None;
+            }
+        }
+        Some(hit.id)
     }
 
     /// Lower the entire edited diagram into a paintable [`crate::Document`] ready for `rosoom-render`.
@@ -2709,6 +2716,17 @@ impl DiagramSession {
     /// Page `index` as people see it, with the values its `%name%` placeholders
     /// stand for. Draw and export this one, and edit and save the page itself.
     pub fn shown_page(&self, index: usize) -> Cow<'_, DiagramPage> {
+        self.shown_page_with(index, None)
+    }
+
+    /// Does the label of this shape have `%name%` placeholders?
+    pub fn has_values(&self, index: usize, id: u64) -> bool {
+        let fields = self.pages[index].origin.fields();
+        fields.is_some_and(|f| f.has(&format!("n{id}")))
+    }
+
+    /// [`Self::shown_page`], but with the label of the shape `raw` as it is written.
+    pub fn shown_page_with(&self, index: usize, raw: Option<u64>) -> Cow<'_, DiagramPage> {
         let page = &self.pages[index];
         let mut shown = Cow::Borrowed(page);
         let Some(fields) = page.origin.fields() else {
@@ -2721,6 +2739,9 @@ impl DiagramSession {
             self.around.vars(),
         );
         for (i, node) in page.nodes.iter().enumerate() {
+            if raw == Some(node.id) {
+                continue;
+            }
             let label = node.html_label.as_deref().unwrap_or(&node.label);
             if let Some(filled) = fields.fill(&format!("n{}", node.id), label, &place) {
                 let node = &mut shown.to_mut().nodes[i];
@@ -2760,15 +2781,36 @@ impl DiagramPage {
         self.container_except(b, layer, &HashSet::new())
     }
     fn container_except(&self, b: Box2, layer: usize, excluded: &HashSet<u64>) -> Option<u64> {
-        let hidden = self.hidden();
-        self.nodes
+        self.container_among(&self.containers(), b, layer, excluded)
+    }
+    /// Where the shapes are that others can be dropped in. Work this out once for
+    /// a move, however many shapes it moves.
+    fn containers(&self) -> Vec<usize> {
+        let nodes = self.nodes.iter().enumerate();
+        let mut found: Vec<usize> = nodes
+            .filter(|(_, n)| n.takes_shapes())
+            .map(|(i, _)| i)
+            .collect();
+        // Looking at every shape pays only for many of them.
+        if found.len() > 4 {
+            let hidden = self.hidden();
+            found.retain(|&i| !hidden.contains(&self.nodes[i].id));
+        } else {
+            found.retain(|&i| !self.is_hidden(&self.nodes[i]));
+        }
+        found
+    }
+    fn container_among(
+        &self,
+        containers: &[usize],
+        b: Box2,
+        layer: usize,
+        excluded: &HashSet<u64>,
+    ) -> Option<u64> {
+        containers
             .iter()
-            .filter(|n| {
-                n.layer == layer
-                    && n.takes(b)
-                    && !hidden.contains(&n.id)
-                    && !excluded.contains(&n.id)
-            })
+            .map(|&i| &self.nodes[i])
+            .filter(|n| n.layer == layer && n.takes(b) && !excluded.contains(&n.id))
             .min_by(|a, b| (a.bounds.w * a.bounds.h).total_cmp(&(b.bounds.w * b.bounds.h)))
             .map(|n| n.id)
     }
@@ -2851,7 +2893,7 @@ impl DiagramPage {
             delta.nodes.push((index, next, None, None));
             return Ok(delta);
         }
-        if self.hidden().contains(&root.id) {
+        if self.is_hidden(root) {
             return Ok(delta);
         }
         let children = self.below(vec![root.id]);
@@ -2861,7 +2903,7 @@ impl DiagramPage {
         {
             root.group_id
         } else {
-            self.container_except(next, root.layer, &children)
+            self.container_among(&self.containers(), next, root.layer, &children)
         };
         let local = root.local_after_move(next, parent);
         delta.nodes.push((index, next, parent, local));
@@ -2881,7 +2923,6 @@ impl DiagramPage {
                 .enumerate()
                 .filter(|(_, n)| children.contains(&n.id))
             {
-                ensure!(!n.locked, "locked child");
                 let mut b = n.bounds;
                 b.x += shift.0;
                 b.y += shift.1;
@@ -2926,7 +2967,9 @@ impl DiagramPage {
                 .into_iter()
                 .flatten()
                 .any(|id| moves.contains_key(&id));
-            if !joined && !scene.is_some_and(|s| self.layers[e.layer].editable() && s.disturbed(e))
+            if !joined
+                && !scene
+                    .is_some_and(|s| !e.locked && self.layers[e.layer].editable() && s.disturbed(e))
             {
                 continue;
             }
@@ -3006,13 +3049,13 @@ impl DiagramPage {
                 cursor = parents.get(&id).copied().flatten();
             }
             if let Some((dx, dy)) = delta {
-                ensure!(!n.locked, "locked child");
                 n.bounds.x += dx;
                 n.bounds.y += dy;
                 validate_box(n.bounds)?;
                 moves.insert(n.id, (dx, dy));
             }
         }
+        let containers = self.containers();
         for &(i, _) in proposed {
             let n = &page.nodes[i];
             if hidden.contains(&n.id) {
@@ -3025,7 +3068,8 @@ impl DiagramPage {
                 continue;
             }
             let descendants = page.below(vec![n.id]);
-            page.nodes[i].group_id = page.container_except(n.bounds, n.layer, &descendants);
+            page.nodes[i].group_id =
+                page.container_among(&containers, n.bounds, n.layer, &descendants);
         }
         let positions: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.bounds)).collect();
         for (n, old) in page.nodes.iter_mut().zip(&self.nodes) {
@@ -3076,22 +3120,6 @@ impl DiagramPage {
             }
         }
         Ok(result)
-    }
-    pub(crate) fn hidden(&self) -> HashSet<u64> {
-        let mut hidden = self.below(
-            self.nodes
-                .iter()
-                .filter(|n| n.frame == Some(true))
-                .map(|n| n.id)
-                .collect(),
-        );
-        hidden.extend(
-            self.nodes
-                .iter()
-                .filter(|n| self.layers[n.layer].hidden)
-                .map(|n| n.id),
-        );
-        hidden
     }
     fn below(&self, mut roots: Vec<u64>) -> HashSet<u64> {
         if roots.is_empty() {
@@ -3321,13 +3349,31 @@ fn resolve_connectors(
     only: Option<&HashSet<u64>>,
     with_labels: bool,
 ) -> Vec<ResolvedConnector> {
+    resolve_as_seen(dp, only, with_labels, None)
+}
+
+/// `resolve_connectors`, where one line of the page already goes to a folded
+/// shape. `own` is that line with the ends that it has in the file.
+fn resolve_as_seen(
+    dp: &DiagramPage,
+    only: Option<&HashSet<u64>>,
+    with_labels: bool,
+    own: Option<&DiagramEdge>,
+) -> Vec<ResolvedConnector> {
+    let own_of = |i: usize| {
+        let edge = &dp.edges[i];
+        own.filter(|own| own.id == edge.id).unwrap_or(edge)
+    };
+    let nodes = |e: &DiagramEdge| [e.from_node, e.to_node].map(|t| t.map(|(id, _)| id));
     let hidden = dp.hidden();
+    let folded = dp.folded_lines(&hidden, only);
     let visible: Vec<(usize, &DiagramEdge)> = dp
         .edges
         .iter()
         .enumerate()
         .filter(|(_, e)| only.is_none_or(|ids| ids.contains(&e.id)))
         .filter(|(_, e)| !e.hidden(&hidden) && !dp.layers[e.layer].hidden)
+        .map(|(i, e)| (i, folded.get(&e.id).unwrap_or(e)))
         .collect();
     if visible.is_empty() {
         return Vec::new();
@@ -3371,19 +3417,20 @@ fn resolve_connectors(
     let multi_inputs: Vec<crate::arrow::MultiEdgeInput> = visible
         .iter()
         .zip(&met)
-        .map(|((_, edge), (met, _))| crate::arrow::MultiEdgeInput {
+        .map(|(&(i, edge), (met, _))| crate::arrow::MultiEdgeInput {
             from: attach(met[0]),
             to: attach(met[1]),
             from_point: edge.from_point,
             to_point: edge.to_point,
             stroke: edge.stroke.clone(),
-            sleek: edge.sleek,
+            // A line to a folded shape has its own place on the side already.
+            sleek: edge.sleek && !(edge.auto_route && nodes(edge) != nodes(own_of(i))),
         })
         .collect();
     let resolved = crate::arrow::resolve_shared_endpoints(&multi_inputs);
 
     let mut staged = Vec::with_capacity(visible.len());
-    for ((vis_idx, &(_, edge)), (met, mut bends)) in visible.iter().enumerate().zip(met) {
+    for ((vis_idx, &(own, edge)), (met, mut bends)) in visible.iter().enumerate().zip(met) {
         let mut stroke = edge.stroke.clone();
         stroke.sleek = edge.sleek;
 
@@ -3440,10 +3487,12 @@ fn resolve_connectors(
 
         stroke.start_inset = s_inset;
         stroke.end_inset = e_inset;
-        // draw.io leaves room only where a line finds its own place.
+        // draw.io leaves room only where a line finds its own place. One to a
+        // folded shape is drawn with other ends than it has.
+        let own = own_of(own);
         for (end, space) in [
-            (edge.from_node, &mut stroke.start_space),
-            (edge.to_node, &mut stroke.end_space),
+            (own.from_node, &mut stroke.start_space),
+            (own.to_node, &mut stroke.end_space),
         ] {
             if !matches!(end, Some((_, Port::Floating))) {
                 *space = 0.;
@@ -3510,7 +3559,9 @@ fn resolve_connectors(
             drop_repeats(&mut points);
         }
         if !edge.curved && points.len() >= 3 && edge.rounded.unwrap_or(true) {
-            stroke.curve = ConnectorCurve::Rounded { radius: 10.0 };
+            stroke.curve = ConnectorCurve::Rounded {
+                radius: route::CORNER,
+            };
         }
         staged.push((edge, points, stroke));
     }
@@ -3997,14 +4048,6 @@ pub(crate) fn validate_box(b: Box2) -> Result<()> {
     Ok(())
 }
 
-impl DiagramEdge {
-    pub(crate) fn hidden(&self, hidden: &HashSet<u64>) -> bool {
-        [self.from_node, self.to_node]
-            .into_iter()
-            .flatten()
-            .any(|(id, _)| hidden.contains(&id))
-    }
-}
 impl DiagramNode {
     /// Is the label too long for its words to be changed?
     pub fn label_is_cut(&self) -> bool {
@@ -4015,6 +4058,26 @@ impl DiagramNode {
     pub fn label_inside(&self) -> crate::label::Inside {
         let html = self.html_label.as_deref();
         html.map(crate::label::inside).unwrap_or_default()
+    }
+
+    /// How round the corners of a rounded rectangle are drawn.
+    pub fn corner_radius(&self) -> f32 {
+        self.corner_radius_in(self.bounds)
+    }
+
+    /// The same, were the shape in this box.
+    pub(crate) fn corner_radius_in(&self, b: Box2) -> f32 {
+        if let Some(radius) = self.radius {
+            return radius;
+        }
+        // The style has a part of the shorter side, in percent.
+        let mut parts = self.source_style.split(';').rev();
+        let percent = parts
+            .find_map(|part| part.strip_prefix("arcSize="))
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite());
+        let short = b.w.min(b.h).max(0.);
+        (short * percent.unwrap_or(15.) / 100.).clamp(0., short / 2.)
     }
 
     /// The box around the shape as it is turned.
@@ -4384,8 +4447,11 @@ mod orth;
 mod photo;
 mod route;
 mod selection;
+mod state;
 pub(crate) mod table;
 mod typeface;
+mod words;
+mod writing;
 pub use arrange::{Motion, Order, Spread};
 pub use caption::{EdgeLabel, LabelSpot, Place};
 pub(crate) use caption::{label_line, letters};
@@ -4401,7 +4467,10 @@ pub use look::{Look, Restyle};
 pub use next::Next;
 pub(crate) use orth::{JETTY, Tip, bends as drawio_bends, jetty};
 use route::Scene;
-pub use route::{Grip, RouteKind};
+pub use route::{Grip, RouteKind, forget_routes};
 pub(crate) use route::{is_route, right_angled, route_mark};
+pub(crate) use state::unlocked;
+pub use state::{CellState, Fold, FoldSign};
 pub use table::{TablePart, TableText, new_table_size};
 pub use typeface::{Lettering, Retype, Typeface};
+pub use writing::{LabelRows, Spot};

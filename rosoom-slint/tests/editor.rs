@@ -530,6 +530,81 @@ fn keys(ui: &EditorWindow, text: &str) {
     }
 }
 
+/// A place without a control, on the toolbar and in the side rail, does not take
+/// the shortcuts away from the drawing.
+#[test]
+fn clicks_on_an_empty_place_leave_the_keys_to_the_drawing() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    ui.window().set_size(slint::LogicalSize::new(1360., 840.));
+    let control: slint::SharedString = Key::Control.into();
+    for (place, x, y) in [
+        ("toolbar", 700., 60.),
+        ("rail", 90., 700.),
+        ("caption", 32., 455.),
+    ] {
+        // The first click and the ones after it can end differently.
+        for time in 0..4 {
+            ui.invoke_insert(0);
+            assert_eq!(ui.get_nodes(), 1);
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+            tap(&ui, x, y);
+            assert_eq!(ui.get_nodes(), 1, "{place}, click {time}");
+            let text = control.clone();
+            send(&ui, WindowEvent::KeyPressed { text });
+            keys(&ui, "z");
+            let text = control.clone();
+            send(&ui, WindowEvent::KeyReleased { text });
+            assert_eq!(ui.get_nodes(), 0, "{place}, click {time}");
+        }
+    }
+}
+
+/// The label in the inspector goes on being written after such a click. The "d"
+/// is also the shortcut that adds a diamond.
+#[test]
+fn clicks_on_an_empty_place_leave_the_keys_to_a_label() {
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    // A new window is in Arabic. The places below are those of the test above.
+    let ui = window();
+    ui.window().set_size(slint::LogicalSize::new(1360., 840.));
+    ui.invoke_insert(0);
+    for (place, x, y) in [
+        ("toolbar", 700., 60.),
+        ("rail", 90., 700.),
+        ("caption", 32., 455.),
+    ] {
+        // The caption above the field has the same words.
+        let field = ElementHandle::find_by_accessible_label(&ui, "تسمية الشكل")
+            .find(|e| e.accessible_role() != Some(AccessibleRole::None))
+            .expect("the field");
+        let (p, s) = (field.absolute_position(), field.size());
+        tap(&ui, p.x + s.width / 2., p.y + s.height / 2.);
+        let wait = || {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+        };
+        wait();
+        keys(&ui, "ab");
+        let label = ui.get_selection().label;
+        assert!(label.contains("ab"), "{place}, before the click: {label:?}");
+        for _ in 0..2 {
+            wait();
+            tap(&ui, x, y);
+        }
+        wait();
+        keys(&ui, "cd");
+        let label = ui.get_selection().label;
+        assert!(label.contains("abcd"), "{place}: {label:?}");
+        assert_eq!(ui.get_nodes(), 1, "{place}");
+        ui.invoke_edit(Field::Label, "A".into());
+    }
+    // The drawing still gets the keys when the app gives them to it.
+    ui.invoke_focus_editor();
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+    keys(&ui, "d");
+    assert_eq!(ui.get_nodes(), 2);
+}
+
 /// The one element with this accessible label.
 fn element(ui: &EditorWindow, label: &str) -> i_slint_backend_testing::ElementHandle {
     let found: Vec<_> =

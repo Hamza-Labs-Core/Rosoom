@@ -179,7 +179,7 @@ pub(super) enum Kind {
     Grid,
 }
 
-fn kind(name: &str, attrs: &str) -> Kind {
+pub(super) fn kind(name: &str, attrs: &str) -> Kind {
     match name {
         "div" if attrs.trim().is_empty() => Kind::Row,
         "div" | "p" | "center" | "blockquote" | "pre" | "section" | "h1" | "h2" | "h3" | "h4"

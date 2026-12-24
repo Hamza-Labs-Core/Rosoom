@@ -22,14 +22,17 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+X</kbd> | Cut |
 | <kbd>Ctrl+V</kbd> | Paste |
 | <kbd>Ctrl+D</kbd> | Duplicate |
-| <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+U</kbd> | Bold, italic, underline |
+| <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+U</kbd> | Bold, italic, underline, for the selected words or the whole label |
+| <kbd>Ctrl+K</kbd> | While writing on a shape, make the selected words a link |
 | <kbd>Ctrl+G</kbd> | Group |
 | <kbd>Ctrl+Shift+G</kbd> | Ungroup |
 | <kbd>Ctrl+A</kbd> | Select all |
 | <kbd>Ctrl+Shift+E</kbd> | Select all connectors |
+| <kbd>Ctrl+Shift+L</kbd> | Lock or unlock the selection |
+| <kbd>Ctrl+Home</kbd>, <kbd>Ctrl+End</kbd> | Fold or unfold the selected container |
 | <kbd>Shift+F10</kbd> | Open the menu for the selection |
 | <kbd>F6</kbd> or <kbd>Alt+U</kbd> | Go to the update bar, when it is shown |
-| <kbd>Esc</kbd> | Close a menu or a dialog, and return to **Select** |
+| <kbd>Esc</kbd> | Close a menu or a dialog, and return to **Select**. In a number or color field of the inspector, go back to the old value |
 
 ## On the canvas
 
@@ -70,7 +73,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+L</kbd> | Turn left |
 | <kbd>Ctrl+R</kbd> | Turn right |
 | <kbd>G</kbd> | Show or hide the grid |
-| <kbd>F2</kbd> | Write the label of the selected connector, or rename the selected layer |
+| <kbd>F2</kbd> | Write the label of the selected shape or connector, or rename the selected layer |
 | Mouse wheel | Zoom towards the pointer |
 | Middle or right button drag | Pan the view |
 | <kbd>Alt</kbd> + drag | Move a copy |
@@ -101,6 +104,18 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | Go to the next or the previous lane |
 | <kbd>Ctrl+Enter</kbd> | Add a lane |
 | <kbd>Delete</kbd> | Delete the selected lane and the shapes in it |
+
+## While you write
+
+These keys work in cells, labels and every other text field.
+
+| Keys | What it does |
+| --- | --- |
+| <kbd>←</kbd>, <kbd>→</kbd> | Move one character, to that side |
+| <kbd>Ctrl+←</kbd>, <kbd>Ctrl+→</kbd> | Move one word (<kbd>Option</kbd> on a Mac) |
+| <kbd>Home</kbd>, <kbd>End</kbd> | Go to the start or the end of the line. In Arabic text the start is on the right |
+| <kbd>Shift</kbd> with these keys | Select as you move |
+| <kbd>Ctrl+Backspace</kbd>, <kbd>Ctrl+Delete</kbd> | Delete back to the start of the word, or on to the next one (<kbd>Option</kbd> on a Mac) |
 
 ## In the File menu
 
