@@ -36,6 +36,8 @@ const LABEL_CLEAR: f32 = 4.;
 const STUB: f32 = 20.;
 /// What a bend costs, as a length.
 const BEND: f32 = 48.;
+/// How far a part between two bends keeps from a border that runs beside it.
+const BORDER_CLEAR: f32 = 8.;
 const DIRS: [(PortDir, Point); 4] = [
     (PortDir::East, (1., 0.)),
     (PortDir::South, (0., 1.)),
@@ -593,6 +595,107 @@ fn around_walls(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
     None
 }
 
+/// A level or upright line that a lane, a pool or another container draws.
+struct Rule {
+    upright: bool,
+    at: f32,
+    from: f32,
+    to: f32,
+}
+
+/// Move the parts between two bends off the borders that run beside them, no
+/// farther than it takes. Where there is not enough room, they go where the
+/// gap is widest. `fits` says whether a line can run like this at all, and
+/// `stops` are the places, across and down, where something is in the way.
+fn spaced(
+    mut path: Vec<Point>,
+    rules: &[Rule],
+    stops: [&[f32]; 2],
+    fits: impl Fn(&[Point]) -> bool,
+) -> Vec<Point> {
+    let far = length(&path) + 2. * STUB;
+    let mut moved = false;
+    for i in 1..path.len().saturating_sub(2) {
+        let (a, b) = (path[i], path[i + 1]);
+        let upright = (a.0 - b.0).abs() < 0.01;
+        if upright == ((a.1 - b.1).abs() < 0.01) {
+            continue;
+        }
+        let along = |p: Point| if upright { p.1 } else { p.0 };
+        let across = |p: Point| if upright { p.0 } else { p.1 };
+        let (low, high) = (along(a).min(along(b)), along(a).max(along(b)));
+        let beside: Vec<f32> = rules
+            .iter()
+            .filter(|r| r.upright == upright && r.from < high && low < r.to)
+            .map(|r| r.at)
+            .collect();
+        let gap = |v: f32| {
+            let near = beside.iter().map(|at| (at - v).abs());
+            near.fold(BORDER_CLEAR, f32::min)
+        };
+        let now = across(a);
+        if gap(now) >= BORDER_CLEAR - 0.01 {
+            continue;
+        }
+        let near = |v: &f32| (v - now).abs() < 100.;
+        let mut places: Vec<f32> = beside
+            .iter()
+            .flat_map(|at| [at - BORDER_CLEAR, at + BORDER_CLEAR])
+            .chain(stops[usize::from(!upright)].iter().copied())
+            .filter(near)
+            .collect();
+        let mut sorted: Vec<f32> = beside.iter().copied().filter(near).collect();
+        sorted.sort_by(f32::total_cmp);
+        places.extend(sorted.windows(2).map(|w| (w[0] + w[1]) / 2.));
+        // As close on both sides, it stays with the shape it comes from. That
+        // must not hang on a rounding error, or it would jump while dragged.
+        let home = across(path[0]) - now;
+        let price = |v: f32| (v - now).abs() - f32::from((v - now) * home > 0.);
+        let mut best = (gap(now), 0., None);
+        for v in places {
+            let (room, price) = (gap(v), price(v));
+            let better =
+                room > best.0 + 0.1 || room > best.0 - 0.1 && best.2.is_some() && price < best.1;
+            if !better {
+                continue;
+            }
+            let mut other = path.clone();
+            for p in &mut other[i..=i + 1] {
+                *(if upright { &mut p.0 } else { &mut p.1 }) = v;
+            }
+            if length(&other) <= far && fits(&other) {
+                best = (room, price, Some(other));
+            }
+        }
+        if let Some(other) = best.2 {
+            path = other;
+            moved = true;
+        }
+    }
+    if moved { corners(&path) } else { path }
+}
+
+/// Where the name of a lane, a pool or a table is written.
+fn name_box(n: &DiagramNode, b: Box2) -> Option<Box2> {
+    if n.label.trim().is_empty() || !n.source_style.titled() || n.rotation_deg != 0. {
+        return None;
+    }
+    let title = n.source_style.at(n.kind, n.radius, b).ok()?.text_rect;
+    let letters = n.label.lines().map(|l| l.chars().count()).max()?;
+    let long = letters as f32 * n.font_size * 0.6;
+    let high = n.label.lines().count() as f32 * n.font_size * 1.4;
+    let upright = style_value(&n.source_style, "horizontal") == Some("0");
+    let (w, h) = if upright { (high, long) } else { (long, high) };
+    let (w, h) = (w.min(title.w), h.min(title.h));
+    let (x, y) = title.center();
+    let x = match style_value(&n.source_style, "align") {
+        Some("left") if !upright => title.x + w / 2.,
+        Some("right") if !upright => title.x + title.w - w / 2.,
+        _ => x,
+    };
+    Some(Box2::new(x - w / 2., y - h / 2., w, h))
+}
+
 /// A page as automatic routes see it, with some shapes already moved.
 pub(crate) struct Scene<'a> {
     page: &'a DiagramPage,
@@ -603,6 +706,10 @@ pub(crate) struct Scene<'a> {
     /// Those of them that were moved.
     movers: Vec<Box2>,
     labels: Vec<(u64, Box2)>,
+    /// Lanes are parts of a pool: a line between two of them crosses others.
+    lanes: HashSet<u64>,
+    /// The shapes that hold others, by their place on the page.
+    holders: Vec<usize>,
 }
 
 impl<'a> Scene<'a> {
@@ -650,7 +757,159 @@ impl<'a> Scene<'a> {
                 .collect(),
             shapes,
             labels,
+            lanes: page.all_lanes(),
+            holders: page
+                .nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| {
+                    (n.takes_shapes() || n.source_style.titled())
+                        && !hidden.contains(&n.id)
+                        && !page.layers[n.layer].hidden
+                })
+                .map(|(i, _)| i)
+                .collect(),
         }
+    }
+
+    /// The straight lines that the containers around here draw, and any other
+    /// shape that an end of the connector lies in.
+    fn rules(&self, own: [Option<u64>; 2], ends: [&Exit; 2], path: &[Point]) -> Vec<Rule> {
+        let dot = |(x, y): Point| Box2::new(x, y, 0., 0.);
+        let area = path.iter().fold(dot(path[0]), |b, p| union(b, dot(*p)));
+        let area = grown(area, BORDER_CLEAR);
+        let held = |b: Box2| {
+            ends.iter().any(|e| {
+                let (x, y) = e.middle();
+                b.contains(x, y)
+            })
+        };
+        let around = self
+            .shapes
+            .iter()
+            .filter(|(id, b, _)| !own.contains(&Some(*id)) && held(*b))
+            .filter_map(|(id, ..)| self.index.get(id).copied());
+        let mut rules = Vec::new();
+        for i in self.holders.iter().copied().chain(around) {
+            let n = &self.page.nodes[i];
+            let b = self.moved.get(&n.id).copied().unwrap_or(n.bounds);
+            let shown = n.stroke_width > 0. || n.fill.is_some();
+            // Turned a little, or round, it has no border that runs like a line.
+            let turn = n.rotation_deg.rem_euclid(90.);
+            let square = turn.min(90. - turn) < 0.01 && n.source_style.border().is_box();
+            let r = rotated_aabb(b, n.rotation_deg);
+            if !shown || !square || !meets(r, area) || own.contains(&Some(n.id)) {
+                continue;
+            }
+            let mut line = |upright: bool, at: f32, from: f32, to: f32| {
+                rules.push(Rule {
+                    upright,
+                    at,
+                    from,
+                    to,
+                });
+            };
+            for at in [r.x, r.x + r.w] {
+                line(true, at, r.y, r.y + r.h);
+            }
+            for at in [r.y, r.y + r.h] {
+                line(false, at, r.x, r.x + r.w);
+            }
+            // The line below or beside the title.
+            if n.source_style.titled()
+                && n.rotation_deg == 0.
+                && let Ok(g) = n.source_style.at(n.kind, n.radius, b)
+            {
+                let t = g.text_rect;
+                for at in [t.x, t.x + t.w] {
+                    line(true, at, b.y, b.y + b.h);
+                }
+                for at in [t.y, t.y + t.h] {
+                    line(false, at, b.x, b.x + b.w);
+                }
+            }
+        }
+        rules
+    }
+
+    /// The names of the lanes, and of what an end lies in. The rest of these
+    /// shapes is not in the way of a line.
+    fn names(&self, ends: [&Exit; 2]) -> Vec<Box2> {
+        let named = self.holders.iter().filter_map(|i| {
+            let n = &self.page.nodes[*i];
+            let b = self.moved.get(&n.id).copied().unwrap_or(n.bounds);
+            let holds = |e: &Exit| {
+                let (x, y) = e.middle();
+                b.contains(x, y)
+            };
+            if !self.lanes.contains(&n.id) && !ends.into_iter().any(holds) {
+                return None;
+            }
+            Some(grown(name_box(n, b)?, LABEL_CLEAR))
+        });
+        named
+            .filter(|r| {
+                let on = |e: &&Exit| e.from.iter().any(|(p, _)| r.contains(p.0, p.1));
+                !ends.iter().any(on)
+            })
+            .collect()
+    }
+
+    /// The route, clear of the borders of what the connector lies in.
+    fn off_borders(
+        &self,
+        edge: &DiagramEdge,
+        ends: [&Exit; 2],
+        walls: &[Box2],
+        path: Vec<Point>,
+    ) -> Vec<Point> {
+        let n = path.len();
+        if n < 4 {
+            return path;
+        }
+        let own = [edge.from_node, edge.to_node].map(|t| t.map(|(id, _)| id));
+        let rules = self.rules(own, ends, &path);
+        if rules.is_empty() {
+            return path;
+        }
+        // What the route runs into already keeps it from nothing, but it stays
+        // off the shape that stands in the room around a wall.
+        let walls: Vec<Box2> = walls
+            .iter()
+            .flat_map(|r| [*r, grown(*r, 1. - CLEAR)])
+            .filter(|r| r.w > 0. && r.h > 0. && !blocked_path(&path, &[*r]))
+            .collect();
+        let walls = &walls[..];
+        let itself = own[0].is_some() && own[0] == own[1];
+        let bodies = || ends.into_iter().filter_map(|e| e.body);
+        let (mut xs, mut ys) = (Vec::new(), Vec::new());
+        let near = [2., 8.].into_iter();
+        let around = near.flat_map(|by| bodies().map(move |b| grown(b, by)));
+        for r in walls.iter().copied().chain(around) {
+            xs.extend([r.x, r.x + r.w]);
+            ys.extend([r.y, r.y + r.h]);
+        }
+        for p in [path[0], path[n - 1]] {
+            xs.extend([p.0 - 8., p.0 + 8.]);
+            ys.extend([p.1 - 8., p.1 + 8.]);
+        }
+        let dirs = [(0, path[0]), (1, path[n - 1])].map(|(i, p)| {
+            let exit = ends[i].from.iter().find(|(at, _)| same(*at, p));
+            exit.and_then(|(_, dir)| *dir)
+        });
+        spaced(path, &rules, [&xs, &ys], |path| {
+            let n = path.len();
+            if itself {
+                // Its ends touch the shape, the rest goes around it.
+                return path.windows(2).enumerate().all(|(i, w)| {
+                    let by = if i == 0 || i + 2 == n { 0. } else { 8. };
+                    bodies().all(|b| !crosses(w[0], w[1], grown(b, by)))
+                }) && !blocked_path(path, walls);
+            }
+            leaves_well(path[0], path[1], dirs[0], 8.)
+                && leaves_well(path[n - 1], path[n - 2], dirs[1], 8.)
+                && clean(path, ends, walls)
+        })
     }
 
     fn site(&self, id: u64) -> Option<Site> {
@@ -702,7 +961,7 @@ impl<'a> Scene<'a> {
         let shapes = self
             .shapes
             .iter()
-            .filter(|(id, b, _)| clear(*b, *id))
+            .filter(|(id, b, _)| !self.lanes.contains(id) && clear(*b, *id))
             .map(|(_, b, _)| room(*b, CLEAR));
         let labels = self
             .labels
@@ -745,17 +1004,25 @@ impl<'a> Scene<'a> {
             && a == b
             && let Some(site) = &sites[0]
         {
-            return loop_around(site.around(), [from, to]);
+            let ends = [from, to];
+            let mut walls = self.walls(edge, ends, true);
+            walls.extend(self.names(ends));
+            let path = self.off_borders(edge, ends, &walls, loop_around(site.around(), ends));
+            return path[1..path.len() - 1].to_vec();
         }
         let ends = [from, to];
         let mut found = None;
+        let names = self.names(ends);
         for labels in [true, false] {
-            if labels && self.labels.is_empty() {
+            if labels && self.labels.is_empty() && names.is_empty() {
                 continue;
             }
-            let walls = self.walls(edge, ends, labels);
+            let mut walls = self.walls(edge, ends, labels);
+            if labels {
+                walls.extend(&names);
+            }
             if let Some(best) = around_walls(ends, &walls) {
-                found = Some(match kept(&edge.waypoints, ends, &walls) {
+                let path = match kept(&edge.waypoints, ends, &walls) {
                     Some(old)
                         if old.len() <= best.len()
                             && length(&old) <= length(&best) * 1.15 + STUB =>
@@ -763,17 +1030,21 @@ impl<'a> Scene<'a> {
                         old
                     }
                     _ => best,
-                });
+                };
+                found = Some(self.off_borders(edge, ends, &walls, path));
                 break;
             }
         }
         let path = found.unwrap_or_else(|| {
             // Boxed in: at least stay clear of the two shapes themselves.
-            around_walls(ends, &[]).unwrap_or_else(|| {
+            let path = around_walls(ends, &[]).unwrap_or_else(|| {
                 let (p, q) = (from.from[0], to.from[0]);
                 let middle = orthogonal_elbows(p.0, q.0, p.1, q.1, from.body, to.body);
                 std::iter::once(p.0).chain(middle).chain([q.0]).collect()
-            })
+            });
+            let mut walls = self.walls(edge, ends, true);
+            walls.extend(&names);
+            self.off_borders(edge, ends, &walls, path)
         });
         let n = path.len();
         if n > 2 {
@@ -931,7 +1202,8 @@ fn kept(old: &[Point], ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
     (path.len() > 2 && clean(&path, ends, walls)).then_some(path)
 }
 
-/// A connector from a shape to itself goes around one of its corners.
+/// A connector from a shape to itself goes around one of its corners. From
+/// one end to the other.
 fn loop_around(b: Box2, ends: [&Exit; 2]) -> Vec<Point> {
     let out = grown(b, 24.);
     let place = |e: &Exit, other: Option<PortDir>, prefer: PortDir| {
@@ -972,7 +1244,10 @@ fn loop_around(b: Box2, ends: [&Exit; 2]) -> Vec<Point> {
         _ => {}
     }
     path.push(t);
-    corners(&path)
+    std::iter::once(p)
+        .chain(corners(&path))
+        .chain([q])
+        .collect()
 }
 
 impl DiagramPage {
