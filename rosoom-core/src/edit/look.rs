@@ -117,9 +117,7 @@ impl DiagramEdge {
             Restyle::Rounded(rounded) => self.rounded = Some(*rounded),
             Restyle::Jump(jump) => self.stroke.jump = *jump,
             Restyle::Straighten => {
-                self.waypoints.clear();
-                self.local_waypoints = None;
-                self.auto_route = self.right_angled();
+                self.find_own_way();
             }
         }
         Ok(())
