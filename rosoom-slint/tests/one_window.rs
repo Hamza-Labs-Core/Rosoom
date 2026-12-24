@@ -506,7 +506,7 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
     for kept in ["Pages", "Zoom in", "Zoom out", "Open"] {
         assert!(!shown(&ui, kept).is_empty(), "{kept:?} is missing");
     }
-    let all: Vec<_> = (0..=48)
+    let all: Vec<_> = (0..=200)
         .map(|id| PaletteItem {
             id,
             en: "Entry".into(),
@@ -515,7 +515,7 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
         .collect();
     let offered = ui.invoke_filter_commands(ModelRc::new(VecModel::from(all)), "".into());
     let ids: Vec<_> = offered.iter().map(|c| c.id).collect();
-    assert_eq!(ids, [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48]);
+    assert_eq!(ids, [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 200]);
 }
 
 #[test]
@@ -650,14 +650,14 @@ fn open_is_in_the_menu_the_command_field_and_on_ctrl_o() {
     assert_eq!(*count.borrow(), 3);
     assert_eq!(ui.get_nodes(), 0, "o alone in the menu adds no shape");
     press(&ui, "File");
-    // From the first of four lines: up around the end, then all the way round.
-    for _ in 0..7 {
+    // From the first of five lines: up around the end, then all the way round.
+    for _ in 0..9 {
         keys(&ui, &[Key::UpArrow.into()]);
     }
     keys(&ui, &[Key::Return.into()]);
     assert_eq!(*count.borrow(), 4, "the arrow keys choose a line");
     press(&ui, "File");
-    for _ in 0..5 {
+    for _ in 0..6 {
         keys(&ui, &[Key::DownArrow.into()]);
     }
     keys(&ui, &[Key::Return.into()]);
@@ -679,6 +679,7 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
         "Open Ctrl+O",
         "Save Ctrl+S",
         "Save as Ctrl+Shift+S",
+        "Print Ctrl+P",
     ];
     let lines = |ui: &EditorWindow, names: &[&str]| -> Vec<_> {
         let line = |name: &&str| {
@@ -693,6 +694,7 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
         "فتح Ctrl+O",
         "حفظ Ctrl+S",
         "حفظ باسم Ctrl+Shift+S",
+        "طباعة Ctrl+P",
     ];
     for (rtl, file, names) in [(false, "File", names), (true, "ملف", arabic)] {
         speak(rtl);
@@ -709,8 +711,8 @@ fn the_file_menu_is_a_list_of_full_width_lines() {
     speak(false);
     open(&ui, &dir.file("orders.drawio", drawing(false, "")));
     press(&ui, "File");
-    assert_eq!(lines(&ui, &names[..2]).len(), 2);
-    assert!(names[2..].iter().all(|name| shown(&ui, name).is_empty()));
+    assert_eq!(lines(&ui, &[names[0], names[1], names[4]]).len(), 3);
+    assert!(names[2..4].iter().all(|name| shown(&ui, name).is_empty()));
 }
 
 #[test]
