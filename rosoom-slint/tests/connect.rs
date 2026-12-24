@@ -1616,7 +1616,13 @@ fn the_inspector_takes_the_label_over_from_the_shape() {
         h.double(300., 260.);
         assert!(h.0.get_text_open());
         click_field(&h, field);
-        h.key(Key::End);
+        // On a Mac, End moves no caret in a field, but Cmd+Right does. Slint
+        // calls that key Control.
+        if cfg!(target_os = "macos") {
+            hold(&h, Key::Control, Key::RightArrow);
+        } else {
+            h.key(Key::End);
+        }
         h.keys("xy");
         assert_eq!(h.0.get_selection().label, after, "{field}");
         assert!(!h.0.get_text_open());
