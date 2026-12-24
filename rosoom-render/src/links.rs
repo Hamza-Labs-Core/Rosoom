@@ -29,11 +29,11 @@ fn collect(items: &[Item], tr: Transform, depth: u8, found: &mut Vec<(Box2, Stri
 
 fn words(t: &TextBox, tr: Transform, found: &mut Vec<(Box2, String)>) {
     let Ok(lines) = t.shaped_lines() else { return };
-    let (b, clip) = (t.content_box(), t.clip_box());
+    let clip = t.clip_box();
     let sizes = t.line_sizes(&lines);
     let mut baseline = t.first_baseline(&sizes);
     for (i, line) in lines.iter().enumerate() {
-        let left = page::left(t, b, line);
+        let left = t.left_at(line.range.start, line.width);
         let size = sizes.get(i).copied().unwrap_or(t.size);
         for run in &t.runs {
             let Some(link) = &run.link else { continue };

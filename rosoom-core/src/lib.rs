@@ -280,6 +280,16 @@ pub struct TextBox {
     pub size: f32,
     pub color: Color,
     pub rtl: Option<bool>,
+    /// Where paragraphs stand or are read in another way than `align` and `rtl`
+    /// say, in the order of the text. Each one goes on to the next.
+    pub paragraphs: Vec<Paragraph>,
+}
+/// How the lines of a part of a label stand, from the byte `start` on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paragraph {
+    pub start: usize,
+    pub align: Align,
+    pub rtl: Option<bool>,
 }
 impl Default for TextBox {
     fn default() -> Self {
@@ -300,6 +310,7 @@ impl Default for TextBox {
             size: 16.,
             color: INK,
             rtl: None,
+            paragraphs: vec![],
         }
     }
 }

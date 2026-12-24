@@ -346,13 +346,7 @@ impl LabelRows {
     fn add(&mut self, text: &TextBox, from: usize) {
         let lines = text.shaped_lines().unwrap_or_default();
         let sizes = text.line_sizes(&lines);
-        let area = text.content_box();
         let mut baseline = text.first_baseline(&sizes);
-        let left = |width: f32| match text.align {
-            Align::Left => area.x,
-            Align::Center => area.x + (area.w - width) / 2.,
-            Align::Right => area.x + area.w - width,
-        };
         let count = lines.len();
         for (i, line) in lines.into_iter().enumerate() {
             let size = sizes[i];
@@ -369,7 +363,7 @@ impl LabelRows {
                 text: from + line.range.start..from + end,
                 stop: from + stop,
                 from,
-                left: left(line.width),
+                left: text.left_at(line.range.start, line.width),
                 top: baseline - size,
                 height: size * 1.3,
                 line,
@@ -384,7 +378,7 @@ impl LabelRows {
                 text: end..end,
                 stop: end,
                 from,
-                left: left(0.),
+                left: text.left_at(text.text.len(), 0.),
                 top: baseline - text.size,
                 height: text.size * 1.3,
                 line: Line::default(),

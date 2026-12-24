@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Shared shaping, wrapping and baseline placement for raster and SVG labels.
-use crate::{Anchor, Box2, TextBox};
-use anyhow::{Result, ensure};
+use crate::{Align, Anchor, Box2, Paragraph, TextBox};
+use anyhow::{Context, Result, ensure};
 use nosos_text::{Font, Line, Options, Span, Style};
 
 thread_local! {
@@ -79,6 +79,27 @@ impl TextBox {
         self.drawn().sizes.iter().sum::<f32>() * 1.3
     }
 
+    /// Make room for all its lines, from where they are anchored: what its
+    /// file shows outside the box is not left out. A line that was as wide as
+    /// the box before it was rounded is not broken either.
+    pub(crate) fn fit_lines(&mut self) {
+        let over = self.natural().width - self.content_box().w;
+        if !self.no_wrap && over > 0. && over <= 1. {
+            self.bounds.x -= over / 2. + 0.01;
+            self.bounds.w += over + 0.02;
+        }
+        let room = self.content_box().h;
+        let mut tall = self.clone();
+        tall.bounds.h = 100000.;
+        let more = (tall.lines_height() - room).max(0.);
+        self.bounds.h += more;
+        self.bounds.y -= match self.anchor {
+            Anchor::Top => 0.,
+            Anchor::Middle => more / 2.,
+            Anchor::Bottom => more,
+        };
+    }
+
     /// The highest and the lowest place of its letters.
     pub(crate) fn letters_reach(&self) -> (f32, f32) {
         let drawn = self.drawn();
@@ -107,7 +128,7 @@ impl TextBox {
             up: 0.,
             down: 0.,
         };
-        if !self.runs.is_empty() || self.text.len() > 256 {
+        if !self.runs.is_empty() || !self.paragraphs.is_empty() || self.text.len() > 256 {
             return measure().unwrap_or_else(guess);
         }
         let key = (
@@ -158,6 +179,44 @@ impl TextBox {
             self.bounds.w - l - r,
             self.bounds.h - top - bottom,
         )
+    }
+
+    fn paragraph(&self, at: usize) -> Option<&Paragraph> {
+        let next = self.paragraphs.partition_point(|p| p.start <= at);
+        self.paragraphs.get(next.checked_sub(1)?)
+    }
+
+    /// How the line with this byte of the text stands.
+    pub fn align_at(&self, at: usize) -> Align {
+        self.paragraph(at).map_or(self.align, |p| p.align)
+    }
+
+    /// Which way the line with this byte of the text is read, where that is said.
+    pub fn rtl_at(&self, at: usize) -> Option<bool> {
+        self.paragraph(at).map_or(self.rtl, |p| p.rtl)
+    }
+
+    /// Where a line that begins at this byte starts from the left.
+    pub fn left_at(&self, at: usize, width: f32) -> f32 {
+        let room = self.content_box();
+        match self.align_at(at) {
+            Align::Left => room.x,
+            Align::Center => room.center().0 - width / 2.,
+            Align::Right => room.x + room.w - width,
+        }
+    }
+
+    /// From where to where its lines go, when they do not all stand alike.
+    pub(crate) fn sides(&self) -> Option<(f32, f32)> {
+        if self.paragraphs.is_empty() {
+            return None;
+        }
+        let lines = self.shaped_lines().ok()?;
+        let sides = lines.iter().map(|line| {
+            let left = self.left_at(line.range.start, line.width);
+            (left, left + line.width)
+        });
+        sides.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 
     pub fn shaped_lines(&self) -> Result<Vec<Line>> {
@@ -225,22 +284,59 @@ impl TextBox {
             .reduce(f32::min)
             .unwrap_or(self.size);
         let limit = (b.h / (smallest * 1.3)).ceil().clamp(1., 128.) as usize;
-        let lines = nosos_text::layout(
-            source,
-            &spans,
-            Options {
-                max_lines: if self.ellipsize { 1 } else { limit },
-                ellipsis: self.ellipsize,
-                width: if self.no_wrap && !self.ellipsize {
-                    100000.
-                } else {
-                    b.w
-                },
-                eastern_digits: self.eastern_digits,
-                rtl: self.rtl,
-                ..Default::default()
+        let options = Options {
+            max_lines: if self.ellipsize { 1 } else { limit },
+            ellipsis: self.ellipsize,
+            width: if self.no_wrap && !self.ellipsize {
+                100000.
+            } else {
+                b.w
             },
-        )?;
+            eastern_digits: self.eastern_digits,
+            rtl: self.rtl,
+            ..Default::default()
+        };
+        if self.paragraphs.is_empty() {
+            return Ok(nosos_text::layout(source, &spans, options)?);
+        }
+        let mut lines: Vec<Line> = vec![];
+        let mut from = 0;
+        let ends = self.paragraphs.iter().map(|p| p.start);
+        for to in ends.chain([source.len()]) {
+            let to = to.min(source.len());
+            if to <= from {
+                continue;
+            }
+            let part = source.get(from..to).context("invalid paragraph")?;
+            let room = options.max_lines - lines.len();
+            if room == 0 {
+                if let Some(last) = lines.last_mut() {
+                    last.truncated = true;
+                }
+                break;
+            }
+            // Runs of other paragraphs stay as empty ones, so that the letters
+            // still name theirs by its number.
+            let spans: Vec<Span> = spans
+                .iter()
+                .map(|s| Span {
+                    range: s.range.start.clamp(from, to) - from..s.range.end.clamp(from, to) - from,
+                    style: s.style,
+                })
+                .collect();
+            let options = Options {
+                max_lines: room,
+                rtl: self.rtl_at(from),
+                ..options
+            };
+            for mut line in nosos_text::layout(part, &spans, options)? {
+                line.range = line.range.start + from..line.range.end + from;
+                line.glyphs.iter_mut().for_each(|g| g.byte += from);
+                line.carets.iter_mut().for_each(|c| c.byte += from);
+                lines.push(line);
+            }
+            from = to;
+        }
         Ok(lines)
     }
 

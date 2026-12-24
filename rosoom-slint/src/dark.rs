@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 use maktab_kit::paper;
 use rosoom_core::{
     Box2, Color, Fill, FillRule, INK, Item, Page, Path, PathBuilder, PresetPathFill, Shape, Stroke,
-    SvgTree, Transform,
+    SvgTree, TextBox, Transform,
     edit::{DiagramEdge, DiagramNode, DiagramPage},
 };
 use rosoom_render::sk::{Pixmap, Rect};
@@ -1088,6 +1088,45 @@ fn moved((x, y): (f32, f32), t: Transform) -> (f32, f32) {
     (t.sx * x + t.kx * y + t.tx, t.ky * x + t.sy * y + t.ty)
 }
 
+/// The middle of each line of a text.
+fn line_places(text: &TextBox, t: Transform) -> Vec<(f32, f32)> {
+    let lines = text.shaped_lines().unwrap_or_default();
+    let sizes = text.line_sizes(&lines);
+    let mut baseline = text.first_baseline(&sizes);
+    let place = |(at, line): (usize, &rosoom_render::Line)| {
+        if at > 0 {
+            baseline += sizes[at] * 1.3;
+        }
+        let left = text.left_at(line.range.start, line.width);
+        moved((left + line.width / 2., baseline - sizes[at] * 0.3), t)
+    };
+    lines.iter().enumerate().map(place).collect()
+}
+
+/// What most lines of a text lie on. Its box can reach over other shapes, or
+/// out of the shape that the text is in.
+fn ground(text: &TextBox, t: Transform, painted: &Painted) -> Seen {
+    let room = text.content_box();
+    let (x, y) = room.center();
+    let middle = painted.seen(moved((x, y), t));
+    // Quick, as most boxes lie on one color.
+    let mut ends = [room.y + 1., room.y + room.h - 1.].into_iter();
+    if ends.all(|y| painted.seen(moved((x, y), t)) == middle) {
+        return middle;
+    }
+    let mut all: Vec<(Seen, usize)> = vec![(middle, 0)];
+    for place in line_places(text, t) {
+        let seen = painted.seen(place);
+        match all.iter_mut().find(|(known, _)| *known == seen) {
+            Some((_, count)) => *count += 1,
+            None => all.push((seen, 1)),
+        }
+    }
+    // The first of those with as many lines.
+    let most = all.iter().rev().max_by_key(|(_, count)| *count);
+    most.map_or(middle, |(seen, _)| *seen)
+}
+
 fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
     let look = painted.look;
     for item in items {
@@ -1150,8 +1189,7 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
                 }
             }
             Item::Text(text) => {
-                let place = moved(text.content_box().center(), t);
-                let seen = painted.seen(place);
+                let seen = ground(text, t, painted);
                 let readable = |c: Color| match seen {
                     // The panel is a little lighter than the page, so ask for both.
                     Seen::Page(under) if under == look.paper => {
@@ -1179,7 +1217,7 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rosoom_core::{TextBox, edit::DiagramSession};
+    use rosoom_core::{Anchor, edit::DiagramSession};
 
     fn texts(items: &[Item], out: &mut Vec<(String, Color)>) {
         for item in items {
@@ -1838,6 +1876,16 @@ mod tests {
             seen
         }
 
+        /// A place on what most lines of a text lie on.
+        fn text_place(&self, text: &TextBox, t: Transform, look: Dark) -> (f32, f32) {
+            let mut places = line_places(text, t);
+            places.insert(0, moved(text.content_box().center(), t));
+            let seen: Vec<_> = places.iter().map(|p| self.seen_at(*p, look)).collect();
+            let lines = |at: &usize| seen[1..].iter().filter(|s| **s == seen[*at]).count();
+            let most = (0..places.len()).rev().max_by_key(lines);
+            places[most.unwrap_or(0)]
+        }
+
         fn file_fill(&mut self, place: Box2, fill: &Fill, look: Dark) {
             let seen = match fill {
                 Fill::Solid([.., 0]) => return,
@@ -1966,7 +2014,7 @@ mod tests {
                         self.read_line(&points, stroke.color, file.unwrap_or([0, 0, 0, 255]), look);
                     }
                     Item::Text(text) if !text.text.trim().is_empty() => {
-                        let place = moved(text.content_box().center(), t);
+                        let place = self.text_place(text, t, look);
                         let (Seen::Page(under) | Seen::Own(under) | Seen::Mixed(under)) =
                             self.seen_at(place, look)
                         else {
@@ -2286,6 +2334,38 @@ mod tests {
                 judge.read(&dark.items, Transform::identity(), look);
                 assert_eq!((judge.texts, judge.faults), (2, vec![]));
             }
+        }
+    }
+
+    #[test]
+    fn a_text_that_reaches_out_of_its_shape_is_read_where_its_lines_are() {
+        let sand = [0xFF, 0xF2, 0xCC, 255];
+        let text = |words: &str, anchor| TextBox {
+            text: words.into(),
+            bounds: Box2::new(100., 100., 200., 200.),
+            anchor,
+            size: 16.,
+            color: [0, 0, 0, 255],
+            ..Default::default()
+        };
+        let color = |shape: [f32; 4], text: TextBox, look: Dark| {
+            let shape = path_box(shape, Some(Fill::Solid(sand)), None);
+            let page = viewed_items(vec![shape, Item::Text(text)], look);
+            match &page.items[1] {
+                Item::Text(t) => t.color,
+                other => panic!("{other:?}"),
+            }
+        };
+        let (top, bottom) = ([100., 100., 200., 45.], [100., 255., 200., 45.]);
+        for look in looks() {
+            // Both lines are on the shape, and the middle of the box is not.
+            for (shape, anchor) in [(top, Anchor::Top), (bottom, Anchor::Bottom)] {
+                let c = color(shape, text("Check\nthe stock", anchor), look);
+                assert!(contrast(c, sand) >= 4.5, "{c:?}");
+            }
+            // Two of six lines are.
+            let c = color(top, text("1\n2\n3\n4\n5\n6", Anchor::Top), look);
+            assert!(contrast(c, look.paper) >= 4.5, "{c:?}");
         }
     }
 

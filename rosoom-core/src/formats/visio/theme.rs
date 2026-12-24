@@ -18,6 +18,7 @@ pub(super) struct Scope {
     colors: u32,
     shapes: u32,
     connectors: u32,
+    fonts: u32,
     /// The variant of the colors, and of the looks.
     tint: usize,
     look: usize,
@@ -38,6 +39,7 @@ impl Scope {
             colors: read("ColorSchemeIndex", outer.colors),
             shapes: read("EffectSchemeIndex", outer.shapes),
             connectors: read("ConnectorSchemeIndex", outer.connectors),
+            fonts: read("FontSchemeIndex", outer.fonts),
             tint: variant("VariationColorIndex", outer.tint),
             look: variant("VariationStyleIndex", outer.look),
         }
@@ -130,8 +132,18 @@ pub(super) struct Colors {
 }
 pub(super) const BACKGROUND: usize = 8;
 
+/// The fonts of a theme.
+#[derive(Clone, Debug)]
+pub(super) struct Faces {
+    id: Option<u32>,
+    pub latin: Option<String>,
+    /// For Arabic and the like.
+    pub complex: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct Themes {
+    fonts: Vec<Faces>,
     colors: Vec<Colors>,
     shapes: Vec<Looks>,
     connectors: Vec<Looks>,
@@ -504,6 +516,36 @@ impl Looks {
     }
 }
 
+impl Faces {
+    fn new(node: Node) -> Self {
+        let name = |n: Node| face(field(n, "typeface")?).map(str::to_owned);
+        // The text of shapes has the font for text, not the one for titles.
+        let sets = ["minorFont", "majorFont"].map(|set| child(node, set));
+        let sets = || sets.into_iter().flatten();
+        let arabic = |set: Node| {
+            let own = child(set, "cs").and_then(name);
+            own.or_else(|| {
+                let mut all = set.children().filter(|n| tag(*n) == "font");
+                all.find(|n| field(*n, "script") == Some("Arab"))
+                    .and_then(name)
+            })
+        };
+        Self {
+            id: id(extra(node, "schemeID")),
+            latin: sets().find_map(|set| child(set, "latin").and_then(name)),
+            complex: sets().find_map(arabic),
+        }
+    }
+}
+
+/// The name of a font. A number stands for one that the file does not name,
+/// and `+mn-lt` for one of a theme.
+pub(super) fn face(name: &str) -> Option<&str> {
+    let name = name.trim();
+    let is_name = name.starts_with(|c: char| c.is_alphanumeric()) && name.parse::<f64>().is_err();
+    (is_name && name.len() <= 96).then_some(name)
+}
+
 impl Colors {
     fn new(node: Node) -> Self {
         let fixed = |n: Node| {
@@ -592,6 +634,8 @@ impl Themes {
         let Some(theme) = child(theme, "themeElements") else {
             return;
         };
+        self.fonts
+            .extend(child(theme, "fontScheme").map(Faces::new));
         self.colors
             .extend(child(theme, "clrScheme").map(Colors::new));
         self.shapes
@@ -601,6 +645,9 @@ impl Themes {
     }
     pub fn is_empty(&self) -> bool {
         self.colors.is_empty()
+    }
+    pub fn faces(&self, scope: Scope) -> Option<&Faces> {
+        find(&self.fonts, scope.fonts, |f| f.id)
     }
     /// `color` and `matrix` are the numbers of the quick style, and `part` is 0
     /// for a line, 1 for a fill and 2 for a text.

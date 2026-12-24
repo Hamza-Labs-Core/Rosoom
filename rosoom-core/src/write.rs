@@ -316,11 +316,11 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
         } else {
             t.size
         };
-        let rtl = crate::edit::label_rtl(t.rtl, line);
+        let rtl = crate::edit::label_rtl(t.rtl_at(range.start), line);
         let dir = if rtl { "rtl" } else { "ltr" };
         // Some SVG readers interpret "start" as physical left even in RTL.
         // Anchor a measured RTL line at its physical midpoint in both readers.
-        let (x, anchor) = match t.align {
+        let (x, anchor) = match t.align_at(range.start) {
             Align::Right if rtl && !fallback => (b.x + b.w - lines[i].width / 2., "middle"),
             Align::Left if rtl && !fallback => (b.x + lines[i].width / 2., "middle"),
             Align::Left => (b.x, if rtl { "end" } else { "start" }),

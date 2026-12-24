@@ -26,15 +26,16 @@ pub(crate) fn ink(t: &TextBox, glyph: &Glyph) -> Color {
 /// The lines under a row of text, or under some of its words: from where to
 /// where beside its left end, the size of the letters and the color.
 pub(crate) fn underlines(t: &TextBox, line: &Line) -> Vec<(f32, f32, f32, Color)> {
-    if t.underline {
-        let color = line.glyphs.last().map_or(t.color, |g| ink(t, g));
-        let whole = (0., line.width, t.size, color);
+    let look = |g: &Glyph| (g.size, ink(t, g));
+    if t.underline && line.glyphs.iter().all(|g| look(g) == look(&line.glyphs[0])) {
+        let (size, color) = line.glyphs.first().map_or((t.size, t.color), look);
+        let whole = (0., line.width, size, color);
         return Vec::from_iter((line.width > 0.).then_some(whole));
     }
     let mut under: Vec<(f32, f32, f32, Color)> = Vec::new();
     for glyph in &line.glyphs {
         let run = glyph.span.and_then(|i| t.runs.get(i));
-        if !run.is_some_and(|r| r.underline) {
+        if !t.underline && !run.is_some_and(|r| r.underline) {
             continue;
         }
         let color = ink(t, glyph);
@@ -97,18 +98,12 @@ impl OutlineBuilder for Outline<'_> {
 impl TextEngine for LocalText {
     fn layout(&self, t: &TextBox) -> Result<Vec<Item>> {
         let lines = t.shaped_lines()?;
-        let b = t.content_box();
-        let cx = b.center().0;
         let sizes = t.line_sizes(&lines);
         let mut baseline = t.first_baseline(&sizes);
         let mut items = vec![];
         for (i, line) in lines.into_iter().enumerate() {
             let mut path = PathBuilder::new();
-            let left = match t.align {
-                Align::Left => b.x,
-                Align::Center => cx - line.width / 2.,
-                Align::Right => b.x + b.w - line.width,
-            };
+            let left = t.left_at(line.range.start, line.width);
             // One path for a whole line keeps hundreds of edges active on each
             // scanline. Split at spaces, and inside very long words.
             let mut count = 0;

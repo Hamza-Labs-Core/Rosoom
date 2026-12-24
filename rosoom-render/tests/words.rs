@@ -1,7 +1,7 @@
 //! Labels are broken between words, never inside one, as in draw.io.
 #![cfg(feature = "bundled-fonts")]
 use rosoom_core::{
-    Box2, Item,
+    Align, Box2, Item, Paragraph, TextBox,
     edit::{DiagramSession, NodeKind},
 };
 
@@ -49,6 +49,104 @@ fn a_word_wider_than_its_shape_stays_whole() {
             );
         }
     }
+}
+
+#[test]
+fn each_paragraph_stands_at_its_own_side() {
+    let text = "Title in the middle\nfirst line\nطلب جديد 7\n";
+    let start = |part: &str| text.find(part).unwrap();
+    let mut label = TextBox {
+        bounds: Box2::new(100., 100., 300., 200.),
+        text: text.into(),
+        rtl: Some(false),
+        runs: vec![rosoom_core::label::Run {
+            range: start("first")..text.len(),
+            bold: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let paragraph = |at, align, rtl| Paragraph {
+        start: at,
+        align,
+        rtl: Some(rtl),
+    };
+    label.paragraphs = vec![
+        paragraph(0, Align::Center, false),
+        paragraph(start("first"), Align::Left, false),
+        paragraph(start("طلب"), Align::Right, true),
+    ];
+    let lines = label.shaped_lines().unwrap();
+    let parts: Vec<_> = lines.iter().map(|l| &text[l.range.clone()]).collect();
+    assert_eq!(
+        parts,
+        ["Title in the middle\n", "first line\n", "طلب جديد 7\n"]
+    );
+    assert_eq!([false, false, true], [0, 1, 2].map(|i| lines[i].rtl));
+    for line in &lines {
+        let inside = |at: usize| (line.range.start..=line.range.end).contains(&at);
+        assert!(line.glyphs.iter().all(|g| inside(g.byte)));
+        assert!(line.carets.iter().all(|c| inside(c.byte)));
+    }
+    // The letters still know their run.
+    assert!(lines[0].glyphs.iter().all(|g| g.span.is_none()));
+    assert!(lines[1].glyphs.iter().all(|g| g.span == Some(0)));
+    let lefts = lines
+        .iter()
+        .map(|l| label.left_at(l.range.start, l.width))
+        .collect::<Vec<_>>();
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    assert!(near(lefts[0] + lines[0].width / 2., 250.), "{lefts:?}");
+    assert!(near(lefts[1], 100.), "{lefts:?}");
+    assert!(near(lefts[2] + lines[2].width, 400.), "{lefts:?}");
+
+    // What does not fit is left out, as without paragraphs.
+    label.bounds.h = 30.;
+    let lines = label.shaped_lines().unwrap();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[1].truncated);
+}
+
+#[test]
+fn underlined_words_of_two_sizes_have_a_line_each() {
+    let under = |size: Option<f32>| {
+        let run = |range, size, color| rosoom_core::label::Run {
+            range,
+            size,
+            color: Some(color),
+            ..Default::default()
+        };
+        let label = TextBox {
+            bounds: Box2::new(0., 0., 300., 100.),
+            text: "Order today".into(),
+            size: 40.,
+            underline: true,
+            runs: vec![
+                run(0..6, None, [200, 0, 0, 255]),
+                run(
+                    6..11,
+                    size,
+                    [if size.is_some() { 0 } else { 200 }, 0, 0, 255],
+                ),
+            ],
+            ..Default::default()
+        };
+        let items = rosoom_core::TextEngine::layout(&rosoom_render::LocalText, &label).unwrap();
+        let lines = items.iter().filter_map(|item| match item {
+            Item::Shape(s) if s.path.bounds().height() < 3. => {
+                Some((s.path.bounds(), s.fill.clone()))
+            }
+            _ => None,
+        });
+        lines.collect::<Vec<_>>()
+    };
+    let lines = under(Some(20.));
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!((lines[0].0.height() - 2.4).abs() < 0.01, "{lines:?}");
+    assert!((lines[1].0.height() - 1.2).abs() < 0.01, "{lines:?}");
+    assert!((lines[0].0.right() - lines[1].0.left()).abs() < 0.5);
+    assert_ne!(lines[0].1, lines[1].1);
+    assert_eq!(under(None).len(), 1);
 }
 
 #[test]

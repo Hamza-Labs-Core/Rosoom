@@ -41,6 +41,9 @@ const TOP: usize = 9_990;
 /// What one of them takes of the scene, or a little less.
 const BOX_COST: usize = 48;
 const NAMED: usize = 512;
+/// The most looks of letters, and of lines, in one text. The last one goes on
+/// to the end.
+const LOOKS: usize = 128;
 const REACH: f64 = 100_000.;
 const DPI: f64 = 96.;
 /// The largest page or master, and the largest picture.
@@ -704,7 +707,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         if sheet.lost_master {
             self.state.name(Part::Master, sheet.name);
         }
-        if !self.state.plain && self.book.lacks_color(&sheet) {
+        if !self.state.plain && self.book.lacks_color(&sheet, &mut self.state.work) {
             self.state.plain = true;
             self.state.name(Part::Theme, "");
         }
@@ -843,7 +846,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             let start = self.state.items.len();
             let text = own.iter().find(|n| tag(**n) == "Text");
             let text = text.filter(|_| says("HideText") != "1");
-            let text = text.map_or(String::new(), |n| written(*n, 256).0);
+            let text = text.map_or(String::new(), |n| written(*n, 256).text);
             let place = self.frame(map, (0., 0.), (w, h), true);
             if let Some((transform, bounds)) = place.filter(|_| !text.trim().is_empty()) {
                 let label = TextBox {
@@ -1278,10 +1281,12 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         (line, filled): (Option<usize>, bool),
     ) {
         let Some(node) = sheet.text else { return };
-        let (content, seen) = written(node, 4096);
-        self.state.work += seen;
-        let content = content.trim_end_matches(['\n', '\r']);
-        if content.trim().is_empty() {
+        let mut content = written(node, 4096);
+        // Every row of letters and of lines that it names is looked up.
+        self.state.work += content.seen + (content.letters.len() + content.lines.len()) * 16;
+        let end = content.text.trim_end_matches(['\n', '\r']).len();
+        content.text.truncate(end);
+        if content.text.trim().is_empty() {
             return;
         }
         let get = |key: &str, default: f64| sheet.length(key, names).unwrap_or(default);
@@ -1296,9 +1301,10 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         let within = |v: f64, size: f64| (size.min(0.)..=size.max(0.)).contains(&v);
         let map = map.after(own);
         let inside = filled && within(x, w) && within(y, h);
-        let mut label = self.book.label(sheet, node, inside);
+        let mut label = self.book.label(sheet, content, inside);
         // A line has no height, and its text is around it.
-        let least = f64::from(label.size) * 1.3 / self.scale;
+        let sizes = label.runs.iter().filter_map(|run| run.size);
+        let least = f64::from(sizes.fold(label.size, f32::max)) * 1.3 / self.scale;
         let (wide, high) = (tw.max(1. / self.scale), th.max(least));
         label.no_wrap = tw <= least;
         let at = ((tw - wide) / 2., (th - high) / 2.);
@@ -1309,7 +1315,9 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
             label.insets = [0.; 4];
         }
         label.bounds = bounds;
-        label.text = content.to_owned();
+        // Its letters are measured, up to three times.
+        self.state.work += label.text.len() * 3;
+        label.fit_lines();
         if let Some(line) = line {
             let b = crate::edit::letters(&label, false);
             let mut corners = [
@@ -1336,10 +1344,32 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
     }
 }
 
-/// The first bytes of a text, and how much was looked at for them.
-fn written(node: Node, most: usize) -> (String, usize) {
+/// The first bytes of a text.
+#[derive(Default)]
+struct Written {
+    text: String,
+    /// From which byte on the letters, and the lines, look as a row of their
+    /// section says. Before the first one that is row 0.
+    letters: Vec<(usize, u32)>,
+    lines: Vec<(usize, u32)>,
+    /// How much was looked at for it.
+    seen: usize,
+}
+
+fn written(node: Node, most: usize) -> Written {
     let mut out = String::new();
     let mut seen = 0;
+    let (mut letters, mut lines) = (vec![], vec![]);
+    let mark = |list: &mut Vec<(usize, u32)>, at: usize, n: Node| {
+        let row = field(n, "IX").and_then(|v| v.parse().ok()).unwrap_or(0);
+        // Two marks in one place: the last one counts.
+        if list.last().is_some_and(|last| last.0 == at) {
+            list.pop();
+        }
+        if list.len() < LOOKS {
+            list.push((at, row));
+        }
+    };
     for n in node.descendants() {
         seen += 1;
         if n.is_text() {
@@ -1350,11 +1380,21 @@ fn written(node: Node, most: usize) -> (String, usize) {
         } else if matches!(tag(n), "p" | "pp" | "br") && !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
+        match tag(n) {
+            "cp" => mark(&mut letters, out.len(), n),
+            "pp" => mark(&mut lines, out.len(), n),
+            _ => {}
+        }
         if out.len() >= most {
             break;
         }
     }
-    (out, seen)
+    Written {
+        text: out,
+        letters,
+        lines,
+        seen,
+    }
 }
 
 fn rect(b: Box2) -> Option<Path> {
