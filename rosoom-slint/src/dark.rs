@@ -308,15 +308,20 @@ fn inside_light(
 /// What is seen at a place of the drawing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Seen {
-    /// The page, a panel or a tint. One that is filed with a see-through colour
-    /// is mixed with what lies below it at each place.
+    /// The page, a panel or a tint. A panel can be filed with a see-through
+    /// colour. What lies on it is on the page, whatever is below it.
     Page(Color),
     /// A shape with a colour of its own. It looks as it does in the file.
     Own(Color),
     /// A see-through one, mixed with what lies below it on the dark page.
     Mixed(Color),
-    /// A picture or a gradient.
+    /// A gradient or a photo, with its average colour.
+    Blend(Color),
+    /// A logo or a picture.
     Unknown,
+    /// Only for what is filed: a see-through colour, which is mixed with what
+    /// lies below it at each place.
+    Clear(Color),
 }
 
 impl Seen {
@@ -327,9 +332,87 @@ impl Seen {
             Self::Page(under) if c[3] < 128 => Self::Page(over(c, under)),
             Self::Page(under) | Self::Mixed(under) => Self::Mixed(over(c, under)),
             Self::Own(under) => Self::Own(over(c, under)),
-            Self::Unknown => Self::Unknown,
+            Self::Blend(under) => Self::Blend(over(c, under)),
+            Self::Unknown | Self::Clear(_) => Self::Unknown,
         }
     }
+
+    fn color(self) -> Option<Color> {
+        match self {
+            Self::Page(c) | Self::Own(c) | Self::Mixed(c) | Self::Blend(c) => Some(c),
+            Self::Unknown | Self::Clear(_) => None,
+        }
+    }
+
+    /// What is seen when `top`, as it is filed, is painted over this.
+    fn under(self, top: Self, look: Dark) -> Self {
+        match top {
+            Self::Page(c) if c[3] < 255 => Self::Page(over(c, self.color().unwrap_or(look.paper))),
+            Self::Clear(c) => self.below(c),
+            top => top,
+        }
+    }
+
+    /// How a fill is filed. None for one that is not there.
+    fn of(fill: &Fill, look: Dark) -> Option<Self> {
+        Some(match fill {
+            Fill::Solid(c) if is_panel(*c, look) => Self::Page(*c),
+            Fill::Solid(c) if c[3] == 255 => Self::Own(*c),
+            Fill::Solid(c) if c[3] == 0 => return None,
+            Fill::Solid(c) => Self::Clear(*c),
+            fill => average(fill).map_or(Self::Unknown, |c| Self::Blend(over(c, look.paper))),
+        })
+    }
+}
+
+/// The colour of a gradient, a photo or a hatch from far away.
+fn average(fill: &Fill) -> Option<Color> {
+    // Clear parts do not count for the colour.
+    let mut sum = [0f32; 4];
+    let mut all = 0.;
+    let mut add = |c: Color, much: f32| {
+        let a = f32::from(c[3]) / 255. * much;
+        for (sum, v) in sum.iter_mut().zip(&c[..3]) {
+            *sum += f32::from(*v) * a;
+        }
+        sum[3] += a;
+        all += much;
+    };
+    match fill {
+        Fill::Solid(c) => add(*c, 1.),
+        Fill::Hatch {
+            foreground,
+            background,
+        } => {
+            add(*foreground, 1.);
+            add(*background, 1.);
+        }
+        Fill::Linear { stops, .. } | Fill::Radial { stops, .. } => {
+            // Before the first stop and after the last one, its colour goes on.
+            let (first, last) = (stops.first()?, stops.last()?);
+            add(first.1, first.0.max(0.));
+            for pair in stops.windows(2) {
+                let half = (pair[1].0 - pair[0].0).max(0.) / 2.;
+                add(pair[0].1, half);
+                add(pair[1].1, half);
+            }
+            add(last.1, (1. - last.0).max(0.));
+        }
+        Fill::Image { rgba, .. } => {
+            let pixels = rgba.as_chunks::<4>().0;
+            for p in pixels.iter().step_by((pixels.len() / 1024).max(1)) {
+                if p[3] > 0 {
+                    let plain = |v: u8| (u32::from(v) * 255 / u32::from(p[3])).min(255) as u8;
+                    add([plain(p[0]), plain(p[1]), plain(p[2]), p[3]], 1.);
+                } else {
+                    add([0; 4], 1.);
+                }
+            }
+        }
+    }
+    let [r, g, b, a] = sum;
+    let part = |v: f32| (v / a).round() as u8;
+    (a > 0. && all > 0.).then(|| [part(r), part(g), part(b), (a / all * 255.).round() as u8])
 }
 
 /// The shapes and pictures painted so far, found by place. Drawings can hold
@@ -388,20 +471,22 @@ impl Painted {
     /// what is around.
     fn add_shape(&mut self, s: &Shape, place: Box2) {
         let look = self.look;
+        let side =
+            matches!(&s.fill, Some(Fill::Solid(c)) if self.sides.contains(&side_key(place, *c)));
         let seen = match &s.fill {
+            Some(Fill::Solid(c)) if side => Seen::Page(*c),
+            Some(fill) => match Seen::of(fill, look) {
+                Some(seen) => seen,
+                None => return,
+            },
             None => return,
-            Some(Fill::Solid(c))
-                if is_panel(*c, look) || self.sides.contains(&side_key(place, *c)) =>
-            {
-                Seen::Page(*c)
-            }
-            Some(Fill::Solid(c)) if c[3] == 255 => Seen::Own(*c),
-            Some(Fill::Solid(c)) if c[3] == 0 => return,
-            Some(Fill::Solid(c)) => self.seen(place.center()).below(*c),
-            Some(_) => Seen::Unknown,
         };
         if !is_thin(place) {
-            self.tinted |= matches!(seen, Seen::Page(c) if c != look.panel);
+            self.tinted |= match seen {
+                Seen::Page(c) => c != look.panel,
+                Seen::Clear(c) => c[3] < 128,
+                _ => false,
+            };
             self.add(place, seen);
         }
     }
@@ -430,41 +515,163 @@ impl Painted {
 
     fn seen(&self, (x, y): (f32, f32)) -> Seen {
         let near = self.squares.get(&Self::square((x, y)));
-        let near = near.map_or(&[][..], Vec::as_slice);
-        // The topmost one here among those painted before `end`.
-        let top = |list: &[usize], end: usize| {
-            let before = &list[..list.partition_point(|i| *i < end)];
-            let mut found = before.iter().rev().copied();
-            found.find(|i| self.all[*i].0.contains(x, y))
-        };
-        let mut end = self.all.len();
-        let mut clear = vec![];
-        // Each hides at least half of what lies below it, so that nothing is
-        // left to see below so many.
-        while clear.len() < 16 {
-            let Some(i) = top(&self.large, end).max(top(near, end)) else {
-                break;
-            };
-            match self.all[i].1 {
-                Seen::Page(c) if c[3] < 255 => clear.push(c),
-                seen => return through(&clear, seen, self.look),
-            }
-            end = i;
+        let mut near = near.into_iter().flatten().rev().peekable();
+        let mut large = self.large.iter().rev().peekable();
+        // The topmost ones of both lists first.
+        let all = std::iter::from_fn(|| match (large.peek(), near.peek()) {
+            (Some(a), Some(b)) if a < b => near.next(),
+            (Some(_), _) => large.next(),
+            _ => near.next(),
+        });
+        self.pile(all.filter(|i| self.all[**i].0.contains(x, y)), &mut vec![])
+    }
+
+    /// The same for nine places on a straight line.
+    fn nine(&self, places: [(f32, f32); 9]) -> [Seen; 9] {
+        let (a, b) = (places[0], places[8]);
+        let (left, right) = (a.0.min(b.0), a.0.max(b.0));
+        let (top, bottom) = (a.1.min(b.1), a.1.max(b.1));
+        let (from, to) = (Self::square((left, top)), Self::square((right, bottom)));
+        let count = |a: i32, b: i32| i64::from(b) - i64::from(a) + 1;
+        if count(from.0, to.0).saturating_mul(count(from.1, to.1)) > 4 {
+            return places.map(|place| self.seen(place));
         }
-        through(&clear, Seen::Page(self.look.paper), self.look)
+        // Few squares: look once for what the line can meet.
+        let squares = (from.0..=to.0).flat_map(|x| (from.1..=to.1).map(move |y| (x, y)));
+        let near = squares.filter_map(|square| self.squares.get(&square));
+        let mut met: Vec<usize> = near
+            .flatten()
+            .chain(&self.large)
+            .copied()
+            .filter(|i| {
+                let b = self.all[*i].0;
+                b.x <= right && b.x + b.w >= left && b.y <= bottom && b.y + b.h >= top
+            })
+            .collect();
+        met.sort_unstable();
+        met.dedup();
+        let mut clear = vec![];
+        places.map(|(x, y)| {
+            let here = met.iter().rev();
+            self.pile(here.filter(|i| self.all[**i].0.contains(x, y)), &mut clear)
+        })
+    }
+
+    /// What is seen where these lie on each other, the topmost first. `clear`
+    /// is only room to work in.
+    fn pile<'i>(&self, all: impl Iterator<Item = &'i usize>, clear: &mut Vec<Seen>) -> Seen {
+        clear.clear();
+        // How much can still be seen of what lies below them.
+        let mut left = 1.;
+        for i in all {
+            let seen = self.all[*i].1;
+            match seen {
+                Seen::Page(c) | Seen::Clear(c) if c[3] < 255 => {
+                    left *= 1. - f32::from(c[3]) / 255.;
+                    clear.push(seen);
+                    if left < 1. / 512. {
+                        break;
+                    }
+                }
+                _ => return through(clear, seen, self.look),
+            }
+        }
+        through(clear, Seen::Page(self.look.paper), self.look)
     }
 }
 
-/// What is seen through these parts of the page, the topmost first.
-fn through(clear: &[Color], below: Seen, look: Dark) -> Seen {
-    if clear.is_empty() {
-        return below;
+/// What is seen through these colours, the topmost first.
+fn through(clear: &[Seen], below: Seen, look: Dark) -> Seen {
+    let clear = clear.iter().rev();
+    clear.fold(below, |below, top| below.under(*top, look))
+}
+
+/// What a line runs over, and how much of its length: nine places of each part
+/// count. An end that touches a shape with a colour of its own does not.
+fn grounds(
+    points: &[(f32, f32)],
+    t: Transform,
+    nine: impl Fn([(f32, f32); 9]) -> [Seen; 9],
+) -> Vec<(Seen, f32)> {
+    let mut all: Vec<(Seen, f32)> = vec![];
+    let last = points.len().saturating_sub(2);
+    for (i, p) in points.windows(2).enumerate() {
+        let (a, b) = (moved(p[0], t), moved(p[1], t));
+        let long = (b.0 - a.0).hypot(b.1 - a.1) / 9.;
+        let places = [0., 1., 2., 3., 4., 5., 6., 7., 8.].map(|step: f32| {
+            let part = step / 8.;
+            (a.0 + (b.0 - a.0) * part, a.1 + (b.1 - a.1) * part)
+        });
+        for (step, seen) in nine(places).into_iter().enumerate() {
+            let is_end = i == 0 && step == 0 || i == last && step == 8;
+            if is_end && !matches!(seen, Seen::Page(_)) {
+                continue;
+            }
+            match all.iter_mut().find(|(known, _)| *known == seen) {
+                Some((_, sum)) => *sum += long,
+                None => all.push((seen, long)),
+            }
+        }
     }
-    let below = match below {
-        Seen::Page(c) | Seen::Own(c) | Seen::Mixed(c) => c,
-        Seen::Unknown => look.paper,
+    all
+}
+
+/// The colour for a line over these grounds: its own one when that is seen
+/// wherever the line runs on the page. Or else a lighter tone that is, and of
+/// those the one that is seen on most of its way.
+fn line_color(c: Color, grounds: &[(Seen, f32)], look: Dark) -> Color {
+    let is_seen = |c: Color, under: Color| contrast(over(c, under), under) >= LINE_RATIO;
+    let mut pages = grounds.iter().filter_map(|(seen, _)| match seen {
+        Seen::Page(under) => Some(*under),
+        _ => None,
+    });
+    if c[3] == 0 || pages.all(|under| is_seen(c, under)) {
+        return c;
+    }
+    // On the page, and on everything.
+    let score = |c: Color| {
+        let mut sums = (0f32, 0f32);
+        for (seen, long) in grounds {
+            if seen.color().is_some_and(|under| is_seen(c, under)) {
+                sums.1 += long;
+                if matches!(seen, Seen::Page(_)) {
+                    sums.0 += long;
+                }
+            }
+        }
+        sums
     };
-    Seen::Page(clear.iter().rev().fold(below, |under, c| over(*c, under)))
+    let whole: f32 = grounds
+        .iter()
+        .filter(|(seen, _)| matches!(seen, Seen::Page(_)))
+        .map(|(_, long)| long)
+        .sum();
+    let lighter = |under| readable_color(c, under, LINE_RATIO, look.ink);
+    let mut best = (lighter(look.paper), score(lighter(look.paper)));
+    let mut offer = |tone: Color| {
+        let new = score(tone);
+        let more = new.0 - best.1.0;
+        if more > 0.01 || more > -0.01 && new.1 > best.1.1 + 0.01 {
+            best = (tone, new);
+        }
+        best
+    };
+    for under in grounds.iter().filter_map(|(seen, _)| seen.color()) {
+        offer(lighter(under));
+    }
+    if neutral(c) {
+        // Between black and white, so it can be seen on more.
+        offer(look.border);
+    }
+    let (tone, (seen, _)) = offer(lighter(look.panel));
+    if seen >= whole - 0.01 {
+        return tone;
+    }
+    // No tone of it can be seen everywhere on the page.
+    for tone in [look.ink, [255; 4]] {
+        offer(tone);
+    }
+    offer([0, 0, 0, 255]).0
 }
 
 /// Lift the text and lines of a drawn page that cannot be read on the dark
@@ -841,35 +1048,9 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
                 // The panel is lighter than the page, so harder for a line.
                 let on_panel = over(stroke.color, look.panel);
                 let clear = !painted.tinted && contrast(on_panel, look.panel) >= LINE_RATIO;
-                let seen = |under: Color| contrast(over(stroke.color, under), under);
-                let hardest = points
-                    .windows(2)
-                    .filter(|_| !clear)
-                    .filter_map(|p| {
-                        let middle = ((p[0].0 + p[1].0) / 2., (p[0].1 + p[1].1) / 2.);
-                        painted.under(moved(middle, t))
-                    })
-                    .min_by(|a, b| seen(*a).total_cmp(&seen(*b)));
-                if let Some(under) = hardest {
-                    let lifted = readable_color(stroke.color, under, LINE_RATIO, look.ink);
-                    // It crosses the page as well, unless all of it lies
-                    // where it can be seen.
-                    let all_seen = |c: Color| {
-                        points.windows(2).all(|p| {
-                            (0..=8u8).all(|part| {
-                                let part = f32::from(part) / 8.;
-                                let at = |a: f32, b: f32| a + (b - a) * part;
-                                let place = (at(p[0].0, p[1].0), at(p[0].1, p[1].1));
-                                let under = painted.under(moved(place, t));
-                                under.is_some_and(|u| contrast(over(c, u), u) >= LINE_RATIO)
-                            })
-                        })
-                    };
-                    stroke.color = if look.is_faint(lifted) && !all_seen(lifted) {
-                        readable_color(stroke.color, look.paper, LINE_RATIO, look.ink)
-                    } else {
-                        lifted
-                    };
+                if !clear {
+                    let grounds = grounds(points, t, |places| painted.nine(places));
+                    stroke.color = line_color(stroke.color, &grounds, look);
                 }
                 // A ring is filled like a white shape: dark where it lies on
                 // the page, and white on a shape while its outline shows there.
@@ -903,7 +1084,7 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
                         readable_color(c, under, TEXT_RATIO, look.ink)
                     }
                     Seen::Own(shape) => look.ink_on(c, shape),
-                    Seen::Unknown => c,
+                    Seen::Blend(_) | Seen::Unknown | Seen::Clear(_) => c,
                 };
                 text.color = readable(text.color);
                 for color in text.runs.iter_mut().filter_map(|r| r.color.as_mut()) {
@@ -1539,9 +1720,6 @@ mod tests {
         /// Texts as the file has them. On a shape with a colour of its own,
         /// both stay as they were chosen.
         file: Vec<(String, Color)>,
-        /// Ask it of every line on the colours that it lies on, and not on those
-        /// of the page and a panel.
-        strict: bool,
     }
 
     impl Judge {
@@ -1549,13 +1727,7 @@ mod tests {
             // From the bottom to the top, as it is painted.
             let here = self.under.iter().filter(|(b, _)| b.contains(x, y));
             here.fold(Seen::Page(look.paper), |below, (_, seen)| {
-                match (*seen, below) {
-                    (Seen::Page(c), Seen::Page(b) | Seen::Own(b) | Seen::Mixed(b)) => {
-                        Seen::Page(over(c, b))
-                    }
-                    (Seen::Page(c), Seen::Unknown) => Seen::Page(over(c, look.paper)),
-                    (seen, _) => seen,
-                }
+                below.under(*seen, look)
             })
         }
 
@@ -1571,8 +1743,8 @@ mod tests {
                         let place = place_of(s);
                         let fill = match s.fill {
                             Some(Fill::Solid(c)) => Some(c),
-                            Some(_) => {
-                                self.under.push((place, Seen::Unknown));
+                            Some(ref fill) => {
+                                self.under.extend(Seen::of(fill, look).map(|s| (place, s)));
                                 continue;
                             }
                             None => None,
@@ -1611,41 +1783,26 @@ mod tests {
                         if is_thin(place) {
                             continue;
                         }
-                        let seen = if is_panel(fill, look) {
-                            Seen::Page(fill)
-                        } else if fill[3] == 255 {
-                            Seen::Own(fill)
-                        } else {
-                            self.seen_at(place.center(), look).below(fill)
-                        };
-                        self.under.push((place, seen));
+                        let seen = Seen::of(&Fill::Solid(fill), look);
+                        self.under.extend(seen.map(|s| (place, s)));
                     }
                     Item::Connector { points, stroke } => {
-                        let seen: Vec<_> = points
-                            .windows(2)
-                            .map(|p| {
-                                let middle = ((p[0].0 + p[1].0) / 2., (p[0].1 + p[1].1) / 2.);
-                                self.seen_at(moved(middle, t), look)
-                            })
-                            .collect();
-                        let on_page = seen.iter().any(|s| matches!(s, Seen::Page(_)));
-                        let on_panel = seen.contains(&Seen::Page(look.panel));
-                        self.lines += usize::from(on_page);
-                        let strict = seen.iter().filter_map(|s| match s {
-                            Seen::Page(under) if self.strict => Some((true, *under)),
-                            _ => None,
+                        if stroke.color[3] == 0 {
+                            continue;
+                        }
+                        let grounds = grounds(points, t, |places| {
+                            places.map(|place| self.seen_at(place, look))
                         });
-                        let usual = !self.strict;
-                        let usual = [
-                            (on_page && usual, look.paper),
-                            (on_panel && usual, look.panel),
-                        ];
-                        for (on, under) in usual.into_iter().chain(strict) {
-                            if on && ratio(stroke.color, under) < 3. {
+                        let mut on_page = false;
+                        for (seen, _) in grounds {
+                            let Seen::Page(under) = seen else { continue };
+                            on_page = true;
+                            if ratio(stroke.color, under) < 3. {
                                 self.faults
                                     .push(format!("line {:?} on {under:?}", stroke.color));
                             }
                         }
+                        self.lines += usize::from(on_page);
                     }
                     Item::Text(text) if !text.text.trim().is_empty() => {
                         let place = moved(text.content_box().center(), t);
@@ -1781,10 +1938,7 @@ mod tests {
                             faults.push(format!("{here}: {a:?} became {b:?}"));
                         }
                     }
-                    let mut judge = Judge {
-                        strict: true,
-                        ..Default::default()
-                    };
+                    let mut judge = Judge::default();
                     texts(&page.items, &mut judge.file);
                     judge.read(&dark.items, Transform::identity(), look);
                     faults.extend(judge.faults.iter().map(|f| format!("{here}: {f}")));
@@ -1889,10 +2043,7 @@ mod tests {
                 let lines: Vec<_> = lines.map(|s| contrast(s.color, below)).collect();
                 assert_eq!(lines.len(), 3);
                 assert!(lines.iter().all(|v| *v >= LINE_RATIO), "{alpha}: {lines:?}");
-                let mut judge = Judge {
-                    strict: true,
-                    ..Default::default()
-                };
+                let mut judge = Judge::default();
                 judge.read(&dark.items, Transform::identity(), look);
                 assert_eq!((judge.lines, judge.faults), (3, vec![]));
             }
@@ -1955,12 +2106,207 @@ mod tests {
                         assert!(seen >= least, "{x} {i}: {c:?} on {under:?}, {seen}");
                     }
                 }
-                let mut judge = Judge {
-                    strict: true,
-                    ..Default::default()
-                };
+                let mut judge = Judge::default();
                 judge.read(&dark.items, Transform::identity(), look);
                 assert_eq!((judge.texts, judge.faults), (2, vec![]));
+            }
+        }
+    }
+
+    fn black_line(points: Vec<(f32, f32)>) -> Item {
+        Item::Connector {
+            points,
+            stroke: Stroke {
+                color: [0, 0, 0, 255],
+                ..Default::default()
+            },
+        }
+    }
+    fn black_text(name: &str, x: f32, y: f32) -> Item {
+        Item::Text(TextBox {
+            text: name.into(),
+            bounds: Box2::new(x, y, 60., 20.),
+            color: [0, 0, 0, 255],
+            ..Default::default()
+        })
+    }
+    fn viewed_items(items: Vec<Item>, look: Dark) -> Page {
+        let mut page = Page::new("p", 900., 900.);
+        page.items = items;
+        viewed(&page, look)
+    }
+    fn line_colors(page: &Page) -> Vec<Color> {
+        let items = page.items.iter();
+        let lines = items.filter_map(|item| match item {
+            Item::Connector { stroke, .. } => Some(stroke.color),
+            _ => None,
+        });
+        lines.collect()
+    }
+
+    #[test]
+    fn text_on_a_tint_is_read_at_its_own_place() {
+        let sand = [0xFF, 0xF2, 0xCC, 255];
+        let tint = [0xDB, 0xEA, 0xFE, 51];
+        // Under the middle of the tint, and away from it.
+        for (x, y) in [(150, 100), (20, 200)] {
+            let cells = [
+                cell(
+                    "box",
+                    "html=1;fillColor=#FFF2CC;strokeColor=none;",
+                    x,
+                    y,
+                    100,
+                    100,
+                ),
+                cell(
+                    "tint",
+                    "html=1;fillColor=#DBEAFE;fillOpacity=20;strokeColor=none;",
+                    0,
+                    0,
+                    400,
+                    300,
+                ),
+                cell("on sand", "text;html=1;", x + 20, y + 20, 60, 20),
+                cell("on page", "text;html=1;", 10, 10, 60, 20),
+            ]
+            .concat();
+            for look in looks() {
+                let (x, y) = (x as f32, y as f32);
+                let drawn = viewed_items(
+                    vec![
+                        path_box([x, y, 100., 100.], Some(Fill::Solid(sand)), None),
+                        path_box([0., 0., 400., 300.], Some(Fill::Solid(tint)), None),
+                        black_text("on sand", x + 20., y + 20.),
+                        black_text("on page", 10., 10.),
+                    ],
+                    look,
+                );
+                for page in [shown(&cells, look), drawn] {
+                    for (name, under) in [("on sand", sand), ("on page", look.paper)] {
+                        let under = over(tint, under);
+                        let c = text_color(&page, name);
+                        let seen = contrast(over(c, under), under);
+                        assert!(seen >= 4.5, "{name} {c:?} on {under:?}: {seen}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_can_be_seen_wherever_it_runs_on_the_page() {
+        // The middle of each line is on a shape with a colour of its own.
+        let cells = [
+            cell(
+                "sand",
+                "html=1;fillColor=#FFF2CC;strokeColor=none;",
+                100,
+                0,
+                200,
+                300,
+            ),
+            line("plain", "html=1;strokeColor=#000000;", 50),
+            line("blue", "html=1;strokeColor=#1A237E;", 150),
+            line("white", "html=1;strokeColor=#FFFFFF;", 250),
+        ]
+        .concat();
+        let sand = Some(Fill::Solid([0xFF, 0xF2, 0xCC, 255]));
+        for look in looks() {
+            let editable = line_colors(&shown(&cells, look));
+            let drawn = viewed_items(
+                vec![
+                    path_box([100., 0., 200., 300.], sand.clone(), None),
+                    black_line(vec![(20., 50.), (400., 50.)]),
+                    black_line(vec![(20., 150.), (400., 150.), (400., 200.)]),
+                    // All of it lies on the sand.
+                    black_line(vec![(120., 250.), (280., 250.)]),
+                ],
+                look,
+            );
+            let drawn = line_colors(&drawn);
+            assert_eq!((editable.len(), drawn.len()), (3, 3));
+            for c in editable.iter().chain(&drawn[..2]) {
+                assert!(contrast(*c, look.paper) >= LINE_RATIO, "{c:?}");
+            }
+            assert!(editable[1][2] > editable[1][0], "still blue");
+            assert_eq!(editable[2], [255; 4]);
+            assert_eq!(drawn[2], [0, 0, 0, 255]);
+        }
+    }
+
+    #[test]
+    fn a_line_between_two_shapes_is_read_on_what_is_between_them() {
+        let solid = |c: Color| Some(Fill::Solid(c));
+        let (sand, red) = ([0xFF, 0xF2, 0xCC, 255], [0xC6, 0x28, 0x28, 255]);
+        for look in looks() {
+            let page = viewed_items(
+                vec![
+                    path_box([0., 0., 600., 300.], solid(sand), None),
+                    // Half clear, so that the ground stays light.
+                    path_box([-10., -10., 620., 320.], solid([255, 255, 255, 128]), None),
+                    path_box([50., 100., 100., 60.], solid(red), None),
+                    path_box([400., 100., 100., 60.], solid(red), None),
+                    black_line(vec![(150., 130.), (400., 130.)]),
+                ],
+                look,
+            );
+            assert_eq!(line_colors(&page), [[0, 0, 0, 255]]);
+        }
+    }
+
+    #[test]
+    fn the_color_of_a_line_is_seen_on_most_of_its_way() {
+        for look in looks() {
+            let blue = [0x1A, 0x23, 0x7E, 255];
+            let (page, panel) = (Seen::Page(look.paper), Seen::Page(look.panel));
+            let c = line_color(blue, &[(page, 100.), (panel, 1.)], look);
+            for under in [look.paper, look.panel] {
+                assert!(contrast(c, under) >= LINE_RATIO);
+            }
+            assert!(c[2] > c[0], "still blue");
+            // No color can be seen on both of these.
+            let gray = Seen::Page([150, 150, 150, 255]);
+            let c = line_color(blue, &[(page, 10.), (gray, 90.)], look);
+            assert!(contrast(c, [150, 150, 150, 255]) >= LINE_RATIO, "{c:?}");
+            let c = line_color(blue, &[(page, 90.), (gray, 10.)], look);
+            assert!(contrast(c, look.paper) >= LINE_RATIO, "{c:?}");
+            // What it does not need to be seen on does not change it.
+            assert_eq!(line_color(blue, &[(Seen::Own(blue), 9.)], look), blue);
+        }
+    }
+
+    #[test]
+    fn a_white_area_over_a_gradient_or_a_photo_has_the_mixed_color() {
+        let average = [220, 60, 60, 255];
+        let blend = Fill::Linear {
+            start: (50., 50.),
+            end: (250., 50.),
+            stops: vec![(0., [200, 40, 40, 255]), (1., [240, 80, 80, 255])],
+        };
+        let photo = Fill::Image {
+            width: 2,
+            height: 1,
+            rgba: vec![200, 40, 40, 255, 240, 80, 80, 255].into(),
+            repeat: false,
+        };
+        let area = [255, 255, 255, 140];
+        for look in looks() {
+            for fill in [blend.clone(), photo.clone()] {
+                assert_eq!(super::average(&fill), Some(average));
+                let page = viewed_items(
+                    vec![
+                        path_box([50., 50., 200., 100.], Some(fill), None),
+                        path_box([0., 0., 400., 300.], Some(Fill::Solid(area)), None),
+                        black_text("text", 100., 80.),
+                        black_line(vec![(60., 120.), (240., 120.)]),
+                    ],
+                    look,
+                );
+                let [r, g, b, _] = look.panel;
+                let under = over([r, g, b, 140], average);
+                assert!(contrast(text_color(&page, "text"), under) >= TEXT_RATIO);
+                assert!(contrast(line_colors(&page)[0], under) >= LINE_RATIO);
             }
         }
     }

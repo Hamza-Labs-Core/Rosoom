@@ -604,6 +604,31 @@ fn a_text_beside_its_shape_is_read_on_the_page() {
 }
 
 #[test]
+fn the_label_of_a_connector_is_read_on_the_page() {
+    let own = cells(&[
+        ("BeginX", "3"),
+        ("BeginY", "5"),
+        ("EndX", "7"),
+        ("EndY", "5"),
+        ("QuickStyleFillColor", "0"),
+        ("QuickStyleFillMatrix", "1"),
+        ("QuickStyleFontMatrix", "1"),
+    ]);
+    let color = |rows: &[(&str, &[&str])], size: (f64, f64)| {
+        // Nothing says that it has no fill.
+        let inner = own.clone() + &outline(0, &[], rows) + "<Text>Order</Text>";
+        let head = "ID='1' LineStyle='7' FillStyle='7' TextStyle='7'";
+        let mut drawing = drawing(IN_THEME, &shape(head, (5., 5.), size, &inner));
+        drawing.theme = THEME.replace("fontStylesGroup", "other");
+        text_color(&parse(&drawing.write()).unwrap())
+    };
+    let open = [("MoveTo", &["0", "0"][..]), ("LineTo", &["4", "0"][..])];
+    assert_eq!(color(&open, (4., 0.)), INK);
+    // An arrow that is a shape has a dark fill below its text.
+    assert_eq!(color(BOX, (4., 1.)), [255; 4]);
+}
+
+#[test]
 fn only_a_gradient_that_needs_the_missing_theme_names_it() {
     let line = ("LineColor", "#110000");
     let count = |own: Cells, more: &str| with_theme("", own, more).unshown.len();
