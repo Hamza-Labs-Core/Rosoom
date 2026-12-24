@@ -8,12 +8,12 @@
 
 The templates include a blank diagram, a three-tier web app, Kubernetes orders, event processing, a hybrid network, a data pipeline, an organization chart, a UML diagram, a database, a swimlane diagram, a flowchart, a message sequence, a mind map, a floor plan and a timeline.
 
-If you have unsaved changes, Rosoom asks: “Discard unsaved changes and open template?” Choose **Discard changes** to open the template, or **Keep editing** to go back to your diagram.
+If you have unsaved changes, Rosoom asks whether to save them before it uses the template. The answers are the same as when you [close with unsaved changes](02-open-and-save.md#close-with-unsaved-changes).
 
 ## Open a file
 
 1. Press <kbd>Ctrl+O</kbd>, choose **File** > **Open**, or run **Open file** from the command field.
-2. If you have unsaved changes, Rosoom asks: “Discard unsaved changes and open another file?” Choose **Discard changes** to continue, or **Keep editing**.
+2. If you have unsaved changes, Rosoom asks whether to save them first. The answers are the same as when you [close with unsaved changes](02-open-and-save.md#close-with-unsaved-changes).
 3. Choose the file.
 
 If Rosoom cannot read the file, your diagram stays as it was. A message says: “Could not open ‘name’. The current diagram is unchanged.” A file larger than 80 MB is not opened.
@@ -62,7 +62,11 @@ Exporting is not saving. If your diagram had unsaved changes, they are still uns
 
 ## Close with unsaved changes
 
-When you close the window with changes that are not saved, Rosoom asks: “Discard unsaved changes?” Choose **Discard changes** to close, or **Keep editing** to go back.
+When you close the window with changes that are not saved, Rosoom asks: “Save changes to ‘name’ before closing?”
+
+- **Save** saves the diagram and then closes the window. A diagram without a file goes to **Save as** first. If you cancel that, or the file cannot be saved, the window stays open and nothing is lost.
+- **Keep editing** goes back to your diagram. <kbd>Esc</kbd> and a click beside the question do the same.
+- **Discard changes** closes the window without saving. The changes are lost.
 
 ## View-only drawings
 

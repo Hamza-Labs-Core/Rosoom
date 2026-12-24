@@ -2255,6 +2255,8 @@ fn editor_internal(
             splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()
         });
     ui.global::<TextOps>().on_list_key(label::list_key);
+    ui.global::<FileNames>()
+        .on_short(|name| maktab_kit::names::short(&name).into());
     ui.global::<TextOps>().on_list_word(|text, at, on| {
         let to = label::list_word(&text, at.max(0) as usize, on);
         to.map_or(-1, |to| to as i32)
@@ -2349,12 +2351,7 @@ fn editor_internal(
                 // A window that agreed to an update has nothing left to save.
                 let saved = is_update_installing(&installing_close, &w) || w.invoke_flush();
                 if !saved || w.get_dirty() || state_close.borrow().session.is_dirty() {
-                    w.set_dialog_open(false);
-                    w.set_link_prompt(Default::default());
-                    w.set_opening(false);
-                    w.set_save_warning(Default::default());
-                    w.invoke_focus_editor();
-                    w.set_confirm_close(true);
+                    w.invoke_ask_unsaved(false);
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
             }

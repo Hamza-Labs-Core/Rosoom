@@ -877,12 +877,7 @@ impl UpdateHost for EditorWindow {
         )
     }
     fn show_save_question(&self) {
-        self.set_dialog_open(false);
-        self.set_link_prompt(Default::default());
-        self.set_save_warning(Default::default());
-        self.set_opening(false);
-        self.set_asking_update(true);
-        self.set_confirm_close(true);
+        self.invoke_ask_unsaved(true);
         // The user is in another window of the app.
         use slint::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
         self.window().with_winit_window(|window| {
@@ -894,7 +889,10 @@ impl UpdateHost for EditorWindow {
     fn hide_save_question(&self) {
         if self.get_asking_update() {
             self.set_asking_update(false);
-            self.set_confirm_close(false);
+            if self.get_confirm_close() {
+                self.set_confirm_close(false);
+                self.invoke_focus_again();
+            }
         }
     }
     fn flush_before_update(&self) -> bool {
