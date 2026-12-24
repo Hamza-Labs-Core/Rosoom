@@ -56,14 +56,18 @@ pub(super) fn load_cached(
     let vars = crate::placeholders::file_vars(root);
     let count = root.children().filter(|n| tag(*n) == "diagram").count();
     let mut number = 0;
-    visit_models(root, |m, name| {
+    visit_models(root, &USUAL, |m, name| {
         number += 1;
         let page = crate::placeholders::Page::new(name, number, count.max(1), &vars, outside);
         model(d, m, &page, &mut images, cache)
     })
 }
 
-fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> Result<()> {
+fn visit_models(
+    root: Node,
+    room: &Room,
+    mut visit: impl FnMut(Node, &str) -> Result<()>,
+) -> Result<()> {
     if tag(root) == "mxGraphModel" {
         return visit(root, "1");
     }
@@ -75,7 +79,7 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
         let name = field(n, "name").unwrap_or("Diagram");
         if let Some(m) = n.first_element_child() {
             total += m.range().len();
-            ensure!(total <= crate::MAX_DOCUMENT_BYTES, "page expansion limit");
+            ensure!(total <= room.file, "page expansion limit");
             visit(m, name)?
         } else {
             let text = n.text().context("empty diagram")?.trim();
@@ -85,10 +89,7 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
                 let z = STANDARD.decode(text.split_whitespace().collect::<String>())?;
                 {
                     let mut stream = DeflateDecoder::new(&z[..]);
-                    let data = read_limit(
-                        &mut stream,
-                        (crate::MAX_DOCUMENT_BYTES - total).min(z.len() * 150),
-                    )?;
+                    let data = read_limit(&mut stream, (room.file - total).min(z.len() * 150))?;
                     ensure!(
                         data.len() as u64 <= stream.total_in() * 150,
                         "draw.io expansion ratio"
@@ -97,8 +98,8 @@ fn visit_models(root: Node, mut visit: impl FnMut(Node, &str) -> Result<()>) -> 
                 }
             };
             total += source.len();
-            ensure!(total <= crate::MAX_DOCUMENT_BYTES, "page expansion limit");
-            let expanded = document_xml(&source)?;
+            ensure!(total <= room.file, "page expansion limit");
+            let expanded = document_xml(&source, room)?;
             visit(expanded.root_element(), name)?
         }
     }
@@ -2213,33 +2214,37 @@ fn direction(st: &Style) -> Option<bool> {
 }
 
 /// What the file holds around its pages, for the writer.
-pub(crate) fn around(bytes: &[u8]) -> Result<crate::preserve::Around> {
-    let doc = document_xml(std::str::from_utf8(bytes)?)?;
+pub(crate) fn around(bytes: &[u8], room: &Room) -> Result<crate::preserve::Around> {
+    let doc = document_xml(std::str::from_utf8(bytes)?, room)?;
     crate::preserve::Around::capture(doc.root_element())
 }
 
 /// Reuse the bounded XML/decompression path, but retain cell IDs and attachments
 /// that would otherwise be lost when lowering to display items.
-pub(crate) fn editable(bytes: &[u8]) -> Result<(Vec<DiagramPage>, bool)> {
-    editable_groups(bytes, true)
+pub(crate) fn editable(bytes: &[u8], room: &Room) -> Result<(Vec<DiagramPage>, bool)> {
+    editable_groups(bytes, true, room)
 }
 
-fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>, bool)> {
-    let mut images = crate::embedded::Budget::default();
+fn editable_groups(
+    bytes: &[u8],
+    keep_groups: bool,
+    room: &Room,
+) -> Result<(Vec<DiagramPage>, bool)> {
+    let mut images = crate::embedded::Budget::of(room.file);
     let mut simplified = false;
-    let mut remaining = SCENE_LIMIT;
-    let mut spare_text = crate::edit::MAX_SESSION_TEXT_BYTES;
-    let doc = document_xml(std::str::from_utf8(bytes)?)?;
+    let mut remaining = room.scene;
+    let mut spare_text = room.text;
+    let doc = document_xml(std::str::from_utf8(bytes)?, room)?;
     let mut diagrams = doc
         .root_element()
         .children()
         .filter(|n| tag(*n) == "diagram");
     let mut pages = Vec::new();
     let mut next_id = 2;
-    visit_models(doc.root_element(), |m, name| {
+    visit_models(doc.root_element(), room, |m, name| {
         ensure!(tag(m) == "mxGraphModel", "expected graph");
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
-        ensure!(cells.clone().take(5001).count() <= 5000, "cell limit");
+        ensure!(cells.clone().nth(room.cells).is_none(), "cell limit");
         let mut keys: HashMap<usize, String> = HashMap::new();
         let key_offset = |cell: Node| cell.range().start - m.range().start;
         let mut page = DiagramPage {
@@ -2943,7 +2948,7 @@ fn groups_accept_every_legacy_style_and_size() {
         let xml = format!(
             r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="g" parent="1" style="group;{attrs}" vertex="1"><mxGeometry x="10" y="20" width="{w}" height="{h}" as="geometry"/></mxCell><mxCell id="child" parent="g" vertex="1" value="A"><mxGeometry x="30" y="15" width="60" height="40" as="geometry"/></mxCell></root></mxGraphModel>"#
         );
-        if let Ok((legacy, _)) = editable_groups(xml.as_bytes(), false) {
+        if let Ok((legacy, _)) = editable_groups(xml.as_bytes(), false, &USUAL) {
             checked += 1;
             let current = DiagramSession::from_drawio(xml.as_bytes())
                 .unwrap_or_else(|e| panic!("{xml}: {e}"));

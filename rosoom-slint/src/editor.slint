@@ -6,7 +6,7 @@ import {
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase, MailIcons,
     PrintState, PrintRow, PrintRowKind, PrintPanel, SaveDialog, SaveQuestion,
-    FileNames, UnsavedAnswer, UnsavedDialog, UnsavedOccasion,
+    FileNames, UnsavedAnswer, UnsavedDialog, UnsavedOccasion, RecoveredAnswer, RecoveredDialog,
     MaktabSettings, SettingsWindow, PageView, PageSample,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, SettingsSwitch, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
@@ -14,7 +14,7 @@ import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
 import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, HeadButton, PickButton, BrushButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
-export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, PrintState, PrintRow, PrintRowKind }
+export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, RecoveredAnswer, PrintState, PrintRow, PrintRowKind }
 // The Settings and help windows of the Kit, and what fills them.
 export { CaretKeys, MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
@@ -1113,7 +1113,30 @@ export component EditorWindow inherits Window {
         if !root.update-installing && root.apply-data() { root.close-data(); }
     }
     /// A question or a text is open over the drawing.
-    out property <bool> asking: root.link-prompt != "" || root.unlocking || root.style-open || root.data-open || root.find-open;
+    out property <bool> asking: recovered.open || root.link-prompt != "" || root.unlocking || root.style-open || root.data-open || root.find-open;
+    /// The session ends: have a copy of the unsaved work when this returns, after no longer
+    /// than this. False when something is missing in it.
+    callback keep-now(duration) -> bool;
+    /// The window may close with what is not saved, so no copy of it stays.
+    callback let-work-go();
+    /// The copy of unsaved work that is on offer: its file, its age and what it lacks.
+    in property <string> offer-name;
+    in property <string> offer-when;
+    in property <string> offer-note;
+    out property <bool> work-offered: recovered.open;
+    /// Says what is on offer, in the language that the window has now.
+    callback tell-offer();
+    callback answer-offer(RecoveredAnswer);
+    public function offer-work() { recovered.ask(); }
+    /// The system asks for a file.
+    in property <bool> picking;
+    /// Whether no question and no window of the system is open.
+    out property <bool> nothing-asked: root.takes-files() && !root.unlocking && !root.update-installing && !root.picking && root.then-do == 0 && !root.typing-open && !root.text-open;
+    function end-offer(chosen: RecoveredAnswer) {
+        root.answer-offer(chosen);
+        // Another copy may be on offer now.
+        if !recovered.open { root.focus-editor(); }
+    }
     pure callback link-at(float,float) -> string;
     callback open-link(string);
     /// A diagram dropped on the window, until it is opened.
@@ -1122,7 +1145,7 @@ export component EditorWindow inherits Window {
     public function open-dropped(path:string) { root.ask-open(path); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.find-open && root.save-warning == "";
+        return !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && !recovered.open && root.provider < 0 && root.link-prompt == "" && !root.style-open && !root.data-open && !root.find-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
     callback pick-picture();
@@ -1207,6 +1230,8 @@ export component EditorWindow inherits Window {
     /// Ask about unsaved changes, for closing or for an update. That comes before
     /// everything that is open in the window.
     public function ask-unsaved(updating: bool) {
+        // Work on offer was not answered. It is on offer again when nothing else is asked.
+        recovered.open = false;
         root.then-do = 0;
         // The question must not end up under the print window.
         if PrintState.open && !PrintState.printing && !PrintState.saving { PrintState.close(); }
@@ -1295,7 +1320,7 @@ export component EditorWindow inherits Window {
     }
     public function open-templates() {
         root.file-menu = false;
-        if root.design-open || root.dialog-open || root.confirm-close || !root.flush-composition() {return;}
+        if root.design-open || root.dialog-open || root.confirm-close || recovered.open || !root.flush-composition() {return;}
         root.provider = -1;
         root.close-cloud();
         root.templates-open = true;
@@ -1338,7 +1363,7 @@ export component EditorWindow inherits Window {
         root.design-ready = root.page-design(root.design-theme,index,dark,false);
     }
     public function open-design(theme:bool) {
-        if root.view-only || root.update-installing || root.dialog-open || root.confirm-close || !root.flush-composition() {return;}
+        if root.view-only || root.update-installing || root.dialog-open || root.confirm-close || recovered.open || !root.flush-composition() {return;}
         keys.focus();
         root.design-theme = theme;
         root.design-open = true;
@@ -1365,6 +1390,10 @@ export component EditorWindow inherits Window {
     callback copy-version() -> bool;
     in property <bool> simplified;
     in property <bool> label-formatting-lost;
+    /// The file of this work has parts that a new file will not have.
+    in property <bool> parts-lost;
+    /// Some shapes of the file are missing in the work that was restored.
+    in property <bool> shapes-lost;
     in-out property <string> default-save-path;
     in-out property <string> default-export-path;
     out property <string> dialog-path;
@@ -1719,7 +1748,8 @@ export component EditorWindow inherits Window {
     public function focus-editor() {
         // The drawing rests behind the print window.
         if PrintState.open { return; }
-        if root.save-warning != "" { save-dialog.take-focus(); }
+        if recovered.open { recovered.ask(); }
+        else if root.save-warning != "" { save-dialog.take-focus(); }
         else if !root.update-installing && !root.confirm-close { keys.focus(); }
     }
     public function focus-update-banner() -> bool {
@@ -1733,7 +1763,7 @@ export component EditorWindow inherits Window {
         if !root.flush() { return false; }
         return !root.has-composition;
     }
-    changed rtl => { root.refresh-language(); if root.cloud-open {root.show-library(root.library-open);} }
+    changed rtl => { root.refresh-language(); if recovered.open { root.tell-offer(); } if root.cloud-open {root.show-library(root.library-open);} }
     changed dialog-open => {
         if !self.dialog-open {
             root.dialog-composing = false;
@@ -1753,13 +1783,18 @@ export component EditorWindow inherits Window {
         }
     }
     pure callback writes-drawio(string) -> bool;
-    out property <string> file-hint: root.error != "" ? root.error : root.label-formatting-lost && root.writes-drawio(root.dialog-path)
+    out property <string> file-hint: root.error != "" ? root.error : !root.shapes-lost ? root.usual-hint
+        : (root.rtl ? "تنقص العمل المستعاد بعض أشكال الملف الأصلي." : "The restored work lacks some shapes of the original file.") + "\n" + root.usual-hint;
+    private property <string> usual-hint: root.parts-lost && root.writes-drawio(root.dialog-path)
+        ? (root.rtl ? "لن يحتوي الملف الجديد على أجزاء الملف الأصلي التي لا يعرضها رسوم." : "The new file will not have the parts of the original file that Rosoom does not show.")
+            + (!root.label-formatting-lost ? "" : root.rtl ? "\nستُحفظ بعض التسميات التي عدّلتها دون جزء من تنسيقها." : "\nSome labels you edited will be saved without part of their formatting.")
+        : root.label-formatting-lost && root.writes-drawio(root.dialog-path)
         ? (root.rtl ? "ستُحفظ بعض التسميات التي عدّلتها دون قوائمها أو جداولها أو خطوطها الفاصلة. اختر مسارًا جديدًا." : "Some labels you edited will be saved without their lists, tables or dividing lines. Choose a new path.")
         : root.simplified
         ? (root.rtl ? "تظهر بعض التفاصيل مبسّطة في المحرّر. يحتفظ الملف بالتفاصيل التي لم تعدّلها." : "Some details look simpler in the editor. The file keeps the details you did not edit.")
         : (root.rtl ? "أدخل مسار ملف جديد. لن يُستبدل أي ملف موجود." : "Enter a new file path. Existing files are protected.");
     public function file-dialog(exporting: bool) {
-        if root.view-only || root.update-installing { return; }
+        if root.view-only || root.update-installing || recovered.open { return; }
         if root.flush() {
             keys.focus();
             root.exporting = exporting;
@@ -2065,8 +2100,9 @@ export component EditorWindow inherits Window {
         window-keys := FocusScope {
             focus-on-click: false;
             capture-key-pressed(e) => {
-                // The question about unsaved changes takes every key itself.
-                if root.update-installing || PrintState.open || root.confirm-close {
+                // The question about unsaved changes takes every key itself, and so does the
+                // offer of unsaved work.
+                if root.update-installing || PrintState.open || root.confirm-close || recovered.open {
                     return reject;
                 }
                 if root.style-open {
@@ -3821,6 +3857,12 @@ export component EditorWindow inherits Window {
                         }
                     }
                 }
+            }
+            recovered := RecoveredDialog {
+                name: root.offer-name;
+                when: root.offer-when;
+                note: root.offer-note;
+                answered(chosen) => { root.end-offer(chosen); }
             }
             // Over the drawing and under the title bar, which still moves the window.
             if PrintState.open: PrintPanel {

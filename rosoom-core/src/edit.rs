@@ -1008,22 +1008,22 @@ impl DiagramSession {
 
     /// Import the supported diagrams.net subset without creating undo checkpoints.
     pub fn from_drawio(bytes: &[u8]) -> Result<Self> {
-        let (pages, simplified) = crate::formats::drawio::editable(bytes)?;
+        Self::from_drawio_in(bytes, &crate::formats::USUAL)
+    }
+
+    pub(crate) fn from_drawio_in(bytes: &[u8], room: &crate::formats::Room) -> Result<Self> {
+        let (pages, simplified) = crate::formats::drawio::editable(bytes, room)?;
         ensure!(
             !pages.is_empty() && pages.len() <= MAX_PAGES,
             "invalid page count"
         );
-        ensure!(
-            session_text_bytes(&pages) <= MAX_SESSION_TEXT_BYTES,
-            "text limit"
-        );
+        ensure!(session_text_bytes(&pages) <= room.text, "text limit");
         let mut session = Self::new_blank(1., 1.)?;
         for page in &pages {
             validate_size(page.width, page.height)?;
             ensure!(
                 page.name.len() <= 128
-                    && page.nodes.len() + page.edges.len() + page.layers.len() - 1
-                        <= MAX_CELLS_PER_PAGE,
+                    && page.nodes.len() + page.edges.len() + page.layers.len() < room.cells,
                 "page limit"
             );
             for node in &page.nodes {
@@ -1045,7 +1045,7 @@ impl DiagramSession {
             session.next_id += (page.nodes.len() + page.edges.len() + captions) as u64;
         }
         session.import_simplified = simplified;
-        session.around = crate::formats::drawio::around(bytes)?;
+        session.around = crate::formats::drawio::around(bytes, room)?;
         session.pages = pages;
         Ok(session)
     }
@@ -1086,6 +1086,26 @@ impl DiagramSession {
 
     pub fn is_dirty(&self) -> bool {
         self.revision != self.saved_revision
+    }
+
+    /// The same document with nothing to undo, for a copy on another thread.
+    pub fn without_history(&self) -> Self {
+        Self {
+            pages: self.pages.clone(),
+            around: self.around.clone(),
+            vars: self.vars.clone(),
+            shown: self.shown.clone(),
+            next_id: self.next_id,
+            revision: self.revision,
+            next_revision: self.next_revision,
+            saved_revision: self.saved_revision,
+            import_simplified: self.import_simplified,
+            undo_stack: VecDeque::new(),
+            redo_stack: VecDeque::new(),
+            history_bytes: 0,
+            look: self.look.clone(),
+            defaults: self.defaults.clone(),
+        }
     }
 
     /// A new document made from a template has no saved revision.

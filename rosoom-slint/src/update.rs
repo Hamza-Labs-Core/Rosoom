@@ -836,6 +836,8 @@ trait UpdateHost: ComponentHandle + 'static {
     fn has_save_dialog(&self) -> bool;
     /// Where the user is in the diagram, for [`restore_view`].
     fn view(&self) -> String;
+    /// The changes are saved or may go: they need no recovery copy.
+    fn let_work_go(&self);
     fn show_save_question(&self);
     fn hide_save_question(&self);
     fn flush_before_update(&self) -> bool;
@@ -875,6 +877,9 @@ impl UpdateHost for EditorWindow {
             self.get_rtl(),
             self.get_page_white()
         )
+    }
+    fn let_work_go(&self) {
+        self.invoke_let_work_go();
     }
     fn show_save_question(&self) {
         self.invoke_ask_unsaved(true);
@@ -1127,6 +1132,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         if let Some(asked) = self.asked.take() {
             self.asked_timer.stop();
             ui.hide_save_question();
+            ui.let_work_go();
             self.freeze(true);
             let document = (self.guards.current_file)().map(|file| (file, ui.view()));
             asked.answer.ready(document);
@@ -1797,11 +1803,16 @@ fn not_reopened(file: Option<&Path>, rtl: bool) -> String {
 /// nobody chose.
 const SHARED: &str = " shared-settings";
 
+/// Where the user is in the diagram, for [`restore_view`].
+pub(crate) fn view_of(ui: &EditorWindow) -> String {
+    ui.view()
+}
+
 /// Bring back what [`UpdateHost::view`] saved: page, zoom and scroll position.
 /// What cannot be used is left as it is. Theme, language and the white page
 /// come from the shared settings, as in every start of the app. A version that
 /// did not have them yet hands its own over.
-fn restore_view(ui: &EditorWindow, view: &str) {
+pub(crate) fn restore_view(ui: &EditorWindow, view: &str) {
     let mut parts = view.split(' ');
     let mut number = || parts.next()?.parse().ok().filter(|v: &f32| v.is_finite());
     let (Some(page), Some(zoom), Some(x), Some(y)) = (number(), number(), number(), number())

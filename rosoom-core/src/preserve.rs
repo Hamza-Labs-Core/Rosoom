@@ -40,6 +40,9 @@ struct Wrapping {
 }
 
 impl Around {
+    pub(crate) fn is_some(&self) -> bool {
+        self.0.is_some()
+    }
     pub(crate) fn vars(&self) -> &crate::placeholders::Vars {
         static NONE: crate::placeholders::Vars = crate::placeholders::Vars::NONE;
         self.0.as_ref().map_or(&NONE, |around| &around.vars)
@@ -564,6 +567,9 @@ impl Origin {
         })))
     }
 
+    pub(crate) fn is_some(&self) -> bool {
+        self.0.is_some()
+    }
     /// Preserve the entire original wrapper and payload without recompressing.
     pub(crate) fn unchanged_compressed(&self, generated: &str) -> Option<&str> {
         let source = self.0.as_ref()?;

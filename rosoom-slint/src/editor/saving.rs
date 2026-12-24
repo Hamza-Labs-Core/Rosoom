@@ -2,6 +2,7 @@
 //! Saving over the open file, and the offer after an interrupted save.
 use super::*;
 use crate::store::{Document, Recovered, Stop};
+use rosoom_core::recovery::Loss;
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -26,6 +27,15 @@ impl Saving {
         }
     }
 
+    /// Work that a recovery copy brought back, for the file it is from. `stamp`
+    /// tells whether that file has changed since.
+    pub fn restored(file: &Path, stamp: Option<&str>) -> Self {
+        Self {
+            document: Document::restored(file, stamp),
+            ..Self::default()
+        }
+    }
+
     pub fn saved(&mut self, file: PathBuf, bytes: Vec<u8>, session: &DiagramSession) {
         self.document.saved(file, bytes);
         self.settle(session);
@@ -38,13 +48,9 @@ impl Saving {
         self.plain = session.plain_labels();
     }
 
-    /// What the next save would lose. The writer keeps everything else.
-    fn lost(&self, session: &DiagramSession, rtl: bool) -> &'static str {
-        match (session.plain_labels().is_subset(&self.plain), rtl) {
-            (true, _) => "",
-            (_, true) => "سيفقد النص الذي عدّلته جزءًا من تنسيقه.",
-            (_, false) => "The text you edited will lose part of its formatting.",
-        }
+    /// The next save writes a label as plain text that the file has with more.
+    pub fn formatting_lost(&self, session: &DiagramSession) -> bool {
+        !session.plain_labels().is_subset(&self.plain)
     }
 }
 
@@ -107,6 +113,43 @@ pub(super) fn offer(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
 }
 
 impl Editor {
+    /// What a new file will not have, for the hint below its name.
+    pub(super) fn tell_losses(&self, ui: &EditorWindow) {
+        let missing = self.missing();
+        let formatting = missing.contains(&Loss::Formatting);
+        ui.set_label_formatting_lost(formatting || self.session.lost_label_formatting());
+        ui.set_parts_lost(missing.contains(&Loss::Unshown));
+        ui.set_shapes_lost(missing.contains(&Loss::Shapes));
+    }
+
+    /// What the next save would lose. The writer keeps everything else.
+    fn lost(&self, rtl: bool) -> String {
+        let missing = self.missing();
+        let mut lost = vec![];
+        if self.saving.formatting_lost(&self.session) || missing.contains(&Loss::Formatting) {
+            lost.push(if rtl {
+                "سيفقد النص الذي عدّلته جزءًا من تنسيقه."
+            } else {
+                "The text you edited will lose part of its formatting."
+            });
+        }
+        if missing.contains(&Loss::Unshown) {
+            lost.push(if rtl {
+                "سيفقد الملف أجزاءه التي لا يعرضها رسوم."
+            } else {
+                "The file will lose the parts that Rosoom does not show."
+            });
+        }
+        if missing.contains(&Loss::Shapes) {
+            lost.push(if rtl {
+                "سيفقد الملف الأشكال التي تنقص العمل المستعاد."
+            } else {
+                "The file will lose the shapes that are missing in the restored work."
+            });
+        }
+        lost.join("\n")
+    }
+
     /// The error is the message to show, or `None` for the general one.
     fn save_current(
         &mut self,
@@ -126,15 +169,17 @@ impl Editor {
         let Ok(xml) = packed else {
             return Err(None);
         };
-        let lost = self.saving.lost(&self.session, rtl);
+        let lost = self.lost(rtl);
+        let xml = xml.into_bytes();
+        let stamp = maktab_kit::recovery::stamp(&xml);
         let pages = self.session.pages().len();
-        let result =
-            (self.saving.document).save(&path, xml.into_bytes(), lost, rtl, confirmed, |data| {
-                DiagramSession::from_drawio(data).is_ok_and(|saved| saved.pages().len() == pages)
-            });
+        let result = (self.saving.document).save(&path, xml, &lost, rtl, confirmed, |data| {
+            DiagramSession::from_drawio(data).is_ok_and(|saved| saved.pages().len() == pages)
+        });
         match result {
             Ok(()) => {
                 self.session.mark_saved();
+                self.is_in_file(stamp);
                 self.saving.settle(&self.session);
             }
             Err(Stop::Copy(message)) => {

@@ -267,6 +267,13 @@ impl Editor {
         })
     }
 
+    /// The picture and its new part, for what tells one crop from another.
+    pub(super) fn crop_state(&self) -> Option<(u64, [u32; 4])> {
+        let crop = self.cursor.crop.filter(|_| self.crop_is_new())?;
+        let part = crop.part;
+        Some((crop.id, [part.x, part.y, part.w, part.h].map(f32::to_bits)))
+    }
+
     /// Show the picture being cropped, or nothing.
     pub(super) fn show_crop(&mut self, ui: &EditorWindow) {
         if let Some(crop) = &self.cursor.crop
@@ -483,8 +490,11 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
         if let Some(folder) = folder.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(folder);
         }
+        w.set_picking(true);
+        let picked = dialog.pick_files();
+        w.set_picking(false);
         // The answer may come after an update asked its question or took over.
-        if let Some(files) = dialog.pick_files()
+        if let Some(files) = picked
             && takes_files(&w, &frozen)
             && !w.get_view_only()
         {

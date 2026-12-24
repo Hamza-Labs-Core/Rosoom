@@ -879,7 +879,7 @@ fn read(cells: &str) -> Result<DiagramPage> {
     let xml = format!(
         r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
     );
-    let (mut pages, _) = drawio::editable(xml.as_bytes())?;
+    let (mut pages, _) = drawio::editable(xml.as_bytes(), &crate::formats::USUAL)?;
     pages.pop().context("no page")
 }
 
