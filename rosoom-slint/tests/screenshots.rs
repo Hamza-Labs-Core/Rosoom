@@ -681,8 +681,9 @@ fn sequence(ar: bool) -> String {
     );
     shape("b", "1", life, word("Shop", "المتجر"), [320, 40, 120, 440]);
     shape("c", "1", life, word("Bank", "البنك"), [580, 40, 120, 440]);
-    // As draw.io 20 wrote it: the name stands below the figure.
-    let actor = "shape=umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=top;spacingTop=36;outlineConnect=0;fillColor=#DAE8FC;strokeColor=#6C8EBF;";
+    // The name stands above the figure. Below it, where draw.io 20 put it, the
+    // line runs through the name, in draw.io as well.
+    let actor = "shape=umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=1;collapsible=0;recursiveResize=0;verticalAlign=bottom;spacingBottom=42;outlineConnect=0;fillColor=#DAE8FC;strokeColor=#6C8EBF;";
     shape(
         "d",
         "1",
@@ -1547,7 +1548,7 @@ fn dark_page() {
     }
 }
 
-/// A cloud diagram, a class diagram and a sequence diagram on each dark page.
+/// A cloud, a class and a sequence diagram and a floor plan on each dark page.
 #[test]
 #[ignore = "writes PNG files; set ROSOOM_SHOTS"]
 fn dark_page_colors() {
@@ -1557,10 +1558,18 @@ fn dark_page_colors() {
     init_renderer();
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
     let cloud = std::fs::read_to_string(docs.join("orders-en.drawio")).unwrap();
+    // Dividers, an accent and a dark floor without a line, once they are not on
+    // the background of the page.
+    let plan = std::fs::read_to_string(docs.join("gallery/floor-plan.drawio")).unwrap();
+    let plan = plan.replace(r##"background="#191D23""##, "");
+    let dark = plan.match_indices("<diagram ").nth(2).unwrap().0;
+    let end = dark + plan[dark..].find("</diagram>").unwrap();
+    let plan = format!("<mxfile>{}</diagram></mxfile>", &plan[dark..end]);
     for (name, rtl, text) in [
         ("cloud", false, cloud),
         ("classes", false, classes(false)),
         ("sequence", true, sequence(true)),
+        ("shapes", false, plan),
     ] {
         let file = std::env::temp_dir().join(format!("rosoom-color-{name}.drawio"));
         std::fs::write(&file, text).unwrap();
