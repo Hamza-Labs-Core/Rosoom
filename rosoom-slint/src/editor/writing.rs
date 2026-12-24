@@ -279,7 +279,7 @@ pub(super) fn wire(
     });
     let all = rows.clone();
     words.on_row_end(move |place, end, _| all.borrow().end(at(place), end) as i32);
-    words.on_word(|text, place| {
+    words.on_word(move |text, place| {
         let place = text.floor_char_boundary(at(place));
         let part = |c: char| c.is_alphanumeric() || c == '_';
         let from = text[..place].rfind(|c| !part(c)).map_or(0, |i| {
