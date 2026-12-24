@@ -20,7 +20,7 @@
         <mxCell id="db0" value="Customers" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="184" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key00" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db0">
+        <mxCell id="key00" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db0">
           <mxGeometry x="18" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field00" value="customer_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="db0">
@@ -38,13 +38,13 @@
         <mxCell id="db1" value="Orders" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="548" y="184" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key10" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
+        <mxCell id="key10" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
           <mxGeometry x="18" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field10" value="order_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
           <mxGeometry x="86" y="61" width="240" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="key11" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
+        <mxCell id="key11" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
           <mxGeometry x="18" y="111" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field11" value="customer_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
@@ -59,19 +59,19 @@
         <mxCell id="db2" value="Order items" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="1020" y="184" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key20" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
+        <mxCell id="key20" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
           <mxGeometry x="18" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field20" value="item_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
           <mxGeometry x="86" y="61" width="240" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="key21" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
+        <mxCell id="key21" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
           <mxGeometry x="18" y="111" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field21" value="order_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
           <mxGeometry x="86" y="111" width="240" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="key22" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
+        <mxCell id="key22" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
           <mxGeometry x="18" y="161" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field22" value="product_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
@@ -83,13 +83,13 @@
         <mxCell id="db3" value="Addresses" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="536" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key30" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
+        <mxCell id="key30" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
           <mxGeometry x="18" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field30" value="address_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
           <mxGeometry x="86" y="61" width="240" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="key31" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
+        <mxCell id="key31" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
           <mxGeometry x="18" y="111" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field31" value="customer_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
@@ -104,13 +104,13 @@
         <mxCell id="db4" value="Payments" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="548" y="536" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key40" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
+        <mxCell id="key40" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
           <mxGeometry x="18" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field40" value="payment_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
           <mxGeometry x="86" y="61" width="240" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="key41" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
+        <mxCell id="key41" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
           <mxGeometry x="18" y="111" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field41" value="order_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
@@ -125,7 +125,7 @@
         <mxCell id="db5" value="Products" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="1020" y="536" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key50" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db5">
+        <mxCell id="key50" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db5">
           <mxGeometry x="18" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field50" value="product_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=left;verticalAlign=middle;spacing=0;" vertex="1" parent="db5">
@@ -178,7 +178,7 @@
         <mxCell id="db0" value="العملاء" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="1020" y="184" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key00" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db0">
+        <mxCell id="key00" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db0">
           <mxGeometry x="272" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field00" value="customer_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="db0">
@@ -196,13 +196,13 @@
         <mxCell id="db1" value="الطلبات" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="548" y="184" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key10" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
+        <mxCell id="key10" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
           <mxGeometry x="272" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field10" value="order_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
           <mxGeometry x="18" y="61" width="240" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="key11" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
+        <mxCell id="key11" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
           <mxGeometry x="272" y="111" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field11" value="customer_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="db1">
@@ -217,19 +217,19 @@
         <mxCell id="db2" value="بنود الطلب" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="184" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key20" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
+        <mxCell id="key20" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
           <mxGeometry x="272" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field20" value="item_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
           <mxGeometry x="18" y="61" width="240" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="key21" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
+        <mxCell id="key21" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
           <mxGeometry x="272" y="111" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field21" value="order_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
           <mxGeometry x="18" y="111" width="240" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="key22" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
+        <mxCell id="key22" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
           <mxGeometry x="272" y="161" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field22" value="product_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="db2">
@@ -241,13 +241,13 @@
         <mxCell id="db3" value="العناوين" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="1020" y="536" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key30" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
+        <mxCell id="key30" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
           <mxGeometry x="272" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field30" value="address_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
           <mxGeometry x="18" y="61" width="240" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="key31" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
+        <mxCell id="key31" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
           <mxGeometry x="272" y="111" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field31" value="customer_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="db3">
@@ -262,13 +262,13 @@
         <mxCell id="db4" value="المدفوعات" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="548" y="536" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key40" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
+        <mxCell id="key40" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
           <mxGeometry x="272" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field40" value="payment_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
           <mxGeometry x="18" y="61" width="240" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="key41" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
+        <mxCell id="key41" value="FK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
           <mxGeometry x="272" y="111" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field41" value="order_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="db4">
@@ -283,7 +283,7 @@
         <mxCell id="db5" value="المنتجات" style="shape=table;startSize=60;html=0;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="536" width="344" height="264" as="geometry" />
         </mxCell>
-        <mxCell id="key50" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#008BA6;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db5">
+        <mxCell id="key50" value="PK" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=17;fontColor=#00788F;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="db5">
           <mxGeometry x="272" y="61" width="54" height="50" as="geometry" />
         </mxCell>
         <mxCell id="field50" value="product_id" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20.5;fontColor=#142237;fontStyle=1;align=right;verticalAlign=middle;spacing=0;" vertex="1" parent="db5">

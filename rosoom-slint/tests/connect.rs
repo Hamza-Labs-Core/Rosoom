@@ -166,6 +166,30 @@ fn drag_from_a_point_to_a_shape_or_a_point() {
 }
 
 #[test]
+fn a_connector_is_drawn_on_after_a_change_from_another_app() {
+    use maktab_kit::{settings, shared};
+    let h = Hand::with_two();
+    h.press(A_EAST.0, A_EAST.1);
+    h.hover(450., 400.);
+    let (dark, white) = (h.0.get_dark(), h.0.get_page_white());
+    settings::change(shared::Choices {
+        language: Some(shared::Language::English),
+        theme: Some(if dark {
+            shared::Theme::Light
+        } else {
+            shared::Theme::Dark
+        }),
+        dark_pages: Some(white),
+        ..Default::default()
+    });
+    assert!(h.0.get_dark() != dark && h.0.get_page_white() != white);
+    h.hover(650., 300.);
+    assert_eq!(h.0.get_link_target().left, 600.);
+    h.release(650., 300.);
+    assert_eq!(h.ends(), [end("A", Port::East), end("B", Port::Floating)]);
+}
+
+#[test]
 fn a_click_on_a_point_still_selects_the_shape() {
     let h = Hand::with_two();
     h.click(A_EAST.0, A_EAST.1);

@@ -2,17 +2,21 @@
 // The chrome (title bar, tokens, UI font, window behaviour) comes from
 // Maktab-Kit. Diagram labels are drawn by rosoom-render with their own fonts.
 import {
-    IconShape, ChromeKeys, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
+    IconShape, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase, MailIcons,
     PrintState, PrintRow, PrintRowKind, PrintPanel,
     SaveDialog, SaveQuestion,
+    MaktabSettings, SettingsWindow, PageView, PageSample,
+    MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
-import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps } from "controls.slint";
+import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, PrintState, PrintRow, PrintRowKind }
+// The Settings and help windows of the Kit, and what fills them.
+export { MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
 export struct TemplateCard { index:int, title:string, art:image }
 export struct ShapeTile { key:string, label:string, art:image, top:int, col:int }
@@ -35,7 +39,7 @@ export struct LineView { commands: string, box: BoxView }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
     multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
-    dark-preview:bool, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
+    dark-preview:bool, dark-white:color, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
     // 0 straight, 1 right-angled, 2 curved.
     route:int, rounded:bool, jumps:bool, bent:bool,
     // The number of selected connectors. What differs between them is blank or -1.
@@ -101,6 +105,11 @@ component Inspector inherits Rectangle {
     callback commit() -> bool;
     callback paint(Field,color);
     callback command(Command);
+    /// The label (1) or its second line (2) began or ended to be written.
+    callback writes(int,bool);
+    public function take-focus(field: int) {
+        if field == 2 { subtitle-entry.take-focus(); } else { label-entry.take-focus(); }
+    }
     out property <bool> has-composition: label-entry.has-composition || subtitle-entry.has-composition
         || (!root.item.edge && (x-entry.has-composition || y-entry.has-composition || w-entry.has-composition || h-entry.has-composition || rot-entry.has-composition))
         || outline-entry.has-composition || radius-entry.has-composition || (!root.item.text-box && weight-entry.has-composition)
@@ -225,12 +234,14 @@ component Inspector inherits Rectangle {
                     enabled: !root.frozen && (root.item.node || root.item.edge);
                     read-only: root.frozen;
                     submit(v) => { if !root.frozen { root.edit(root.item.headline ? Field.title : Field.label,v); } }
+                    changed input-has-focus => { root.writes(1,self.input-has-focus); }
                 }
                 subtitle-entry := Entry {
                     live:true; visible:root.item.headline; height:self.visible ? 32px : 0px;
                     label:Tokens.rtl ? "سطر ثانٍ" : "Subtitle"; value:root.item.subtitle; rtl:root.item.rtl;
                     enabled:self.visible && !root.frozen; read-only:root.frozen;
                     submit(v) => { if !root.frozen { root.edit(Field.subtitle,v); } }
+                    changed input-has-focus => { root.writes(2,self.input-has-focus); }
                 }
                 Rectangle {
                     height: 28px; background: Look.field; border-radius: 6px;
@@ -303,7 +314,7 @@ component Inspector inherits Rectangle {
             if !root.item.edge && !root.item.multiple && !root.item.text-box: VerticalLayout {
                 padding: 12px; spacing: 8px;
                 Caption { text: root.item.dark-preview ? (Tokens.rtl ? "التعبئة · أبيض في الملف" : "Fill · white in file") : Tokens.rtl ? "التعبئة" : "Fill"; accessible-role: none; }
-                Swatches { fill-row: true; dark-preview:root.item.dark-preview; enabled: !root.frozen; selected: root.item.fill; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.fill,c); } } }
+                Swatches { fill-row: true; dark-preview:root.item.dark-preview; dark-white:root.item.dark-white; enabled: !root.frozen; selected: root.item.fill; picked(c) => { if !root.frozen && root.item.node { root.paint(Field.fill,c); } } }
             }
             if root.item.letters: Rule {}
             Rectangle {
@@ -554,12 +565,28 @@ export component EditorWindow inherits Window {
     preferred-width: 1360px; preferred-height: 840px;
     min-width: 1024px; min-height: 540px;
     background: Tokens.base;
+    // The app menu of macOS.
+    in property <bool> app-menu;
+    if root.app-menu: MenuBar {
+        Menu {
+            title: root.rtl ? "رسوم" : "Rosoom";
+            MenuItem { title: KitText.settings; activated => { MaktabSettings.open(); } }
+            MenuItem { title: KitText.help; activated => { MaktabHelp.open(""); } }
+            MenuSeparator {}
+            // Asks about unsaved changes, like the close button.
+            MenuItem { title: root.rtl ? "إنهاء رسوم" : "Quit Rosoom"; role: quit; activated => { root.chrome("close"); } }
+        }
+    }
     in-out property <bool> rtl <=> Tokens.rtl;
     out property <bool> dark <=> Tokens.dark;
     /// The dark appearance shows a diagram without a background of its own on
-    /// a dark page, unless white was chosen. The file keeps its real colours.
+    /// a dark page, unless white was chosen in Settings or with the button. The
+    /// file keeps its real colours.
     in-out property <bool> page-white;
     out property <bool> page-dark: root.dark && !root.page-white;
+    /// The dark page chosen in Settings by its number, and its color.
+    in property <int> dark-page: 1;
+    in property <color> dark-paper;
     /// The page has a background of its own.
     in property <bool> page-own-look;
     in property <[bool]> installed;
@@ -675,16 +702,29 @@ export component EditorWindow inherits Window {
         root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
-        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false;
+        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.writing = 0;
         actions-menu.close(); root.duplicate-drag = false;
         root.paste-x = root.doc-width / 2; root.paste-y = root.doc-height / 2;
         root.fit();
         root.focus-editor();
     }
+    /// False while another window has the keyboard.
+    in property <bool> window-active: true;
+    /// The label that is being written: 1 and 2 are fields of the inspector, 3
+    /// is on the drawing. It stays so behind a question and another window.
+    private property <int> writing;
+    private property <int> write-again;
+    function wrote(field:int,focused:bool) {
+        if focused { root.writing = field; }
+        else if root.writing == field && root.window-active && !root.asking { root.writing = 0; }
+    }
     function close-link(open:bool) {
         let url = root.link-prompt;
         root.link-prompt = "";
-        root.focus-editor();
+        // Back to the label, so that the next letter goes on with it.
+        if root.writing == 3 && root.typing-open { root.write-again += 1; }
+        else if (root.writing == 1 || root.writing == 2) && root.inspector-shown { inspector.take-focus(root.writing); }
+        else { root.focus-editor(); }
         if open {root.open-link(url);}
     }
     callback search-templates(string,int);
@@ -1064,11 +1104,22 @@ export component EditorWindow inherits Window {
     callback paint(Field,color);
     callback switch-page(int);
     callback write-file(string,bool);
-    public function toggle-language() { root.rtl = !root.rtl; root.refresh-language(); }
     callback refresh-theme;
-    public function toggle-theme() { root.dark = !root.dark; root.refresh-theme(); if root.cloud-open {root.show-library(root.library-open);} }
+    // One choice for all Maktab apps: Rust changes it there, and every window
+    // follows through `look-changed`.
+    callback toggle-language();
+    callback toggle-theme();
+    callback flip-page();
+    /// The language, the theme or the page is another one: draw what depends on it.
+    public function look-changed() {
+        root.refresh-language();
+        root.refresh-theme();
+        if root.cloud-open { root.show-library(root.library-open); }
+        if root.templates-open { root.filter-templates(root.template-group); }
+        if root.design-open { root.preview-design(root.design-index,root.design-dark); }
+    }
     public function toggle-page-color() {
-        if root.dark && !root.page-own-look && !root.update-installing { root.page-white = !root.page-white; root.refresh-theme(); }
+        if root.dark && !root.page-own-look && !root.update-installing { root.flip-page(); }
     }
     public function toggle-rail() { root.rail-open = !root.rail-open; }
     public function toggle-inspector() { if !root.view-only && !root.update-installing && root.flush() { root.inspector-open = !root.inspector-open; } }
@@ -1283,7 +1334,7 @@ export component EditorWindow inherits Window {
     // Credits and licenses.
     about := PopupWindow {
         x: (root.width - self.width)/2; y: (root.height - self.height)/2;
-        width: min(460px,root.width); height: min(456px,root.height);
+        width: min(460px,root.width); height: min(488px,root.height);
         // Stays open after a click inside, to show that the version was copied.
         close-policy: close-on-click-outside;
         Rectangle { background: Tokens.popover; border-width: 1px; border-color: Tokens.border-control; border-radius: 10px; }
@@ -1330,6 +1381,11 @@ export component EditorWindow inherits Window {
                 horizontal-alignment: Tokens.rtl ? right : left;
                 color: Tokens.ink;
             }
+            Text {
+                text: Tokens.rtl ? "أيقونات من Tabler Icons · رخصة MIT" : "Icons from Tabler Icons · MIT License";
+                horizontal-alignment: Tokens.rtl ? right : left;
+                color: Tokens.ink;
+            }
             TextEdit {
                 accessible-label: "Kubernetes · Apache 2.0";
                 text: root.kubernetes-license;
@@ -1355,7 +1411,7 @@ export component EditorWindow inherits Window {
         }
     }
     // Ctrl+K opens the command field from anywhere in the window.
-    ChromeKeys {
+    WindowKeys {
         open-palette => { root.open-palette(); }
         window-keys := FocusScope {
             focus-on-click: false;
@@ -1447,7 +1503,6 @@ export component EditorWindow inherits Window {
                 app: 5;
                 show-save: !root.templates-open;
                 hide-field: root.templates-open;
-                show-language: true;
                 can-rename: false;
                 maximize-hovered: root.maximize-hovered;
                 maximize-pressed: root.maximize-pressed;
@@ -1459,8 +1514,6 @@ export component EditorWindow inherits Window {
                 commands: PrintState.open || root.templates-open || root.confirm-close || root.dialog-open || root.asking || root.save-warning != "" || root.update-installing ? [] : root.palette;
                 chrome(action) => { root.chrome(action); }
                 save => { if !PrintState.open && !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing { root.file-menu = !root.file-menu; } }
-                toggle-theme => { root.toggle-theme(); if root.templates-open {root.filter-templates(root.template-group);} }
-                toggle-language => { root.toggle-language(); if root.templates-open {root.filter-templates(root.template-group);} }
                 launch(i) => { if !root.update-installing { root.launch(i); } }
                 command(id) => { root.palette-run(id); }
                 filter(items, query) => { return root.filter-commands(items, query); }
@@ -1948,6 +2001,7 @@ export component EditorWindow inherits Window {
                             edit(f,v) => { root.edit(f,v); }
                             stage-edit(f,v) => { root.stage-edit(f,v); }
                             commit => { return root.flush(); }
+                            writes(field,focused) => { root.wrote(field,focused); }
                             paint(f,c) => { root.paint(f,c); }
                             command(c) => {
                                 root.command(c);
@@ -1958,9 +2012,15 @@ export component EditorWindow inherits Window {
                         stage := Rectangle {
                             x: root.rtl ? root.end-size : root.start-size;
                             width: parent.width - root.start-size - root.end-size; clip: true; background: Tokens.canvas;
+                            // Below the dots, which go on over the page.
+                            Rectangle {
+                                visible: root.page-dark && !root.page-own-look;
+                                x: sheet.x; y: sheet.y; width: sheet.width; height: sheet.height;
+                                background: root.dark-paper;
+                            }
                             for row in min(256,ceil(stage.height/18px)): Rectangle {
                                 y:9px + row * 18px; height:2px;
-                                for col in min(512,ceil(stage.width/18px)): Rectangle { x:9px + col * 18px; width:2px;height:2px;border-radius:1px;background:Tokens.dark ? #343a44 : #d7dee9; }
+                                for col in min(512,ceil(stage.width/18px)): Rectangle { x:9px + col * 18px; width:2px;height:2px;border-radius:1px;background:Tokens.dark ? #c2d7f629 : #d7dee9; }
                             }
                             sheet := Rectangle {
                                 x: root.origin(parent.width,self.width / root.pixel,root.pan-x) * root.pixel;
@@ -2043,7 +2103,7 @@ export component EditorWindow inherits Window {
                                 all := Rectangle {
                                     x: sheet.x + root.crop-whole.left * parent.unit; y: sheet.y + root.crop-whole.top * parent.unit;
                                     width: root.crop-whole.w * parent.unit; height: root.crop-whole.h * parent.unit;
-                                    background: root.page-dark && !root.page-own-look ? #191c22 : white; clip: true;
+                                    background: root.page-dark && !root.page-own-look ? root.dark-paper : white; clip: true;
                                     Image { width: parent.width; height: parent.height; source: root.crop-art; image-fit: fill; }
                                 }
                                 // The part that goes: above, below, left and right.
@@ -2248,7 +2308,9 @@ export component EditorWindow inherits Window {
                                     horizontal-alignment: center; vertical-alignment: center;
                                     accessible-label: root.rtl ? "تسمية الموصل" : "Connector label";
                                     text <=> root.typing-text;
-                                    init => { self.focus(); self.set-selection-offsets(root.typing-from,root.typing-to); }
+                                    init => { self.focus(); self.set-selection-offsets(root.typing-from,root.typing-to); root.writing = 3; }
+                                    property <int> again: root.write-again;
+                                    changed again => { self.focus(); }
                                     edited => { root.typed(self.text); }
                                     key-pressed(e) => {
                                         if e.text == Key.Return && !e.modifiers.shift {
@@ -2258,7 +2320,10 @@ export component EditorWindow inherits Window {
                                         }
                                         return reject;
                                     }
-                                    changed has-focus => { if !self.has-focus && root.typing-open { root.flush(); } }
+                                    changed has-focus => {
+                                        root.wrote(3,self.has-focus);
+                                        if root.writing != 3 && root.typing-open { root.flush(); }
+                                    }
                                 }
                             }
                             if root.cropping: Rectangle {
@@ -2424,7 +2489,7 @@ export component EditorWindow inherits Window {
                         Rectangle {
                             y:0px; height:grid.tile * 0.59; border-radius:10px; border-width:root.template-index == i || hit.has-hover ? 2px : 1px;
                             border-color:root.template-index == i || hit.has-hover ? Tokens.accent : Tokens.border-control;
-                            background:root.dark ? #1b1e24 : card.index == 0 ? #f5fafa : #fff;
+                            background:root.dark ? root.dark-paper : card.index == 0 ? #f5fafa : #fff;
                             if card.index == 0: Text { color:root.dark ? #23cdd4 : #007980; font-size:40px; horizontal-alignment:center; text:"+"; }
                             if card.index != 0: Image { x:10px;y:10px;width:parent.width - 20px;height:parent.height - 20px;image-fit:contain;source:card.art; }
                         }
@@ -2582,6 +2647,7 @@ export component EditorWindow inherits Window {
                 }
             }
             if root.link-prompt != "": Rectangle {
+                init => {cancel-link.take-focus();}
                 background:Tokens.scrim;
                 TouchArea {}
                 Rectangle {
@@ -2603,7 +2669,7 @@ export component EditorWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment:root.rtl ? start : end; spacing:8px;
-                            Tool { ghost:true; label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-link(false);} }
+                            cancel-link := Tool { ghost:true; label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-link(false);} }
                             Tool { primary:true; label:root.rtl ? "فتح في المتصفح" : "Open in browser"; clicked => {root.close-link(true);} }
                         }
                     }

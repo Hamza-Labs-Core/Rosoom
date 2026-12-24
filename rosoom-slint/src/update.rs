@@ -866,7 +866,7 @@ impl UpdateHost for EditorWindow {
     }
     fn view(&self) -> String {
         format!(
-            "{} {} {} {} {} {} {}",
+            "{} {} {} {} {} {} {}{SHARED}",
             self.get_page(),
             self.get_zoom(),
             self.get_pan_x(),
@@ -1761,7 +1761,7 @@ pub fn start_window(
         Err(error) => {
             tracing::warn!(%error, "could not reopen a diagram after the update");
             let ui = crate::editor(None)?;
-            // Same language and appearance as the window that closed.
+            // A version from before the shared settings still hands over its look.
             restore_view(&ui, &view);
             ui.set_error(not_reopened(Some(&file), ui.get_rtl()).into());
             Ok(ui)
@@ -1784,8 +1784,15 @@ fn not_reopened(file: Option<&Path>, rtl: bool) -> String {
     }
 }
 
-/// Bring back what [`UpdateHost::view`] saved: page, zoom, scroll position,
-/// appearance and language. What cannot be used is left as it is.
+/// In the [`UpdateHost::view`] of every version with the shared settings.
+/// There the theme and language on screen can be those of the system, which
+/// nobody chose.
+const SHARED: &str = " shared-settings";
+
+/// Bring back what [`UpdateHost::view`] saved: page, zoom and scroll position.
+/// What cannot be used is left as it is. Theme, language and the white page
+/// come from the shared settings, as in every start of the app. A version that
+/// did not have them yet hands its own over.
 fn restore_view(ui: &EditorWindow, view: &str) {
     let mut parts = view.split(' ');
     let mut number = || parts.next()?.parse().ok().filter(|v: &f32| v.is_finite());
@@ -1794,18 +1801,10 @@ fn restore_view(ui: &EditorWindow, view: &str) {
         return;
     };
     let mut flag = || parts.next()?.parse::<bool>().ok();
-    let (dark, rtl) = (flag(), flag());
-    ui.set_page_white(flag().unwrap_or(false));
-    let mut themed = false;
-    if dark.is_some_and(|dark| dark != ui.get_dark()) {
-        ui.invoke_toggle_theme();
-        themed = true;
-    }
-    if ui.get_page_white() && !themed {
-        ui.invoke_refresh_theme();
-    }
-    if rtl.is_some_and(|rtl| rtl != ui.get_rtl()) {
-        ui.invoke_toggle_language();
+    if !view.contains(SHARED)
+        && let (Some(dark), Some(arabic)) = (flag(), flag())
+    {
+        crate::shared::hand_over(dark, arabic, flag().unwrap_or(false));
     }
     if page as i32 != ui.get_page() {
         ui.set_page_keeps_view(page as i32);

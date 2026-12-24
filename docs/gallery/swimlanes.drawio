@@ -44,7 +44,7 @@
         <mxCell id="owner2" value="Engineering" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="83" y="668" width="164" height="66" as="geometry" />
         </mxCell>
-        <mxCell id="file" value="&lt;b&gt;Report issue&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;Attach details&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="file" value="&lt;b&gt;Report issue&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#00788F;font-size:18.5px&quot;&gt;Attach details&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="306" y="243" width="218" height="92" as="geometry" />
         </mxCell>
         <mxCell id="triage" value="&lt;b&gt;Review ticket&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Confirm impact&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -65,7 +65,7 @@
         <mxCell id="accept" value="&lt;b&gt;Confirm fix&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Check result&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="830" y="243" width="218" height="92" as="geometry" />
         </mxCell>
-        <mxCell id="close" value="&lt;b&gt;Close ticket&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;Resolved&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="close" value="&lt;b&gt;Close ticket&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#00788F;font-size:18.5px&quot;&gt;Resolved&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="1092" y="243" width="218" height="92" as="geometry" />
         </mxCell>
         <mxCell id="e23" edge="1" parent="1" source="file" target="triage" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;dashed=0;">
@@ -136,7 +136,7 @@
         <mxCell id="owner2" value="الهندسة" style="text;html=0;whiteSpace=wrap;fillColor=none;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=1;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="1193" y="668" width="164" height="66" as="geometry" />
         </mxCell>
-        <mxCell id="file" value="&lt;b&gt;إبلاغ عن مشكلة&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;إرفاق التفاصيل&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="file" value="&lt;b&gt;إبلاغ عن مشكلة&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#00788F;font-size:18.5px&quot;&gt;إرفاق التفاصيل&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="916" y="243" width="218" height="92" as="geometry" />
         </mxCell>
         <mxCell id="triage" value="&lt;b&gt;مراجعة البلاغ&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;تقييم الأثر&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -157,7 +157,7 @@
         <mxCell id="accept" value="&lt;b&gt;تأكيد الحل&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;التحقق من النتيجة&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="392" y="243" width="218" height="92" as="geometry" />
         </mxCell>
-        <mxCell id="close" value="&lt;b&gt;إغلاق البلاغ&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;تم الحل&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="close" value="&lt;b&gt;إغلاق البلاغ&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#00788F;font-size:18.5px&quot;&gt;تم الحل&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=19;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="130" y="243" width="218" height="92" as="geometry" />
         </mxCell>
         <mxCell id="e23" edge="1" parent="1" source="file" target="triage" style="exitX=0.5;exitY=1;entryX=0.5;entryY=0;startArrow=none;endArrow=block;strokeColor=#008BA6;strokeWidth=2;dashed=0;">

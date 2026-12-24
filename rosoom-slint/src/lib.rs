@@ -4,14 +4,17 @@
 //! with [`frame`].
 mod editor;
 use maktab_kit::store;
+mod shared;
 pub mod update;
 use anyhow::Result;
 pub use editor::{
-    Command, EditorWindow, Field, Gesture, KitText, Nav, PaletteItem, PrintState, Tokens,
-    TooltipState, UpdatePhase, editor, editor_with_updater, finish_painting, print,
+    Command, EditorWindow, Field, Gesture, HelpWindow, KitText, MaktabHelp, MaktabSettings, Nav,
+    PaletteItem, PrintState, SettingsWindow, Tokens, TooltipState, UpdatePhase, editor,
+    editor_with_updater, finish_painting, print,
 };
 use rosoom_core::{Page, Transform};
 use rosoom_render::{LocalText, viewport_report};
+pub use shared::start_settings;
 use slint::{Image, SharedPixelBuffer};
 
 /// Paint a whole page, 2800 pixels on its longer side, for a host's

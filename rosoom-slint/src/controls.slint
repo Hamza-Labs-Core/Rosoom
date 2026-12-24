@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { Tokens, Tooltip, Icon, FormatIcons } from "@maktab-kit/kit.slint";
+import { ChromeKeys, Tokens, Tooltip, Icon, FormatIcons } from "@maktab-kit/kit.slint";
 export { Tokens }
 
 /// Rosoom chrome shades the kit's tokens do not name: input fields and the
@@ -8,6 +8,21 @@ export global Look {
     out property <color> field: Tokens.dark ? #1f232b : #eef1f6;
     out property <color> field-border: Tokens.dark ? #3a4150 : Tokens.border-stage;
     out property <color> on-accent: #04252c;
+}
+
+/// The keys of the kit for the whole window, with help on F1 alone. The kit
+/// would open it with other keys held too.
+export component WindowKeys inherits FocusScope {
+    callback open-palette();
+    focus-on-click: false; focus-on-tab-navigation: false;
+    capture-key-pressed(e) => {
+        if e.text == Key.F1 && (e.modifiers.control || e.modifiers.shift || e.modifiers.alt || e.modifiers.meta) { return accept; }
+        return reject;
+    }
+    ChromeKeys {
+        open-palette => { root.open-palette(); }
+        @children
+    }
 }
 
 export component Caption inherits Text {
@@ -209,6 +224,8 @@ export component Entry inherits Rectangle {
     callback submit(string);
     callback commit() -> bool;
     public function clear-input-focus() { input.clear-focus(); }
+    /// The cursor stays where it was.
+    public function take-focus() { input.focus(); }
     public function flush-ime() -> bool {
         let pending = input.preedit-text;
         if pending == "" {
@@ -291,6 +308,8 @@ export component Swatches inherits Rectangle {
     in property <color> selected;
     in property <bool> fill-row;
     in property <bool> dark-preview;
+    /// How a white fill looks on the dark page.
+    in property <color> dark-white;
     in property <bool> enabled: true;
     callback picked(color);
     height: 28px;
@@ -306,7 +325,7 @@ export component Swatches inherits Rectangle {
         border-width: 2px; border-color: root.selected == shade ? Tokens.accent : transparent;
         Rectangle {
             width: 20px; height: 20px; x: 3px; y: 3px;
-            background: i == 6 && root.dark-preview ? #1c1f24 : shade; border-radius: 10px;
+            background: i == 6 && root.dark-preview ? root.dark-white : shade; border-radius: 10px;
             border-width: 1.5px; border-color: Tokens.border-control;
             if i == 7: Icon { x: 3px; y: 3px; width: 14px; height: 14px; icon: FormatIcons.transparent; color: Tokens.ink-body; }
         }
