@@ -344,6 +344,62 @@ fn visio_drawings() {
         ui.hide().unwrap();
         std::fs::remove_file(file).unwrap();
     }
+    // Drawings that Visio itself saved, to compare with Visio.
+    let files: [(&str, &[u8]); 8] = [
+        (
+            "connectors",
+            include_bytes!("../../rosoom-core/tests/data/visio/connectors.vsdx"),
+        ),
+        (
+            "groups",
+            include_bytes!("../../rosoom-core/tests/data/visio/groups.vsdx"),
+        ),
+        (
+            "houses",
+            include_bytes!("../../rosoom-core/tests/data/visio/houses.vsdx"),
+        ),
+        (
+            "labeled-lines",
+            include_bytes!("../../rosoom-core/tests/data/visio/labeled-lines.vsdx"),
+        ),
+        (
+            "nested-groups",
+            include_bytes!("../../rosoom-core/tests/data/visio/nested-groups.vsdx"),
+        ),
+        (
+            "router",
+            include_bytes!("../../rosoom-core/tests/data/visio/router.vsdx"),
+        ),
+        (
+            "title-and-star",
+            include_bytes!("../../rosoom-core/tests/data/visio/title-and-star.vsdx"),
+        ),
+        (
+            "turned",
+            include_bytes!("../../rosoom-core/tests/data/visio/turned.vsdx"),
+        ),
+    ];
+    for (name, bytes) in files {
+        let file = dir.join(format!("{name}.vsdx"));
+        std::fs::write(&file, bytes).unwrap();
+        let ui = editor(Some(&file)).unwrap();
+        ui.window().set_size(PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
+        for (locale, rtl, theme, dark) in
+            [("en", false, "light", false), ("ar", true, "dark", true)]
+        {
+            speak(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            save(
+                &ui,
+                &dir.join(format!("editor-visio-{name}-{locale}-{theme}.png")),
+            );
+        }
+        ui.hide().unwrap();
+        std::fs::remove_file(file).unwrap();
+    }
 }
 
 // Compare the actual composited title and subtitle with a native-resolution

@@ -10,6 +10,9 @@ pub(super) type P = (f64, f64);
 /// Points of one curve row, and of all lines that are drawn for it.
 const KNOTS: usize = 4096;
 const STEPS: usize = 24;
+/// Lines for one part of a spline. It is drawn with these, so there are enough
+/// of them to look round on a large screen.
+const SPLINE_STEPS: usize = 64;
 const TINY: f64 = 1e-9;
 
 #[derive(Debug)]
@@ -374,7 +377,7 @@ impl<'a> Outline<'a> {
             return None;
         }
         // Fewer steps for each part when there are many.
-        let steps = (KNOTS / points.len()).clamp(2, STEPS);
+        let steps = (KNOTS / points.len()).clamp(2, SPLINE_STEPS);
         let mut work = Vec::with_capacity(degree + 1);
         for span in degree..points.len() {
             let (from, to) = (knots[span], knots[span + 1]);

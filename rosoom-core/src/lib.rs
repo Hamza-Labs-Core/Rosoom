@@ -417,6 +417,10 @@ pub enum Part {
     Master,
     /// A page, which is empty or left out.
     Page,
+    /// A page of more than 32 MB, or one after the first 256 MB of a file.
+    Large {
+        together: bool,
+    },
     /// The other shapes of a page that has too many.
     Rest,
 }
@@ -523,6 +527,7 @@ pub use formats::svg::{
 /// Maximum source bytes, including pictures retained for lossless save.
 pub const MAX_DOCUMENT_BYTES: usize = 80 * 1024 * 1024;
 pub const FILE_TOO_LARGE: &str = "This file is larger than 80 MB, the most Rosoom can open. / حجم هذا الملف أكبر من 80 MB، وهو أقصى حجم يمكن لرسوم فتحه.";
+pub const TOO_MANY_PARTS: &str = "This file has more than 20,000 parts, the most Rosoom can open. / في هذا الملف أكثر من 20,000 جزء، وهو أقصى عدد يمكن لرسوم فتحه.";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_document(path: &std::path::Path) -> Result<Vec<u8>> {

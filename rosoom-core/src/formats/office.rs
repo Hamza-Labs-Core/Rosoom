@@ -1,51 +1,88 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+};
 
-pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
-    let mut z = zip::ZipArchive::new(Cursor::new(bytes))?;
-    ensure!(z.len() <= 512, "entry limit");
-    ensure!(!z.has_duplicate_names(), "duplicate ZIP entry");
-    ensure!(!z.has_overlapping_entries()?, "overlapping ZIP parts");
+/// Parts of one package. Every page, master and picture is a part.
+const PARTS: usize = 20_000;
+/// Bytes of a package that are unpacked at all.
+const UNPACKED: usize = 256 * 1024 * 1024;
 
-    let mut budget = MAX;
-    let mut parts = vec![];
-    let mut visio = visio::Parts {
-        texts: Default::default(),
-        media: Default::default(),
-    };
-    for i in 0..z.len() {
-        let mut f = z.by_index_raw(i)?;
-        let name = f.name()?.into_owned();
-        ensure!(
-            f.enclosed_name().is_some()
-                && !name.contains(['\\', ':'])
-                && !name.split('/').any(|x| x == "..")
-                && !f.is_symlink(),
-            "unsafe entry"
-        );
-        ensure!(
-            f.compressed_size() <= bytes.len() as u64
-                && f.size() <= budget as u64
-                && f.size() <= f.compressed_size().saturating_mul(150),
-            "compression limit"
-        );
-        budget -= f.size() as usize;
+/// The parts of a package. Each one is unpacked when it is needed.
+pub(super) struct Package<'p> {
+    zip: RefCell<zip::ZipArchive<Cursor<&'p [u8]>>>,
+    /// Where each part is, and how large it says it is.
+    parts: BTreeMap<String, (usize, usize)>,
+    left: Cell<usize>,
+}
 
+/// Why a part cannot be used.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Unread {
+    Damaged,
+    /// Larger than a part can be, or than what is left for the whole file.
+    Large {
+        together: bool,
+    },
+}
+
+impl<'p> Package<'p> {
+    fn open(bytes: &'p [u8]) -> Result<Self> {
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+        ensure!(zip.len() <= PARTS, crate::TOO_MANY_PARTS);
+        ensure!(!zip.has_duplicate_names(), "duplicate ZIP entry");
+        ensure!(!zip.has_overlapping_entries()?, "overlapping ZIP parts");
+        let mut parts = BTreeMap::new();
+        for at in 0..zip.len() {
+            let f = zip.by_index_raw(at)?;
+            let name = f.name()?.into_owned();
+            ensure!(
+                f.enclosed_name().is_some()
+                    && !name.contains(['\\', ':'])
+                    && !name.split('/').any(|x| x == "..")
+                    && !f.is_symlink(),
+                "unsafe entry"
+            );
+            let size = usize::try_from(f.size()).unwrap_or(usize::MAX);
+            parts.insert(name, (at, size));
+        }
+        Ok(Self {
+            zip: RefCell::new(zip),
+            parts,
+            left: Cell::new(UNPACKED),
+        })
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.parts.keys().map(String::as_str)
+    }
+
+    pub fn read(&self, name: &str, most: usize) -> Result<Vec<u8>, Unread> {
+        let (at, size) = *self.parts.get(name).ok_or(Unread::Damaged)?;
+        if size > most {
+            return Err(Unread::Large { together: false });
+        }
+        let left = self.left.get().checked_sub(size);
+        self.left.set(left.ok_or(Unread::Large { together: true })?);
+        self.unpack(at, size).map_err(|_| Unread::Damaged)
+    }
+
+    fn unpack(&self, at: usize, size: usize) -> Result<Vec<u8>> {
+        let mut zip = self.zip.borrow_mut();
+        let mut f = zip.by_index_raw(at)?;
         // A claimed compressed length may include padding or central directory bytes.
-        let size = f.size() as usize;
+        let declared = f.compressed_size();
         let data = match f.compression() {
             zip::CompressionMethod::Stored => {
-                ensure!(f.compressed_size() == f.size(), "stored size");
+                ensure!(declared == size as u64, "stored size");
                 read_limit(&mut f, size)?
             }
             zip::CompressionMethod::Deflated => {
-                let declared = f.compressed_size();
                 let mut decoder = flate2::read::DeflateDecoder::new(&mut f);
                 let data = read_limit(&mut decoder, size)?;
-                ensure!(
-                    decoder.total_in() == declared && data.len() as u64 <= decoder.total_in() * 150,
-                    "actual compression ratio"
-                );
+                ensure!(decoder.total_in() == declared, "compressed size");
                 data
             }
             _ => bail!("unsupported compression"),
@@ -54,40 +91,36 @@ pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
             data.len() == size && crc32fast::hash(&data) == f.crc32(),
             "ZIP checksum or size"
         );
-        if name.starts_with("visio/") {
-            // Bounded by the package. A damaged part does not stop the others.
-            if name.ends_with(".xml") || name.ends_with(".rels") {
-                let text = String::from_utf8_lossy(&data).into_owned();
-                visio.texts.insert(name, text);
-            } else if name.starts_with("visio/media/") {
-                visio.media.insert(name, data);
+        Ok(data)
+    }
+}
+
+pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
+    let files = Package::open(bytes)?;
+    let drawing = files.names().any(visio::is_page);
+    let mut names: Vec<_> = files
+        .names()
+        .filter(|name| *name == "content.xml" || name.ends_with(".rels"))
+        .collect();
+    names.sort_by_key(|name| (name.len(), *name));
+    for name in names {
+        let read = files.read(name, XML_LIMIT);
+        let read = read.map_err(|why| anyhow::anyhow!("{name}: {why:?}"));
+        let done = read.and_then(|data| {
+            let text = String::from_utf8(data)?;
+            let doc = xml(&text)?;
+            match name {
+                "content.xml" => odf(d, doc.root_element()),
+                _ => external(d, doc.root_element()),
             }
-        } else if name == "content.xml" || name.ends_with(".rels") {
-            ensure!(size <= XML_LIMIT, "XML size");
-            let s = String::from_utf8(data)?;
-            parts.push((name, s))
+        });
+        // A damaged part of a Visio drawing does not stop the others.
+        if !drawing {
+            done?;
         }
     }
-    parts.sort_by_key(|(s, _)| (s.len(), s.clone()));
-    for (name, s) in parts {
-        let doc = xml(&s)?;
-        let root = doc.root_element();
-        if name == "content.xml" {
-            odf(d, root)?
-        } else if name.ends_with(".rels") {
-            external(d, root)?
-        }
-    }
-    if visio.texts.keys().any(|name| visio::is_page(name)) {
-        for (_, text) in visio.texts.iter().filter(|(n, _)| n.ends_with(".rels")) {
-            // The list has an end. Nothing in it is ever loaded.
-            if let Ok(doc) = xml(text)
-                && external(d, doc.root_element()).is_err()
-            {
-                break;
-            }
-        }
-        visio::load(d, &visio)?
+    if drawing {
+        visio::load(d, &files)?;
     }
     Ok(())
 }

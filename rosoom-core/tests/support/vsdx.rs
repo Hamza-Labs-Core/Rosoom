@@ -316,7 +316,11 @@ pub fn sample(arabic: bool, photo: &[u8]) -> Vec<u8> {
     let group = {
         let frame = look("#F0F9FF")
             + &outline(0, &[], BOX)
-            + &cells(&[("VerticalAlign", "0"), ("TopMargin", "0.08")]);
+            + &cells(&[
+                ("VerticalAlign", "0"),
+                ("TopMargin", "0.08"),
+                ("DisplayMode", "1"),
+            ]);
         let child = |id: u32, x: f64, fill: &str, angle: &str| {
             let place = (if arabic { 3. - x } else { x }, 0.6);
             let turn = cells(&[("Angle", angle)]);

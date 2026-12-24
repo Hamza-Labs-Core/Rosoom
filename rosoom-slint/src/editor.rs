@@ -1924,8 +1924,10 @@ fn page_error(rtl: bool) -> &'static str {
 
 /// Why a file was not opened, for the person who chose it.
 fn open_error(error: &anyhow::Error, path: &Path, rtl: bool) -> String {
-    if error.to_string() == rosoom_core::FILE_TOO_LARGE
-        && let Some((en, ar)) = rosoom_core::FILE_TOO_LARGE.split_once(" / ")
+    let error = error.to_string();
+    let limits = [rosoom_core::FILE_TOO_LARGE, rosoom_core::TOO_MANY_PARTS];
+    if limits.contains(&error.as_str())
+        && let Some((en, ar)) = error.split_once(" / ")
     {
         return if rtl { ar } else { en }.into();
     }

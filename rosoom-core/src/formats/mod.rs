@@ -224,7 +224,9 @@ pub(crate) fn parse_cached(
         bytes.len() <= crate::MAX_DOCUMENT_BYTES,
         crate::FILE_TOO_LARGE
     );
-    if bytes.starts_with(b"PK") || bytes.starts_with(b"\x89PNG") {
+    // A package can be as large as any other file: only what is needed of it
+    // is unpacked.
+    if bytes.starts_with(b"\x89PNG") {
         ensure!(bytes.len() <= MAX, "attachment too large");
     }
     let mut d = Document::default();

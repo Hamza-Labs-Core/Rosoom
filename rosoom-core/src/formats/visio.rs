@@ -6,9 +6,14 @@
 //! Visio measures in inches from the bottom left corner of the page, and turns
 //! counterclockwise. What cannot be shown is left out and named in
 //! [`Document::unshown`]; it never stops the rest.
+use super::office::{Package, Unread};
 use super::*;
 use crate::embedded::{Budget, Content};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+};
 
 mod outline;
 mod sheet;
@@ -25,12 +30,9 @@ const ITEMS: usize = 9_000;
 const NAMED: usize = 512;
 const REACH: f64 = 100_000.;
 const DPI: f64 = 96.;
-
-/// The text parts and the pictures of a package, by name.
-pub(super) struct Parts {
-    pub texts: BTreeMap<String, String>,
-    pub media: HashMap<String, Vec<u8>>,
-}
+/// The largest page or master, and the largest picture.
+const TEXT_BYTES: usize = 32 * 1024 * 1024;
+const PICTURE_BYTES: usize = 16 * 1024 * 1024;
 
 /// An affine map: `x' = a x + c y + e`, `y' = b x + d y + f`.
 #[derive(Clone, Copy, Debug)]
@@ -83,10 +85,10 @@ impl Map {
     }
 }
 
-struct PageInfo<'a, 'b> {
+struct PageInfo<'a> {
     name: String,
     /// Its part, when the package has it.
-    root: Option<Node<'a, 'b>>,
+    part: Option<&'a str>,
     rels: &'a HashMap<String, String>,
     width: f64,
     height: f64,
@@ -97,6 +99,23 @@ struct PageInfo<'a, 'b> {
     behind: Option<String>,
     hidden: HashSet<u32>,
 }
+impl<'a> PageInfo<'a> {
+    /// A page that nothing is said about: a letter page.
+    fn plain(name: &str, part: Option<&'a str>, rels: &'a HashMap<String, String>) -> Self {
+        Self {
+            name: name.into(),
+            part,
+            rels,
+            width: 816.,
+            height: 1056.,
+            scale: 1.,
+            id: String::new(),
+            background: false,
+            behind: None,
+            hidden: HashSet::new(),
+        }
+    }
+}
 
 /// What a group gives to the shapes in it.
 struct Holder<'a> {
@@ -105,15 +124,20 @@ struct Holder<'a> {
     ids: Vec<&'a str>,
 }
 
-struct Reader<'a, 'b, 'd> {
-    book: &'a Book<'a, 'b>,
-    media: &'a HashMap<String, Vec<u8>>,
-    unshown: &'d mut Vec<Unshown>,
+/// The pixels of a picture.
+#[derive(Clone)]
+struct Photo {
+    width: u32,
+    height: u32,
+    rgba: Arc<[u8]>,
+}
+
+/// What is known and counted for all pages of a file.
+#[derive(Default)]
+struct State {
+    unshown: Vec<Unshown>,
     pictures: Budget,
-    decoded: HashMap<String, Option<Content>>,
-    /// A few parts of a file and not a package: a shape without an outline is
-    /// drawn as what its name says.
-    loose: bool,
+    decoded: HashMap<String, Option<Photo>>,
     shapes: usize,
     work: usize,
     /// Points and letters kept for all pages.
@@ -121,59 +145,86 @@ struct Reader<'a, 'b, 'd> {
     /// It was said that a part of this page is missing.
     full: bool,
     page: usize,
-    scale: f64,
-    hidden: HashSet<u32>,
     items: Vec<Item>,
+}
+impl State {
+    fn name(&mut self, part: Part, name: &str) {
+        if self.unshown.len() < NAMED || part == Part::Rest {
+            self.unshown.push(Unshown {
+                page: self.page,
+                part,
+                name: name.chars().take(64).collect(),
+            });
+        }
+    }
+}
+
+/// Draws the shapes of one part.
+struct Reader<'r, 'a, 'b> {
+    book: &'a Book<'a, 'b>,
+    state: &'r mut State,
+    /// The bytes of a picture.
+    photo: &'r dyn Fn(&str) -> Option<Vec<u8>>,
+    /// A few parts of a file and not a package: a shape without an outline is
+    /// drawn as what its name says.
+    loose: bool,
+    scale: f64,
+    hidden: &'r HashSet<u32>,
 }
 
 /// The one page of a `PageContents` part that is not in a package.
 pub(super) fn part(d: &mut Document, root: Node, name: &str) -> Result<()> {
     let none = HashMap::new();
-    let page = PageInfo {
-        name: name.into(),
-        root: Some(root),
-        rels: &none,
-        width: 816.,
-        height: 1056.,
-        scale: 1.,
-        id: String::new(),
-        background: false,
-        behind: None,
-        hidden: HashSet::new(),
+    let info = PageInfo::plain(name, None, &none);
+    let mut state = State::default();
+    let mut reader = Reader {
+        book: &Book::default(),
+        state: &mut state,
+        photo: &|_| None,
+        loose: true,
+        scale: DPI,
+        hidden: &info.hidden,
     };
-    let book = Book::default();
-    draw(d, &book, &HashMap::new(), &[page], true)
+    reader.page(root, &info, info.height);
+    let mut page = Page::new(name, info.width as f32, info.height as f32);
+    page.items = state.items;
+    d.unshown.append(&mut state.unshown);
+    push_page(d, page)
 }
 
-pub(super) fn load(d: &mut Document, parts: &Parts) -> Result<()> {
-    // Every part that can be read. A damaged one is only missing.
-    let docs: BTreeMap<&str, Xml> = parts
-        .texts
-        .iter()
-        .filter(|(name, _)| name.starts_with("visio/"))
-        .filter_map(|(name, text)| Some((name.as_str(), parse_large(text).ok()?)))
+pub(super) fn load(d: &mut Document, files: &Package) -> Result<()> {
+    // All parts but the pages and the pictures, which are read one at a time.
+    // A damaged one is only missing.
+    let wanted = |name: &&str| {
+        let part = name.strip_prefix("visio/").unwrap_or("");
+        part == "document.xml"
+            || part == "pages/pages.xml"
+            || part.starts_with("masters/") && part.ends_with(".xml")
+            || part.ends_with(".rels")
+    };
+    let texts: BTreeMap<&str, String> = files
+        .names()
+        .filter(wanted)
+        .filter_map(|name| Some((name, text(files, name).ok()?)))
         .collect();
-    let links: HashMap<&str, HashMap<String, String>> = docs
+    let docs: BTreeMap<&str, Xml> = texts
+        .iter()
+        .filter_map(|(name, text)| Some((*name, parse_large(text).ok()?)))
+        .collect();
+    let mut sorted: Vec<&str> = files.names().filter(|name| is_page(name)).collect();
+    sorted.sort_by_key(|name| (name.len(), *name));
+    let links: HashMap<String, HashMap<String, String>> = docs
         .iter()
         .filter_map(|(name, doc)| {
             let (folder, file) = name.rsplit_once("/_rels/")?;
             let of = format!("{folder}/{}", file.strip_suffix(".rels")?);
-            // Kept under the name that the package itself uses for the part.
-            let (of, _) = parts.texts.get_key_value(&of)?;
-            Some((of.as_str(), relations(folder, doc.root_element())))
+            Some((of, relations(folder, doc.root_element())))
         })
         .collect();
     let none = HashMap::new();
     let rels = |part: &str| links.get(part).unwrap_or(&none);
     let book = Book::read(&docs, &links, &none);
 
-    let mut sorted: Vec<&str> = parts
-        .texts
-        .keys()
-        .map(String::as_str)
-        .filter(|name| is_page(name))
-        .collect();
-    sorted.sort_by_key(|name| (name.len(), *name));
     let mut pages = vec![];
     if let Some(list) = docs.get("visio/pages/pages.xml") {
         let targets = rels("visio/pages/pages.xml");
@@ -187,31 +238,24 @@ pub(super) fn load(d: &mut Document, parts: &Parts) -> Result<()> {
                 .and_then(|id| targets.get(id))
                 .map(String::as_str)
                 .or_else(|| sorted.get(at).copied().filter(|_| targets.is_empty()));
-            pages.push(page_info(
-                page,
-                part.and_then(|part| docs.get(part)).map(Xml::root_element),
-                part.map_or(&none, rels),
-            ));
+            pages.push(page_info(page, part, part.map_or(&none, rels)));
         }
     }
     if pages.is_empty() {
         for part in sorted {
-            pages.push(PageInfo {
-                name: part.into(),
-                root: docs.get(part).map(Xml::root_element),
-                rels: rels(part),
-                width: 816.,
-                height: 1056.,
-                scale: 1.,
-                id: String::new(),
-                background: false,
-                behind: None,
-                hidden: HashSet::new(),
-            });
+            pages.push(PageInfo::plain(part, Some(part), rels(part)));
         }
     }
-    let loose = !parts.texts.contains_key("visio/document.xml");
-    draw(d, &book, &parts.media, &pages, loose)
+    let loose = !docs.contains_key("visio/document.xml");
+    draw(d, &book, files, &pages, loose)
+}
+
+/// A part that is written as text.
+fn text(files: &Package, name: &str) -> Result<String, Unread> {
+    let bytes = files.read(name, TEXT_BYTES)?;
+    // One letter that is not right does not stop the others.
+    Ok(String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 pub(super) fn is_page(name: &str) -> bool {
@@ -221,8 +265,8 @@ pub(super) fn is_page(name: &str) -> bool {
 }
 
 fn parse_large(text: &str) -> Result<Xml<'_>> {
-    // Every value of a drawing is a node of its own. The package is bounded.
-    parse_nodes(text, 400_000, 4 * DEPTH)
+    // Every value of a drawing is a node of its own. The part is bounded.
+    parse_nodes(text, 1_200_000, 4 * DEPTH)
 }
 
 /// The parts that a part links to, by the id of the link.
@@ -251,11 +295,11 @@ fn relations(folder: &str, root: Node) -> HashMap<String, String> {
         .collect()
 }
 
-fn page_info<'a, 'b>(
+fn page_info<'a>(
     page: Node,
-    root: Option<Node<'a, 'b>>,
+    part: Option<&'a str>,
     rels: &'a HashMap<String, String>,
-) -> PageInfo<'a, 'b> {
+) -> PageInfo<'a> {
     let sheet = page.children().find(|n| tag(*n) == "PageSheet");
     let cell = |key: &str| {
         sheet?
@@ -292,7 +336,7 @@ fn page_info<'a, 'b>(
             .or_else(|| field(page, "NameU"))
             .unwrap_or("Page")
             .to_owned(),
-        root,
+        part,
         rels,
         width: width * scale,
         height: height * scale,
@@ -304,11 +348,11 @@ fn page_info<'a, 'b>(
     }
 }
 
-fn draw<'a, 'b>(
+fn draw(
     d: &mut Document,
-    book: &'a Book<'a, 'b>,
-    media: &'a HashMap<String, Vec<u8>>,
-    pages: &'a [PageInfo<'a, 'b>],
+    book: &Book,
+    files: &Package,
+    pages: &[PageInfo],
     loose: bool,
 ) -> Result<()> {
     let by_id: HashMap<&str, usize> = (0..pages.len())
@@ -324,32 +368,20 @@ fn draw<'a, 'b>(
         .filter_map(behind)
         .filter(|at| pages[*at].background)
         .collect();
-    let mut reader = Reader {
-        book,
-        media,
-        unshown: &mut d.unshown,
-        pictures: Budget::default(),
-        decoded: HashMap::new(),
-        loose,
-        shapes: 0,
-        work: 0,
-        cost: 0,
-        full: false,
-        page: 0,
-        scale: DPI,
-        hidden: HashSet::new(),
-        items: vec![],
-    };
-    let mut drawn = vec![];
+    let photo = |part: &str| files.read(part, PICTURE_BYTES).ok();
+    let mut state = State::default();
+    // Backgrounds are needed again and again.
+    let mut kept: HashMap<usize, Result<Rc<String>, Unread>> = HashMap::new();
+    let mut count = 0;
     for at in (0..pages.len()).filter(|at| !used.contains(at)) {
         let page = &pages[at];
-        reader.page = drawn.len();
-        if drawn.len() == 64 {
-            reader.page = 63;
-            reader.name(Part::Page, page.name.clone());
+        if count == 64 {
+            state.name(Part::Page, &page.name);
             continue;
         }
-        reader.full = false;
+        state.page = count;
+        state.full = false;
+        count += 1;
         let mut layers = vec![at];
         while let Some(next) = behind(&pages[layers[layers.len() - 1]])
             .filter(|next| layers.len() < 8 && !layers.contains(next))
@@ -357,37 +389,51 @@ fn draw<'a, 'b>(
             layers.push(next);
         }
         for layer in layers.into_iter().rev() {
-            reader.page(&pages[layer], page.height);
+            let info = &pages[layer];
+            let read = || match info.part {
+                Some(part) => text(files, part).map(Rc::new),
+                None => Err(Unread::Damaged),
+            };
+            let source = if used.contains(&layer) {
+                kept.entry(layer).or_insert_with(read).clone()
+            } else {
+                read()
+            };
+            let missing = match &source {
+                Ok(source) => match parse_large(source) {
+                    Ok(doc) if tag(doc.root_element()) == "PageContents" => {
+                        let mut reader = Reader {
+                            book,
+                            state: &mut state,
+                            photo: &photo,
+                            loose,
+                            scale: DPI,
+                            hidden: &info.hidden,
+                        };
+                        reader.page(doc.root_element(), info, page.height);
+                        continue;
+                    }
+                    _ => Part::Page,
+                },
+                Err(Unread::Large { together }) => Part::Large {
+                    together: *together,
+                },
+                Err(Unread::Damaged) => Part::Page,
+            };
+            state.name(missing, &info.name);
         }
         let mut out = Page::new(&page.name, page.width as f32, page.height as f32);
-        out.items = std::mem::take(&mut reader.items);
-        drawn.push(out);
+        out.items = std::mem::take(&mut state.items);
+        push_page(d, out)?;
     }
-    for page in drawn {
-        push_page(d, page)?;
-    }
+    d.unshown.append(&mut state.unshown);
     Ok(())
 }
 
-impl<'a, 'b> Reader<'a, 'b, '_> {
-    fn name(&mut self, part: Part, name: String) {
-        if self.unshown.len() < NAMED || part == Part::Rest {
-            self.unshown.push(Unshown {
-                page: self.page,
-                part,
-                name: name.chars().take(64).collect(),
-            });
-        }
-    }
-
+impl<'a, 'b> Reader<'_, 'a, 'b> {
     /// Draw a page on one that is `height` high. Both have the same bottom.
-    fn page(&mut self, page: &PageInfo<'a, 'b>, height: f64) {
-        let Some(root) = page.root.filter(|n| tag(*n) == "PageContents") else {
-            self.name(Part::Page, page.name.clone());
-            return;
-        };
+    fn page(&mut self, root: Node<'a, 'b>, page: &PageInfo<'a>, height: f64) {
         self.scale = DPI * page.scale;
-        self.hidden.clone_from(&page.hidden);
         let holder = Holder {
             map: Map {
                 a: self.scale,
@@ -407,16 +453,17 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
 
     /// Whether there is room for more. The first time there is not, say so.
     fn has_room(&mut self) -> bool {
-        let room = self.shapes < SHAPES && self.work < WORK && self.items.len() < ITEMS;
+        let room =
+            self.state.shapes < SHAPES && self.state.work < WORK && self.state.items.len() < ITEMS;
         if !room {
             self.say_full();
         }
         room
     }
     fn say_full(&mut self) {
-        if !self.full {
-            self.full = true;
-            self.name(Part::Rest, String::new());
+        if !self.state.full {
+            self.state.full = true;
+            self.state.name(Part::Rest, "");
         }
     }
 
@@ -431,17 +478,17 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
         if !self.has_room() {
             return;
         }
-        self.shapes += 1;
-        let sheet = self.book.sheet(node, rels, taken, &mut self.work);
+        self.state.shapes += 1;
+        let sheet = self.book.sheet(node, rels, taken, &mut self.state.work);
         if sheet.kind == Some("Guide") || self.is_hidden(&sheet) {
             return;
         }
         if depth >= DEPTH {
-            self.name(Part::Shape, sheet.name.into());
+            self.state.name(Part::Shape, sheet.name);
             return;
         }
         if sheet.lost_master {
-            self.name(Part::Master, sheet.name.into());
+            self.state.name(Part::Master, sheet.name);
         }
         let outer = Names {
             size: (None, None),
@@ -465,18 +512,20 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
             get("Angle", 0.),
             (sheet.is_on("FlipX"), sheet.is_on("FlipY")),
         ));
-        let start = self.items.len();
+        let start = self.state.items.len();
         let group = sheet.kind == Some("Group");
-        // What a group shows of its own: 0 nothing, 1 behind the shapes in it,
-        // 2 before them.
-        let own = if group { get("DisplayMode", 1.) } else { 1. };
+        let own = if group {
+            self.book.group_mode(&sheet)
+        } else {
+            1.
+        };
         let mut good = map.is_usable() && w.abs() <= REACH && h.abs() <= REACH;
         if good && own == 1. {
             good = self.own(&sheet, &names, holder, map, (w, h), group);
         }
         if !good {
-            self.items.truncate(start);
-            self.name(Part::Shape, sheet.name.into());
+            self.state.items.truncate(start);
+            self.state.name(Part::Shape, sheet.name);
             return;
         }
         self.charge(start);
@@ -489,22 +538,22 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
             self.shape(child, rels, taken, &inside, depth + 1);
         }
         if own == 2. {
-            let start = self.items.len();
+            let start = self.state.items.len();
             if !self.own(&sheet, &names, holder, map, (w, h), group) {
-                self.items.truncate(start);
-                self.name(Part::Shape, sheet.name.into());
+                self.state.items.truncate(start);
+                self.state.name(Part::Shape, sheet.name);
             }
             self.charge(start);
         }
     }
 
     fn charge(&mut self, start: usize) {
-        let cost = scene_cost(&self.items[start..]);
-        if self.cost + cost > SCENE_LIMIT {
-            self.items.truncate(start);
+        let cost = scene_cost(&self.state.items[start..]);
+        if self.state.cost + cost > SCENE_LIMIT {
+            self.state.items.truncate(start);
             self.say_full();
         } else {
-            self.cost += cost;
+            self.state.cost += cost;
         }
     }
 
@@ -536,13 +585,22 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
         for section in sheet.geometry() {
             let outline = Outline::read(section, size, names);
             for row in &outline.unknown {
-                self.name(Part::Outline((*row).into()), sheet.name.into());
+                self.state.name(Part::Outline((*row).into()), sheet.name);
             }
             if !outline.hidden {
                 outlines.push(outline);
             }
         }
-        let drawn = if sheet.has_geometry() {
+        // Rows that nobody can read, or an outline in a master that is missing.
+        let lost = outlines.iter().any(|o| !o.unknown.is_empty())
+            && outlines
+                .iter()
+                .all(|o| o.runs.is_empty() && o.endless.is_empty())
+            || sheet.lost_master && !sheet.has_geometry();
+        let start = self.state.items.len();
+        let drawn = if lost && !line && !group && picture.is_none() {
+            self.by_name(sheet, map, size, fill)
+        } else if sheet.has_geometry() && !lost {
             self.outlines(&outlines, map, fill, stroke, line, picture.is_some())
         } else if line {
             self.straight(sheet, names, holder.map, stroke)
@@ -555,9 +613,10 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
         if let Some((data, rels)) = picture {
             self.picture(sheet, names, data, rels, map, size);
         }
-        self.items.extend(border);
+        self.state.items.extend(border);
         if !sheet.is_on("HideText") {
-            self.text(sheet, names, map, size);
+            let behind = (line && self.book.text_covers(sheet)).then_some(start);
+            self.text(sheet, names, map, size, behind);
         }
         true
     }
@@ -619,14 +678,15 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
         });
         match (inside, lines) {
             (Some(a), Some(b)) if a == b && !picture => {
-                self.items.push(shape(a, fill, plain));
+                self.state.items.push(shape(a, fill, plain));
             }
             (inside, lines) => {
-                self.items
+                self.state
+                    .items
                     .extend(inside.map(|path| shape(path, fill, None)));
                 border = lines.map(|path| shape(path, None, plain));
                 if !picture {
-                    self.items.extend(border.take());
+                    self.state.items.extend(border.take());
                 }
             }
         }
@@ -637,7 +697,7 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
             for run in outline.runs.iter().filter(|run| ends && !run.closed) {
                 let points: Vec<_> = run.flat().map(|p| to_page(map, p)).collect();
                 if points.len() > 1 {
-                    self.items.push(Item::Connector {
+                    self.state.items.push(Item::Connector {
                         points,
                         stroke: stroke.clone(),
                     });
@@ -646,14 +706,16 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
             // A line without end goes from one side of the page to the other.
             for (from, to) in &outline.endless {
                 let across = across_page(map.at(*from), map.at(*to));
-                self.items.extend(across.map(|(from, to)| Item::Connector {
-                    points: vec![from, to],
-                    stroke: Stroke {
-                        start_arrow: false,
-                        end_arrow: false,
-                        ..stroke.clone()
-                    },
-                }));
+                self.state
+                    .items
+                    .extend(across.map(|(from, to)| Item::Connector {
+                        points: vec![from, to],
+                        stroke: Stroke {
+                            start_arrow: false,
+                            end_arrow: false,
+                            ..stroke.clone()
+                        },
+                    }));
             }
         }
         Some(border)
@@ -676,7 +738,7 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
             return None;
         }
         if let Some(stroke) = stroke {
-            self.items.push(Item::Connector {
+            self.state.items.push(Item::Connector {
                 points: vec![single(from), single(to)],
                 stroke,
             });
@@ -707,7 +769,7 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
                 shape.fill = fill.clone();
             }
             shape.path = shape.path.transform(transform)?;
-            self.items.push(Item::Shape(shape));
+            self.state.items.push(Item::Shape(shape));
         }
         Some(None)
     }
@@ -757,7 +819,8 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
     }
 
     fn put(&mut self, transform: Transform, clip: Option<Path>, item: Item) {
-        self.items
+        self.state
+            .items
             .push(if transform.is_identity() && clip.is_none() {
                 item
             } else {
@@ -800,7 +863,7 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
                 "MetaFile" => Part::Picture("WMF".into()),
                 _ => Part::Picture(ending.chars().take(8).collect::<String>().to_uppercase()),
             };
-            self.name(what, sheet.name.into());
+            self.state.name(what, sheet.name);
         }
         if w <= 0. || h <= 0. {
             return;
@@ -833,11 +896,10 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
             })
             .flatten();
         let item = match content {
-            Some(Content::Raster {
+            Some(Photo {
                 width,
                 height,
                 rgba,
-                ..
             }) => rect(b).map(|path| {
                 Item::Shape(Shape {
                     role: PresetPathFill::Normal,
@@ -862,8 +924,8 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
         }
     }
 
-    fn decode(&mut self, part: &str, ending: &str) -> Option<Content> {
-        if let Some(known) = self.decoded.get(part) {
+    fn decode(&mut self, part: &str, ending: &str) -> Option<Photo> {
+        if let Some(known) = self.state.decoded.get(part) {
             return known.clone();
         }
         let mime = match ending {
@@ -873,15 +935,34 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
             "bmp" | "dib" => "data:image/bmp",
             _ => return None,
         };
-        let content = self
-            .media
-            .get(part)
-            .and_then(|bytes| self.pictures.raster(mime, bytes.clone()).ok());
-        self.decoded.insert(part.into(), content.clone());
+        let content = (self.photo)(part).and_then(|bytes| {
+            match self.state.pictures.raster(mime, bytes).ok()? {
+                Content::Raster {
+                    width,
+                    height,
+                    rgba,
+                    ..
+                } => Some(Photo {
+                    width,
+                    height,
+                    rgba,
+                }),
+                _ => None,
+            }
+        });
+        self.state.decoded.insert(part.into(), content.clone());
         content
     }
 
-    fn text(&mut self, sheet: &Sheet<'a, 'b>, names: &Names, map: Map, (w, h): P) {
+    /// `line` is where the items of a line begin whose text hides a part of it.
+    fn text(
+        &mut self,
+        sheet: &Sheet<'a, 'b>,
+        names: &Names,
+        map: Map,
+        (w, h): P,
+        line: Option<usize>,
+    ) {
         let Some(node) = sheet.text else { return };
         let content = office::text(node).replace(['\u{2028}', '\u{2029}'], "\n");
         let content = content.trim_end_matches(['\n', '\r']);
@@ -910,6 +991,28 @@ impl<'a, 'b> Reader<'a, 'b, '_> {
         }
         label.bounds = bounds;
         label.text = content[..content.floor_char_boundary(4096)].to_owned();
+        if let Some(line) = line {
+            let b = crate::edit::letters(&label, false);
+            let mut corners = [
+                (b.x, b.y),
+                (b.x + b.w, b.y),
+                (b.x, b.y + b.h),
+                (b.x + b.w, b.y + b.h),
+            ]
+            .map(|(x, y)| usvg::tiny_skia_path::Point::from_xy(x, y));
+            transform.map_points(&mut corners);
+            let xs = corners.map(|p| p.x);
+            let ys = corners.map(|p| p.y);
+            let least = |v: &[f32; 4]| v.iter().copied().fold(f32::INFINITY, f32::min) - 1.;
+            let most = |v: &[f32; 4]| v.iter().copied().fold(f32::NEG_INFINITY, f32::max) + 1.;
+            let (x, y) = (least(&xs), least(&ys));
+            let room = Box2::new(x, y, most(&xs) - x, most(&ys) - y);
+            for item in &mut self.state.items[line..] {
+                if let Item::Connector { stroke, .. } = item {
+                    stroke.gaps.push(room);
+                }
+            }
+        }
         self.put(transform, None, Item::Text(label));
     }
 }

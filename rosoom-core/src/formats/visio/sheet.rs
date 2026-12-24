@@ -118,7 +118,7 @@ impl<'a, 'b> Sheet<'a, 'b> {
 impl<'a, 'b> Book<'a, 'b> {
     pub fn read(
         docs: &'a BTreeMap<&str, Xml<'b>>,
-        links: &'a HashMap<&str, HashMap<String, String>>,
+        links: &'a HashMap<String, HashMap<String, String>>,
         none: &'a HashMap<String, String>,
     ) -> Self {
         let mut book = Self::default();
@@ -272,10 +272,28 @@ impl<'a, 'b> Book<'a, 'b> {
 
     /// The value of a cell that style sheets can give as well.
     fn styled(&self, sheet: &Sheet<'a, 'b>, kind: usize, key: &str) -> Option<&'a str> {
-        if let Some(cell) = sheet.cells.get(key).filter(|c| c.v != "Themed") {
-            return Some(cell.v);
-        }
-        self.style(sheet, kind, |style| style.cells.get(key).map(|c| c.v))
+        let known = |cells: &Cells<'a>| Some(cells.get(key)?.v).filter(|v| *v != "Themed");
+        known(&sheet.cells).or_else(|| self.style(sheet, kind, |style| known(&style.cells)))
+    }
+
+    /// Whether the color inside a shape is one of its theme, which is not read.
+    fn has_theme_color(&self, sheet: &Sheet<'a, 'b>) -> bool {
+        let said = |cells: &Cells<'a>| cells.get("FillForegnd").map(|c| c.v);
+        let v = said(&sheet.cells).or_else(|| self.style(sheet, FILL, |s| said(&s.cells)));
+        v == Some("Themed")
+    }
+
+    /// What a group shows of its own: 0 nothing, 1 behind the shapes in it, 2
+    /// before them.
+    pub fn group_mode(&self, sheet: &Sheet<'a, 'b>) -> f64 {
+        let mode = self.styled(sheet, FILL, "DisplayMode").and_then(number);
+        mode.unwrap_or(2.)
+    }
+
+    /// Whether the text hides what is behind its letters.
+    pub fn text_covers(&self, sheet: &Sheet<'a, 'b>) -> bool {
+        let color = self.styled(sheet, TEXT, "TextBkgnd");
+        color.is_some_and(|v| number(v) != Some(0.))
     }
 
     /// The same for the letters or the lines of a text.
@@ -290,9 +308,11 @@ impl<'a, 'b> Book<'a, 'b> {
             let section = sections.iter().find(|((name, _), _)| *name == section)?.1;
             Some(section.rows.get(&row)?.cells.get(key)?.v)
         };
-        find(&sheet.sections, row)
-            .filter(|v| *v != "Themed")
-            .or_else(|| self.style(sheet, TEXT, |style| find(&style.sections, 0)))
+        let known = |v: &&str| *v != "Themed";
+        find(&sheet.sections, row).filter(known).or_else(|| {
+            let read = |style: &Style<'a>| find(&style.sections, 0).filter(known);
+            self.style(sheet, TEXT, read)
+        })
     }
 
     fn style(
@@ -304,7 +324,7 @@ impl<'a, 'b> Book<'a, 'b> {
         let mut id = sheet.styles[kind];
         for _ in 0..16 {
             let style = self.styles.get(id?)?;
-            if let Some(v) = read(style).filter(|v| *v != "Themed") {
+            if let Some(v) = read(style) {
                 return Some(v);
             }
             id = style.based_on[kind];
@@ -360,6 +380,13 @@ impl<'a, 'b> Book<'a, 'b> {
         let space = |key| self.styled(sheet, TEXT, key).and_then(number);
         let style = letter("Style").and_then(number).unwrap_or(0.) as u32;
         let margin = |key| space(key).map_or(0., |v| (v * DPI).clamp(0., 1000.) as f32);
+        let mut color = letter("Color").and_then(ink).unwrap_or(INK);
+        // White is drawn for a color of the theme, and light letters on it
+        // could not be read.
+        let light = color[..3].iter().map(|v| u32::from(*v)).sum::<u32>() > 3 * 160;
+        if light && self.has_theme_color(sheet) && self.fill(sheet).is_some() {
+            color = INK;
+        }
         TextBox {
             align: match line("HorzAlign") {
                 Some(0.) => Align::Left,
@@ -377,7 +404,7 @@ impl<'a, 'b> Book<'a, 'b> {
                 .and_then(number)
                 .map_or(16., |v| (v * DPI) as f32)
                 .clamp(1., 512.),
-            color: letter("Color").and_then(ink).unwrap_or(INK),
+            color,
             bold: style & 1 != 0,
             italic: style & 2 != 0,
             underline: style & 4 != 0,
@@ -386,11 +413,14 @@ impl<'a, 'b> Book<'a, 'b> {
     }
 }
 
-/// The shapes that a part, a master or a group has at its first level.
+/// The shapes that a part, a master or a group has at its first level. Some
+/// programs leave out the list around them.
 pub(super) fn shapes<'a, 'b>(node: Node<'a, 'b>) -> impl Iterator<Item = Node<'a, 'b>> {
     node.children()
-        .filter(|n| tag(*n) == "Shapes")
-        .flat_map(|n| n.children())
+        .flat_map(|n| {
+            let list = (tag(n) == "Shapes").then(|| n.children());
+            list.into_iter().flatten().chain([n])
+        })
         .filter(|n| tag(*n) == "Shape")
 }
 

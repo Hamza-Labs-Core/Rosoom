@@ -7,6 +7,9 @@ mod vsdx;
 use vsdx::{BOX, Drawing, cells, outline, relations, shape, zip};
 
 type P = (f64, f64);
+type Pose = &'static [(&'static str, &'static str)];
+/// How a triangle is placed, and where its corners are then.
+type Placed = (Pose, [P; 3]);
 
 /// A page of 10 by 10 inches.
 fn page(shapes: &str) -> Drawing {
@@ -229,14 +232,15 @@ fn shapes_are_turned_and_mirrored_as_the_file_says() {
             ("LineTo", &["0", "0"]),
         ],
     );
-    let turn = ("Angle", "1.5707963267948966");
-    let (across, down) = (("FlipX", "1"), ("FlipY", "1"));
-    let alone: [(&[(&str, &str)], [P; 3]); 5] = [
+    const TURN: (&str, &str) = ("Angle", "1.5707963267948966");
+    const ACROSS: (&str, &str) = ("FlipX", "1");
+    const DOWN: (&str, &str) = ("FlipY", "1");
+    let alone: [Placed; 5] = [
         (&[], [(4., 4.5), (6., 4.5), (4., 5.5)]),
-        (&[turn], [(5.5, 4.), (5.5, 6.), (4.5, 4.)]),
-        (&[across], [(6., 4.5), (4., 4.5), (6., 5.5)]),
-        (&[down], [(4., 5.5), (6., 5.5), (4., 4.5)]),
-        (&[across, turn], [(5.5, 6.), (5.5, 4.), (4.5, 6.)]),
+        (&[TURN], [(5.5, 4.), (5.5, 6.), (4.5, 4.)]),
+        (&[ACROSS], [(6., 4.5), (4., 4.5), (6., 5.5)]),
+        (&[DOWN], [(4., 5.5), (6., 5.5), (4., 4.5)]),
+        (&[ACROSS, TURN], [(5.5, 6.), (5.5, 4.), (4.5, 6.)]),
     ];
     let check = |xml: &str, wanted: [P; 3], what: &dyn std::fmt::Debug| {
         let items = items(&page(xml));
@@ -251,10 +255,10 @@ fn shapes_are_turned_and_mirrored_as_the_file_says() {
         check(&xml, wanted, &pose);
     }
     // In a group of 4 by 2 inches, which is turned or mirrored itself.
-    let grouped: [(&[(&str, &str)], [P; 3]); 3] = [
+    let grouped: [Placed; 3] = [
         (&[], [(5., 4.5), (7., 4.5), (5., 5.5)]),
-        (&[turn], [(5.5, 5.), (5.5, 7.), (4.5, 5.)]),
-        (&[across], [(5., 4.5), (3., 4.5), (5., 5.5)]),
+        (&[TURN], [(5.5, 5.), (5.5, 7.), (4.5, 5.)]),
+        (&[ACROSS], [(5., 4.5), (3., 4.5), (5., 5.5)]),
     ];
     for (pose, wanted) in grouped {
         let child = shape("ID='2' Type='Shape'", (3., 1.), (2., 1.), &triangle);
@@ -659,6 +663,10 @@ fn a_bad_part_never_stops_the_file() {
     }
     let lost = "<Shape ID='1' Type='Shape' Master='77'/>";
     check(lost, &[Part::Master]);
+    // A box stands where the shape is, as large as it is.
+    let boxed = |xml: &str| assert_sides(&open(&page(xml)).pages[0].items[0], [1., 1.5, 3., 2.5]);
+    boxed(&shape("ID='1' Master='77'", (2., 2.), (2., 1.), ""));
+    boxed(&odd(&[("FancyTo", &["1", "1"])]));
 
     let mut deep = String::new();
     for id in 100..140 {
@@ -750,4 +758,118 @@ fn the_sample_shows_all_but_the_object() {
         let lines = items.iter().filter(|i| matches!(i, Item::Connector { .. }));
         assert_eq!(lines.count(), 4);
     }
+}
+
+#[test]
+fn a_group_writes_over_the_shapes_in_it() {
+    let words = |text: &str| format!("<Text>{text}</Text>");
+    let inner = outline(0, &[], BOX) + &words("inside");
+    let child = shape("ID='2' Type='Shape'", (1., 1.), (1., 1.), &inner);
+    let order = |mode: &str| {
+        let own = format!(
+            "{mode}{}{}<Shapes>{child}</Shapes>",
+            outline(0, &[("NoFill", "1")], BOX),
+            words("group")
+        );
+        let group = shape("ID='1' Type='Group'", (5., 5.), (2., 2.), &own);
+        let items = items(&page(&group));
+        let texts = self::words(&items);
+        texts.iter().map(|t| t.text.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(order(""), ["inside", "group"]);
+    assert_eq!(order("<Cell N='DisplayMode' V='2'/>"), ["inside", "group"]);
+    assert_eq!(order("<Cell N='DisplayMode' V='1'/>"), ["group", "inside"]);
+    assert_eq!(order("<Cell N='DisplayMode' V='0'/>"), ["inside"]);
+}
+
+#[test]
+fn a_line_stops_at_its_label() {
+    let gaps = |behind: &str| {
+        let more = cells(&[
+            ("BeginX", "3"),
+            ("BeginY", "5"),
+            ("EndX", "7"),
+            ("EndY", "5"),
+            ("TextBkgnd", behind),
+        ]);
+        let rows = outline(
+            0,
+            &[("NoFill", "1")],
+            &[("MoveTo", &["0", "0"]), ("LineTo", &["4", "0"])],
+        );
+        let xml = shape(
+            "ID='1' Type='Shape'",
+            (5., 5.),
+            (4., 0.),
+            &(more + &rows + "<Text>yes</Text>"),
+        );
+        let items = items(&page(&xml));
+        let stroke = items.iter().find_map(|item| match item {
+            Item::Connector { stroke, .. } => Some(stroke.clone()),
+            _ => None,
+        });
+        stroke.unwrap().gaps
+    };
+    assert_eq!(gaps("0"), []);
+    let covered = gaps("#ffffff");
+    assert_eq!(covered.len(), 1);
+    // The middle of the line is at 480, 480. The word is short.
+    assert!(covered[0].contains(480., 480.), "{covered:?}");
+    assert!((10. ..100.).contains(&covered[0].w), "{covered:?}");
+}
+
+#[test]
+fn light_letters_on_a_theme_color_can_be_read() {
+    let color = |fill: &str| {
+        let inner = format!(
+            "{}{}<Section N='Character'><Row IX='0'><Cell N='Color' V='#FEFFFF'/></Row></Section><Text>Order</Text>",
+            cells(&[("FillForegnd", fill)]),
+            outline(0, &[], BOX)
+        );
+        let items = items(&page(&shape("ID='1'", (5., 5.), (2., 1.), &inner)));
+        words(&items)[0].color
+    };
+    assert_eq!(color("#1E3A8A"), [254, 255, 255, 255]);
+    assert_eq!(color("Themed"), INK);
+}
+
+#[test]
+fn a_large_file_opens_and_a_page_that_is_too_large_is_named() {
+    let good = shape("ID='1'", (5., 5.), (2., 1.), &outline(0, &[], BOX));
+    let shown = |doc: &Document, page: usize| {
+        assert_sides(&doc.pages[page].items[0], [4., 4.5, 6., 5.5]);
+    };
+    // More than 8 MB of pictures in more than 512 parts. No page shows them.
+    let mut seed = 1_u32;
+    let noise: Vec<u8> = (0..16 * 1024)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        })
+        .collect();
+    let mut drawing = page(&good);
+    for i in 0..600 {
+        drawing = drawing.media(&format!("photo{i}.jpeg"), &noise);
+    }
+    let bytes = drawing.write();
+    assert!(bytes.len() > 8 * 1024 * 1024);
+    let doc = parse(&bytes).unwrap();
+    assert_eq!(doc.unshown, []);
+    shown(&doc, 0);
+
+    let size = cells(&[("PageWidth", "10"), ("PageHeight", "10")]);
+    let long = format!("<!--{}-->{good}", " ".repeat(32 * 1024 * 1024));
+    let doc = open(&page(&long).page("ID='1' Name='Next'", &size, &good));
+    let left = Unshown {
+        page: 0,
+        part: Part::Large { together: false },
+        name: "Plan".into(),
+    };
+    assert_eq!(doc.unshown, [left]);
+    shown(&doc, 1);
+
+    let names: Vec<_> = (0..20_001).map(|i| format!("{i}.txt")).collect();
+    let parts: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+    let error = parse(&zip(&parts)).unwrap_err();
+    assert_eq!(error.to_string(), TOO_MANY_PARTS);
 }
