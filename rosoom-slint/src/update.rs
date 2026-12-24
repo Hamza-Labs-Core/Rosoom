@@ -897,7 +897,7 @@ impl UpdateHost for EditorWindow {
     }
     fn flush_before_update(&self) -> bool {
         // An idle print window makes room for the question.
-        crate::print_window::dismiss(self);
+        crate::editor::print_window::dismiss(self);
         self.invoke_flush_composition()
     }
     fn set_installing(&self, installing: bool) {
