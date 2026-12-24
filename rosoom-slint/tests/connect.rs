@@ -1884,8 +1884,9 @@ fn by_words_the_mark_goes_whole_in_the_label_of_a_connector() {
     let before = markup();
     assert_eq!(before.matches("li").count(), 4, "{before}");
     h.click(200., 400.);
-    let drawn = h.0.get_label_boxes().row_data(0).unwrap();
-    h.double(drawn.left + drawn.w / 2., drawn.top + drawn.h / 2.);
+    assert!(h.0.get_selection().edge);
+    h.key(Key::F2);
+    assert!(h.0.get_typing_open());
     assert_eq!(h.0.get_typing_text(), "1. One\n2. Two");
     h.key(Key::End);
     for _ in 0..3 {
