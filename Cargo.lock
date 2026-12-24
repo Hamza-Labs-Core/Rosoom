@@ -3023,7 +3023,7 @@ dependencies = [
 [[package]]
 name = "maktab-kit"
 version = "0.9.21"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=023ad2fe5c6d041a49a8c7a1a804f7f8191b46cc#023ad2fe5c6d041a49a8c7a1a804f7f8191b46cc"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=ae265eafdf11d2d2a229167d5bf247cdf4c1336a#ae265eafdf11d2d2a229167d5bf247cdf4c1336a"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -3047,7 +3047,7 @@ dependencies = [
 [[package]]
 name = "maktab-print"
 version = "0.9.13"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=023ad2fe5c6d041a49a8c7a1a804f7f8191b46cc#023ad2fe5c6d041a49a8c7a1a804f7f8191b46cc"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=ae265eafdf11d2d2a229167d5bf247cdf4c1336a#ae265eafdf11d2d2a229167d5bf247cdf4c1336a"
 dependencies = [
  "hayro",
  "image",
@@ -4338,7 +4338,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.37"
+version = "0.1.38"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4362,7 +4362,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.37"
+version = "0.1.38"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4375,7 +4375,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-sets"
-version = "0.1.37"
+version = "0.1.38"
 dependencies = [
  "anyhow",
  "rosoom-core",
@@ -4387,7 +4387,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.37"
+version = "0.1.38"
 dependencies = [
  "anyhow",
  "arboard",

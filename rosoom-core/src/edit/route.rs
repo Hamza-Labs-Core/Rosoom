@@ -240,7 +240,7 @@ impl Exit {
                     })
                     .to_vec(),
                 body,
-                slides: site.border == Border::Box && site.turn.abs() < 0.01,
+                slides: site.border.is_box() && site.turn.abs() < 0.01,
             });
         }
         let (x, y) = site.seen(port, fixing).drawio_ratio();
@@ -1021,11 +1021,8 @@ impl DiagramPage {
         let (Some(start), Some(stop)) = (start, stop) else {
             return Vec::new();
         };
-        if let (Some(vertical), [Some(a), Some(b)]) = (edge.elbow_vertical, shapes)
-            && !edge.curved
-            && edge.waypoints.len() <= 1
-        {
-            return drawio_elbow(a.bounds, b.bounds, vertical, &edge.waypoints);
+        if let Some(line) = edge.elbow_path(sites.each_ref().map(Option::as_ref), [start, stop]) {
+            return line;
         }
         let mut path = vec![start];
         if edge.orthogonal && bends.is_empty() && !edge.curved {
@@ -1069,6 +1066,9 @@ impl DiagramPage {
                 .collect();
         }
         if edge.elbow() {
+            if edge.is_held(&path) {
+                return Vec::new();
+            }
             // One part moves: the leg that both ends share.
             let shared = (path.len().max(2) - 2) / 2;
             return path
@@ -1112,7 +1112,7 @@ impl DiagramPage {
             return near;
         }
         if edge.elbow() {
-            return Some(Grip::Bend(0));
+            return (!edge.is_held(&self.outline(edge))).then_some(Grip::Bend(0));
         }
         if edge.curved && edge.waypoints.is_empty() {
             return Some(Grip::Leg(0));
@@ -1166,7 +1166,11 @@ impl DiagramPage {
         edge.local_waypoints = None;
         edge.auto_route = false;
         if edge.elbow() {
-            edge.waypoints = vec![to];
+            edge.waypoints = match path[..] {
+                // The loop of a message to itself keeps its two heights.
+                [_, a, b, _] if edge.sequence => vec![(to.0, a.1), (to.0, b.1)],
+                _ => vec![to],
+            };
             return Some(edge);
         }
         if let Grip::Segment(i, upright) = grip {
@@ -1203,7 +1207,7 @@ impl DiagramPage {
                     .map(Site::of);
                 let slides = site.is_some_and(|s| {
                     let r = s.around();
-                    s.border == Border::Box
+                    s.border.is_box()
                         && s.turn.abs() < 0.01
                         && if upright {
                             (r.x..=r.x + r.w).contains(&v)
@@ -1292,9 +1296,17 @@ impl DiagramEdge {
         self.orthogonal && !self.curved && self.elbow_vertical.is_none()
     }
 
-    /// draw.io's simple elbow, which has at most one bend.
+    /// draw.io's simple elbow or a message of a sequence diagram: one part of
+    /// it moves.
     fn elbow(&self) -> bool {
-        self.elbow_vertical.is_some() && !self.curved && self.waypoints.len() <= 1
+        let message = self.sequence && self.waypoints.len() <= 2;
+        (self.elbow_vertical.is_some() || message) && !self.curved
+    }
+
+    /// A message that a fixed end keeps where it is.
+    fn is_held(&self, path: &[Point]) -> bool {
+        let fixed = |end: Option<(u64, Port)>| end.is_some_and(|(_, p)| p != Port::Floating);
+        self.sequence && path.len() < 4 && (fixed(self.from_node) || fixed(self.to_node))
     }
 
     /// Does Rosoom find a way around the shapes for it?
@@ -1310,7 +1322,7 @@ impl DiagramEdge {
     pub fn route_kind(&self) -> RouteKind {
         if self.curved {
             RouteKind::Curved
-        } else if self.orthogonal || self.elbow_vertical.is_some() {
+        } else if self.orthogonal || self.elbow_vertical.is_some() || self.sequence {
             RouteKind::RightAngled
         } else {
             RouteKind::Straight
@@ -1327,6 +1339,7 @@ impl DiagramEdge {
             self.local_waypoints = None;
         }
         self.auto_route = false;
+        self.sequence = false;
         self.curved = kind == RouteKind::Curved;
         self.orthogonal = kind == RouteKind::RightAngled && self.elbow_vertical.is_none();
         match kind {

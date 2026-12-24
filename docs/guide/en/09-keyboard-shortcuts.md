@@ -97,7 +97,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 
 | Keys | What it does |
 | --- | --- |
-| <kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Tab</kbd> | Choose a layout or a colour |
+| <kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Tab</kbd> | Choose a layout or a color |
 | <kbd>Space</kbd>, <kbd>←</kbd>, <kbd>→</kbd> | Switch the background, in Diagram theme |
 | <kbd>Enter</kbd> | Apply |
 | <kbd>Esc</kbd> | Cancel |

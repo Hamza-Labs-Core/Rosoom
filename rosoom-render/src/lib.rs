@@ -239,7 +239,7 @@ fn group_bounds(items: &[Item], tr: Transform, depth: u8) -> Option<sk::Rect> {
             )
         };
         let r = match i {
-            Item::Text(t) => box_rect(t.bounds),
+            Item::Text(t) => box_rect(t.clip_box()),
             Item::Placeholder { bounds, .. } => box_rect(*bounds),
             Item::Svg(t) => Some(t.root().stroke_bounding_box()),
             Item::Group {
@@ -974,7 +974,7 @@ impl Painter<'_> {
             }
             Item::Text(txt) => {
                 // Shape only the labels that reach the viewport.
-                let b = txt.bounds;
+                let b = txt.clip_box();
                 let Some(rect) = box_rect(b) else {
                     return Ok(());
                 };

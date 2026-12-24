@@ -2,11 +2,11 @@
 //! Shared shaping, wrapping and baseline placement for raster and SVG labels.
 use crate::{Anchor, Box2, TextBox};
 use anyhow::{Result, ensure};
-use nosos_text::{Line, Options, Span, Style};
+use nosos_text::{Font, Line, Options, Span, Style};
 
 thread_local! {
     /// Sizes of short texts: the same labels are measured for every frame.
-    static SIZES: std::cell::RefCell<std::collections::HashMap<Key, Natural>> =
+    static SIZES: std::cell::RefCell<std::collections::HashMap<Key, (Font, Natural)>> =
         std::cell::RefCell::default();
 }
 type Key = (String, String, u32, bool, bool, Option<bool>);
@@ -21,6 +21,14 @@ pub(crate) struct Natural {
     /// How far its letters go above the first baseline and below the last.
     up: f32,
     down: f32,
+}
+
+fn face(font: &str, bold: bool, italic: bool) -> Font {
+    if font == "Alexandria" {
+        nosos_text::FontRegistry::default().resolve(font, if bold { 700 } else { 400 }, italic)
+    } else {
+        Font::resolve(font, bold, italic)
+    }
 }
 
 impl Natural {
@@ -66,6 +74,11 @@ impl TextBox {
         Natural::of(self, &lines).unwrap_or(natural)
     }
 
+    /// The height of all its lines.
+    pub(crate) fn lines_height(&self) -> f32 {
+        self.drawn().sizes.iter().sum::<f32>() * 1.3
+    }
+
     /// The highest and the lowest place of its letters.
     pub(crate) fn letters_reach(&self) -> (f32, f32) {
         let drawn = self.drawn();
@@ -87,15 +100,15 @@ impl TextBox {
             free.shaped_lines()
                 .ok()
                 .and_then(|lines| Natural::of(self, &lines))
-                .unwrap_or_else(|| Natural {
-                    width: crate::arrow::estimate_label_size(&self.text, self.size).0,
-                    sizes: vec![self.size],
-                    up: 0.,
-                    down: 0.,
-                })
+        };
+        let guess = || Natural {
+            width: crate::arrow::estimate_label_size(&self.text, self.size).0,
+            sizes: vec![self.size],
+            up: 0.,
+            down: 0.,
         };
         if !self.runs.is_empty() || self.text.len() > 256 {
-            return measure();
+            return measure().unwrap_or_else(guess);
         }
         let key = (
             self.text.clone(),
@@ -109,8 +122,32 @@ impl TextBox {
             if sizes.len() > 4096 {
                 sizes.clear();
             }
-            sizes.entry(key).or_insert_with(measure).clone()
+            // The same name is another font once that font is registered.
+            let font = face(&self.font, self.bold, self.italic);
+            if let Some((with, size)) = sizes.get(&key)
+                && *with == font
+            {
+                return size.clone();
+            }
+            let Some(size) = measure() else {
+                return guess();
+            };
+            sizes.insert(key, (font, size.clone()));
+            size
         })
+    }
+
+    /// Where its letters may show: its box, and more where negative spacing
+    /// moves them out of it.
+    pub fn clip_box(&self) -> Box2 {
+        let (a, b) = (self.bounds, self.content_box());
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Box2::new(
+            x,
+            y,
+            (a.x + a.w).max(b.x + b.w) - x,
+            (a.y + a.h).max(b.y + b.h) - y,
+        )
     }
 
     pub fn content_box(&self) -> Box2 {
@@ -133,18 +170,6 @@ impl TextBox {
             return Ok(vec![]);
         }
         let source = &self.text[..self.text.floor_char_boundary(4096)];
-        let resolve = |font: &str, bold: bool, italic: bool| {
-            if font == "Alexandria" {
-                nosos_text::FontRegistry::default().resolve(
-                    font,
-                    if bold { 700 } else { 400 },
-                    italic,
-                )
-            } else {
-                nosos_text::Font::resolve(font, bold, italic)
-            }
-        };
-
         let mut spans = Vec::new();
         for r in self.runs.iter().take(132) {
             ensure!(source.get(r.range.clone()).is_some(), "invalid run");
@@ -152,7 +177,7 @@ impl TextBox {
                 range: r.range.clone(),
                 style: Style {
                     size: r.size.unwrap_or(self.size),
-                    font: resolve(
+                    font: face(
                         r.font.as_deref().unwrap_or(&self.font),
                         self.bold || r.bold,
                         self.italic || r.italic,
@@ -166,7 +191,7 @@ impl TextBox {
                 range: 0..source.len(),
                 style: Style {
                     size: self.size,
-                    font: resolve(&self.font, self.bold, self.italic),
+                    font: face(&self.font, self.bold, self.italic),
                     ..Default::default()
                 },
             })

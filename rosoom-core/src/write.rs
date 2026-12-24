@@ -266,7 +266,7 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
         .iter()
         .any(|line| line.truncated || line.width > t.bounds.w);
     if clip {
-        let Box2 { x, y, w, h } = t.bounds;
+        let Box2 { x, y, w, h } = t.clip_box();
         let id = out.len();
         write!(
             out,
@@ -955,8 +955,14 @@ pub(crate) fn canonical_page(
                 edge.stroke.width
             )
         } else {
+            let way = match edge.elbow_vertical {
+                _ if edge.sequence => "edgeStyle=sequenceEdgeStyle;",
+                Some(true) => "edgeStyle=elbowEdgeStyle;elbow=vertical;",
+                Some(false) => "edgeStyle=elbowEdgeStyle;",
+                None => "",
+            };
             format!(
-                "html=0;strokeColor={stroke_color};strokeWidth={};fontSize={font_size};",
+                "{way}html=0;strokeColor={stroke_color};strokeWidth={};fontSize={font_size};",
                 edge.stroke.width
             )
         };

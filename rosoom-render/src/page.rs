@@ -189,7 +189,7 @@ impl Walker<'_> {
         let Ok(lines) = t.shaped_lines() else {
             return;
         };
-        let Some(bounds) = box_rect(t.bounds) else {
+        let Some(bounds) = box_rect(t.clip_box()) else {
             return;
         };
         let b = t.content_box();
