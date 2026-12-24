@@ -10,6 +10,39 @@ fn median(mut v: Vec<f64>) -> f64 {
     v.sort_by(|a, b| a.total_cmp(b));
     v[v.len() / 2]
 }
+
+/// The one action that CI counts the instructions of, by its name in the report.
+fn only() -> Option<String> {
+    std::env::var("ROSOOM_ONLY").ok()
+}
+
+/// How often to do something to find its usual time. Its instructions are the
+/// same each time.
+fn rounds(times: usize) -> usize {
+    if only().is_some() { 1 } else { times }
+}
+
+/// callgrind counts what happens in here and nothing else, by this name.
+#[inline(never)]
+fn only_this_action<T>(action: impl FnOnce() -> T) -> T {
+    let result = action();
+    // Without this the action could be left by a jump, not by a return.
+    std::hint::black_box(&result);
+    result
+}
+
+/// What an action gives, and its time in ms.
+fn timed<T>(name: &str, action: impl FnOnce() -> T) -> (T, f64) {
+    let counted = only().is_some_and(|only| only == name);
+    let t = Instant::now();
+    let result = if counted {
+        only_this_action(action)
+    } else {
+        action()
+    };
+    (result, t.elapsed().as_secs_f64() * 1000.0)
+}
+
 fn make_flat_xml(n: usize) -> String {
     let mut xml = String::from(
         r##"<?xml version="1.0" encoding="UTF-8"?><mxfile><diagram id="p1" name="Large"><mxGraphModel pageWidth="4000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"##,
@@ -28,9 +61,8 @@ fn make_flat_xml(n: usize) -> String {
 #[test]
 #[ignore = "run in release mode with --test-threads=1"]
 fn large_drawing() {
-    // CI also counts the instructions of each of these alone.
-    let only = std::env::var("ROSOOM_ONLY").ok();
-    let wanted = |name: &str| only.as_deref().is_none_or(|o| o == name);
+    let only = only();
+    let wanted = |group: &str| only.as_deref().is_none_or(|o| o.starts_with(group));
     // A connector between each shape and the next: of the three common kinds,
     // and then all with routes that Rosoom finds. An older version draws those
     // without looking for a way. These are first: the long drags below leave
@@ -53,8 +85,11 @@ fn large_drawing() {
     if only.is_none() {
         folded_speed();
     }
-    if wanted("PR42") {
+    if wanted("PR42 ") {
         flat_speed();
+    }
+    if wanted("PR42[") {
+        save_speed();
     }
 }
 
@@ -69,26 +104,28 @@ fn flat_speed() {
     let mut drag_frm_v = vec![];
     let mut lower_v = vec![];
 
-    for _ in 0..5 {
-        let t = Instant::now();
-        let mut s = DiagramSession::from_drawio(xml2k.as_bytes()).unwrap();
-        open_v.push(t.elapsed().as_secs_f64() * 1000.0);
+    for _ in 0..rounds(5) {
+        let open = || DiagramSession::from_drawio(xml2k.as_bytes()).unwrap();
+        let (mut s, ms) = timed("PR42 open", open);
+        open_v.push(ms);
         let id0 = s.pages()[0].nodes[0].id;
 
-        let t = Instant::now();
-        for k in 0..100 {
-            s.set_node_label(0, id0, format!("Typing Arabic طلب {k}"), None)
-                .unwrap();
-        }
-        type_v.push(t.elapsed().as_secs_f64() * 1000.0);
+        let ((), ms) = timed("PR42 type100", || {
+            for k in 0..100 {
+                s.set_node_label(0, id0, format!("Typing Arabic طلب {k}"), None)
+                    .unwrap();
+            }
+        });
+        type_v.push(ms);
 
-        drag_flat_v.push(drags(&mut s, id0, 1.0));
+        drag_flat_v.push(drags("PR42 drag_flat100", &mut s, id0, 1.0));
 
-        let t = Instant::now();
-        for _ in 0..10 {
-            let _ = s.pages()[0].lower().unwrap();
-        }
-        lower_v.push(t.elapsed().as_secs_f64() * 1000.0 / 10.0);
+        let ((), ms) = timed("PR42 lower1", || {
+            for _ in 0..10 {
+                let _ = s.pages()[0].lower().unwrap();
+            }
+        });
+        lower_v.push(ms / 10.0);
 
         // Connected shape on 2,000-shape diagram
         let mut sc = DiagramSession::from_drawio(xml2k.as_bytes()).unwrap();
@@ -96,7 +133,7 @@ fn flat_speed() {
         let b = sc.pages()[0].nodes[1].id;
         sc.add_edge(0, (a, Port::East), (b, Port::West), true, "link")
             .unwrap();
-        drag_conn_v.push(drags(&mut sc, a, 1.0));
+        drag_conn_v.push(drags("PR42 drag_conn100", &mut sc, a, 1.0));
 
         // Shape in a group/container on 2,000-shape diagram
         let grp_xml = xml2k.replace(
@@ -110,7 +147,7 @@ fn flat_speed() {
             .find(|n| n.label == "G")
             .unwrap()
             .id;
-        drag_grp_v.push(drags(&mut sg, gchild, 0.5));
+        drag_grp_v.push(drags("PR42 drag_grp100", &mut sg, gchild, 0.5));
 
         // Shape in a cloud frame on 2,000-shape diagram
         let mut sf = DiagramSession::from_drawio(xml2k.as_bytes()).unwrap();
@@ -125,7 +162,7 @@ fn flat_speed() {
                 "InFrame",
             )
             .unwrap();
-        drag_frm_v.push(drags(&mut sf, fchild, 0.5));
+        drag_frm_v.push(drags("PR42 drag_frm100", &mut sf, fchild, 0.5));
     }
 
     println!(
@@ -138,7 +175,9 @@ fn flat_speed() {
         median(drag_frm_v),
         median(lower_v)
     );
+}
 
+fn save_speed() {
     for n in [500usize, 2000, 4000] {
         let xml = make_flat_xml(n);
         let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
@@ -146,13 +185,13 @@ fn flat_speed() {
         s.move_node(0, id, 5.0, 5.0).unwrap();
         let mut sv = vec![];
         let mut pv = vec![];
-        for _ in 0..5 {
-            let t = Instant::now();
-            let out = write_drawio(&s).unwrap();
-            sv.push(t.elapsed().as_secs_f64() * 1000.0);
-            let t2 = Instant::now();
-            let _ = parse(out.as_bytes()).unwrap();
-            pv.push(t2.elapsed().as_secs_f64() * 1000.0);
+        for _ in 0..rounds(5) {
+            let name = format!("PR42[{n}] save_ms");
+            let (out, ms) = timed(&name, || write_drawio(&s).unwrap());
+            sv.push(ms);
+            let name = format!("PR42[{n}] parse_only_ms");
+            let ((), ms) = timed(&name, || drop(parse(out.as_bytes()).unwrap()));
+            pv.push(ms);
         }
         println!(
             "SAVE_PR42[{n}]: save_ms={:.2} parse_only_ms={:.2}",
@@ -164,15 +203,16 @@ fn flat_speed() {
 
 /// The time of 100 steps of a drag, in ms. That is so short that one slow moment
 /// shows, so this is the middle one of many drags, there and back.
-fn drags(s: &mut DiagramSession, id: u64, dx: f32) -> f64 {
+fn drags(name: &str, s: &mut DiagramSession, id: u64, dx: f32) -> f64 {
     let mut times = vec![];
-    for turn in 0..41 {
+    for turn in 0..rounds(41) {
         let way = if turn % 2 == 0 { 1. } else { -1. };
-        let t = Instant::now();
-        for _ in 0..100 {
-            s.move_node(0, id, dx * way, 0.5 * way).unwrap();
-        }
-        times.push(t.elapsed().as_secs_f64() * 1000.0);
+        let ((), ms) = timed(name, || {
+            for _ in 0..100 {
+                s.move_node(0, id, dx * way, 0.5 * way).unwrap();
+            }
+        });
+        times.push(ms);
     }
     median(times)
 }
@@ -230,13 +270,14 @@ fn moved_among_lanes() {
     let shapes: Vec<u64> = shapes.collect();
     // A few milliseconds: one slow moment of the computer would show in one run.
     let mut times = vec![];
-    for turn in 0..41 {
+    for turn in 0..rounds(41) {
         let mut s = opened.clone();
-        let t = Instant::now();
-        for _ in 0..3 {
-            s.move_selection(0, &shapes, 80., 50.).unwrap();
-        }
-        times.push(t.elapsed().as_secs_f64() * 1000.0);
+        let ((), ms) = timed("LANES moveall3", || {
+            for _ in 0..3 {
+                s.move_selection(0, &shapes, 80., 50.).unwrap();
+            }
+        });
+        times.push(ms);
         if turn == 0 {
             println!("MOVED_LANES: {:016x}", result(&s));
         }
@@ -328,31 +369,33 @@ fn linked_speed(name: &str, styles: &[&str]) {
     let (mut open_v, mut move_v, mut all_v) = (vec![], vec![], vec![]);
     let (mut lower_v, mut save_v) = (vec![], vec![]);
     let mut last = None;
-    for _ in 0..7 {
-        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
-        let t = Instant::now();
-        let mut s = DiagramSession::from_drawio(linked.as_bytes()).unwrap();
-        open_v.push(ms(t));
+    let named = |action: &str| format!("{name} {action}");
+    for _ in 0..rounds(7) {
+        let open = || DiagramSession::from_drawio(linked.as_bytes()).unwrap();
+        let (mut s, ms) = timed(&named("open"), open);
+        open_v.push(ms);
         let id = s.pages()[0].nodes[1000].id;
-        let t = Instant::now();
-        for _ in 0..100 {
-            s.move_node(0, id, 1.0, 0.5).unwrap();
-        }
-        move_v.push(ms(t));
+        let ((), ms) = timed(&named("move100"), || {
+            for _ in 0..100 {
+                s.move_node(0, id, 1.0, 0.5).unwrap();
+            }
+        });
+        move_v.push(ms);
         let all: Vec<u64> = s.pages()[0].nodes.iter().map(|n| n.id).collect();
-        let t = Instant::now();
-        for _ in 0..10 {
-            s.move_selection(0, &all, 1.0, 0.5).unwrap();
-        }
-        all_v.push(ms(t));
-        let t = Instant::now();
-        for _ in 0..5 {
-            let _ = s.pages()[0].lower().unwrap();
-        }
-        lower_v.push(ms(t) / 5.);
-        let t = Instant::now();
-        write_drawio(&s).unwrap();
-        save_v.push(ms(t));
+        let ((), ms) = timed(&named("moveall10"), || {
+            for _ in 0..10 {
+                s.move_selection(0, &all, 1.0, 0.5).unwrap();
+            }
+        });
+        all_v.push(ms);
+        let ((), ms) = timed(&named("frame"), || {
+            for _ in 0..5 {
+                let _ = s.pages()[0].lower().unwrap();
+            }
+        });
+        lower_v.push(ms / 5.);
+        let ((), ms) = timed(&named("save"), || drop(write_drawio(&s).unwrap()));
+        save_v.push(ms);
         last = Some(s);
     }
     println!("MOVED_{name}: {:016x}", result(&last.unwrap()));

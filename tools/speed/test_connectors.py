@@ -3,10 +3,12 @@
 """The verdict on times that a run of speed-connectors printed."""
 import unittest
 
+from count import collected
 from connectors import counts, moved_alike, rounds, verdict
 
 
-MORE = counts("".join(f"INSTRUCTIONS main {g} 1000\nINSTRUCTIONS branch {g} 1021\n" for g in ("PR42", "LINKED")))
+DRAG, EVERY, SAVE = "PR42 drag_conn100", "LINKED moveall10", "PR42[500] save_ms"
+MORE = counts("".join(f"INSTRUCTIONS main {a} 1000\nINSTRUCTIONS branch {a} 1021\n" for a in (DRAG, EVERY, SAVE)))
 
 
 def report(*runs, instructions=MORE):
@@ -36,23 +38,31 @@ class Verdict(unittest.TestCase):
 
     def test_slower_by_the_clock_alone(self):
         runs = [(0.19, 9.33, 3.15), (0.51, 10.68, 3.62)] * 2
-        self.assertEqual(times(*runs), ["PR42 drag_conn100", "LINKED moveall10", "PR42[500] save_ms"])
-        # The test of one of them takes more instructions, the other just not.
-        found = {"PR42": (1000, 1020), "LINKED": (1000, 1021)}
+        self.assertEqual(times(*runs), [DRAG, EVERY, SAVE])
+        # One of them takes more instructions, the others just not.
+        found = {DRAG: (1000, 1020), EVERY: (1000, 1021), SAVE: (1000, 900)}
         lines, slow, timed = report(*runs, instructions=found)
-        self.assertEqual(slow, ["LINKED moveall10"])
-        self.assertEqual(timed, ["PR42 drag_conn100", "PR42[500] save_ms"])
-        self.assertIn("| PR42 | 1,000 | 1,020 | +2.00% | +2% |", lines)
+        self.assertEqual(slow, [EVERY])
+        self.assertEqual(timed, [DRAG, SAVE])
+        self.assertIn(f"| {DRAG} | 0.19, 0.51; 0.19, 0.51 | +5% | 1,000 | 1,020 | +2.00% | +2% |", lines)
 
     def test_more_instructions_in_the_same_time(self):
-        found = {"PR42": (1000, 2000), "LINKED": (1000, 2000)}
+        found = {action: (1000, 2000) for action in (DRAG, EVERY, SAVE)}
         self.assertEqual(times(*[(5, 100, 100)] * 4, instructions=found), [])
 
-    def test_no_instructions_for_a_slow_action(self):
+    def test_an_action_that_was_not_counted(self):
+        for found in ({}, {DRAG: (1, 1), EVERY: (1, 1)}):
+            with self.assertRaises(ValueError):
+                times(*[(5, 100, 100)] * 4, instructions=found)
         with self.assertRaises(KeyError):
-            times(*[(5, 100, 100), (5, 100, 120)] * 2, instructions=counts(""))
-        with self.assertRaises(KeyError):
-            counts("INSTRUCTIONS main PR42 1000\n")
+            counts(f"INSTRUCTIONS main {DRAG} 1000\n")
+
+    def test_what_callgrind_says(self):
+        self.assertEqual(collected("==8== Events    : Ir\n==8== Collected : 7247606\n==8==\n"), 7247606)
+        # The function it looks for was not there, or was never entered.
+        for output in ("==8== Collected : 0\n", ""):
+            with self.assertRaises(ValueError):
+                collected(output)
 
     def test_other_places_are_named(self):
         self.assertIn(": the same as", moved_alike("MOVED_A: 1f\nMOVED_A: 1f\n")[0])
