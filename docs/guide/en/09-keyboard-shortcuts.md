@@ -86,6 +86,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Tab</kbd>, <kbd>Shift+Tab</kbd> | Go to the next or the previous row or cell |
 | <kbd>Ctrl+Enter</kbd> | Add a row below |
 | <kbd>Ctrl+D</kbd> | Copy the row to the place below it |
+| <kbd>Ctrl+V</kbd> | Paste a copied row below the selected one. In a cell, paste the copied text |
 | <kbd>Delete</kbd> | Delete the selected row. In a cell, clear the cell |
 
 ## In the File menu

@@ -1,6 +1,6 @@
 //! Labels are broken between words, never inside one, as in draw.io.
 #![cfg(feature = "bundled-fonts")]
-use rosoom_core::{Item, edit::DiagramSession};
+use rosoom_core::{Box2, Item, edit::DiagramSession};
 
 #[test]
 fn a_word_wider_than_its_shape_stays_whole() {
@@ -183,4 +183,45 @@ fn negative_spacing_does_not_cut_a_label() {
     let whole = ink(0);
     assert!(whole > 50, "{whole}");
     assert_eq!(ink(-10), whole);
+}
+
+#[test]
+fn a_long_name_in_a_cell_is_cut_at_the_cell() {
+    let cell = Box2::new(144., 70., 120., 30.);
+    for (name, align) in [
+        ("international_customer_reference", "left;spacingLeft=6"),
+        (
+            "the name of a field with far too many words for one small cell",
+            "left;spacingLeft=6",
+        ),
+        (
+            "المرجع الدولي الكامل لكل عميل في كل بلد وكل مدينة",
+            "right;spacingRight=6",
+        ),
+    ] {
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="w" value="{name}" style="shape=partialRectangle;connectable=0;top=0;left=0;bottom=0;right=0;overflow=hidden;whiteSpace=wrap;align={align};fillColor=none;fontSize=14;" vertex="1" parent="1"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell></root></mxGraphModel>"#,
+            cell.x, cell.y, cell.w, cell.h
+        );
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let editor = session.pages()[0].lower().unwrap();
+        let viewer = rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0);
+        for page in [editor, viewer] {
+            let text = page.items.iter().find_map(|i| match i {
+                Item::Text(t) => Some(t),
+                _ => None,
+            });
+            // Nothing is painted outside this box.
+            let b = text.expect("the label").clip_box();
+            assert!(
+                b.x >= cell.x
+                    && b.y >= cell.y
+                    && b.x + b.w <= cell.x + cell.w
+                    && b.y + b.h <= cell.y + cell.h,
+                "{name}: {b:?}"
+            );
+        }
+        let svg = rosoom_core::write::write_svg(&session, 0).unwrap();
+        assert!(svg.contains("clip-path"), "{name}");
+    }
 }

@@ -282,6 +282,139 @@ fn a_removed_row_closes_up_and_a_table_keeps_its_last_row() {
 }
 
 #[test]
+fn the_lines_of_a_deleted_row_go_with_it() {
+    let end = |id| Terminal::Node(id, rosoom_core::edit::Port::Floating);
+    let (mut s, a) = with_table(false);
+    let text = TableText {
+        title: "City",
+        rows: &ROWS[..2],
+        rtl: false,
+    };
+    let b = s.insert_table(0, 0, (460., 300.), &text).unwrap();
+    let [row, other] = [1, 2].map(|i| s.pages()[0].table_rows(a)[i]);
+    let to = s.pages()[0].table_rows(b)[0];
+    let cell = s.pages()[0].table_cells(row)[1];
+    for from in [row, cell, other] {
+        s.connect(0, 0, end(from), end(to), RouteKind::RightAngled, "")
+            .unwrap();
+    }
+    let kept = s.pages()[0].edges[2].id;
+    let before = s.pages()[0].clone();
+    s.remove_selection(0, &[row]).unwrap();
+    let p = &s.pages()[0];
+    assert_eq!(p.edges.iter().map(|e| e.id).collect::<Vec<_>>(), [kept]);
+    check_stack(p, a);
+    assert_eq!(reopened(&s).pages()[0].edges.len(), 1);
+    assert!(s.undo());
+    assert_eq!(s.pages()[0], before);
+    // Clearing a cell keeps the lines. Taking the last row, which stays, does not.
+    s.remove_selection(0, &[cell]).unwrap();
+    assert_eq!(s.pages()[0].edges.len(), 3);
+    let rows = s.pages()[0].table_rows(b);
+    s.remove_selection(0, &rows).unwrap();
+    assert_eq!(s.pages()[0].table_rows(b), [to]);
+    assert!(s.pages()[0].edges.is_empty());
+}
+
+/// What Copy and Paste bring from this selection.
+fn copied(s: &DiagramSession, ids: &[u64]) -> DiagramPage {
+    let xml = s.pages()[0].clipboard_xml(ids, None).unwrap();
+    let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    s.pages()[0].clone()
+}
+
+#[test]
+fn a_copied_row_is_pasted_below_the_selected_one() {
+    let (mut s, a) = with_table(false);
+    let text = TableText {
+        title: "City",
+        rows: &ROWS,
+        rtl: false,
+    };
+    let b = s.insert_table(0, 0, (460., 300.), &text).unwrap();
+    // The other table has its own columns.
+    let wide = node(&s.pages()[0], b).bounds;
+    s.resize_node(0, b, Box2 { w: 400., ..wide }).unwrap();
+    let key = s.pages()[0].table_rows(a)[0];
+    let copy = copied(&s, &[key]);
+    let rows = s.pages()[0].table_rows(b);
+    let before = s.pages()[0].clone();
+    let made = s.paste_in_table(0, rows[1], &copy).unwrap().unwrap();
+    let p = &s.pages()[0];
+    assert_eq!(p.table_rows(b), [rows[0], rows[1], made, rows[2]]);
+    assert_eq!(texts(p, b)[2], ["PK", "id", "integer"]);
+    check_stack(p, b);
+    let columns = |row| {
+        let cells = p.table_cells(row).into_iter();
+        cells
+            .map(|c| (node(p, c).bounds.x, node(p, c).bounds.w))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(columns(made), columns(rows[0]));
+    // The line below the key stays with the key.
+    assert!(node(p, made).source_style.contains("bottom=0;"));
+    let again = reopened(&s);
+    let q = &again.pages()[0];
+    let table = q.table_part(q.nodes.iter().find(|n| n.label == "City").unwrap().id);
+    assert_eq!(texts(q, table.unwrap().table), texts(p, b));
+    assert!(s.undo());
+    assert_eq!(s.pages()[0], before);
+    // With the table selected it comes last.
+    let made = s.paste_in_table(0, b, &copy).unwrap().unwrap();
+    assert_eq!(s.pages()[0].table_rows(b)[3], made);
+    // The text of a cell goes in the selected cell, and a shape beside the table.
+    let from = s.pages()[0].table_cells(key)[1];
+    let word = copied(&s, &[from]);
+    let cell = s.pages()[0].table_cells(rows[2])[1];
+    let count = s.pages()[0].nodes.len();
+    assert_eq!(s.paste_in_table(0, cell, &word).unwrap(), Some(cell));
+    assert_eq!(texts(&s.pages()[0], b)[2][1], "id");
+    assert_eq!(s.pages()[0].nodes.len(), count);
+    let whole = copied(&s, &[a]);
+    assert_eq!(s.paste_in_table(0, cell, &whole).unwrap(), None);
+    assert_eq!(s.pages()[0].nodes.len(), count);
+}
+
+#[test]
+fn a_row_is_copied_to_where_it_is_let_go() {
+    for (dy, place) in [(12., 2), (45., 3), (-6., 1), (-40., 0)] {
+        let (mut s, id) = with_table(false);
+        let rows = s.pages()[0].table_rows(id);
+        let copy = s.copy_table_row(0, rows[1], dy).unwrap();
+        let p = &s.pages()[0];
+        check_stack(p, id);
+        assert_eq!(
+            p.table_rows(id).iter().position(|r| *r == copy),
+            Some(place)
+        );
+        assert_eq!(texts(p, id)[place], ["", "name", "text"]);
+        assert!(s.undo());
+        assert_eq!(s.pages()[0].table_rows(id), rows);
+    }
+}
+
+#[test]
+fn a_table_alone_places_and_turns_its_rows() {
+    use rosoom_core::edit::Order;
+    let (mut s, id) = with_table(false);
+    let before = s.pages()[0].clone();
+    let row = before.table_rows(id)[0];
+    let cell = before.table_cells(row)[0];
+    for order in [Order::Front, Order::Forward, Order::Backward, Order::Back] {
+        assert!(!s.order_nodes(0, &[row], order).unwrap());
+        assert!(!s.order_nodes(0, &[cell], order).unwrap());
+    }
+    s.rotate_nodes(0, &[id], 30.).unwrap();
+    s.rotate_nodes(0, &[row], 30.).unwrap();
+    let b = node(&before, row).bounds;
+    s.resize_node(0, row, Box2 { x: b.x + 50., ..b }).unwrap();
+    assert_eq!(s.pages()[0], before);
+    // Not even an empty step: undo takes the table away.
+    assert!(s.undo());
+    assert!(s.pages()[0].nodes.is_empty());
+}
+
+#[test]
 fn a_dragged_row_takes_the_place_it_is_dropped_at() {
     let (mut s, id) = with_table(false);
     let rows = s.pages()[0].table_rows(id);
@@ -442,6 +575,12 @@ fn a_list_of_fields_keeps_its_rows_together() {
     s.add_table_row(0, rows[2], true, false).unwrap();
     assert_eq!(names(&s).len(), 3);
     assert_eq!(names(&s)[1], (String::new(), 152.));
+    // Its copy goes in the list too.
+    let copy = copied(&s, &[rows[1]]);
+    s.paste_in_table(0, rows[2], &copy).unwrap().unwrap();
+    assert_eq!(names(&s)[1], ("two".into(), 152.));
+    assert_eq!(names(&s).len(), 4);
+    assert!(s.undo());
     let b = node(&s.pages()[0], id).bounds;
     assert_eq!(b, Box2::new(100., 100., 140., 104.));
     s.resize_node(0, id, Box2 { w: 200., ..b }).unwrap();

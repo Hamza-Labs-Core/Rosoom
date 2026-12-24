@@ -119,7 +119,35 @@ fn is_lane(n: &DiagramNode) -> bool {
     crate::shapes::key(&n.source_style) == "swimlane"
 }
 
+fn is_row(n: &DiagramNode) -> bool {
+    style_value(&n.source_style, "shape") == Some("tableRow")
+}
+
+fn is_cell(n: &DiagramNode) -> bool {
+    style_value(&n.source_style, "shape") == Some("partialRectangle")
+}
+
+/// Lines meet the rows of a list only at the sides, which tells them from text.
+fn sideways(n: &DiagramNode) -> bool {
+    style_value(&n.source_style, "portConstraint") == Some("eastwest")
+}
+
 impl DiagramNode {
+    /// The line below the key and the line under its name are its own: a copy
+    /// goes without them.
+    fn plain(&mut self, row: bool) {
+        let mut style = self.source_style.to_string();
+        if row && style_value(&style, "bottom") == Some("1") {
+            set_style(&mut style, "bottom", Some("0"));
+        }
+        let font = style_value(&style, "fontStyle").and_then(|v| v.parse::<u8>().ok());
+        if font.is_some_and(|v| v & 4 != 0) {
+            set_style(&mut style, "fontStyle", Some("0"));
+            self.headline = false;
+        }
+        self.source_style = style.into();
+    }
+
     fn holds(&self) -> Holds {
         self.source_style.holds()
     }
@@ -216,6 +244,26 @@ impl DiagramPage {
         matches!(table.holds(), Holds::Table { .. })
             .then(|| part(table.id, Some(row.id), Some(id)))
             .flatten()
+    }
+
+    /// Is this a table, or part of one?
+    pub(super) fn in_table(&self, n: &DiagramNode) -> bool {
+        (n.group_id.is_some() || n.holds() != Holds::Loose) && self.table_part(n.id).is_some()
+    }
+
+    /// Is a row or a cell among these?
+    pub(super) fn has_part(&self, ids: &[u64]) -> bool {
+        self.nodes.iter().any(|n| n.holds() != Holds::Loose)
+            && ids
+                .iter()
+                .any(|id| self.table_part(*id).is_some_and(|p| p.row.is_some()))
+    }
+
+    /// Is a table or a list among these?
+    pub fn has_table(&self, ids: &HashSet<u64>) -> bool {
+        self.nodes.iter().any(|n| {
+            n.holds() != Holds::Loose && ids.contains(&n.id) && self.holds(n) != Holds::Loose
+        })
     }
 
     fn inside_by(&self, holder: u64, place: impl Fn(Box2) -> f32) -> Vec<u64> {
@@ -350,19 +398,25 @@ impl DiagramPage {
     fn spread(&self, table: u64, place: impl Fn(f32) -> f32) -> Result<Self> {
         let rows = self.table_rows(table);
         let cells: Vec<_> = rows.iter().flat_map(|&id| self.table_cells(id)).collect();
-        let changed = |id: &u64| {
-            let i = self.nodes.iter().position(|n| n.id == *id)?;
+        let parts = cells.iter().chain(&rows).chain([&table]).copied();
+        self.with_sides(parts, &cells, |_, b| (place(b.x), place(b.x + b.w)))
+    }
+
+    /// These parts of tables with another left and right side.
+    fn with_sides(
+        &self,
+        parts: impl Iterator<Item = u64>,
+        cells: &[u64],
+        sides: impl Fn(u64, Box2) -> (f32, f32),
+    ) -> Result<Self> {
+        let changed = |id: u64| {
+            let i = self.nodes.iter().position(|n| n.id == id)?;
             let b = self.nodes[i].bounds;
-            let x = place(b.x);
-            let next = Box2::new(x, b.y, place(b.x + b.w) - x, b.h);
+            let (x, end) = sides(id, b);
+            let next = Box2::new(x, b.y, end - x, b.h);
             (next != b).then_some((i, next))
         };
-        let next: Vec<_> = cells
-            .iter()
-            .chain(&rows)
-            .chain([&table])
-            .filter_map(changed)
-            .collect();
+        let next: Vec<_> = parts.filter_map(changed).collect();
         for &(_, b) in &next {
             validate_box(b)?;
         }
@@ -482,6 +536,77 @@ impl DiagramPage {
         .map(Some)
     }
 
+    /// This page with new rows at this place among the rows of the table. The
+    /// shapes in `added` are the rows with what is in them.
+    fn with_rows(
+        &self,
+        table: u64,
+        place: usize,
+        added: Vec<DiagramNode>,
+        new: &[u64],
+    ) -> Result<Self> {
+        let rows = self.table_rows(table);
+        let (first, before) = (*rows.first().context("no rows")?, place.checked_sub(1));
+        let next_to = before.and_then(|i| rows.get(i)).copied().unwrap_or(first);
+        let inside = self.below(vec![next_to]);
+        let mine = |n: &DiagramNode| n.id == next_to || inside.contains(&n.id);
+        let at = if before.is_some() {
+            self.nodes.iter().rposition(mine).map(|i| i + 1)
+        } else {
+            self.nodes.iter().position(mine)
+        };
+        let at = at.context("row")?;
+        let mut heights = Vec::new();
+        for &id in &rows {
+            heights.push((id, self.box_of(id)?.h));
+        }
+        let mut height = self.box_of(table)?.h;
+        for (i, id) in new.iter().enumerate() {
+            let row = added.iter().find(|n| n.id == *id).context("new row")?;
+            heights.insert(place + i, (*id, row.bounds.h));
+            height += row.bounds.h + self.row_gap(table);
+        }
+        let mut grown = self.clone();
+        grown.nodes.splice(at..at, added);
+        grown.stacked(table, self.box_of(first)?.y, &heights, height)
+    }
+
+    /// These loose rows in the table, with its columns.
+    fn joined(&self, table: u64, like: u64, place: usize, new: &[u64]) -> Result<Self> {
+        let mut inside = self.below(new.to_vec());
+        inside.extend(new);
+        let mut page = self.clone();
+        let (mut added, rest): (Vec<_>, Vec<_>) =
+            page.nodes.into_iter().partition(|n| inside.contains(&n.id));
+        page.nodes = rest;
+        for n in &mut added {
+            let row = new.contains(&n.id);
+            if row {
+                n.group_id = Some(table);
+            }
+            n.local_position = None;
+            if is_row(n) || is_cell(n) {
+                n.plain(row);
+            }
+        }
+        let page = page.with_rows(table, place, added, new)?;
+        let mut wanted = HashMap::new();
+        let mut cells = Vec::new();
+        let columns = page.table_cells(like);
+        for &row in new {
+            for (id, &column) in page.table_cells(row).into_iter().zip(&columns) {
+                wanted.insert(id, page.box_of(column)?);
+                cells.push(id);
+            }
+            wanted.insert(row, page.box_of(like)?);
+        }
+        let parts = cells.iter().chain(new).copied();
+        page.with_sides(parts, &cells, |id, b| {
+            let b = wanted.get(&id).copied().unwrap_or(b);
+            (b.x, b.x + b.w)
+        })
+    }
+
     /// Put the rows and what is in them in this order, also in the file.
     fn sort_rows(&mut self, rows: &[u64]) {
         let mut owner = HashMap::new();
@@ -598,6 +723,32 @@ impl DiagramSession {
         let like = part.row.or(rows.last().copied()).context("no rows")?;
         let place = rows.iter().position(|r| *r == like).context("no rows")?;
         let place = place + usize::from(below || part.row.is_none());
+        self.new_row(page, part.table, like, place, copy)
+    }
+
+    /// Copy a row to where it is let go, this much lower. Returns the copy.
+    pub fn copy_table_row(&mut self, page: usize, id: u64, dy: f32) -> Result<u64> {
+        let (p, part) = self.part_of(page, id)?;
+        let row = part.row.context("not a row")?;
+        let b = p.box_of(row)?;
+        let edge = if dy > 0. { b.y + b.h } else { b.y } + dy;
+        let mut place = 0;
+        // Unlike a row that moves, the first one keeps its place.
+        for id in p.table_rows(part.table) {
+            place += usize::from(p.box_of(id)?.center().1 < edge);
+        }
+        self.new_row(page, part.table, row, place, true)
+    }
+
+    fn new_row(
+        &mut self,
+        page: usize,
+        table: u64,
+        like: u64,
+        place: usize,
+        copy: bool,
+    ) -> Result<u64> {
+        let p = &self.pages[page];
         let cells = p.table_cells(like);
         let words = |id: &u64| p.node(*id).map_or(0, |n| n.label.len());
         let words = if copy {
@@ -609,6 +760,7 @@ impl DiagramSession {
         self.check_insert(page, layer, cells.len() + 1, words)?;
         let row = self.next_id;
         let mut next = row;
+        let is_list = p.node(table).is_some_and(|n| n.holds() == Holds::List);
         let mut added = Vec::new();
         for &id in [like].iter().chain(&cells) {
             let mut n = p.node(id).context("node not found")?.clone();
@@ -621,42 +773,83 @@ impl DiagramSession {
             if !copy {
                 n.wipe();
             }
-            let mut style = n.source_style.to_string();
-            // The line below the key and the line under its name are its own.
-            if id == like && style_value(&style, "bottom") == Some("1") {
-                set_style(&mut style, "bottom", Some("0"));
+            // Underlined rows of a list are static members, and stay so.
+            if !is_list {
+                n.plain(id == like);
             }
-            let font = style_value(&style, "fontStyle").and_then(|v| v.parse::<u8>().ok());
-            if font.is_some_and(|v| v & 4 != 0) {
-                set_style(&mut style, "fontStyle", Some("0"));
-                n.headline = false;
-            }
-            n.source_style = style.into();
             added.push(n);
         }
-        let mut grown = p.clone();
-        let inside = p.below(vec![like]);
-        let mine = |n: &DiagramNode| n.id == like || inside.contains(&n.id);
-        let at = if place > rows.iter().position(|r| *r == like).unwrap_or(0) {
-            p.nodes.iter().rposition(mine).map(|i| i + 1)
-        } else {
-            p.nodes.iter().position(mine)
-        };
-        let at = at.context("row")?;
-        grown.nodes.splice(at..at, added);
-        let top = p.box_of(rows[0])?.y;
-        let mut heights = Vec::new();
-        for &id in &rows {
-            heights.push((id, p.box_of(id)?.h));
-        }
-        let h = p.box_of(like)?.h;
-        heights.insert(place, (row, h));
-        let height = p.box_of(part.table)?.h + h + p.row_gap(part.table);
-        let grown = grown.stacked(part.table, top, &heights, height)?;
+        let grown = p.with_rows(table, place, added, &[row])?;
         self.checkpoint();
         self.next_id = next;
         self.pages[page] = grown;
         Ok(row)
+    }
+
+    /// Paste copied rows below the selected one, or at the end of the selected
+    /// table. Copied text goes in the selected cell. None when the copy does not
+    /// fit there: then it is a shape like any other. Returns what to select.
+    pub fn paste_in_table(
+        &mut self,
+        page: usize,
+        id: u64,
+        source: &DiagramPage,
+    ) -> Result<Option<u64>> {
+        let Some(p) = self.pages.get(page).filter(|p| p.table_part(id).is_some()) else {
+            return Ok(None);
+        };
+        let part = p.table_part(id).context("not in a table")?;
+        let rows = p.table_rows(part.table);
+        let Some(like) = part.row.or(rows.last().copied()) else {
+            return Ok(None);
+        };
+        let model = p.node(like).context("row")?;
+        let mut roots = source.nodes.iter().filter(|n| n.group_id.is_none());
+        let (Some(first), true) = (source.nodes.first(), source.edges.is_empty()) else {
+            return Ok(None);
+        };
+        let text = source.nodes.len() == 1 && (first.kind == NodeKind::TextBox || is_cell(first));
+        if part.cell.is_some() && text {
+            self.part_of(page, id)?;
+            let made = self.paste_page(page, model.layer, source, 0., 0.)?;
+            let nodes = &mut self.pages[page].nodes;
+            let at = nodes.iter().position(|n| made.contains(&n.id));
+            let words = nodes.remove(at.context("pasted text")?);
+            let cell = nodes.iter_mut().find(|n| n.id == id).context("cell")?;
+            cell.label = words.label;
+            cell.html_label = words.html_label;
+            cell.runs = words.runs;
+            cell.lost_formatting = words.lost_formatting;
+            cell.html_edited = true;
+            return Ok(Some(id));
+        }
+        let columns = p.table_cells(like).len();
+        let is_table = p.node(part.table).is_some_and(|n| n.holds() != Holds::List);
+        let fits = |n: &DiagramNode| {
+            if is_table {
+                is_row(n) && source.table_cells(n.id).len() == columns
+            } else {
+                !is_row(n)
+                    && (n.source_style == model.source_style || sideways(n) && sideways(model))
+            }
+        };
+        if !roots.all(fits) {
+            return Ok(None);
+        }
+        self.part_of(page, id)?;
+        let place = rows.iter().position(|r| *r == like).context("row")? + 1;
+        let (layer, to) = (model.layer, model.bounds);
+        let from = first.bounds;
+        let made = self.paste_page(page, layer, source, to.x - from.x, to.y - from.y)?;
+        let joined = self.pages[page].joined(part.table, like, place, &made);
+        match joined {
+            Ok(next) => self.pages[page] = next,
+            Err(e) => {
+                self.undo();
+                return Err(e);
+            }
+        }
+        Ok(made.last().copied())
     }
 
     /// Give a row another place among the rows. False when it is there already.
@@ -732,16 +925,27 @@ impl DiagramSession {
     }
 
     pub(super) fn resize_table(&mut self, page: usize, id: u64, b: Box2) -> Result<bool> {
-        let Some(next) = self.pages[page].table_resized(id, b)? else {
+        let old = &self.pages[page];
+        let Some(next) = old.table_resized(id, b)? else {
             return Ok(false);
         };
+        // A row has no place or width of its own.
+        if next
+            .nodes
+            .iter()
+            .map(|n| n.bounds)
+            .eq(old.nodes.iter().map(|n| n.bounds))
+        {
+            return Ok(true);
+        }
         self.checkpoint();
         self.pages[page] = next;
         Ok(true)
     }
 
-    /// Take a selection off the page. Rows close up behind a removed one, a
-    /// cell only loses its text, and a table keeps its last row, empty.
+    /// Take a selection off the page. Rows close up behind a removed one and
+    /// take their lines along: a loose end would point at the next row. A cell
+    /// only loses its text, and a table keeps its last row, empty.
     pub(super) fn remove_with_rows(&mut self, page: usize, ids: &[u64]) -> Result<bool> {
         let p = self.pages.get(page).context("page")?;
         if !p.nodes.iter().any(|n| n.holds() != Holds::Loose) {
@@ -750,6 +954,7 @@ impl DiagramSession {
         let chosen: HashSet<_> = ids.iter().copied().collect();
         let mut gone = Vec::new();
         let mut wiped = Vec::new();
+        let mut removed = Vec::new();
         let mut shorter: Vec<u64> = Vec::new();
         for &id in ids {
             match p.table_part(id) {
@@ -767,6 +972,7 @@ impl DiagramSession {
                         }
                         continue;
                     }
+                    removed.push(id);
                     let rows = p.table_rows(table);
                     let is_table = p.node(table).is_some_and(|n| n.holds() != Holds::List);
                     if is_table && rows[0] == id && rows.iter().all(|r| chosen.contains(r)) {
@@ -790,6 +996,16 @@ impl DiagramSession {
                 .is_none_or(|n| n.locked || !p.layers[n.layer].editable())
         };
         ensure!(!wiped.iter().any(locked), "node is locked");
+        let mut ends = p.below(removed.clone());
+        ends.extend(removed);
+        let mut lines = HashSet::new();
+        for e in &p.edges {
+            let on = |t: Option<(u64, Port)>| t.is_some_and(|(id, _)| ends.contains(&id));
+            if on(e.from_node) || on(e.to_node) {
+                ensure!(p.layers[e.layer].editable(), "a line is locked");
+                lines.insert(e.id);
+            }
+        }
         let mut plans = Vec::new();
         for table in shorter {
             let rows = p.table_rows(table);
@@ -812,12 +1028,13 @@ impl DiagramSession {
             .any(|n| wiped.contains(&n.id) && !n.label.is_empty());
         if !gone.is_empty() {
             self.take_away(page, &gone)?;
-        } else if texts {
+        } else if texts || !lines.is_empty() {
             self.checkpoint();
         } else {
             return Ok(true);
         }
         let p = &mut self.pages[page];
+        p.edges.retain(|e| !lines.contains(&e.id));
         for n in p.nodes.iter_mut().filter(|n| wiped.contains(&n.id)) {
             n.html_edited |= !n.label.is_empty();
             update_label(

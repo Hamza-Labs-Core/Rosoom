@@ -760,6 +760,7 @@ impl Editor {
         selection.can_flip = flips > 0;
         selection.can_turn = turns > 0;
         self.table_selection(&mut selection);
+        selection.has_table = selection.table > 0 || page.has_table(&selected);
         if members.len() > 1 {
             let first = members[0];
             selection.multiple = true;
@@ -1126,6 +1127,10 @@ impl Editor {
                     self.session.delete_edges(page, &self.chosen())?;
                 } else {
                     self.session.remove_selection(page, &self.cursor.nodes)?;
+                    // An empty cell is there to be written in.
+                    if self.in_cell() {
+                        return Ok(());
+                    }
                 }
                 self.cursor = Cursor::default();
             }
@@ -1268,6 +1273,9 @@ impl Editor {
         let n = self.node().context("select node")?;
         let id = n.id;
         let mut b = n.bounds;
+        if matches!(field, Field::X | Field::Y) && self.is_placed() {
+            return Ok(());
+        }
         if self.cursor.nodes.len() > 1 && matches!(field, Field::X | Field::Y) {
             let b = self
                 .active()
@@ -1563,6 +1571,9 @@ impl Editor {
                     if b != drag.bounds {
                         if drag.handle == (0., 0.) {
                             let delta = (b.x - drag.bounds.x, b.y - drag.bounds.y);
+                            if self.cursor.duplicate && self.drop_copy(delta.1)? {
+                                return Ok(());
+                            }
                             if self.cursor.duplicate {
                                 self.cursor.nodes = self.session.duplicate_selection(
                                     page,

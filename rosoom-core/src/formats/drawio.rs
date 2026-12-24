@@ -1037,9 +1037,11 @@ fn model(
     // The last cell of every table: its inner lines are painted after that one.
     let ruled = |n: &Node| {
         field(*n, "vertex") == Some("1")
-            && field(*n, "style").is_some_and(
-                |raw| matches!(Holds::of(raw), Holds::Table { rows, columns } if rows || columns),
-            )
+            && field(*n, "style").is_some_and(|raw| {
+                // Few files have tables. Only those pay for reading the style.
+                raw.contains("tableLayout")
+                    && matches!(Holds::of(raw), Holds::Table { rows, columns } if rows || columns)
+            })
     };
     let mut table_ends: HashMap<&str, &str> = HashMap::new();
     if cells.clone().any(|c| ruled(&c)) {
@@ -1082,7 +1084,9 @@ fn model(
         }
         let raw = field(c, "style").unwrap_or("");
         let mut st = shape_style(raw);
-        inherit(&mut st, c, &parents);
+        if raw.contains("=inherit") {
+            inherit(&mut st, c, &parents);
+        }
         let key = st
             .get("shape")
             .copied()
