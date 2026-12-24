@@ -701,7 +701,8 @@ fn several_changes_at_once_keep_the_rest_of_the_label() {
     let mut s = open(one);
     let edge = s.pages()[0].edges[0].id;
     s.set_label(0, edge, None, new.into(), None).unwrap();
-    assert_eq!(s.pages()[0].edges[0].html_label.as_deref(), Some(two));
+    let saved = write_drawio(&s).unwrap();
+    assert_eq!(saved.matches(&escaped(two)).count(), 1, "{saved}");
     assert!(!s.lost_label_formatting());
     // In a table: other words in one cell, and one more row in another.
     let cells = "<table><tr><td>A</td><td><ul><li>One</li></ul></td></tr></table>";
