@@ -658,11 +658,14 @@ fn grounds(
 
 /// The colours that a line can get, each with its luminance: the ones that change
 /// it least come first. A plain line gets the light ink or a gray, any other one
-/// a lighter tone of its own colour.
-type Tones = Vec<(Color, f32)>;
+/// a lighter tone of its own colour. The last part tells whether a tone is only
+/// for a page where the ones before it cannot be seen: too little is left of the
+/// colour.
+type Tones = Vec<(Color, f32, bool)>;
 fn tones(c: Color, look: Dark) -> Tones {
     let black = [0, 0, 0, 255];
     let mut all = vec![];
+    let mut kept = usize::MAX;
     if neutral(c) || c == look.ink {
         all.push(look.ink);
         let grays = (0..=255u8).map(|v| [v, v, v, 255]);
@@ -675,9 +678,14 @@ fn tones(c: Color, look: Dark) -> Tones {
         let c = over(c, look.paper);
         let steps = (0..=51u8).map(|step| over([255, 255, 255, step * 5], c));
         all.extend(steps);
+        if c[0] != c[1] || c[1] != c[2] {
+            // Up to 65% white.
+            kept = 34;
+        }
     }
     all.push(black);
-    all.into_iter().map(|c| (c, luminance(c))).collect()
+    let all = all.into_iter().enumerate();
+    all.map(|(i, c)| (c, luminance(c), i >= kept)).collect()
 }
 
 /// The colour for a line over these grounds. It keeps its own one when that can
@@ -708,7 +716,7 @@ fn line_color(
         .collect();
     let whole: f32 = grounds.iter().filter(|g| g.2).map(|g| g.1).sum();
     let mut best = (c, -1f32, 0f32);
-    for (tone, light) in known.entry(c).or_insert_with(|| tones(c, look)) {
+    for (tone, light, faded) in known.entry(c).or_insert_with(|| tones(c, look)) {
         let (mut page, mut worst) = (0f32, LINE_RATIO);
         for (under, long, is_page) in &grounds {
             let ratio = ratio(*light, *under);
@@ -718,7 +726,7 @@ fn line_color(
                 page += long;
             }
         }
-        if page > best.1 + 0.01 || page > best.1 - 0.01 && worst > best.2 + 0.001 {
+        if page > best.1 + 0.01 || page > best.1 - 0.01 && worst > best.2 + 0.001 && !*faded {
             best = (*tone, page, worst);
         }
         if page > whole - 0.01 && worst >= LINE_RATIO {
@@ -1853,12 +1861,16 @@ mod tests {
             if self.file_lines.contains(&c) {
                 return;
             }
-            // Some shapes leave no colour that is clear on all of them.
-            let possible = (0..=255u8).map(|v| [v, v, v, 255]).any(|gray| {
-                let mut pages = pages.iter().chain([&look.panel]);
-                pages.all(|under| ratio(gray, *under) >= 3.)
-                    && shapes.iter().all(|under| ratio(gray, *under) >= 2.2)
-            });
+            // Some shapes leave no colour that is clear on all of them. A line in
+            // a colour gets at most 65% white, so that it keeps some of it.
+            let plain = c == look.ink || c[0] == c[1] && c[1] == c[2];
+            let possible = (0..=if plain { 255u8 } else { 165 })
+                .map(|v| [v, v, v, 255])
+                .any(|gray| {
+                    let mut pages = pages.iter().chain([&look.panel]);
+                    pages.all(|under| ratio(gray, *under) >= 3.)
+                        && shapes.iter().all(|under| ratio(gray, *under) >= 2.2)
+                });
             for under in shapes.iter().filter(|_| possible) {
                 if ratio(c, *under) < 2. {
                     self.faults.push(format!("line {c:?} on a shape {under:?}"));
@@ -2390,6 +2402,29 @@ mod tests {
                 look,
             );
             assert_eq!(line_colors(&page), [[0, 0, 0, 255]]);
+        }
+    }
+
+    #[test]
+    fn a_line_in_a_color_keeps_its_hue_over_a_strong_shape() {
+        for shape in ["#FF9900", "#82B366", "#808080"] {
+            let style = format!("html=1;strokeColor=none;fillColor={shape};");
+            let cells = [
+                cell("shape", &style, 100, 0, 200, 300),
+                line("blue", "html=1;strokeColor=#1A237E;", 100),
+                line("red", "html=1;strokeColor=#B85450;", 200),
+            ]
+            .concat();
+            for look in looks() {
+                let lines = line_colors(&shown(&cells, look));
+                assert_eq!(lines.len(), 2);
+                for (c, strong) in lines.into_iter().zip([2, 0]) {
+                    assert!(contrast(c, look.paper) >= LINE_RATIO, "{c:?} over {shape}");
+                    for other in (0..3).filter(|i| *i != strong) {
+                        assert!(c[strong] >= c[other] + 30, "{c:?} over {shape}");
+                    }
+                }
+            }
         }
     }
 
