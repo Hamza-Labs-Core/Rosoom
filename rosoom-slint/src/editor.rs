@@ -56,7 +56,7 @@ mod unsaved;
 mod unsaved_copy;
 mod unshown;
 mod writing;
-pub use unsaved_copy::keep_unsaved_work_in;
+pub use unsaved_copy::{keep_last_copy, keep_unsaved_work_in};
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
@@ -254,6 +254,7 @@ struct Cursor {
     duplicate: bool,
 }
 
+#[derive(Clone)]
 struct PendingEdit {
     origin: (usize, u64),
     field: Field,
@@ -435,7 +436,8 @@ struct Editor {
     page: usize,
     cursor: Cursor,
     rendered: Option<Rendered>,
-    /// Absent only in unit tests, which then draw at once.
+    /// Absent only in unit tests, which then draw at once, and for a recovery copy, which
+    /// draws nothing.
     painter: Option<Rc<Painter>>,
     /// The letters of the label that is written on its shape.
     rows: writing::Rows,

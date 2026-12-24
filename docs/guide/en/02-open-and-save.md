@@ -93,9 +93,9 @@ When you close the window with changes that are not saved, Rosoom asks: “Save 
 
 ## Get unsaved work back
 
-While you work, Rosoom keeps a copy of what is not saved yet. It makes the copy when you pause for a few seconds, and at once when the computer shuts down or restarts, or when you sign out. Shutting down does not wait for a question.
+While you work, Rosoom keeps a copy of what is not saved yet. It makes the copy when you pause for a few seconds, and at once when the computer shuts down or restarts, or when you sign out. Shutting down does not wait for a question. What you are still typing in a label, a table cell or a field of the panel is in the copy too.
 
-The next time you start Rosoom without a file, or open the same file, it says **Unsaved work was found**, with the name of the file and the age of the copy.
+The next time you start Rosoom without a file, or open the same file, it says **Unsaved work was found**, with the name of the file, the age of the copy and the folder of the file.
 
 - **Restore** shows the work again as unsaved changes. Your file stays as it is until you save. If another program changed the file in the meantime, Rosoom asks before it replaces it.
 - **Later** keeps the copy. Rosoom asks again the next time.

@@ -199,7 +199,10 @@ fn run() -> Result<()> {
             // The window outlives the terminal the app was started from. A
             // snapshot is a command of the terminal, and stays with it.
             console::detach();
-            Ok(ui.run()?)
+            let run = ui.run();
+            rosoom_slint::keep_last_copy(&ui);
+            run?;
+            Ok(())
         }
         Start::Snapshot { file, output, dark } => snapshot(&file, output, dark),
     }

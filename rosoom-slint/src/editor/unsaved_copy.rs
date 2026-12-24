@@ -3,10 +3,13 @@
 //! computer stops, or the session ends. The next start offers them. The Kit keeps the files
 //! and makes them beside the window's thread; this says what is in them.
 use super::*;
-use maktab_kit::recovery::{self, About, Failure, Found, Kind, Made, Recovery, State as Edits};
+use maktab_kit::recovery::{
+    self, About, Failure, Found, Kind, Made, Recovered, Recovery, State as Edits,
+};
 use rosoom_core::recovery::{self as copy, Loss};
 use std::{
     collections::VecDeque,
+    hash::{DefaultHasher, Hash, Hasher},
     time::{Duration, Instant},
 };
 
@@ -21,6 +24,8 @@ const ROUND: Duration = Duration::from_secs(2);
 /// The diagram is cloned on the window's thread, so a copy waits for a pause in the work,
 /// but not for more than this many rounds.
 const ROUNDS_WITHOUT_PAUSE: u32 = 10;
+/// For the last copy, when the window ended by itself.
+const AT_THE_END: Duration = Duration::from_secs(10);
 
 thread_local! {
     static FOLDER: RefCell<Option<Option<PathBuf>>> = const { RefCell::new(None) };
@@ -31,6 +36,14 @@ thread_local! {
 /// gets no copies.
 pub fn keep_unsaved_work_in(folder: Option<PathBuf>) {
     FOLDER.set(Some(folder));
+}
+
+/// The window is gone. If it was closed, its work is saved or discarded. If it ended by
+/// itself, as when a desktop on Linux takes the display away, the work gets its last copy.
+pub fn keep_last_copy(ui: &EditorWindow) {
+    if !ui.invoke_keep_now(AT_THE_END.as_millis() as i64) {
+        tracing::warn!("the window ended without a copy of the last changes");
+    }
 }
 
 /// Something to tell once nothing else is said or asked.
@@ -56,6 +69,8 @@ pub(super) struct Copies {
     stamp: Option<String>,
     /// What the file has, and the copy that was restored has not.
     missing: Vec<Loss>,
+    /// The window was closed, and its changes are saved or discarded.
+    closed: bool,
 }
 
 impl Copies {
@@ -104,19 +119,18 @@ pub(super) fn install(
         let Ok(mut s) = shared.try_borrow_mut() else {
             return false;
         };
-        // An update has asked about the changes already.
-        if s.work_may_go(&ui) {
+        // An update has asked about the changes already, and so has a window that was closed.
+        if s.copies.closed || s.work_may_go(&ui) {
             return true;
         }
         drop(s);
         let start = Instant::now();
-        // What is typed and can be used belongs to the work.
-        if !ui.get_view_only() {
-            ui.invoke_flush_composition();
-        }
+        // What is typed belongs to the work. What cannot be used is missing.
+        let can_type = !ui.get_view_only() && !ui.get_update_installing();
+        let typed = !can_type || ui.invoke_flush_composition();
         let left = Duration::from_millis(left.try_into().unwrap_or_default());
         let left = left.saturating_sub(start.elapsed());
-        shared.borrow_mut().copy_now(&ui, left)
+        shared.borrow_mut().copy_now(&ui, left) && typed
     });
     let weak = ui.as_weak();
     let shared = state.clone();
@@ -174,7 +188,7 @@ fn look_at_copies(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
     if s.work_may_go(ui) {
         return;
     }
-    if s.session.is_dirty() {
+    if s.has_unsaved_work() {
         s.copy_after_pause(ui);
     } else {
         s.drop_needless_copy();
@@ -305,7 +319,7 @@ impl Editor {
         };
         let rtl = ui.get_rtl();
         ui.set_offer_name(found.name("").into());
-        ui.set_offer_when(recovery::ago(found.when, rtl).into());
+        ui.set_offer_when(when_and_where(found, rtl).into());
         ui.set_offer_note(copy::message(&losses(found.lost.as_deref()), rtl).into());
         true
     }
@@ -323,6 +337,48 @@ impl Editor {
         copies.look_for(self.current_file.as_deref());
     }
 
+    /// A number for what is typed and not in the drawing yet, or 0 if nothing is: a label on
+    /// a connector or in a cell, the fields of the panel, and a picture being cropped.
+    fn typed_state(&self) -> u64 {
+        let (label, crop) = (self.unwritten(), self.crop_state());
+        if label.is_none() && crop.is_none() && self.pending.is_empty() {
+            return 0;
+        }
+        let mut hasher = DefaultHasher::new();
+        (self.page, label, crop).hash(&mut hasher);
+        for edit in &self.pending {
+            (edit.origin, edit.field as i32, edit.value.as_str()).hash(&mut hasher);
+        }
+        hasher.finish().max(1)
+    }
+
+    /// Something would be lost if the window went away now.
+    fn has_unsaved_work(&self) -> bool {
+        self.session.is_dirty() || self.typed_state() != 0
+    }
+
+    fn edits(&self) -> Edits {
+        (self.session.revision(), self.typed_state())
+    }
+
+    /// The diagram as it would be with what is typed. In the window that stays typed.
+    fn session_for_copy(&self) -> DiagramSession {
+        let session = self.session.without_history();
+        if self.typed_state() == 0 {
+            return session;
+        }
+        // Another editor puts it in, so that this one keeps its cursor and what it has drawn.
+        let mut other = Self::new(session, None, None, self.current_file.clone());
+        other.page = self.page;
+        other.cursor = self.cursor.clone();
+        other.pending.clone_from(&self.pending);
+        other.rtl = self.rtl;
+        if let Err(error) = other.flush() {
+            tracing::info!(%error, "something that is typed is not in the copy");
+        }
+        other.session.without_history()
+    }
+
     fn about_work(&self, ui: &EditorWindow) -> About {
         About {
             path: (self.current_file.as_deref()).and_then(|path| std::path::absolute(path).ok()),
@@ -333,7 +389,7 @@ impl Editor {
 
     /// Everything a copy needs, for another thread to write it.
     fn copy_maker(&self) -> impl FnOnce() -> std::result::Result<Made, String> + Send + use<> {
-        let session = self.session.without_history();
+        let session = self.session_for_copy();
         let mut lost = self.copies.missing.clone();
         if self.saving.formatting_lost(&session) {
             lost.push(Loss::Formatting);
@@ -359,13 +415,18 @@ impl Editor {
     }
 
     fn copy_after_pause(&mut self, ui: &EditorWindow) {
-        let edits = (self.session.revision(), 0);
+        let edits = self.edits();
         let Some(mut recovery) = self.copies.recovery.take() else {
             return;
         };
-        if let Some(failure) = recovery.failed().filter(|_| !self.copies.warned) {
-            self.copies.warned = true;
-            self.copies.notices.push_back(Notice::NoCopy(failure));
+        match recovery.failed() {
+            // One that fails after this is told again.
+            None => self.copies.warned = false,
+            Some(failure) if !self.copies.warned => {
+                self.copies.warned = true;
+                self.copies.notices.push_back(Notice::NoCopy(failure));
+            }
+            Some(_) => {}
         }
         if recovery.is_due(edits) {
             let put_off = match self.copies.seen {
@@ -386,13 +447,13 @@ impl Editor {
     /// The session ends. Whether nothing is missing in the copy when this returns, after no
     /// longer than `left`.
     fn copy_now(&mut self, ui: &EditorWindow, left: Duration) -> bool {
-        if self.work_may_go(ui) || !self.session.is_dirty() {
+        if self.work_may_go(ui) || !self.has_unsaved_work() {
             return true;
         }
         let Some(mut recovery) = self.copies.recovery.take() else {
             return false;
         };
-        let (edits, about) = ((self.session.revision(), 0), self.about_work(ui));
+        let (edits, about) = (self.edits(), self.about_work(ui));
         let kept = recovery.copy_now(edits, about, left, || self.copy_maker());
         tracing::info!(kept, "the session ends with unsaved work");
         self.copies.recovery = Some(recovery);
@@ -401,7 +462,7 @@ impl Editor {
 
     /// The work is saved, or undone to what is saved.
     pub(super) fn drop_needless_copy(&mut self) {
-        if self.session.is_dirty() {
+        if self.has_unsaved_work() {
             return;
         }
         if let Some(recovery) = self.copies.recovery.as_mut().filter(|r| r.is_kept()) {
@@ -421,6 +482,7 @@ impl Editor {
 
     /// The window is closed, and its changes are saved or discarded.
     pub(super) fn close_copies(&mut self) {
+        self.copies.closed = true;
         self.copies.timer.stop();
         self.drop_unsaved_copy();
     }
@@ -436,6 +498,30 @@ impl Editor {
     pub(super) fn missing(&self) -> &[Loss] {
         &self.copies.missing
     }
+}
+
+/// The age of a copy, and the folder of its file: files in two folders can have the same
+/// name.
+fn when_and_where(found: &Recovered, arabic: bool) -> String {
+    let ago = recovery::ago(found.when, arabic);
+    let path = found.about.path.as_deref();
+    let folder = path.and_then(Path::parent).map(Path::to_string_lossy);
+    // What could turn the text around it is left out.
+    let turns = |c: char| {
+        let marks = ['\u{61c}', '\u{200e}', '\u{200f}'];
+        let ranges = ['\u{202a}'..='\u{202e}', '\u{2066}'..='\u{2069}'];
+        c.is_control() || marks.contains(&c) || ranges.iter().any(|range| range.contains(&c))
+    };
+    let folder: String = folder
+        .iter()
+        .flat_map(|f| f.chars())
+        .filter(|c| !turns(*c))
+        .collect();
+    if folder.is_empty() {
+        return ago;
+    }
+    let word = if arabic { "المجلد" } else { "Folder" };
+    format!("{ago} · {word}: \u{2068}{folder}\u{2069}")
 }
 
 fn unread(rtl: bool) -> &'static str {

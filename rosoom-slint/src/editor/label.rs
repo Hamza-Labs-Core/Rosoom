@@ -403,6 +403,25 @@ impl Editor {
         true
     }
 
+    /// The label being written, if it is not in the drawing as it is: its line or cell, which
+    /// label of it, and the text.
+    pub(super) fn unwritten(&self) -> Option<(u64, Option<Option<u64>>, &str)> {
+        let t = self.cursor.typing.as_ref()?;
+        let page = self.active();
+        let there = match t.label {
+            _ if t.cell => {
+                let cell = page.nodes.iter().find(|n| n.id == t.edge);
+                cell.is_none_or(|n| n.label == t.text)
+            }
+            None => t.text.trim().is_empty(),
+            Some(label) => {
+                let edge = page.edges.iter().find(|e| e.id == t.edge);
+                edge.is_none_or(|e| e.label_text(label) == Some(t.text.as_str()))
+            }
+        };
+        (!there).then_some((t.edge, t.label, t.text.as_str()))
+    }
+
     /// Put the written label on the line. One that was emptied goes.
     pub(super) fn finish_typing(&mut self) -> Result<()> {
         let Some(t) = self.cursor.typing.take() else {

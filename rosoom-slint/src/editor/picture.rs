@@ -267,6 +267,13 @@ impl Editor {
         })
     }
 
+    /// The picture and its new part, for what tells one crop from another.
+    pub(super) fn crop_state(&self) -> Option<(u64, [u32; 4])> {
+        let crop = self.cursor.crop.filter(|_| self.crop_is_new())?;
+        let part = crop.part;
+        Some((crop.id, [part.x, part.y, part.w, part.h].map(f32::to_bits)))
+    }
+
     /// Show the picture being cropped, or nothing.
     pub(super) fn show_crop(&mut self, ui: &EditorWindow) {
         if let Some(crop) = &self.cursor.crop
