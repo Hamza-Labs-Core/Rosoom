@@ -2744,7 +2744,7 @@ export component EditorWindow inherits Window {
                                     if url.text == "" && url.preedit-text == "": Text {
                                         x: 8px; width: parent.width - 16px; height: 100%;
                                         text: root.rtl ? "عنوان الويب" : "Web address";
-                                        font-size: 13px; color: Tokens.ink-secondary; vertical-alignment: center; horizontal-alignment: left; overflow: elide; accessible-role: none;
+                                        font-size: 13px; color: Tokens.ink-body; vertical-alignment: center; horizontal-alignment: left; overflow: elide; accessible-role: none;
                                     }
                                     // An address is written from the left in every language.
                                     url := TextInput {
