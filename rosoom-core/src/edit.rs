@@ -3335,6 +3335,22 @@ fn resolve_connectors(
     only: Option<&HashSet<u64>>,
     with_labels: bool,
 ) -> Vec<ResolvedConnector> {
+    resolve_as_seen(dp, only, with_labels, None)
+}
+
+/// `resolve_connectors`, where one line of the page already goes to a folded
+/// shape. `own` is that line with the ends that it has in the file.
+fn resolve_as_seen(
+    dp: &DiagramPage,
+    only: Option<&HashSet<u64>>,
+    with_labels: bool,
+    own: Option<&DiagramEdge>,
+) -> Vec<ResolvedConnector> {
+    let own_of = |i: usize| {
+        let edge = &dp.edges[i];
+        own.filter(|own| own.id == edge.id).unwrap_or(edge)
+    };
+    let nodes = |e: &DiagramEdge| [e.from_node, e.to_node].map(|t| t.map(|(id, _)| id));
     let hidden = dp.hidden();
     let folded = dp.folded_lines(&hidden, only);
     let visible: Vec<(usize, &DiagramEdge)> = dp
@@ -3387,14 +3403,14 @@ fn resolve_connectors(
     let multi_inputs: Vec<crate::arrow::MultiEdgeInput> = visible
         .iter()
         .zip(&met)
-        .map(|((_, edge), (met, _))| crate::arrow::MultiEdgeInput {
+        .map(|(&(i, edge), (met, _))| crate::arrow::MultiEdgeInput {
             from: attach(met[0]),
             to: attach(met[1]),
             from_point: edge.from_point,
             to_point: edge.to_point,
             stroke: edge.stroke.clone(),
             // A line to a folded shape has its own place on the side already.
-            sleek: edge.sleek && !(edge.auto_route && folded.contains_key(&edge.id)),
+            sleek: edge.sleek && !(edge.auto_route && nodes(edge) != nodes(own_of(i))),
         })
         .collect();
     let resolved = crate::arrow::resolve_shared_endpoints(&multi_inputs);
@@ -3459,7 +3475,7 @@ fn resolve_connectors(
         stroke.end_inset = e_inset;
         // draw.io leaves room only where a line finds its own place. One to a
         // folded shape is drawn with other ends than it has.
-        let own = &dp.edges[own];
+        let own = own_of(own);
         for (end, space) in [
             (own.from_node, &mut stroke.start_space),
             (own.to_node, &mut stroke.end_space),

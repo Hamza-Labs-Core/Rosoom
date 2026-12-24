@@ -114,6 +114,18 @@ impl Hidden {
     }
 }
 
+/// Does an upright box meet a box that is turned around its middle?
+fn meets_turned(a: Box2, b: Box2, deg: f32) -> bool {
+    // Two boxes are apart if they are along the sides of one of them.
+    let apart = |a: Box2, b: Box2| {
+        let ((ax, ay), (bx, by)) = (a.center(), b.center());
+        (ax - bx).abs() >= (a.w + b.w) / 2. || (ay - by).abs() >= (a.h + b.h) / 2.
+    };
+    let (x, y) = rotate_point(a.center(), b.center(), -deg);
+    let turned = rotated_aabb(Box2::new(x - a.w / 2., y - a.h / 2., a.w, a.h), -deg);
+    !apart(a, rotated_aabb(b, deg)) && !apart(turned, b)
+}
+
 impl DiagramPage {
     pub(crate) fn hidden(&self) -> Hidden {
         // Every move asks for this, and on most pages nothing is hidden.
@@ -344,13 +356,9 @@ impl DiagramPage {
         // A shape in front of the sign covers it, as it does the title.
         let covers = |n: &DiagramNode, at: Box2| {
             let filled = n.fill.is_some_and(|c| c[3] > 0);
-            let b = rotated_aabb(n.bounds, n.rotation_deg);
             (filled || n.picture.is_some() || n.cloud_style.is_some())
                 && seen(n)
-                && b.x < at.x + at.w
-                && at.x < b.x + b.w
-                && b.y < at.y + at.h
-                && at.y < b.y + b.h
+                && meets_turned(at, n.bounds, n.rotation_deg)
         };
         let mut signs = Vec::new();
         for (i, n) in self.nodes.iter().enumerate() {
@@ -645,6 +653,7 @@ impl DiagramNode {
             .filter(|_| titled)
             .map_or(b, |g| g.text_rect);
         let upright = titled && style_value(&self.source_style, "horizontal") == Some("0");
+        let rtl = label_rtl(self.rtl, &self.label);
         let name = super::route::name_in(self, title);
         let (x, y) = name.center();
         let (x, y) = (x - size / 2., y - size / 2.);
@@ -662,7 +671,7 @@ impl DiagramNode {
             ]
         } else {
             let below = (x, title.y + title.h + GAP);
-            if label_rtl(self.rtl, &self.label) {
+            if rtl {
                 vec![right, left, below]
             } else {
                 vec![left, right, below]
@@ -676,12 +685,14 @@ impl DiagramNode {
         };
         // The name fills it: over the end of the name, never over what is beside
         // the container.
-        let end = if label_rtl(self.rtl, &self.label) {
-            b.x + 2.
+        let over = if upright {
+            // The name runs up, so a name from right to left ends below.
+            let end = if rtl { b.y + b.h - 2. - size } else { b.y + 2. };
+            (x.min(b.x + b.w - 2. - size).max(b.x + 2.), end)
         } else {
-            b.x + b.w - 2. - size
+            let end = if rtl { b.x + 2. } else { b.x + b.w - 2. - size };
+            (end, b.center().1 - size / 2.)
         };
-        let over = (end, b.center().1 - size / 2.);
         let (x, y) = places.into_iter().find(fits).unwrap_or(over);
         let at = (x + size / 2., y + size / 2.);
         let (x, y) = if self.rotation_deg == 0. {
