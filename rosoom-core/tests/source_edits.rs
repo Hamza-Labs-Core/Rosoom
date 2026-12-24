@@ -510,10 +510,11 @@ fn direction_keeps_markup_and_safe_edits_preserve_links() -> anyhow::Result<()> 
     assert_eq!(reloaded.pages()[0].nodes[0].label, "A & B tail");
     assert!(!s.lost_label_formatting());
     s.set_node_label(0, id, "Replacement", None)?;
-    assert!(s.lost_label_formatting());
+    // The words of the link are gone, and so is the link.
     let saved = write_drawio(&s)?;
-    assert!(!saved.contains("https://example.org/Old"));
-    assert!(s.undo() && !s.lost_label_formatting());
+    assert!(!saved.contains("https://example.org/Old") && !s.lost_label_formatting());
+    assert!(s.undo());
+    assert!(write_drawio(&s)?.contains("https://example.org/Old"));
     Ok(())
 }
 

@@ -311,6 +311,12 @@ impl Editor {
         let Some(e) = page.edges.iter().find(|e| e.id == edge) else {
             return false;
         };
+        if label.is_some_and(|l| e.label_is_cut(l)) {
+            self.choose([edge]);
+            self.cursor.label = label;
+            self.cursor.refused = true;
+            return true;
+        }
         let at = match label {
             Some(label) => self.label_home(edge, label),
             None => page.label_point(edge, place),

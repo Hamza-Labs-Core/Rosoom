@@ -887,6 +887,80 @@ fn a_selected_line_is_not_marked_through_its_label() {
 }
 
 #[test]
+fn each_label_has_its_own_step_to_undo() {
+    let h = Hand::with_two();
+    let label = |x: f32, y: f32| {
+        h.click(x, y);
+        h.0.get_selection().label
+    };
+    h.click(220., 290.);
+    h.0.invoke_edit(Field::Label, "On".into());
+    h.0.invoke_edit(Field::Label, "One".into());
+    h.click(670., 290.);
+    h.0.invoke_edit(Field::Label, "Two".into());
+    h.0.invoke_command(Command::Undo);
+    assert_eq!((&*label(670., 290.), &*label(220., 290.)), ("B", "One"));
+    h.0.invoke_command(Command::Undo);
+    assert_eq!((&*label(670., 290.), &*label(220., 290.)), ("B", "A"));
+
+    // A shape, then two labels of one connector.
+    let h = Hand::joined(Command::RouteStraight);
+    h.double(340., 290.);
+    h.keys("1");
+    h.key(Key::Return);
+    h.double(560., 290.);
+    h.keys("2");
+    h.key(Key::Return);
+    let labels = h.labels();
+    h.click(220., 290.);
+    h.0.invoke_edit(Field::Label, "One".into());
+    for (label, new) in labels.iter().zip(["first", "second"]) {
+        h.click(label.2.0, label.2.1);
+        assert_eq!(h.0.get_selection().label, label.0);
+        h.0.invoke_edit(Field::Label, new.into());
+    }
+    let words = || h.labels().into_iter().map(|l| l.0.to_string());
+    for expected in [["first", "2"], ["1", "2"]] {
+        h.0.invoke_command(Command::Undo);
+        assert_eq!(words().collect::<Vec<_>>(), expected);
+        assert!(h.saved().pages()[0].nodes.iter().any(|n| n.label == "One"));
+    }
+    h.0.invoke_command(Command::Undo);
+    assert!(h.saved().pages()[0].nodes.iter().any(|n| n.label == "A"));
+}
+
+#[test]
+fn a_label_that_is_too_long_to_be_read_is_not_changed() {
+    let value = format!("&lt;b&gt;Start&lt;/b&gt; {}END", "word ".repeat(1000));
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" value="{value}" style="html=1;" vertex="1" parent="1"><mxGeometry x="150" y="150" width="200" height="140" as="geometry"/></mxCell><mxCell id="e" value="{value}" style="html=1;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="150" y="500" as="sourcePoint"/><mxPoint x="600" y="500" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
+    );
+    let path = std::env::temp_dir().join(format!("rosoom-long-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    let refused = |what: &str| {
+        assert!(h.0.get_selection().long_label, "{what}");
+        assert!(
+            h.0.get_error().contains("too long"),
+            "{what}: {}",
+            h.0.get_error()
+        );
+        assert!(!h.0.get_dirty() && !h.0.get_typing_open(), "{what}");
+    };
+    h.click(250., 220.);
+    assert!(h.0.get_selection().node && h.0.get_error().is_empty());
+    h.0.invoke_edit(Field::Label, "Start".into());
+    refused("a shape");
+    h.click(375., 500.);
+    assert!(h.0.get_selection().edge && h.0.get_error().is_empty());
+    h.0.invoke_edit(Field::Label, "Start".into());
+    refused("a connector");
+    h.key("x");
+    refused("a key on a connector");
+}
+
+#[test]
 fn double_clicks_edit_a_label_or_add_another() {
     let h = Hand::joined(Command::RouteStraight);
     h.double(340., 290.);
