@@ -5,7 +5,7 @@ This directory defines the fixed `.drawio` benchmark suite used by the Linux CI 
 
 ## Contents
 
-- `fixtures/`: Self-contained `.drawio` files authored for this repository (MPL-2.0), covering basic shapes, connector routing styles, obstacle avoidance, parallel edges, line jumps, arrowheads, edge labels, gradients, shadows, glass/sketch effects, opacity, crisp thin lines, embedded data-URI images, Arabic RTL workflows, `light-dark` / adaptive colours, and entity tables as Rosoom writes them.
+- `fixtures/`: Self-contained `.drawio` files authored for this repository (MPL-2.0), covering basic shapes, connector routing styles, obstacle avoidance, parallel edges, line jumps, arrowheads, edge labels, gradients, shadows, glass/sketch effects, opacity, crisp thin lines, embedded data-URI images, Arabic RTL workflows, `light-dark` / adaptive colours, and entity tables and pools as Rosoom writes them.
 - `external.json`: Pinned URLs and SHA-256 digests for real-world diagrams from [`jgraph/drawio-diagrams`](https://github.com/jgraph/drawio-diagrams) (Apache-2.0). These files are fetched at test time and are never committed to this repository.
 - `docs/example.drawio` is also included in every comparison run.
 

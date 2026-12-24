@@ -955,6 +955,55 @@ fn entities(ar: bool) -> String {
     )
 }
 
+/// A process across three departments, with a step in each.
+fn process(ar: bool) -> String {
+    use rosoom_core::{
+        Box2,
+        edit::{DiagramSession, NodeKind, PoolText, Port},
+        write::write_drawio,
+    };
+    let (title, lanes, steps) = if ar {
+        (
+            "طلب جديد",
+            ["المبيعات", "المخزن", "الشحن"],
+            ["استلام الطلب", "تجهيز البضاعة", "التسليم"],
+        )
+    } else {
+        (
+            "New order",
+            ["Sales", "Stock", "Shipping"],
+            ["Take the order", "Pack the goods", "Deliver"],
+        )
+    };
+    let mut s = DiagramSession::new_blank(800., 480.).unwrap();
+    let text = PoolText {
+        title,
+        lanes: &lanes,
+        down: true,
+        rtl: ar,
+    };
+    s.insert_pool(0, 0, (80., 40.), &text).unwrap();
+    let mut last = None;
+    for (i, step) in steps.into_iter().enumerate() {
+        let i = i as f32;
+        let x = if ar { 500. - 180. * i } else { 160. + 180. * i };
+        let place = Box2::new(x, 107. + 120. * i, 140., 50.);
+        let id = s.add_node(0, NodeKind::RoundedRect, place, step).unwrap();
+        if let Some(from) = last {
+            let ends = ((from, Port::South), (id, Port::North));
+            s.add_edge(0, ends.0, ends.1, true, "").unwrap();
+        }
+        last = Some(id);
+    }
+    write_drawio(&s).unwrap()
+}
+
+#[test]
+#[ignore = "writes pools with lanes"]
+fn pools() {
+    write_diagrams("pools", process);
+}
+
 /// Filled and empty rings of "zero" ends, on the page and on a colored shape,
 /// and lines too short for both of their ends.
 fn line_ends(_: bool) -> String {
@@ -1048,6 +1097,25 @@ fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
                     &ui,
                     &dir.join(format!("editor-{locale}-{name}-rows-{theme}.png")),
                 );
+            }
+            if name == "pools" {
+                let shot = |part: &str| {
+                    let file = format!("editor-{locale}-{name}-{part}-{theme}.png");
+                    save(&ui, &dir.join(file));
+                };
+                // A step on its way to another lane, then the middle lane.
+                let x = if rtl { 570. } else { 230. };
+                ui.invoke_pointer(Gesture::Down, x, 132., false);
+                ui.invoke_pointer(Gesture::Drag, x, 240., false);
+                assert!(ui.get_landing().w > 0.);
+                shot("drag");
+                ui.invoke_pointer(Gesture::Cancel, x, 240., false);
+                for _ in 0..2 {
+                    ui.invoke_pointer(Gesture::Down, 400., 205., false);
+                    ui.invoke_pointer(Gesture::Up, 400., 205., false);
+                }
+                assert_eq!(ui.get_selection().table, 5);
+                shot("lane");
             }
             if name == "tables" {
                 use rosoom_slint::Command;

@@ -7,7 +7,7 @@ use rosoom_core::{
     edit::{DiagramSession, NodeKind},
     write,
 };
-use rosoom_slint::{Gesture, editor};
+use rosoom_slint::{EditorWindow, Gesture, editor};
 use slint::ComponentHandle;
 use std::time::Instant;
 
@@ -17,6 +17,72 @@ fn best(times: usize, mut run: impl FnMut() -> f64) -> f64 {
 
 fn ms(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1e3
+}
+
+/// Move six shapes of the row at this height, and take it back.
+fn moves(ui: &EditorWindow, top: f32) -> f64 {
+    // Another shape each time, far from the last one: a selected shape is
+    // so small here that its resize handles cover it. It goes half a
+    // column on, or the guides would pull it back into its place.
+    let mut column = 0;
+    let moved = best(6, || {
+        column += 7;
+        let left = column as f32 * 98. + 10.;
+        let (x, y) = (left + 35., top + 25.);
+        ui.invoke_pointer(Gesture::Down, x, y, false);
+        let before = ui.get_selection();
+        assert!(
+            before.node && (before.left - left).abs() < 1. && (before.top - top).abs() < 1.,
+            "pressed the shape at {left}, {top}, not {before:?}"
+        );
+        let start = Instant::now();
+        for i in 1..=20 {
+            ui.invoke_pointer(Gesture::Drag, x + i as f32 * 2.45, y, false);
+        }
+        ui.invoke_pointer(Gesture::Up, x + 49., y + 49., false);
+        let time = ms(start);
+        let after = ui.get_selection();
+        assert!(
+            (after.left - left).abs() > 5. && after.w == before.w && after.h == before.h,
+            "moved from {before:?} to {after:?}"
+        );
+        time
+    });
+    for _ in 0..6 {
+        ui.invoke_command(rosoom_slint::Command::Undo);
+    }
+    ui.invoke_command(rosoom_slint::Command::Select);
+    moved
+}
+
+/// A pool of ten lanes with 200 shapes in each. The first row is at 18.
+fn with_lanes() -> String {
+    let mut xml = String::from(
+        r#"<mxGraphModel pageWidth="5000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
+    );
+    let mut cell = |id: String, parent: &str, style: &str, [x, y, w, h]: [usize; 4]| {
+        xml.push_str(&format!(
+            r#"<mxCell id="{id}" value="Box" style="{style}" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+        ));
+    };
+    let pool = "swimlane;startSize=8;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
+    cell("p".into(), "1", pool, [0, 0, 4920, 3928]);
+    for lane in 0..10 {
+        let name = format!("l{lane}");
+        let place = [0, 8 + lane * 392, 4920, 392];
+        cell(
+            name.clone(),
+            "p",
+            "swimlane;startSize=8;horizontal=0;",
+            place,
+        );
+        for i in 0..200 {
+            let place = [i % 50 * 98 + 10, i / 50 * 98 + 10, 70, 50];
+            cell(format!("s{lane}-{i}"), &name, "rounded=0;", place);
+        }
+    }
+    xml.push_str("</root></mxGraphModel>");
+    xml
 }
 
 #[test]
@@ -59,38 +125,7 @@ fn everyday_actions_in_a_large_drawing() {
         });
         assert_eq!(ui.get_dark(), dark);
         println!("speed frame-{name} {frame:.3}");
-        // Another shape each time, far from the last one: a selected shape is
-        // so small here that its resize handles cover it. It goes half a
-        // column on, or the guides would pull it back into its place.
-        let mut column = 0;
-        let moved = best(6, || {
-            column += 7;
-            let (left, top) = (column as f32 * 98. + 10., 990.);
-            let (x, y) = (left + 35., top + 25.);
-            ui.invoke_pointer(Gesture::Down, x, y, false);
-            let before = ui.get_selection();
-            assert!(
-                before.node && (before.left - left).abs() < 1. && (before.top - top).abs() < 1.,
-                "pressed the shape at {left}, {top}, not {before:?}"
-            );
-            let start = Instant::now();
-            for i in 1..=20 {
-                ui.invoke_pointer(Gesture::Drag, x + i as f32 * 2.45, y, false);
-            }
-            ui.invoke_pointer(Gesture::Up, x + 49., y + 49., false);
-            let time = ms(start);
-            let after = ui.get_selection();
-            assert!(
-                (after.left - left).abs() > 5. && after.w == before.w && after.h == before.h,
-                "moved from {before:?} to {after:?}"
-            );
-            time
-        });
-        println!("speed move-{name} {moved:.3}");
-        for _ in 0..6 {
-            ui.invoke_command(rosoom_slint::Command::Undo);
-        }
-        ui.invoke_command(rosoom_slint::Command::Select);
+        println!("speed move-{name} {:.3}", moves(&ui, 990.));
     }
     let mut count = 0;
     let save = best(5, || {
@@ -103,5 +138,11 @@ fn everyday_actions_in_a_large_drawing() {
         time
     });
     println!("speed save {save:.3}");
+    drop(ui);
+    std::fs::write(&file, with_lanes()).unwrap();
+    let ui = editor(Some(&file)).unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+    ui.show().unwrap();
+    println!("speed move-lanes {:.3}", moves(&ui, 998.));
     std::fs::remove_dir_all(&dir).unwrap();
 }

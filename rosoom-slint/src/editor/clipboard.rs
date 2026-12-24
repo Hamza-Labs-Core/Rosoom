@@ -128,7 +128,7 @@ impl Editor {
                 let next = if self.in_cell() {
                     ids.first().copied()
                 } else if self.is_placed() {
-                    self.next_row()
+                    self.next_row().or_else(|| self.next_lane())
                 } else {
                     None
                 };
@@ -142,7 +142,7 @@ impl Editor {
             Command::Paste => {
                 let doc = copied_drawing(read_clipboard()?)?;
                 let source = &doc.pages()[0];
-                if self.paste_in_part(source)? {
+                if self.paste_in_part(source)? || self.paste_in_pool(source)? {
                     return Ok(());
                 }
                 let (x, y) = source
@@ -159,7 +159,11 @@ impl Editor {
                 )?
             }
             Command::Duplicate => {
-                if let Some(row) = self.duplicate_row()? {
+                let part = match self.duplicate_row()? {
+                    None => self.duplicate_lane()?,
+                    row => row,
+                };
+                if let Some(row) = part {
                     self.cursor = Cursor {
                         nodes: vec![row],
                         ..Default::default()
@@ -192,7 +196,7 @@ impl Editor {
             }
             Command::Cancel => {
                 clear_drag(ui);
-                if !self.give_up() && !self.leave_part() {
+                if !self.give_up() && !self.leave_part() && !self.leave_lane() {
                     self.cursor = Cursor::default();
                 }
                 return Ok(());

@@ -458,6 +458,20 @@ pub static LIBRARY: &[Entry] = &[
         preset: "rect",
     },
     Entry {
+        key: "pool",
+        group: "Containers",
+        en: "Horizontal lanes",
+        ar: "مسارات أفقية",
+        preset: "rect",
+    },
+    Entry {
+        key: "poolVertical",
+        group: "Containers",
+        en: "Vertical lanes",
+        ar: "مسارات رأسية",
+        preset: "rect",
+    },
+    Entry {
         key: "mxgraph.networks.server",
         group: "Network",
         en: "Server",
@@ -517,6 +531,7 @@ struct StyleData {
     border: edit::Border,
     pose: edit::Pose,
     holds: edit::table::Holds,
+    lanes: edit::lane::Lanes,
     titled: bool,
 }
 #[derive(Debug)]
@@ -534,6 +549,7 @@ impl From<String> for ShapeStyle {
             border: edit::Border::of(&raw),
             pose: edit::Pose::of(&raw),
             holds: edit::table::Holds::of(&raw),
+            lanes: edit::lane::Lanes::of(&raw),
             titled: titled(&raw),
             raw,
             ..Default::default()
@@ -566,6 +582,9 @@ impl ShapeStyle {
     }
     pub(crate) fn pose(&self) -> edit::Pose {
         self.0.pose
+    }
+    pub(crate) fn lanes(&self) -> edit::lane::Lanes {
+        self.0.lanes
     }
     pub(crate) fn holds(&self) -> edit::table::Holds {
         self.0.holds

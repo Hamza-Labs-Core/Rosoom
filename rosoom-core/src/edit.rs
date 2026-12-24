@@ -2034,8 +2034,30 @@ impl DiagramSession {
         validate_box(next)?;
         let mut movement = self.pages[page_idx].movement(pos, next)?;
         let bytes = movement.swap(&mut self.pages[page_idx]);
-        self.record(bytes, Some(Change::Move(page_idx, movement)));
+        self.moved(page_idx, movement, bytes);
         Ok(())
+    }
+
+    /// Remember a move. A shape that lands in a lane or frame that is painted
+    /// after it goes above that, or it could no longer be seen.
+    fn moved(&mut self, page: usize, mut movement: Movement, bytes: usize) {
+        let nodes = &self.pages[page].nodes;
+        let joined: Vec<_> = movement
+            .nodes
+            .iter()
+            .map(|(i, _, parent, _)| (&nodes[*i], *parent))
+            .filter(|(n, parent)| n.group_id.is_some() && n.group_id != *parent)
+            .map(|(n, _)| n.id)
+            .collect();
+        let raised = self.pages[page].raised(&joined);
+        let Some(order) = raised else {
+            self.record(bytes, Some(Change::Move(page, movement)));
+            return;
+        };
+        movement.swap(&mut self.pages[page]);
+        self.checkpoint();
+        movement.swap(&mut self.pages[page]);
+        self.pages[page].nodes = order;
     }
 
     /// Resize node `node_id` to `new_bounds`.
@@ -2048,7 +2070,9 @@ impl DiagramSession {
             .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         ensure!(!self.pages[page_idx].nodes[pos].locked, "node is locked");
-        if self.resize_table(page_idx, node_id, new_bounds)? {
+        if self.resize_table(page_idx, node_id, new_bounds)?
+            || self.resize_pool(page_idx, node_id, new_bounds)?
+        {
             return Ok(());
         }
         let page = &self.pages[page_idx];
@@ -2062,6 +2086,7 @@ impl DiagramSession {
         }
         node.bounds = new_bounds;
         self.pages[page_idx].settle(&[node_id]);
+        self.pages[page_idx].raise(&[node_id]);
         Ok(())
     }
 
@@ -2314,6 +2339,14 @@ impl DiagramSession {
         ensure!(positions.len() == ids.len(), "missing or locked node");
         self.checkpoint();
         let page = &mut self.pages[page_idx];
+        // A line can be in a lane that none of its shapes is in anymore.
+        let elsewhere: HashSet<_> = page
+            .edges
+            .iter()
+            .filter(|e| e.group_id.is_some_and(|id| ids.contains(&id)))
+            .filter(|e| e.joins_only(|id| !ids.contains(&id)))
+            .map(|e| e.id)
+            .collect();
         for edge in &mut page.edges {
             if ![edge.from_node, edge.to_node]
                 .iter()
@@ -2351,7 +2384,7 @@ impl DiagramSession {
             .collect();
         page.edges.retain_mut(|e| {
             while let Some(id) = e.group_id.filter(|id| ids.contains(id)) {
-                if !frames.contains(&id) {
+                if !frames.contains(&id) && !elsewhere.contains(&e.id) {
                     return false;
                 }
                 e.group_id = removed[&id];
@@ -2477,7 +2510,9 @@ impl DiagramSession {
             proposed.push((i, b));
         }
 
-        let page = self.pages[page_idx].translated(&proposed)?;
+        let mut page = self.pages[page_idx].translated(&proposed)?;
+        let moved: Vec<_> = proposed.iter().map(|(i, _)| page.nodes[*i].id).collect();
+        page.raise(&moved);
         self.checkpoint();
         self.pages[page_idx] = page;
         Ok(())
@@ -2725,14 +2760,10 @@ impl DiagramPage {
         self.nodes
             .iter()
             .filter(|n| {
-                let f = n.bounds;
-                !hidden.contains(&n.id)
+                n.layer == layer
+                    && n.takes(b)
+                    && !hidden.contains(&n.id)
                     && !excluded.contains(&n.id)
-                    && n.layer == layer
-                    && n.frame == Some(false)
-                    && (f.w > b.w || f.h > b.h)
-                    && f.contains(b.x, b.y)
-                    && f.contains(b.x + b.w, b.y + b.h)
             })
             .min_by(|a, b| (a.bounds.w * a.bounds.h).total_cmp(&(b.bounds.w * b.bounds.h)))
             .map(|n| n.id)
@@ -2811,7 +2842,7 @@ impl DiagramPage {
             && !self
                 .nodes
                 .iter()
-                .any(|n| n.frame.is_some() || n.group_id == Some(root.id))
+                .any(|n| n.takes_shapes() || n.group_id == Some(root.id))
         {
             delta.nodes.push((index, next, None, None));
             return Ok(delta);
@@ -2822,7 +2853,7 @@ impl DiagramPage {
         let children = self.below(vec![root.id]);
         let parent = if root
             .group_id
-            .is_some_and(|id| self.nodes.iter().any(|p| p.id == id && p.frame.is_none()))
+            .is_some_and(|id| self.nodes.iter().any(|p| p.id == id && !p.takes_shapes()))
         {
             root.group_id
         } else {
@@ -2873,6 +2904,18 @@ impl DiagramPage {
             HashMap::new()
         };
         let scene = (!places.is_empty()).then(|| Scene::new(self, &places));
+        let holders = delta
+            .nodes
+            .iter()
+            .any(|(i, _, parent, _)| self.nodes[*i].group_id != *parent)
+            .then(|| {
+                let mut holders = self.holders();
+                for (i, _, parent, _) in &delta.nodes {
+                    let n = &self.nodes[*i];
+                    holders.insert(n.id, (*parent, n.layer));
+                }
+                holders
+            });
         for (i, e) in self.edges.iter().enumerate() {
             let scene = scene.as_ref().filter(|_| e.auto_route);
             let joined = [e.group_id, e.from_node.map(|t| t.0), e.to_node.map(|t| t.0)]
@@ -2892,11 +2935,46 @@ impl DiagramPage {
                     updated.local_waypoints = None;
                 }
             }
+            if let Some(holders) = &holders {
+                updated.follow(moves, holders);
+            }
             if updated != *e {
                 delta.edges.push((i, updated));
             }
         }
         Ok(())
+    }
+
+    /// The shapes in another order, if one of these is painted before the lane or
+    /// frame that it is in.
+    fn raised(&self, ids: &[u64]) -> Option<Vec<DiagramNode>> {
+        let mut order: Option<Vec<DiagramNode>> = None;
+        for id in ids {
+            let nodes = order.as_ref().unwrap_or(&self.nodes);
+            let at = nodes.iter().position(|n| n.id == *id)?;
+            let Some(holder) = nodes[at].group_id else {
+                continue;
+            };
+            if !nodes[at..].iter().any(|n| n.id == holder && !n.group) {
+                continue;
+            }
+            let mut own = self.below(vec![*id]);
+            own.insert(*id);
+            let (up, mut rest): (Vec<_>, Vec<_>) =
+                nodes.iter().cloned().partition(|n| own.contains(&n.id));
+            let mut inside = self.below(vec![holder]);
+            inside.insert(holder);
+            let last = rest.iter().rposition(|n| inside.contains(&n.id))?;
+            rest.splice(last + 1..last + 1, up);
+            order = Some(rest);
+        }
+        order
+    }
+
+    fn raise(&mut self, ids: &[u64]) {
+        if let Some(order) = self.raised(ids) {
+            self.nodes = order;
+        }
     }
 
     /// Apply one coherent edit so selected frames and their descendants travel once.
@@ -2938,7 +3016,7 @@ impl DiagramPage {
             }
             // Resizing can place an ancestor entirely inside one of its descendants.
             if n.group_id
-                .is_some_and(|id| page.nodes.iter().any(|p| p.id == id && p.frame.is_none()))
+                .is_some_and(|id| page.nodes.iter().any(|p| p.id == id && !p.takes_shapes()))
             {
                 continue;
             }
@@ -2956,6 +3034,17 @@ impl DiagramPage {
         }
         for e in &mut page.edges {
             Self::translate_edge(e, &moves, &positions)?;
+        }
+        if page
+            .nodes
+            .iter()
+            .zip(&self.nodes)
+            .any(|(n, old)| n.group_id != old.group_id)
+        {
+            let holders = page.holders();
+            for e in &mut page.edges {
+                e.follow(&moves, &holders);
+            }
         }
         let moved: Vec<u64> = moves.into_keys().collect();
         page.settle(&moved);
@@ -4277,6 +4366,7 @@ mod tests {
 mod arrange;
 mod caption;
 mod connect;
+pub(crate) mod lane;
 mod look;
 mod next;
 mod photo;
@@ -4294,6 +4384,7 @@ pub(crate) use connect::{
 };
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
+pub use lane::{PoolPart, PoolText, new_pool_size};
 pub use look::{Look, Restyle};
 pub use next::Next;
 use route::Scene;

@@ -55,9 +55,10 @@ export struct Selection {
     picture:bool, cropped:bool, keeps-ratio:bool,
     // What the commands that arrange shapes can work on here.
     can-spread:bool, can-match:bool, can-flip:bool, can-turn:bool,
-    // 1 a table, 2 one of its rows, 3 a cell. A writable one takes typed text.
-    // A placed one is where its table puts it.
-    table:int, writable:bool, placed:bool, has-table:bool, can-add-row:bool, can-remove-row:bool, can-raise-row:bool, can-lower-row:bool,
+    // 1 a table, 2 one of its rows, 3 a cell, 4 a pool, 5 one of its lanes. A
+    // writable one takes typed text. A placed one is where its table or pool
+    // puts it. Sideways: the lanes lie side by side.
+    table:int, sideways:bool, writable:bool, placed:bool, has-table:bool, can-add-row:bool, can-remove-row:bool, can-raise-row:bool, can-lower-row:bool,
     letters:bool, font:string, text-size:string, bold:bool, italic:bool, underline:bool, aligns:bool, text-align:int, text-anchor:int
 }
 
@@ -180,14 +181,17 @@ component Inspector inherits Rectangle {
                     color: Tokens.ink; font-size:14px;
                 }
                 if !root.many: PropertyRow { caption:Tokens.rtl ? "النوع" : "Type";
-                    value:root.item.table > 0 ? (Tokens.rtl ? ["جدول","صف","خلية"][root.item.table - 1] : ["Table","Row","Cell"][root.item.table - 1]) : root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص","مجموعة"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text","Group"][root.item.kind]; }
+                    value:root.item.table > 0 ? (Tokens.rtl ? ["جدول","صف","خلية","مجموعة مسارات","مسار"][root.item.table - 1] : ["Table","Row","Cell","Pool","Lane"][root.item.table - 1]) : root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص","مجموعة"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text","Group"][root.item.kind]; }
                 if root.item.table > 0: Rectangle {
                     height: 28px;
                     for op[i] in [Command.row-add,Command.row-remove,Command.row-up,Command.row-down]: IconButton {
                         x: Tokens.rtl ? parent.width - 28px - i * 32px : i * 32px; size: 28px;
                         enabled: !root.frozen && [root.item.can-add-row,root.item.can-remove-row,root.item.can-raise-row,root.item.can-lower-row][i];
-                        icon: [DiagramIcons.row-add,DiagramIcons.row-remove,DiagramIcons.row-up,DiagramIcons.row-down][i];
-                        text: Tokens.rtl ? ["إضافة صف","حذف الصف","نقل الصف إلى الأعلى","نقل الصف إلى الأسفل"][i]
+                        icon: root.item.sideways ? [DiagramIcons.lane-add,DiagramIcons.lane-remove,DiagramIcons.lane-left,DiagramIcons.lane-right][i]
+                            : [DiagramIcons.row-add,DiagramIcons.row-remove,DiagramIcons.row-up,DiagramIcons.row-down][i];
+                        text: root.item.table > 3 ? (Tokens.rtl ? ["إضافة مسار","حذف المسار",root.item.sideways ? "نقل المسار إلى اليسار" : "نقل المسار إلى الأعلى",root.item.sideways ? "نقل المسار إلى اليمين" : "نقل المسار إلى الأسفل"][i]
+                                : ["Add lane","Remove lane",root.item.sideways ? "Move lane left" : "Move lane up",root.item.sideways ? "Move lane right" : "Move lane down"][i])
+                            : Tokens.rtl ? ["إضافة صف","حذف الصف","نقل الصف إلى الأعلى","نقل الصف إلى الأسفل"][i]
                             : ["Add row","Remove row","Move row up","Move row down"][i];
                         clicked => { root.command(op); }
                     }
@@ -292,7 +296,7 @@ component Inspector inherits Rectangle {
                         w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: root.item.mixed-width ? "" : "" + root.short(root.item.w); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                         h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: root.item.mixed-height ? "" : "" + root.short(root.item.h); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
-                    rot-entry := Entry { disabled-reason: root.item.has-table ? (Tokens.rtl ? "استخدم أزرار التدوير إلى اليسار أو اليمين للجدول كله. تبقى الصفوف مستقيمة فيه." : "Turn a whole table with Turn left and Turn right. Its rows stay straight.") : root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.has-table && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.has-table || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo ? root.commit() : false; } }
+                    rot-entry := Entry { disabled-reason: root.item.table > 3 ? (Tokens.rtl ? "استخدم أزرار التدوير إلى اليسار أو اليمين للمجموعة كلها. تبقى المسارات مستقيمة فيها." : "Turn a whole pool with Turn left and Turn right. Its lanes stay straight.") : root.item.has-table ? (Tokens.rtl ? "استخدم أزرار التدوير إلى اليسار أو اليمين للجدول كله. تبقى الصفوف مستقيمة فيه." : "Turn a whole table with Turn left and Turn right. Its rows stay straight.") : root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.has-table && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.has-table || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo ? root.commit() : false; } }
                     // Left and right are the page's, in both languages.
                     if root.item.node: Rectangle {
                         height: 28px;
@@ -630,6 +634,8 @@ export component EditorWindow inherits Window {
     in property <BoxView> guide-span;
     in property <BoxView> drag-box;
     in property <image> drag-art;
+    // The frame or lane that takes the dragged shape.
+    in property <BoxView> landing;
     // No guide is shown at a place that no page has.
     in property <float> guide-x:-1000000;
     in property <float> guide-y:-1000000;
@@ -1240,10 +1246,10 @@ export component EditorWindow inherits Window {
         { id: 53, ar: "زوايا الموصل المستديرة", en: "Rounded connector corners", keys: "" },
         { id: 54, ar: "قفز الموصل فوق الخطوط", en: "Connector line jumps", keys: "" },
         { id: 55, ar: "إعادة ضبط مسار الموصل", en: "Reset connector route", keys: "" },
-        { id: 80, ar: "إضافة صف إلى الجدول", en: "Add table row", keys: "Ctrl+Enter" },
-        { id: 81, ar: "حذف صف الجدول", en: "Remove table row", keys: "" },
-        { id: 82, ar: "نقل صف الجدول إلى الأعلى", en: "Move table row up", keys: "" },
-        { id: 83, ar: "نقل صف الجدول إلى الأسفل", en: "Move table row down", keys: "" },
+        { id: 80, ar: root.selection.table > 3 ? "إضافة مسار" : "إضافة صف إلى الجدول", en: root.selection.table > 3 ? "Add lane" : "Add table row", keys: "Ctrl+Enter" },
+        { id: 81, ar: root.selection.table > 3 ? "حذف المسار" : "حذف صف الجدول", en: root.selection.table > 3 ? "Remove lane" : "Remove table row", keys: "" },
+        { id: 82, ar: root.selection.table > 3 ? (root.selection.sideways ? "نقل المسار إلى اليسار" : "نقل المسار إلى الأعلى") : "نقل صف الجدول إلى الأعلى", en: root.selection.table > 3 ? (root.selection.sideways ? "Move lane left" : "Move lane up") : "Move table row up", keys: "" },
+        { id: 83, ar: root.selection.table > 3 ? (root.selection.sideways ? "نقل المسار إلى اليمين" : "نقل المسار إلى الأسفل") : "نقل صف الجدول إلى الأسفل", en: root.selection.table > 3 ? (root.selection.sideways ? "Move lane right" : "Move lane down") : "Move table row down", keys: "" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 48, ar: root.page-white ? "صفحة داكنة" : "صفحة بيضاء", en: root.page-white ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
@@ -2053,6 +2059,13 @@ export component EditorWindow inherits Window {
                                     for i in min(2500,ceil(self.width/self.step)): Rectangle { x: i * parent.step; width: 1px; background: root.page-dark && !root.page-own-look ? #ffffff14 : #0000000d; }
                                     for i in min(2500,ceil(self.height/self.step)): Rectangle { y: i * parent.step; height: 1px; background: root.page-dark && !root.page-own-look ? #ffffff14 : #0000000d; }
                                 }
+                            }
+                            if root.landing.w > 0: Rectangle {
+                                x:sheet.x + root.landing.left * root.scale * 1px;
+                                y:sheet.y + root.landing.top * root.scale * 1px;
+                                width:root.landing.w * root.scale * 1px;
+                                height:root.landing.h * root.scale * 1px;
+                                border-width:2px; border-color:Tokens.accent; background:Tokens.accent.with-alpha(0.08);
                             }
                             if root.drag-box.w > 0: Image {
                                 x:sheet.x + (root.drag-box.left - 4) * root.scale * 1px;
