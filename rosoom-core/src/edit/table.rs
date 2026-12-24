@@ -115,6 +115,10 @@ pub(crate) fn painted_lines(path: Path, color: Color, width: f32) -> Shape {
     }
 }
 
+fn is_lane(n: &DiagramNode) -> bool {
+    crate::shapes::key(&n.source_style) == "swimlane"
+}
+
 impl DiagramNode {
     fn holds(&self) -> Holds {
         self.source_style.holds()
@@ -187,15 +191,25 @@ impl DiagramPage {
         self.nodes.iter().find(|n| n.id == id)
     }
 
+    /// How this shape places what is in it. Lanes in a pool are not rows: each
+    /// holds shapes of its own, which stay where they are.
+    fn holds(&self, n: &DiagramNode) -> Holds {
+        let lane = |c: &DiagramNode| c.group_id == Some(n.id) && is_lane(c);
+        match n.holds() {
+            Holds::List if self.nodes.iter().any(lane) => Holds::Loose,
+            holds => holds,
+        }
+    }
+
     /// The table or list a shape belongs to.
     pub fn table_part(&self, id: u64) -> Option<TablePart> {
         let n = self.node(id)?;
         let part = |table, row, cell| Some(TablePart { table, row, cell });
-        if n.holds() != Holds::Loose {
+        if self.holds(n) != Holds::Loose {
             return part(id, None, None);
         }
         let row = self.node(n.group_id?)?;
-        if row.holds() != Holds::Loose {
+        if self.holds(row) != Holds::Loose {
             return part(row.id, Some(id), None);
         }
         let table = self.node(row.group_id?)?;
@@ -219,7 +233,7 @@ impl DiagramPage {
     }
     /// The rows of a table that a line can go to by keyboard, if it is one.
     pub fn linkable_rows(&self, id: u64) -> Vec<u64> {
-        match self.node(id).map(DiagramNode::holds) {
+        match self.node(id).map(|n| self.holds(n)) {
             Some(Holds::Table { .. } | Holds::List) => self.table_rows(id),
             _ => Vec::new(),
         }
@@ -234,7 +248,7 @@ impl DiagramPage {
         let holders: HashMap<_, _> = self
             .nodes
             .iter()
-            .filter(|n| n.holds() != Holds::Loose)
+            .filter(|n| n.holds() != Holds::Loose && self.holds(n) != Holds::Loose)
             .map(|n| (n.id, n.holds()))
             .collect();
         if holders.is_empty() {

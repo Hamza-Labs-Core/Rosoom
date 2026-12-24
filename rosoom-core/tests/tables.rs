@@ -454,6 +454,48 @@ fn a_list_of_fields_keeps_its_rows_together() {
 }
 
 #[test]
+fn the_lanes_of_a_pool_are_not_rows() {
+    let cell = |id: &str, parent: &str, style: &str, [x, y, w, h]: [i32; 4]| {
+        format!(
+            r#"<mxCell id="{id}" value="{id}" style="{style}" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+        )
+    };
+    let pool = "swimlane;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontal=1;startSize=20;horizontalStack=0;";
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}{}{}</root></mxGraphModel>"#,
+        cell("pool", "1", pool, [40, 40, 400, 220]),
+        cell(
+            "a",
+            "pool",
+            "swimlane;startSize=20;horizontal=0;",
+            [0, 20, 400, 100]
+        ),
+        cell(
+            "b",
+            "pool",
+            "swimlane;startSize=20;horizontal=0;",
+            [0, 120, 400, 100]
+        ),
+        cell("step", "a", "rounded=1;", [60, 30, 100, 40]),
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let id = |s: &DiagramSession, name: &str| {
+        let nodes = &s.pages()[0].nodes;
+        nodes.iter().find(|n| n.label == name).unwrap().id
+    };
+    let [pool, a, step] = ["pool", "a", "step"].map(|name| id(&s, name));
+    let p = &s.pages()[0];
+    assert!([pool, a, step].iter().all(|id| p.table_part(*id).is_none()));
+    assert!(p.table_insides().is_empty() && p.linkable_rows(pool).is_empty());
+    assert!(s.add_table_row(0, a, true, false).is_err());
+    // A taller lane leaves its shapes as they are.
+    let was = node(&s.pages()[0], step).bounds;
+    let b = node(&s.pages()[0], a).bounds;
+    s.resize_node(0, a, Box2 { h: 160., ..b }).unwrap();
+    assert_eq!(node(&s.pages()[0], step).bounds, was);
+}
+
+#[test]
 fn a_locked_table_does_not_change() {
     let (mut s, id) = with_table(false);
     let rows = s.pages()[0].table_rows(id);
