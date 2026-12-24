@@ -910,7 +910,7 @@ export component EditorWindow inherits Window {
     // The app menu of macOS. Without its own Quit, Slint adds one that ends the
     // app at once, whatever is unsaved.
     in property <bool> app-menu;
-    public function quit() { root.chrome("close"); }
+    public function ask-to-quit() { root.chrome("close"); }
     if root.app-menu: MenuBar {
         Menu {
             title: root.rtl ? "رسوم" : "Rosoom";
@@ -918,7 +918,7 @@ export component EditorWindow inherits Window {
             MenuItem { title: KitText.help; activated => { MaktabHelp.open(""); } }
             MenuSeparator {}
             // Asks about unsaved changes, like the close button.
-            MenuItem { title: root.rtl ? "إنهاء رسوم" : "Quit Rosoom"; role: quit; activated => { root.quit(); } }
+            MenuItem { title: root.rtl ? "إنهاء رسوم" : "Quit Rosoom"; role: quit; activated => { root.ask-to-quit(); } }
         }
     }
     in-out property <bool> rtl <=> Tokens.rtl;

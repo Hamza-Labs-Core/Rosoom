@@ -124,16 +124,16 @@ fn closing_saves_to_the_open_file_and_then_closes() {
     assert!(saved.contains("Box") && saved != PLAN);
 }
 
-/// Cmd+Q on macOS ends in `quit` of the app menu.
+/// Cmd+Q on macOS ends in `ask-to-quit` of the app menu.
 #[test]
 fn quitting_asks_like_the_close_button() {
     let ui = changed(None);
-    ui.invoke_quit();
+    ui.invoke_ask_to_quit();
     settle();
     assert!(ui.window().is_visible() && ui.get_confirm_close());
     press(&ui, "Keep editing");
     untouched(&ui, 1);
-    ui.invoke_quit();
+    ui.invoke_ask_to_quit();
     settle();
     press(&ui, "Discard changes");
     assert!(!ui.window().is_visible());
