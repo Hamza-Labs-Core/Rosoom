@@ -85,7 +85,7 @@ pub(crate) fn is_route(mark: &str, bends: &[Point]) -> bool {
 }
 
 /// Remove points that lie on a straight, level or upright run.
-fn corners(path: &[Point]) -> Vec<Point> {
+pub(super) fn corners(path: &[Point]) -> Vec<Point> {
     let mut out: Vec<Point> = Vec::with_capacity(path.len());
     for &p in path {
         if out.last().is_some_and(|q| same(*q, p)) {
@@ -1542,6 +1542,14 @@ impl DiagramEdge {
         self.sequence && path.len() < 4 && (fixed(self.from_node) || fixed(self.to_node))
     }
 
+    /// Forget the bends. A right-angled line finds its way from now on.
+    pub(crate) fn find_own_way(&mut self) {
+        self.waypoints.clear();
+        self.local_waypoints = None;
+        self.auto_route = self.right_angled();
+        self.segment &= !self.auto_route;
+    }
+
     /// Does Rosoom find a way around the shapes for it?
     pub fn finds_its_way(&self) -> bool {
         self.auto_route
@@ -1574,6 +1582,7 @@ impl DiagramEdge {
         self.auto_route = false;
         self.sequence = false;
         self.entity = false;
+        self.segment = false;
         self.curved = kind == RouteKind::Curved;
         self.orthogonal = kind == RouteKind::RightAngled && self.elbow_vertical.is_none();
         match kind {
@@ -1681,9 +1690,7 @@ impl DiagramSession {
     pub fn reset_route(&mut self, page: usize, id: u64) -> Result<bool> {
         let index = self.edge_index(page, id)?;
         let mut edge = self.pages[page].edges[index].clone();
-        edge.waypoints.clear();
-        edge.local_waypoints = None;
-        edge.auto_route = edge.right_angled();
+        edge.find_own_way();
         self.change_edge(page, id, edge)
     }
 

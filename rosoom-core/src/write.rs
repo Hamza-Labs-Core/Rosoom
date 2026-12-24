@@ -1029,8 +1029,13 @@ pub(crate) fn canonical_page(
             .font_size
             .unwrap_or(if edge.sleek { 14.0 } else { 12.0 });
         let mut edge_style = if edge.orthogonal {
+            let way = if edge.segment {
+                "segment"
+            } else {
+                "orthogonal"
+            };
             format!(
-                "edgeStyle=orthogonalEdgeStyle;html=0;strokeColor={stroke_color};strokeWidth={};fontSize={font_size};",
+                "edgeStyle={way}EdgeStyle;html=0;strokeColor={stroke_color};strokeWidth={};fontSize={font_size};",
                 edge.stroke.width
             )
         } else {
@@ -1071,6 +1076,14 @@ pub(crate) fn canonical_page(
             Some(true) => edge_style.push_str("rounded=1;"),
             Some(false) => edge_style.push_str("rounded=0;"),
             None => {}
+        }
+        for (key, size) in ["sourceJettySize", "targetJettySize"]
+            .iter()
+            .zip(edge.jetty)
+        {
+            if edge.orthogonal && size != crate::edit::JETTY {
+                edge_style.push_str(&format!("{key}={size};"));
+            }
         }
         if edge.auto_route {
             let mark = crate::edit::route_mark(&edge.waypoints);
