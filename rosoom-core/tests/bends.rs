@@ -211,10 +211,10 @@ fn partly_facing() -> [(Box2, Box2, bool); 4] {
         Box2::new(300., 300., 30., 300.),
     );
     [
-        (wide, Box2::new(660., 279., 100., 60.), true),
-        (wide, Box2::new(140., 279., 100., 60.), true),
-        (tall, Box2::new(279., 660., 60., 100.), false),
-        (tall, Box2::new(279., 140., 60., 100.), false),
+        (wide, Box2::new(660., 277., 100., 60.), true),
+        (wide, Box2::new(140., 277., 100., 60.), true),
+        (tall, Box2::new(277., 660., 60., 100.), false),
+        (tall, Box2::new(277., 140., 60., 100.), false),
     ]
 }
 
@@ -301,6 +301,31 @@ fn a_part_that_gets_level_with_its_neighbours_keeps_the_other_corners() {
     let (part, at) = *grips.iter().find(|(_, at)| at.1 == 20.).unwrap();
     assert!(s.bend(0, e, part, (at.0, 59.), 4., false).unwrap());
     let expected = [(160., 100.), (160., 60.), (560., 60.), (560., 300.)];
+    assert_eq!(corners(&s.pages()[0], e), expected);
+    assert_eq!(corners(&reopen(&s).pages()[0], e), expected);
+}
+
+#[test]
+fn a_part_that_gets_level_with_its_neighbours_leaves_the_last_leg() {
+    let points: String = [(200, 30), (200, 100), (300, 100), (300, 210)]
+        .map(|(x, y)| format!(r#"<mxPoint x="{x}" y="{y}"/>"#))
+        .concat();
+    let cell = |id: &str, [x, y, w, h]: [i32; 4]| {
+        format!(
+            r#"<mxCell id="{id}" style="html=0;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+        )
+    };
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}<mxCell id="e" style="edgeStyle=orthogonalEdgeStyle;html=0;" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"><Array as="points">{points}</Array></mxGeometry></mxCell></root></mxGraphModel>"#,
+        cell("a", [0, 0, 100, 60]),
+        cell("b", [400, 180, 100, 100])
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let e = s.pages()[0].edges[0].id;
+    let grips = s.pages()[0].grips(e);
+    let (part, at) = *grips.iter().find(|(_, at)| at.1 == 100.).unwrap();
+    assert!(s.bend(0, e, part, (at.0, 31.), 4., false).unwrap());
+    let expected = [(100., 30.), (300., 30.), (300., 210.), (400., 210.)];
     assert_eq!(corners(&s.pages()[0], e), expected);
     assert_eq!(corners(&reopen(&s).pages()[0], e), expected);
 }
