@@ -133,6 +133,7 @@ struct Source {
     /// What stands beside the diagram inside its page.
     beside: String,
     fields: Option<crate::placeholders::Fields>,
+    links: HashMap<String, String>,
     model: String,
     diagram_attrs: String,
     compressed: Option<String>,
@@ -410,6 +411,10 @@ impl Origin {
     pub(crate) fn fields(&self) -> Option<&crate::placeholders::Fields> {
         self.0.as_ref()?.fields.as_ref()
     }
+    /// The links of its cells, by the names of the cells in the editor.
+    pub(crate) fn links(&self) -> Option<&HashMap<String, String>> {
+        Some(&self.0.as_ref()?.links)
+    }
     pub(crate) fn contains_node(&self, id: u64) -> bool {
         self.0
             .as_ref()
@@ -437,6 +442,10 @@ impl Origin {
         Self(Some(Arc::new(Source {
             beside,
             fields: crate::placeholders::Fields::capture(model, |cell, _| {
+                let at = cell.range().start - model.range().start;
+                keys.get(&at).cloned()
+            }),
+            links: crate::edit::links::capture(model, |cell| {
                 let at = cell.range().start - model.range().start;
                 keys.get(&at).cloned()
             }),

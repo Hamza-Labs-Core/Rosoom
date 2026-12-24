@@ -896,6 +896,8 @@ impl UpdateHost for EditorWindow {
         }
     }
     fn flush_before_update(&self) -> bool {
+        // An idle print window makes room for the question.
+        crate::editor::print_window::dismiss(self);
         self.invoke_flush_composition()
     }
     fn set_installing(&self, installing: bool) {
@@ -932,7 +934,9 @@ impl UpdateHost for EditorWindow {
 pub(crate) struct HostGuards {
     pub(crate) current_file: Box<dyn Fn() -> Option<PathBuf>>,
     pub(crate) has_unsaved_changes: Box<dyn Fn() -> bool>,
-    pub(crate) is_dragging: Box<dyn Fn() -> bool>,
+    /// A shape is being dragged, or a job is on its way to the printer or a
+    /// PDF to its file: the update waits without a question.
+    pub(crate) is_busy: Box<dyn Fn() -> bool>,
 }
 
 /// An update waits for this window's answer.
@@ -1095,7 +1099,7 @@ impl<W: UpdateHost> UpdateRuntime<W> {
             return;
         };
         let waiting = asked_before && ui.has_open_dialog();
-        if waiting || (self.guards.is_dragging)() {
+        if waiting || (self.guards.is_busy)() {
             return;
         }
         // Half-typed text joins the diagram first. The name in a save dialog

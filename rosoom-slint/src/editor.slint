@@ -4,7 +4,8 @@
 import {
     IconShape, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
-    KitText, UpdateBanner, UpdatePhase, SaveDialog, SaveQuestion,
+    KitText, UpdateBanner, UpdatePhase, MailIcons,
+    PrintState, PrintRow, PrintRowKind, PrintPanel, SaveDialog, SaveQuestion,
     FileNames, UnsavedAnswer, UnsavedDialog, UnsavedOccasion,
     MaktabSettings, SettingsWindow, PageView, PageSample,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, CaretKeys, Field as TextField,
@@ -13,7 +14,7 @@ import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
 import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
-export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames }
+export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, PrintState, PrintRow, PrintRowKind }
 // The Settings and help windows of the Kit, and what fills them.
 export { CaretKeys, MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
@@ -1025,7 +1026,7 @@ export component EditorWindow inherits Window {
     public function open-dropped(path:string) { root.ask-open(path); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && root.provider < 0 && root.link-prompt == "" && !root.style-open && root.save-warning == "";
+        return !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && root.provider < 0 && root.link-prompt == "" && !root.style-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
     callback pick-picture();
@@ -1055,7 +1056,7 @@ export component EditorWindow inherits Window {
     function ask-open(dropped:string) {
         root.dropped-file = "";
         root.file-menu = false;
-        if root.design-open || root.templates-open || root.dialog-open || root.confirm-close || root.provider >= 0 || root.asking || !root.flush-composition() {return;}
+        if PrintState.open || root.design-open || root.templates-open || root.dialog-open || root.confirm-close || root.provider >= 0 || root.asking || !root.flush-composition() {return;}
         root.error = "";
         root.dropped-file = dropped;
         if root.dirty {
@@ -1111,6 +1112,8 @@ export component EditorWindow inherits Window {
     /// everything that is open in the window.
     public function ask-unsaved(updating: bool) {
         root.then-do = 0;
+        // The question must not end up under the print window.
+        if PrintState.open && !PrintState.printing && !PrintState.saving { PrintState.close(); }
         root.dialog-open = false;
         root.link-prompt = "";
         root.unlocking = false;
@@ -1168,14 +1171,17 @@ export component EditorWindow inherits Window {
     out property <bool> templates-open;
     private property <bool> file-menu;
     private property <int> file-row;
-    private property <[string]> file-names: root.rtl ? ["جديد من قالب","فتح","حفظ","حفظ باسم"] : ["New from template","Open","Save","Save as"];
-    private property <int> file-rows: root.view-only ? 2 : 4;
+    private property <[string]> file-names: root.rtl ? ["جديد من قالب","فتح","حفظ","حفظ باسم","طباعة"] : ["New from template","Open","Save","Save as","Print"];
+    private property <int> file-rows: root.view-only ? 3 : 5;
+    // A drawing that is only shown is not saved.
+    pure function file-item(row:int) -> int { return root.view-only && row == 2 ? 4 : row; }
     changed file-menu => { root.file-row = 0; }
     function choose-file(i:int) {
         if i == 0 { root.open-templates(); }
         else if i == 1 { root.open-document(); }
         else if i == 2 { root.file-menu = false; root.quick-save(false); }
-        else { root.file-menu = false; root.save-as(); }
+        else if i == 3 { root.file-menu = false; root.save-as(); }
+        else { root.request-print(); }
     }
     private property <int> template-group;
     private property <int> template-pending: -1;
@@ -1281,6 +1287,21 @@ export component EditorWindow inherits Window {
     out property <float> grid-spacing: 20;
     callback stage-edit(Field,string);
     callback flush() -> bool;
+    /// Open the print window over the drawing.
+    callback print();
+    /// What the last print or save as PDF did, until the drawing changes.
+    in-out property <string> told;
+    changed dirty => { root.told = ""; }
+    changed doc-name => { root.told = ""; }
+    function request-print() {
+        if root.templates-open || root.design-open || root.cloud-open || root.confirm-close || root.dialog-open || root.provider >= 0 || root.asking || root.then-do != 0 || root.save-warning != "" || root.update-installing || PrintState.open { return; }
+        if root.view-only || root.flush-composition() {
+            root.file-menu = false;
+            keys.focus();
+            root.told = "";
+            root.print();
+        }
+    }
     /// Say why nothing was saved after `flush` refused a value, and which field
     /// has it. `label` when it is none of the inspector's.
     callback refused-draft() -> Field;
@@ -1594,11 +1615,13 @@ export component EditorWindow inherits Window {
     public function toggle-rail() { root.rail-open = !root.rail-open; }
     public function toggle-inspector() { if !root.view-only && !root.update-installing && root.flush() { root.inspector-open = !root.inspector-open; } }
     public function focus-editor() {
+        // The drawing rests behind the print window.
+        if PrintState.open { return; }
         if root.save-warning != "" { save-dialog.take-focus(); }
         else if !root.update-installing && !root.confirm-close { keys.focus(); }
     }
     public function focus-update-banner() -> bool {
-        if !update-banner.shown || root.save-warning != "" || root.dialog-open || root.confirm-close || root.update-installing || root.has-inline-focus || root.has-composition { return false; }
+        if PrintState.open || !update-banner.shown || root.save-warning != "" || root.dialog-open || root.confirm-close || root.update-installing || root.has-inline-focus || root.has-composition { return false; }
         banner-scope.focus();
         return true;
     }
@@ -1652,6 +1675,7 @@ export component EditorWindow inherits Window {
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة (.drawio / .svg / .png)", en: "Export a copy (.drawio / .svg / .png)", keys: "" },
+        { id: 200, ar: "طباعة أو حفظ بصيغة PDF…", en: "Print or save as PDF…", keys: "Ctrl+P" },
         { id: 2, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 3, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
         { id: 4, ar: "أداة التحديد", en: "Select tool", keys: "V" },
@@ -1748,7 +1772,7 @@ export component EditorWindow inherits Window {
     }
     public function open-palette() {
         if root.templates-open {search.focus();return;}
-        if !root.design-open && !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing { titlebar.open-palette(); }
+        if !root.design-open && !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing && !PrintState.open { titlebar.open-palette(); }
     }
     function palette-run(id: int) {
         if root.update-installing {
@@ -1823,6 +1847,7 @@ export component EditorWindow inherits Window {
         else if id == 38 { root.open-design(true); }
         else if id == 39 { root.open-about(); }
         else if id == 40 { root.open-document(); }
+        else if id == 200 { root.request-print(); }
     }
     // This runs after the switch itself, so a zoom set together with the page
     // would be lost. The page named here keeps it, once.
@@ -1925,7 +1950,7 @@ export component EditorWindow inherits Window {
             focus-on-click: false;
             capture-key-pressed(e) => {
                 // The question about unsaved changes takes every key itself.
-                if root.update-installing || root.confirm-close {
+                if root.update-installing || PrintState.open || root.confirm-close {
                     return reject;
                 }
                 if root.style-open {
@@ -1945,10 +1970,11 @@ export component EditorWindow inherits Window {
                     if e.text == Key.Escape {root.file-menu = false;}
                     else if e.text == Key.DownArrow {root.file-row = mod(root.file-row + 1,root.file-rows);}
                     else if e.text == Key.UpArrow {root.file-row = mod(root.file-row + root.file-rows - 1,root.file-rows);}
-                    else if e.text == Key.Return {root.choose-file(root.file-row);}
+                    else if e.text == Key.Return {root.choose-file(root.file-item(root.file-row));}
                     else if e.text == "n" {root.choose-file(0);}
                     else if e.text == "o" || e.text == "O" {root.open-document();}
                     else if (e.text == "s" || e.text == "S" || e.text == "س") && !root.view-only {root.choose-file(e.modifiers.shift ? 3 : 2);}
+                    else if e.text == "p" || e.text == "P" {root.choose-file(4);}
                     return accept;
                 }
                 if root.templates-open && !root.dialog-open {
@@ -1973,6 +1999,7 @@ export component EditorWindow inherits Window {
                 }
                 if e.modifiers.control && (e.text == "n" || e.text == "N") {root.open-templates();return accept;}
                 if e.modifiers.control && (e.text == "o" || e.text == "O") {root.open-document();return accept;}
+                if e.modifiers.control && (e.text == "p" || e.text == "P" || e.text == "ح") {root.request-print();return accept;}
 
                 if root.design-open {
                     if e.text == Key.Escape {root.close-design();}
@@ -1996,7 +2023,7 @@ export component EditorWindow inherits Window {
                 return reject;
             }
             key-pressed(e) => {
-                if root.templates-open || root.cloud-open || root.update-installing || root.confirm-close || root.dialog-open || root.asking || root.has-inline-focus || root.has-composition {
+                if PrintState.open || root.templates-open || root.cloud-open || root.update-installing || root.confirm-close || root.dialog-open || root.asking || root.has-inline-focus || root.has-composition {
                     return reject;
                 }
                 if e.text == Key.F6 && !e.modifiers.control && !e.modifiers.alt {
@@ -2020,9 +2047,9 @@ export component EditorWindow inherits Window {
                 unsaved: root.dirty;
                 maximized: root.maximized;
                 installed: root.installed;
-                commands: root.templates-open || root.confirm-close || root.dialog-open || root.asking || root.save-warning != "" || root.update-installing ? [] : root.palette;
+                commands: PrintState.open || root.templates-open || root.confirm-close || root.dialog-open || root.asking || root.save-warning != "" || root.update-installing ? [] : root.palette;
                 chrome(action) => { root.chrome(action); }
-                save => { if !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing { root.file-menu = !root.file-menu; } }
+                save => { if !PrintState.open && !root.confirm-close && !root.dialog-open && !root.asking && !root.update-installing { root.file-menu = !root.file-menu; } }
                 launch(i) => { if !root.update-installing { root.launch(i); } }
                 command(id) => { root.palette-run(id); }
                 filter(items, query) => { return root.filter-commands(items, query); }
@@ -2312,6 +2339,7 @@ export component EditorWindow inherits Window {
                                 text:root.page-white ? (root.rtl ? "صفحة داكنة" : "Dark page") : root.rtl ? "صفحة بيضاء" : "White page";
                                 clicked => {root.toggle-page-color();}
                             }
+                            IconButton { icon:MailIcons.print; text:root.rtl ? "طباعة" : "Print"; enabled:!root.update-installing; clicked => {root.request-print();} }
                             IconButton { icon:DiagramIcons.open; text:root.rtl ? "فتح" : "Open"; enabled:!root.update-installing; clicked => {root.open-document();} }
                         }
                         if !root.view-only: FlexboxLayout {
@@ -2350,6 +2378,7 @@ export component EditorWindow inherits Window {
                             IconButton { icon:AppIcons.inspector; text:root.rtl ? "الخصائص" : "Inspector"; clicked => {root.toggle-inspector();} }
                             Rectangle { horizontal-stretch:1; }
                             IconButton { icon:DiagramIcons.guides; text:root.rtl ? "محاذاة ذكية" : "Smart guides"; checked:root.guides; clicked => { root.guides = !root.guides; } }
+                            IconButton { icon:MailIcons.print; text:root.rtl ? "طباعة" : "Print"; enabled:!root.update-installing; clicked => {root.request-print();} }
                             IconButton { icon:AppIcons.export; text:root.rtl ? "تصدير" : "Export"; clicked => {keys.focus();root.file-dialog(true);} }
                         }
                     }
@@ -3055,7 +3084,7 @@ export component EditorWindow inherits Window {
                             }
                             Rectangle { horizontal-stretch: 1; }
                             if root.view-only && root.unshown != "": Text { color:Tokens.ink-body; font-size:11.5px; overflow:elide; text:root.rtl ? root.unshown-ar : root.unshown; }
-                            Text { color:Tokens.ink-body; font-size:11.5px; text:root.view-only ? (root.partial-preview ? (root.rtl ? "معاينة جزئية بسبب تعقيد الرسم" : "Partial preview: this drawing is very complex") : "") : root.dirty ? (root.rtl ? "تغييرات غير محفوظة" : "Unsaved changes") : (root.rtl ? "محفوظ على جهازك" : "Saved locally"); }
+                            Text { color:Tokens.ink-body; font-size:11.5px; text:root.told != "" ? root.told : root.view-only ? (root.partial-preview ? (root.rtl ? "معاينة جزئية بسبب تعقيد الرسم" : "Partial preview: this drawing is very complex") : "") : root.dirty ? (root.rtl ? "تغييرات غير محفوظة" : "Unsaved changes") : (root.rtl ? "محفوظ على جهازك" : "Saved locally"); }
                         }
                     }
                 }
@@ -3118,8 +3147,8 @@ export component EditorWindow inherits Window {
                     background:Tokens.popover; border-width:1px; border-color:Tokens.border-control; border-radius:10px;
                     for i in root.file-rows: MenuRow {
                         x:8px; y:8px + i * 32px; width:parent.width - 16px;
-                        label:root.file-names[i]; shortcut:["Ctrl+N","Ctrl+O","Ctrl+S","Ctrl+Shift+S"][i]; active:root.file-row == i;
-                        pointed => {root.file-row=i;} clicked => {root.choose-file(i);}
+                        label:root.file-names[root.file-item(i)]; shortcut:["Ctrl+N","Ctrl+O","Ctrl+S","Ctrl+Shift+S","Ctrl+P"][root.file-item(i)]; active:root.file-row == i;
+                        pointed => {root.file-row=i;} clicked => {root.choose-file(root.file-item(i));}
                     }
                 }
             }
@@ -3454,6 +3483,12 @@ export component EditorWindow inherits Window {
                         }
                     }
                 }
+            }
+            // Over the drawing and under the title bar, which still moves the window.
+            if PrintState.open: PrintPanel {
+                y: Tokens.titlebar-height;
+                width: parent.width;
+                height: parent.height - self.y;
             }
             unsaved := UnsavedDialog {
                 open <=> root.confirm-close;
