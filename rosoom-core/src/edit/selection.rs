@@ -15,8 +15,10 @@ impl DiagramEdge {
 }
 
 impl DiagramPage {
+    /// What can be selected at once. The rows and cells of a table go with it.
     pub fn selectable(&self) -> Vec<u64> {
         let hidden = self.hidden();
+        let inside = self.table_insides();
         let groups: HashSet<_> = self
             .nodes
             .iter()
@@ -29,6 +31,7 @@ impl DiagramPage {
                 !n.locked
                     && self.layers[n.layer].editable()
                     && !hidden.contains(&n.id)
+                    && !inside.contains(&n.id)
                     && !n.group_id.is_some_and(|p| groups.contains(&p))
             })
             .map(|n| n.id)
@@ -210,15 +213,19 @@ impl DiagramSession {
         }
         let nodes = fragment.nodes.iter().map(|n| n.id).collect::<Vec<_>>();
         let edges: HashSet<_> = fragment.edges.iter().map(|e| e.id).collect();
-        self.delete_nodes(page, &nodes)?;
+        self.remove_selection(page, &nodes)?;
         self.pages[page].edges.retain(|e| !edges.contains(&e.id));
         Ok(())
     }
 
     pub fn remove_selection(&mut self, page: usize, ids: &[u64]) -> Result<()> {
-        if ids.is_empty() {
+        if ids.is_empty() || self.remove_with_rows(page, ids)? {
             return Ok(());
         }
+        self.take_away(page, ids)
+    }
+
+    pub(super) fn take_away(&mut self, page: usize, ids: &[u64]) -> Result<()> {
         let p = self.pages.get(page).context("page")?;
         let mut removed: HashSet<_> = ids.iter().copied().collect();
         let roots = p
@@ -271,6 +278,13 @@ impl DiagramSession {
     }
 
     pub fn move_selection(&mut self, page: usize, ids: &[u64], dx: f32, dy: f32) -> Result<()> {
+        if let Some(kept) = self.drag_table_rows(page, ids, dy)? {
+            return if kept.is_empty() {
+                Ok(())
+            } else {
+                self.move_selection(page, &kept, dx, dy)
+            };
+        }
         if let [id] = ids {
             return self.move_node(page, *id, dx, dy);
         }

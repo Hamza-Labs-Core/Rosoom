@@ -866,6 +866,95 @@ fn sequence_diagram() {
     write_diagrams("sequence", sequence);
 }
 
+/// Two entity tables as draw.io writes them, with a line from row to row.
+fn entities(ar: bool) -> String {
+    let word = |en: &'static str, name: &'static str| if ar { name } else { en };
+    let mut cells = String::new();
+    let mut table = |id: &str, title: &str, fill: &str, at: [i32; 2], rows: &[[&str; 3]]| {
+        let [x, y] = at;
+        cells += &format!(
+            r#"<mxCell id="{id}" value="{title}" style="shape=table;startSize=30;container=1;collapsible=1;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;html=1;whiteSpace=wrap;{fill}" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="260" height="{}" as="geometry"/></mxCell>"#,
+            30 + 30 * rows.len()
+        );
+        for (r, row) in rows.iter().enumerate() {
+            let line = i32::from(r == 0);
+            cells += &format!(
+                r#"<mxCell id="{id}-{r}" value="" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom={line};html=1;" vertex="1" parent="{id}"><mxGeometry y="{}" width="260" height="30" as="geometry"/></mxCell>"#,
+                30 + 30 * r
+            );
+            // Right to left, the key is on the right.
+            let mut widths = [44, 120, 96];
+            let mut row = *row;
+            if ar {
+                widths.reverse();
+                row.reverse();
+            }
+            let mut left = 0;
+            for (c, (text, width)) in row.iter().zip(widths).enumerate() {
+                let side = if ar {
+                    "right;spacingRight=6"
+                } else {
+                    "left;spacingLeft=6"
+                };
+                let bold = if line == 1 { "fontStyle=5;" } else { "" };
+                cells += &format!(
+                    r#"<mxCell id="{id}-{r}-{c}" value="{text}" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;align={side};overflow=hidden;whiteSpace=wrap;html=1;{bold}" vertex="1" parent="{id}-{r}"><mxGeometry x="{left}" width="{width}" height="30" as="geometry"/></mxCell>"#
+                );
+                left += width;
+            }
+        }
+    };
+    let (key, link) = ("PK", "FK");
+    let (int, text) = (word("integer", "عدد"), word("text", "نص"));
+    let number = word("id", "المعرّف");
+    table(
+        "customer",
+        word("Customer", "العميل"),
+        "fillColor=#DAE8FC;strokeColor=#6C8EBF;",
+        [60, 60],
+        &[
+            [key, number, int],
+            ["", word("name", "الاسم"), text],
+            ["", word("email", "البريد"), text],
+        ],
+    );
+    table(
+        "order",
+        word("Order", "الطلب"),
+        "fillColor=#DAE8FC;strokeColor=#6C8EBF;",
+        [460, 60],
+        &[
+            [key, number, int],
+            [link, word("customer_id", "معرّف العميل"), int],
+            ["", word("placed_at", "وقت الطلب"), word("date", "تاريخ")],
+            ["", word("total", "الإجمالي"), word("money", "مبلغ")],
+        ],
+    );
+    table(
+        "line",
+        word("Order line", "بند الطلب"),
+        "",
+        [460, 280],
+        &[
+            [key, number, int],
+            [link, word("order_id", "معرّف الطلب"), int],
+            ["", word("amount", "الكمية"), int],
+        ],
+    );
+    for (id, from, to, sides) in [
+        ("1", "customer-0", "order-1", ("1", "0")),
+        ("2", "order-0", "line-1", ("1", "1")),
+    ] {
+        let (exit, entry) = sides;
+        cells += &format!(
+            r#"<mxCell id="e{id}" style="edgeStyle=entityRelationEdgeStyle;fontSize=12;html=1;endArrow=ERzeroToMany;startArrow=ERmandOne;endFill=0;exitX={exit};exitY=0.5;exitDx=0;exitDy=0;entryX={entry};entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
+        );
+    }
+    format!(
+        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="800" pageHeight="460"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+    )
+}
+
 /// Filled and empty rings of "zero" ends, on the page and on a colored shape,
 /// and lines too short for both of their ends.
 fn line_ends(_: bool) -> String {
@@ -917,6 +1006,12 @@ fn line_ends(_: bool) -> String {
 }
 
 #[test]
+#[ignore = "writes entity tables"]
+fn entity_tables() {
+    write_diagrams("tables", entities);
+}
+
+#[test]
 #[ignore = "writes line ends"]
 fn line_end_diagram() {
     write_diagrams("ends", line_ends);
@@ -953,6 +1048,26 @@ fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
                     &ui,
                     &dir.join(format!("editor-{locale}-{name}-rows-{theme}.png")),
                 );
+            }
+            if name == "tables" {
+                use rosoom_slint::Command;
+                // A new row of the order, and a cell being written in it.
+                let shot = |part: &str| {
+                    let file = format!("editor-{locale}-{name}-{part}-{theme}.png");
+                    save(&ui, &dir.join(file));
+                };
+                let click = || {
+                    ui.invoke_pointer(Gesture::Down, 550., 165., false);
+                    ui.invoke_pointer(Gesture::Up, 550., 165., false);
+                };
+                click();
+                click();
+                assert_eq!(ui.get_selection().table, 2);
+                shot("row");
+                click();
+                ui.invoke_command(Command::RowAdd);
+                assert_eq!(ui.get_selection().table, 3);
+                shot("cell");
             }
             ui.hide().unwrap();
         }

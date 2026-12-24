@@ -24,7 +24,9 @@ pub(super) struct Held {
 /// A label being written on the drawing.
 #[derive(Clone)]
 pub(super) struct Typing {
+    /// The connector, or the cell of a table.
     edge: u64,
+    cell: bool,
     /// The label that is there already, or the place for a new one.
     label: Option<Option<u64>>,
     place: Place,
@@ -33,6 +35,21 @@ pub(super) struct Typing {
     /// The caret stands after the text. Otherwise all of it is selected.
     after: bool,
     shown: bool,
+}
+
+impl Typing {
+    pub(super) fn in_cell(n: &DiagramNode, first: Option<String>) -> Self {
+        Self {
+            edge: n.id,
+            cell: true,
+            label: None,
+            place: Place::default(),
+            at: n.bounds.center(),
+            after: first.is_some(),
+            text: first.unwrap_or_else(|| n.label.clone()),
+            shown: false,
+        }
+    }
 }
 
 impl Editor {
@@ -274,7 +291,7 @@ impl Editor {
             return false;
         }
         let Some(edge) = self.drawn_edge() else {
-            return false;
+            return self.type_in_cell((!first.is_empty()).then(|| first.to_owned()));
         };
         let id = edge.id;
         let own = !edge.label.trim().is_empty();
@@ -302,6 +319,7 @@ impl Editor {
         let text = label.and_then(|l| e.label_text(l)).unwrap_or_default();
         let typing = Typing {
             edge,
+            cell: false,
             label,
             place,
             at,
@@ -321,6 +339,13 @@ impl Editor {
             return Ok(());
         };
         let page = self.page;
+        if t.cell {
+            let cell = self.active().nodes.iter().find(|n| n.id == t.edge);
+            return match cell.filter(|n| n.label != t.text).map(|n| n.rtl) {
+                Some(rtl) => self.session.set_node_label(page, t.edge, t.text, rtl),
+                None => Ok(()),
+            };
+        }
         let Some(edge) = self.active().edges.iter().find(|e| e.id == t.edge) else {
             return Ok(());
         };
@@ -355,6 +380,7 @@ impl Editor {
             t.shown = true;
             ui.set_typing_x(t.at.0);
             ui.set_typing_y(t.at.1);
+            ui.set_typing_cell(t.cell);
             ui.set_typing_text(t.text.as_str().into());
             let end = t.text.len() as i32;
             ui.set_typing_from(if t.after { end } else { 0 });
