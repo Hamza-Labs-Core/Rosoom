@@ -1051,8 +1051,14 @@ fn shop_tables(ar: bool) -> String {
         ("3", "product-0", "line-2", [1, 0]),
     ] {
         let (exit, entry) = (mirror(exit, 0, 1), mirror(entry, 0, 1));
+        // Between two left sides, the entity relation route turns into the tables.
+        let route = if ar && exit == entry {
+            "orthogonalEdgeStyle;rounded=1"
+        } else {
+            "entityRelationEdgeStyle"
+        };
         cells += &format!(
-            r#"<mxCell id="e{id}" style="edgeStyle=entityRelationEdgeStyle;fontSize=12;html=1;endArrow=ERzeroToMany;startArrow=ERmandOne;endFill=0;strokeColor=#6C8EBF;exitX={exit};exitY=0.5;exitDx=0;exitDy=0;entryX={entry};entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
+            r#"<mxCell id="e{id}" style="edgeStyle={route};fontSize=12;html=1;endArrow=ERzeroToMany;startArrow=ERmandOne;endFill=0;strokeColor=#6C8EBF;exitX={exit};exitY=0.5;exitDx=0;exitDy=0;entryX={entry};entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
         );
     }
     let [width, height] = PAGE;
