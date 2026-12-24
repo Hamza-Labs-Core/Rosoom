@@ -507,7 +507,12 @@ mod tests {
             let draw = |n: &crate::edit::DiagramNode| geometry(&n.source_style, n.bounds).unwrap();
             assert_eq!(draw(a), draw(b), "{}", a.label);
             let name = crate::shapes::entry(&b.source_style).map(|e| e.en);
-            assert_eq!(name, Some(a.label.as_str()));
+            // In a file a pool is a swimlane like its lanes.
+            let wanted = match a.label.as_str() {
+                "Horizontal lanes" | "Vertical lanes" => "Swimlane",
+                name => name,
+            };
+            assert_eq!(name, Some(wanted));
         }
     }
     #[test]
