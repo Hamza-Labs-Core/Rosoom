@@ -37,6 +37,39 @@ pub(super) struct Typing {
     shown: bool,
 }
 
+/// What a key does in a label with a list.
+pub(super) fn list_key(
+    text: slint::SharedString,
+    anchor: i32,
+    cursor: i32,
+    key: slint::SharedString,
+) -> ListEdit {
+    use rosoom_core::label::{ListKey, list_key};
+    use slint::platform::Key;
+    let is = |k: Key| key == slint::SharedString::from(k);
+    let key = if is(Key::Return) {
+        ListKey::Enter
+    } else if is(Key::Backspace) {
+        ListKey::Backspace
+    } else if is(Key::Delete) {
+        ListKey::Delete
+    } else {
+        return ListEdit::default();
+    };
+    let selected = anchor.min(cursor).max(0) as usize..anchor.max(cursor).max(0) as usize;
+    list_key(&text, selected, key).map_or_else(ListEdit::default, |(text, caret)| ListEdit {
+        done: true,
+        text: text.into(),
+        caret: caret as i32,
+    })
+}
+
+/// What writing a label anew can take away, for the note under it: 1 for a
+/// table, 2 for a line, 4 for a picture, and their sum.
+pub(super) fn holds(inside: rosoom_core::label::Inside) -> i32 {
+    i32::from(inside.table) + 2 * i32::from(inside.rule) + 4 * i32::from(inside.picture)
+}
+
 impl Typing {
     pub(super) fn in_cell(n: &DiagramNode, first: Option<String>) -> Self {
         Self {
@@ -378,6 +411,17 @@ impl Editor {
     }
 
     pub(super) fn show_typing(&mut self, ui: &EditorWindow) {
+        let listed = self.cursor.typing.as_ref().is_some_and(|t| {
+            let page = self.active();
+            if t.cell {
+                let cell = page.nodes.iter().find(|n| n.id == t.edge);
+                return cell.is_some_and(|n| n.label_inside().list);
+            }
+            let line = page.edges.iter().find(|e| e.id == t.edge);
+            line.zip(t.label)
+                .is_some_and(|(e, l)| e.label_inside(l).list)
+        });
+        ui.set_typing_list(listed);
         let Some(t) = &mut self.cursor.typing else {
             ui.set_typing_open(false);
             return;

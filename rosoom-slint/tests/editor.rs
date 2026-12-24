@@ -869,7 +869,7 @@ fn only_warn_when_edited_formatting_would_be_lost() {
     i_slint_backend_testing::init_no_event_loop();
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("formatted.drawio");
-    let bytes = br#"<mxfile custom="data"><diagram name="Plan"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="&lt;b&gt;Risk&lt;/b&gt;&lt;ul&gt;&lt;li&gt;One&lt;/li&gt;&lt;/ul&gt;" style="html=1;"><mxGeometry x="100" y="100" width="90" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+    let bytes = br#"<mxfile custom="data"><diagram name="Plan"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" parent="1" vertex="1" value="&lt;b&gt;Risk&lt;/b&gt;&lt;hr&gt;One" style="html=1;"><mxGeometry x="100" y="100" width="90" height="60" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
     fs::write(&path, bytes).unwrap();
     let ui = editor(Some(&path)).unwrap();
     speak(false);
@@ -879,8 +879,10 @@ fn only_warn_when_edited_formatting_would_be_lost() {
     assert!(baseline.contains(r#"<mxfile host="Rosoom" custom="data">"#));
     assert!(baseline.contains("&lt;b&gt;Risk"));
     click(&ui, 140., 130., false);
-    ui.invoke_edit(Field::Label, "Changed\n\u{2022} One more".into());
-    ui.invoke_edit(Field::Label, "Changed, One".into());
+    ui.invoke_edit(Field::Label, "Risk\nTwo".into());
+    assert!(!ui.get_label_formatting_lost());
+    // The line between the two parts goes.
+    ui.invoke_edit(Field::Label, "Risk Two".into());
     ui.invoke_quick_save(false);
     assert!(ui.get_save_warning().contains("formatting"));
     assert!(ui.get_dirty());
