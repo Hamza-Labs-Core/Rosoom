@@ -668,13 +668,21 @@ fn shift_and_enter_add_a_row_to_a_class() {
     std::fs::remove_file(&path).unwrap();
     h.click(300., 250.);
     assert_eq!(h.0.get_selection().label, "Order\n+ id\n+ pay()");
-    let field =
-        || i_slint_backend_testing::ElementHandle::find_by_accessible_label(&h.0, "Shape label");
-    let (place, size) = {
-        let e = field().next().expect("the label field");
-        (e.absolute_position(), e.size())
+    // The caption above the field has the same name.
+    let field = |label: &str| {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&h.0, label)
+            .find(|e| e.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::None))
+            .map(|e| (e.absolute_position(), e.size()))
+            .unwrap_or_else(|| panic!("no {label}"))
     };
-    assert!(size.height > 25., "all rows are in view: {size:?}");
+    let (place, size) = field("Shape label");
+    // Three rows of 12 pixel letters, and nothing over them.
+    assert!(size.height > 36., "all rows are in view: {size:?}");
+    let next = field("Label left to right").0;
+    assert!(
+        next.y > place.y + size.height,
+        "{next:?} {place:?} {size:?}"
+    );
     let position = LogicalPosition::new(place.x + 10., place.y + size.height - 6.);
     h.0.window()
         .dispatch_event(WindowEvent::PointerMoved { position });

@@ -885,6 +885,16 @@ fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
                 &ui,
                 &dir.join(format!("editor-{locale}-{name}-{theme}.png")),
             );
+            if name == "classes" {
+                // The class with the most rows: all are in the label field.
+                ui.invoke_pointer(Gesture::Down, 480., 180., false);
+                ui.invoke_pointer(Gesture::Up, 480., 180., false);
+                assert_eq!(ui.get_selection().label.lines().count(), 5);
+                save(
+                    &ui,
+                    &dir.join(format!("editor-{locale}-{name}-rows-{theme}.png")),
+                );
+            }
             ui.hide().unwrap();
         }
         std::fs::remove_file(&file).unwrap();
