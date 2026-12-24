@@ -738,7 +738,7 @@ pub struct DiagramNode {
     pub group_id: Option<u64>,
     pub art: Option<crate::SvgTree>,
     pub(crate) picture: Option<std::sync::Arc<crate::embedded::Picture>>,
-    pub cloud_style: Option<std::sync::Arc<str>>,
+    pub cloud_style: Option<CloudStyle>,
     pub frame: Option<bool>,
     pub layer: usize,
     pub radius: Option<f32>,
@@ -748,6 +748,32 @@ pub struct DiagramNode {
     pub subtitle_color: Option<Color>,
     /// Its names and values, if it has any.
     pub(crate) data: Option<std::sync::Arc<CellData>>,
+}
+
+/// The draw.io style of a logo or sign. One pointer wide, as few shapes have
+/// one and every step of a move looks at every shape.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudStyle(std::sync::Arc<std::sync::Arc<str>>);
+impl From<std::sync::Arc<str>> for CloudStyle {
+    fn from(style: std::sync::Arc<str>) -> Self {
+        Self(std::sync::Arc::new(style))
+    }
+}
+impl From<String> for CloudStyle {
+    fn from(style: String) -> Self {
+        std::sync::Arc::<str>::from(style).into()
+    }
+}
+impl From<&str> for CloudStyle {
+    fn from(style: &str) -> Self {
+        std::sync::Arc::<str>::from(style).into()
+    }
+}
+impl std::ops::Deref for CloudStyle {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Editable connector edge between two ports or explicit terminal coordinates.
@@ -1358,7 +1384,8 @@ impl DiagramSession {
             let node = self.pages[page].nodes.last_mut().unwrap();
             node.art = Some(art);
             node.headline = false;
-            node.cloud_style = Some(crate::cloud::portable_style(&icon.style, Some(&icon.light)));
+            let style = crate::cloud::portable_style(&icon.style, Some(&icon.light));
+            node.cloud_style = Some(style.into());
             return Ok(id);
         }
         let style = row
@@ -1661,7 +1688,7 @@ impl DiagramSession {
             &file.name,
         )?;
         let n = self.pages[page].nodes.last_mut().unwrap();
-        n.cloud_style = Some(style);
+        n.cloud_style = Some(style.into());
         n.set_local(image);
         Ok(id)
     }
@@ -1681,7 +1708,7 @@ impl DiagramSession {
         }
         for n in self.pages.iter_mut().flat_map(|page| &mut page.nodes) {
             if let Some((image, style)) = n.file_key().and_then(|key| loaded.get(key)) {
-                n.cloud_style = Some(style.clone());
+                n.cloud_style = Some(style.clone().into());
                 n.set_local(image.clone());
             }
         }
@@ -1718,13 +1745,15 @@ impl DiagramSession {
                 }
                 if let Some(art) = set.lookup_variant(raw, dark) {
                     n.rotation_deg = 0.;
-                    n.cloud_style = Some(crate::cloud::portable_style(raw, set.artwork(raw, dark)));
+                    let style = crate::cloud::portable_style(raw, set.artwork(raw, dark));
+                    n.cloud_style = Some(style.into());
                     n.art = Some(art);
                     n.picture = None;
                 } else if let Some(png) = set.lookup_png(raw, dark) {
                     n.rotation_deg = 0.;
                     n.art = None;
-                    n.cloud_style = Some(crate::cloud::inline_art(raw, "png", png.data()));
+                    let style = crate::cloud::inline_art(raw, "png", png.data());
+                    n.cloud_style = Some(style.into());
                     n.picture = Some(png.0);
                 }
             }
@@ -1949,7 +1978,8 @@ impl DiagramSession {
         )?;
         let node = self.pages[page].nodes.last_mut().unwrap();
         node.headline = false;
-        node.cloud_style = Some(crate::cloud::portable_style(&icon.style, Some(&icon.light)));
+        let style = crate::cloud::portable_style(&icon.style, Some(&icon.light));
+        node.cloud_style = Some(style.into());
         node.art = Some(art);
         node.rtl = Some(ar && icon.ar != icon.en);
         Ok(id)
@@ -4353,6 +4383,17 @@ impl DiagramNode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every step of a move looks at every shape. At 256 bytes they share a
+    /// quarter of the cache, and moving things in a group took a third longer.
+    #[test]
+    fn a_shape_stays_small() {
+        let size = std::mem::size_of::<DiagramNode>();
+        assert!(
+            size <= 248,
+            "{size} bytes: put rare things behind a pointer"
+        );
+    }
 
     #[test]
     fn diagram_session_nodes_port_connectors_align_zorder_and_undo_redo() {
