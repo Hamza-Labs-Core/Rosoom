@@ -45,7 +45,10 @@ jobs:
         docs/font-licenses/Cantarell-OFL.txt
         docs/font-licenses/Carlito-OFL.txt
         docs/font-licenses/Liberation-OFL.txt
+        docs/font-licenses/NososSymbols-OFL.txt
+        docs/font-licenses/NotoEmoji-OFL.txt
         docs/font-licenses/NotoNaskhArabic-OFL.txt
+        docs/font-licenses/NotoSansSymbols2-OFL.txt
       icon: assets/rosoom.ico
       logo: assets/logo.png
       accent: '#06b6d4'

@@ -275,9 +275,9 @@ fn view_only_and_open(locale: &str, rtl: bool, file: &str, name: &str) {
         ui.set_error("".into());
         ui.set_save_warning(
             if rtl {
-                "سيفقد النص الذي عدّلته تنسيقه."
+                "سيفقد النص الذي عدّلته جزءًا من تنسيقه."
             } else {
-                "The text you edited will lose its formatting."
+                "The text you edited will lose part of its formatting."
             }
             .into(),
         );
@@ -866,6 +866,157 @@ fn sequence_diagram() {
     write_diagrams("sequence", sequence);
 }
 
+/// Two entity tables as draw.io writes them, with a line from row to row.
+fn entities(ar: bool) -> String {
+    let word = |en: &'static str, name: &'static str| if ar { name } else { en };
+    let mut cells = String::new();
+    let mut table = |id: &str, title: &str, fill: &str, at: [i32; 2], rows: &[[&str; 3]]| {
+        let [x, y] = at;
+        cells += &format!(
+            r#"<mxCell id="{id}" value="{title}" style="shape=table;startSize=30;container=1;collapsible=1;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;html=1;whiteSpace=wrap;{fill}" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="260" height="{}" as="geometry"/></mxCell>"#,
+            30 + 30 * rows.len()
+        );
+        for (r, row) in rows.iter().enumerate() {
+            let line = i32::from(r == 0);
+            cells += &format!(
+                r#"<mxCell id="{id}-{r}" value="" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom={line};html=1;" vertex="1" parent="{id}"><mxGeometry y="{}" width="260" height="30" as="geometry"/></mxCell>"#,
+                30 + 30 * r
+            );
+            // Right to left, the key is on the right.
+            let mut widths = [44, 120, 96];
+            let mut row = *row;
+            if ar {
+                widths.reverse();
+                row.reverse();
+            }
+            let mut left = 0;
+            for (c, (text, width)) in row.iter().zip(widths).enumerate() {
+                let side = if ar {
+                    "right;spacingRight=6"
+                } else {
+                    "left;spacingLeft=6"
+                };
+                let bold = if line == 1 { "fontStyle=5;" } else { "" };
+                cells += &format!(
+                    r#"<mxCell id="{id}-{r}-{c}" value="{text}" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;align={side};overflow=hidden;whiteSpace=wrap;html=1;{bold}" vertex="1" parent="{id}-{r}"><mxGeometry x="{left}" width="{width}" height="30" as="geometry"/></mxCell>"#
+                );
+                left += width;
+            }
+        }
+    };
+    let (key, link) = ("PK", "FK");
+    let (int, text) = (word("integer", "عدد"), word("text", "نص"));
+    let number = word("id", "المعرّف");
+    table(
+        "customer",
+        word("Customer", "العميل"),
+        "fillColor=#DAE8FC;strokeColor=#6C8EBF;",
+        [60, 60],
+        &[
+            [key, number, int],
+            ["", word("name", "الاسم"), text],
+            ["", word("email", "البريد"), text],
+        ],
+    );
+    table(
+        "order",
+        word("Order", "الطلب"),
+        "fillColor=#DAE8FC;strokeColor=#6C8EBF;",
+        [460, 60],
+        &[
+            [key, number, int],
+            [link, word("customer_id", "معرّف العميل"), int],
+            ["", word("placed_at", "وقت الطلب"), word("date", "تاريخ")],
+            ["", word("total", "الإجمالي"), word("money", "مبلغ")],
+        ],
+    );
+    table(
+        "line",
+        word("Order line", "بند الطلب"),
+        "",
+        [460, 280],
+        &[
+            [key, number, int],
+            [link, word("order_id", "معرّف الطلب"), int],
+            ["", word("amount", "الكمية"), int],
+        ],
+    );
+    for (id, from, to, sides) in [
+        ("1", "customer-0", "order-1", ("1", "0")),
+        ("2", "order-0", "line-1", ("1", "1")),
+    ] {
+        let (exit, entry) = sides;
+        cells += &format!(
+            r#"<mxCell id="e{id}" style="edgeStyle=entityRelationEdgeStyle;fontSize=12;html=1;endArrow=ERzeroToMany;startArrow=ERmandOne;endFill=0;exitX={exit};exitY=0.5;exitDx=0;exitDy=0;entryX={entry};entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
+        );
+    }
+    format!(
+        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="800" pageHeight="460"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+    )
+}
+
+/// Filled and empty rings of "zero" ends, on the page and on a colored shape,
+/// and lines too short for both of their ends.
+fn line_ends(_: bool) -> String {
+    let mut cells = String::from(
+        r##"<mxCell id="back" style="fillColor=#DAE8FC;strokeColor=none;" vertex="1" parent="1"><mxGeometry x="60" y="200" width="560" height="100" as="geometry"/></mxCell>"##,
+    );
+    let mut line = |id: usize, style: &str, x: i32, y: i32, length: i32| {
+        cells += &format!(
+            r#"<mxCell id="e{id}" style="html=1;strokeWidth=2;endSize=14;startSize=14;{style}" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{x}" y="{y}" as="sourcePoint"/><mxPoint x="{}" y="{y}" as="targetPoint"/></mxGeometry></mxCell>"#,
+            x + length
+        );
+    };
+    for (i, y) in [60, 100, 230, 270].into_iter().enumerate() {
+        let fill = ["", "startFill=0;endFill=0;"][i % 2];
+        let style = format!("startArrow=ERzeroToOne;endArrow=ERzeroToMany;{fill}");
+        line(i, &style, 100, y, 460);
+    }
+    for (i, kind) in [
+        "circle",
+        "cross",
+        "doubleBlock",
+        "ERzeroToMany",
+        "oval",
+        "circlePlus",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let style = format!("startArrow={kind};endArrow={kind};startFill=0;endFill=0;");
+        line(10 + i, &style, 80 + 90 * i as i32, 360, 40);
+        line(20 + i, &style, 80 + 90 * i as i32, 420, 20);
+    }
+    // The same ends on short lines that Rosoom drew.
+    for (i, kind) in ["classic", "doubleBlock", "ERzeroToMany", "circle"]
+        .into_iter()
+        .enumerate()
+    {
+        for (j, length) in [20, 40].into_iter().enumerate() {
+            let (x, y) = (80 + 90 * i as i32, 470 + 40 * j as i32);
+            cells += &format!(
+                r#"<mxCell id="r{i}{j}" style="html=1;strokeWidth=2;rosoomAutoCurve=1;startArrow={kind};endArrow={kind};startFill=0;endFill=0;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{x}" y="{y}" as="sourcePoint"/><mxPoint x="{}" y="{y}" as="targetPoint"/></mxGeometry></mxCell>"#,
+                x + length
+            );
+        }
+    }
+    format!(
+        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="680" pageHeight="560"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+    )
+}
+
+#[test]
+#[ignore = "writes entity tables"]
+fn entity_tables() {
+    write_diagrams("tables", entities);
+}
+
+#[test]
+#[ignore = "writes line ends"]
+fn line_end_diagram() {
+    write_diagrams("ends", line_ends);
+}
+
 fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
     let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
         return;
@@ -897,6 +1048,26 @@ fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
                     &ui,
                     &dir.join(format!("editor-{locale}-{name}-rows-{theme}.png")),
                 );
+            }
+            if name == "tables" {
+                use rosoom_slint::Command;
+                // A new row of the order, and a cell being written in it.
+                let shot = |part: &str| {
+                    let file = format!("editor-{locale}-{name}-{part}-{theme}.png");
+                    save(&ui, &dir.join(file));
+                };
+                let click = || {
+                    ui.invoke_pointer(Gesture::Down, 550., 165., false);
+                    ui.invoke_pointer(Gesture::Up, 550., 165., false);
+                };
+                click();
+                click();
+                assert_eq!(ui.get_selection().table, 2);
+                shot("row");
+                click();
+                ui.invoke_command(Command::RowAdd);
+                assert_eq!(ui.get_selection().table, 3);
+                shot("cell");
             }
             ui.hide().unwrap();
         }
@@ -1693,6 +1864,70 @@ fn settings_and_help() {
         }
     }
     ui.hide().unwrap();
+}
+
+/// A label with parts that look different, before and after its words change.
+#[test]
+#[ignore = "writes label previews; set ROSOOM_SHOTS"]
+fn formatted_label() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, label, new) in [
+        (
+            "en",
+            false,
+            r##"<b><font style="font-size: 20px;">Supplier review</font></b><br><font color="#0b6e6e">Due <i>Monday</i></font><ul><li><b>Check</b> the contract</li><li>Call finance</li></ul>"##,
+            "Contract approval\nDue Thursday at 10\n• Read the new contract\n• Call the legal team",
+        ),
+        (
+            "ar",
+            true,
+            r##"<b><font style="font-size: 20px;">مراجعة المورّد</font></b><br><font color="#0b6e6e">الموعد <i>الاثنين</i></font><ul><li><b>راجع</b> العقد</li><li>اتصل بالمالية</li></ul>"##,
+            "اعتماد العقد\nالموعد الخميس، Room 10\n• اقرأ العقد الجديد\n• اتصل بالفريق القانوني",
+        ),
+    ] {
+        let value = label
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('"', "&quot;");
+        let side = if rtl {
+            "align=right;textDirection=rtl;"
+        } else {
+            "align=left;"
+        };
+        let xml = format!(
+            r##"<mxGraphModel pageWidth="1000" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" vertex="1" parent="1" value="{value}" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fontSize=15;spacing=16;fillColor=#d9f0ee;strokeColor=#0b6e6e;fontColor=#17323a;{side}"><mxGeometry x="330" y="220" width="340" height="200" as="geometry"/></mxCell></root></mxGraphModel>"##
+        );
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("label.drawio");
+        std::fs::write(&path, xml).unwrap();
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(Some(&path)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            speak(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-label-{locale}-{state}-{theme}.png")),
+                );
+            };
+            ui.invoke_pointer(Gesture::Down, 500., 230., false);
+            ui.invoke_pointer(Gesture::Up, 500., 230., false);
+            shot("before");
+            ui.invoke_edit(Field::Label, new.into());
+            assert!(ui.get_error().is_empty() && !ui.get_label_formatting_lost());
+            shot("after");
+            ui.hide().unwrap();
+        }
+    }
 }
 
 /// The next shape from a side arrow: before the click, after it, and a flow

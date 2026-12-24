@@ -756,6 +756,58 @@ fn shift_and_enter_add_a_row_to_a_class() {
 }
 
 #[test]
+fn the_wheel_moves_a_long_label_in_its_field() {
+    let label = (1..=20)
+        .map(|n| format!("Row {n}"))
+        .collect::<Vec<_>>()
+        .join("&#10;");
+    let cell = |id: &str, x: i32| {
+        format!(
+            r#"<mxCell id="{id}" value="{label}" style="" vertex="1" parent="1"><mxGeometry x="{x}" y="150" width="120" height="320" as="geometry"/></mxCell>"#
+        )
+    };
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}</root></mxGraphModel>"#,
+        cell("a", 150),
+        cell("b", 400)
+    );
+    let path = std::env::temp_dir().join(format!("rosoom-wheel-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    let wait = || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
+    let top = || {
+        wait();
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&h.0, "Shape label")
+            .find(|e| e.accessible_role() != Some(i_slint_backend_testing::AccessibleRole::None))
+            .expect("no field")
+            .absolute_position()
+    };
+    h.click(200., 300.);
+    let first = top();
+    let wheel = |delta_y| {
+        h.0.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(first.x + 20., first.y + 40.),
+            delta_x: 0.,
+            delta_y,
+        });
+        top().y - first.y
+    };
+    assert!((wheel(-60.) + 60.).abs() < 0.5);
+    assert!((wheel(20.) + 40.).abs() < 0.5);
+    // Back at the first row, and not beyond it.
+    assert!(wheel(500.).abs() < 0.5);
+    // To the last row and no further. Then the panel has its turn.
+    let end = wheel(-5000.);
+    assert!(end < -100., "{end}");
+    // Another shape with the same words begins at its first row.
+    h.click(450., 300.);
+    assert_eq!(h.0.get_selection().label.lines().count(), 20);
+    assert!((top().y - first.y).abs() < 0.5);
+    assert!(!h.0.get_dirty());
+}
+
+#[test]
 fn a_label_is_typed_dragged_and_nudged() {
     let h = Hand::joined(Command::RouteStraight);
     h.keys("Yes");
@@ -843,6 +895,80 @@ fn a_selected_line_is_not_marked_through_its_label() {
             clear_of(&h, b, &format!("several {kind:?} {text}"));
         }
     }
+}
+
+#[test]
+fn each_label_has_its_own_step_to_undo() {
+    let h = Hand::with_two();
+    let label = |x: f32, y: f32| {
+        h.click(x, y);
+        h.0.get_selection().label
+    };
+    h.click(220., 290.);
+    h.0.invoke_edit(Field::Label, "On".into());
+    h.0.invoke_edit(Field::Label, "One".into());
+    h.click(670., 290.);
+    h.0.invoke_edit(Field::Label, "Two".into());
+    h.0.invoke_command(Command::Undo);
+    assert_eq!((&*label(670., 290.), &*label(220., 290.)), ("B", "One"));
+    h.0.invoke_command(Command::Undo);
+    assert_eq!((&*label(670., 290.), &*label(220., 290.)), ("B", "A"));
+
+    // A shape, then two labels of one connector.
+    let h = Hand::joined(Command::RouteStraight);
+    h.double(340., 290.);
+    h.keys("1");
+    h.key(Key::Return);
+    h.double(560., 290.);
+    h.keys("2");
+    h.key(Key::Return);
+    let labels = h.labels();
+    h.click(220., 290.);
+    h.0.invoke_edit(Field::Label, "One".into());
+    for (label, new) in labels.iter().zip(["first", "second"]) {
+        h.click(label.2.0, label.2.1);
+        assert_eq!(h.0.get_selection().label, label.0);
+        h.0.invoke_edit(Field::Label, new.into());
+    }
+    let words = || h.labels().into_iter().map(|l| l.0.to_string());
+    for expected in [["first", "2"], ["1", "2"]] {
+        h.0.invoke_command(Command::Undo);
+        assert_eq!(words().collect::<Vec<_>>(), expected);
+        assert!(h.saved().pages()[0].nodes.iter().any(|n| n.label == "One"));
+    }
+    h.0.invoke_command(Command::Undo);
+    assert!(h.saved().pages()[0].nodes.iter().any(|n| n.label == "A"));
+}
+
+#[test]
+fn a_label_that_is_too_long_to_be_read_is_not_changed() {
+    let value = format!("&lt;b&gt;Start&lt;/b&gt; {}END", "word ".repeat(1000));
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" value="{value}" style="html=1;" vertex="1" parent="1"><mxGeometry x="150" y="150" width="200" height="140" as="geometry"/></mxCell><mxCell id="e" value="{value}" style="html=1;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="150" y="500" as="sourcePoint"/><mxPoint x="600" y="500" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
+    );
+    let path = std::env::temp_dir().join(format!("rosoom-long-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    let refused = |what: &str| {
+        assert!(h.0.get_selection().long_label, "{what}");
+        assert!(
+            h.0.get_error().contains("too long"),
+            "{what}: {}",
+            h.0.get_error()
+        );
+        assert!(!h.0.get_dirty() && !h.0.get_typing_open(), "{what}");
+    };
+    h.click(250., 220.);
+    assert!(h.0.get_selection().node && h.0.get_error().is_empty());
+    h.0.invoke_edit(Field::Label, "Start".into());
+    refused("a shape");
+    h.click(375., 500.);
+    assert!(h.0.get_selection().edge && h.0.get_error().is_empty());
+    h.0.invoke_edit(Field::Label, "Start".into());
+    refused("a connector");
+    h.key("x");
+    refused("a key on a connector");
 }
 
 #[test]

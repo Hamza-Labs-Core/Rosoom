@@ -20,7 +20,7 @@ While you drag, colored guides show which edges and centers line up with other s
 
 Select the shape. In the inspector, type under **Shape label**. The label changes as you type.
 
-In a file made in draw.io, changing the words of a formatted label can remove its formatting. See [What can be lost](02-open-and-save.md#what-can-be-lost).
+A label from draw.io can have bold words, colors, sizes and links. The words that you leave alone keep how they look, and new words look like the ones they replace. <kbd>Ctrl+Z</kbd> takes back all that you typed in one step. A list or a table inside a label can still be lost. See [What can be lost](02-open-and-save.md#what-can-be-lost).
 
 A draw.io file can fill in parts of a label. Where the label has `%project%`, for example, the page shows the value from the shape, the page or the file. The inspector shows the name itself, and saving keeps it. The date, the time and the file name are not filled in yet.
 
@@ -55,6 +55,7 @@ Click one of the arrows around the selected shape. A copy of the shape without i
 - **Several from one shape.** Go back to the first shape and click the same arrow again. The new shape goes beside the others.
 - **In a frame or a lane.** The new shape stays in it while there is room.
 - **From a frame, a lane or a table.** Rosoom does not copy these, because the shapes in them would be missing. Choose a shape from the row instead.
+- **From a row of a table.** The arrows are at its two sides. If a row of another table is beside it, the two get a connector. If not, choose a shape.
 
 The new shape takes no stored data and no links from the first one, just as with copy and paste.
 

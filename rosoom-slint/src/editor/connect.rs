@@ -135,8 +135,17 @@ impl Editor {
 
     /// The shape under the pointer, or the one whose border is within reach.
     fn over(&self, p: Point, reach: f32) -> Option<&DiagramNode> {
+        // Lines go to the row of a table, not to one of its cells.
+        let held = |id: u64| {
+            let part = self.active().table_part(id);
+            self.shape(
+                part.filter(|t| t.cell.is_some())
+                    .and_then(|t| t.row)
+                    .unwrap_or(id),
+            )
+        };
         if let Some(id) = self.session.hit_test_node(self.page, p.0, p.1) {
-            return self.shape(id);
+            return held(id);
         }
         let near = self.active().nodes.iter().rev().filter_map(|n| {
             let b = rotated_aabb(n.bounds, n.rotation_deg);
@@ -149,13 +158,16 @@ impl Editor {
         });
         near.min_by(|a, b| a.0.total_cmp(&b.0))
             .filter(|(_, n, (x, y))| self.session.hit_test_node(self.page, *x, *y) == Some(n.id))
-            .map(|(_, n, _)| n)
+            .and_then(|(_, n, _)| held(n.id))
     }
 
     /// The points a connector can be fixed to, as many as fit on the screen.
-    fn points(n: &DiagramNode, scale: f32) -> Vec<(Port, Point)> {
+    fn points(&self, n: &DiagramNode, scale: f32) -> Vec<(Port, Point)> {
         let size = n.bounds.w.min(n.bounds.h) * scale;
         let mut points = n.connection_points();
+        if self.is_row(n.id) {
+            points.retain(|(port, _)| matches!(port, Port::East | Port::West));
+        }
         points.truncate(if size < 24. {
             0
         } else if size < 56. {
@@ -205,7 +217,7 @@ impl Editor {
             };
             return Some(Terminal::Point(snap(p.0), snap(p.1)));
         };
-        let points = Self::points(n, scale);
+        let points = self.points(n, scale);
         let port = Self::nearest(&points, p, reach).map_or(Port::Floating, |i| points[i].0);
         if let Some(Terminal::Node(id, from)) = other
             && id == n.id
@@ -258,6 +270,7 @@ impl Editor {
         let Some((n, p)) = self.node().zip(self.at).filter(|(n, _)| {
             self.cursor.nodes.len() == 1
                 && !n.group
+                && !self.in_cell()
                 && !self.cursor.connecting
                 && self.cursor.link.is_none()
                 && self.offered().is_none_or(|o| o.copy.is_some())
@@ -276,9 +289,10 @@ impl Editor {
         let gap = ARROW_GAP / scale;
         // A second click must not go back to the shape before.
         let back = self.offered().map(|o| (-o.dir.0, -o.dir.1));
+        let row = self.is_row(n.id);
         SIDES
             .into_iter()
-            .filter(|(side, _)| Some(*side) != back)
+            .filter(|(side, _)| Some(*side) != back && (!row || side.0 != 0.))
             .map(|((x, y), angle)| {
                 (
                     (cx + x * (b.w / 2. + gap), cy + y * (b.h / 2. + gap)),
@@ -344,7 +358,15 @@ impl Editor {
             _ => return Ok(false),
         };
         let one = self.cursor.nodes.len() == 1 && !self.cursor.connecting;
-        if !one || self.cursor.crop.is_some() || self.node().is_none_or(|n| n.group) {
+        if !one
+            || self.cursor.crop.is_some()
+            || self.node().is_none_or(|n| n.group)
+            || self.in_cell()
+        {
+            return Ok(false);
+        }
+        // Lines leave a row of a table at its sides.
+        if dir.1 != 0. && self.node().is_some_and(|n| self.is_row(n.id)) {
             return Ok(false);
         }
         self.grow(ui, dir, choose)?;
@@ -525,7 +547,7 @@ impl Editor {
             if let Some(Terminal::Node(id, port)) = to
                 && let Some(n) = self.shape(id)
             {
-                let points = Self::points(n, scale);
+                let points = self.points(n, scale);
                 marks.target = Some(shape(n));
                 marks.hot = points.iter().position(|(p, _)| *p == port);
                 marks.ports = points.into_iter().map(|(_, at)| at).collect();
@@ -720,11 +742,11 @@ impl Editor {
     fn hover_points(&self, p: Point, reach: f32, scale: f32, marks: &mut Marks) {
         let Some(n) = self.over(p, reach).filter(|n| {
             self.cursor.connecting
-                || !(self.cursor.nodes.len() == 1 && self.cursor.nodes[0] == n.id)
+                || !(self.in_cell() || self.cursor.nodes.len() == 1 && self.cursor.nodes[0] == n.id)
         }) else {
             return;
         };
-        let points = Self::points(n, scale);
+        let points = self.points(n, scale);
         marks.hot = Self::nearest(&points, p, reach);
         marks.ports = points.into_iter().map(|(_, at)| at).collect();
     }
@@ -1024,7 +1046,8 @@ impl Editor {
             .map(on_page)
             .find(clear)
             .unwrap_or(asked);
-        let like = source.map(|n| n.id);
+        // Nothing looks like a lane, a table or a row but another one.
+        let like = source.filter(|_| !instead).map(|n| n.id);
         if offer.drawn == Some(self.session.revision()) {
             // The connector and its shape become one step to undo.
             self.session.undo();
@@ -1085,7 +1108,12 @@ impl Editor {
     /// Shapes in reading order.
     fn in_order(&self, rtl: bool) -> Vec<u64> {
         let page = self.active();
-        let open: std::collections::HashSet<_> = page.selectable().into_iter().collect();
+        let mut open: std::collections::HashSet<_> = page.selectable().into_iter().collect();
+        if self.cursor.connecting {
+            // Lines go from row to row.
+            let tables: Vec<_> = open.iter().copied().collect();
+            open.extend(tables.into_iter().flat_map(|id| page.linkable_rows(id)));
+        }
         let mut shapes: Vec<_> = page.nodes.iter().filter(|n| open.contains(&n.id)).collect();
         shapes.sort_by(|a, b| {
             let ((ax, ay), (bx, by)) = (a.bounds.center(), b.bounds.center());
@@ -1180,6 +1208,9 @@ impl Editor {
             }
             return Ok(true);
         }
+        if let Some(done) = self.table_key(key, rtl)? {
+            return Ok(done);
+        }
         let Some((dx, dy)) = dir else {
             if matches!(key, Nav::Later | Nav::Earlier) {
                 return Ok(self.walk_grips(key == Nav::Earlier));
@@ -1240,6 +1271,9 @@ impl Editor {
                 let label = n.label.split_whitespace().collect::<Vec<_>>().join(" ");
                 if !label.is_empty() {
                     return format!("«\u{2068}{label}\u{2069}»");
+                }
+                if let Some(words) = self.row_words(id) {
+                    return format!("«\u{2068}{words}\u{2069}»");
                 }
                 (if rtl {
                     "شكل بلا تسمية"
@@ -1305,6 +1339,9 @@ impl Editor {
             } else {
                 format!("Connector from {from} to {to}")
             };
+        }
+        if let Some(text) = self.describe_part(rtl) {
+            return text;
         }
         match self.cursor.nodes[..] {
             [] => (if rtl { "الرسم" } else { "Drawing" }).into(),

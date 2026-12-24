@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
+use crate::edit::table::{Holds, lines_between, painted_lines};
 use crate::sections::{Flow, Sections};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::{DeflateDecoder, ZlibDecoder};
@@ -205,6 +206,31 @@ fn shape_style(raw: &str) -> Style<'_> {
         }
     }
     st
+}
+/// `inherit` stands for what the holder of a cell has.
+fn inherit<'a>(st: &mut Style<'a>, cell: Node<'a, '_>, cells: &HashMap<&'a str, Node<'a, '_>>) {
+    let asked: Vec<&str> = st
+        .iter()
+        .filter(|(_, v)| **v == "inherit")
+        .map(|(k, _)| *k)
+        .collect();
+    for key in asked {
+        st.remove(key);
+        let mut holder = field(cell, "parent").and_then(|id| cells.get(id));
+        for _ in 0..64 {
+            let Some(c) = holder.filter(|c| field(**c, "vertex") == Some("1")) else {
+                break;
+            };
+            match shape_style(field(*c, "style").unwrap_or("")).get(key) {
+                Some(&"inherit") => holder = field(*c, "parent").and_then(|id| cells.get(id)),
+                Some(v) => {
+                    st.insert(key, v);
+                    break;
+                }
+                None => break,
+            }
+        }
+    }
 }
 pub(crate) fn content(raw: &str, html: bool) -> (String, Vec<crate::label::Run>) {
     if !html || (raw.len() <= 4096 && !raw.contains(['<', '&', '\n'])) {
@@ -888,7 +914,8 @@ fn edge_caption(cell: Node, raw: &str, st: &Style) -> Option<crate::edit::EdgeLa
             .is_some_and(|s| !matches!(*s, "text" | "label"))
         || field(cell, "visible") == Some("0")
         || value.trim().is_empty()
-        || value.len() > crate::edit::MAX_LABEL_BYTES
+        // Markup is read as far as there is room, like that of a shape.
+        || !html && value.len() > crate::edit::MAX_LABEL_BYTES
     {
         return None;
     }
@@ -1008,6 +1035,28 @@ fn model(
         .filter(|n| field(*n, "edge") == Some("1"))
         .filter_map(|n| field(n, "id"))
         .collect();
+    // The last cell of every table: its inner lines are painted after that one.
+    let ruled = |n: &Node| {
+        field(*n, "vertex") == Some("1")
+            && field(*n, "style").is_some_and(|raw| {
+                // Few files have tables. Only those pay for reading the style.
+                raw.contains("tableLayout")
+                    && matches!(Holds::of(raw), Holds::Table { rows, columns } if rows || columns)
+            })
+    };
+    let mut table_ends: HashMap<&str, &str> = HashMap::new();
+    if cells.clone().any(|c| ruled(&c)) {
+        for c in cells.clone().filter(|n| field(*n, "vertex") == Some("1")) {
+            let mut holder = Some(c);
+            for _ in 0..64 {
+                let Some(n) = holder else { break };
+                if let Some((id, last)) = cell_id(n).zip(cell_id(c)).filter(|_| ruled(&n)) {
+                    table_ends.insert(id, last);
+                }
+                holder = field(n, "parent").and_then(|id| parents.get(id)).copied();
+            }
+        }
+    }
     let mut labels: HashMap<&str, Vec<Node>> = HashMap::new();
     for c in cells.clone().filter(|n| field(*n, "vertex") == Some("1")) {
         if let Some(id) = field(c, "parent").filter(|id| edge_ids.contains(id)) {
@@ -1036,6 +1085,9 @@ fn model(
         }
         let raw = field(c, "style").unwrap_or("");
         let mut st = shape_style(raw);
+        if raw.contains("=inherit") {
+            inherit(&mut st, c, &parents);
+        }
         let key = st
             .get("shape")
             .copied()
@@ -1270,6 +1322,56 @@ fn model(
                     clip: None,
                     items,
                 });
+            }
+        }
+        for (&table, _) in table_ends
+            .iter()
+            .filter(|(_, last)| cell_id(c) == Some(**last))
+        {
+            let inside = |holder: &str| {
+                let held = cells.clone().filter(move |n| {
+                    field(*n, "vertex") == Some("1") && field(*n, "parent") == Some(holder)
+                });
+                let boxed =
+                    held.filter_map(|n| cell_id(n).and_then(|id| Some((id, *boxes.get(id)?))));
+                boxed.collect::<Vec<_>>()
+            };
+            let rows: Vec<_> = inside(table)
+                .into_iter()
+                .map(|(id, b)| (b, inside(id).into_iter().map(|(_, b)| b).collect()))
+                .collect();
+            let Some(cell) = parents.get(table).copied() else {
+                continue;
+            };
+            let raw = field(cell, "style").unwrap_or("");
+            let Holds::Table {
+                rows: across,
+                columns: down,
+            } = Holds::of(raw)
+            else {
+                continue;
+            };
+            let mut st = shape_style(raw);
+            inherit(&mut st, cell, &parents);
+            let width = st
+                .get("strokeWidth")
+                .and_then(|v| num(v).ok())
+                .unwrap_or(sheet::LINE_WIDTH)
+                .clamp(0., 512.);
+            if width == 0. || st.get("strokeColor") == Some(&"none") {
+                continue;
+            }
+            let ink = st.get("strokeColor").and_then(|v| color(v));
+            let mut ink = ink.unwrap_or(sheet::INK);
+            if let Some(part) = st
+                .get("strokeOpacity")
+                .or_else(|| st.get("opacity"))
+                .and_then(|v| num(v).ok())
+            {
+                ink[3] = (part.clamp(0., 100.) / 100. * 255.).round() as u8;
+            }
+            if let Some(path) = lines_between(&rows, across, down) {
+                p.items.push(Item::Shape(painted_lines(path, ink, width)));
             }
         }
         ensure!(p.items.len() < 10000, "shape limit");
@@ -2085,7 +2187,14 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             {
                 last_style = Some((raw, shape_style(raw)));
             }
-            let st = &last_style.as_ref().unwrap().1;
+            let mut st = &last_style.as_ref().unwrap().1;
+            let resolved;
+            if raw.contains("=inherit") {
+                let mut own = st.clone();
+                inherit(&mut own, c, &indexed);
+                resolved = own;
+                st = &resolved;
+            }
             let key = st
                 .get("shape")
                 .copied()

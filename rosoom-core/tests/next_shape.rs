@@ -169,6 +169,67 @@ fn what_holds_shapes_is_not_copied_without_them() {
 }
 
 #[test]
+fn a_row_of_a_table_leads_to_a_row_and_is_not_copied() {
+    let table = "shape=table;startSize=30;container=1;collapsible=0;childLayout=tableLayout;";
+    let row = "shape=tableRow;horizontal=0;startSize=0;fillColor=none;";
+    let cell = "shape=partialRectangle;fillColor=none;";
+    let mut s = imported(&[
+        (2, table, 1, [50, 50, 200, 90]),
+        (3, row, 2, [0, 30, 200, 30]),
+        (4, cell, 3, [0, 0, 200, 30]),
+        (5, row, 2, [0, 60, 200, 30]),
+        (6, cell, 5, [0, 0, 200, 30]),
+        (7, table, 1, [380, 50, 200, 90]),
+        (8, row, 7, [0, 30, 200, 30]),
+        (9, cell, 8, [0, 0, 200, 30]),
+        (10, row, 7, [0, 60, 200, 30]),
+        (11, cell, 10, [0, 0, 200, 30]),
+    ]);
+    let page = s.pages()[0].clone();
+    let [first, second] = page.table_rows(labeled(&s, "S2"))[..] else {
+        panic!("rows");
+    };
+    let there = page.table_rows(labeled(&s, "S7"));
+    assert_eq!(
+        page.next_to(first, RIGHT, false),
+        Some(Next::Shape(there[0]))
+    );
+    assert_eq!(
+        page.next_to(second, RIGHT, false),
+        Some(Next::Shape(there[1]))
+    );
+    assert_eq!(
+        page.next_to(there[1], (-1., 0.), false),
+        Some(Next::Shape(second))
+    );
+    // A row has no place over or under it, and a cell has none at all.
+    assert_eq!(page.next_to(first, DOWN, false), None);
+    assert_eq!(page.next_to(page.table_cells(first)[0], RIGHT, false), None);
+
+    let nodes = page.nodes.len();
+    assert_eq!(step(&mut s, first, RIGHT, false), there[0]);
+    // The table and a row that is connected offer the list, off both tables.
+    for id in [first, labeled(&s, "S2")] {
+        let next = s.pages()[0].next_to(id, RIGHT, false).unwrap();
+        let Next::Choose(b) = next else {
+            panic!("{next:?}");
+        };
+        for name in ["S2", "S7"] {
+            let t = bounds(&s, labeled(&s, name));
+            assert!(
+                b.x >= t.x + t.w || t.x >= b.x + b.w || b.y >= t.y + t.h || t.y >= b.y + b.h,
+                "{b:?} is on {t:?}"
+            );
+        }
+        assert!(s.add_next(0, id, next, RouteKind::Straight).is_err());
+    }
+    assert_eq!(
+        (s.pages()[0].nodes.len(), s.pages()[0].edges.len()),
+        (nodes, 1)
+    );
+}
+
+#[test]
 fn a_copy_in_a_frame_stays_in_it() {
     let mut s = DiagramSession::new_blank(1000., 800.).unwrap();
     let frame = s

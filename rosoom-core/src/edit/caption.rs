@@ -374,6 +374,18 @@ impl DiagramEdge {
         }
     }
 
+    /// Is the label too long for its words to be changed?
+    pub fn label_is_cut(&self, label: Option<u64>) -> bool {
+        let html = match label {
+            None => &self.html_label,
+            Some(id) => match self.labels.iter().find(|l| l.id == id) {
+                Some(l) => &l.html,
+                None => return false,
+            },
+        };
+        html.as_deref().is_some_and(crate::label::is_cut)
+    }
+
     pub fn label_rtl(&self, label: Option<u64>) -> Option<bool> {
         match label {
             None => self.rtl,
@@ -546,7 +558,8 @@ impl DiagramSession {
         Ok(true)
     }
 
-    /// Change the text or the direction of a label.
+    /// Change the text or the direction of a label. The error is `TooLong`
+    /// when its end was not read.
     pub fn set_label(
         &mut self,
         page: usize,
@@ -565,6 +578,7 @@ impl DiagramSession {
             .position(|l| l.id == id)
             .context("label not found")?;
         self.check_label(&text, labels[at].text.len())?;
+        ensure_whole(labels[at].html.as_deref(), labels[at].text != text)?;
         self.checkpoint();
         let l = &mut self.pages[page].edges[index].labels[at];
         let rich = l.html.is_some();

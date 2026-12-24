@@ -42,17 +42,30 @@ impl DiagramPage {
     fn holds_shapes(&self, node: &DiagramNode) -> bool {
         let first = node.source_style.split(';').next().unwrap_or_default();
         node.frame.is_some()
-            || matches!(first, "swimlane" | "shape=table" | "shape=tableRow")
+            || first == "swimlane"
+            || self.table_part(node.id).is_some()
             || self.nodes.iter().any(|n| n.group_id == Some(node.id))
     }
 
     /// The next place on the side `(dx, dy)` of a shape. When it is taken by a
     /// shape that is connected already, the new one goes beside that: below
-    /// it, or after it as the text runs.
+    /// it, or after it as the text runs. A row of a table has places at its
+    /// two sides only, where another row can be, and a cell has none.
     pub fn next_to(&self, id: u64, (dx, dy): (f32, f32), rtl: bool) -> Option<Next> {
         let node = self.nodes.iter().find(|n| n.id == id && !n.group)?;
         let from = node.seen_bounds();
         let whole = !self.holds_shapes(node);
+        let part = self.table_part(id).filter(|p| p.row.is_some());
+        if part.is_some_and(|p| p.cell.is_some() || dy != 0.) {
+            return None;
+        }
+        // Lines go from row to row.
+        let rows: HashSet<u64> = if part.is_some() {
+            let tables = self.selectable().into_iter();
+            tables.flat_map(|t| self.linkable_rows(t)).collect()
+        } else {
+            HashSet::new()
+        };
         let (w, h) = if whole { (from.w, from.h) } else { PLAIN };
         // What the shape is in. That is no neighbor of it.
         let mut around: Vec<u64> = Vec::new();
@@ -61,7 +74,9 @@ impl DiagramPage {
         while let Some(id) = parent.filter(|id| !around.contains(id)) {
             around.push(id);
             let holder = self.nodes.iter().find(|n| n.id == id);
-            home = home.or(holder.filter(|n| !n.group).map(|n| n.bounds));
+            // Nothing new goes in a table by itself.
+            let place = holder.filter(|n| !n.group && part.is_none());
+            home = home.or(place.map(|n| n.bounds));
             parent = holder.and_then(|n| n.group_id);
         }
         let hidden = self.hidden();
@@ -83,7 +98,8 @@ impl DiagramPage {
             Box2::new(x - w / 2., y - h / 2., w, h)
         };
         let asked = step((dx, dy), 1., 0.);
-        let open: HashSet<u64> = self.selectable().into_iter().collect();
+        let mut open: HashSet<u64> = self.selectable().into_iter().collect();
+        open.extend(&rows);
         let linked = |other: u64| {
             self.edges.iter().any(|e| {
                 let ends = [e.from_node, e.to_node].map(|end| end.map(|(id, _)| id));
@@ -95,12 +111,15 @@ impl DiagramPage {
         // is somewhere in it.
         let over = |n: &DiagramNode, b: &Box2| {
             let (x, y) = b.center();
-            asked.contains(x, y) || b.contains(center.0, center.1) && !self.holds_shapes(n)
+            asked.contains(x, y)
+                || b.contains(center.0, center.1) && (rows.contains(&n.id) || !self.holds_shapes(n))
         };
         let there = others
             .iter()
-            .filter(|(n, b)| n.kind != NodeKind::TextBox && n.frame.is_none() && over(n, b))
+            .filter(|(n, _)| n.kind != NodeKind::TextBox || rows.contains(&n.id))
+            .filter(|(n, b)| n.frame.is_none() && over(n, b))
             .filter(|(n, _)| open.contains(&n.id))
+            .filter(|(n, _)| rows.is_empty() || self.linkable_rows(n.id).is_empty())
             .map(|(n, b)| {
                 let (x, y) = b.center();
                 ((x - center.0).hypot(y - center.1), n.id)
@@ -140,8 +159,11 @@ impl DiagramPage {
                 )
                 .map(on_page)
         };
+        // Beside a row is beside its table.
+        let table = part.and_then(|p| self.nodes.iter().find(|n| n.id == p.table));
+        let whole_from = table.map_or(from, |t| t.seen_bounds());
         let clear = |b: &Box2| {
-            apart(*b, from, ROOM) && others.iter().all(|(_, other)| apart(*b, *other, ROOM))
+            apart(*b, whole_from, ROOM) && others.iter().all(|(_, other)| apart(*b, *other, ROOM))
         };
         // What is in a lane or a frame goes on in it while there is room, and
         // not over its title.

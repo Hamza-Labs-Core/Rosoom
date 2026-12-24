@@ -1,11 +1,11 @@
 [package]
 name="rosoom-core"
-version="0.1.41"
+version="0.1.44"
 edition="2024"
 license = "MPL-2.0"
 publish=false
 [dependencies]
-nosos-text={git="https://github.com/Hamza-Labs-Core/Nosos",rev="27655c7f6f542e208345f7a178364813c0578929",default-features=false}
+nosos-text={git="https://github.com/Hamza-Labs-Core/Nosos",rev="8ad9f051067a2a753cafa001ed0b2bd99e054d9d",default-features=false}
 html-escape="0.2.15"
 tiny-skia="0.12"
 zune-jpeg={version="0.5",default-features=false}

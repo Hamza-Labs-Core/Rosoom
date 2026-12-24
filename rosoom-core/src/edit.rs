@@ -1057,6 +1057,15 @@ impl DiagramSession {
         self.replay(true)
     }
 
+    /// Take back the last two edits together, as one.
+    pub fn join_undo(&mut self) {
+        if self.undo_stack.len() > 1
+            && let Some(last) = self.undo_stack.pop_back()
+        {
+            self.history_bytes = self.history_bytes.saturating_sub(last.approx_bytes);
+        }
+    }
+
     fn replay(&mut self, redo: bool) -> bool {
         let from = if redo {
             &mut self.redo_stack
@@ -2035,6 +2044,9 @@ impl DiagramSession {
             .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         ensure!(!self.pages[page_idx].nodes[pos].locked, "node is locked");
+        if self.resize_table(page_idx, node_id, new_bounds)? {
+            return Ok(());
+        }
         let page = &self.pages[page_idx];
         let updated = page.translated(&[(pos, new_bounds)])?;
         self.checkpoint();
@@ -2069,7 +2081,8 @@ impl DiagramSession {
                     page.layers[n.layer].editable() && !n.locked,
                     "node is locked"
                 );
-                if !n.group && !n.is_official_logo() {
+                // A table would turn without its rows.
+                if !n.group && !n.is_official_logo() && !page.in_table(n) {
                     positions.push(i);
                 }
             }
@@ -2105,6 +2118,7 @@ impl DiagramSession {
             .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         let old = &self.pages[page_idx].nodes[pos];
+        ensure_whole(old.html_label.as_deref(), old.label != label)?;
         let old_len = old.label.len();
         let next_total = session_text_bytes(&self.pages)
             .saturating_sub(old_len)
@@ -2555,6 +2569,8 @@ impl DiagramSession {
                     <= MAX_SESSION_TEXT_BYTES,
             "text limit"
         );
+        let old = &self.pages[page].edges[index];
+        ensure_whole(old.html_label.as_deref(), old.label != label)?;
         self.checkpoint();
         let edge = &mut self.pages[page].edges[index];
         update_label(
@@ -3016,6 +3032,7 @@ impl DiagramPage {
         // 1. Render shapes & labels in z-order.
         page.background = dp.background_color();
         let hidden = dp.hidden();
+        let mut table_lines = dp.table_lines(&hidden);
         for node in dp.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
             let mut group_items = Vec::new();
             let style = if node.source_style.is_empty() {
@@ -3128,6 +3145,8 @@ impl DiagramPage {
                     page.items.extend(group_items);
                 }
             }
+            let lines = table_lines.remove(&node.id).into_iter().flatten();
+            page.items.extend(lines.map(Item::Shape));
         }
         // 2. Render connectors & edge labels using the shared high-craft connector resolver
         //    (same geometry serves screen, PNG, SVG, and PDF).
@@ -3771,6 +3790,14 @@ pub(crate) fn curve(
     out
 }
 
+/// A label that was not read to its end keeps its words.
+fn ensure_whole(html: Option<&str>, changes: bool) -> Result<()> {
+    if changes && html.is_some_and(crate::label::is_cut) {
+        return Err(crate::label::TooLong.into());
+    }
+    Ok(())
+}
+
 fn update_label(
     plain: &mut String,
     html: &mut Option<std::sync::Arc<str>>,
@@ -3782,7 +3809,8 @@ fn update_label(
         return;
     }
     if let Some(raw) = html.take() {
-        if let Some((markup, parsed)) = crate::label::replace_text(&raw, plain, &new) {
+        if let Some((markup, parsed, dropped)) = crate::label::replace_text(&raw, plain, &new) {
+            *lost |= dropped;
             *html = Some(markup);
             *runs = parsed.into();
         } else {
@@ -3878,6 +3906,11 @@ impl DiagramEdge {
     }
 }
 impl DiagramNode {
+    /// Is the label too long for its words to be changed?
+    pub fn label_is_cut(&self) -> bool {
+        self.html_label.as_deref().is_some_and(crate::label::is_cut)
+    }
+
     /// The box around the shape as it is turned.
     pub fn seen_bounds(&self) -> Box2 {
         let turn = if self.is_official_logo() {
@@ -4243,6 +4276,7 @@ mod next;
 mod photo;
 mod route;
 mod selection;
+pub(crate) mod table;
 mod typeface;
 pub use arrange::{Motion, Order, Spread};
 pub use caption::{EdgeLabel, LabelSpot, Place};
@@ -4258,4 +4292,5 @@ pub use next::Next;
 use route::Scene;
 pub use route::{Grip, RouteKind};
 pub(crate) use route::{is_route, right_angled, route_mark};
+pub use table::{TablePart, TableText, new_table_size};
 pub use typeface::{Lettering, Retype, Typeface};

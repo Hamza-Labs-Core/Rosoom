@@ -38,6 +38,7 @@ mod picture;
 mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
+mod table;
 #[path = "templates.rs"]
 mod templates;
 
@@ -177,6 +178,24 @@ impl Drag {
     }
 }
 
+fn too_long(rtl: bool) -> &'static str {
+    if rtl {
+        "هذه التسمية أطول من أن يعدّلها رسوم، فبقيت كما هي."
+    } else {
+        "This label is too long to edit in Rosoom. It stays as it was."
+    }
+}
+
+/// One label and the field of the panel for it.
+#[derive(Clone, Copy, PartialEq)]
+struct Written {
+    field: Field,
+    page: usize,
+    shape: Option<u64>,
+    edge: Option<u64>,
+    label: Option<u64>,
+}
+
 #[derive(Clone, Default)]
 struct Cursor {
     nodes: Vec<u64>,
@@ -188,6 +207,10 @@ struct Cursor {
     /// The label being dragged, and the one being written.
     held: Option<label::Held>,
     typing: Option<label::Typing>,
+    /// A label was to be written that is too long for it.
+    refused: bool,
+    /// The label that the panel wrote last, and the diagram then.
+    typed: Option<(Written, u64)>,
     connecting: bool,
     link: Option<connect::Link>,
     offer: Option<connect::Offer>,
@@ -204,6 +227,8 @@ struct Cursor {
     /// The picture being cropped.
     crop: Option<picture::Cropping>,
     marquee: Option<Point>,
+    /// The part of a table that a click without a drag selects.
+    deeper: Option<u64>,
     duplicate: bool,
 }
 
@@ -568,6 +593,7 @@ impl Editor {
             };
             let (first, sub) = n.label.split_once('\n').unwrap_or((&n.label, ""));
             Selection {
+                subject: format!("shape {} {}", self.page, n.id).into(),
                 headline: n.headline,
                 first_line: first.into(),
                 subtitle: sub.into(),
@@ -589,6 +615,7 @@ impl Editor {
                     .unwrap_or_default(),
                 angle: rotatable.map_or(0., |node| node.rotation_deg),
                 label: n.label.as_str().into(),
+                long_label: n.label_is_cut(),
                 rtl: label_rtl(n.rtl, &n.label),
                 fill: color(n.fill.unwrap_or_default()),
                 stroke: color(n.stroke),
@@ -604,6 +631,7 @@ impl Editor {
         {
             let label = edge.label_text(self.shown_label()).unwrap_or_default();
             Selection {
+                subject: format!("line {} {} {:?}", self.page, edge.id, self.shown_label()).into(),
                 edge: true,
                 route: match edge.route_kind() {
                     rosoom_core::edit::RouteKind::Straight => 0,
@@ -615,6 +643,7 @@ impl Editor {
                 bent: edge.bent_by_hand(),
                 outline: outline(edge.stroke.color),
                 label: label.into(),
+                long_label: edge.label_is_cut(self.shown_label()),
                 rtl: label_rtl(edge.label_rtl(self.shown_label()), label),
                 stroke: color(edge.stroke.color),
                 weight: edge.stroke.width,
@@ -754,6 +783,8 @@ impl Editor {
         selection.can_match = sized > 1;
         selection.can_flip = flips > 0;
         selection.can_turn = turns > 0;
+        self.table_selection(&mut selection);
+        selection.has_table = selection.table > 0 || page.has_table(&selected);
         if members.len() > 1 {
             let first = members[0];
             selection.multiple = true;
@@ -1120,9 +1151,14 @@ impl Editor {
                     self.session.delete_edges(page, &self.chosen())?;
                 } else {
                     self.session.remove_selection(page, &self.cursor.nodes)?;
+                    // An empty cell is there to be written in.
+                    if self.in_cell() {
+                        return Ok(());
+                    }
                 }
                 self.cursor = Cursor::default();
             }
+            RowAdd | RowRemove | RowUp | RowDown => return self.row_command(cmd),
             Front | Forward | Backward | Back => {
                 let order = match cmd {
                     Front => Order::Front,
@@ -1195,7 +1231,27 @@ impl Editor {
         result
     }
 
+    /// An edit from the panel. What is typed into a label is one step to undo.
     fn edit(&mut self, field: Field, value: &str) -> Result<()> {
+        let before = self.session.revision();
+        let written = Written {
+            field,
+            page: self.page,
+            shape: self.node().map(|n| n.id),
+            edge: self.cursor.edge,
+            label: self.shown_label(),
+        };
+        self.edit_one(field, value)?;
+        if matches!(field, Field::Label | Field::Title | Field::Subtitle) {
+            if self.cursor.typed == Some((written, before)) {
+                self.session.join_undo();
+            }
+            self.cursor.typed = Some((written, self.session.revision()));
+        }
+        Ok(())
+    }
+
+    fn edit_one(&mut self, field: Field, value: &str) -> Result<()> {
         let page = self.page;
         let s = self.selection();
         if field == Field::Outline {
@@ -1261,6 +1317,9 @@ impl Editor {
         let n = self.node().context("select node")?;
         let id = n.id;
         let mut b = n.bounds;
+        if matches!(field, Field::X | Field::Y) && self.is_placed() {
+            return Ok(());
+        }
         if self.cursor.nodes.len() > 1 && matches!(field, Field::X | Field::Y) {
             let b = self
                 .active()
@@ -1379,6 +1438,7 @@ impl Editor {
         let scale = ui.get_scale().max(0.05);
         let tolerance = 6. / scale;
         self.cursor.marquee = None;
+        self.cursor.deeper = None;
         self.cursor.others.take();
         self.cursor.duplicate = ui.get_duplicate_drag();
         let hit = self.session.hit_test_node(page, p.0, p.1);
@@ -1396,9 +1456,10 @@ impl Editor {
                             .any(|t| t.is_some_and(|(id, _)| Some(id) == hit))
                 })
             });
-        let hit = hit
+        let picked = hit
             .filter(|_| line.is_none())
-            .map(|id| self.active().group_root(id));
+            .map(|id| self.table_pick(id, shift));
+        let hit = picked.map(|(id, _)| id);
         if !self.cursor.duplicate
             && self.cursor.nodes.len() == 1
             && let Some(n) = self.node()
@@ -1437,6 +1498,7 @@ impl Editor {
                     self.cursor.nodes.push(id);
                 }
                 if !shift {
+                    self.cursor.deeper = picked.and_then(|(_, deeper)| deeper);
                     let bounds = self
                         .active()
                         .visible_selection_bounds(&self.cursor.nodes)
@@ -1473,8 +1535,9 @@ impl Editor {
             }
             Gesture::Double => {
                 self.cursor.held = None;
-                if !self.bend_double(ui, p)? && !self.cursor.connecting {
-                    self.label_double(ui, p);
+                if !self.bend_double(ui, p)? && !self.cursor.connecting && !self.label_double(ui, p)
+                {
+                    self.cell_double(p);
                 }
             }
             // Answered before the drawing is synced.
@@ -1538,13 +1601,23 @@ impl Editor {
                         && self.cursor.nodes.len() > 1
                         && let Some(hit) = self.session.hit_test_node(page, p.0, p.1)
                     {
-                        self.cursor.nodes = vec![self.active().group_root(hit)];
+                        self.cursor.nodes = vec![self.table_pick(hit, true).0];
                         return Ok(());
                     }
                     let b = self.guided(ui, drag, p);
+                    if b == drag.bounds
+                        && drag.handle == (0., 0.)
+                        && let Some(part) = self.cursor.deeper.take()
+                    {
+                        self.cursor.nodes = vec![part];
+                        return Ok(());
+                    }
                     if b != drag.bounds {
                         if drag.handle == (0., 0.) {
                             let delta = (b.x - drag.bounds.x, b.y - drag.bounds.y);
+                            if self.cursor.duplicate && self.drop_copy(delta.1)? {
+                                return Ok(());
+                            }
                             if self.cursor.duplicate {
                                 self.cursor.nodes = self.session.duplicate_selection(
                                     page,
@@ -2323,8 +2396,9 @@ fn editor_internal(
                         let $state=&mut *state.borrow_mut();
                         $window.set_error(Default::default());
                         let result:Result<()>=match $state.flush() { Ok(()) => $body, Err(e) => Err(e) };
+                        let long=result.as_ref().is_err_and(|e|e.is::<rosoom_core::label::TooLong>());
                         if $state.sync(&$window).is_err()||result.is_err(){
-                            $window.set_error(if $window.get_rtl(){"تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا."}else{"Could not complete the action. Check the values or choose a new filename."}.into());
+                            $window.set_error(if long {too_long($window.get_rtl())} else if $window.get_rtl(){"تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا."}else{"Could not complete the action. Check the values or choose a new filename."}.into());
                         }
                     }
                 });
@@ -2670,6 +2744,9 @@ fn editor_internal(
             let begun = s.flush().is_ok() && s.start_typing(&first);
             if begun {
                 let _ = s.sync(&w);
+                if std::mem::take(&mut s.cursor.refused) {
+                    w.set_error(too_long(w.get_rtl()).into());
+                }
             }
             begun
         });
@@ -2806,13 +2883,20 @@ fn editor_internal(
                 .then(|| s.cursor.typing.take())
                 .flatten();
             let result = s.flush().and_then(|()| s.pointer(&w, phase, (x, y), shift));
+            let refused = phase == Gesture::Up && std::mem::take(&mut s.cursor.refused);
+            let long = refused
+                || result
+                    .as_ref()
+                    .is_err_and(|e| e.is::<rosoom_core::label::TooLong>());
             if typing.is_some() {
                 s.cursor.typing = typing;
             }
             clear_drag(&w);
-            if s.sync(&w).is_err() || result.is_err() {
+            if s.sync(&w).is_err() || result.is_err() || refused {
                 w.set_error(
-                    if w.get_rtl() {
+                    if long {
+                        too_long(w.get_rtl())
+                    } else if w.get_rtl() {
                         "تعذّر تعديل الرسم"
                     } else {
                         "Unable to edit diagram"
