@@ -914,7 +914,8 @@ fn edge_caption(cell: Node, raw: &str, st: &Style) -> Option<crate::edit::EdgeLa
             .is_some_and(|s| !matches!(*s, "text" | "label"))
         || field(cell, "visible") == Some("0")
         || value.trim().is_empty()
-        || value.len() > crate::edit::MAX_LABEL_BYTES
+        // Markup is read as far as there is room, like that of a shape.
+        || !html && value.len() > crate::edit::MAX_LABEL_BYTES
     {
         return None;
     }

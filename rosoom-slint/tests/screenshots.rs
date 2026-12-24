@@ -275,9 +275,9 @@ fn view_only_and_open(locale: &str, rtl: bool, file: &str, name: &str) {
         ui.set_error("".into());
         ui.set_save_warning(
             if rtl {
-                "سيفقد النص الذي عدّلته تنسيقه."
+                "سيفقد النص الذي عدّلته جزءًا من تنسيقه."
             } else {
-                "The text you edited will lose its formatting."
+                "The text you edited will lose part of its formatting."
             }
             .into(),
         );
@@ -1864,4 +1864,155 @@ fn settings_and_help() {
         }
     }
     ui.hide().unwrap();
+}
+
+/// A label with parts that look different, before and after its words change.
+#[test]
+#[ignore = "writes label previews; set ROSOOM_SHOTS"]
+fn formatted_label() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, label, new) in [
+        (
+            "en",
+            false,
+            r##"<b><font style="font-size: 20px;">Supplier review</font></b><br><font color="#0b6e6e">Due <i>Monday</i></font><ul><li><b>Check</b> the contract</li><li>Call finance</li></ul>"##,
+            "Contract approval\nDue Thursday at 10\n• Read the new contract\n• Call the legal team",
+        ),
+        (
+            "ar",
+            true,
+            r##"<b><font style="font-size: 20px;">مراجعة المورّد</font></b><br><font color="#0b6e6e">الموعد <i>الاثنين</i></font><ul><li><b>راجع</b> العقد</li><li>اتصل بالمالية</li></ul>"##,
+            "اعتماد العقد\nالموعد الخميس، Room 10\n• اقرأ العقد الجديد\n• اتصل بالفريق القانوني",
+        ),
+    ] {
+        let value = label
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('"', "&quot;");
+        let side = if rtl {
+            "align=right;textDirection=rtl;"
+        } else {
+            "align=left;"
+        };
+        let xml = format!(
+            r##"<mxGraphModel pageWidth="1000" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" vertex="1" parent="1" value="{value}" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fontSize=15;spacing=16;fillColor=#d9f0ee;strokeColor=#0b6e6e;fontColor=#17323a;{side}"><mxGeometry x="330" y="220" width="340" height="200" as="geometry"/></mxCell></root></mxGraphModel>"##
+        );
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("label.drawio");
+        std::fs::write(&path, xml).unwrap();
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(Some(&path)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            speak(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-label-{locale}-{state}-{theme}.png")),
+                );
+            };
+            ui.invoke_pointer(Gesture::Down, 500., 230., false);
+            ui.invoke_pointer(Gesture::Up, 500., 230., false);
+            shot("before");
+            ui.invoke_edit(Field::Label, new.into());
+            assert!(ui.get_error().is_empty() && !ui.get_label_formatting_lost());
+            shot("after");
+            ui.hide().unwrap();
+        }
+    }
+}
+
+/// The next shape from a side arrow: before the click, after it, and a flow
+/// that was drawn this way.
+#[test]
+#[ignore = "writes connector previews; set ROSOOM_SHOTS"]
+fn next_shape() {
+    use rosoom_slint::Nav;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, names) in [
+        (
+            "en",
+            false,
+            [
+                "Request received",
+                "Complete?",
+                "Approve",
+                "Ask for details",
+            ],
+        ),
+        (
+            "ar",
+            true,
+            ["استلام الطلب", "مكتمل؟", "اعتماد", "طلب التفاصيل"],
+        ),
+    ] {
+        let x = |left: f32| if rtl { 1000. - 160. - left } else { left };
+        let forward = if rtl { Nav::Left } else { Nav::Right };
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(None).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            speak(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let shot = |state: &str| {
+                save(
+                    &ui,
+                    &dir.join(format!("editor-next-{locale}-{state}-{theme}.png")),
+                );
+            };
+            ui.invoke_insert(0);
+            for (field, value) in [
+                (Field::Width, 160.),
+                (Field::Height, 80.),
+                (Field::X, x(80.)),
+                (Field::Y, 200.),
+            ] {
+                ui.invoke_edit(field, value.to_string().into());
+            }
+            ui.invoke_paint(Field::Fill, slint::Color::from_rgb_u8(217, 240, 238));
+            ui.invoke_edit(Field::Label, names[0].into());
+            let hover = |x: f32, y: f32| ui.invoke_pointer(Gesture::Hover, x, y, false);
+            hover(x(80.) + 80., 240.);
+            let side = if rtl { 180. } else { 0. };
+            let arrow = ui.get_side_arrows().iter().find(|a| a.angle == side);
+            let arrow = arrow.unwrap();
+            hover(arrow.x, arrow.y);
+            shot("arrow");
+            ui.invoke_pointer(Gesture::Down, arrow.x, arrow.y, false);
+            ui.invoke_pointer(Gesture::Up, arrow.x, arrow.y, false);
+            assert!(ui.get_offer_open());
+            shot("added");
+            ui.invoke_choose_offer(3);
+            ui.invoke_edit(Field::Label, names[1].into());
+            assert!(ui.invoke_grow(forward, false));
+            ui.invoke_edit(Field::Label, names[2].into());
+            let b = ui.get_selection();
+            ui.invoke_command(rosoom_slint::Command::Cancel);
+            // Back to the question, and one more beside the first answer.
+            let question = (x(320.) + 80., 240.);
+            ui.invoke_pointer(Gesture::Down, question.0, question.1, false);
+            ui.invoke_pointer(Gesture::Up, question.0, question.1, false);
+            assert!(ui.invoke_grow(forward, false));
+            assert!(ui.get_selection().top > b.top);
+            ui.invoke_edit(Field::Label, names[3].into());
+            assert!(ui.get_error().is_empty(), "{}", ui.get_error());
+            shot("flow");
+            ui.hide().unwrap();
+        }
+    }
 }

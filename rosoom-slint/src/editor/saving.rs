@@ -42,8 +42,8 @@ impl Saving {
     fn lost(&self, session: &DiagramSession, rtl: bool) -> &'static str {
         match (session.plain_labels().is_subset(&self.plain), rtl) {
             (true, _) => "",
-            (_, true) => "سيفقد النص الذي عدّلته تنسيقه.",
-            (_, false) => "The text you edited will lose its formatting.",
+            (_, true) => "سيفقد النص الذي عدّلته جزءًا من تنسيقه.",
+            (_, false) => "The text you edited will lose part of its formatting.",
         }
     }
 }

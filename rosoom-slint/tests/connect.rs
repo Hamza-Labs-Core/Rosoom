@@ -263,12 +263,23 @@ fn side_arrows_add_and_connect() {
     assert_eq!(arrows.row_count(), 4);
     let down = arrows.row_data(2).unwrap();
     assert!(down.y > 330.);
+    // A click is enough. The list beside it can still change the shape.
+    let a = h.0.get_selection();
     h.click(down.x, down.y);
-    assert!(h.0.get_offer_open());
-    h.key(Key::Return);
     assert_eq!((h.0.get_nodes(), h.0.get_edges()), (3, 1));
-    assert!(h.0.get_selection().top > 330.);
+    let new = h.0.get_selection();
+    assert!(new.node && new.top >= a.top + a.h + 60.);
+    assert_eq!((new.left, new.w, new.h), (a.left, a.w, a.h));
+    assert_eq!(new.label, "");
+    assert!(h.0.get_offer_open() && h.0.get_offer_row() < 0);
+    h.0.invoke_choose_offer(3);
+    assert!(!h.0.get_offer_open());
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (3, 1));
+    let added = h.saved().pages()[0].nodes.last().unwrap().clone();
+    assert_eq!(added.kind, rosoom_core::edit::NodeKind::Diamond);
+    assert_eq!((added.bounds.x, added.bounds.y), (new.left, new.top));
     h.0.invoke_command(Command::Undo);
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (2, 0));
 
     h.click(220., 290.);
     let right = h.0.get_side_arrows().row_data(1).unwrap();
@@ -887,6 +898,80 @@ fn a_selected_line_is_not_marked_through_its_label() {
 }
 
 #[test]
+fn each_label_has_its_own_step_to_undo() {
+    let h = Hand::with_two();
+    let label = |x: f32, y: f32| {
+        h.click(x, y);
+        h.0.get_selection().label
+    };
+    h.click(220., 290.);
+    h.0.invoke_edit(Field::Label, "On".into());
+    h.0.invoke_edit(Field::Label, "One".into());
+    h.click(670., 290.);
+    h.0.invoke_edit(Field::Label, "Two".into());
+    h.0.invoke_command(Command::Undo);
+    assert_eq!((&*label(670., 290.), &*label(220., 290.)), ("B", "One"));
+    h.0.invoke_command(Command::Undo);
+    assert_eq!((&*label(670., 290.), &*label(220., 290.)), ("B", "A"));
+
+    // A shape, then two labels of one connector.
+    let h = Hand::joined(Command::RouteStraight);
+    h.double(340., 290.);
+    h.keys("1");
+    h.key(Key::Return);
+    h.double(560., 290.);
+    h.keys("2");
+    h.key(Key::Return);
+    let labels = h.labels();
+    h.click(220., 290.);
+    h.0.invoke_edit(Field::Label, "One".into());
+    for (label, new) in labels.iter().zip(["first", "second"]) {
+        h.click(label.2.0, label.2.1);
+        assert_eq!(h.0.get_selection().label, label.0);
+        h.0.invoke_edit(Field::Label, new.into());
+    }
+    let words = || h.labels().into_iter().map(|l| l.0.to_string());
+    for expected in [["first", "2"], ["1", "2"]] {
+        h.0.invoke_command(Command::Undo);
+        assert_eq!(words().collect::<Vec<_>>(), expected);
+        assert!(h.saved().pages()[0].nodes.iter().any(|n| n.label == "One"));
+    }
+    h.0.invoke_command(Command::Undo);
+    assert!(h.saved().pages()[0].nodes.iter().any(|n| n.label == "A"));
+}
+
+#[test]
+fn a_label_that_is_too_long_to_be_read_is_not_changed() {
+    let value = format!("&lt;b&gt;Start&lt;/b&gt; {}END", "word ".repeat(1000));
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" value="{value}" style="html=1;" vertex="1" parent="1"><mxGeometry x="150" y="150" width="200" height="140" as="geometry"/></mxCell><mxCell id="e" value="{value}" style="html=1;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="150" y="500" as="sourcePoint"/><mxPoint x="600" y="500" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
+    );
+    let path = std::env::temp_dir().join(format!("rosoom-long-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    let refused = |what: &str| {
+        assert!(h.0.get_selection().long_label, "{what}");
+        assert!(
+            h.0.get_error().contains("too long"),
+            "{what}: {}",
+            h.0.get_error()
+        );
+        assert!(!h.0.get_dirty() && !h.0.get_typing_open(), "{what}");
+    };
+    h.click(250., 220.);
+    assert!(h.0.get_selection().node && h.0.get_error().is_empty());
+    h.0.invoke_edit(Field::Label, "Start".into());
+    refused("a shape");
+    h.click(375., 500.);
+    assert!(h.0.get_selection().edge && h.0.get_error().is_empty());
+    h.0.invoke_edit(Field::Label, "Start".into());
+    refused("a connector");
+    h.key("x");
+    refused("a key on a connector");
+}
+
+#[test]
 fn double_clicks_edit_a_label_or_add_another() {
     let h = Hand::joined(Command::RouteStraight);
     h.double(340., 290.);
@@ -1112,4 +1197,159 @@ fn a_shape_added_at_the_left_border_is_not_on_the_other() {
 #[test]
 fn a_shape_added_in_the_corner_is_not_on_the_other() {
     added_at_the_border("0", "0", 0);
+}
+
+#[test]
+fn a_flow_grows_by_clicks_and_by_keys() {
+    let h = Hand::with_two();
+    h.click(220., 290.);
+    // Three clicks downwards, each from the new shape. The arrow that would
+    // lead back is not there. The last shape is at the end of the page, and the
+    // list must not cover its arrow.
+    for n in 1..=3 {
+        let s = h.0.get_selection();
+        h.hover(s.left + s.w / 2., s.top + s.h / 2.);
+        let arrows: Vec<_> = h.0.get_side_arrows().iter().collect();
+        assert_eq!(arrows.len(), if n == 1 { 4 } else { 3 });
+        let down = arrows.iter().find(|a| a.angle == 90.).unwrap();
+        h.hover(down.x, down.y);
+        let ahead = h.0.get_link_target();
+        h.click(down.x, down.y);
+        let new = h.0.get_selection();
+        assert_eq!((ahead.left, ahead.top), (new.left, new.top));
+        assert_eq!((h.0.get_nodes(), h.0.get_edges()), (2 + n, n));
+    }
+    for n in (0..3).rev() {
+        h.0.invoke_command(Command::Undo);
+        assert_eq!((h.0.get_nodes(), h.0.get_edges()), (2 + n, n));
+    }
+
+    // The same with Ctrl and an arrow key.
+    h.click(220., 290.);
+    let a = h.0.get_selection();
+    h.down(Key::Control);
+    h.key(Key::DownArrow);
+    h.up(Key::Control);
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (3, 1));
+    assert!(h.0.get_selection().top > a.top + a.h);
+    // An arrow key alone moves the new shape.
+    let new = h.0.get_selection();
+    h.key(Key::DownArrow);
+    assert!(h.0.get_selection().top > new.top && !h.0.get_offer_open());
+    h.0.invoke_command(Command::Undo);
+    h.0.invoke_command(Command::Undo);
+
+    // With Shift the list takes the keys.
+    h.click(220., 290.);
+    h.down(Key::Control);
+    h.down(Key::Shift);
+    h.key(Key::DownArrow);
+    h.up(Key::Shift);
+    h.up(Key::Control);
+    assert!(h.0.get_offer_open());
+    h.key(Key::RightArrow);
+    h.key(Key::RightArrow);
+    h.key(Key::Return);
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (3, 1));
+    let added = h.saved().pages()[0].nodes.last().unwrap().clone();
+    assert_eq!(added.kind, rosoom_core::edit::NodeKind::Ellipse);
+    h.0.invoke_command(Command::Undo);
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (2, 0));
+}
+
+#[test]
+fn a_lane_offers_shapes_and_the_arrows_have_names() {
+    use i_slint_backend_testing::ElementHandle;
+    // The lane is on the second layer.
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Two" parent="0"/><mxCell id="s" value="Lane" style="swimlane;startSize=30;" vertex="1" parent="2"><mxGeometry x="150" y="150" width="300" height="140" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let path = std::env::temp_dir().join(format!("rosoom-lane-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    h.0.set_layer(0);
+    h.click(300., 165.);
+    let lane = h.0.get_selection();
+    assert_eq!(lane.label, "Lane");
+    h.down(Key::Control);
+    h.key(Key::DownArrow);
+    h.up(Key::Control);
+    assert!(h.0.get_offer_open());
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (1, 0));
+    h.key(Key::Return);
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (2, 1));
+    let new = h.0.get_selection();
+    assert!(new.top >= lane.top + lane.h && new.w < lane.w);
+    let page = h.saved().pages()[0].clone();
+    assert!(page.nodes.iter().all(|n| n.layer == 1));
+    assert_eq!(page.edges[0].layer, 1);
+    h.0.invoke_command(Command::Undo);
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (1, 0));
+
+    for (rtl, name) in [
+        (false, "Add the next shape below"),
+        (true, "إضافة الشكل التالي في الأسفل"),
+    ] {
+        let h = Hand::with_two();
+        h.0.set_rtl(rtl);
+        h.click(220., 290.);
+        let s = h.0.get_selection();
+        assert!(s.node);
+        h.hover(s.left + s.w / 2., s.top + s.h / 2.);
+        let arrow = ElementHandle::find_by_accessible_label(&h.0, name).next();
+        arrow.expect(name).invoke_accessible_default_action();
+        assert_eq!((h.0.get_nodes(), h.0.get_edges()), (3, 1), "{name}");
+        assert!(h.0.get_selection().top > s.top + s.h);
+    }
+}
+
+#[test]
+fn a_step_to_a_shape_that_is_there_connects_it() {
+    let h = Hand::with_two();
+    h.click(670., 290.);
+    h.0.invoke_edit(Field::X, "390".into());
+    h.click(220., 290.);
+    h.down(Key::Control);
+    h.key(Key::RightArrow);
+    h.up(Key::Control);
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (2, 1));
+    assert_eq!(h.0.get_selection().label, "B");
+    assert_eq!(
+        h.ends(),
+        [end("A", Port::Floating), end("B", Port::Floating)]
+    );
+}
+
+#[test]
+fn side_arrows_leave_the_handles_free() {
+    let h = Hand::with_two();
+    h.click(220., 290.);
+    for (w, angle) in [("140", "0"), ("24", "0"), ("140", "30"), ("60", "45")] {
+        h.0.invoke_edit(Field::Width, w.into());
+        h.0.invoke_edit(Field::Rotation, angle.into());
+        let s = h.0.get_selection();
+        let (cx, cy) = (s.left + s.w / 2., s.top + s.h / 2.);
+        h.hover(cx, cy);
+        let (sin, cos) = s.angle.to_radians().sin_cos();
+        let scale = h.0.get_scale();
+        let arrows = h.0.get_side_arrows();
+        assert_eq!(arrows.row_count(), 4);
+        for arrow in arrows.iter() {
+            for (x, y) in [
+                (-1., -1.),
+                (0., -1.),
+                (1., -1.),
+                (1., 0.),
+                (1., 1.),
+                (0., 1.),
+                (-1., 1.),
+                (-1., 0.),
+            ] {
+                let (x, y) = (x * s.w / 2., y * s.h / 2.);
+                let at = (cx + x * cos - y * sin, cy + x * sin + y * cos);
+                let gap = (arrow.x - at.0).hypot(arrow.y - at.1) * scale;
+                // Half an arrow and half a handle.
+                assert!(gap >= 9. + 6., "{w} {angle}: {gap}");
+            }
+        }
+    }
 }

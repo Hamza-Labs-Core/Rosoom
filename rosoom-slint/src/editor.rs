@@ -181,6 +181,24 @@ impl Drag {
     }
 }
 
+fn too_long(rtl: bool) -> &'static str {
+    if rtl {
+        "هذه التسمية أطول من أن يعدّلها رسوم، فبقيت كما هي."
+    } else {
+        "This label is too long to edit in Rosoom. It stays as it was."
+    }
+}
+
+/// One label and the field of the panel for it.
+#[derive(Clone, Copy, PartialEq)]
+struct Written {
+    field: Field,
+    page: usize,
+    shape: Option<u64>,
+    edge: Option<u64>,
+    label: Option<u64>,
+}
+
 #[derive(Clone, Default)]
 struct Cursor {
     nodes: Vec<u64>,
@@ -192,6 +210,10 @@ struct Cursor {
     /// The label being dragged, and the one being written.
     held: Option<label::Held>,
     typing: Option<label::Typing>,
+    /// A label was to be written that is too long for it.
+    refused: bool,
+    /// The label that the panel wrote last, and the diagram then.
+    typed: Option<(Written, u64)>,
     connecting: bool,
     link: Option<connect::Link>,
     offer: Option<connect::Offer>,
@@ -596,6 +618,7 @@ impl Editor {
                     .unwrap_or_default(),
                 angle: rotatable.map_or(0., |node| node.rotation_deg),
                 label: n.label.as_str().into(),
+                long_label: n.label_is_cut(),
                 rtl: label_rtl(n.rtl, &n.label),
                 fill: color(n.fill.unwrap_or_default()),
                 stroke: color(n.stroke),
@@ -623,6 +646,7 @@ impl Editor {
                 bent: edge.bent_by_hand(),
                 outline: outline(edge.stroke.color),
                 label: label.into(),
+                long_label: edge.label_is_cut(self.shown_label()),
                 rtl: label_rtl(edge.label_rtl(self.shown_label()), label),
                 stroke: color(edge.stroke.color),
                 weight: edge.stroke.width,
@@ -1210,7 +1234,27 @@ impl Editor {
         result
     }
 
+    /// An edit from the panel. What is typed into a label is one step to undo.
     fn edit(&mut self, field: Field, value: &str) -> Result<()> {
+        let before = self.session.revision();
+        let written = Written {
+            field,
+            page: self.page,
+            shape: self.node().map(|n| n.id),
+            edge: self.cursor.edge,
+            label: self.shown_label(),
+        };
+        self.edit_one(field, value)?;
+        if matches!(field, Field::Label | Field::Title | Field::Subtitle) {
+            if self.cursor.typed == Some((written, before)) {
+                self.session.join_undo();
+            }
+            self.cursor.typed = Some((written, self.session.revision()));
+        }
+        Ok(())
+    }
+
+    fn edit_one(&mut self, field: Field, value: &str) -> Result<()> {
         let page = self.page;
         let s = self.selection();
         if field == Field::Outline {
@@ -2410,8 +2454,9 @@ fn editor_internal(
                         let $state=&mut *state.borrow_mut();
                         $window.set_error(Default::default());
                         let result:Result<()>=match $state.flush() { Ok(()) => $body, Err(e) => Err(e) };
+                        let long=result.as_ref().is_err_and(|e|e.is::<rosoom_core::label::TooLong>());
                         if $state.sync(&$window).is_err()||result.is_err(){
-                            $window.set_error(if $window.get_rtl(){"تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا."}else{"Could not complete the action. Check the values or choose a new filename."}.into());
+                            $window.set_error(if long {too_long($window.get_rtl())} else if $window.get_rtl(){"تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا."}else{"Could not complete the action. Check the values or choose a new filename."}.into());
                         }
                     }
                 });
@@ -2758,6 +2803,9 @@ fn editor_internal(
             let begun = s.flush().is_ok() && s.start_typing(&first);
             if begun {
                 let _ = s.sync(&w);
+                if std::mem::take(&mut s.cursor.refused) {
+                    w.set_error(too_long(w.get_rtl()).into());
+                }
             }
             begun
         });
@@ -2766,7 +2814,7 @@ fn editor_internal(
         let weak = ui.as_weak();
         let state = state.clone();
         let installing = installing.clone();
-        ui.on_navigate(move |key, large| {
+        let keys = move |key: Nav, large: bool, grow: bool| {
             let Some(w) = weak.upgrade() else {
                 return false;
             };
@@ -2776,14 +2824,18 @@ fn editor_internal(
             let s = &mut *state.borrow_mut();
             let before = s.cursor.clone();
             if key != Nav::Accept
+                && !grow
                 && let Some(done) = s.crop_key(&w, key, large)
             {
                 return done;
             }
             let cropping = s.cursor.crop.is_some();
-            let result = s
-                .flush()
-                .and_then(|()| Ok(cropping || s.navigate(&w, key, large)?));
+            let result = s.flush().and_then(|()| {
+                if grow {
+                    return s.grow_key(&w, key, large);
+                }
+                Ok(cropping || s.navigate(&w, key, large)?)
+            });
             if let Ok(false) = result {
                 return false;
             }
@@ -2801,7 +2853,11 @@ fn editor_internal(
                 );
             }
             true
-        });
+        };
+        let keys = Rc::new(keys);
+        let grow = keys.clone();
+        ui.on_navigate(move |key, large| keys(key, large, false));
+        ui.on_grow(move |key, choose| grow(key, choose, true));
     }
     saving::install(&ui, &state, &installing);
     saving::offer(&ui, &state);
@@ -2886,13 +2942,20 @@ fn editor_internal(
                 .then(|| s.cursor.typing.take())
                 .flatten();
             let result = s.flush().and_then(|()| s.pointer(&w, phase, (x, y), shift));
+            let refused = phase == Gesture::Up && std::mem::take(&mut s.cursor.refused);
+            let long = refused
+                || result
+                    .as_ref()
+                    .is_err_and(|e| e.is::<rosoom_core::label::TooLong>());
             if typing.is_some() {
                 s.cursor.typing = typing;
             }
             clear_drag(&w);
-            if s.sync(&w).is_err() || result.is_err() {
+            if s.sync(&w).is_err() || result.is_err() || refused {
                 w.set_error(
-                    if w.get_rtl() {
+                    if long {
+                        too_long(w.get_rtl())
+                    } else if w.get_rtl() {
                         "تعذّر تعديل الرسم"
                     } else {
                         "Unable to edit diagram"
