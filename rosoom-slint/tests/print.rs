@@ -479,6 +479,8 @@ fn ctrl_p_prints_and_saves() {
     ctrl_p(&ui);
     assert!(!state.get_open(), "over the style of a shape");
     ui.set_style_open(false);
+    // The app does this when one of them closes.
+    ui.invoke_focus_editor();
 
     // Closing with unsaved changes asks where the question can be seen.
     ui.set_dirty(true);
