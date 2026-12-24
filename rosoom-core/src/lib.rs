@@ -14,6 +14,7 @@ pub mod photo;
 pub mod picture;
 mod placeholders;
 mod preserve;
+mod sections;
 pub mod shapes;
 pub mod templates;
 mod text_layout;
@@ -188,6 +189,10 @@ pub struct Stroke {
     /// Outward border inset at start/end so tips kiss the outside edge of shape borders.
     pub start_inset: f32,
     pub end_inset: f32,
+    /// The room that draw.io's `sourcePerimeterSpacing` and
+    /// `targetPerimeterSpacing` leave between a shape and the line.
+    pub start_space: f32,
+    pub end_space: f32,
     pub color: Color,
     pub width: f32,
     pub dash: Vec<f32>,
@@ -225,6 +230,8 @@ impl Default for Stroke {
             arrow_size: 7.,
             start_inset: 0.,
             end_inset: 0.,
+            start_space: 0.,
+            end_space: 0.,
             dash: vec![],
             start_arrow: false,
             end_arrow: false,

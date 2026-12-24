@@ -134,8 +134,13 @@ fn svg_connector(
         out.push_str("<path d=\"");
         write_svg_path_d(path, out);
         out.push_str(&format!(
-            "\" fill=\"none\" stroke=\"{color}\" stroke-opacity=\"{alpha:.3}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
-            built.head_stroke_width
+            "\" fill=\"none\" stroke=\"{color}\" stroke-opacity=\"{alpha:.3}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"{}\"/>\n",
+            built.head_stroke_width,
+            if built.head_stroke_join == crate::LineJoin::Round {
+                "round"
+            } else {
+                "miter"
+            }
         ));
     }
     Ok(())
@@ -373,6 +378,41 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
     Ok(())
 }
 
+/// A label with lines between its parts, turned around the middle of `around`.
+fn svg_sections(
+    out: &mut String,
+    sections: &crate::sections::Sections,
+    angle: f32,
+    around: Box2,
+) -> Result<()> {
+    use std::fmt::Write;
+    let (cx, cy) = around.center();
+    write!(out, r#"<g transform="rotate({angle} {cx} {cy})">"#)?;
+    if let Some(Box2 { x, y, w, h }) = sections.clip {
+        let id = out.len();
+        write!(
+            out,
+            r#"<defs><clipPath id="sections{id}"><rect x="{x}" y="{y}" width="{w}" height="{h}"/></clipPath></defs><g clip-path="url(#sections{id})">"#
+        )?;
+    }
+    for rule in &sections.rules {
+        let ((x, y), (color, alpha)) = (rule.from, hex_rgba(rule.color));
+        write!(
+            out,
+            r#"<path d="M{x} {y}H{}" fill="none" stroke="{color}" stroke-opacity="{alpha:.3}" stroke-width="1"/>"#,
+            rule.to
+        )?;
+    }
+    for text in &sections.texts {
+        svg_label(out, text, 0.)?;
+    }
+    if sections.clip.is_some() {
+        out.push_str("</g>");
+    }
+    out.push_str("</g>");
+    Ok(())
+}
+
 fn svg_view(
     page: &crate::edit::DiagramPage,
     view: Box2,
@@ -567,7 +607,10 @@ fn svg_view(
             }
             if !node.label.is_empty() {
                 let (text, angle, subtitle) = node.caption_text(caption, &node.label);
-                svg_label(&mut out, &text, angle)?;
+                match node.sections(&text) {
+                    Some(sections) => svg_sections(&mut out, &sections, angle, text.bounds)?,
+                    None => svg_label(&mut out, &text, angle)?,
+                }
                 if let Some(sub) = subtitle {
                     svg_label(&mut out, &sub, 0.)?;
                 }
