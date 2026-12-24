@@ -6,7 +6,7 @@ import {
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase, SaveDialog, SaveQuestion,
     MaktabSettings, SettingsWindow, PageView, PageSample,
-    MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip,
+    MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
 import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps, ListEdit } from "controls.slint";
@@ -14,7 +14,7 @@ import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit }
 // The Settings and help windows of the Kit, and what fills them.
-export { MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
+export { CaretKeys, MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
 export struct TemplateCard { index:int, title:string, art:image }
 export struct ShapeTile { key:string, label:string, art:image, top:int, col:int }
@@ -546,8 +546,9 @@ export global LabelText {
     /// The place in the row below or above.
     callback step(int,bool) -> int;
     /// Where the left or the right arrow goes from the caret, which is the
-    /// second place: to that side, whatever the language. -1: as usual.
-    callback arrow(int,int,bool,bool) -> int;
+    /// second place: to that side, whatever the language, over a letter or a
+    /// word, and with Shift. -1: as usual.
+    callback arrow(int,int,bool,bool,bool) -> int;
     /// The end or the start of the row.
     callback row-end(int,bool) -> int;
     /// The word at a place.
@@ -658,22 +659,17 @@ component ShapeText inherits Rectangle {
                 root.done();
                 return accept;
             }
-            if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
-            if e.text == Key.UpArrow || e.text == Key.DownArrow {
-                self.go(LabelText.step(self.cursor-position-byte-offset,e.text == Key.DownArrow),e.modifiers.shift);
-                return accept;
-            }
-            if e.text == Key.LeftArrow || e.text == Key.RightArrow {
-                let to = LabelText.arrow(self.anchor-position-byte-offset,self.cursor-position-byte-offset,e.text == Key.RightArrow,e.modifiers.shift);
+            // On a Mac `control` is the Cmd key, and Option goes by words.
+            let mac = Platform.os == OperatingSystemType.macos;
+            let by-word = !e.modifiers.meta && (mac ? e.modifiers.alt && !e.modifiers.control : e.modifiers.control && !e.modifiers.alt);
+            let bare = !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta;
+            if (bare || by-word) && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                let to = LabelText.arrow(self.anchor-position-byte-offset,self.cursor-position-byte-offset,e.text == Key.RightArrow,by-word,e.modifiers.shift);
                 if to < 0 { return reject; }
                 self.go(to,e.modifiers.shift);
                 return accept;
             }
-            if e.text == Key.Home || e.text == Key.End {
-                self.go(LabelText.row-end(self.cursor-position-byte-offset,e.text == Key.End),e.modifiers.shift);
-                return accept;
-            }
-            if root.listed {
+            if root.listed && TextOps.for-list(e) {
                 let edit = TextOps.list-key(self.text,self.anchor-position-byte-offset,self.cursor-position-byte-offset,e.text);
                 if edit.done {
                     let kept = root.written(edit.text,edit.caret);
@@ -682,6 +678,26 @@ component ShapeText inherits Rectangle {
                     self.set-selection-offsets(caret,caret);
                     return accept;
                 }
+            }
+            if !bare {
+                // The rules of the kit for a field: Cmd with an arrow.
+                let edge = CaretKeys.place(e,self.text,self.cursor-position-byte-offset,self.anchor-position-byte-offset);
+                if edge >= 0 {
+                    self.go(edge,e.modifiers.shift);
+                    return accept;
+                }
+                // The field deletes what is selected.
+                let word = CaretKeys.word-to-delete(e,self.text,self.cursor-position-byte-offset,self.anchor-position-byte-offset);
+                if word >= 0 { self.set-selection-offsets(self.anchor-position-byte-offset,word); }
+                return reject;
+            }
+            if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                self.go(LabelText.step(self.cursor-position-byte-offset,e.text == Key.DownArrow),e.modifiers.shift);
+                return accept;
+            }
+            if e.text == Key.Home || e.text == Key.End {
+                self.go(LabelText.row-end(self.cursor-position-byte-offset,e.text == Key.End),e.modifiers.shift);
+                return accept;
             }
             return reject;
         }
@@ -758,7 +774,7 @@ component ShapeShelf inherits Rectangle {
     Rectangle {
         x:0px; y:0px; width:parent.width; height:34px; background:Look.field; border-width:1px; border-radius:6px;
         border-color:find.has-focus ? Tokens.focus : Look.field-border;
-        find := TextInput {
+        find := TextField {
             init => {self.focus();}
             enabled:root.enabled; x:8px; width:parent.width - 16px;
             color:Tokens.ink; font-size:13px; vertical-alignment:center;
@@ -767,7 +783,7 @@ component ShapeShelf inherits Rectangle {
             edited => {root.current = -1;grid.content-y=0px;root.search(self.text);}
             changed has-focus => {root.focused(self.has-focus);}
             accepted => {if root.rows.length>0 {root.insert(root.rows[max(0,root.current)].key);root.current=-1;grid.content-y=0px;}}
-            key-pressed(e) => {
+            pressed(e) => {
                 if e.text==Key.DownArrow {root.reveal(root.current + 1);return accept;}
                 if e.text==Key.UpArrow {root.reveal(root.current - 1);return accept;}
                 return reject;
@@ -2216,10 +2232,10 @@ export component EditorWindow inherits Window {
                                         clicked => {root.layer = i;}
                                         double-clicked => {root.layer = i; root.renaming = i;}
                                     }
-                                    if root.renaming == i: TextInput {
+                                    if root.renaming == i: TextField {
                                         x:root.rtl ? 52px : 4px; width:106px; height:30px;
                                         init => { self.focus(); self.select-all(); }
-                                        text:l.name; color:Tokens.ink; font-size:11px;
+                                        text:l.name; color:Tokens.ink; font-size:11px; horizontal-alignment:start; vertical-alignment:top;
                                         accessible-label:root.rtl ? "اسم الطبقة" : "Layer name";
                                         accepted => {root.layer-action(i,0,self.text);root.renaming = -1;}
                                     }
@@ -2267,7 +2283,7 @@ export component EditorWindow inherits Window {
                                 if !root.library-open: Rectangle {
                                 Rectangle {
                                     y:50px;height:34px;background:Look.field;border-width:1px;border-radius:6px;border-color:query.has-focus ? Tokens.focus : Look.field-border;
-                                    query := TextInput {
+                                    query := TextField {
                                         enabled: root.provider < 0;
                                         init => {self.focus();}
                                         changed enabled => {if self.enabled {self.focus();}}
@@ -2711,7 +2727,7 @@ export component EditorWindow inherits Window {
                                 height: clamp(label-input.preferred-height + 12px,32px,max(32px,parent.height - 16px));
                                 background: Tokens.popover; border-radius: 6px; border-width: 2px; border-color: Tokens.focus; clip: true;
                                 TouchArea { mouse-cursor: text; }
-                                label-input := TextInput {
+                                label-input := TextField {
                                     x: 12px; width: parent.width - 24px; height: parent.height;
                                     single-line: false; wrap: no-wrap; font-size: 13px; color: Tokens.ink;
                                     horizontal-alignment: center; vertical-alignment: center;
@@ -2721,7 +2737,7 @@ export component EditorWindow inherits Window {
                                     property <int> again: root.write-again;
                                     changed again => { self.focus(); }
                                     edited => { root.typed(self.text); }
-                                    key-pressed(e) => {
+                                    pressed(e) => {
                                         if e.text == Key.Return && !e.modifiers.shift {
                                             root.flush();
                                             keys.focus();
@@ -2733,7 +2749,7 @@ export component EditorWindow inherits Window {
                                             root.navigate(e.text == Key.Backtab || e.modifiers.shift ? Nav.previous : Nav.next,false);
                                             return accept;
                                         }
-                                        if root.typing-list && self.preedit-text == "" && !e.modifiers.control && !e.modifiers.alt {
+                                        if root.typing-list && self.preedit-text == "" && TextOps.for-list(e) {
                                             let edit = TextOps.list-key(self.text,self.anchor-position-byte-offset,self.cursor-position-byte-offset,e.text);
                                             if edit.done {
                                                 self.text = edit.text;
@@ -2777,7 +2793,7 @@ export component EditorWindow inherits Window {
                                         font-size: 13px; color: Tokens.ink-body; vertical-alignment: center; horizontal-alignment: left; overflow: elide; accessible-role: none;
                                     }
                                     // An address is written from the left in every language.
-                                    url := TextInput {
+                                    url := TextField {
                                         x: 8px; width: parent.width - 16px; height: 100%;
                                         single-line: true; font-size: 13px; color: Tokens.ink; vertical-alignment: center; horizontal-alignment: left;
                                         accessible-label: root.rtl ? "عنوان الرابط" : "Link address";
@@ -2944,7 +2960,7 @@ export component EditorWindow inherits Window {
                         width:min(parent.width - 256px,470px); height:35px; x:(parent.width - self.width)/2; y:8px;
                         background:Look.field; border-color:search.has-focus ? Tokens.focus : Look.field-border; border-radius:7px; border-width:1px;
                         if search.text == "": Text {x:14px;width:parent.width - 28px;color:Tokens.ink-secondary; font-size:13px; horizontal-alignment:root.rtl ? right : left; text:root.rtl ? "البحث في القوالب" : "Search templates";}
-                        search := TextInput {x:14px;width:parent.width - 28px; height:parent.height; single-line:true; font-size:13px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; vertical-alignment:center; edited => {root.filter-templates(root.template-group);} }
+                        search := TextField {x:14px;width:parent.width - 28px; height:parent.height; single-line:true; font-size:13px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; vertical-alignment:center; edited => {root.filter-templates(root.template-group);} }
                     }
                 }
                 Text { x:root.rtl ? parent.width * 0.96 - self.width : parent.width * 0.04; y:68px; width:154px; height:38px; horizontal-alignment:root.rtl ? right : left; color:Tokens.ink; font-size:24px;font-weight:700; text:root.rtl ? "القوالب" : "Templates"; }
@@ -3229,8 +3245,8 @@ export component EditorWindow inherits Window {
                         Caption { text: root.exporting ? (root.rtl ? "تصدير نسخة · .drawio / .svg / .png" : "Export a copy · .drawio / .svg / .png") : (root.rtl ? "حفظ باسم · .drawio" : "Save as · .drawio"); }
                         Rectangle {
                             height: 30px; border-radius: 6px; border-width: 1px; border-color: filename.has-focus ? Tokens.focus : Tokens.border-card; background: Look.field;
-                            filename := TextInput {
-                                x: 8px; width: parent.width - 16px; vertical-alignment: center;
+                            filename := TextField {
+                                x: 8px; width: parent.width - 16px; vertical-alignment: center; horizontal-alignment: start;
                                 color: Tokens.ink; font-size: 12px;
                                 text <=> root.dialog-path;
                                 enabled: !root.update-installing;

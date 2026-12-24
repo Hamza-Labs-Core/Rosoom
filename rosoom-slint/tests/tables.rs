@@ -351,6 +351,30 @@ fn a_table_works_with_the_keys_alone() {
     assert_eq!(hand.rows().len(), 3);
 }
 
+/// The rules are the kit's, and tested there.
+#[test]
+fn the_arrows_and_home_follow_arabic_text_in_a_cell() {
+    let hand = Hand::new(false);
+    hand.key(Key::Escape);
+    hand.key(Key::RightArrow);
+    hand.key(Key::Return);
+    hand.key(Key::Tab);
+    hand.key(Key::Return);
+    assert_eq!(hand.said(), "Row 2, column 1, empty");
+    hand.write("بحر");
+    assert_eq!(hand.0.get_typing_text(), "بحر");
+    hand.key(Key::Home);
+    hand.write("م");
+    // Over one letter, to the left.
+    hand.key(Key::LeftArrow);
+    hand.write("و");
+    assert_eq!(hand.0.get_typing_text(), "مبوحر");
+    hand.key(Key::End);
+    hand.write("ة");
+    hand.key(Key::Return);
+    assert_eq!(hand.rows()[1], "مبوحرة|name|text");
+}
+
 #[test]
 fn a_line_is_drawn_from_row_to_row() {
     let hand = Hand::new(false);
