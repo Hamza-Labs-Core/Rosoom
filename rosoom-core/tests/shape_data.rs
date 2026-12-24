@@ -308,6 +308,96 @@ fn a_list_that_no_file_can_hold_changes_nothing() {
 }
 
 #[test]
+fn data_is_pasted_on_several_cells_as_one_step() {
+    let mut s = open(FILE);
+    let page = &s.pages()[0];
+    let [a, b, c] = [0, 1, 2].map(|i| page.nodes[i].id);
+    let (line, tag) = (page.edges[0].id, page.edges[0].labels[0].id);
+    let old = [a, b, c, line, tag].map(|id| s.cell_data(0, id).unwrap());
+    let copied = pairs(&[("owner", "Sara"), ("rack", "4")]);
+    assert!(s.paste_data(0, &[a, b, c, line, tag], &copied).unwrap());
+
+    // Its own names stay, and so does what the label shows.
+    let mut first = old[0].clone();
+    first.entries[1].1 = "Sara".into();
+    first.entries.push(("rack".into(), "4".into()));
+    assert_eq!(s.cell_data(0, a), Some(first));
+    for id in [b, c] {
+        assert_eq!(
+            s.cell_data(0, id).unwrap(),
+            data(false, &[("owner", "Sara"), ("rack", "4")])
+        );
+    }
+    let speed = [("speed", "1 Gb/s"), ("owner", "Sara"), ("rack", "4")];
+    assert_eq!(s.cell_data(0, line), Some(data(true, &speed)));
+    let again = open(&write_drawio(&s).unwrap());
+    for id in [a, b, c, line, tag] {
+        assert_eq!(again.cell_data(0, id), s.cell_data(0, id));
+    }
+
+    // The same once more is no step, and one step back takes all of it.
+    assert!(!s.paste_data(0, &[a, b, c], &copied).unwrap());
+    s.undo();
+    assert_eq!(
+        [a, b, c, line, tag].map(|id| s.cell_data(0, id).unwrap()),
+        old
+    );
+    assert!(!s.can_undo());
+
+    // When one of them cannot hold it, none changes.
+    let bad = pairs(&[("rack", "4"), ("two words", "x")]);
+    assert!(s.paste_data(0, &[b, c], &bad).is_err());
+    assert_eq!(s.cell_data(0, b).unwrap(), old[1]);
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn cells_are_found_by_their_label_and_their_data() {
+    let second = r#"<diagram name="Two" id="p2"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+      <object id="d" label="Router" owner="منى" serial="SN-9"><mxCell vertex="1" parent="1"><mxGeometry x="0" y="0" width="80" height="40" as="geometry"/></mxCell></object>
+      <object id="e" label="Router" serial="SN-9"><mxCell vertex="1" visible="0" parent="1"><mxGeometry x="0" y="90" width="80" height="40" as="geometry"/></mxCell></object>
+    </root></mxGraphModel></diagram>
+</mxfile>"#;
+    let s = open(&FILE.replace("</mxfile>", second));
+    let fold = |text: &str| text.to_lowercase();
+    let find = |query: &str, from: usize| s.find(query, from, 100, &fold);
+    let page = &s.pages()[0];
+    let (a, line) = (page.nodes[0].id, &page.edges[0]);
+
+    // In the data, with what it is, and on every page from this one on.
+    let found = find("OWNER منى", 0);
+    let entry = |n: &str, v: &str| Some((n.to_owned(), v.to_owned()));
+    assert_eq!(found.len(), 2);
+    assert_eq!((found[0].page, found[0].id, found[0].line), (0, a, None));
+    // The label as it is shown, not as it is written.
+    assert_eq!(found[0].label, "SN-1 A Acme 2027");
+    assert_eq!(found[0].entry, entry("owner", "منى"));
+    assert_eq!((found[1].page, found[1].label.as_str()), (1, "Router"));
+    assert_eq!(find("منى", 1)[0].page, 1);
+
+    // One word in the label and one in the data. The hidden one is left out.
+    let found = find("router sn-9", 0);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].entry, entry("serial", "SN-9"));
+    // All words in the label.
+    assert_eq!(find("acme sn-1", 0)[0].entry, None);
+
+    // The connector, and its label.
+    let found = find("gb/s", 0);
+    let ids: Vec<_> = found.iter().map(|f| (f.id, f.line)).collect();
+    assert_eq!(
+        ids,
+        [(line.id, Some(line.id)), (line.labels[0].id, Some(line.id))]
+    );
+    assert_eq!(find("vlan: 7", 0)[0].id, line.labels[0].id);
+
+    for nothing in ["", "  ", "owner nobody"] {
+        assert!(find(nothing, 0).is_empty(), "{nothing}");
+    }
+    assert_eq!(s.find("s", 0, 2, &fold).len(), 2);
+}
+
+#[test]
 fn a_compressed_page_saves_its_new_values() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use std::io::Write;

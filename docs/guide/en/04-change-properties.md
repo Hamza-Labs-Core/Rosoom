@@ -82,6 +82,13 @@ A shape, a connector, the page and the file can each hold data: names with value
 
 A name has letters, digits, `_`, `-` and dots, in English or Arabic, without spaces, and begins with a letter. If a name or a value cannot be used, Rosoom tells you which one and changes nothing.
 
+### Copy data to other shapes
+
+1. Select the shape or the connector with the data, and choose **Copy data**.
+2. Select one or more shapes and connectors, and choose **Paste data**.
+
+A name that is there already gets the new value. All other names stay, and so do the labels.
+
 ### Show data in a label
 
 Write a name between `%` signs in the label, such as `%owner%`, and turn on **Show values in the label** in the data of the shape. The label then shows the value. While you write the label, you see the name.

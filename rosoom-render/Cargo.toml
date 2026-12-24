@@ -1,6 +1,6 @@
 [package]
 name="rosoom-render"
-version="0.1.71"
+version="0.1.72"
 edition="2024"
 license = "MPL-2.0"
 publish=false

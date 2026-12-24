@@ -32,6 +32,7 @@ mod connect;
 #[path = "dark.rs"]
 mod dark;
 mod data;
+mod find;
 mod fonts;
 mod guides;
 mod label;
@@ -836,6 +837,7 @@ impl Editor {
         self.pool_selection(&mut selection);
         self.state_selection(&mut selection);
         self.style_selection(ui, &mut selection);
+        self.data_selection(ui, &mut selection);
         ui.set_has_hidden(page.hidden_cells() > 0);
         ui.set_has_locked(page.has_locked());
         selection.has_table = selection.table > 0 || page.has_table(&selected);
@@ -2779,6 +2781,16 @@ fn editor_internal(
         });
     }
     data::wire(&ui);
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_find(move |query| {
+            if let Some(w) = weak.upgrade() {
+                state.borrow().show_found(&w, &query);
+            }
+        });
+    }
+    bind!(on_go_to, |s, w, key| s.go_to(&w, &key));
     {
         let weak = ui.as_weak();
         let state = state.clone();

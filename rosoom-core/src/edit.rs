@@ -4416,6 +4416,7 @@ mod arrange;
 mod caption;
 mod connect;
 mod data;
+mod find;
 pub(crate) mod lane;
 pub(crate) mod links;
 mod look;
@@ -4441,6 +4442,7 @@ pub(crate) use connect::{
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 pub use data::{BadData, CellData, DataChange};
+pub use find::Found;
 pub use lane::{PoolPart, PoolText, new_pool_size};
 pub use look::{Look, Restyle};
 pub use next::Next;

@@ -234,6 +234,15 @@ impl Editor {
                 self.open_data(ui);
                 return Ok(());
             }
+            Command::CopyData => {
+                self.copy_data();
+                return Ok(());
+            }
+            Command::PasteData => return self.paste_data(ui),
+            Command::Find => {
+                self.open_find(ui);
+                return Ok(());
+            }
             _ => return self.command(cmd),
         };
         self.cursor = Cursor {

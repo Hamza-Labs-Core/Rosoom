@@ -374,11 +374,16 @@ fn nothing_can_change_or_save_a_view_only_drawing() {
         Command::ClearStyle,
         Command::EditStyle,
         Command::EditData,
+        Command::CopyData,
+        Command::PasteData,
+        Command::Find,
     ] {
         ui.invoke_command(command);
     }
     assert!(!ui.invoke_apply_style("ellipse;".into()) && !ui.get_style_open());
     assert!(!ui.invoke_apply_data() && !ui.get_data_open());
+    ui.invoke_go_to("0 1".into());
+    assert!(!ui.get_find_open());
     for kind in 0..7 {
         ui.invoke_insert(kind);
     }
