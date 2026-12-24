@@ -1962,7 +1962,16 @@ export component EditorWindow inherits Window {
                 accessible-label: root.selection-text;
                 // A click on an empty part of a panel ends up here. While a label
                 // is written, the keys are still for its words.
-                changed has-focus => { if self.has-focus && !root.confirm-close && !root.dialog-open { root.back-to-words(); } }
+                // The same goes for the label in the inspector: its next letter would
+                // count as a shortcut and could add a shape.
+                property <int> label-left;
+                focus-gained(reason) => { self.label-left = reason == FocusReason.pointer-click && root.inspector-shown && (root.writing == 1 || root.writing == 2) ? root.writing : 0; }
+                changed has-focus => {
+                    if self.has-focus && !root.confirm-close && !root.dialog-open {
+                        root.back-to-words();
+                        if self.label-left > 0 { inspector.take-focus(self.label-left); }
+                    }
+                }
                 capture-key-pressed(e) => {
                     if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
