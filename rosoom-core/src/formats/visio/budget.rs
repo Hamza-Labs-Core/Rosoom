@@ -239,12 +239,19 @@ fn a_background_is_parsed_once() {
 
 #[test]
 fn a_long_text_is_not_read_to_its_end() {
-    let text = format!("<Text>{}</Text>", "ب".repeat(1_000_000));
-    let shapes = shape("ID='1'", (5., 5.), (2., 1.), &text);
-    let (d, state, _) = read_file(&page(&shapes).write());
-    let Item::Text(label) = &d.pages[0].items[0] else {
-        panic!("no text")
+    let work = |letters: usize| {
+        let text = format!("<Text>{}</Text>", "ب".repeat(letters));
+        let shapes = shape("ID='1'", (5., 5.), (2., 1.), &text);
+        let (d, state, _) = read_file(&page(&shapes).write());
+        let Item::Text(label) = &d.pages[0].items[0] else {
+            panic!("no text")
+        };
+        assert_eq!(label.text.len(), 4096);
+        state.work
     };
-    assert_eq!(label.text.len(), 4096);
-    assert!(state.work < 1_000);
+    // What is kept is measured, which counts three times. To look at all of the
+    // long one would be over 31,000 more.
+    let (kept, long) = (work(2_048), work(1_000_000));
+    assert_eq!(kept, long);
+    assert!(long < 3 * 4096 + 1_000, "{long}");
 }
