@@ -127,7 +127,7 @@ fn is_cell(n: &DiagramNode) -> bool {
     style_value(&n.source_style, "shape") == Some("partialRectangle")
 }
 
-/// Lines meet the rows of a list only at the sides, which tells them from text.
+/// Lines meet the rows of a list only at the sides.
 fn sideways(n: &DiagramNode) -> bool {
     style_value(&n.source_style, "portConstraint") == Some("eastwest")
 }
@@ -830,7 +830,8 @@ impl DiagramSession {
                 is_row(n) && source.table_cells(n.id).len() == columns
             } else {
                 !is_row(n)
-                    && (n.source_style == model.source_style || sideways(n) && sideways(model))
+                    && (n.kind == NodeKind::TextBox && model.kind == NodeKind::TextBox
+                        || sideways(n) && sideways(model))
             }
         };
         if !roots.all(fits) {
