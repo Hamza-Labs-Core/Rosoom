@@ -40,7 +40,8 @@ export struct Selection {
     subject:string,
     multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
     dark-preview:bool, dark-white:color, headline:bool, long-label:bool, listed:bool,
-    // What a label can lose when it is written anew: 1 a table, 2 a line, 3 a picture.
+    // What a label can lose when it is written anew: the sum of 1 for a table, 2 for a
+    // line and 4 for a picture.
     label-holds:int, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
     // 0 straight, 1 right-angled, 2 curved.
     route:int, rounded:bool, jumps:bool, bent:bool,

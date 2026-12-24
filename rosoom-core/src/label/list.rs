@@ -330,7 +330,7 @@ pub(super) fn by_rows(raw: &str, old: &str, new: &str, same: &[Same]) -> Option<
     }
     // A paragraph inside a row went too.
     let paragraph = m.parts.iter().any(|p| {
-        let mut inner = p.around.iter().skip_while(|e| name(*e) != "li");
+        let mut inner = p.around.iter().skip_while(|e| name(e) != "li");
         !p.text.is_empty() && inner.any(|e| m.elements[*e].kind == Kind::Paragraph)
     });
     let dropped = m.drawn || paragraph;

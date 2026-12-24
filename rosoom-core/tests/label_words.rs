@@ -696,7 +696,7 @@ fn spaces_from_another_paragraph_keep_the_markup() {
     ] {
         let mut s = open(html);
         let id = node(&s);
-        s.set_node_label(0, id, new.into(), None).unwrap();
+        s.set_node_label(0, id, new, None).unwrap();
         assert_eq!(s.pages()[0].nodes[0].label, new, "{html}");
         let mut t = TextBox::default();
         rich(&mut t, markup(&s));

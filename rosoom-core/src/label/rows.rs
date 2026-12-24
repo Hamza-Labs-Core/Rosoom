@@ -330,7 +330,7 @@ pub(super) fn in_place(raw: &str, old: &str, new: &str) -> Option<Changed> {
         let moves = if added.is_empty() {
             &old[gone.clone()]
         } else {
-            &added
+            added.as_str()
         };
         let c = moves.chars().next_back()?;
         if !old[..gone.start].ends_with(c) {
