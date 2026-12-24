@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::*;
 use rosoom_core::{
+    edit::{new_pool_size, new_table_size},
     panel::{Row, search},
     shapes::{Entry, LIBRARY},
 };
@@ -12,6 +13,14 @@ fn pool(key: &str) -> Option<bool> {
         "pool" => Some(true),
         "poolVertical" => Some(false),
         _ => None,
+    }
+}
+
+/// The size of what is made of several shapes: a table or a pool.
+fn whole_size(key: &str) -> Option<(f32, f32)> {
+    match pool(key) {
+        Some(down) => Some(new_pool_size(3, down)),
+        None => (key == "table").then(|| new_table_size(3)),
     }
 }
 
@@ -202,6 +211,16 @@ impl Editor {
         if let Some((x, y)) = at {
             b.x = x - b.w / 2.;
             b.y = y - b.h / 2.;
+        } else if let Some((w, h)) = whole_size(key) {
+            // It is larger than the place of a shape: keep all of it on the page.
+            let page = self.active();
+            let fit = |middle: f32, len: f32, page: f32| {
+                let half = len / 2. + 20.;
+                middle.min(page - half).max(half) - middle
+            };
+            let (x, y) = b.center();
+            b.x += fit(x, w, page.width);
+            b.y += fit(y, h, page.height);
         }
         let id = if key == "table" {
             self.place_table(ui, b)?

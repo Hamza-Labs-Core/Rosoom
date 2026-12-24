@@ -35,6 +35,7 @@ impl Hand {
         let ui = editor(Some(&path)).unwrap();
         std::fs::remove_file(path).unwrap();
         drop(hand);
+        ui.set_rtl(false);
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
         Self(ui)
@@ -156,7 +157,11 @@ fn a_dragged_lane_takes_another_place_and_a_dragged_pool_takes_all_along() {
 #[test]
 fn the_buttons_of_the_panel_change_the_lanes() {
     let hand = Hand::new("poolVertical", false);
-    hand.click(middle(&hand.page(), 0));
+    let p = hand.page();
+    let b = p.nodes[0].bounds;
+    // All of a new pool is on the page.
+    assert!(b.x >= 0. && b.y >= 0. && b.x + b.w <= p.width && b.y + b.h <= p.height);
+    hand.click(middle(&p, 0));
     assert_eq!(hand.0.get_selection().table, 5);
     hand.button("Move lane right");
     assert_eq!(names(&hand.page()), ["Lane 2", "Lane 1", "Lane 3"]);
