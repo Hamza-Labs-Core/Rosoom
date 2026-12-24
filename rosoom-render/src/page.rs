@@ -135,6 +135,12 @@ impl Walker<'_> {
             Item::Shape(s) => self.shape(&s.path, s.fill.as_ref(), s.stroke.as_ref(), s.rule),
             Item::Connector { points, stroke } => self.connector(points, stroke)?,
             Item::Text(t) => self.text(t),
+            Item::Shadow(items) => {
+                // The page is whole without it.
+                let partial = self.partial;
+                self.items(items, tr, depth + 1)?;
+                self.partial = partial;
+            }
             Item::Svg(t) => {
                 if !(t.patterns().is_empty()
                     && t.filters().is_empty()
@@ -150,6 +156,7 @@ impl Walker<'_> {
                 let hatch = Fill::Hatch {
                     foreground: [176, 185, 196, 255],
                     background: [240, 243, 247, 255],
+                    tile: rosoom_core::hatch::FALLING,
                 };
                 for s in preset("rect", *bounds, &[])? {
                     self.shape(&s.path, Some(&hatch), s.stroke.as_ref(), s.rule);
@@ -335,25 +342,26 @@ impl Walker<'_> {
             Fill::Hatch {
                 foreground,
                 background,
+                tile,
             } => {
-                self.on.fill(path, &Ink::Solid(*background), even_odd);
-                // The falling lines of an 8 pixel tile, one pixel thick.
-                let from = ((b.left() - b.bottom()) / 8.).ceil();
-                let to = ((b.right() - b.top()) / 8.).floor();
-                if to - from > PARTS {
-                    self.partial = true;
+                let Some(lines) = hatch::lines(tile, b, PARTS) else {
+                    // From so far away it is one color.
+                    let mean = rosoom_core::hatch::mean(*foreground, *background, tile);
+                    self.on.fill(path, &Ink::Solid(mean), even_odd);
                     return;
-                }
-                let mut lines = PathBuilder::new();
-                for i in from as i32..=to as i32 {
-                    let x = i as f32 * 8.;
-                    lines.move_to(x + b.top(), b.top());
-                    lines.line_to(x + b.bottom(), b.bottom());
-                }
-                let Some(lines) = lines.finish() else { return };
-                let pen = Pen::new(std::f32::consts::FRAC_1_SQRT_2);
+                };
+                self.on.fill(path, &Ink::Solid(*background), even_odd);
+                let ink = Ink::Solid(*foreground);
                 self.on.push_clip(path, even_odd);
-                self.on.stroke(&lines, &Ink::Solid(*foreground), &pen);
+                match lines {
+                    hatch::Lines::Bars(bars) => self.on.fill(&bars, &ink, false),
+                    hatch::Lines::Dashes(list) => {
+                        for hatch::Dashes { path, width, dash } in list {
+                            self.on
+                                .stroke(&path, &ink, &Pen::new(width).dashed(&dash, 0.));
+                        }
+                    }
+                }
                 self.on.pop();
             }
             Fill::Image {

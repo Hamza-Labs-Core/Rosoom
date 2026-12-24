@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 pub use resvg::tiny_skia as sk;
 use rosoom_core::*;
 use sk::{FillRule, Mask, Paint, Pixmap, Point, SpreadMode};
+mod hatch;
 mod ink;
 mod links;
 mod page;
@@ -246,6 +247,7 @@ fn group_bounds(items: &[Item], tr: Transform, depth: u8) -> Option<sk::Rect> {
             Item::Text(t) => box_rect(t.clip_box()),
             Item::Placeholder { bounds, .. } => box_rect(*bounds),
             Item::Svg(t) => Some(t.root().stroke_bounding_box()),
+            Item::Shadow(items) => group_bounds(items, Transform::identity(), depth + 1),
             Item::Group {
                 items, transform, ..
             } => group_bounds(items, *transform, depth + 1),
@@ -370,6 +372,7 @@ fn paint_viewport(
             text,
             budget: 2_000_000,
             work: WORK,
+            spare: (200_000, WORK / 4.),
             partial: false,
             clip_depth: 0,
             layers: 0,
@@ -399,6 +402,8 @@ struct Painter<'a> {
     text: &'a dyn TextEngine,
     budget: usize,
     work: f64,
+    /// The same two for shadows, so that they never cost a page its shapes.
+    spare: (usize, f64),
     partial: bool,
     clip_depth: u8,
     layers: u8,
@@ -942,8 +947,27 @@ impl Painter<'_> {
         }
         Ok(())
     }
+    /// A page is whole without its shadows, so nothing is said when one of
+    /// them does not fit.
+    fn shadow(
+        &mut self,
+        items: &[Item],
+        tr: Transform,
+        mask: Option<&Mask>,
+        depth: u8,
+    ) -> Result<()> {
+        let partial = self.partial;
+        let own = (self.budget, self.work);
+        (self.budget, self.work) = self.spare;
+        let result = self.draw(items, tr, mask, depth + 1);
+        self.spare = (self.budget, self.work);
+        (self.budget, self.work) = own;
+        self.partial = partial;
+        result
+    }
     fn item(&mut self, i: &Item, tr: Transform, mask: Option<&Mask>, depth: u8) -> Result<()> {
         match i {
+            Item::Shadow(items) => self.shadow(items, tr, mask, depth),
             Item::Svg(t) => {
                 ensure!(
                     t.patterns().is_empty()
@@ -1033,6 +1057,7 @@ impl Painter<'_> {
                         Some(&Fill::Hatch {
                             foreground: [176, 185, 196, 255],
                             background: [240, 243, 247, 255],
+                            tile: rosoom_core::hatch::FALLING,
                         }),
                         s.stroke.as_ref(),
                         s.rule,
@@ -1224,14 +1249,12 @@ impl Painter<'_> {
             let tile = if let Fill::Hatch {
                 foreground,
                 background,
+                tile,
             } = f
             {
-                let mut pix = Pixmap::new(8, 8).context("tile")?;
-                pix.fill(rgba(*background));
-                for a in 0..8 {
-                    pix.pixels_mut()[a * 9] = rgba(*foreground).premultiply().to_color_u8();
-                }
-                Some(pix)
+                let area = draw_tr.sx * draw_tr.sy - draw_tr.kx * draw_tr.ky;
+                let look = hatch::look(*foreground, *background, tile, area.abs().sqrt());
+                Some(look.context("tile")?)
             } else {
                 None
             };
@@ -1326,17 +1349,28 @@ impl Painter<'_> {
                             sk::Pattern::new(img, spread, sk::FilterQuality::Bilinear, 1., t);
                         IMAGE
                     }
-                    Fill::Hatch { .. } => {
-                        let Some(tile) = &tile else { return Ok(()) };
-                        paint.shader = sk::Pattern::new(
-                            tile.as_ref(),
-                            SpreadMode::Repeat,
-                            sk::FilterQuality::Nearest,
-                            1.,
-                            Transform::identity(),
-                        );
-                        PATTERN
-                    }
+                    Fill::Hatch { .. } => match &tile {
+                        None => return Ok(()),
+                        Some(hatch::Look::Mean(c)) => {
+                            paint.set_color(rgba(*c));
+                            me.solid(c[3])
+                        }
+                        Some(hatch::Look::Tile(pix, times, exact)) => {
+                            let (quality, px) = if *exact {
+                                (sk::FilterQuality::Nearest, PATTERN)
+                            } else {
+                                (sk::FilterQuality::Bilinear, IMAGE)
+                            };
+                            paint.shader = sk::Pattern::new(
+                                pix.as_ref(),
+                                SpreadMode::Repeat,
+                                quality,
+                                1.,
+                                Transform::from_scale(1. / *times, 1. / *times),
+                            );
+                            px
+                        }
+                    },
                 };
                 paint.shader.apply_opacity(me.alpha);
                 me.fill(path, &paint, px, rule, draw_tr, mask)

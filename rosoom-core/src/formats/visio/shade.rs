@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The shadows of shapes. One is the outline of the shape, or of all that is in
+//! a group, moved and in one color. A soft edge is made of a few of them, each
+//! a little larger than the one before.
+use super::*;
+
+/// Shadows of a page, and what those of a file can have together. They are not
+/// counted with the shapes, so a shape is never left out for a shadow.
+pub(super) const SHADES: usize = 2_000;
+pub(super) const SHADE_COST: usize = 400_000;
+/// How many outlines a soft shadow is made of.
+const SOFT: usize = 4;
+/// The farthest and the softest that Visio has, in inches.
+const FAR: f64 = 200. / 72.;
+const BLUR: f64 = 100. / 72.;
+
+/// Where a shadow falls.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Cast {
+    /// 1 is a plain one and 2 one that leans, which is drawn as a plain one. 3
+    /// is inside the shape.
+    pub kind: f64,
+    /// In inches on paper, whatever way the shape is turned. Up is positive.
+    pub offset: P,
+    pub scale: f64,
+}
+impl Default for Cast {
+    fn default() -> Self {
+        Self {
+            kind: 1.,
+            offset: (0.125, -0.125),
+            scale: 1.,
+        }
+    }
+}
+impl Cast {
+    /// What the sheet of a page says for all shapes that do not say it.
+    pub fn of_page(cell: impl Fn(&str) -> Option<f64>) -> Self {
+        let plain = Self::default();
+        Self {
+            kind: cell("ShdwType").unwrap_or(plain.kind),
+            offset: (
+                cell("ShdwOffsetX").unwrap_or(plain.offset.0),
+                cell("ShdwOffsetY").unwrap_or(plain.offset.1),
+            ),
+            scale: cell("ShdwScaleFactor").unwrap_or(plain.scale),
+        }
+    }
+}
+
+pub(super) struct Shadow {
+    pub color: Color,
+    pub cast: Cast,
+    /// In inches.
+    pub blur: f64,
+    /// The shapes in a group have none of their own.
+    pub alone: bool,
+}
+
+impl Reader<'_, '_, '_> {
+    /// Put the shadow of what was drawn since `start` behind it.
+    pub(super) fn shade(&mut self, start: usize, shadow: &Shadow) {
+        if self.state.shades >= SHADES {
+            return;
+        }
+        let [r, g, b, alpha] = shadow.color;
+        let mut parts = vec![];
+        outlines(&self.state.items[start..], [r, g, b, 255], &mut parts);
+        let Some([left, top, right, bottom]) = bounds(&parts) else {
+            return;
+        };
+        let cost = scene_cost(&parts);
+        let blur = (shadow.blur.clamp(0., BLUR) * DPI) as f32;
+        // When there is less room, the edges are hard.
+        let soft = blur >= 1. && self.state.shade_cost + cost * SOFT <= SHADE_COST / 2;
+        let count = if soft { SOFT } else { 1 };
+        let cost = self.state.shade_cost + cost * count;
+        if cost > SHADE_COST {
+            return;
+        }
+
+        let (x, y) = shadow.cast.offset;
+        let (x, y) = (x.clamp(-FAR, FAR) * DPI, y.clamp(-FAR, FAR) * DPI);
+        let scale = shadow.cast.scale;
+        let scale = if scale > 0. { scale.min(2.) as f32 } else { 1. };
+        let middle = ((left + right) / 2., (top + bottom) / 2.);
+        let layer = |at: usize| {
+            // Half of the soft edge is inside the outline.
+            let more = if soft {
+                blur * (0.5 - at as f32 / (SOFT - 1) as f32)
+            } else {
+                0.
+            };
+            let wider = |size: f32| {
+                let good = size > 1.;
+                scale
+                    * if good {
+                        ((size + 2. * more) / size).max(0.)
+                    } else {
+                        1.
+                    }
+            };
+            let there = Transform::from_translate(middle.0 + x as f32, middle.1 - y as f32)
+                .pre_scale(wider(right - left), wider(bottom - top))
+                .pre_translate(-middle.0, -middle.1);
+            // Each adds as much as the others where all lie over each other, and
+            // together they have the color of the shadow.
+            let step = f32::from(alpha) / 255. / count as f32;
+            one(&parts, there, step / (1. - step * at as f32))
+        };
+        let layers: Vec<Item> = (0..count).filter_map(layer).collect();
+        if !layers.is_empty() {
+            self.state.shade_cost = cost;
+            self.state.shades += 1;
+            self.state.items.insert(start, Item::Shadow(layers));
+        }
+    }
+}
+
+/// All parts together, so that none is seen through another one.
+fn one(parts: &[Item], there: Transform, opacity: f32) -> Option<Item> {
+    // A width of nothing cannot be turned back.
+    if there.sx <= 0. || there.sy <= 0. {
+        return None;
+    }
+    if let [Item::Shape(shape)] = parts
+        && let Some(Fill::Solid([r, g, b, _])) = shape.fill
+    {
+        let alpha = (opacity * 255.).round() as u8;
+        return Some(Item::Shape(Shape {
+            path: shape.path.clone().transform(there)?,
+            fill: Some(Fill::Solid([r, g, b, alpha])),
+            ..shape.clone()
+        }));
+    }
+    Some(Item::Group {
+        opacity,
+        transform: there,
+        clip: None,
+        items: parts.to_vec(),
+    })
+}
+
+/// What casts a shadow, in one color. Pictures and texts cast none.
+fn outlines(items: &[Item], color: Color, out: &mut Vec<Item>) {
+    // The last one that is filled. Lines on it add nothing.
+    let mut filled = None;
+    for item in items {
+        match item {
+            Item::Shape(shape) => {
+                let has_fill = match shape.fill {
+                    None | Some(Fill::Image { .. }) => false,
+                    Some(Fill::Solid(c)) => c[3] > 0,
+                    Some(_) => true,
+                };
+                let b = shape.path.bounds();
+                if has_fill {
+                    filled = Some(b);
+                } else if shape.stroke.is_none()
+                    || filled.is_some_and(|f| {
+                        b.left() >= f.left() - 1.
+                            && b.top() >= f.top() - 1.
+                            && b.right() <= f.right() + 1.
+                            && b.bottom() <= f.bottom() + 1.
+                    })
+                {
+                    continue;
+                }
+                out.push(Item::Shape(Shape {
+                    role: PresetPathFill::Normal,
+                    rule: shape.rule,
+                    path: shape.path.clone(),
+                    fill: has_fill.then_some(Fill::Solid(color)),
+                    stroke: shape
+                        .stroke
+                        .clone()
+                        .filter(|_| !has_fill)
+                        .map(|s| Stroke { color, ..s }),
+                }));
+            }
+            Item::Connector { points, stroke } => {
+                let [r, g, b, _] = color;
+                out.push(Item::Connector {
+                    points: points.clone(),
+                    stroke: Stroke {
+                        color,
+                        // The room for a label is a hole in the line only.
+                        gaps: vec![],
+                        paper: [[r, g, b]; 2],
+                        ..stroke.clone()
+                    },
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Left, top, right and bottom.
+fn bounds(parts: &[Item]) -> Option<[f32; 4]> {
+    let mut all: Option<[f32; 4]> = None;
+    let mut add = |[left, top, right, bottom]: [f32; 4]| {
+        let [a, b, c, d] = all.unwrap_or([left, top, right, bottom]);
+        all = Some([a.min(left), b.min(top), c.max(right), d.max(bottom)]);
+    };
+    for part in parts {
+        match part {
+            Item::Shape(shape) => {
+                let b = shape.path.bounds();
+                add([b.left(), b.top(), b.right(), b.bottom()]);
+            }
+            Item::Connector { points, .. } => {
+                points.iter().for_each(|(x, y)| add([*x, *y, *x, *y]));
+            }
+            _ => {}
+        }
+    }
+    all
+}

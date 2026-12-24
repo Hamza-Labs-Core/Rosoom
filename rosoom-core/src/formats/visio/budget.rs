@@ -45,6 +45,45 @@ fn drawings_from_visio_are_far_from_every_limit() {
 }
 
 #[test]
+fn shadows_never_take_the_room_of_shapes() {
+    let shadow = cells(&[("ShdwPattern", "1"), ("ShapeShdwBlur", "0.05")]);
+    let put = |id: usize, points: usize| {
+        let ends: Vec<_> = (0..points)
+            .map(|i| (i as f64 / 1_000.).to_string())
+            .collect();
+        let values: Vec<_> = ends.iter().map(|x| [x.as_str(), "1"]).collect();
+        let mut rows: Vec<(&str, &[&str])> = vec![("MoveTo", &["0", "0"])];
+        rows.extend(values.iter().map(|v| ("LineTo", &v[..])));
+        rows.push(("LineTo", &["0", "0"]));
+        let at = ((id % 90) as f64 / 10., (id % 70) as f64 / 10.);
+        let inner = shadow.clone() + &outline(0, &[], &rows);
+        shape(&format!("ID='{id}'"), at, (0.1, 0.1), &inner)
+    };
+    let shades = |page: &Page| {
+        let all = page.items.iter();
+        all.filter(|i| matches!(i, Item::Shadow(_))).count()
+    };
+    // More shapes than shadows can be.
+    let many: String = (0..2_500).map(|id| put(id, 2)).collect();
+    let (d, state, _) = read_file(&page(&many).write());
+    assert_eq!(d.unshown, []);
+    assert_eq!(shades(&d.pages[0]), shade::SHADES);
+    assert_eq!(d.pages[0].items.len(), 2_500 + shade::SHADES);
+    assert!(state.shade_cost <= shade::SHADE_COST);
+
+    // Few shapes with many points, which are nearly all that a file can have.
+    let large: String = (0..45)
+        .map(|id| shape(&format!("ID='{id}' Master='1'"), (5., 5.), (2., 1.), ""))
+        .collect();
+    let (d, state, _) = read_file(&page(&large).master(1, &put(1, 10_000)).write());
+    assert_eq!(d.unshown, []);
+    let count = shades(&d.pages[0]);
+    assert_eq!(d.pages[0].items.len(), 45 + count);
+    assert!((10..45).contains(&count), "{count} shadows");
+    assert!(state.shade_cost <= shade::SHADE_COST);
+}
+
+#[test]
 fn many_long_curves_end_at_the_limit() {
     let points: String = (1..60)
         .map(|i| format!(",{},{},{i},1", f64::from(i % 7) / 7., f64::from(i % 5) / 5.))

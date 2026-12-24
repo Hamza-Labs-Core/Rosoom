@@ -103,6 +103,18 @@ fn with_lanes(lines: bool) -> String {
     xml
 }
 
+/// 2,000 shapes with the same label.
+fn with_labels(label: &str) -> String {
+    let mut session = DiagramSession::new_blank(5000., 4000.).unwrap();
+    for i in 0..2000 {
+        let (x, y) = ((i % 50) as f32 * 98. + 10., (i / 50) as f32 * 98. + 10.);
+        session
+            .add_node(0, NodeKind::Rectangle, Box2::new(x, y, 70., 50.), label)
+            .unwrap();
+    }
+    write::write_drawio(&session).unwrap()
+}
+
 /// 2,000 shapes, a line from each to the next in its row, some long lines, and
 /// below them 200 large areas that can be seen through.
 fn with_areas() -> String {
@@ -148,14 +160,7 @@ fn everyday_actions_in_a_large_drawing() {
     let dir = std::env::temp_dir().join(format!("rosoom-speed-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("large.drawio");
-    let mut session = DiagramSession::new_blank(5000., 4000.).unwrap();
-    for i in 0..2000 {
-        let (x, y) = ((i % 50) as f32 * 98. + 10., (i / 50) as f32 * 98. + 10.);
-        session
-            .add_node(0, NodeKind::Rectangle, Box2::new(x, y, 70., 50.), "Box")
-            .unwrap();
-    }
-    std::fs::write(&file, write::write_drawio(&session).unwrap()).unwrap();
+    std::fs::write(&file, with_labels("Box")).unwrap();
 
     let open = best(5, || {
         let start = Instant::now();
@@ -195,27 +200,32 @@ fn everyday_actions_in_a_large_drawing() {
     });
     println!("speed save {save:.3}");
     drop(ui);
-    std::fs::write(&file, with_areas()).unwrap();
-    let ui = editor(Some(&file)).unwrap();
-    ui.window().set_size(slint::PhysicalSize::new(1440, 900));
-    ui.show().unwrap();
-    let was_dark = ui.get_dark();
-    let frame = best(5, || {
-        if ui.get_dark() {
+    // The boxes of a title and of the line under it reach out of the shape, so
+    // on a dark page it takes longer to find what they lie on.
+    let titles = with_labels("Order\nPaid today");
+    for (name, content) in [("areas", with_areas()), ("titles", titles)] {
+        std::fs::write(&file, content).unwrap();
+        let ui = editor(Some(&file)).unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
+        let was_dark = ui.get_dark();
+        let frame = best(5, || {
+            if ui.get_dark() {
+                ui.invoke_toggle_theme();
+            }
+            let start = Instant::now();
+            ui.invoke_toggle_theme();
+            ms(start)
+        });
+        assert!(ui.get_dark());
+        println!("speed frame-{name} {frame:.3}");
+        println!("speed move-{name} {:.3}", moves(&ui, 990.));
+        // The next files are timed on the page that they had before.
+        if !was_dark {
             ui.invoke_toggle_theme();
         }
-        let start = Instant::now();
-        ui.invoke_toggle_theme();
-        ms(start)
-    });
-    assert!(ui.get_dark());
-    println!("speed frame-areas {frame:.3}");
-    println!("speed move-areas {:.3}", moves(&ui, 990.));
-    // The next files are timed on the page that they had before.
-    if !was_dark {
-        ui.invoke_toggle_theme();
+        drop(ui);
     }
-    drop(ui);
     for (name, lines) in [("lanes", false), ("lane-lines", true)] {
         std::fs::write(&file, with_lanes(lines)).unwrap();
         let ui = editor(Some(&file)).unwrap();

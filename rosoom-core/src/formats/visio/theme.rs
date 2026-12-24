@@ -51,7 +51,8 @@ impl Scope {
 pub(super) struct Tone {
     base: Base,
     changes: Vec<(Change, f64)>,
-    /// The other color of a hatch pattern. Both are seen as one between them.
+    /// The other color of a hatch pattern. Both are seen as one between them
+    /// when the theme does not say which pattern of Visio it is.
     with: Option<Box<Tone>>,
 }
 #[derive(Clone, Copy, Debug)]
@@ -112,6 +113,30 @@ pub(super) struct Letters {
     pub style: f64,
 }
 
+/// The shadow of a look.
+#[derive(Clone, Debug)]
+pub(super) struct Shade {
+    pub tone: Tone,
+    /// In inches on paper. Down is negative.
+    pub offset: (f64, f64),
+    pub blur: f64,
+    pub scale: f64,
+}
+impl Shade {
+    fn new(node: Node) -> Self {
+        let length = |key| value(node, key).unwrap_or(0.) / 914_400.;
+        let turn = value(node, "dir").unwrap_or(0.) / 60_000.;
+        let (y, x) = turn.to_radians().sin_cos();
+        let far = length("dist");
+        Self {
+            tone: Tone::read(node),
+            offset: (far * x, -far * y),
+            blur: length("blurRad"),
+            scale: part(node, "sx").unwrap_or(1.),
+        }
+    }
+}
+
 /// How shapes or connectors can look.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Looks {
@@ -119,8 +144,11 @@ pub(super) struct Looks {
     pub fills: Vec<(Fills, f64)>,
     pub lines: Vec<Line>,
     pub letters: Vec<Letters>,
-    /// The number of a line, a fill and a font for each choice of a variant.
-    variants: Vec<Vec<[usize; 3]>>,
+    /// `None` for a look without a shadow.
+    pub shades: Vec<Option<Shade>>,
+    /// The number of a line, a fill, a font and an effect for each choice of a
+    /// variant.
+    variants: Vec<Vec<[usize; 4]>>,
 }
 
 #[derive(Clone, Debug)]
@@ -194,6 +222,15 @@ fn by_name(name: &str) -> Option<Color> {
 }
 
 impl Tone {
+    /// The two colors of a hatch pattern.
+    pub fn both(&self) -> Option<(Tone, Tone)> {
+        let back = self.with.as_deref()?.clone();
+        let front = Tone {
+            with: None,
+            ..self.clone()
+        };
+        Some((front, back))
+    }
     fn plain(base: Base) -> Self {
         Self {
             base,
@@ -488,25 +525,33 @@ impl Looks {
             let styles = styles.filter(|n| tag(*n) == "varStyle").take(LIST);
             let number = |n: Node, key: &str| value(n, key).unwrap_or(0.) as usize;
             styles
-                .map(|n| ["lineIdx", "fillIdx", "fontIdx"].map(|key| number(n, key)))
+                .map(|n| ["lineIdx", "fillIdx", "fontIdx", "effectIdx"].map(|key| number(n, key)))
                 .collect()
         };
         let variants = list(
             extra(theme, "variationStyleSchemeLst"),
             "variationStyleScheme",
         );
+        let effects = child(scheme, "effectStyleLst").into_iter();
+        let effects = effects.flat_map(|n| n.children());
+        let effects = effects.filter(|n| tag(*n) == "effectStyle").take(LIST);
+        let shades = effects.map(|n| {
+            let shadow = child(child(n, "effectLst")?, "outerShdw")?;
+            Some(Shade::new(shadow))
+        });
         let name = pick("fmtSchemeEx", "fmtConnectorSchemeEx");
         Self {
             id: id(extra(theme, name)),
             fills: fills.collect(),
             lines: lines.iter().enumerate().filter_map(line).collect(),
             letters: letters.collect(),
+            shades: shades.collect(),
             variants: variants.iter().map(variant).collect(),
         }
     }
 
     /// Which look a shape takes, counted from 0. `part` is 0 for its line, 1 for
-    /// its fill and 2 for its text.
+    /// its fill, 2 for its text and 3 for its shadow.
     fn at(&self, matrix: u32, part: usize, variant: usize) -> Option<usize> {
         let at = match matrix {
             100..=103 => self.variants.get(variant)?.get(matrix as usize - 100)?[part],
@@ -603,7 +648,8 @@ impl Colors {
     }
 }
 
-/// What a shape takes from its themes for its line, its fill or its text.
+/// What a shape takes from its themes for its line, its fill, its text or its
+/// shadow.
 #[derive(Clone, Copy)]
 pub(super) struct Quick<'a> {
     pub colors: &'a Colors,
@@ -623,6 +669,10 @@ impl<'a> Quick<'a> {
     }
     pub fn letters(&self) -> Option<&'a Letters> {
         self.looks?.letters.get(self.at?)
+    }
+    /// Its shadow, or `Some(None)` when it has none.
+    pub fn shade(&self) -> Option<Option<&'a Shade>> {
+        Some(self.looks?.shades.get(self.at?)?.as_ref())
     }
     pub fn color(&self, tone: Option<&Tone>) -> Color {
         tone.map_or(self.picked, |tone| tone.color(self.picked, self.colors))
@@ -650,7 +700,7 @@ impl Themes {
         find(&self.fonts, scope.fonts, |f| f.id)
     }
     /// `color` and `matrix` are the numbers of the quick style, and `part` is 0
-    /// for a line, 1 for a fill and 2 for a text.
+    /// for a line, 1 for a fill, 2 for a text and 3 for a shadow.
     pub fn quick(
         &self,
         scope: Scope,
@@ -815,15 +865,17 @@ mod tests {
             "<a/>",
             "<a><themeElements/></a>",
             "<a><themeElements><clrScheme/><fmtScheme/></themeElements></a>",
-            "<a><themeElements><clrScheme><dk1/><extLst><ext><variationClrSchemeLst><b/></variationClrSchemeLst></ext></extLst></clrScheme><fmtScheme><fillStyleLst><gradFill/><solidFill/></fillStyleLst><lnStyleLst><ln w='x'/></lnStyleLst></fmtScheme></themeElements></a>",
+            "<a><themeElements><clrScheme><dk1/><extLst><ext><variationClrSchemeLst><b/></variationClrSchemeLst></ext></extLst></clrScheme><fmtScheme><fillStyleLst><gradFill/><solidFill/></fillStyleLst><lnStyleLst><ln w='x'/></lnStyleLst><effectStyleLst><effectStyle/><effectStyle><effectLst><outerShdw dist='x' sx=''/></effectLst></effectStyle></effectStyleLst></fmtScheme></themeElements></a>",
         ] {
             let doc = Xml::parse(xml).unwrap();
             let mut themes = Themes::default();
             themes.add(doc.root_element());
             let scope = Scope::new(Scope::default(), |_| Some("3"));
-            for part in 0..3 {
+            for part in 0..4 {
                 for number in [0, 1, 100, 103, 7_000] {
-                    themes.quick(scope, false, part, (number, number));
+                    let quick = themes.quick(scope, false, part, (number, number));
+                    let shade = quick.and_then(|quick| quick.shade()).flatten();
+                    assert!(shade.is_none_or(|shade| shade.offset == (0., 0.)));
                 }
             }
         }

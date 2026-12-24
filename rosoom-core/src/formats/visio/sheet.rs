@@ -2,9 +2,10 @@
 //! What a shape says about itself, its master for it, and the style sheets for
 //! both.
 use super::theme::{
-    BACKGROUND, Fills, Line, Quick, Scope, Themes, Tone, Way, face, in_order, readable,
+    BACKGROUND, Fills, Line, Quick, Scope, Shade, Themes, Tone, Way, face, in_order, readable,
 };
 use super::*;
+use crate::hatch;
 use crate::label::Run;
 use crate::picture::contrast;
 use roxmltree::NodeId;
@@ -87,12 +88,15 @@ pub(super) struct Style<'a> {
 const LINE: usize = 0;
 const FILL: usize = 1;
 const TEXT: usize = 2;
+/// The style sheet for the fill gives the shadow as well.
+const SHADE: usize = 3;
 const STYLES: [&str; 3] = ["LineStyle", "FillStyle", "TextStyle"];
 /// The quick style: which color and which look of the theme each of them takes.
-const QUICK: [[&str; 2]; 3] = [
+const QUICK: [[&str; 2]; 4] = [
     ["QuickStyleLineColor", "QuickStyleLineMatrix"],
     ["QuickStyleFillColor", "QuickStyleFillMatrix"],
     ["QuickStyleFontColor", "QuickStyleFontMatrix"],
+    ["QuickStyleShadowColor", "QuickStyleEffectsMatrix"],
 ];
 /// What a cell says that leaves its value to the theme.
 const THEMED: &str = "Themed";
@@ -526,6 +530,7 @@ impl<'a, 'b> Book<'a, 'b> {
         kind: usize,
         read: impl Fn(&Style<'a>) -> Option<&'a str>,
     ) -> Option<&'a str> {
+        let kind = if kind == SHADE { FILL } else { kind };
         let mut id = sheet.styles[kind];
         for _ in 0..16 {
             let style = self.styles.get(id?)?;
@@ -641,7 +646,75 @@ impl<'a, 'b> Book<'a, 'b> {
             };
             return Some(Paint::Blend(way, stops));
         }
-        (front[3] > 0).then_some(Paint::Plain(front))
+        let Some(tile) = pattern.and_then(hatch::visio) else {
+            return (front[3] > 0).then_some(Paint::Plain(front));
+        };
+        let themed = |key| self.said(sheet, FILL, key) == Some(THEMED);
+        let known = quick.filter(|_| self.theme_color(sheet, FILL).is_some());
+        // A look can have a pattern with two colors of its own.
+        let both = look.and_then(|(fill, _)| fill.tone()?.both());
+        let (one, other) = both.unzip();
+        let of_theme = |key, trans, tone: Option<Tone>| {
+            let quick = known.filter(|_| themed(key))?;
+            // A look with one color says nothing about the other one.
+            let color = tone.map_or([255; 4], |tone| quick.color(Some(&tone)));
+            Some(thinned(color, self.clear(sheet, FILL, trans)))
+        };
+        let (key, trans) = ("FillForegnd", "FillForegndTrans");
+        let one = one.and_then(|tone| of_theme(key, trans, Some(tone)));
+        let front = one.unwrap_or(front);
+        let (key, trans) = ("FillBkgnd", "FillBkgndTrans");
+        let back = of_theme(key, trans, other).unwrap_or_else(|| color(key, trans));
+        (front[3] > 0 || back[3] > 0).then_some(Paint::Hatch { front, back, tile })
+    }
+
+    /// The shadow of a shape. `top` says that it is in no group.
+    pub fn shadow(&self, sheet: &Sheet<'a, 'b>, top: bool, page: &Cast) -> Option<Shadow> {
+        let quick = self.quick(sheet, SHADE);
+        let look = quick.and_then(|quick| quick.shade());
+        let pattern = self.value(sheet, SHADE, "ShdwPattern", number, || {
+            look.map(|shade| f64::from(u8::from(shade.is_some())))
+        });
+        if pattern.is_none_or(|v| v == 0.) {
+            return None;
+        }
+        let show = self.styled(sheet, SHADE, "ShapeShdwShow").and_then(number);
+        if show == Some(1.) && !top {
+            return None;
+        }
+        let shade = look.flatten();
+        let get = |key, theme: fn(&Shade) -> f64| {
+            self.value(sheet, SHADE, key, number, || shade.map(theme))
+        };
+        let kind = get("ShapeShdwType", |_| 1.).unwrap_or(0.);
+        let cast = if kind == 0. {
+            *page
+        } else {
+            Cast {
+                kind,
+                offset: (
+                    get("ShapeShdwOffsetX", |shade| shade.offset.0).unwrap_or(0.),
+                    get("ShapeShdwOffsetY", |shade| shade.offset.1).unwrap_or(0.),
+                ),
+                scale: get("ShapeShdwScaleFactor", |shade| shade.scale).unwrap_or(1.),
+            }
+        };
+        // One inside the shape is not drawn.
+        if cast.kind == 3. {
+            return None;
+        }
+        let color = self.value(sheet, SHADE, "ShdwForegnd", ink, || {
+            Some(quick?.color(shade.map(|shade| &shade.tone)))
+        });
+        let clear = self.clear(sheet, SHADE, "ShdwForegndTrans");
+        let color = thinned(color.unwrap_or([0, 0, 0, 255]), clear);
+        let blur = get("ShapeShdwBlur", |shade| shade.blur).unwrap_or(0.);
+        (color[3] > 0).then_some(Shadow {
+            color,
+            cast,
+            blur,
+            alone: show != Some(2.),
+        })
     }
 
     /// Where the gradient inside a shape comes from.
@@ -1037,6 +1110,11 @@ const COLORS: [u32; 24] = [
 pub(super) enum Paint {
     Plain(Color),
     Blend(Way, Vec<(f32, Color)>),
+    Hatch {
+        front: Color,
+        back: Color,
+        tile: hatch::Tile,
+    },
 }
 impl Paint {
     /// One color for all of it, as it is seen on white.
@@ -1047,6 +1125,7 @@ impl Paint {
         };
         let mean = |at: usize| match self {
             Self::Plain(c) => one(c, at) as u8,
+            Self::Hatch { front, back, tile } => one(&hatch::mean(*front, *back, tile), at) as u8,
             Self::Blend(_, stops) => {
                 let all: u32 = stops.iter().map(|(_, c)| one(c, at)).sum();
                 (all / (stops.len() as u32).max(1)) as u8
@@ -1068,6 +1147,13 @@ impl Paint {
         let (way, stops) = match self {
             Self::Plain(color) => return Fill::Solid(color),
             Self::Blend(way, stops) => (way, stops),
+            Self::Hatch { front, back, tile } => {
+                return Fill::Hatch {
+                    foreground: front,
+                    background: back,
+                    tile,
+                };
+            }
         };
         let (w, h) = (w.abs(), h.abs());
         let page = |x: f64, y: f64| single(map.at((x * w, (1. - y) * h)));
