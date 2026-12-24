@@ -2253,6 +2253,10 @@ fn editor_internal(
             splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()
         });
     ui.global::<TextOps>().on_list_key(label::list_key);
+    ui.global::<TextOps>().on_list_word(|text, at, on| {
+        let to = label::list_word(&text, at.max(0) as usize, on);
+        to.map_or(-1, |to| to as i32)
+    });
 
     let install_dir = match &custom_updater {
         Some((cfg, _, _)) => Some(cfg.install_dir.clone()),
