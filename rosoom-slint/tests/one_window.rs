@@ -597,7 +597,26 @@ fn a_view_only_drawing_has_no_button_or_command_that_does_nothing() {
         .collect();
     let offered = ui.invoke_filter_commands(ModelRc::new(VecModel::from(all)), "".into());
     let ids: Vec<_> = offered.iter().map(|c| c.id).collect();
-    assert_eq!(ids, [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 200]);
+    assert_eq!(ids, [24, 27, 28, 29, 32, 33, 34, 36, 39, 40, 48, 98, 200]);
+
+    // Find (98) opens the search, which goes to a result.
+    ctrl(&ui, "k");
+    for letter in "find text".chars() {
+        keys(&ui, &[letter.into()]);
+    }
+    assert!(!ui.get_find_open());
+    keys(&ui, &[Key::Return.into()]);
+    assert!(ui.get_find_open());
+    for letter in "ship".chars() {
+        keys(&ui, &[letter.into()]);
+    }
+    assert_eq!(ui.get_found().row_count(), 3);
+    keys(&ui, &[Key::DownArrow.into()]);
+    keys(&ui, &[Key::Return.into()]);
+    finish_painting(&ui);
+    assert!(!ui.get_find_open());
+    assert_eq!((ui.get_page(), ui.get_error().as_str()), (1, ""));
+    assert_eq!(ui.get_boxes().row_count(), 1);
 }
 
 #[test]
