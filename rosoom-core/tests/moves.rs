@@ -43,7 +43,7 @@ fn file() -> String {
     xml + "</root></mxGraphModel>"
 }
 
-fn find<'a>(p: &'a DiagramPage, id: u64) -> &'a DiagramNode {
+fn find(p: &DiagramPage, id: u64) -> &DiagramNode {
     p.nodes.iter().find(|n| n.id == id).unwrap()
 }
 
