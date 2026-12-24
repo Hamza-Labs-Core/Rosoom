@@ -277,7 +277,8 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
     // Use local coordinates so rotated labels carry their clip with them.
     let clip = lines
         .iter()
-        .any(|line| line.truncated || line.width > t.bounds.w);
+        .any(|line| line.truncated || line.width > t.bounds.w)
+        || lines.len() > 1 && sizes.iter().sum::<f32>() * 1.3 > t.clip_box().h;
     if clip {
         let Box2 { x, y, w, h } = t.clip_box();
         let id = out.len();

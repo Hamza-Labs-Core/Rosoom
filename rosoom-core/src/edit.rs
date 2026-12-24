@@ -2076,7 +2076,8 @@ impl DiagramSession {
                     page.layers[n.layer].editable() && !n.locked,
                     "node is locked"
                 );
-                if !n.group && !n.is_official_logo() {
+                // A table would turn without its rows.
+                if !n.group && !n.is_official_logo() && !page.in_table(n) {
                     positions.push(i);
                 }
             }
