@@ -1,0 +1,753 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Visio drawings, compared with the numbers that are written in them.
+use rosoom_core::*;
+
+#[path = "support/vsdx.rs"]
+mod vsdx;
+use vsdx::{BOX, Drawing, cells, outline, relations, shape, zip};
+
+type P = (f64, f64);
+
+/// A page of 10 by 10 inches.
+fn page(shapes: &str) -> Drawing {
+    page_with("", shapes)
+}
+fn page_with(sheet: &str, shapes: &str) -> Drawing {
+    let size = cells(&[("PageWidth", "10"), ("PageHeight", "10")]);
+    Drawing::default().page("ID='0' Name='Plan'", &(size + sheet), shapes)
+}
+fn open(drawing: &Drawing) -> Document {
+    parse(&drawing.write()).unwrap()
+}
+fn items(drawing: &Drawing) -> Vec<Item> {
+    let doc = open(drawing);
+    assert_eq!(doc.unshown, [], "something is left out");
+    doc.pages[0].items.clone()
+}
+/// Back from the page to inches from its bottom left corner.
+fn inches((x, y): (f32, f32)) -> P {
+    (f64::from(x) / 96., 10. - f64::from(y) / 96.)
+}
+fn near(a: P, b: P) -> bool {
+    (a.0 - b.0).hypot(a.1 - b.1) < 0.002
+}
+fn path(item: &Item) -> &Shape {
+    match item {
+        Item::Shape(shape) => shape,
+        other => panic!("no shape: {other:?}"),
+    }
+}
+fn words(items: &[Item]) -> Vec<&TextBox> {
+    items
+        .iter()
+        .flat_map(|item| match item {
+            Item::Text(text) => vec![text],
+            Item::Group { items, .. } => words(items),
+            _ => vec![],
+        })
+        .collect()
+}
+fn corners(item: &Item) -> Vec<P> {
+    let points = path(item).path.points();
+    points.iter().map(|p| inches((p.x, p.y))).collect()
+}
+/// Where a shape is: left, bottom, right, top.
+fn sides(item: &Item) -> [f64; 4] {
+    let b = path(item).path.bounds();
+    let (left, bottom) = inches((b.left(), b.bottom()));
+    let (right, top) = inches((b.right(), b.top()));
+    [left, bottom, right, top]
+}
+fn assert_sides(item: &Item, wanted: [f64; 4]) {
+    let sides = sides(item);
+    let good = sides.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.002);
+    assert!(good, "{sides:?} instead of {wanted:?}");
+}
+/// Points all along what is drawn.
+fn along(item: &Item) -> Vec<P> {
+    use usvg::tiny_skia_path::PathSegment::*;
+    let shape = match item {
+        Item::Connector { points, .. } => return points.iter().map(|p| inches(*p)).collect(),
+        item => path(item),
+    };
+    let mut out: Vec<P> = vec![];
+    let point = |p: usvg::tiny_skia_path::Point| inches((p.x, p.y));
+    for segment in shape.path.segments() {
+        let from = out.last().copied().unwrap_or_default();
+        let (a, b, c) = match segment {
+            MoveTo(p) => {
+                out.push(point(p));
+                continue;
+            }
+            LineTo(p) => (from, point(p), point(p)),
+            CubicTo(a, b, c) => (point(a), point(b), point(c)),
+            QuadTo(..) => panic!("not made here"),
+            Close => continue,
+        };
+        out.extend((1..=20).map(|i| {
+            let t = f64::from(i) / 20.;
+            let mix = |p: f64, a: f64, b: f64, c: f64| {
+                let s = 1. - t;
+                p * s * s * s + 3. * a * s * s * t + 3. * b * s * t * t + c * t * t * t
+            };
+            (mix(from.0, a.0, b.0, c.0), mix(from.1, a.1, b.1, c.1))
+        }));
+    }
+    out
+}
+
+/// One shape of 2 by 1 inches whose bottom left corner is at (4, 4.5), with
+/// these rows. The points are inches from that corner.
+fn drawn(rows: &[(&str, &[&str])]) -> Vec<P> {
+    let shape = shape(
+        "ID='1' Type='Shape'",
+        (5., 5.),
+        (2., 1.),
+        &outline(0, &[], rows),
+    );
+    let items = items(&page(&shape));
+    assert_eq!(items.len(), 1, "{items:?}");
+    let points = along(&items[0]);
+    points.iter().map(|p| (p.0 - 4., p.1 - 4.5)).collect()
+}
+fn assert_on(points: &[P], what: &str, distance: impl Fn(P) -> f64) {
+    assert!(points.len() > 8, "{what}: {points:?}");
+    for p in points {
+        assert!(distance(*p).abs() < 0.003, "{what}: {p:?} is not on it");
+    }
+}
+fn assert_passes(points: &[P], what: &str, through: P) {
+    let nearest = points
+        .iter()
+        .map(|p| (p.0 - through.0).hypot(p.1 - through.1))
+        .fold(f64::MAX, f64::min);
+    assert!(nearest < 0.06, "{what} is {nearest} away from {through:?}");
+}
+
+#[test]
+fn round_rows_follow_their_circle_or_ellipse() {
+    let circle =
+        |middle: P, radius: f64| move |p: P| (p.0 - middle.0).hypot(p.1 - middle.1) - radius;
+    let ellipse = |p: P| (p.0 - 1.).hypot((p.1 - 0.5) * 2.) - 1.;
+    let from: (&str, &[&str]) = ("MoveTo", &["0", "0"]);
+
+    // A positive bow is on the right of the way, so it is below here.
+    let down = drawn(&[from, ("ArcTo", &["2", "0", "1"])]);
+    assert_on(&down, "ArcTo", circle((1., 0.), 1.));
+    assert_passes(&down, "ArcTo", (1., -1.));
+    let up = drawn(&[from, ("ArcTo", &["2", "0", "-1"])]);
+    assert_passes(&up, "ArcTo, other way", (1., 1.));
+    // More than half of a circle.
+    let most = drawn(&[from, ("ArcTo", &["1", "0", "-2"])]);
+    assert_on(&most, "large ArcTo", circle((0.5, 0.9375), 1.0625));
+    assert_passes(&most, "large ArcTo", (0.5, 2.));
+
+    let half = drawn(&[from, ("EllipticalArcTo", &["2", "0", "1", "1", "0", "1"])]);
+    assert_on(&half, "EllipticalArcTo", circle((1., 0.), 1.));
+    let left: (&str, &[&str]) = ("MoveTo", &["0", "0.5"]);
+    let quarter = std::f64::consts::FRAC_PI_2.to_string();
+    for (angle, ratio) in [("0", "2"), (quarter.as_str(), "0.5")] {
+        let values = ["2", "0.5", "1", "1", angle, ratio];
+        let half = drawn(&[left, ("EllipticalArcTo", &values)]);
+        assert_on(&half, "pressed EllipticalArcTo", ellipse);
+        assert_passes(&half, "pressed EllipticalArcTo", (1., 1.));
+    }
+    let half = drawn(&[
+        ("RelMoveTo", &["0", "0.5"]),
+        ("RelEllipticalArcTo", &["1", "0.5", "0.5", "1", "0", "2"]),
+    ]);
+    assert_on(&half, "RelEllipticalArcTo", ellipse);
+    let whole = drawn(&[("Ellipse", &["1", "0.5", "2", "0.5", "1", "1"])]);
+    assert_on(&whole, "Ellipse", ellipse);
+    for side in [(0., 0.5), (2., 0.5), (1., 0.), (1., 1.)] {
+        assert_passes(&whole, "Ellipse", side);
+    }
+
+    // A quarter of a circle is a rational curve. Its middle point is given in
+    // inches, and then as a part of the width and height.
+    for (kind, x) in [("1", "1"), ("0", "0.5")] {
+        let curve = format!("NURBS(1, 2, {kind}, {kind}, {x}, 1, 0, 0.7071067811865476)");
+        let values = ["0", "1", "0", "1", "0", "1", curve.as_str()];
+        let quarter = drawn(&[("MoveTo", &["1", "0"]), ("NURBSTo", &values)]);
+        assert_on(&quarter, "NURBSTo", circle((0., 0.), 1.));
+        assert!(near(*quarter.last().unwrap(), (0., 1.)));
+    }
+}
+
+#[test]
+fn other_rows_go_where_their_numbers_say() {
+    let from: (&str, &[&str]) = ("RelMoveTo", &["0", "0"]);
+    let cubic = drawn(&[from, ("RelCubBezTo", &["1", "0", "0", "1", "1", "1"])]);
+    assert_passes(&cubic, "RelCubBezTo", (1., 0.75));
+    let quad = drawn(&[from, ("RelQuadBezTo", &["1", "0", "0.5", "1"])]);
+    assert_passes(&quad, "RelQuadBezTo", (1., 0.5));
+    // The same curve as the first one, as a spline.
+    let spline = drawn(&[
+        ("MoveTo", &["0", "0"]),
+        ("SplineStart", &["0", "1", "0", "0", "1", "3"]),
+        ("SplineKnot", &["2", "1", "0"]),
+        ("SplineKnot", &["2", "0", "0"]),
+    ]);
+    assert_passes(&spline, "SplineStart", (1., 0.75));
+    assert!(near(*spline.last().unwrap(), (2., 0.)));
+    for p in &spline {
+        // x = 6 t² (1 - t) + 2 t³ and y = 3 t (1 - t)
+        let t = (0..=2000)
+            .map(|i| f64::from(i) / 2000.)
+            .min_by(|a, b| {
+                let off = |t: f64| (6. * t * t * (1. - t) + 2. * t * t * t - p.0).abs();
+                off(*a).total_cmp(&off(*b))
+            })
+            .unwrap();
+        assert!((3. * t * (1. - t) - p.1).abs() < 0.03, "{p:?}");
+    }
+
+    for (kind, wide) in [("0", "1"), ("1", "2")] {
+        let line = format!("POLYLINE({kind}, {kind}, {wide}, 0, {wide}, 1)");
+        let values = ["0", "1", line.as_str()];
+        let points = drawn(&[("MoveTo", &["0", "0"]), ("PolylineTo", &values)]);
+        for corner in [(2., 0.), (2., 1.), (0., 1.)] {
+            assert!(points.iter().any(|p| near(*p, corner)), "{corner:?}");
+        }
+    }
+
+    // A line without end crosses the page at the height of the shape.
+    let line = drawn(&[("InfiniteLine", &["0", "0", "1", "0"])]);
+    let (first, last) = (line[0], line[1]);
+    assert!(first.0 < -4. && last.0 > 6. && first.1.abs() + last.1.abs() < 0.002);
+}
+
+#[test]
+fn shapes_are_turned_and_mirrored_as_the_file_says() {
+    let triangle = outline(
+        0,
+        &[],
+        &[
+            ("MoveTo", &["0", "0"]),
+            ("LineTo", &["2", "0"]),
+            ("LineTo", &["0", "1"]),
+            ("LineTo", &["0", "0"]),
+        ],
+    );
+    let turn = ("Angle", "1.5707963267948966");
+    let (across, down) = (("FlipX", "1"), ("FlipY", "1"));
+    let alone: [(&[(&str, &str)], [P; 3]); 5] = [
+        (&[], [(4., 4.5), (6., 4.5), (4., 5.5)]),
+        (&[turn], [(5.5, 4.), (5.5, 6.), (4.5, 4.)]),
+        (&[across], [(6., 4.5), (4., 4.5), (6., 5.5)]),
+        (&[down], [(4., 5.5), (6., 5.5), (4., 4.5)]),
+        (&[across, turn], [(5.5, 6.), (5.5, 4.), (4.5, 6.)]),
+    ];
+    let check = |xml: &str, wanted: [P; 3], what: &dyn std::fmt::Debug| {
+        let items = items(&page(xml));
+        let points = corners(&items[0]);
+        for (point, wanted) in points.iter().zip(wanted) {
+            assert!(near(*point, wanted), "{what:?}: {points:?}");
+        }
+    };
+    for (pose, wanted) in alone {
+        let inner = cells(pose) + &triangle;
+        let xml = shape("ID='1' Type='Shape'", (5., 5.), (2., 1.), &inner);
+        check(&xml, wanted, &pose);
+    }
+    // In a group of 4 by 2 inches, which is turned or mirrored itself.
+    let grouped: [(&[(&str, &str)], [P; 3]); 3] = [
+        (&[], [(5., 4.5), (7., 4.5), (5., 5.5)]),
+        (&[turn], [(5.5, 5.), (5.5, 7.), (4.5, 5.)]),
+        (&[across], [(5., 4.5), (3., 4.5), (5., 5.5)]),
+    ];
+    for (pose, wanted) in grouped {
+        let child = shape("ID='2' Type='Shape'", (3., 1.), (2., 1.), &triangle);
+        let inner = format!("{}<Shapes>{child}</Shapes>", cells(pose));
+        let group = shape("ID='1' Type='Group'", (5., 5.), (4., 2.), &inner);
+        check(&group, wanted, &pose);
+        // The same again, one group further out that changes nothing.
+        let inner = format!("<Shapes>{group}</Shapes>");
+        let outer = shape("ID='3' Type='Group'", (5., 5.), (10., 10.), &inner);
+        check(&outer, wanted, &pose);
+    }
+}
+
+#[test]
+fn a_shape_takes_from_its_master_what_it_does_not_say() {
+    let rows: [(&str, &[&str]); 5] = [
+        ("MoveTo", &["0|Width*0", "0|Height*0"]),
+        ("LineTo", &["2|Width*1", "0|Height*0"]),
+        ("LineTo", &["2|Width*1", "1|Height*1"]),
+        ("LineTo", &["0|Width*0", "1|Height*1"]),
+        ("LineTo", &["0|Width*0", "0|Height*0"]),
+    ];
+    let look = cells(&[("FillForegnd", "#CFFAFE")]);
+    let master = shape(
+        "ID='5' Type='Shape'",
+        (1., 0.5),
+        (2., 1.),
+        &format!("{look}{}<Text>Master</Text>", outline(0, &[], &rows)),
+    );
+    let place = |more: &str| {
+        let pin = cells(&[("PinX", "5"), ("PinY", "5")]);
+        let xml = format!("<Shape ID='1' Type='Shape' Master='7'>{pin}{more}</Shape>");
+        items(&page(&xml).master(7, &master))
+    };
+    let same = place("");
+    assert_sides(&same[0], [4., 4.5, 6., 5.5]);
+    assert_eq!(
+        path(&same[0]).fill,
+        Some(Fill::Solid([0xCF, 0xFA, 0xFE, 255]))
+    );
+    assert_eq!(words(&same)[0].text, "Master");
+
+    // Only the size is another one, as other programs write it.
+    let large = place(&cells(&[("Width", "4"), ("Height", "2")]));
+    assert_sides(&large[0], [3., 4., 7., 6.]);
+
+    // One value of one row, and another row that is gone.
+    let moved = "<Section N='Geometry' IX='0'><Row T='LineTo' IX='3'><Cell N='Y' V='1.5'/></Row><Row IX='4' T='LineTo' Del='1'/></Section>";
+    let points = corners(&place(moved)[0]);
+    assert_eq!(points.len(), 4);
+    assert!(
+        near(points[2], (6., 6.)) && near(points[3], (4., 4.5)),
+        "{points:?}"
+    );
+
+    let bare = place("<Section N='Geometry' IX='0' Del='1'/>");
+    assert!(matches!(&bare[..], [Item::Text(text)] if text.text == "Master"));
+    assert_eq!(words(&place("<Text>Own</Text>"))[0].text, "Own");
+    assert!(words(&place("<Text/>")).is_empty());
+}
+
+#[test]
+fn a_group_takes_the_shapes_of_its_master() {
+    let side = |id: u32, part: &str| {
+        let place = cells(&[
+            ("PinX", &format!("1|Sheet.1!Width*{part}")),
+            ("PinY", "1|Sheet.1!Height*0.5"),
+            ("Width", "1"),
+            ("Height", "1"),
+            ("LocPinX", "0.5|Width*0.5"),
+            ("LocPinY", "0.5|Height*0.5"),
+        ]);
+        let outline = outline(0, &[], BOX);
+        format!("<Shape ID='{id}' Type='Shape'>{place}{outline}</Shape>")
+    };
+    let inside = format!("<Shapes>{}{}</Shapes>", side(2, "0.25"), side(3, "0.75"));
+    let master = shape("ID='1' Type='Group'", (2., 1.), (4., 2.), &inside);
+    let place = |width: &str, more: &str| {
+        let own = cells(&[("PinX", "5"), ("PinY", "5"), ("Width", width)]);
+        let xml = format!("<Shape ID='9' Type='Group' Master='4'>{own}{more}</Shape>");
+        items(&page(&xml).master(4, &master))
+    };
+    let all = place("4", "");
+    assert_eq!(all.len(), 2);
+    assert_sides(&all[0], [3.5, 4.5, 4.5, 5.5]);
+    assert_sides(&all[1], [5.5, 4.5, 6.5, 5.5]);
+    let wide = place("8", "");
+    assert_sides(&wide[0], [2.5, 4.5, 3.5, 5.5]);
+    assert_sides(&wide[1], [6.5, 4.5, 7.5, 5.5]);
+
+    // One is moved, the other one deleted.
+    let moved = "<Shapes><Shape ID='10' MasterShape='2'><Cell N='PinX' V='2'/></Shape><Shape ID='11' MasterShape='3' Del='1'/></Shapes>";
+    let moved = place("4", moved);
+    assert_eq!(moved.len(), 1);
+    assert_sides(&moved[0], [4.5, 4.5, 5.5, 5.5]);
+}
+
+#[test]
+fn outlines_that_overlap_leave_a_hole_and_open_ones_are_not_filled() {
+    let hole: [(&str, &[&str]); 1] = [("Ellipse", &["1", "0.5", "1.5", "0.5", "1", "0.7"])];
+    let open: [(&str, &[&str]); 3] = [
+        ("MoveTo", &["0", "0"]),
+        ("LineTo", &["2", "0"]),
+        ("LineTo", &["2", "1"]),
+    ];
+    let put = |inner: String| {
+        let xml = shape("ID='1' Type='Shape'", (5., 5.), (2., 1.), &inner);
+        items(&page(&xml))
+    };
+    let ring = put(outline(0, &[], BOX) + &outline(1, &[], &hole));
+    let [Item::Shape(ring)] = &ring[..] else {
+        panic!("{ring:?}")
+    };
+    assert_eq!(ring.rule, FillRule::EvenOdd);
+    assert!(ring.fill.is_some() && ring.stroke.is_some());
+
+    let line = put(outline(0, &[], &open));
+    assert!(matches!(&line[..], [Item::Shape(s)] if s.fill.is_none() && s.stroke.is_some()));
+    let hidden = put(outline(0, &[], BOX) + &outline(1, &[("NoShow", "1")], &hole));
+    assert_eq!(corners(&hidden[0]).len(), 5);
+    let clear = put(cells(&[("FillPattern", "0"), ("LinePattern", "0")]) + &outline(0, &[], BOX));
+    assert!(clear.is_empty());
+}
+
+#[test]
+fn a_connector_runs_from_one_shape_to_the_other() {
+    let part = |id: u32, x: f64| {
+        let head = format!("ID='{id}' Type='Shape'");
+        shape(&head, (x, 5.), (2., 1.), &outline(0, &[], BOX))
+    };
+    // From the right of the first one to the left of the second one.
+    let ends = cells(&[
+        ("BeginX", "3"),
+        ("BeginY", "5"),
+        ("EndX", "7"),
+        ("EndY", "5"),
+        ("LocPinX", "0"),
+        ("LocPinY", "0"),
+        ("Width", "4"),
+        ("Height", "0"),
+        ("PinX", "3"),
+        ("PinY", "5"),
+    ]);
+    let way = outline(
+        0,
+        &[("NoFill", "1")],
+        &[
+            ("MoveTo", &["0", "0"]),
+            ("LineTo", &["2", "0"]),
+            ("LineTo", &["2", "1"]),
+            ("LineTo", &["4", "0"]),
+        ],
+    );
+    let line = |way: &str| format!("<Shape ID='3' Type='Shape' LineStyle='6'>{ends}{way}</Shape>");
+    let connects = "</Shapes><Connects><Connect FromSheet='3' FromCell='BeginX' ToSheet='1' ToCell='PinX'/><Connect FromSheet='3' FromCell='EndX' ToSheet='2' ToCell='PinX'/></Connects><Shapes>";
+    for (way, bends) in [(way.as_str(), 2), ("", 0)] {
+        let mut drawing = page(&(part(1, 2.) + &part(2, 8.) + &line(way) + connects));
+        // The arrow and the width come from a style that is based on another.
+        drawing.styles = format!(
+            "<StyleSheet ID='0'>{}</StyleSheet><StyleSheet ID='6' LineStyle='0'>{}</StyleSheet>",
+            cells(&[("LineWeight", "0.03125"), ("EndArrow", "0")]),
+            cells(&[("EndArrow", "4"), ("LineColor", "#475569")]),
+        );
+        let items = items(&drawing);
+        let Item::Connector { points, stroke } = &items[2] else {
+            panic!("{items:?}")
+        };
+        assert_eq!(points.len(), 2 + bends);
+        let (first, last) = (inches(points[0]), inches(points[points.len() - 1]));
+        assert!(near(first, (sides(&items[0])[2], 5.)), "{first:?}");
+        assert!(near(last, (sides(&items[1])[0], 5.)), "{last:?}");
+        assert!(stroke.end_arrow && !stroke.start_arrow);
+        assert_eq!((stroke.width, stroke.color), (3., [0x47, 0x55, 0x69, 255]));
+    }
+}
+
+fn photo() -> Vec<u8> {
+    let picture =
+        image::RgbaImage::from_fn(4, 2, |x, _| image::Rgba([x as u8 * 60, 120, 160, 255]));
+    let mut out = std::io::Cursor::new(vec![]);
+    picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+fn picture(kind: &str, link: u32, more: &str) -> String {
+    let data = format!("<ForeignData ForeignType='{kind}'><Rel r:id='rId{link}'/></ForeignData>");
+    shape(
+        "ID='1' Type='Foreign' Name='Logo'",
+        (5., 5.),
+        (2., 1.),
+        &(more.to_owned() + &data),
+    )
+}
+
+#[test]
+fn pictures_are_shown_in_their_place() {
+    let place = |more: &str| {
+        let drawing = page(&picture("Bitmap", 1, more)).media("a.png", &photo());
+        items(&drawing).remove(0)
+    };
+    let plain = place("");
+    assert_sides(&plain, [4., 4.5, 6., 5.5]);
+    let Some(Fill::Image { width, height, .. }) = &path(&plain).fill else {
+        panic!("{plain:?}")
+    };
+    assert_eq!((*width, *height), (4, 2));
+
+    // Turned a quarter, its top left corner comes to the bottom left.
+    let Item::Group {
+        transform, items, ..
+    } = place(&cells(&[("Angle", "1.5707963267948966")]))
+    else {
+        panic!("not turned")
+    };
+    let b = path(&items[0]).path.bounds();
+    let mut corner = [usvg::tiny_skia_path::Point::from_xy(b.left(), b.top())];
+    transform.map_points(&mut corner);
+    let corner = inches((corner[0].x, corner[0].y));
+    assert!(near(corner, (4.5, 4.)), "{corner:?}");
+
+    // Twice as large as the shape, which shows its right half.
+    let cut = place(&cells(&[
+        ("ImgOffsetX", "-2"),
+        ("ImgOffsetY", "0"),
+        ("ImgWidth", "4"),
+        ("ImgHeight", "1"),
+    ]));
+    let Item::Group {
+        clip: Some(clip),
+        items,
+        ..
+    } = &cut
+    else {
+        panic!("{cut:?}")
+    };
+    assert_sides(&items[0], [2., 4.5, 6., 5.5]);
+    let window = clip.bounds();
+    assert_eq!((window.left(), window.right()), (384., 576.));
+}
+
+#[test]
+fn what_cannot_be_shown_is_named() {
+    let named = |kind: &str| {
+        let drawing = page(&picture(kind, 1, "")).media("a.emf", b"not a picture");
+        let doc = open(&drawing);
+        assert!(
+            matches!(&doc.pages[0].items[..], [Item::Placeholder { bounds, .. }]
+            if *bounds == Box2::new(384., 432., 192., 96.))
+        );
+        doc.unshown
+    };
+    let one = |part| Unshown {
+        page: 0,
+        part,
+        name: "Logo".into(),
+    };
+    assert_eq!(named("Object"), [one(Part::Object)]);
+    assert_eq!(named("EnhMetaFile"), [one(Part::Picture("EMF".into()))]);
+    assert_eq!(named("Bitmap"), [one(Part::Picture("EMF".into()))]);
+    assert_eq!(named("Ink"), [one(Part::Ink)]);
+}
+
+#[test]
+fn text_stands_where_the_file_puts_it_and_can_be_read() {
+    let text = |more: &[(&str, &str)], flags: &str| {
+        let lines = cells(&[("HorzAlign", "2"), ("Flags", flags)]);
+        let letters = cells(&[("Size", "0.25"), ("Style", "1")]);
+        let inner = format!(
+            "{}<Section N='Character'><Row IX='0'>{letters}</Row></Section><Section N='Paragraph'><Row IX='0'>{lines}</Row></Section><Text><cp IX='0'/><pp IX='0'/>طلب جديد\n</Text>",
+            cells(more)
+        );
+        let xml = shape("ID='1' Type='Shape'", (5., 5.), (2., 1.), &inner);
+        items(&page(&xml)).remove(0)
+    };
+    let inside = Box2::new(384., 432., 192., 96.);
+    let Item::Text(plain) = text(&[], "1") else {
+        panic!("not flat")
+    };
+    assert_eq!((plain.bounds, plain.text.as_str()), (inside, "طلب جديد"));
+    assert_eq!((plain.rtl, plain.align), (Some(true), Align::Right));
+    assert_eq!((plain.size, plain.bold), (24., true));
+    assert!(matches!(text(&[], "0"), Item::Text(t) if t.rtl == Some(false)));
+    // Mirrored from side to side, it is still written the right way.
+    assert_eq!(text(&[("FlipX", "1")], "1"), Item::Text(plain));
+
+    let below = [
+        ("TxtPinX", "1"),
+        ("TxtPinY", "-0.5"),
+        ("TxtWidth", "3"),
+        ("TxtHeight", "0.5"),
+        ("TxtLocPinX", "1.5"),
+        ("TxtLocPinY", "0.25"),
+    ];
+    let Item::Text(below) = text(&below, "1") else {
+        panic!("not flat")
+    };
+    assert_eq!(below.bounds, Box2::new(336., 552., 288., 48.));
+
+    // Turned counterclockwise it goes up, and mirrored from top to bottom it
+    // is upside down, as in Visio.
+    for (pose, way) in [
+        (("Angle", "1.5707963267948966"), (0., -1.)),
+        (("TxtAngle", "1.5707963267948966"), (0., -1.)),
+        (("FlipY", "1"), (-1., 0.)),
+    ] {
+        let Item::Group { transform: t, .. } = text(&[pose], "1") else {
+            panic!("not turned")
+        };
+        assert!((t.sx - way.0).abs() + (t.ky - way.1).abs() < 0.001, "{t:?}");
+        assert!(t.sx * t.sy - t.kx * t.ky > 0., "mirrored: {t:?}");
+    }
+}
+
+#[test]
+fn pages_follow_their_links_and_show_their_background() {
+    let part = |id: u32, x: f64, more: &str| {
+        let head = format!("ID='{id}' Type='Shape'");
+        shape(
+            &head,
+            (x, 5.),
+            (1., 1.),
+            &(more.to_owned() + &outline(0, &[], BOX)),
+        )
+    };
+    let size = cells(&[("PageWidth", "10"), ("PageHeight", "10")]);
+    let layers = "<Section N='Layer'><Row IX='0'><Cell N='Visible' V='0'/></Row><Row IX='1'><Cell N='Visible' V='1'/></Row></Section>";
+    let on = |layer| cells(&[("LayerMember", layer)]);
+    let first = part(1, 2., &on("0")) + &part(2, 4., &on("0;1")) + &part(3, 6., "");
+    // 480 inches of the drawing are 10 inches on paper.
+    let scaled = cells(&[
+        ("PageWidth", "480"),
+        ("PageHeight", "480"),
+        ("PageScale", "0.25"),
+        ("DrawingScale", "12"),
+    ]);
+    let house = shape(
+        "ID='1' Type='Shape'",
+        (240., 240.),
+        (96., 48.),
+        &(cells(&[("LineWeight", "0.03125")]) + &outline(0, &[], BOX)),
+    );
+    let doc = open(
+        &Drawing::default()
+            .page(
+                "ID='0' Name='أولى' BackPage='8'",
+                &(size.clone() + layers),
+                &first,
+            )
+            .page("ID='4' Name='House'", &scaled, &house)
+            .page("ID='8' Name='Back' Background='1'", &size, &part(1, 9., "")),
+    );
+    let names: Vec<_> = doc.pages.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["أولى", "House"]);
+    let first = &doc.pages[0].items;
+    assert_eq!(first.len(), 3);
+    assert_sides(&first[0], [8.5, 4.5, 9.5, 5.5]);
+    assert_sides(&first[1], [3.5, 4.5, 4.5, 5.5]);
+    assert_sides(&first[2], [5.5, 4.5, 6.5, 5.5]);
+    let house = &doc.pages[1];
+    assert_eq!((house.width, house.height), (960., 960.));
+    assert_sides(&house.items[0], [4., 4.5, 6., 5.5]);
+    // Lines are as wide as on paper.
+    assert_eq!(path(&house.items[0]).stroke.as_ref().unwrap().width, 3.);
+}
+
+#[test]
+fn a_bad_part_never_stops_the_file() {
+    let good = shape(
+        "ID='9' Type='Shape'",
+        (5., 5.),
+        (2., 1.),
+        &outline(0, &[], BOX),
+    );
+    let check = |bad: &str, wanted: &[Part]| {
+        let doc = open(&page(&(bad.to_owned() + &good)));
+        let parts: Vec<_> = doc.unshown.iter().map(|u| u.part.clone()).collect();
+        assert_eq!(parts, wanted, "{bad:.200}");
+        assert_sides(doc.pages[0].items.last().unwrap(), [4., 4.5, 6., 5.5]);
+    };
+    let far = shape("ID='1'", (900_000., 5.), (2., 1.), &outline(0, &[], BOX));
+    check(&far, &[Part::Shape]);
+    let odd =
+        |rows: &[(&str, &[&str])]| shape("ID='1'", (2., 2.), (2., 1.), &outline(0, &[], rows));
+    let new = odd(&[("MoveTo", &["0", "0"]), ("FancyTo", &["1", "1"])]);
+    check(&new, &[Part::Outline("FancyTo".into())]);
+    let unreadable: [(&str, &[&str]); 7] = [
+        ("ArcTo", &["1", "1"]),
+        ("LineTo", &["1", "NaN"]),
+        ("EllipticalArcTo", &["1", "1", "0", "1", "0", "-2"]),
+        ("NURBSTo", &["1", "1", "0", "1", "0", "1", "NURBS(1, 3, 1"]),
+        (
+            "NURBSTo",
+            &["1", "1", "0", "0", "0", "0", "NURBS(1,3,1,1,0,0,0,0)"],
+        ),
+        ("PolylineTo", &["1", "1", "Inh"]),
+        ("SplineKnot", &["1", "1", "0"]),
+    ];
+    for (kind, values) in unreadable {
+        check(
+            &odd(&[("MoveTo", &["0", "0"]), (kind, values)]),
+            &[Part::Outline(kind.into())],
+        );
+    }
+    let lost = "<Shape ID='1' Type='Shape' Master='77'/>";
+    check(lost, &[Part::Master]);
+
+    let mut deep = String::new();
+    for id in 100..140 {
+        let inner = format!("<Shapes>{deep}</Shapes>");
+        deep = shape(
+            &format!("ID='{id}' Type='Group'"),
+            (1., 1.),
+            (2., 2.),
+            &inner,
+        );
+    }
+    check(&deep, &[Part::Shape]);
+
+    // A page that cannot be read at all, and one after it.
+    let list = "<Pages xmlns:r='r'><Page ID='0' Name='A'><Rel r:id='a'/></Page><Page ID='1' Name='B'><Rel r:id='b'/></Page></Pages>";
+    let fine = format!("<PageContents><Shapes>{good}</Shapes></PageContents>");
+    let links = relations(&[("a", "page1.xml"), ("b", "/visio/pages/page2.xml")]);
+    let file = zip(&[
+        ("visio/document.xml", b"<VisioDocument/>"),
+        ("visio/pages/pages.xml", list.as_bytes()),
+        ("visio/pages/_rels/pages.xml.rels", links.as_bytes()),
+        ("visio/pages/page1.xml", b"<PageContents><Shapes>"),
+        ("visio/pages/page2.xml", fine.as_bytes()),
+    ]);
+    let doc = parse(&file).unwrap();
+    assert!(doc.pages[0].items.is_empty() && doc.pages[1].items.len() == 1);
+    assert_eq!(
+        (doc.unshown[0].page, &doc.unshown[0].part),
+        (0, &Part::Page)
+    );
+    assert_eq!((doc.unshown.len(), doc.unshown[0].name.as_str()), (1, "A"));
+}
+
+#[test]
+fn a_file_cannot_grow_without_end() {
+    // A master with itself in it, twice.
+    let again = |id: u32| {
+        let head = format!("ID='{id}' Type='Group' Master='1'");
+        shape(&head, (1., 1.), (2., 2.), "")
+    };
+    let inner = format!("<Shapes>{}{}</Shapes>", again(2), again(3));
+    let endless = shape("ID='1' Type='Group'", (1., 1.), (2., 2.), &inner);
+    let doc = open(&page(&again(1)).master(1, &endless));
+    assert!(doc.unshown.iter().any(|u| u.part == Part::Rest));
+    assert!(doc.unshown.len() <= 513);
+
+    // More shapes than a page can show. The next page is still there.
+    let many: String = (0..12_000)
+        .map(|i| {
+            let (x, y) = (f64::from(i % 97) / 10., f64::from(i % 89) / 10.);
+            shape(
+                &format!("ID='{i}'"),
+                (x, y),
+                (0.1, 0.1),
+                &outline(0, &[], &BOX[..2]),
+            )
+        })
+        .collect();
+    let size = cells(&[("PageWidth", "10"), ("PageHeight", "10")]);
+    let good = shape("ID='1'", (5., 5.), (2., 1.), &outline(0, &[], BOX));
+    let doc = open(&page(&many).page("ID='1' Name='Next'", &size, &good));
+    assert_eq!(doc.unshown.len(), 1);
+    assert_eq!(
+        (doc.unshown[0].page, &doc.unshown[0].part),
+        (0, &Part::Rest)
+    );
+    assert!(doc.pages[0].items.len() >= 9_000);
+    assert_sides(&doc.pages[1].items[0], [4., 4.5, 6., 5.5]);
+}
+
+#[test]
+fn the_sample_shows_all_but_the_object() {
+    for arabic in [false, true] {
+        let doc = parse(&vsdx::sample(arabic, &photo())).unwrap();
+        let name = if arabic {
+            "الميزانية"
+        } else {
+            "Budget"
+        };
+        assert_eq!(doc.unshown.len(), 1);
+        assert_eq!(
+            (&doc.unshown[0].part, doc.unshown[0].name.as_str()),
+            (&Part::Object, name)
+        );
+        let items = &doc.pages[0].items;
+        let texts = words(items);
+        assert_eq!(texts.len(), 6);
+        assert!(texts.iter().all(|t| t.rtl == Some(arabic)));
+        let lines = items.iter().filter(|i| matches!(i, Item::Connector { .. }));
+        assert_eq!(lines.count(), 4);
+    }
+}

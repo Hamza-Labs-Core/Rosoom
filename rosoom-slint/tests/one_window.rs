@@ -16,6 +16,8 @@ use std::{
 #[path = "support/view_only.rs"]
 mod view_only;
 use view_only::{LINK, drawing};
+#[path = "support/vsdx.rs"]
+mod vsdx;
 
 include!("support/speak.rs");
 
@@ -296,6 +298,34 @@ fn a_visio_drawing_opens_view_only() {
     ));
     assert!(ui.get_view_only() && ui.get_error().is_empty());
     assert!(ui.get_frame().size().width > 0);
+}
+
+#[test]
+fn a_visio_drawing_names_what_it_does_not_show_and_stays_as_it_is() {
+    let dir = Folder::new("visio-parts");
+    let bytes = vsdx::sample(false, &vsdx::photo());
+    let file = dir.file("orders.vsdx", &bytes);
+    let ui = start(Some(&file));
+    assert!(ui.get_view_only() && ui.get_error().is_empty());
+    for (rtl, line) in [
+        (false, "Not shown: objects of other programs (“Budget”)"),
+        (true, "لا يظهر هنا: كائنات من برامج أخرى («Budget»)"),
+    ] {
+        speak(rtl);
+        wait();
+        // Text is read out by a screen reader as it is written.
+        let shown = ElementHandle::find_by_accessible_label(&ui, line).next();
+        assert!(shown.is_some_and(|e| e.size().width > 0.), "{line}");
+    }
+    ui.invoke_write_file(file.to_str().unwrap().into(), false);
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+
+    // Another drawing has nothing to say here.
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='60'><rect width='20' height='20'/></svg>";
+    let svg = dir.file("plain.svg", svg);
+    ui.invoke_open_file(svg.to_str().unwrap().into());
+    finish_painting(&ui);
+    assert!(ui.get_view_only() && ui.get_unshown().is_empty());
 }
 
 #[test]

@@ -9,6 +9,10 @@ pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
 
     let mut budget = MAX;
     let mut parts = vec![];
+    let mut visio = visio::Parts {
+        texts: Default::default(),
+        media: Default::default(),
+    };
     for i in 0..z.len() {
         let mut f = z.by_index_raw(i)?;
         let name = f.name()?.into_owned();
@@ -50,60 +54,51 @@ pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
             data.len() == size && crc32fast::hash(&data) == f.crc32(),
             "ZIP checksum or size"
         );
-        if name == "content.xml"
-            || name.ends_with(".rels")
-            || name.starts_with("visio/pages/page") && name.ends_with(".xml")
-        {
+        if name.starts_with("visio/") {
+            // Bounded by the package. A damaged part does not stop the others.
+            if name.ends_with(".xml") || name.ends_with(".rels") {
+                let text = String::from_utf8_lossy(&data).into_owned();
+                visio.texts.insert(name, text);
+            } else if name.starts_with("visio/media/") {
+                visio.media.insert(name, data);
+            }
+        } else if name == "content.xml" || name.ends_with(".rels") {
             ensure!(size <= XML_LIMIT, "XML size");
             let s = String::from_utf8(data)?;
             parts.push((name, s))
         }
     }
     parts.sort_by_key(|(s, _)| (s.len(), s.clone()));
-    let mut sheets = Vec::new();
-    if let Some((_, src)) = parts
-        .iter()
-        .find(|(name, _)| name == "visio/pages/pages.xml")
-    {
-        let meta = xml(src)?;
-        for page in meta.descendants().filter(|n| tag(*n) == "Page") {
-            let cell = |key: &str, default: f32| {
-                page.descendants()
-                    .find(|n| field(*n, "N") == Some(key))
-                    .and_then(|n| field(n, "V"))
-                    .and_then(|v| inches(v).ok())
-                    .filter(|v| *v >= 1.)
-                    .unwrap_or(default)
-            };
-            sheets.push((
-                field(page, "Name")
-                    .or_else(|| field(page, "NameU"))
-                    .unwrap_or("Page")
-                    .to_owned(),
-                cell("PageWidth", 816.),
-                cell("PageHeight", 1056.),
-            ))
-        }
-    }
-    let mut sheets = sheets.into_iter();
     for (name, s) in parts {
         let doc = xml(&s)?;
         let root = doc.root_element();
         if name == "content.xml" {
             odf(d, root)?
         } else if name.ends_with(".rels") {
-            for r in root
-                .descendants()
-                .filter(|n| field(*n, "TargetMode") == Some("External"))
+            external(d, root)?
+        }
+    }
+    if visio.texts.keys().any(|name| visio::is_page(name)) {
+        for (_, text) in visio.texts.iter().filter(|(n, _)| n.ends_with(".rels")) {
+            // The list has an end. Nothing in it is ever loaded.
+            if let Ok(doc) = xml(text)
+                && external(d, doc.root_element()).is_err()
             {
-                if let Some(t) = field(r, "Target") {
-                    ensure!(d.external.len() < 1024 && t.len() < 4096, "external limit");
-                    d.external.push(t.into())
-                }
+                break;
             }
-        } else if tag(root) == "PageContents" {
-            let (title, w, h) = sheets.next().unwrap_or((name, 816., 1056.));
-            visio_page(d, root, &title, w, h)?
+        }
+        visio::load(d, &visio)?
+    }
+    Ok(())
+}
+fn external(d: &mut Document, root: Node) -> Result<()> {
+    for r in root
+        .descendants()
+        .filter(|n| field(*n, "TargetMode") == Some("External"))
+    {
+        if let Some(t) = field(r, "Target") {
+            ensure!(d.external.len() < 1024 && t.len() < 4096, "external limit");
+            d.external.push(t.into())
         }
     }
     Ok(())
@@ -111,7 +106,7 @@ pub fn package(d: &mut Document, bytes: &[u8]) -> Result<()> {
 fn find<'a, 'b>(n: Node<'a, 'b>, k: &str) -> Option<Node<'a, 'b>> {
     n.descendants().find(|c| tag(*c) == k)
 }
-fn text(n: Node) -> String {
+pub(super) fn text(n: Node) -> String {
     let mut out = String::new();
     for c in n.descendants() {
         if c.is_text() {
@@ -291,99 +286,6 @@ pub fn odf(d: &mut Document, root: Node) -> Result<()> {
         }
         push_page(d, p)?
     }
-    Ok(())
-}
-fn inches(v: &str) -> Result<f32> {
-    let val = if let Ok(n) = v.trim().parse::<f32>() {
-        n * 96.
-    } else {
-        num(v)?
-    };
-    ensure!(val.is_finite() && val.abs() <= 100000., "inch limit");
-    Ok(val)
-}
-pub fn visio(d: &mut Document, root: Node, name: &str) -> Result<()> {
-    visio_page(d, root, name, 816., 1056.)
-}
-fn visio_page(d: &mut Document, root: Node, name: &str, width: f32, height: f32) -> Result<()> {
-    ensure!(d.pages.len() < 64, "page limit");
-    let mut p = Page::new(name, width, height);
-    let mut offsets: HashMap<_, (f32, f32)> = HashMap::new();
-    let mut geometry_work = 0usize;
-    for n in root.descendants().filter(|n| tag(*n) == "Shape") {
-        geometry_work += n.descendants().count();
-        ensure!(geometry_work <= 120000, "nested shape limit");
-        let cells: HashMap<_, _> = n
-            .children()
-            .filter_map(|c| Some((field(c, "N")?, field(c, "V")?)))
-            .collect();
-        let inch = |key: &str, fallback: f32| {
-            cells
-                .get(key)
-                .and_then(|v| inches(v).ok())
-                .unwrap_or(fallback * 96.)
-        };
-        let (ox, oy) = n
-            .ancestors()
-            .skip(1)
-            .find_map(|n| offsets.get(&n.id()).copied())
-            .unwrap_or((0., 0.));
-        if cells.contains_key("BeginX") {
-            let points = vec![
-                (ox + inch("BeginX", 0.), p.height - oy - inch("BeginY", 0.)),
-                (ox + inch("EndX", 0.), p.height - oy - inch("EndY", 0.)),
-            ];
-            if points
-                .iter()
-                .any(|(x, y)| x.abs() > 100000. || y.abs() > 100000.)
-            {
-                continue;
-            }
-            p.items.push(Item::Connector {
-                points,
-                stroke: Stroke {
-                    end_arrow: cells.get("EndArrow").is_some_and(|a| *a != "0"),
-                    ..Default::default()
-                },
-            });
-            continue;
-        }
-        let (w, h) = (inch("Width", 1.), inch("Height", 0.5));
-        let x = ox + inch("PinX", 1.) - inch("LocPinX", w / 192.);
-        let y = oy + inch("PinY", 1.) - inch("LocPinY", h / 192.);
-        if x.abs() > 100000. || y.abs() > 100000. {
-            continue;
-        }
-        if field(n, "Type") == Some("Group") {
-            offsets.insert(n.id(), (x, y));
-            continue;
-        }
-        if w <= 0. || h <= 0. {
-            continue;
-        }
-        let b = Box2::new(x, p.height - y - h, w, h);
-        let title = field(n, "NameU").unwrap_or("").to_ascii_lowercase();
-        let k = if title.contains("decision") {
-            "diamond"
-        } else if title.contains("ellipse")
-            || n.descendants().any(|c| field(c, "T") == Some("Ellipse"))
-        {
-            "ellipse"
-        } else {
-            "rect"
-        };
-        add(
-            &mut p,
-            k,
-            b,
-            cells.get("FillForegnd").and_then(|s| color(s)),
-            &[],
-        )?;
-        if let Some(t) = find(n, "Text") {
-            label(&mut p, b, &text(t), 16.)?
-        }
-    }
-    push_page(d, p)?;
     Ok(())
 }
 fn emu(n: Option<Node>, key: &str, fallback: f32) -> Result<f32> {

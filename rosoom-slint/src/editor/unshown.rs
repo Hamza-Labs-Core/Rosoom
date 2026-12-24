@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The names of what a view-only drawing has and Rosoom does not show.
+use rosoom_core::{Part, Unshown};
+
+fn kind(part: &Part, rtl: bool) -> String {
+    let (en, ar) = match part {
+        Part::Picture(format) if format.is_empty() => ("pictures", "صور"),
+        Part::Picture(format) => {
+            return if rtl {
+                format!("صور بصيغة {format}")
+            } else {
+                format!("{format} pictures")
+            };
+        }
+        Part::Object => ("objects of other programs", "كائنات من برامج أخرى"),
+        Part::Ink => ("ink drawings", "رسوم بالحبر"),
+        Part::Outline(kind) => {
+            return if rtl {
+                format!("خطوط من نوع {kind}")
+            } else {
+                format!("lines of the kind {kind}")
+            };
+        }
+        Part::Shape => ("damaged shapes", "أشكال تالفة"),
+        Part::Master => ("missing masters", "أشكال رئيسية مفقودة"),
+        Part::Page => ("pages", "صفحات"),
+        Part::Rest => ("shapes over the limit", "أشكال زائدة على الحد"),
+    };
+    if rtl { ar } else { en }.into()
+}
+
+/// One line for the parts that a page leaves out, or nothing. One or two are
+/// called by name, more are counted.
+pub(super) fn line(parts: &[&Unshown], rtl: bool) -> String {
+    let mut kinds: Vec<(&Part, Vec<&str>)> = vec![];
+    for one in parts {
+        match kinds.iter_mut().find(|(part, _)| *part == &one.part) {
+            Some((_, names)) => names.push(&one.name),
+            None => kinds.push((&one.part, vec![&one.name])),
+        }
+    }
+    let list: Vec<String> = kinds
+        .into_iter()
+        .map(|(part, names)| {
+            let kind = kind(part, rtl);
+            if *part == Part::Rest {
+                kind
+            } else if names.len() > 2 || names.iter().any(|name| name.trim().is_empty()) {
+                format!("{kind} ({})", names.len())
+            } else if rtl {
+                format!("{kind} («{}»)", names.join("»، «"))
+            } else {
+                format!("{kind} (“{}”)", names.join("”, “"))
+            }
+        })
+        .collect();
+    match (list.is_empty(), rtl) {
+        (true, _) => String::new(),
+        (_, true) => format!("لا يظهر هنا: {}", list.join("، ")),
+        (_, false) => format!("Not shown: {}", list.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_parts_are_named_or_counted() {
+        let one = |part, name: &str| Unshown {
+            page: 0,
+            part,
+            name: name.into(),
+        };
+        let parts = [
+            one(Part::Picture("EMF".into()), "Logo"),
+            one(Part::Object, "Budget"),
+            one(Part::Object, "Plan"),
+            one(Part::Object, "Notes"),
+        ];
+        let parts: Vec<_> = parts.iter().collect();
+        assert_eq!(
+            line(&parts, false),
+            "Not shown: EMF pictures (“Logo”), objects of other programs (3)"
+        );
+        assert_eq!(
+            line(&parts[..3], true),
+            "لا يظهر هنا: صور بصيغة EMF («Logo»)، كائنات من برامج أخرى («Budget»، «Plan»)"
+        );
+        assert_eq!(line(&[], true), "");
+    }
+}

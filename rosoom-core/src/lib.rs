@@ -390,6 +390,35 @@ impl Page {
 pub struct Document {
     pub pages: Vec<Page>,
     pub external: Vec<String>,
+    /// What the pages leave out.
+    pub unshown: Vec<Unshown>,
+}
+/// A part of a file that is not in the picture of its page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unshown {
+    /// Counted from 0.
+    pub page: usize,
+    pub part: Part,
+    /// What the file calls it, or nothing.
+    pub name: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// A picture, with its format when the file says it.
+    Picture(String),
+    /// An object of another program.
+    Object,
+    Ink,
+    /// A line or curve, with the kind that the file gives.
+    Outline(String),
+    /// A shape with values that cannot be used.
+    Shape,
+    /// What a shape would take from its master.
+    Master,
+    /// A page, which is empty or left out.
+    Page,
+    /// The other shapes of a page that has too many.
+    Rest,
 }
 
 /// Resolve a DrawingML prstGeom into paintable layers. Adjustments use raw

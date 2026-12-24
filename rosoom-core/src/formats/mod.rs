@@ -9,6 +9,7 @@ use std::{
 pub(crate) mod drawio;
 pub(crate) mod office;
 pub(crate) mod svg;
+mod visio;
 const MAX: usize = 8 * 1024 * 1024;
 pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
 fn xml(s: &str) -> Result<Xml<'_>> {
@@ -54,16 +55,22 @@ fn document_xml(s: &str) -> Result<Xml<'_>> {
     Ok(d)
 }
 fn parse_xml(s: &str) -> Result<Xml<'_>> {
+    parse_nodes(s, 30000, 65)
+}
+fn parse_nodes(s: &str, nodes_limit: u32, depth: usize) -> Result<Xml<'_>> {
     let d = Xml::parse_with_options(
         s,
         roxmltree::ParsingOptions {
-            nodes_limit: 30000,
+            nodes_limit,
             allow_dtd: false,
             ..Default::default()
         },
     )?;
     for n in d.descendants() {
-        ensure!(n.ancestors().take(66).count() <= 65, "XML too deep")
+        ensure!(
+            n.ancestors().take(depth + 1).count() <= depth,
+            "XML too deep"
+        )
     }
     Ok(d)
 }
@@ -246,7 +253,7 @@ pub(crate) fn parse_cached(
                 office::drawing(&mut d, root)?
             }
             "document-content" => office::odf(&mut d, root)?,
-            "PageContents" => office::visio(&mut d, root, "Page")?,
+            "PageContents" => visio::part(&mut d, root, "Page")?,
             _ => bail!("unsupported drawing"),
         }
     }

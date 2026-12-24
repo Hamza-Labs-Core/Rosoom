@@ -315,6 +315,37 @@ fn view_only_and_open_in_english() {
     view_only_and_open("en", false, "Contract_approval.drawio", "Orders.drawio");
 }
 
+#[path = "support/vsdx.rs"]
+mod vsdx;
+
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn visio_drawings() {
+    let Some(dir) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&dir);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, name) in [("ar", true, "الطلبات.vsdx"), ("en", false, "Orders.vsdx")] {
+        let file = dir.join(name);
+        std::fs::write(&file, vsdx::sample(rtl, &vsdx::photo())).unwrap();
+        let ui = editor(Some(&file)).unwrap();
+        ui.window().set_size(PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
+        speak(rtl);
+        assert!(ui.get_view_only());
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            save(&ui, &dir.join(format!("editor-visio-{locale}-{theme}.png")));
+        }
+        ui.hide().unwrap();
+        std::fs::remove_file(file).unwrap();
+    }
+}
+
 // Compare the actual composited title and subtitle with a native-resolution
 // direct render. Exclude the selection overlay and rounded corners.
 fn check_detail_pixels(ui: &rosoom_slint::EditorWindow) {
