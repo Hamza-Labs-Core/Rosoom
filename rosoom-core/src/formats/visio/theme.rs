@@ -6,7 +6,7 @@
 use super::*;
 
 /// More than the lists of any theme have.
-const LIST: usize = 32;
+pub(super) const LIST: usize = 32;
 /// The value of a cell that leaves the choice to the page or the group.
 const OUTSIDE: u32 = 65534;
 /// Colors that are nearer to each other than this cannot be told apart.
@@ -23,6 +23,10 @@ pub(super) struct Scope {
     look: usize,
 }
 impl Scope {
+    /// Whether the colors are those of a theme.
+    pub fn has_colors(&self) -> bool {
+        self.colors != 0
+    }
     /// What a page, a group or a shape says, or else what is around it.
     pub fn new<'v>(outer: Scope, get: impl Fn(&str) -> Option<&'v str>) -> Self {
         let read = |key: &str, outer: u32| {
@@ -45,6 +49,8 @@ impl Scope {
 pub(super) struct Tone {
     base: Base,
     changes: Vec<(Change, f64)>,
+    /// The other color of a hatch pattern. Both are seen as one between them.
+    with: Option<Box<Tone>>,
 }
 #[derive(Clone, Copy, Debug)]
 enum Base {
@@ -152,13 +158,65 @@ fn id(node: Option<Node>) -> Option<u32> {
         .ok()
 }
 
+/// A part of the whole, written in thousandths of a percent or as `50%`.
+fn part(node: Node, key: &str) -> Option<f64> {
+    let v = field(node, key)?.trim();
+    let (v, whole) = v.strip_suffix('%').map_or((v, 100_000.), |v| (v, 100.));
+    let v: f64 = v.trim().parse().ok()?;
+    v.is_finite().then_some(v / whole)
+}
+/// A color by its name. DrawingML shortens some of the names that CSS has.
+fn by_name(name: &str) -> Option<Color> {
+    let short = [("dk", "dark"), ("lt", "light"), ("med", "medium")];
+    let long = short.iter().find_map(|(short, long)| {
+        let rest = name.strip_prefix(short)?;
+        let is_word = rest.starts_with(|c: char| c.is_ascii_uppercase());
+        is_word.then(|| format!("{long}{rest}"))
+    });
+    let name = long.unwrap_or_else(|| name.to_owned()).to_ascii_lowercase();
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
+    }
+    let c: svgtypes::Color = name.parse().ok()?;
+    (c.alpha == 255).then_some([c.red, c.green, c.blue, 255])
+}
+
 impl Tone {
+    fn plain(base: Base) -> Self {
+        Self {
+            base,
+            changes: vec![],
+            with: None,
+        }
+    }
+    /// The color in `node`, or the one that the shape picks when it cannot be
+    /// read: a shape without any color could not be seen.
+    fn read(node: Node) -> Self {
+        Self::new(node).unwrap_or_else(|| Self::plain(Base::Picked))
+    }
     fn new(node: Node) -> Option<Self> {
-        let kinds = ["srgbClr", "sysClr", "schemeClr"];
+        let kinds = [
+            "srgbClr",
+            "sysClr",
+            "schemeClr",
+            "prstClr",
+            "scrgbClr",
+            "hslClr",
+        ];
         let node = node.children().find(|n| kinds.contains(&tag(*n)))?;
         let base = match tag(node) {
             "srgbClr" => Base::Fixed(color(field(node, "val")?)?),
             "sysClr" => Base::Fixed(color(field(node, "lastClr")?)?),
+            "prstClr" => Base::Fixed(by_name(field(node, "val")?)?),
+            "scrgbClr" => {
+                let one = |key| part(node, key).map(from_light);
+                Base::Fixed([one("r")?, one("g")?, one("b")?, 255])
+            }
+            "hslClr" => {
+                // The hue is in 60,000ths of a degree.
+                let hue = value(node, "hue")? / 60_000. / 60.;
+                Base::Fixed(from_hsl([hue, part(node, "sat")?, part(node, "lum")?], 255))
+            }
             _ => match field(node, "val")? {
                 "phClr" => Base::Picked,
                 "dk1" | "tx1" => Base::Named(0),
@@ -182,11 +240,12 @@ impl Tone {
                 "lumOff" => Change::Plus(2),
                 _ => return None,
             };
-            Some((kind, value(n, "val")? / 100_000.))
+            Some((kind, part(n, "val")?))
         };
         Some(Self {
             base,
             changes: node.children().filter_map(change).take(LIST).collect(),
+            with: None,
         })
     }
 
@@ -217,6 +276,12 @@ impl Tone {
                 }
             }
         }
+        if let Some(other) = &self.with {
+            let other = other.color(picked, colors);
+            for (a, b) in out.iter_mut().zip(other) {
+                *a = u8::midpoint(*a, b);
+            }
+        }
         out
     }
 }
@@ -230,15 +295,19 @@ fn lit([r, g, b, a]: Color, change: impl Fn(f64) -> f64) -> Color {
         } else {
             ((v + 0.055) / 1.055).powf(2.4)
         };
-        let light = change(light).clamp(0., 1.);
-        let v = if light <= 0.0031308 {
-            light * 12.92
-        } else {
-            1.055 * light.powf(1. / 2.4) - 0.055
-        };
-        (v * 255.).round() as u8
+        from_light(change(light))
     };
     [one(r), one(g), one(b), a]
+}
+/// The number that a color has for an amount of light, from 0 to 1.
+fn from_light(light: f64) -> u8 {
+    let light = light.clamp(0., 1.);
+    let v = if light <= 0.0031308 {
+        light * 12.92
+    } else {
+        1.055 * light.powf(1. / 2.4) - 0.055
+    };
+    (v * 255.).round() as u8
 }
 /// Hue from 0 to 6, saturation and luminance.
 fn hsl(color: Color) -> [f64; 3] {
@@ -273,20 +342,37 @@ pub(super) fn luminance(color: Color) -> f64 {
 }
 
 impl Fills {
-    /// The fill of a shape or a line, which stands in `node`.
+    /// The color that a shape picks, for a fill that cannot be read. Only
+    /// `noFill` says that there is nothing.
+    fn unread() -> Self {
+        Self::Plain(Tone::plain(Base::Picked))
+    }
+    /// The fill of a shape or a line, which stands in `node`. `None` when the
+    /// node is something else.
     fn new(node: Node) -> Option<Self> {
         match tag(node) {
             "noFill" => Some(Self::None),
-            "solidFill" => Tone::new(node).map(Self::Plain),
-            "pattFill" => Tone::new(child(node, "fgClr")?).map(Self::Plain),
+            "blipFill" | "grpFill" => Some(Self::unread()),
+            "solidFill" => Some(Self::Plain(Tone::read(node))),
+            "pattFill" => {
+                let tone = |key| child(node, key).and_then(Tone::new);
+                Some(match (tone("fgClr"), tone("bgClr")) {
+                    (Some(front), Some(back)) => Self::Plain(Tone {
+                        with: Some(Box::new(back)),
+                        ..front
+                    }),
+                    (Some(one), None) | (None, Some(one)) => Self::Plain(one),
+                    (None, None) => Self::unread(),
+                })
+            }
             "gradFill" => {
                 let stop = |n: Node| {
                     let at = value(n, "pos")? / 100_000.;
-                    Some((at.clamp(0., 1.) as f32, Tone::new(n)?))
+                    Some((at.clamp(0., 1.) as f32, Tone::read(n)))
                 };
-                let list = child(node, "gsLst")?.children();
-                let mut stops: Vec<_> = list.filter_map(stop).take(LIST).collect();
-                stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let list = child(node, "gsLst").into_iter();
+                let list = list.flat_map(|n| n.children());
+                let stops = in_order(list.filter_map(stop).collect());
                 let way = match child(node, "path") {
                     Some(path) => {
                         let room = child(path, "fillToRect");
@@ -303,11 +389,25 @@ impl Fills {
                         Way::Along(line.unwrap_or(0.) / 60_000.)
                     }
                 };
-                (!stops.is_empty()).then_some(Self::Blend(way, stops))
+                Some(if stops.is_empty() {
+                    Self::unread()
+                } else {
+                    Self::Blend(way, stops)
+                })
             }
             _ => None,
         }
     }
+}
+
+/// The colors of a gradient from its start to its end. Of too many, the last one
+/// stays: it is the color of a whole side.
+pub(super) fn in_order<T>(mut stops: Vec<(f32, T)>) -> Vec<(f32, T)> {
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if stops.len() > LIST {
+        stops.drain(LIST - 1..stops.len() - 1);
+    }
+    stops
 }
 
 impl Looks {
@@ -325,7 +425,8 @@ impl Looks {
         let fills = fills.flat_map(|n| n.children()).filter(Node::is_element);
         let fills = fills.take(LIST).enumerate().map(|(at, n)| {
             let pattern = patterns.get(at).and_then(|id| value(node(*id)?, "pattern"));
-            (Fills::new(n).unwrap_or(Fills::None), pattern.unwrap_or(1.))
+            let fill = Fills::new(n).unwrap_or_else(Fills::unread);
+            (fill, pattern.unwrap_or(1.))
         });
         let lines = list(child(scheme, "lnStyleLst"), "ln");
         let more = extra(theme, "lineStyles");
@@ -350,7 +451,7 @@ impl Looks {
                 Some(_) => 9.,
             };
             Some(Line {
-                paint: paint.unwrap_or(Fills::None),
+                paint: paint.unwrap_or_else(Fills::unread),
                 width: value(line, "w").unwrap_or(9525.) / 914_400.,
                 pattern: get("pattern", dash),
                 rounding: get("rndg", 0.),
@@ -361,10 +462,12 @@ impl Looks {
         let fonts = extra(theme, "fontStylesGroup");
         let fonts = fonts.and_then(|n| child(n, pick("fontStyles", "connectorFontStyles")));
         let letters = list(fonts, "fontProps");
+        // Each keeps its place: the others are found by their number.
         let letters = letters.iter().filter_map(|id| {
             let n = node(*id)?;
+            let tone = child(n, "color").and_then(Tone::new);
             Some(Letters {
-                tone: Tone::new(child(n, "color")?)?,
+                tone: tone.unwrap_or_else(|| Tone::plain(Base::Picked)),
                 style: value(n, "style").unwrap_or(0.),
             })
         });
@@ -463,19 +566,21 @@ impl Colors {
 pub(super) struct Quick<'a> {
     pub colors: &'a Colors,
     picked: Color,
-    looks: &'a Looks,
+    looks: Option<&'a Looks>,
     /// `None` when only the color is from the theme.
     at: Option<usize>,
+    /// The shape asks for the color alone, without a look.
+    pub bare: bool,
 }
 impl<'a> Quick<'a> {
     pub fn fill(&self) -> Option<&'a (Fills, f64)> {
-        self.looks.fills.get(self.at?)
+        self.looks?.fills.get(self.at?)
     }
     pub fn line(&self) -> Option<&'a Line> {
-        self.looks.lines.get(self.at?)
+        self.looks?.lines.get(self.at?)
     }
     pub fn letters(&self) -> Option<&'a Letters> {
-        self.looks.letters.get(self.at?)
+        self.looks?.letters.get(self.at?)
     }
     pub fn color(&self, tone: Option<&Tone>) -> Color {
         tone.map_or(self.picked, |tone| tone.color(self.picked, self.colors))
@@ -497,13 +602,6 @@ impl Themes {
     pub fn is_empty(&self) -> bool {
         self.colors.is_empty()
     }
-    /// Whether the file names a theme for a shape and does not have it.
-    pub fn lacks(&self, scope: Scope) -> bool {
-        let colors = find(&self.colors, scope.colors, |c| c.id).is_some();
-        let shapes = find(&self.shapes, scope.shapes, |l| l.id).is_some();
-        (scope.colors != 0 && !colors) || (scope.shapes != 0 && !shapes)
-    }
-
     /// `color` and `matrix` are the numbers of the quick style, and `part` is 0
     /// for a line, 1 for a fill and 2 for a text.
     pub fn quick(
@@ -514,24 +612,16 @@ impl Themes {
         (color, matrix): (u32, u32),
     ) -> Option<Quick<'_>> {
         let colors = find(&self.colors, scope.colors, |c| c.id)?;
-        let shapes = find(&self.shapes, scope.shapes, |l| l.id)?;
-        let looks = if connector {
-            find(&self.connectors, scope.connectors, |l| l.id).unwrap_or(shapes)
-        } else {
-            shapes
-        };
-        let quick = Quick {
+        let own = connector.then(|| find(&self.connectors, scope.connectors, |l| l.id));
+        let looks = own.flatten();
+        let looks = looks.or_else(|| find(&self.shapes, scope.shapes, |l| l.id));
+        Some(Quick {
             colors,
             picked: colors.pick(color, scope.tint)?,
             looks,
-            at: looks.at(matrix, part, scope.look),
-        };
-        let known = match part {
-            0 => quick.line().is_some(),
-            1 => quick.fill().is_some(),
-            _ => quick.letters().is_some(),
-        };
-        (known || matrix == 0).then_some(quick)
+            at: looks.and_then(|looks| looks.at(matrix, part, scope.look)),
+            bare: matrix == 0,
+        })
     }
 }
 
@@ -627,6 +717,40 @@ mod tests {
         ] {
             assert_eq!(from_hsl(hsl(color), color[3]), color);
         }
+    }
+
+    #[test]
+    fn every_kind_of_color_is_read() {
+        for (xml, color) in [
+            ("<prstClr val='black'/>", [0, 0, 0, 255]),
+            ("<prstClr val='dkBlue'/>", [0, 0, 139, 255]),
+            ("<prstClr val='ltGray'/>", [211, 211, 211, 255]),
+            ("<prstClr val='medOrchid'/>", [186, 85, 211, 255]),
+            ("<prstClr val='mediumOrchid'/>", [186, 85, 211, 255]),
+            ("<scrgbClr r='100000' g='0' b='21586'/>", [255, 0, 128, 255]),
+            ("<scrgbClr r='100%' g='0%' b='0%'/>", [255, 0, 0, 255]),
+            (
+                "<hslClr hue='7200000' sat='100000' lum='50000'/>",
+                [0, 255, 0, 255],
+            ),
+        ] {
+            let read = tone(&format!("<a>{xml}</a>"));
+            assert_eq!(read.color(GRAY, &colors()), color, "{xml}");
+        }
+        for xml in ["", "<prstClr val='nothing'/>", "<srgbClr/>", "<b/>"] {
+            let doc = format!("<a>{xml}</a>");
+            let doc = Xml::parse(&doc).unwrap();
+            let read = Tone::read(doc.root_element());
+            assert_eq!(read.color(GRAY, &colors()), GRAY, "{xml}");
+        }
+    }
+
+    #[test]
+    fn the_last_color_of_a_long_gradient_stays() {
+        let stops = (0..100u8).map(|at| (f32::from(at) / 99., at)).collect();
+        let short = in_order(stops);
+        assert_eq!(short.len(), LIST);
+        assert_eq!((short[0].1, short[LIST - 1]), (0, (1., 99)));
     }
 
     #[test]

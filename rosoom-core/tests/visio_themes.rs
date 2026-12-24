@@ -453,6 +453,176 @@ fn a_theme_that_is_not_there_is_named_once() {
     assert_eq!(first(&items(&drawing)).fill, Some(Fill::Solid(BLUE)));
 }
 
+const FIRST_FILL: &str = "<a:solidFill><a:schemeClr val='phClr'/></a:solidFill>";
+const FIRST_LINE: &str = "<a:ln w='12700'><a:solidFill><a:schemeClr val='phClr'><a:shade val='50000'/></a:schemeClr></a:solidFill></a:ln>";
+/// The items of a drawing with one box, for another theme.
+fn with_theme(theme: &str, own: Cells, more: &str) -> Document {
+    let mut drawing = drawing(IN_THEME, &themed_box(own, more));
+    assert_ne!(theme, THEME);
+    drawing.theme = theme.into();
+    parse(&drawing.write()).unwrap()
+}
+fn text_color(doc: &Document) -> Color {
+    let found = doc.pages[0].items.iter().find_map(|item| match item {
+        Item::Text(text) => Some(text.color),
+        _ => None,
+    });
+    found.unwrap()
+}
+
+#[test]
+fn a_look_that_cannot_be_read_leaves_the_shape_its_color() {
+    let own = [
+        ("QuickStyleFillColor", "2"),
+        ("QuickStyleFillMatrix", "1"),
+        ("QuickStyleLineColor", "2"),
+        ("QuickStyleLineMatrix", "1"),
+    ];
+    let black = [0, 0, 0, 255];
+    for (look, color) in [
+        ("<a:blipFill/>", BLUE),
+        ("<a:gradFill/>", BLUE),
+        ("<a:gradFill><a:gsLst/></a:gradFill>", BLUE),
+        ("<a:solidFill/>", BLUE),
+        ("<a:solidFill><a:srgbClr val='?'/></a:solidFill>", BLUE),
+        ("<a:solidFill><a:prstClr val='black'/></a:solidFill>", black),
+        (
+            "<a:solidFill><a:scrgbClr r='0' g='0' b='0'/></a:solidFill>",
+            black,
+        ),
+        (
+            "<a:solidFill><a:hslClr hue='0' sat='0' lum='0'/></a:solidFill>",
+            black,
+        ),
+    ] {
+        let line = format!("<a:ln w='12700'>{look}</a:ln>");
+        let theme = THEME.replacen(FIRST_FILL, look, 1);
+        let theme = theme.replacen(FIRST_LINE, &line, 1);
+        assert!(theme.contains(&line) && theme.matches(look).count() >= 2);
+        let doc = with_theme(&theme, &own, "");
+        let shape = first(&doc.pages[0].items);
+        assert_eq!(shape.fill, Some(Fill::Solid(color)), "{look}");
+        let stroke = shape.stroke.as_ref().map(|stroke| stroke.color);
+        assert_eq!(stroke, Some(color), "{look}");
+        assert_eq!(doc.unshown, [], "{look}");
+    }
+    // A line that does not say how it is filled, and a theme without looks.
+    for theme in [
+        THEME.replacen(FIRST_LINE, "<a:ln w='12700'/>", 1),
+        THEME.replace("a:fmtScheme", "a:other"),
+    ] {
+        let doc = with_theme(&theme, &own, "");
+        let shape = first(&doc.pages[0].items);
+        assert_eq!(shape.fill, Some(Fill::Solid(BLUE)));
+        assert_eq!(shape.stroke.as_ref().unwrap().color, BLUE);
+    }
+}
+
+#[test]
+fn a_hatched_look_is_between_its_colors() {
+    let look = "<a:pattFill prst='pct50'><a:fgClr><a:prstClr val='black'/></a:fgClr><a:bgClr><a:prstClr val='white'/></a:bgClr></a:pattFill>";
+    let own = [("QuickStyleFillColor", "2"), ("QuickStyleFillMatrix", "1")];
+    let doc = with_theme(&THEME.replacen(FIRST_FILL, look, 1), &own, "");
+    let fill = &first(&doc.pages[0].items).fill;
+    assert_eq!(*fill, Some(Fill::Solid([127, 127, 127, 255])));
+}
+
+#[test]
+fn a_text_without_a_color_fits_the_fill_of_the_theme() {
+    let theme = THEME.replace("fontStylesGroup", "other");
+    for (fill, light) in [("0", true), ("100", true), ("1", false), ("8", false)] {
+        let own = [
+            ("QuickStyleFillColor", fill),
+            ("QuickStyleFillMatrix", "1"),
+            ("QuickStyleFontMatrix", "1"),
+        ];
+        let doc = with_theme(&theme, &own, "<Text>Order</Text>");
+        let sum: u32 = text_color(&doc)[..3].iter().map(|v| u32::from(*v)).sum();
+        assert_eq!(sum > 3 * 128, light, "{fill}: {sum}");
+        // Its own color is not known, and that is said.
+        assert_eq!(doc.unshown.len(), 1);
+        assert_eq!(doc.unshown[0].part, Part::Theme);
+    }
+}
+
+#[test]
+fn a_letter_look_that_cannot_be_read_keeps_its_place() {
+    let first = "<vt:color><a:schemeClr val='lt1'/></vt:color>";
+    let theme = THEME.replacen(first, "<vt:color><a:nothing/></vt:color>", 1);
+    let color = |matrix: &str, number: &str| {
+        let own = [
+            ("QuickStyleFontColor", number),
+            ("QuickStyleFontMatrix", matrix),
+            ("FillForegnd", "#FFFFFF"),
+        ];
+        text_color(&with_theme(&theme, &own, "<Text>Order</Text>"))
+    };
+    assert_eq!(color("1", "3"), [0x0F, 0x76, 0x6E, 255]);
+    assert_eq!(color("2", "2"), BLUE);
+}
+
+#[test]
+fn a_text_that_gives_way_does_not_vanish_in_its_fill() {
+    // The letters are as light as the page, and the fill stands out most.
+    let own = [
+        ("QuickStyleFontColor", "2"),
+        ("QuickStyleFontMatrix", "1"),
+        ("QuickStyleFillColor", "2"),
+        ("QuickStyleFillMatrix", "3"),
+        ("QuickStyleLineColor", "2"),
+        ("QuickStyleLineMatrix", "2"),
+        ("QuickStyleVariation", "2"),
+    ];
+    assert_eq!(drawn(IN_THEME, &own).fill, Some(Fill::Solid(DARKER)));
+    let color = written(IN_THEME, &own).color;
+    assert!(color[..3].iter().all(|v| *v < 64), "{color:?}");
+    // Without the fill, its color is a good one.
+    let bare = [&own[..], &[("FillPattern", "0")]].concat();
+    assert_eq!(written(IN_THEME, &bare).color, DARKER);
+}
+
+#[test]
+fn a_missing_theme_is_not_named_when_no_color_needs_it() {
+    let own = [("FillForegnd", "#123456"), ("LineColor", "#110000")];
+    let shape = |own: Cells, more: &str| with_theme("", own, more).unshown.len();
+    assert_eq!(shape(&own, ""), 0);
+    assert_eq!(shape(&own, "<Text> </Text>"), 0);
+    assert_eq!(shape(&own, "<Text>Order</Text>"), 1);
+    assert_eq!(shape(&own[..1], ""), 1);
+    assert_eq!(shape(&own[1..], ""), 1);
+    // What is not drawn needs no color.
+    let line = [("FillForegnd", "#123456"), ("LinePattern", "0")];
+    assert_eq!(shape(&line, ""), 0);
+    let fill = [("FillPattern", "0"), ("LineColor", "#110000")];
+    assert_eq!(shape(&fill, ""), 0);
+}
+
+#[test]
+fn a_long_gradient_keeps_its_last_color() {
+    let stop = |at: u32| (at, at * 100_000 / 11);
+    let own_rows: String = (0..12)
+        .map(stop)
+        .map(|(at, place)| {
+            let place = f64::from(place) / 100_000.;
+            format!("<Row IX='{at}'><Cell N='GradientStopColor' V='#{at:02X}0000'/><Cell N='GradientStopPosition' V='{place}'/></Row>")
+        })
+        .collect();
+    let section = format!("<Section N='FillGradient'>{own_rows}</Section>");
+    let xml = themed_box(&[("FillGradientEnabled", "1")], &section);
+    let (_, _, colors) = linear(first(&items(&drawing(&[], &xml))));
+    assert_eq!((colors.len(), colors[11]), (12, [11, 0, 0, 255]));
+
+    let theme_rows: String = (0..12)
+        .map(stop)
+        .map(|(at, place)| format!("<a:gs pos='{place}'><a:srgbClr val='{at:02X}0000'/></a:gs>"))
+        .collect();
+    let look = format!("<a:gradFill><a:gsLst>{theme_rows}</a:gsLst></a:gradFill>");
+    let theme = THEME.replacen(FIRST_FILL, &look, 1);
+    let own = [("QuickStyleFillColor", "2"), ("QuickStyleFillMatrix", "1")];
+    let (_, _, colors) = linear(first(&with_theme(&theme, &own, "").pages[0].items));
+    assert_eq!((colors.len(), colors[11]), (12, [11, 0, 0, 255]));
+}
+
 /// The colors that Visio has written into the file or shows in its preview.
 #[test]
 fn a_drawing_from_visio_has_the_colors_of_its_theme() {

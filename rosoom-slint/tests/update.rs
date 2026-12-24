@@ -177,6 +177,20 @@ fn click(window: &slint::Window, label: &str) {
     tap(window, at);
 }
 
+/// Click a button of the question about unsaved changes. It takes no click in
+/// the first half second. Nothing is drawn here, so it only appears, and that
+/// time only begins, when something looks for it.
+#[track_caller]
+fn answer(window: &slint::Window, label: &str) {
+    pump();
+    assert!(find(window, label).is_some(), "no answer {label:?}");
+    let shown = Instant::now();
+    wait_until(Duration::from_secs(5), || {
+        shown.elapsed() > Duration::from_millis(600)
+    });
+    click(window, label);
+}
+
 fn key(window: &slint::Window, text: impl Into<SharedString>) {
     let text = text.into();
     window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
@@ -707,7 +721,7 @@ fn unsaved_changes_are_asked_about_and_saving_goes_on_with_the_update() {
         wait_until(Duration::from_secs(5), || ui.get_confirm_close());
         assert!(ui.get_asking_update());
         pump();
-        click(ui.window(), "Cancel update");
+        answer(ui.window(), "Cancel update");
         wait_until(Duration::from_secs(5), || {
             ui.get_update_phase() == UpdatePhase::Blocked
         });
@@ -727,7 +741,7 @@ fn unsaved_changes_are_asked_about_and_saving_goes_on_with_the_update() {
         click(ui.window(), &t.get_update_now());
         wait_until(Duration::from_secs(5), || ui.get_asking_update());
         pump();
-        click(ui.window(), "Save");
+        answer(ui.window(), "Save");
         assert!(ui.get_dialog_open());
         ui.set_dialog_open(false);
         wait_until(Duration::from_secs(5), || {
@@ -749,7 +763,7 @@ fn unsaved_changes_are_asked_about_and_saving_goes_on_with_the_update() {
         click(ui.window(), &t.get_update_retry());
         wait_until(Duration::from_secs(5), || ui.get_asking_update());
         pump();
-        click(ui.window(), "Save");
+        answer(ui.window(), "Save");
         ui.invoke_write_file(safe_doc.to_string_lossy().as_ref().into(), false);
         assert!(!ui.get_dirty() && safe_doc.is_file());
         wait_until(Duration::from_secs(5), || !ui.window().is_visible());
@@ -793,7 +807,7 @@ fn saving_for_an_update_replaces_the_open_file_and_asks_first_if_it_changed() {
         click(ui.window(), &t.get_update_now());
         wait_until(Duration::from_secs(5), || ui.get_asking_update());
         pump();
-        click(ui.window(), "Save");
+        answer(ui.window(), "Save");
         assert!(!ui.get_save_warning().is_empty() && !ui.get_dialog_open());
         for _ in 0..50 {
             pump();
@@ -815,7 +829,7 @@ fn saving_for_an_update_replaces_the_open_file_and_asks_first_if_it_changed() {
         click(ui.window(), &t.get_update_retry());
         wait_until(Duration::from_secs(5), || ui.get_asking_update());
         pump();
-        click(ui.window(), "Save");
+        answer(ui.window(), "Save");
         pump();
         click(ui.window(), "Replace anyway");
         assert!(!ui.get_dirty() && ui.get_save_warning().is_empty());
@@ -824,6 +838,53 @@ fn saving_for_an_update_replaces_the_open_file_and_asks_first_if_it_changed() {
         wait_until(Duration::from_secs(5), || !ui.window().is_visible());
         assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
         assert_eq!(brought_back(ui, &saved_cfg, "0.2.0").unwrap().0, file);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+/// "Save as" never writes over a file, so it says so for the open one too. An
+/// update after that still asks.
+#[test]
+fn an_update_asks_after_save_as_onto_the_open_file() {
+    run_on_ui_thread(|| {
+        let dir = unique_test_dir("save-as-same-file");
+        let file = dir.join("plan.drawio");
+        let backend = ScriptedBackend::new(
+            move |_cfg, _asked, _cancelled| Ok(Some(sample_staged("0.2.0"))),
+            move |_staged, _lang| Ok(()),
+        );
+        let ui = editor_with_updater(None, test_config(&dir), false, backend.clone()).unwrap();
+        ui.show().unwrap();
+        ui.window().set_size(LogicalSize::new(1360., 840.));
+        ui.set_rtl(false);
+        ui.invoke_insert(0);
+        ui.invoke_save_as();
+        ui.invoke_write_file(file.to_string_lossy().as_ref().into(), false);
+        assert!(!ui.get_dirty() && !ui.get_dialog_open());
+        let saved = std::fs::read(&file).unwrap();
+
+        ui.invoke_insert(0);
+        ui.invoke_save_as();
+        ui.invoke_write_file(file.to_string_lossy().as_ref().into(), false);
+        assert!(ui.get_dialog_open() && !ui.get_error().is_empty());
+        assert!(ui.get_dirty() && std::fs::read(&file).unwrap() == saved);
+        ui.set_dialog_open(false);
+        ui.invoke_insert(0);
+
+        ui.invoke_check_updates();
+        wait_until(Duration::from_secs(5), || {
+            ui.get_update_phase() == UpdatePhase::Available
+        });
+        let t = ui.global::<KitText>();
+        click(ui.window(), &t.get_update_now());
+        wait_until(Duration::from_secs(5), || ui.get_asking_update());
+        assert!(ui.get_confirm_close());
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 0);
+        answer(ui.window(), "Save");
+        wait_until(Duration::from_secs(5), || !ui.window().is_visible());
+        assert!(!ui.get_dirty() && std::fs::read(&file).unwrap() != saved);
+        assert_eq!(backend.handoff_calls.load(Ordering::SeqCst), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
     });
@@ -1580,12 +1641,23 @@ fn invalid_numeric_ime_input_stays_unsaved_across_repeated_update_clicks() {
         assert!(ui.window().is_visible());
 
         // An invalid value cannot be saved: Save cancels the update and says why.
-        click(ui.window(), "Save");
+        answer(ui.window(), "Save");
         assert!(!ui.get_dialog_open());
         wait_until(Duration::from_secs(5), || {
             ui.get_update_phase() == UpdatePhase::Blocked
         });
-        assert!(!ui.get_error().is_empty());
+        let said = ui.get_error();
+        assert!(
+            said.starts_with("Not saved.") && said.contains("abc"),
+            "{said}"
+        );
+        assert!(ui.get_has_inline_focus(), "back in the field");
+        for _ in 0..20 {
+            pump();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(ui.get_error(), said, "it stays");
+        assert!(ui.get_has_inline_focus(), "and so does the keyboard");
 
         // Attempt 2 (Retry): asks again without consuming the invalid draft!
         click(ui.window(), &t.get_update_retry());

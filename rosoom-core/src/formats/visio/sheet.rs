@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! What a shape says about itself, its master for it, and the style sheets for
 //! both.
-use super::theme::{BACKGROUND, Fills, Line, Quick, Scope, Themes, Tone, Way, readable};
+use super::theme::{BACKGROUND, Fills, Line, Quick, Scope, Themes, Tone, Way, in_order, readable};
 use super::*;
+use crate::picture::contrast;
 use roxmltree::NodeId;
 
 /// A shape of a master can come from another master.
@@ -396,6 +397,10 @@ impl<'a, 'b> Book<'a, 'b> {
     fn theme_color(&self, sheet: &Sheet<'a, 'b>, kind: usize) -> Option<Color> {
         let plain = |kind: usize| {
             let quick = self.quick(sheet, kind)?;
+            // The picked color can be the one of the fill, so a text needs more.
+            if kind == TEXT && quick.letters().is_none() && !quick.bare {
+                return None;
+            }
             let tone = match kind {
                 LINE => quick.line().and_then(|line| line.paint.tone()),
                 FILL => quick.fill().and_then(|(fill, _)| fill.tone()),
@@ -415,7 +420,50 @@ impl<'a, 'b> Book<'a, 'b> {
             .filter(|other| *other != TEXT || kind == TEXT)
             .filter_map(|other| Some(plain(other)?.0))
             .collect();
-        Some(readable(own, back, &others))
+        let shown = readable(own, back, &others);
+        // The rule looks at the page and not at what is behind the text.
+        if kind == TEXT
+            && shown != own
+            && let Some(fill) = self.drawn_fill(sheet)
+            && contrast(shown, fill.color()) < 1.5
+        {
+            return Some(fill.ink());
+        }
+        Some(shown)
+    }
+
+    /// What is inside the outlines of a shape, when that is drawn at all.
+    fn drawn_fill(&self, sheet: &Sheet<'a, 'b>) -> Option<Paint> {
+        let mut all = sheet.geometry();
+        let drawn = all.any(|s| !s.is_on("NoFill") && !s.is_on("NoShow"));
+        drawn.then(|| self.fill(sheet)).flatten()
+    }
+
+    /// Whether a color that is seen is left to a theme that does not have it.
+    pub fn lacks_color(&self, sheet: &Sheet<'a, 'b>) -> bool {
+        if !sheet.scope.has_colors() {
+            return false;
+        }
+        let unknown = |kind| self.theme_color(sheet, kind).is_none();
+        let themed = |kind, key| self.said(sheet, kind, key) == Some(THEMED) && unknown(kind);
+        let line = sheet.has_geometry() || sheet.cells.contains_key("BeginX");
+        let text = || {
+            let text = sheet.text?;
+            let mut words = text.descendants().filter_map(|n| n.text());
+            words.find(|words| !words.trim().is_empty())?;
+            self.letters_say(sheet, first_row(text, "cp"), "Color")
+        };
+        line && themed(LINE, "LineColor") && self.stroke(sheet).is_some()
+            || themed(FILL, "FillForegnd") && self.drawn_fill(sheet).is_some()
+            || !sheet.is_on("HideText") && text() == Some(THEMED) && unknown(TEXT)
+    }
+
+    /// The first thing that is said about the letters of a text, also that it
+    /// is themed.
+    fn letters_say(&self, sheet: &Sheet<'a, 'b>, row: u32, key: &str) -> Option<&'a str> {
+        let list = "Character";
+        let own = listed(&sheet.sections, list, row, key);
+        own.or_else(|| self.style(sheet, TEXT, |style| listed(&style.sections, list, 0, key)))
     }
 
     /// What a group shows of its own: 0 nothing, 1 behind the shapes in it, 2
@@ -601,8 +649,13 @@ impl<'a, 'b> Book<'a, 'b> {
         theme: Option<&[(f32, Tone)]>,
     ) -> Vec<(f32, Color)> {
         let list = "FillGradient";
-        let has_own =
-            (0..STOPS).any(|at| listed(&sheet.sections, list, at, "GradientStopColor").is_some());
+        let color = |at: &u32| listed(&sheet.sections, list, *at, "GradientStopColor").is_some();
+        let own = sheet.sections.range((list, 0)..).next();
+        let own = own.filter(|((name, _), _)| *name == list);
+        let rows = own.into_iter().flat_map(|(_, section)| section.rows.keys());
+        // A row without a color is not in the theme for it either.
+        let rows: Vec<u32> = rows.copied().filter(color).collect();
+        let has_own = !rows.is_empty();
         let read = |at: u32| {
             let known = theme.and_then(|stops| stops.get(at as usize));
             let own = |key| {
@@ -613,10 +666,6 @@ impl<'a, 'b> Book<'a, 'b> {
                 };
                 v.filter(|v| *v != THEMED)
             };
-            // One that is not there at all is not in the theme for it either.
-            if has_own && listed(&sheet.sections, list, at, "GradientStopColor").is_none() {
-                return None;
-            }
             // Without the theme, the first style sheet has only one of them.
             let color = own("GradientStopColor").and_then(ink).or_else(|| {
                 let (_, tone) = known?;
@@ -627,35 +676,24 @@ impl<'a, 'b> Book<'a, 'b> {
             let clear = own("GradientStopColorTrans").and_then(number);
             Some((place.or(known.map(|(at, _)| *at))?, thinned(color, clear)))
         };
-        let mut stops: Vec<_> = (0..STOPS).filter_map(read).collect();
-        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-        stops
+        if has_own {
+            return in_order(rows.into_iter().filter_map(read).collect());
+        }
+        let count = theme.map_or(STOPS, |stops| STOPS.max(stops.len() as u32));
+        in_order((0..count).filter_map(read).collect())
     }
 
     /// How a text looks: its first letters and its first line say it.
     pub fn label(&self, sheet: &Sheet<'a, 'b>, text: Node) -> TextBox {
-        let first = |mark: &str| {
-            text.children()
-                .take_while(|n| !n.is_text())
-                .find(|n| tag(*n) == mark)
-                .and_then(|n| field(n, "IX")?.parse().ok())
-                .unwrap_or(0)
-        };
-        let (letters, line) = (first("cp"), first("pp"));
+        let (letters, line) = (first_row(text, "cp"), first_row(text, "pp"));
         let letter = |key| self.lettered(sheet, "Character", letters, key);
         let line = |key| {
             self.lettered(sheet, "Paragraph", line, key)
                 .and_then(number)
         };
         let space = |key| self.styled(sheet, TEXT, key).and_then(number);
-        let themed = |key| {
-            let said = |sections: &Sections<'a>, row| listed(sections, "Character", row, key);
-            let own = || {
-                said(&sheet.sections, letters)
-                    .or_else(|| self.style(sheet, TEXT, |style| said(&style.sections, 0)))
-            };
-            !self.themes.is_empty() && own() == Some(THEMED)
-        };
+        let themed =
+            |key| !self.themes.is_empty() && self.letters_say(sheet, letters, key) == Some(THEMED);
         let style = themed("Style")
             .then(|| Some(self.quick(sheet, TEXT)?.letters()?.style))
             .flatten()
@@ -663,8 +701,15 @@ impl<'a, 'b> Book<'a, 'b> {
         let style = style.unwrap_or(0.) as u32;
         let margin = |key| space(key).map_or(0., |v| (v * DPI).clamp(0., 1000.) as f32);
         let color = themed("Color").then(|| self.theme_color(sheet, TEXT));
+        // Only the fill comes from the theme: the text has to fit it.
+        let alone = color == Some(None)
+            && self.said(sheet, FILL, "FillForegnd") == Some(THEMED)
+            && self.quick(sheet, FILL).is_some();
         let color = color.flatten().or_else(|| letter("Color").and_then(ink));
         let mut color = color.unwrap_or(INK);
+        if alone && let Some(fill) = self.drawn_fill(sheet) {
+            color = fill.ink();
+        }
         // White is drawn for a color of a theme that is missing, and light
         // letters on it could not be read.
         let light = color[..3].iter().map(|v| u32::from(*v)).sum::<u32>() > 3 * 160;
@@ -707,6 +752,15 @@ thread_local! {
 fn looked() {
     #[cfg(test)]
     LOOKED.with(|count| count.set(count.get() + 1));
+}
+
+/// The row that the first letters or the first line of a text name.
+fn first_row(text: Node, mark: &str) -> u32 {
+    text.children()
+        .take_while(|n| !n.is_text())
+        .find(|n| tag(*n) == mark)
+        .and_then(|n| field(n, "IX")?.parse().ok())
+        .unwrap_or(0)
 }
 
 /// A cell in a row of a section.
@@ -813,6 +867,30 @@ pub(super) enum Paint {
     Blend(Way, Vec<(f32, Color)>),
 }
 impl Paint {
+    /// One color for all of it, as it is seen on white.
+    fn color(&self) -> Color {
+        let one = |c: &Color, at: usize| {
+            let (v, a) = (u32::from(c[at]), u32::from(c[3]));
+            (v * a + 255 * (255 - a)) / 255
+        };
+        let mean = |at: usize| match self {
+            Self::Plain(c) => one(c, at) as u8,
+            Self::Blend(_, stops) => {
+                let all: u32 = stops.iter().map(|(_, c)| one(c, at)).sum();
+                (all / (stops.len() as u32).max(1)) as u8
+            }
+        };
+        [mean(0), mean(1), mean(2), 255]
+    }
+    /// Black or white, whichever can be read better on it.
+    fn ink(&self) -> Color {
+        let (color, black, white) = (self.color(), [0, 0, 0, 255], [255; 4]);
+        if contrast(black, color) >= contrast(white, color) {
+            black
+        } else {
+            white
+        }
+    }
     /// On the page, for a shape of this size that `map` puts there.
     pub fn on(self, map: Map, (w, h): P) -> Fill {
         let (way, stops) = match self {

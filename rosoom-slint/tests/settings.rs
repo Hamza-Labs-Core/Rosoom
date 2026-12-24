@@ -341,6 +341,25 @@ fn a_label_goes_on_after_the_question_about_the_website() {
 }
 
 #[test]
+fn a_label_goes_on_after_the_question_about_unsaved_changes() {
+    for answer in ["Escape", "Keep editing"] {
+        let ui = writing(false);
+        keys(&ui, &[Key::Control.into(), "o".into()]);
+        assert!(ui.get_confirm_close());
+        settle();
+        write(&ui, "x");
+        // A click that comes sooner is no answer.
+        mock_elapsed_time(std::time::Duration::from_millis(600));
+        match answer {
+            "Escape" => keys(&ui, &[Key::Escape.into()]),
+            button => press(&ui, button),
+        }
+        assert!(!ui.get_confirm_close(), "{answer}");
+        goes_on(&ui, false, answer);
+    }
+}
+
+#[test]
 fn a_space_answers_the_question_and_does_not_reach_the_label() {
     let ui = writing(false);
     ui.on_open_link(|_| panic!("Cancel has the keys first"));

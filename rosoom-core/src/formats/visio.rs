@@ -181,7 +181,7 @@ struct State {
     boxes: usize,
     /// It was said that a part of this page is missing.
     full: bool,
-    /// The same for its theme.
+    /// It was said that this page lacks colors of a theme.
     plain: bool,
     page: usize,
     items: Vec<Item>,
@@ -704,7 +704,7 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         if sheet.lost_master {
             self.state.name(Part::Master, sheet.name);
         }
-        if !self.state.plain && self.book.themes.lacks(sheet.scope) {
+        if !self.state.plain && self.book.lacks_color(&sheet) {
             self.state.plain = true;
             self.state.name(Part::Theme, "");
         }
