@@ -8,7 +8,7 @@ mod shared;
 pub mod update;
 use anyhow::Result;
 pub use editor::{
-    Command, DataRow, EditorWindow, Field, Gesture, HelpWindow, KitText, MaktabHelp,
+    Command, DataRow, EditorWindow, Field, FoundRow, Gesture, HelpWindow, KitText, MaktabHelp,
     MaktabSettings, Nav, PaletteItem, PrintState, SettingsWindow, Tokens, TooltipState,
     UpdatePhase, editor, editor_with_updater, finish_painting, print,
 };

@@ -13,11 +13,13 @@ pub use links::word_links;
 mod picture;
 mod sharp;
 mod text;
+mod words;
 pub use nosos_text::{FontRegistry, Glyph, Line};
 pub use page::{Ink, Pen, Surface, draw_page};
 pub use pdf::export_pdf;
 pub use picture::{picture, picture_region};
 pub use text::LocalText;
+pub use words::page_words;
 const PIXELS: u64 = 8_388_608;
 fn rgba([r, g, b, a]: Color) -> sk::Color {
     sk::Color::from_rgba8(r, g, b, a)

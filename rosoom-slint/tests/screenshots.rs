@@ -1730,6 +1730,26 @@ fn style_states() {
             ui.set_data_shape(slint::ModelRc::new(slint::VecModel::from(rows.to_vec())));
             ui.set_data_fills(true);
             shot("data");
+            find("Apply", "تطبيق").invoke_accessible_default_action();
+            assert!(!ui.get_data_open());
+
+            ui.invoke_command(Command::CopyData);
+            ui.invoke_command(Command::Find);
+            let words = if rtl {
+                "المالك ساره"
+            } else {
+                "owner sara"
+            };
+            ui.set_find_query(words.into());
+            ui.invoke_find(words.into());
+            assert_eq!(ui.get_found().row_count(), 1);
+            shot("find");
+            let words = if rtl { "ال" } else { "a" };
+            ui.set_find_open(false);
+            ui.set_find_query(words.into());
+            ui.invoke_command(Command::Find);
+            assert!(ui.get_found().row_count() > 3);
+            shot("find-many");
             ui.hide().unwrap();
         }
     }
