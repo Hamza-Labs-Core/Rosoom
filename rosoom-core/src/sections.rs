@@ -55,6 +55,7 @@ impl Sections {
         let base = TextBox {
             text: String::new(),
             runs: Vec::new(),
+            paragraphs: Vec::new(),
             no_wrap: true,
             ellipsize: false,
             anchor: Anchor::Top,

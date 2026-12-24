@@ -111,6 +111,7 @@ pub struct EdgeLabel {
     pub(crate) style: String,
     /// The width and height in the file, if it has them.
     pub(crate) size: (Option<f32>, Option<f32>),
+    pub(crate) data: Option<Arc<super::CellData>>,
 }
 
 pub(crate) fn style_value<'a>(style: &'a str, key: &str) -> Option<&'a str> {
@@ -160,6 +161,7 @@ impl EdgeLabel {
             lost_formatting: false,
             style,
             size: (None, None),
+            data: None,
         }
     }
 
@@ -244,7 +246,11 @@ pub(crate) fn ink(text: &TextBox) -> Box2 {
     if !text.no_wrap {
         w = w.min(text.bounds.w);
     }
-    reaching(placed(text, w, h), text, 0.)
+    let mut b = placed(text, w, h);
+    if let Some((left, right)) = text.sides() {
+        (b.x, b.w) = (left, right - left);
+    }
+    reaching(b, text, 0.)
 }
 
 /// The box of a text made as tall as its letters and this room around them.
@@ -262,7 +268,7 @@ fn reaching(mut b: Box2, text: &TextBox, room: f32) -> Box2 {
 /// keep the usual room, or more if these letters need it.
 pub(crate) fn letters(text: &TextBox, sleek: bool) -> Box2 {
     let b = ink(text);
-    if sleek {
+    if sleek || !text.paragraphs.is_empty() {
         return b;
     }
     let (mut usual, h) = crate::arrow::estimate_label_size(&text.text, text.size);

@@ -9,6 +9,8 @@ mod figures;
 mod formats;
 pub mod label;
 pub mod layout;
+#[cfg(not(target_arch = "wasm32"))]
+mod new_name;
 pub mod panel;
 pub mod photo;
 pub mod picture;
@@ -23,7 +25,8 @@ pub mod write;
 use anyhow::{Result, bail, ensure};
 use betteroffice_drawingml::{self as dml, GeometryPathCommand as C};
 pub use dml::PresetPathFill;
-pub use formats::{office::parse_drawingml, parse, svg::max_scale};
+pub use formats::{office::parse_drawingml, parse, parse_as, svg::max_scale};
+pub use placeholders::{Now, Shown};
 pub use usvg::tiny_skia_path::{LineCap, LineJoin};
 mod geometry;
 pub use geometry::{ConnectionSite, PresetGeometry, preset_geometry};
@@ -278,6 +281,16 @@ pub struct TextBox {
     pub size: f32,
     pub color: Color,
     pub rtl: Option<bool>,
+    /// Where paragraphs stand or are read in another way than `align` and `rtl`
+    /// say, in the order of the text. Each one goes on to the next.
+    pub paragraphs: Vec<Paragraph>,
+}
+/// How the lines of a part of a label stand, from the byte `start` on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paragraph {
+    pub start: usize,
+    pub align: Align,
+    pub rtl: Option<bool>,
 }
 impl Default for TextBox {
     fn default() -> Self {
@@ -298,6 +311,7 @@ impl Default for TextBox {
             size: 16.,
             color: INK,
             rtl: None,
+            paragraphs: vec![],
         }
     }
 }
@@ -423,6 +437,8 @@ pub enum Part {
     Large {
         together: bool,
     },
+    /// The colors of a theme that the file names and does not have.
+    Theme,
     /// The other shapes of a page that has too many.
     Rest,
 }

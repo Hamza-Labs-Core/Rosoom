@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Find shapes and connectors by their labels and data, and copy data from one
+//! to others, with the keys, the buttons and in Arabic.
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use rosoom_core::edit::DiagramSession;
+use rosoom_slint::{Command, EditorWindow, FoundRow, editor};
+use slint::{
+    ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString,
+    platform::{Key, PointerEventButton, WindowEvent},
+};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+const FILE: &str = r##"<mxfile><diagram id="p" name="Ground floor"><mxGraphModel pageWidth="900" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<object label="Server" owner="منى" rack="4" id="a"><mxCell style="html=0;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="80" as="geometry"/></mxCell></object>
+<object label="Switch" owner="Sara" id="b"><mxCell style="html=0;" vertex="1" parent="1"><mxGeometry x="300" y="40" width="160" height="80" as="geometry"/></mxCell></object>
+<object label="" owner="Sara" id="c"><mxCell style="html=0;" vertex="1" parent="1"><mxGeometry x="720" y="600" width="160" height="80" as="geometry"/></mxCell></object>
+<object label="Safe" owner="Omar" id="d"><mxCell style="html=0;locked=1;movable=0;resizable=0;rotatable=0;deletable=0;editable=0;connectable=0;" vertex="1" parent="1"><mxGeometry x="40" y="400" width="160" height="80" as="geometry"/></mxCell></object>
+<object label="Cable" speed="1 Gb/s" id="e"><mxCell style="html=0;" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"/></mxCell></object>
+</root></mxGraphModel></diagram><diagram id="q" name="First floor"><mxGraphModel pageWidth="900" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<object label="Printer" owner="Sara" id="f"><mxCell style="html=0;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="80" as="geometry"/></mxCell></object>
+</root></mxGraphModel></diagram></mxfile>"##;
+
+const SERVER: (f32, f32) = (120., 80.);
+
+fn new_path() -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("rosoom-find-{}-{n}.drawio", std::process::id()))
+}
+
+fn wait(ms: u64) {
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+}
+
+fn pairs(entries: &[(&str, &str)]) -> Vec<(String, String)> {
+    let own = |(n, v): &(&str, &str)| ((*n).to_owned(), (*v).to_owned());
+    entries.iter().map(own).collect()
+}
+
+struct Hand(EditorWindow);
+
+impl Hand {
+    fn new(rtl: bool) -> Self {
+        Self::with_file(rtl, FILE)
+    }
+    fn with_file(rtl: bool, file: &str) -> Self {
+        thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
+        BACKEND.with(|()| ());
+        let path = new_path();
+        std::fs::write(&path, file).unwrap();
+        let ui = editor(Some(&path)).unwrap();
+        std::fs::remove_file(path).unwrap();
+        ui.set_rtl(rtl);
+        ui.show().unwrap();
+        ui.window().set_size(LogicalSize::new(1360., 1000.));
+        Self(ui)
+    }
+    fn send(&self, event: WindowEvent) {
+        self.0.window().dispatch_event(event);
+    }
+    fn click(&self, (x, y): (f32, f32)) {
+        // Slow clicks, not double ones.
+        wait(2000);
+        let ui = &self.0;
+        let position = LogicalPosition::new(
+            ui.get_sheet_x() + x * ui.get_scale(),
+            ui.get_sheet_y() + y * ui.get_scale(),
+        );
+        let button = PointerEventButton::Left;
+        self.send(WindowEvent::PointerMoved { position });
+        self.send(WindowEvent::PointerPressed { position, button });
+        self.send(WindowEvent::PointerReleased { position, button });
+        wait(1);
+    }
+    fn control(&self, key: &str) {
+        let control = || Key::Control.into();
+        self.send(WindowEvent::KeyPressed { text: control() });
+        self.key(key);
+        self.send(WindowEvent::KeyReleased { text: control() });
+        wait(1);
+    }
+    fn key(&self, key: impl Into<SharedString>) {
+        let text = key.into();
+        self.send(WindowEvent::KeyPressed { text: text.clone() });
+        self.send(WindowEvent::KeyReleased { text });
+        wait(1);
+    }
+    /// Open the search and write there.
+    fn find(&self, key: &str, words: &str) -> Vec<FoundRow> {
+        self.control(key);
+        assert!(self.0.get_find_open() && self.0.get_asking());
+        for letter in words.chars() {
+            self.key(letter);
+        }
+        assert_eq!(self.0.get_find_query(), words);
+        self.0.get_found().iter().collect()
+    }
+    fn button(&self, label: &str) -> ElementHandle {
+        ElementHandle::find_by_accessible_label(&self.0, label)
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
+            .find(|e| e.size().width > 0.)
+            .unwrap_or_else(|| panic!("no button {label}"))
+    }
+    /// The names and values of what is selected, in the window for them.
+    fn data(&self) -> Vec<(String, String)> {
+        self.control("m");
+        assert!(self.0.get_data_open() && self.0.get_data_kind() > 0);
+        let rows = self.0.get_data_shape();
+        let rows = rows.iter().map(|r| (r.name.into(), r.value.into()));
+        let rows = rows.collect();
+        self.key(Key::Escape);
+        rows
+    }
+    fn saved(&self) -> DiagramSession {
+        let path = new_path();
+        let name = path.to_str().unwrap().into();
+        self.0.invoke_write_file(name, true);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        DiagramSession::from_drawio(&bytes).unwrap()
+    }
+}
+
+/// A text without the signs that keep its direction.
+fn plain(text: &str) -> String {
+    text.replace(['\u{2068}', '\u{2069}'], "")
+}
+
+#[test]
+fn the_keys_find_data_on_every_page_and_go_there() {
+    let hand = Hand::new(false);
+    let ui = &hand.0;
+    let found = hand.find("f", "OWNER sara");
+    let titles: Vec<_> = found.iter().map(|f| plain(&f.title)).collect();
+    assert_eq!(titles, ["Switch", "Shape without a label", "Printer"]);
+    assert_eq!(plain(&found[0].detail), "owner: Sara");
+    assert_eq!(plain(&found[2].page), "First floor");
+    assert_eq!(ui.get_found_count(), "Results: 3");
+
+    // Down past the end and back, then to the page of the last one.
+    for _ in 0..5 {
+        hand.key(Key::DownArrow);
+    }
+    assert_eq!(ui.get_found_row(), 2);
+    hand.key(Key::UpArrow);
+    hand.key(Key::DownArrow);
+    hand.key(Key::Return);
+    assert!(!ui.get_find_open());
+    assert_eq!(ui.get_page(), 1);
+    assert!(ui.get_selection().node && !ui.get_dirty());
+    assert_eq!(hand.data(), pairs(&[("owner", "Sara")]));
+
+    // The words are still there, and the same one is marked. This page is first.
+    hand.control("f");
+    assert_eq!(ui.get_find_query(), "OWNER sara");
+    assert_eq!(ui.get_found_row(), 0);
+    assert_eq!(plain(&ui.get_found().row_data(0).unwrap().title), "Printer");
+    hand.key(Key::DownArrow);
+    hand.key(Key::Return);
+    assert_eq!(ui.get_page(), 0);
+    assert!(ui.get_selection().node);
+
+    // New words take the place of the old ones, and nothing is found.
+    assert!(hand.find("f", "nobody").is_empty());
+    assert_eq!(ui.get_found_count(), "No results");
+    hand.key(Key::Return);
+    assert!(ui.get_find_open(), "there is nowhere to go");
+    hand.key(Key::Escape);
+    assert!(!ui.get_find_open() && !ui.get_dirty());
+
+    // The keys are for the drawing again.
+    hand.control("a");
+    assert!(ui.get_selection().multiple);
+}
+
+#[test]
+fn a_connector_and_a_locked_shape_are_found_too() {
+    let hand = Hand::new(false);
+    let ui = &hand.0;
+    let found = hand.find("F", "gb/s");
+    assert_eq!(found.len(), 1);
+    assert_eq!(plain(&found[0].title), "Cable");
+    hand.key(Key::Return);
+    assert!(ui.get_selection().edge);
+    assert_eq!(hand.data(), pairs(&[("speed", "1 Gb/s")]));
+
+    // It is picked as with a click, to unlock it.
+    hand.find("f", "omar");
+    hand.key(Key::Return);
+    assert_eq!(ui.get_selection().locked, 1);
+    assert_eq!(ui.get_error(), "");
+}
+
+#[test]
+fn what_is_locked_in_a_group_or_with_its_layer_is_told_apart() {
+    let locked =
+        "html=0;locked=1;movable=0;resizable=0;rotatable=0;deletable=0;editable=0;connectable=0;";
+    let place = r#"width="160" height="80" as="geometry"/></mxCell>"#;
+    let file = format!(
+        r##"<mxfile><diagram id="p" name="One"><mxGraphModel pageWidth="900" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="g" value="" style="group" vertex="1" connectable="0" parent="1"><mxGeometry x="40" y="40" width="400" height="80" as="geometry"/></mxCell>
+<mxCell id="s" value="Safe" style="{locked}" vertex="1" parent="g"><mxGeometry {place}
+<mxCell id="t" value="Free" style="html=0;" vertex="1" parent="g"><mxGeometry x="240" {place}
+<mxCell id="2" value="Closed" style="locked=1;" parent="0"/>
+<mxCell id="u" value="Vault" style="{locked}" vertex="1" parent="2"><mxGeometry x="40" y="300" {place}
+<mxCell id="v" value="Door" style="html=0;" vertex="1" parent="2"><mxGeometry x="300" y="300" {place}
+</root></mxGraphModel></diagram></mxfile>"##
+    );
+    let hand = Hand::with_file(false, &file);
+    let ui = &hand.0;
+    // A click on this one means the group, and so does the search.
+    assert_eq!(hand.find("f", "safe").len(), 1);
+    hand.key(Key::Return);
+    let picked = ui.get_selection();
+    assert!(picked.node && picked.locked == 0, "{picked:?}");
+    assert_eq!(picked.kind, 7, "the group");
+    assert_eq!(ui.get_error(), "");
+    // The layer is what keeps these, locked themselves or not.
+    for words in ["vault", "door"] {
+        assert_eq!(hand.find("f", words).len(), 1);
+        hand.key(Key::Return);
+        let picked = ui.get_selection();
+        assert!(!picked.node && picked.locked == 0, "{words}: {picked:?}");
+        assert!(ui.get_error().contains("locked layer"), "{words}");
+    }
+}
+
+/// Each letter searches everything again and fills the list.
+#[test]
+fn a_search_in_a_large_drawing_keeps_up_with_typing() {
+    let mut file = String::from(
+        r#"<mxfile><diagram id="p" name="One"><mxGraphModel pageWidth="4000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
+    );
+    for i in 0..2000 {
+        let (x, y) = (i % 50 * 75, i / 50 * 50);
+        file.push_str(&format!(
+            r#"<object id="v{i}" label="Rack {i}" owner="Sara" serial="SN-{i}"><mxCell style="html=0;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="64" height="36" as="geometry"/></mxCell></object>"#
+        ));
+    }
+    let hand = Hand::with_file(false, &(file + "</root></mxGraphModel></diagram></mxfile>"));
+    let ui = &hand.0;
+    hand.control("f");
+    let mut worst = Duration::ZERO;
+    for words in ["s", "sa", "sar", "sara", "sara 1", "sara nobody"] {
+        let time = |_| {
+            let start = std::time::Instant::now();
+            ui.invoke_find(words.into());
+            ui.window().request_redraw();
+            wait(1);
+            start.elapsed()
+        };
+        worst = worst.max((0..3).map(time).min().unwrap());
+        if words == "sara" {
+            assert_eq!(ui.get_found().row_count(), 200);
+            assert_eq!(ui.get_found_count(), "Showing the first 200 results");
+        }
+    }
+    println!("search in 2,000 shapes: {worst:?} for the slowest letter");
+    // Far from the usual time, so that a busy computer does not fail it.
+    assert!(worst < Duration::from_millis(500), "{worst:?}");
+}
+
+#[test]
+fn a_place_out_of_sight_comes_into_view() {
+    let hand = Hand::new(false);
+    let ui = &hand.0;
+    ui.set_zoom(4.);
+    ui.invoke_pan_view(1500., 1100.);
+    wait(1);
+    hand.find("f", "shape sara");
+    assert!(ui.get_found().row_count() == 0, "its kind is not its label");
+    hand.key(Key::Escape);
+    hand.find("f", "sara");
+    hand.key(Key::DownArrow);
+    hand.key(Key::Return);
+    wait(1);
+    assert_eq!(ui.get_zoom(), 4.);
+    let x = ui.get_sheet_x() + 800. * ui.get_scale();
+    let y = ui.get_sheet_y() + 640. * ui.get_scale();
+    assert!((200. ..1160.).contains(&x), "{x}");
+    assert!((100. ..950.).contains(&y), "{y}");
+}
+
+#[test]
+fn it_works_in_arabic_with_the_mouse_and_other_letters() {
+    let hand = Hand::new(true);
+    let ui = &hand.0;
+    // Another form of the last letter.
+    let found = hand.find("ب", "مني");
+    assert_eq!(found.len(), 1);
+    assert_eq!(plain(&found[0].detail), "owner: منى");
+    assert_eq!(ui.get_found_count(), "عدد النتائج: 1");
+    let name = |f: &FoundRow| format!("{}. {}. {}", f.title, f.detail, f.page);
+    let row = ElementHandle::find_by_accessible_label(ui, &name(&found[0]))
+        .find(|e| e.accessible_role() == Some(AccessibleRole::ListItem))
+        .unwrap();
+    assert_eq!(row.accessible_item_selected(), Some(true));
+    let (at, size) = (row.absolute_position(), row.size());
+    let position = LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.);
+    let button = PointerEventButton::Left;
+    hand.send(WindowEvent::PointerMoved { position });
+    hand.send(WindowEvent::PointerPressed { position, button });
+    hand.send(WindowEvent::PointerReleased { position, button });
+    wait(1);
+    assert!(!ui.get_find_open() && ui.get_selection().node);
+    assert_eq!(hand.data(), pairs(&[("owner", "منى"), ("rack", "4")]));
+}
+
+#[test]
+fn data_is_copied_to_all_that_is_selected() {
+    let hand = Hand::new(false);
+    let ui = &hand.0;
+    hand.click(SERVER);
+    assert_eq!(hand.button("Paste data").accessible_enabled(), Some(false));
+    hand.button("Copy data").invoke_accessible_default_action();
+    wait(1);
+    assert!(ui.get_data_copied() && !ui.get_dirty());
+
+    ui.invoke_command(Command::SelectAll);
+    hand.button("Paste data").invoke_accessible_default_action();
+    wait(1);
+    let saved = hand.saved();
+    let page = &saved.pages()[0];
+    let data = |id| saved.cell_data(0, id).unwrap().entries;
+    let copied = pairs(&[("owner", "منى"), ("rack", "4")]);
+    for shape in &page.nodes[..3] {
+        assert_eq!(data(shape.id), copied, "{}", shape.label);
+    }
+    // The locked one keeps its own.
+    assert_eq!(data(page.nodes[3].id), pairs(&[("owner", "Omar")]));
+
+    // All of it is one step.
+    ui.invoke_command(Command::Undo);
+    assert!(!ui.get_dirty());
+
+    // On a connector, beside what it has.
+    hand.find("f", "cable");
+    hand.key(Key::Return);
+    ui.invoke_command(Command::PasteData);
+    let all = pairs(&[("speed", "1 Gb/s"), ("owner", "منى"), ("rack", "4")]);
+    assert_eq!(hand.data(), all);
+}

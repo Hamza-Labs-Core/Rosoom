@@ -571,6 +571,272 @@ fn text_stands_where_the_file_puts_it_and_can_be_read() {
     }
 }
 
+/// A box with these rows for its letters and its lines.
+fn worded(letters: &[&[(&str, &str)]], lines: &[&[(&str, &str)]], text: &str) -> TextBox {
+    let section = |name: &str, list: &[&[(&str, &str)]]| {
+        let rows = list.iter().enumerate();
+        let rows: String = rows
+            .map(|(at, row)| format!("<Row IX='{at}'>{}</Row>", cells(row)))
+            .collect();
+        format!("<Section N='{name}'>{rows}</Section>")
+    };
+    let inner = section("Character", letters) + &section("Paragraph", lines);
+    let xml = shape(
+        "ID='1' Type='Shape'",
+        (5., 5.),
+        (4., 2.),
+        &format!("{inner}<Text>{text}</Text>"),
+    );
+    match items(&page(&xml)).remove(0) {
+        Item::Text(text) => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn words_of_one_text_keep_their_own_look() {
+    let letters: &[&[_]] = &[
+        &[("Size", "0.125"), ("Color", "#164E63"), ("Font", "Arial")],
+        &[("Size", "0.25"), ("Color", "#0E7490"), ("Style", "5")],
+        &[("Size", "0.125"), ("Color", "#164E63"), ("Style", "2")],
+    ];
+    let text = "<cp IX='0'/>Send <cp IX='1'/>today<cp IX='0'/> to <cp IX='2'/>Ali\n";
+    let label = worded(letters, &[], text);
+    assert_eq!(label.text, "Send today to Ali");
+    assert_eq!((label.size, label.font.as_str()), (12., "Arial"));
+    assert_eq!(label.color, [0x16, 0x4E, 0x63, 255]);
+    assert!(!label.bold && !label.italic && !label.underline);
+    assert_eq!(label.paragraphs, []);
+    let looks: Vec<_> = label
+        .runs
+        .iter()
+        .map(|r| {
+            let style = (r.bold, r.italic, r.underline);
+            (&label.text[r.range.clone()], style, r.size, r.color)
+        })
+        .collect();
+    let plain = (false, false, false);
+    assert_eq!(
+        looks,
+        [
+            ("Send ", plain, None, None),
+            (
+                "today",
+                (true, false, true),
+                Some(24.),
+                Some([0x0E, 0x74, 0x90, 255])
+            ),
+            (" to ", plain, None, None),
+            ("Ali", (false, true, false), None, None),
+        ]
+    );
+    // What all of the words have is said for the whole text, and rows that say
+    // the same are one.
+    let bold: &[(&str, &str)] = &[("Style", "1")];
+    let label = worded(&[bold, bold], &[], "<cp IX='0'/>One<cp IX='1'/> and two");
+    assert!(label.bold && label.runs.is_empty());
+    let text = "<cp IX='0'/>One<cp IX='1'/> and two";
+    let label = worded(&[bold, &[("Style", "3")]], &[], text);
+    assert!(label.bold && !label.italic);
+    assert!(!label.runs[0].italic && label.runs[1].italic);
+}
+
+#[test]
+fn each_paragraph_stands_and_is_read_its_own_way() {
+    let lines: &[&[_]] = &[
+        &[("HorzAlign", "1"), ("Flags", "0")],
+        &[("HorzAlign", "0"), ("Flags", "0")],
+        &[("HorzAlign", "2"), ("Flags", "1")],
+        &[("HorzAlign", "3"), ("Flags", "0")],
+        &[("HorzAlign", "3"), ("Flags", "1")],
+    ];
+    let text = "<pp IX='0'/>Title\n<pp IX='1'/>First\nsecond\n<pp IX='2'/>ثالث\n<pp IX='3'/>fourth\n<pp IX='4'/>خامس\n";
+    let label = worded(&[&[]], lines, text);
+    assert_eq!((label.align, label.rtl), (Align::Center, Some(false)));
+    let found: Vec<_> = label
+        .paragraphs
+        .iter()
+        .map(|p| {
+            let line = label.text[p.start..].lines().next().unwrap();
+            (line, p.align, p.rtl)
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("Title", Align::Center, Some(false)),
+            ("First", Align::Left, Some(false)),
+            ("ثالث", Align::Right, Some(true)),
+            // Spread over the whole width, a line begins where it is read from.
+            ("fourth", Align::Left, Some(false)),
+            ("خامس", Align::Right, Some(true)),
+        ]
+    );
+    // The same for all of them is said once.
+    let text = "<pp IX='1'/>First\n<pp IX='1'/>second";
+    let label = worded(&[&[]], lines, text);
+    assert_eq!((label.align, label.paragraphs.len()), (Align::Left, 0));
+}
+
+#[test]
+fn arabic_words_have_a_font_and_a_size_of_their_own() {
+    let row: &[(&str, &str)] = &[
+        ("Font", "Arial"),
+        ("Size", "0.125"),
+        ("ComplexScriptFont", "Times New Roman"),
+        ("ComplexScriptSize", "0.25"),
+    ];
+    let label = worded(&[row], &[], "Order 7: طلب جديد 7 (new)");
+    let looks: Vec<_> = label
+        .runs
+        .iter()
+        .map(|r| (&label.text[r.range.clone()], r.font.as_deref(), r.size))
+        .collect();
+    assert_eq!((label.font.as_str(), label.size), ("Arial", 12.));
+    assert_eq!(
+        looks,
+        [
+            ("Order 7: ", None, None),
+            ("طلب جديد 7 (", Some("Times New Roman"), Some(24.)),
+            ("new)", None, None),
+        ]
+    );
+    let label = worded(&[row], &[], "7 طلبات");
+    assert_eq!(label.runs, []);
+    assert_eq!((label.font.as_str(), label.size), ("Times New Roman", 24.));
+    // -1 is the size of the other letters, and a number is not a font.
+    let row: &[(&str, &str)] = &[
+        ("Font", "0"),
+        ("ComplexScriptFont", "0"),
+        ("Size", "0.125"),
+        ("ComplexScriptSize", "-1"),
+    ];
+    let label = worded(&[row], &[], "Order طلب");
+    assert_eq!((label.font.as_str(), label.size), ("", 12.));
+    assert_eq!(label.runs, []);
+}
+
+#[test]
+fn damaged_marks_in_a_text_only_lose_their_look() {
+    let bold: &[(&str, &str)] = &[("Style", "1"), ("Size", "x")];
+    let text = "a<cp IX='99'/>b<cp/>c<cp IX='-4'/>d<cp IX='1'/>e<pp IX='77'/>f";
+    let label = worded(&[&[], bold], &[], text);
+    assert_eq!(label.text, "abcde\nf");
+    let bold = label.runs.iter().find(|r| r.bold).unwrap();
+    assert_eq!(&label.text[bold.range.clone()], "e\nf");
+    // More than any text needs. The last look goes on to the end.
+    let many: String = (0..5_000)
+        .map(|at| format!("<cp IX='{}'/><pp IX='{}'/>w", at % 2, at % 2))
+        .collect();
+    let lines: &[&[_]] = &[&[("HorzAlign", "0")], &[("HorzAlign", "2")]];
+    let label = worded(&[&[], &[("Style", "1")]], lines, &many);
+    assert!(label.text.len() >= 4_000);
+    assert_eq!((label.runs.len(), label.paragraphs.len()), (128, 128));
+    assert_eq!(label.runs[127].range.end, label.text.len());
+    if has_fonts() {
+        label.shaped_lines().unwrap();
+    }
+}
+
+/// Not in the tests for the web, where the host gives them.
+fn has_fonts() -> bool {
+    let text = TextBox {
+        bounds: Box2::new(0., 0., 100., 100.),
+        text: "a".into(),
+        ..Default::default()
+    };
+    text.shaped_lines().is_ok()
+}
+fn assert_whole(label: &TextBox, count: usize) {
+    let lines = label.shaped_lines().unwrap();
+    let last = lines.last().unwrap();
+    assert_eq!(lines.len(), count, "{label:?}");
+    assert!(last.range.end == label.text.len() && !last.truncated);
+}
+
+#[test]
+fn a_text_that_is_higher_than_its_box_keeps_its_last_word() {
+    if !has_fonts() {
+        return;
+    }
+    let look = cells(&[("Font", "Arial"), ("Size", "0.138889")]);
+    let margins = ["LeftMargin", "TopMargin", "RightMargin", "BottomMargin"];
+    let label_in = |high: f64, margin: &str, more: &[(&str, &str)]| {
+        let room = cells(&margins.map(|m| (m, margin))) + &cells(more);
+        let xml = shape(
+            "ID='1' Type='Shape'",
+            (5., 5.),
+            (1.05, high),
+            &format!(
+                "{room}<Section N='Character'><Row IX='0'>{look}</Row></Section><Text>Check the stock</Text>"
+            ),
+        );
+        let items = items(&page(&xml));
+        words(&items)[0].clone()
+    };
+    let label = |margin: &str, more: &[(&str, &str)]| label_in(0.25, margin, more);
+    // The box is from 468 to 492. It grows from where the text stands.
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} {b}");
+    let middle = label("0.0556", &[]);
+    assert_whole(&middle, 2);
+    near(middle.bounds.center().1, 480.);
+    let top = label("0.0556", &[("VerticalAlign", "0")]);
+    assert_whole(&top, 2);
+    near(top.bounds.y, 468.);
+    let bottom = label("0.0556", &[("VerticalAlign", "2")]);
+    assert_whole(&bottom, 2);
+    near(bottom.bounds.y + bottom.bounds.h, 492.);
+    let turned = label("0.0556", &[("VerticalAlign", "0"), ("TxtAngle", "1")]);
+    assert_whole(&turned, 2);
+    near(turned.bounds.y, 0.);
+    // Room for one line and a little more.
+    for anchor in ["0", "1", "2"] {
+        let t = label_in(0.3, "0.0556", &[("VerticalAlign", anchor)]);
+        assert_whole(&t, 2);
+        assert!(t.content_box().h >= 2. * t.size * 1.3 - 0.01, "{t:?}");
+    }
+    // Margins that leave no room at all.
+    let tight = label("0.0556", &[("TopMargin", "0.2"), ("BottomMargin", "0.2")]);
+    assert_whole(&tight, 2);
+    // With room for it, the box stays as it is.
+    near(label("0", &[]).bounds.h, 24.);
+}
+
+#[test]
+fn the_label_of_a_line_that_just_fits_is_not_broken() {
+    if !has_fonts() {
+        return;
+    }
+    let label = |width: f32| {
+        let (wide, high) = (format!("{width:.3}"), "0.181");
+        let more = cells(&[
+            ("BeginX", "3"),
+            ("BeginY", "5"),
+            ("EndX", "7"),
+            ("EndY", "5"),
+            ("TxtWidth", &wide),
+            ("TxtHeight", high),
+        ]);
+        let look = cells(&[("Font", "Arial"), ("Size", "0.138889")]);
+        let xml = shape(
+            "ID='1' Type='Shape'",
+            (5., 5.),
+            (4., 0.),
+            &format!(
+                "{more}<Section N='Character'><Row IX='0'>{look}</Row></Section><Text>Check the stock</Text>"
+            ),
+        );
+        let items = items(&page(&xml));
+        words(&items)[0].clone()
+    };
+    let width = label(3.).shaped_lines().unwrap()[0].width;
+    // A little too narrow, as after rounding, and much too narrow.
+    let near = label(width / 96. - 0.002);
+    assert_whole(&near, 1);
+    assert!((near.bounds.center().0 - 480.).abs() < 0.1, "{near:?}");
+    assert_whole(&label(width / 96. - 0.1), 2);
+}
+
 #[test]
 fn pages_follow_their_links_and_show_their_background() {
     let part = |id: u32, x: f64, more: &str| {
@@ -767,10 +1033,50 @@ fn the_sample_shows_all_but_the_object() {
         );
         let items = &doc.pages[0].items;
         let texts = words(items);
-        assert_eq!(texts.len(), 6);
+        assert_eq!(texts.len(), 7);
         assert!(texts.iter().all(|t| t.rtl == Some(arabic)));
+        // The note has words with their own look and a line in the other
+        // language.
+        let note = texts.iter().find(|t| !t.paragraphs.is_empty()).unwrap();
+        assert!(note.runs.iter().any(|r| r.bold) && note.runs.iter().any(|r| !r.bold));
+        assert_eq!(note.paragraphs.last().unwrap().rtl, Some(!arabic));
         let lines = items.iter().filter(|i| matches!(i, Item::Connector { .. }));
         assert_eq!(lines.count(), 4);
+    }
+}
+
+#[test]
+fn the_network_shows_everything() {
+    for arabic in [false, true] {
+        let doc = parse(&vsdx::network(arabic)).unwrap();
+        assert_eq!(doc.unshown, []);
+        let items = &doc.pages[0].items;
+        let texts = words(items);
+        // Ten devices in three zones, three beside them, the cloud, the title
+        // of the page and two notes.
+        assert_eq!(texts.len(), 10 + 3 + 3 + 1 + 1 + 2);
+        assert!(texts.iter().all(|t| t.rtl == Some(arabic)));
+        let lines = items.iter().filter_map(|i| match i {
+            Item::Connector { stroke, .. } => Some(stroke),
+            _ => None,
+        });
+        let lines: Vec<_> = lines.collect();
+        assert_eq!(lines.len(), 9);
+        assert!(lines.iter().all(|line| line.end_arrow));
+        let dashed = lines.iter().filter(|line| !line.dash.is_empty());
+        assert_eq!(dashed.count(), 3);
+        // The colors come from the theme.
+        let fills: Vec<_> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Shape(s) => s.fill.as_ref(),
+                _ => None,
+            })
+            .collect();
+        let solid = Fill::Solid([0x15, 0x5E, 0x75, 255]);
+        assert_eq!(fills.iter().filter(|f| ***f == solid).count(), 6);
+        let blends = fills.iter().filter(|f| matches!(f, Fill::Linear { .. }));
+        assert_eq!(blends.count(), 4);
     }
 }
 

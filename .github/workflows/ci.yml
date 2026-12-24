@@ -11,6 +11,10 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+env:
+  # One version for every job. A new Rust brings new lints, so it is raised on
+  # purpose and not on the day it comes out. Fuzzing needs nightly.
+  RUST: "1.100.0"
 jobs:
   quality:
     runs-on: ubuntu-latest
@@ -18,6 +22,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: ${{ env.RUST }}
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev
@@ -44,7 +49,7 @@ jobs:
       # The same check as in the release, with the Kit of release.yml.
       - name: Every library in the app has its license text
         if: ${{ !cancelled() }}
-        uses: Hamza-Labs-Core/Maktab-Kit/.github/actions/library-notices@v0.9.35
+        uses: Hamza-Labs-Core/Maktab-Kit/.github/actions/library-notices@v0.9.39
         with:
           package: rosoom-slint
           title: Rosoom
@@ -55,6 +60,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: ${{ env.RUST }}
           components: clippy
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
@@ -86,12 +92,57 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST }}
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-dejavu-core fonts-noto-core xvfb xauth libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev
       - run: cargo build --release --locked -j 4
         id: build
       - run: cargo test --release --locked -j 4 --no-fail-fast
+        env:
+          ROSOOM_PRINT_OUT: ${{ runner.temp }}/print
+      # USB sticks have exFAT or FAT32, which know no hard links and more.
+      - name: Make a drive with exFAT and one with FAT32
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash .github/scripts/usb-sticks.sh
+      - name: Save and export on exFAT
+        if: ${{ !cancelled() && env.STICK_EXFAT }}
+        env:
+          STICK_DIR: ${{ env.STICK_EXFAT }}
+        run: cargo test --release --locked -j 4 -p rosoom-slint --test usb_stick
+      - name: Save and export on FAT32
+        if: ${{ !cancelled() && env.STICK_FAT32 }}
+        env:
+          STICK_DIR: ${{ env.STICK_FAT32 }}
+        run: cargo test --release --locked -j 4 -p rosoom-slint --test usb_stick
+      # Text, order, fonts and page size as other programs read them.
+      - name: Read the PDFs with Poppler and PDFium
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y poppler-utils
+          python3 -m venv "$RUNNER_TEMP/pdf"
+          "$RUNNER_TEMP/pdf/bin/pip" install --quiet pypdfium2==4.30.0 pillow==12.0.0
+          kit=$(grep -om1 'Maktab-Kit?.*#[0-9a-f]\{7\}' Cargo.lock | tail -c 8)
+          check=$(ls ~/.cargo/git/checkouts/maktab-kit-*/"$kit"/.github/scripts/check_pdf.py)
+          for file in "$RUNNER_TEMP"/print/*.pdf; do
+            "$RUNNER_TEMP/pdf/bin/python" "$check" "$file" --any-order \
+              --lines "${file%.pdf}.txt" --png "$RUNNER_TEMP/print/pages"
+          done
+      - name: Capture the print window at 2x
+        if: runner.os == 'Linux'
+        env:
+          SLINT_EMIT_DEBUG_INFO: "1"
+          ROSOOM_PRINT_OUT: ${{ runner.temp }}/print
+        run: cargo test --release --locked -j 4 -p rosoom-slint --test print print_window_captures -- --ignored
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && runner.os == 'Linux'
+        with:
+          name: print
+          path: ${{ runner.temp }}/print
+          if-no-files-found: error
       # The pictures are made after a failed test too, to look at with it.
       - name: Render website samples at 1x and 2x
         id: website
@@ -143,6 +194,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST }}
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev fonts-dejavu-core fonts-noto-core libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev
       - name: Build the same measurement for both versions
@@ -203,6 +256,8 @@ jobs:
           # The merge and the main it was made with.
           fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST }}
       - uses: Swatinem/rust-cache@v2
       - name: Install draw.io Desktop and comparison dependencies
         run: |
@@ -214,12 +269,26 @@ jobs:
           sudo apt-get install -y "${{ runner.temp }}/drawio.deb"
       - name: Run comparison harness unit tests
         run: python3 tools/drawio-compare/test_compare.py -v
-      - name: Fetch permissive external .drawio diagrams and prepare variants
+      - id: external
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/drawio-compare/external
+          key: drawio-external-${{ hashFiles('tests/drawio-compare/external.json') }}
+      # Files from the cache are checked like downloaded ones.
+      - name: Fetch permissive external .drawio diagrams
         run: |
-          WORK="${{ runner.temp }}/drawio-compare"
           python3 tools/drawio-compare/compare.py fetch \
             --external tests/drawio-compare/external.json \
-            --out "$WORK/external"
+            --out "${{ runner.temp }}/drawio-compare/external"
+      # Now and not at the end, so that a later failure does not lose them.
+      - if: steps.external.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/drawio-compare/external
+          key: ${{ steps.external.outputs.cache-primary-key }}
+      - name: Prepare variants
+        run: |
+          WORK="${{ runner.temp }}/drawio-compare"
           ROSOOM_COMPARE_LOGO="$WORK/portable-logo.drawio" cargo test --locked -p rosoom-core --test sets_review portable_product_does_not_require_an_installed_set
           python3 tools/drawio-compare/compare.py prepare-variants \
             --extra-file "$WORK/portable-logo.drawio" \
@@ -240,6 +309,18 @@ jobs:
             xvfb-run -a drawio --no-sandbox --disable-gpu --export --timeout 30 \
               --format png --page-index 2 --output "$WORK/$file.png" "$WORK/$file.drawio"
             test -s "$WORK/$file.png"
+          done
+      # The labels have only names, so the values in the picture are from the data.
+      # The command line of draw.io does not read the values of the file itself.
+      - name: Show data that Rosoom wrote in draw.io Desktop
+        run: |
+          WORK="${{ runner.temp }}/drawio-compare/data"
+          mkdir -p "$WORK"
+          ROSOOM_DATA_FILE="$WORK/data.drawio" cargo test --release --locked -j 4 -p rosoom-core --test shape_data -- --nocapture
+          xvfb-run -a drawio --no-sandbox --disable-gpu --export --timeout 30 \
+            --format svg --output "$WORK/data.svg" "$WORK/data.drawio"
+          for value in SN-2048 Acme9 Rack77; do
+            grep -q "$value" "$WORK/data.svg" || { echo "draw.io does not show $value"; exit 1; }
           done
       - name: Render diagrams with Rosoom
         run: |
@@ -310,6 +391,8 @@ jobs:
         with:
           fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST }}
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - name: Time 2,000 shapes and connectors on main and on this branch

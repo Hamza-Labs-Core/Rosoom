@@ -251,6 +251,25 @@ impl DiagramPage {
         found
     }
 
+    /// The first thing around this shape or line that is not locked: a click on
+    /// a locked shape in such a group or table means that.
+    pub fn open_around(&self, id: u64) -> Option<u64> {
+        let edge = self.edges.iter().find(|e| e.id == id);
+        let node = |id: u64| self.nodes.iter().find(|n| n.id == id);
+        let mut next = match edge {
+            Some(e) => e.group_id,
+            None => node(id)?.group_id,
+        };
+        for _ in 0..=64 {
+            let n = node(next?)?;
+            if !n.locked {
+                return Some(n.id);
+            }
+            next = n.group_id;
+        }
+        None
+    }
+
     /// The topmost shape that is seen at this place, locked or not.
     pub(crate) fn seen_at(&self, x: f32, y: f32) -> Option<&DiagramNode> {
         let hidden = self.hidden();

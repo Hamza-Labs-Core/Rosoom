@@ -43,17 +43,22 @@ pub fn png(mut b: &[u8]) -> Result<String> {
     }
     bail!("no draw.io PNG metadata")
 }
-pub fn load(d: &mut Document, root: Node) -> Result<()> {
-    load_cached(d, root, &HashMap::new())
+pub fn load(d: &mut Document, root: Node, shown: &crate::Shown) -> Result<()> {
+    load_cached(d, root, &HashMap::new(), shown)
 }
-pub(super) fn load_cached(d: &mut Document, root: Node, cache: &HashMap<&str, &str>) -> Result<()> {
+pub(super) fn load_cached(
+    d: &mut Document,
+    root: Node,
+    cache: &HashMap<&str, &str>,
+    outside: &crate::Shown,
+) -> Result<()> {
     let mut images = crate::embedded::Budget::default();
     let vars = crate::placeholders::file_vars(root);
     let count = root.children().filter(|n| tag(*n) == "diagram").count();
     let mut number = 0;
     visit_models(root, &USUAL, |m, name| {
         number += 1;
-        let page = crate::placeholders::Page::new(name, number, count.max(1), &vars);
+        let page = crate::placeholders::Page::new(name, number, count.max(1), &vars, outside);
         model(d, m, &page, &mut images, cache)
     })
 }
@@ -964,6 +969,7 @@ fn edge_caption(cell: Node, raw: &str, st: &Style) -> Option<crate::edit::EdgeLa
             lost_formatting: false,
             style: raw.into(),
             size: (size("width")?, size("height")?),
+            data: crate::placeholders::data(cell),
         },
     )
 }
@@ -991,7 +997,7 @@ fn model(
     cache: &HashMap<&str, &str>,
 ) -> Result<()> {
     ensure!(tag(m) == "mxGraphModel", "expected graph");
-    let fields = crate::placeholders::Fields::capture(m, |_, id| Some(id.into()));
+    let fields = crate::placeholders::Fields::capture(m);
     let shown = |cell: Node| -> Option<String> {
         fields
             .as_ref()?
@@ -2250,6 +2256,7 @@ fn editable_groups(
             nodes: vec![],
             edges: vec![],
             layers: vec![],
+            data: crate::placeholders::page_cell(m).and_then(crate::placeholders::data),
         };
         // Index first so parent offsets are independent of XML order. Bound
         // ancestor work even for cyclic or adversarial parent references.
@@ -2282,8 +2289,7 @@ fn editable_groups(
                     || (field(c, "visible") != Some("0") && field(c, "collapsed") != Some("1")),
                 "hidden or collapsed content requires the viewer"
             );
-            simplified |= wrapper(c) != c
-                || (field(c, "edge") == Some("1")
+            simplified |= (field(c, "edge") == Some("1")
                     && st.get("rounded") == Some(&"1")
                     && st.get("curved") != Some(&"1")
                     // Explicit waypoints now use the same rounded path in both views.
@@ -2587,6 +2593,7 @@ fn editable_groups(
                     .get("rosoomFrame")
                     .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),
                 layer,
+                data: crate::placeholders::data(c),
                 subtitle_color: None,
                 headline: match st.get("rosoomTitle") {
                     Some(v) => *v == "1",
@@ -2842,6 +2849,7 @@ fn editable_groups(
                     fold: None,
                     ..cell_state(c, field(c, "style").unwrap_or_default())?
                 },
+                data: crate::placeholders::data(c),
             };
             if is_sleek && edge.curved && edge.waypoints.len() == 2 {
                 // Rosoom wrote these two points for a curve it shapes itself.

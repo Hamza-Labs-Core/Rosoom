@@ -164,6 +164,7 @@ impl DiagramNode {
         self.html_label = None;
         self.runs = Default::default();
         self.lost_formatting = false;
+        self.data = None;
         self.state = Default::default();
         self.locked = false;
     }

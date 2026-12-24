@@ -5,15 +5,21 @@ pub use resvg::tiny_skia as sk;
 use rosoom_core::*;
 use sk::{FillRule, Mask, Paint, Pixmap, Point, SpreadMode};
 mod ink;
+mod links;
+mod page;
 mod pdf;
 pub use ink::{drawio_bounds, ink_bounds};
+pub use links::word_links;
 mod picture;
 mod sharp;
 mod text;
-pub use nosos_text::FontRegistry;
+mod words;
+pub use nosos_text::{FontRegistry, Glyph, Line};
+pub use page::{Ink, Pen, Surface, draw_page};
 pub use pdf::export_pdf;
 pub use picture::{picture, picture_region};
 pub use text::LocalText;
+pub use words::page_words;
 const PIXELS: u64 = 8_388_608;
 fn rgba([r, g, b, a]: Color) -> sk::Color {
     sk::Color::from_rgba8(r, g, b, a)
@@ -1392,59 +1398,8 @@ impl Painter<'_> {
             stroke_tr,
             mask,
         )?;
-        if pts.len() < 2 {
-            return Ok(());
-        }
-        // At a Bezier endpoint the derivative is proportional to the
-        // first non-zero difference in the control polygon.
-        for (draw, kind, b, neighbor) in [
-            (
-                s.start_arrow,
-                s.start_kind,
-                pts[0],
-                pts.iter().find(|&&p| p != pts[0]),
-            ),
-            (
-                s.end_arrow,
-                s.end_kind,
-                pts[pts.len() - 1],
-                pts.iter().rev().find(|&&p| p != pts[pts.len() - 1]),
-            ),
-        ] {
-            if !draw {
-                continue;
-            }
-            let Some(a) = neighbor else { continue };
-            let angle = (b.y - a.y).atan2(b.x - a.x);
-            let size = s.arrow_size.clamp(0.5, 32.) * s.width;
-            let mut arrow = PathBuilder::new();
-            let at = |x: f32, y: f32| {
-                (
-                    b.x + size * (x * angle.cos() - y * angle.sin()),
-                    b.y + size * (x * angle.sin() + y * angle.cos()),
-                )
-            };
-            if kind == Arrow::Oval {
-                let (x, y) = at(-0.5, 0.);
-                if let Some(c) = PathBuilder::from_circle(x, y, size / 2.) {
-                    self.fill(&c, &paint, px, FillRule::Winding, tr, mask)?
-                }
-                continue;
-            }
-            let (x, y) = at(-0.43f32.cos(), 0.43f32.sin());
-            arrow.move_to(x, y);
-            arrow.line_to(b.x, b.y);
-            let (x, y) = at(-0.43f32.cos(), -0.43f32.sin());
-            arrow.line_to(x, y);
-            if matches!(kind, Arrow::Diamond | Arrow::Stealth) {
-                let (x, y) = at(if kind == Arrow::Diamond { -1.8 } else { -0.65 }, 0.);
-                arrow.line_to(x, y)
-            }
-            if kind != Arrow::Open {
-                arrow.close()
-            }
-            let Some(path) = arrow.finish() else { continue };
-            if kind == Arrow::Open {
+        for (path, open) in arrowheads(path, s) {
+            if open {
                 let open = sk::Stroke {
                     width: s.width,
                     ..Default::default()
@@ -1456,6 +1411,64 @@ impl Painter<'_> {
         }
         Ok(())
     }
+}
+
+/// The arrowheads of a stroked path, and whether each is an open line.
+fn arrowheads(path: &Path, s: &Stroke) -> Vec<(Path, bool)> {
+    let pts = path.points();
+    let mut heads = vec![];
+    if pts.len() < 2 {
+        return heads;
+    }
+    // At a Bezier endpoint the derivative is proportional to the
+    // first non-zero difference in the control polygon.
+    for (draw, kind, b, neighbor) in [
+        (
+            s.start_arrow,
+            s.start_kind,
+            pts[0],
+            pts.iter().find(|&&p| p != pts[0]),
+        ),
+        (
+            s.end_arrow,
+            s.end_kind,
+            pts[pts.len() - 1],
+            pts.iter().rev().find(|&&p| p != pts[pts.len() - 1]),
+        ),
+    ] {
+        if !draw {
+            continue;
+        }
+        let Some(a) = neighbor else { continue };
+        let angle = (b.y - a.y).atan2(b.x - a.x);
+        let size = s.arrow_size.clamp(0.5, 32.) * s.width;
+        let mut arrow = PathBuilder::new();
+        let at = |x: f32, y: f32| {
+            (
+                b.x + size * (x * angle.cos() - y * angle.sin()),
+                b.y + size * (x * angle.sin() + y * angle.cos()),
+            )
+        };
+        if kind == Arrow::Oval {
+            let (x, y) = at(-0.5, 0.);
+            heads.extend(PathBuilder::from_circle(x, y, size / 2.).map(|c| (c, false)));
+            continue;
+        }
+        let (x, y) = at(-0.43f32.cos(), 0.43f32.sin());
+        arrow.move_to(x, y);
+        arrow.line_to(b.x, b.y);
+        let (x, y) = at(-0.43f32.cos(), -0.43f32.sin());
+        arrow.line_to(x, y);
+        if matches!(kind, Arrow::Diamond | Arrow::Stealth) {
+            let (x, y) = at(if kind == Arrow::Diamond { -1.8 } else { -0.65 }, 0.);
+            arrow.line_to(x, y)
+        }
+        if kind != Arrow::Open {
+            arrow.close()
+        }
+        heads.extend(arrow.finish().map(|p| (p, kind == Arrow::Open)));
+    }
+    heads
 }
 
 #[derive(Clone, PartialEq, Eq)]

@@ -23,6 +23,7 @@ use std::{
 
 // src/editor.slint, compiled by build.rs with the Maktab-Kit library.
 slint::include_modules!();
+maktab_kit::print_window!(EditorWindow);
 mod bend;
 mod clipboard;
 #[path = "cloud_window.rs"]
@@ -30,12 +31,17 @@ mod cloud_window;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
+mod data;
+mod find;
+mod fonts;
 mod guides;
 mod label;
 mod lane;
 mod letters;
 mod look;
 mod picture;
+#[path = "print.rs"]
+pub mod print;
 mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
@@ -212,6 +218,8 @@ struct Cursor {
     more: Vec<u64>,
     /// Locked shapes and lines that were picked, to unlock them.
     fixed: Vec<u64>,
+    /// The words that were found in a view-only drawing: their page and place.
+    found: Option<(usize, Box2)>,
     /// The selected label of `edge`: its own, or the one with that number.
     label: Option<Option<u64>>,
     /// The label being dragged, and the one being written.
@@ -493,6 +501,8 @@ struct Viewed {
     unshown: [String; 2],
     /// As it was last shown on a dark page, and on which.
     dark: std::cell::RefCell<Option<(Dark, Arc<rosoom_core::Page>)>>,
+    /// Its words, once someone searches in it.
+    words: std::cell::OnceCell<Vec<(Box2, String)>>,
 }
 
 impl Viewed {
@@ -504,7 +514,12 @@ impl Viewed {
             own_look,
             unshown: Default::default(),
             dark: Default::default(),
+            words: Default::default(),
         }
+    }
+    fn words(&self) -> &[(Box2, String)] {
+        self.words
+            .get_or_init(|| rosoom_render::page_words(&self.page))
     }
     fn shown(&self, dark: Option<Dark>) -> Arc<rosoom_core::Page> {
         let Some(look) = dark.filter(|_| !self.own_look) else {
@@ -531,11 +546,12 @@ fn output_extension(path: &Path) -> String {
 
 impl Editor {
     fn new(
-        session: DiagramSession,
+        mut session: DiagramSession,
         view: Option<Vec<Viewed>>,
         install_dir: Option<PathBuf>,
         current_file: Option<PathBuf>,
     ) -> Self {
+        session.show_as(data::shown(current_file.as_deref()));
         Self {
             session,
             view,
@@ -834,6 +850,7 @@ impl Editor {
         self.pool_selection(&mut selection);
         self.state_selection(&mut selection);
         self.style_selection(ui, &mut selection);
+        self.data_selection(ui, &mut selection);
         ui.set_has_hidden(page.hidden_cells() > 0);
         ui.set_has_locked(page.has_locked());
         selection.has_table = selection.table > 0 || page.has_table(&selected);
@@ -964,7 +981,8 @@ impl Editor {
         ui.set_connecting(false);
         ui.set_awaiting_target(false);
         ui.set_selection(Selection::default());
-        ui.set_boxes(Default::default());
+        let found = self.cursor.found.filter(|(page, _)| *page == target);
+        ui.set_boxes(model(found.iter().map(|(_, place)| box_view(*place, 0.))));
         ui.set_ports(Default::default());
         ui.set_route(Default::default());
         ui.set_label_boxes(Default::default());
@@ -1810,6 +1828,10 @@ impl Editor {
             self.is_in_file(maktab_kit::recovery::stamp(&bytes));
             self.saving.saved(resolved.clone(), bytes, &self.session);
             ui.set_can_replace(true);
+            // Draw the page again only if a label shows the name of the file.
+            if self.session.show_as(data::shown(Some(&resolved))) {
+                self.rendered = None;
+            }
             self.current_file = Some(resolved.clone());
             ui.set_doc_name(file_name(path).into());
             let save_default = crate::update::default_document_path(
@@ -1918,9 +1940,9 @@ fn install_chrome(ui: &EditorWindow) {
 const EDIT_LOCKED: i32 = 102;
 
 /// The entries of the command field that do something for a view-only drawing:
-/// the pages panel, zoom, appearance, language, updates, About and Open.
+/// the pages panel, zoom, the search, appearance, language, updates, About and Open.
 fn view_command(id: i32, pages: usize) -> bool {
-    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48) || (id == 24 && pages > 1)
+    matches!(id, 27..=29 | 32..=34 | 36 | 39 | 40 | 48 | 98 | 200) || (id == 24 && pages > 1)
 }
 
 fn page_error(rtl: bool) -> &'static str {
@@ -2058,7 +2080,7 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) ->
         ui.set_can_replace(saving::replaceable(file));
         return Ok(());
     };
-    let (pages, unshown) = match rosoom_core::parse(&bytes) {
+    let (pages, unshown) = match rosoom_core::parse_as(&bytes, &data::shown(Some(file))) {
         Ok(doc) if !doc.pages.is_empty() => (doc.pages, doc.unshown),
         _ => return Err(error),
     };
@@ -2220,10 +2242,62 @@ fn wire_open(
     });
 }
 
+/// The print window, over the drawing as it is at that moment.
+fn wire_print(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &Arc<AtomicBool>) {
+    let weak = ui.as_weak();
+    let (state, installing) = (state.clone(), installing.clone());
+    ui.on_print(move || {
+        let Some(w) = weak.upgrade() else { return };
+        if is_update_installing(&installing, &w) {
+            return;
+        }
+        let (paper, suggested) = {
+            let s = state.borrow();
+            let file = s.current_file.as_deref();
+            let title = match file.and_then(Path::file_stem) {
+                Some(name) => name.to_string_lossy().into_owned(),
+                None if w.get_rtl() => "مخطط".into(),
+                None => "Diagram".into(),
+            };
+            let folder = crate::update::default_document_path(true, file, s.install_dir.as_deref());
+            let suggested = folder.with_file_name(format!("{title}.pdf"));
+            let paper = match &s.view {
+                Some(pages) => {
+                    // The colours of the file, also in the dark appearance.
+                    let unshown = pages.iter().map(|p| p.unshown.clone()).collect();
+                    let pages: Vec<_> = pages.iter().map(|p| p.page.clone()).collect();
+                    let paper = print::Paper::viewed(&pages, s.page, title);
+                    paper.map(|paper| paper.leaving_out(unshown))
+                }
+                None => print::Paper::new(&s.session, s.page, title),
+            };
+            (paper, suggested)
+        };
+        match paper {
+            Ok(paper) => print::open(&w, paper, suggested, Default::default()),
+            Err(error) => {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "the drawing could not be laid out for printing"
+                );
+                w.set_error(
+                    if w.get_rtl() {
+                        "تعذّرت طباعة هذا المخطط."
+                    } else {
+                        "Could not print this diagram."
+                    }
+                    .into(),
+                );
+            }
+        }
+    });
+}
+
 /// Show the whole address and ask, for a link that is not in the drawing. A
 /// question the window already asks comes first. Either way it comes forward.
 pub(crate) fn ask_to_open(ui: &EditorWindow, url: &str) {
-    let busy = ui.get_dialog_open()
+    let busy = ui.global::<crate::PrintState>().get_open()
+        || ui.get_dialog_open()
         || ui.get_confirm_close()
         || ui.get_asking()
         || ui.get_update_installing()
@@ -2275,20 +2349,7 @@ fn editor_internal(
     custom_updater: Option<CustomUpdater>,
 ) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
-    rosoom_render::FontRegistry::default().register(
-        "Alexandria",
-        700,
-        false,
-        include_bytes!("../fonts/Alexandria-Bold.ttf"),
-        0,
-    )?;
-    rosoom_render::FontRegistry::default().register(
-        "Alexandria",
-        400,
-        false,
-        include_bytes!(concat!(env!("KIT_FONTS"), "/Alexandria-UI.ttf")),
-        0,
-    )?;
+    fonts::use_fonts()?;
     install_chrome(&ui);
     crate::shared::install(&ui);
     ui.set_kubernetes_license(include_str!("../../packaging/KUBERNETES-LICENSE.txt").into());
@@ -2336,6 +2397,7 @@ fn editor_internal(
     let installing = Arc::new(AtomicBool::new(false));
     let guards = {
         let (file, unsaved, dragging) = (state.clone(), state.clone(), state.clone());
+        let window = ui.as_weak();
         crate::update::HostGuards {
             current_file: Box::new(move || file.borrow().current_file.clone()),
             has_unsaved_changes: Box::new(move || {
@@ -2345,7 +2407,10 @@ fn editor_internal(
                     || s.cursor.typing.is_some()
                     || s.crop_is_new()
             }),
-            is_dragging: Box::new(move || dragging.borrow().cursor.drag.is_some()),
+            is_busy: Box::new(move || {
+                let printing = window.upgrade().is_some_and(|ui| print_window::busy(&ui));
+                printing || dragging.borrow().cursor.drag.is_some()
+            }),
         }
     };
     let update_handle = match custom_updater {
@@ -2392,7 +2457,13 @@ fn editor_internal(
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
                 // A window that agreed to an update has nothing left to save.
-                let saved = is_update_installing(&installing_close, &w) || w.invoke_flush();
+                let agreed = is_update_installing(&installing_close, &w);
+                // A job on its way to the printer: the print window asks first. So
+                // does the window that asks where to save the PDF.
+                if !agreed && (print_window::hold_close(&w) || print_window::busy(&w)) {
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+                let saved = agreed || w.invoke_flush();
                 if !saved || w.get_dirty() || state_close.borrow().session.is_dirty() {
                     w.invoke_ask_unsaved(false);
                     return slint::CloseRequestResponse::KeepWindowShown;
@@ -2689,6 +2760,18 @@ fn editor_internal(
         let installing_cmd = installing.clone();
         ui.on_command(move |cmd| {
             if let Some(w) = weak.upgrade() {
+                if w.get_view_only() && !is_update_installing(&installing_cmd, &w) {
+                    let s = &mut *state.borrow_mut();
+                    match cmd {
+                        Command::Find => s.open_find(&w),
+                        // The box around what was found goes.
+                        Command::Cancel if s.cursor.found.take().is_some() => {
+                            let _ = s.sync(&w);
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
                 if is_frozen(&installing_cmd, &w) {
                     tracing::debug!(?cmd, "blocked editor command: installing an update or view only");
                     return;
@@ -2739,6 +2822,57 @@ fn editor_internal(
             done.is_ok()
         });
     }
+    data::wire(&ui);
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_find(move |query| {
+            if let Some(w) = weak.upgrade() {
+                state.borrow().show_found(&w, &query);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
+        // A view-only drawing can be searched too.
+        ui.on_go_to(move |key| {
+            let Some(w) = weak.upgrade() else { return };
+            if is_update_installing(&installing, &w) {
+                return;
+            }
+            let s = &mut *state.borrow_mut();
+            w.set_error(Default::default());
+            // Nothing waits to be written in a view-only drawing.
+            let ready = if s.view.is_some() { Ok(()) } else { s.flush() };
+            if ready.and_then(|()| s.go_to(&w, &key)).is_err() {
+                let _ = s.sync(&w);
+                let text = if w.get_rtl() {
+                    "تعذّر الانتقال إلى هذه النتيجة."
+                } else {
+                    "Could not go to this result."
+                };
+                w.set_error(text.into());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
+        ui.on_apply_data(move || {
+            let Some(w) = weak.upgrade() else {
+                return false;
+            };
+            if is_frozen(&installing, &w) {
+                return false;
+            }
+            let done = state.borrow_mut().apply_data(&w);
+            w.set_data_problem(done.as_ref().err().cloned().unwrap_or_default().into());
+            done.is_ok()
+        });
+    }
     templates::wire(&ui, state.clone());
     shape_window::wire(&ui);
     bind!(on_place_shape, |s, w, key, drag, x, y| s.place_shape(
@@ -2761,6 +2895,7 @@ fn editor_internal(
     unsaved::wire(&ui, &state);
     wire_links(&ui, &state);
     let shared_catalog = catalog.clone();
+    wire_print(&ui, &state, &installing);
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(
             s.active()

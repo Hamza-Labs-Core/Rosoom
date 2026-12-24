@@ -44,7 +44,7 @@ impl Around {
         self.0.is_some()
     }
     pub(crate) fn vars(&self) -> &crate::placeholders::Vars {
-        static NONE: crate::placeholders::Vars = crate::placeholders::Vars::new();
+        static NONE: crate::placeholders::Vars = crate::placeholders::Vars::NONE;
         self.0.as_ref().map_or(&NONE, |around| &around.vars)
     }
     pub(crate) fn locked(&self) -> bool {
@@ -100,9 +100,22 @@ impl Around {
         }))))
     }
 
-    pub(crate) fn open(&self, pages: usize, out: &mut String) -> Result<()> {
+    /// Write what is before the pages, with `vars` if they were changed.
+    pub(crate) fn open(
+        &self,
+        pages: usize,
+        vars: Option<&crate::placeholders::Vars>,
+        out: &mut String,
+    ) -> Result<()> {
+        let json = vars.map(|v| v.json());
         let Some(around) = &self.0 else {
-            out.push_str("<mxfile host=\"Rosoom\">\n");
+            out.push_str("<mxfile host=\"Rosoom\"");
+            if let Some(json) = json.flatten() {
+                out.push_str(" vars=\"");
+                escape_xml_attr(&json, out);
+                out.push('"');
+            }
+            out.push_str(">\n");
             return Ok(());
         };
         // Parsed again only to set the number of pages, when the file says it.
@@ -112,6 +125,9 @@ impl Around {
         if doc.root_element().has_attribute("pages") {
             let count = pages.to_string();
             attribute(&mut edits, doc.root_element(), "pages", Some(&count));
+        }
+        if let Some(json) = json {
+            attribute(&mut edits, doc.root_element(), "vars", json.as_deref());
         }
         out.push_str(&around.above);
         out.push_str(&apply(&around.open, edits)?);
@@ -135,7 +151,8 @@ impl Around {
 struct Source {
     /// What stands beside the diagram inside its page.
     beside: String,
-    fields: Option<crate::placeholders::Fields>,
+    kin: Option<crate::placeholders::Kin>,
+    links: HashMap<String, String>,
     model: String,
     diagram_attrs: String,
     compressed: Option<String>,
@@ -181,11 +198,94 @@ fn container<'a, 'b>(c: Node<'a, 'b>) -> Node<'a, 'b> {
         .filter(|p| matches!(p.tag_name().name(), "object" | "UserObject"))
         .unwrap_or(c)
 }
+fn cell_id<'a>(c: Node<'a, '_>) -> Option<&'a str> {
+    c.attribute("id").or_else(|| container(c).attribute("id"))
+}
+/// The label of a cell of the writer.
+fn label<'a>(c: Node<'a, '_>) -> Option<&'a str> {
+    let around = container(c);
+    let name = if around == c { "value" } else { "label" };
+    around.attribute(name)
+}
 fn cell_map<'a>(doc: &'a Document<'a>) -> HashMap<&'a str, Node<'a, 'a>> {
     doc.descendants()
         .filter(|n| n.has_tag_name("mxCell"))
-        .filter_map(|n| Some((n.attribute("id")?, n)))
+        .filter_map(|n| Some((cell_id(n)?, n)))
         .collect()
+}
+/// The names and values that the writer put around a cell.
+fn held<'a>(c: Node<'a, '_>) -> Vec<(&'a str, &'a str)> {
+    let around = container(c);
+    if around == c {
+        return Vec::new();
+    }
+    let all = around.attributes().map(|a| (a.name(), a.value()));
+    all.filter(|(name, _)| !matches!(*name, "id" | "label"))
+        .collect()
+}
+/// Change the names and values around a cell, and the label with them. A cell
+/// that had none gets an element around it, as draw.io writes it.
+fn update_data(changes: &mut Edits, cell: Node, old: Node, new: Node) {
+    let relabelled = label(old) != label(new);
+    let around = container(cell);
+    let (was, now) = (held(old), held(new));
+    if around == cell && !now.is_empty() {
+        let source = cell.document().input_text();
+        let mut open = String::from("<object label=\"");
+        if relabelled {
+            escape_xml_attr(label(new).unwrap_or_default(), &mut open);
+        } else if let Some(value) = cell.attribute_node("value") {
+            // As it was, unless a quote in it would end it here.
+            match &source[value.range_value()] {
+                raw if raw.contains('"') => escape_xml_attr(value.value(), &mut open),
+                raw => open.push_str(raw),
+            }
+        }
+        open.push('"');
+        for (name, value) in now {
+            open.push_str(&format!(" {name}=\""));
+            escape_xml_attr(value, &mut open);
+            open.push('"');
+        }
+        if let Some(id) = cell.attribute_node("id") {
+            open.push(' ');
+            open.push_str(&source[id.range()]);
+        }
+        open.push('>');
+        let range = cell.range();
+        changes.push((range.start..range.start, open));
+        attribute(changes, cell, "id", None);
+        attribute(changes, cell, "value", None);
+        changes.push((range.end..range.end, "</object>".into()));
+        return;
+    }
+    if relabelled {
+        if around != cell && !cell.has_attribute("value") {
+            attribute(changes, around, "label", label(new));
+        } else {
+            attribute(changes, cell, "value", label(new));
+        }
+    }
+    if was == now {
+        return;
+    }
+    let find = |all: &[(&str, &str)], name: &str| all.iter().any(|(n, _)| *n == name);
+    for (name, _) in was.iter().filter(|(name, _)| !find(&now, name)) {
+        attribute(changes, around, name, None);
+    }
+    // A new one goes after the one before it, so that the list keeps its order.
+    let mut place = around.range().start + 1 + around.tag_name().name().len();
+    for (name, value) in now {
+        if let Some(there) = around.attribute_node(name) {
+            attribute(changes, around, name, Some(value));
+            place = there.range().end;
+        } else {
+            let mut added = format!(" {name}=\"");
+            escape_xml_attr(value, &mut added);
+            added.push('"');
+            changes.push((place..place, added));
+        }
+    }
 }
 fn style_parts(style: &str) -> BTreeMap<&str, &str> {
     style
@@ -196,7 +296,7 @@ fn style_parts(style: &str) -> BTreeMap<&str, &str> {
 fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
     let moved = |end: &str| old.attribute(end) != new.attribute(end);
     if old.attribute("style") == new.attribute("style")
-        && old.attribute("value") == new.attribute("value")
+        && label(old) == label(new)
         && !moved("source")
         && !moved("target")
     {
@@ -216,7 +316,7 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
     {
         attribute(changes, cell, "locked", v);
     }
-    if old.attribute("value") != new.attribute("value")
+    if label(old) != label(new)
         && style_parts(input).get("html") == Some(&"1")
         && b.get("html") != Some(&"1")
     {
@@ -410,8 +510,12 @@ fn append_children(changes: &mut Edits, n: Node, xml: &str) -> Result<()> {
     Ok(())
 }
 impl Origin {
-    pub(crate) fn fields(&self) -> Option<&crate::placeholders::Fields> {
-        self.0.as_ref()?.fields.as_ref()
+    pub(crate) fn kin(&self) -> Option<&crate::placeholders::Kin> {
+        self.0.as_ref()?.kin.as_ref()
+    }
+    /// The links of its cells, by the names of the cells in the editor.
+    pub(crate) fn links(&self) -> Option<&HashMap<String, String>> {
+        Some(&self.0.as_ref()?.links)
     }
     pub(crate) fn contains_node(&self, id: u64) -> bool {
         self.0
@@ -439,7 +543,10 @@ impl Origin {
             .collect();
         Self(Some(Arc::new(Source {
             beside,
-            fields: crate::placeholders::Fields::capture(model, |cell, _| {
+            kin: crate::placeholders::Kin::capture(model, |cell| {
+                keys.get(&(cell.range().start - model.range().start))
+            }),
+            links: crate::edit::links::capture(model, |cell| {
                 let at = cell.range().start - model.range().start;
                 keys.get(&at).cloned()
             }),
@@ -533,7 +640,7 @@ impl Source {
         }
         let mut pending = Vec::new();
         for cell in current.descendants().filter(|n| n.has_tag_name("mxCell")) {
-            let key = cell.attribute("id").context("missing generated id")?;
+            let key = cell_id(cell).context("missing generated id")?;
             if old.contains_key(key) {
                 continue;
             }
@@ -603,17 +710,10 @@ impl Source {
                 changes.push((container(c).range(), String::new()));
                 continue;
             };
-            if raw(a) == raw(b) {
+            if raw(container(a)) == raw(container(b)) {
                 continue;
             }
-            if a.attribute("value") != b.attribute("value") {
-                let wrapper = container(c);
-                if wrapper != c && !c.has_attribute("value") {
-                    attribute(&mut changes, wrapper, "label", b.attribute("value"));
-                } else {
-                    attribute(&mut changes, c, "value", b.attribute("value"));
-                }
-            }
+            update_data(&mut changes, c, a, b);
             for name in ["visible", "collapsed", "source", "target", "parent"] {
                 if a.attribute(name) != b.attribute(name) {
                     let v = b.attribute(name).map(|v| {
@@ -634,12 +734,27 @@ impl Source {
         let mut added = String::new();
         for cell in pending {
             let mut edits = vec![];
-            for key in ["id", "parent", "source", "target"] {
-                if let Some(id) = cell.attribute(key).and_then(|id| ids.get(id)) {
-                    attribute(&mut edits, cell, key, Some(id));
+            for (node, key) in [
+                (container(cell), "id"),
+                (cell, "parent"),
+                (cell, "source"),
+                (cell, "target"),
+            ] {
+                if let Some(id) = node.attribute(key).and_then(|id| ids.get(id)) {
+                    attribute(&mut edits, node, key, Some(id));
                 }
             }
-            added.push_str(&relative_edits(cell, edits)?);
+            added.push_str(&relative_edits(container(cell), edits)?);
+        }
+        if let (Some(&a), Some(&b)) = (old.get("0"), new.get("0"))
+            && held(a) != held(b)
+        {
+            if let Some(cell) = crate::placeholders::page_cell(root) {
+                update_data(&mut changes, cell, a, b);
+            } else {
+                // The layers stand in a cell that the file leaves out.
+                added.push_str(raw(container(b)));
+            }
         }
         append_children(
             &mut changes,
@@ -698,7 +813,7 @@ fn places<'a>(doc: &'a Document<'a>) -> Vec<Place<'a>> {
         .filter(|n| n.has_tag_name("mxCell"))
         .filter_map(|n| {
             Some(Place {
-                id: n.attribute("id")?,
+                id: cell_id(n)?,
                 parent: n.attribute("parent")?,
                 line: n.attribute("edge") == Some("1"),
                 ends: ["source", "target"].map(|end| n.attribute(end)),
