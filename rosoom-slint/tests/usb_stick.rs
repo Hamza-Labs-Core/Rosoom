@@ -54,12 +54,6 @@ fn a_diagram_is_saved_and_exported() {
     }
     let all = ["copy.drawio", "copy.png", "copy.svg", "diagram.drawio"];
     assert_eq!(names(&folder), all);
-    if cfg!(target_os = "macos") && std::env::var_os("STICK_DIR").is_some() {
-        // Saving over a file there needs the Maktab Kit after 0.9.35. Remove
-        // this with it.
-        fs::remove_dir_all(folder).unwrap();
-        return;
-    }
     // Ctrl+S goes on in the new file.
     let first = fs::read(&file).unwrap();
     ui.invoke_insert(0);
