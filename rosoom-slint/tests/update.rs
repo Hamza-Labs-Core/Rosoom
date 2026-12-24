@@ -178,10 +178,12 @@ fn click(window: &slint::Window, label: &str) {
 }
 
 /// Click a button of the question about unsaved changes. It takes no click in
-/// the first half second.
+/// the first half second. Nothing is drawn here, so it only appears, and that
+/// time only begins, when something looks for it.
 #[track_caller]
 fn answer(window: &slint::Window, label: &str) {
     pump();
+    assert!(find(window, label).is_some(), "no answer {label:?}");
     let shown = Instant::now();
     wait_until(Duration::from_secs(5), || {
         shown.elapsed() > Duration::from_millis(600)
@@ -1597,7 +1599,11 @@ fn invalid_numeric_ime_input_stays_unsaved_across_repeated_update_clicks() {
         wait_until(Duration::from_secs(5), || {
             ui.get_update_phase() == UpdatePhase::Blocked
         });
-        assert!(ui.get_error().contains("abc"), "{}", ui.get_error());
+        let said = ui.get_error();
+        assert!(
+            said.starts_with("Not saved.") && said.contains("abc"),
+            "{said}"
+        );
         assert!(ui.get_has_inline_focus(), "back in the field");
 
         // Attempt 2 (Retry): asks again without consuming the invalid draft!

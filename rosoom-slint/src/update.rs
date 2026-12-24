@@ -1095,8 +1095,10 @@ impl<W: UpdateHost> UpdateRuntime<W> {
             return;
         }
         // Half-typed text joins the diagram first. The name in a save dialog
-        // is no part of it.
-        let flushed = ui.flush_before_update() || ui.has_save_dialog();
+        // is no part of it. After the answer, what is still unsaved stays so:
+        // Save has already said which value it could not take.
+        let flushed =
+            !(asked_before && ui.is_dirty()) && (ui.flush_before_update() || ui.has_save_dialog());
         if flushed && !ui.is_dirty() && !(self.guards.has_unsaved_changes)() {
             self.agree_to_update();
         } else if asked_before {
