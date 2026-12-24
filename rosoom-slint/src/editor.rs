@@ -749,6 +749,8 @@ impl Editor {
                 left: sign.at.x,
                 top: sign.at.y,
                 size: sign.at.w,
+                beside: sign.room.0,
+                above: sign.room.1,
                 name: page
                     .nodes
                     .iter()

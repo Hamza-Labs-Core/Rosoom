@@ -31,6 +31,8 @@ pub struct FoldSign {
     pub id: u64,
     /// Its place on the page.
     pub at: Box2,
+    /// How far it is from the sides of its container, across and down.
+    pub room: (f32, f32),
     /// It can be unfolded: it is not locked.
     pub opens: bool,
 }
@@ -338,16 +340,39 @@ impl DiagramPage {
             return Vec::new();
         }
         let hidden = self.hidden();
-        self.nodes
-            .iter()
-            .filter(folded)
-            .filter(|n| !hidden.contains(&n.id) && !self.layers[n.layer].hidden)
-            .map(|n| FoldSign {
+        let seen = |n: &DiagramNode| !hidden.contains(&n.id) && !self.layers[n.layer].hidden;
+        // A shape in front of the sign covers it, as it does the title.
+        let covers = |n: &DiagramNode, at: Box2| {
+            let filled = n.fill.is_some_and(|c| c[3] > 0);
+            let b = rotated_aabb(n.bounds, n.rotation_deg);
+            (filled || n.picture.is_some() || n.cloud_style.is_some())
+                && seen(n)
+                && b.x < at.x + at.w
+                && at.x < b.x + b.w
+                && b.y < at.y + at.h
+                && at.y < b.y + b.h
+        };
+        let mut signs = Vec::new();
+        for (i, n) in self.nodes.iter().enumerate() {
+            if !folded(&n) || !seen(n) {
+                continue;
+            }
+            let at = n.fold_sign();
+            if self.nodes[i + 1..].iter().any(|n| covers(n, at)) {
+                continue;
+            }
+            let b = rotated_aabb(n.bounds, n.rotation_deg);
+            signs.push(FoldSign {
                 id: n.id,
-                at: n.fold_sign(),
+                at,
+                room: (
+                    (at.x - b.x).min(b.x + b.w - at.x - at.w).max(0.),
+                    (at.y - b.y).min(b.y + b.h - at.y - at.h).max(0.),
+                ),
                 opens: self.folding(n.id) == Some(true) && self.layers[n.layer].editable(),
-            })
-            .collect()
+            });
+        }
+        signs
     }
 
     /// Is this shape folded? None if it can't be.
@@ -649,9 +674,15 @@ impl DiagramNode {
                 && x + size <= b.x + b.w - 2.
                 && y + size <= b.y + b.h - 2.
         };
-        // The name fills it: beside the container.
-        let beside = (b.x - GAP - size, b.center().1 - size / 2.);
-        let (x, y) = places.into_iter().find(fits).unwrap_or(beside);
+        // The name fills it: over the end of the name, never over what is beside
+        // the container.
+        let end = if label_rtl(self.rtl, &self.label) {
+            b.x + 2.
+        } else {
+            b.x + b.w - 2. - size
+        };
+        let over = (end, b.center().1 - size / 2.);
+        let (x, y) = places.into_iter().find(fits).unwrap_or(over);
         let at = (x + size / 2., y + size / 2.);
         let (x, y) = if self.rotation_deg == 0. {
             at

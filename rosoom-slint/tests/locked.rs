@@ -273,6 +273,20 @@ fn a_folded_container_has_a_sign_that_opens_it() {
     }
 }
 
+/// Far out, the sign is too small to hit, and a click selects the container.
+#[test]
+fn a_tiny_sign_leaves_the_click_to_the_container() {
+    let hand = Hand::new(false);
+    hand.click(TITLE);
+    hand.with(&[Key::Control], Key::Home);
+    hand.click(A);
+    let sign = hand.0.get_fold_signs().row_data(0).unwrap();
+    hand.0.set_zoom(0.4);
+    hand.click((sign.left + sign.size / 2., sign.top + sign.size / 2.));
+    let s = hand.0.get_selection();
+    assert!(s.node && s.folded, "{}", hand.said());
+}
+
 /// Dark on light or light on dark, whatever is under the sign.
 #[test]
 fn the_sign_of_a_folded_container_is_easy_to_see() {

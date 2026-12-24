@@ -41,6 +41,7 @@ fn large_drawing() {
     linked_speed("LINKED", &kinds);
     linked_speed("ROUTED", &routed);
     moved_among_lanes();
+    folded_speed();
 
     let xml2k = make_flat_xml(2000);
     let mut open_v = vec![];
@@ -217,6 +218,55 @@ fn moved_among_lanes() {
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     println!("MOVED_LANES: {:016x}", result(&s));
     println!("SPEED_LANES: moveall3={ms:.2}");
+}
+
+/// Drawing 100 lines into 10 lanes among 600 other shapes, with the lanes open
+/// and folded. The name keeps it out of the comparison with older versions, some
+/// of which do not open such a file.
+fn folded_speed() {
+    let cell = |id: &str, parent: &str, more: &str, style: &str, [x, y, w, h]: [usize; 4]| {
+        format!(
+            r##"<mxCell id="{id}" value="{id}" style="{style}html=0;" vertex="1" parent="{parent}" {more}><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"##
+        )
+    };
+    for folded in [false, true] {
+        let mut cells = String::new();
+        let (more, high) = if folded {
+            (r#"collapsed="1""#, 30)
+        } else {
+            ("", 110)
+        };
+        for i in 0..600 {
+            let at = [40 + i % 30 * 100, 40 + i / 30 * 200, 60, 40];
+            cells += &cell(&format!("s{i}"), "1", "", "", at);
+        }
+        for i in 0..10 {
+            let at = [40 + i % 5 * 600, 100 + i / 5 * 2000, 500, high];
+            cells += &cell(&format!("lane{i}"), "1", more, "swimlane;startSize=30;", at);
+            for j in 0..10 {
+                let (id, from) = (format!("in{i}-{j}"), (i * 61 + j * 37) % 600);
+                let at = [5 + j * 49, 50, 40, 30];
+                cells += &cell(&id, &format!("lane{i}"), "", "", at);
+                cells += &format!(
+                    r##"<mxCell id="l{i}-{j}" style="edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;exitX=1;exitY=0.5;" edge="1" parent="1" source="s{from}" target="{id}"><mxGeometry relative="1" as="geometry"/></mxCell>"##
+                );
+            }
+        }
+        let xml = format!(
+            r##"<mxGraphModel pageWidth="3200" pageHeight="4200"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"##
+        );
+        let Ok(s) = DiagramSession::from_drawio(xml.as_bytes()) else {
+            println!("LANES_SPEED: folded={folded}, not opened by this version");
+            continue;
+        };
+        let mut times = vec![];
+        for _ in 0..15 {
+            let t = Instant::now();
+            let _ = s.pages()[0].lower().unwrap();
+            times.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        println!("LANES_SPEED: folded={folded}, draw_ms={:.2}", median(times));
+    }
 }
 
 /// 2,000 shapes with a connector from each to the next, in these styles.

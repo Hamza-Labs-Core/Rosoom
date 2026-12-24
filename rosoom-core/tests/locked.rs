@@ -787,6 +787,11 @@ fn a_folded_container_has_a_sign() {
             "swimlane;startSize=30;",
             [40, 40, 300, 30],
         ),
+        // Below, a shape lies over the title of this one, and an empty one over
+        // the first.
+        shape("under", "1", more, "swimlane;", [400, 300, 100, 23]),
+        shape("note", "1", "", "", [390, 290, 130, 40]),
+        shape("ring", "1", "", "fillColor=none;", [30, 30, 320, 50]),
         // The name fills the short side, so the sign goes beside the title.
         shape("a long name", "1", more, LANE, [40, 100, 600, 60]),
         shape(
@@ -810,24 +815,31 @@ fn a_folded_container_has_a_sign() {
     let signs = page.fold_signs();
     let of = |label: &str| signs.iter().find(|sign| sign.id == id(&s, label));
     assert_eq!(signs.len(), 4);
-    assert!(of("open").is_none() && of("in it").is_none());
+    assert!(of("open").is_none() && of("in it").is_none() && of("under").is_none());
     let top = of("top").unwrap();
     // Before the name, which is in the middle.
     assert!(top.opens && top.at.x > 40. && top.at.x + top.at.w < 190.);
     assert!(top.at.y > 40. && top.at.y + top.at.h < 70.);
+    assert!((top.room.1 - 8.).abs() < 0.01);
     let long = of("a long name").unwrap().at;
     assert!(long.x > 70. && long.x < 80., "{long:?}");
     assert!(long.y > 100. && long.y + long.h < 160., "{long:?}");
-    let outside = of("a name too long").unwrap().at;
-    assert!(
-        outside.x > 100. && outside.x + outside.w < 140.,
-        "{outside:?}"
-    );
+    let inside = of("a name too long").unwrap().at;
+    assert!(inside.x > 140. && inside.x + inside.w < 180., "{inside:?}");
     assert!(!of("fixed").unwrap().opens);
     // It is no part of the drawing.
     assert_eq!(
         seen(&s),
-        ["a long name", "a name too long", "fixed", "open", "top"]
+        [
+            "a long name",
+            "a name too long",
+            "fixed",
+            "note",
+            "open",
+            "ring",
+            "top",
+            "under"
+        ]
     );
 }
 
@@ -877,8 +889,9 @@ fn a_line_meets_a_folded_shape_straight_on_every_side() {
     let mut wrong = Vec::new();
     for (style, pool, b) in containers {
         for (place, facing) in [("above", 3), ("right", 4), ("below", 1), ("left", 2)] {
-            // Over the middle, over another part of the side, and beside it.
-            for part in [0.5, 0.25, 0.8, -0.4] {
+            // Over the middle, over another part of the side, beside it, and level
+            // with a corner.
+            for part in [0.5, 0.25, 0.8, -0.4, 0.] {
                 for (side, port) in sides.iter().enumerate() {
                     for (n, (look, first, last)) in heads.into_iter().enumerate() {
                         for turned in [false, true] {
@@ -1009,6 +1022,29 @@ fn check_line(
         check(middle, "not from the middle of the step");
     }
     wrong
+}
+
+/// With a shape close to where the line leaves, it goes around that all the same.
+#[test]
+fn a_line_to_a_folded_shape_goes_around_what_is_close() {
+    let s = open(&file(&[
+        shape("lane", "1", r#"collapsed="1""#, "swimlane;startSize=30;", [500, 315, 300, 30]),
+        shape("inside", "lane", "", "", [40, 40, 80, 40]),
+        shape("step", "1", "", "", [40, 300, 100, 60]),
+        shape("near", "1", "", "", [152, 270, 60, 120]),
+        r#"<mxCell id="line" style="edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;endArrow=block;exitX=1;exitY=0.5;" edge="1" parent="1" source="step" target="inside"><mxGeometry relative="1" as="geometry"/></mxCell>"#.into(),
+    ]));
+    let wrong = check_line(&s, false, (0., 18.), false, "close");
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let points = corners(&s);
+    let b = node(&s, "near").bounds;
+    let through = points.windows(2).any(|w| {
+        w[0].0.min(w[1].0) < b.x + b.w
+            && w[0].0.max(w[1].0) > b.x
+            && w[0].1.min(w[1].1) < b.y + b.h
+            && w[0].1.max(w[1].1) > b.y
+    });
+    assert!(!through, "{points:?}");
 }
 
 /// Bends that somebody made stay, as in draw.io, also with an old mark of

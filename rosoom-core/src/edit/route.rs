@@ -227,6 +227,8 @@ struct Exit {
     slides: bool,
     /// The least length of the leg at this end when the line has bends.
     far: f32,
+    /// How far a longer search goes out before the first bend.
+    stub: f32,
     /// No leg may be shorter than that, or shorter than `LEG` between bends.
     strict: bool,
 }
@@ -239,6 +241,7 @@ impl Exit {
                 body: None,
                 slides: false,
                 far: LEG,
+                stub: STUB,
                 strict: false,
             });
         };
@@ -254,6 +257,7 @@ impl Exit {
                 body,
                 slides: site.border.is_box() && site.turn.abs() < 0.01,
                 far: LEG,
+                stub: STUB,
                 strict: false,
             });
         }
@@ -265,6 +269,7 @@ impl Exit {
             body: body.filter(|_| dir.is_some()),
             slides: false,
             far: LEG,
+            stub: STUB,
             strict: false,
         })
     }
@@ -312,6 +317,7 @@ impl Exit {
             body: Some(b),
             slides: false,
             far: LEG,
+            stub: STUB,
             strict: true,
         }
     }
@@ -435,7 +441,9 @@ fn simple(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
             return;
         }
         let n = path.len();
-        let far = if n == 2 { [0.; 2] } else { far };
+        // A straight line to a folded shape goes into its side, not along it.
+        let least = if strict { 1. } else { 0. };
+        let far = if n == 2 { [least; 2] } else { far };
         let price = cost(&path);
         if best.as_ref().is_none_or(|(c, _)| price < c - 0.5)
             && leaves_well(path[0], path[1], dirs[0], far[0])
@@ -521,10 +529,7 @@ fn simple(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
 /// The shortest route with few bends on the lines beside the shapes in the way.
 fn search(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
     let stub = |i: usize, (p, dir): (Point, Option<PortDir>)| match dir {
-        Some(d) => {
-            let far = ends[i].far.max(STUB);
-            outward_stub_point(p, d, ends[i].body, ends[1 - i].body, far)
-        }
+        Some(d) => outward_stub_point(p, d, ends[i].body, ends[1 - i].body, ends[i].stub),
         None => p,
     };
     let (mut xs, mut ys) = (Vec::new(), Vec::new());
@@ -535,7 +540,7 @@ fn search(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
             ys.push(p.1);
         }
         if let Some(b) = end.body {
-            let b = grown(b, end.far.max(STUB));
+            let b = grown(b, end.stub);
             xs.extend([b.x, b.x + b.w]);
             ys.extend([b.y, b.y + b.h]);
         }
@@ -693,7 +698,9 @@ fn around_walls(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
 /// that, so then each pair of places is tried.
 fn roomy_route(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
     let fits = |path: &Vec<Point>| roomy(path, ends) && clean(path, ends, walls);
-    if let Some(path) = around_walls(ends, walls).filter(fits) {
+    // Without any route, no pair has one either.
+    let path = around_walls(ends, walls)?;
+    if fits(&path) {
         return Some(path);
     }
     let only = |e: &Exit, place| Exit {
@@ -701,12 +708,17 @@ fn roomy_route(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
         body: e.body,
         slides: false,
         far: e.far,
+        stub: e.stub,
         strict: e.strict,
     };
     let mut best: Option<Vec<Point>> = None;
     for a in &ends[0].from {
-        let a = only(ends[0], *a);
         for b in &ends[1].from {
+            let apart = (a.0.0 - b.0.0).abs() + (a.0.1 - b.0.1).abs();
+            if best.as_ref().is_some_and(|path| cost(path) <= apart) {
+                continue;
+            }
+            let a = only(ends[0], *a);
             let path = around_walls([&a, &only(ends[1], *b)], walls).filter(fits);
             if let Some(path) = path
                 && best.as_ref().is_none_or(|b| cost(&path) < cost(b) - 0.5)
@@ -716,6 +728,23 @@ fn roomy_route(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
         }
     }
     best
+}
+
+/// `roomy_route` to a folded shape. With `level`, a straight line also counts
+/// that does not leave from the middle of the other shape.
+fn folded_route(exits: &mut [Exit; 2], level: bool, walls: &[Box2]) -> Option<Vec<Point>> {
+    let path = roomy_route([&exits[0], &exits[1]], walls);
+    if !level || path.as_ref().is_some_and(|path| path.len() == 2) {
+        return path;
+    }
+    for e in exits.iter_mut() {
+        e.slides = true;
+    }
+    let straight = simple([&exits[0], &exits[1]], walls).filter(|path| path.len() == 2);
+    for e in exits.iter_mut() {
+        e.slides = false;
+    }
+    straight.or(path)
 }
 
 /// A level or upright line that a lane, a pool or another container draws.
@@ -1303,38 +1332,35 @@ impl<'a> Scene<'a> {
                 .any(|e| e.strict && e.body.is_some_and(|b| b.contains(x, y)))
         });
         let named: Vec<Box2> = shapes.iter().chain(&names).copied().collect();
-        for walls in [&named[..], &shapes[..], &[]] {
-            let mut path = roomy_route([&exits[0], &exits[1]], walls);
-            if slides[0] && slides[1] && path.as_ref().is_none_or(|p| p.len() > 2) {
-                // Straight, though not from the middle of the other shape.
-                for e in &mut exits {
-                    e.slides = true;
-                }
-                let level = simple([&exits[0], &exits[1]], walls).filter(|path| path.len() == 2);
-                for e in &mut exits {
-                    e.slides = false;
-                }
-                path = level.or(path);
-            }
-            if let Some(path) = path {
-                return Some(self.off_borders(edge, [&exits[0], &exits[1]], walls, path));
-            }
+        let mut around = vec![&shapes[..]];
+        if !names.is_empty() {
+            around.insert(0, &named);
         }
-        // Too close for that: straight, if it can be. Or else the end at the
-        // other shape has less room.
-        for e in &mut exits {
-            e.strict = false;
-        }
-        let ends = [&exits[0], &exits[1]];
-        if let Some(path) = simple(ends, &[]).filter(|path| path.len() == 2) {
+        let level = slides[0] && slides[1];
+        // Full room, then less at the other shape, then less at both.
+        let eased = [0, 1].map(|i| if folded[i] { far[i] } else { LEG });
+        let steps = [far, eased, [LEG; 2]];
+        let mut find = |step: usize, walls: &[Box2]| {
+            for (exit, far) in exits.iter_mut().zip(steps[step]) {
+                exit.far = far;
+                exit.stub = if step == 0 { far.max(STUB) } else { far };
+            }
+            let path = folded_route(&mut exits, level, walls)?;
+            Some(self.off_borders(edge, [&exits[0], &exits[1]], walls, path))
+        };
+        if let Some(path) = around.iter().find_map(|walls| find(0, walls)) {
             return Some(path);
         }
-        for (exit, folded) in exits.iter_mut().zip(folded) {
-            if !folded {
-                exit.far = LEG;
-            }
+        // Close to each other, straight is best, with a short line.
+        let short = |path: &Vec<Point>| path.len() == 2;
+        if let Some(path) = find(2, &shapes).filter(short) {
+            return Some(path);
         }
-        roomy_route([&exits[0], &exits[1]], &[])
+        let less = [1, 2];
+        less.into_iter()
+            .find_map(|step| around.iter().find_map(|walls| find(step, walls)))
+            // Something is in the way of all of them.
+            .or_else(|| (0..steps.len()).find_map(|step| find(step, &[])))
     }
 
     /// Does the drawn line of a connector run through a shape that moved here?

@@ -34,8 +34,9 @@ export struct Measure { left: float, top: float, length: float, down: bool }
 export struct PointView { x: float, y: float, length: float, angle: float }
 // A line on the page, and the box around it.
 export struct LineView { commands: string, box: BoxView }
-// The sign of a folded container, in page units.
-export struct FoldView { left: float, top: float, size: float, name: string, opens: bool }
+// The sign of a folded container, in page units, and how far its container goes
+// beside and above it.
+export struct FoldView { left: float, top: float, size: float, beside: float, above: float, name: string, opens: bool }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
     // Which label of which shape or connector it is, and on which page.
@@ -2398,7 +2399,7 @@ export component EditorWindow inherits Window {
                             for mark[i] in root.fold-signs: Rectangle {
                                 property <length> unit: root.scale * 1px;
                                 property <length> stroke: max(1px,1.25 * self.unit);
-                                property <bool> open: mark.opens && !root.connecting && !root.cropping && !root.update-installing;
+                                property <bool> open: mark.opens && !root.view-only && !root.connecting && !root.cropping && !root.update-installing;
                                 x: sheet.x + mark.left * self.unit; y: sheet.y + mark.top * self.unit;
                                 width: mark.size * self.unit; height: self.width; border-radius: 2 * self.unit;
                                 background: Tokens.popover; border-width: self.stroke; border-color: Tokens.ink;
@@ -2408,9 +2409,12 @@ export component EditorWindow inherits Window {
                                 Rectangle { width: parent.width * 0.5; height: parent.stroke; background: Tokens.ink; }
                                 Rectangle { width: parent.stroke; height: parent.height * 0.5; background: Tokens.ink; }
                                 sign-area := TouchArea {
-                                    width: max(20px,parent.width); height: self.width;
-                                    enabled: parent.open; mouse-cursor: MouseCursor.pointer;
-                                    clicked => { keys.focus(); root.unfold(i); }
+                                    // Easier to hit than it looks, but never beyond the container.
+                                    width: parent.width + 2 * min(mark.beside * parent.unit,max(0px,(20px - parent.width) / 2));
+                                    height: parent.height + 2 * min(mark.above * parent.unit,max(0px,(20px - parent.height) / 2));
+                                    // Too small to hit, it leaves the click to the container.
+                                    enabled: parent.open && parent.width >= 8px; mouse-cursor: MouseCursor.pointer;
+                                    clicked => { TooltipState.hide(); keys.focus(); root.unfold(i); }
                                 }
                                 Tooltip { width: 100%; height: 100%; text: Tokens.rtl ? "توسيع" : "Unfold"; hovered: sign-area.has-hover; }
                             }
