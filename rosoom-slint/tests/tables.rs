@@ -222,9 +222,11 @@ fn a_row_dragged_with_alt_leaves_a_copy_behind() {
     let hand = Hand::new(false);
     let (first, third) = (hand.cell(0, 1), hand.cell(2, 1));
     hand.click(first);
-    hand.0.set_duplicate_drag(true);
+    let alt: SharedString = Key::Alt.into();
+    let window = hand.0.window();
+    window.dispatch_event(WindowEvent::KeyPressed { text: alt.clone() });
     hand.drag(first, (third.0, third.1 + 4.));
-    hand.0.set_duplicate_drag(false);
+    window.dispatch_event(WindowEvent::KeyReleased { text: alt });
     assert_eq!(hand.0.get_error(), "");
     let rows = hand.rows();
     assert_eq!(rows.len(), 4, "{rows:?}");
