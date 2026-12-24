@@ -500,6 +500,21 @@ export component TitleBar inherits Rectangle {
                     palette.close();
                     return accept;
                 }
+                // The window does not see the keys of this list, so Help and
+                // Settings have theirs here as well.
+                if MaktabHelp.ready && e.text == Key.F1 {
+                    if !e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta {
+                        palette.close();
+                        MaktabHelp.open("");
+                    }
+                    return accept;
+                }
+                if MaktabSettings.ready && e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift
+                    && (e.text == "," || e.text == "،" || e.text == "و") {
+                    palette.close();
+                    MaktabSettings.open();
+                    return accept;
+                }
                 if e.text == Key.DownArrow {
                     root.chosen = min(root.results.length - 1, root.chosen + 1);
                     self.reveal();

@@ -2,14 +2,14 @@
 // The chrome (title bar, tokens, UI font, window behaviour) comes from
 // Maktab-Kit. Diagram labels are drawn by rosoom-render with their own fonts.
 import {
-    IconShape, ChromeKeys, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
+    IconShape, ResizeFrame, PaletteItem, Accents, TooltipLayer, TooltipState, IconButton, IconLabelButton,
     StateIcon, StateKind, AppIcons, EditIcons, FormatIcons, InsertIcons, NavIcons,
     KitText, UpdateBanner, UpdatePhase, SaveDialog, SaveQuestion,
     MaktabSettings, SettingsWindow, PageView, PageSample,
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
-import { Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps } from "controls.slint";
+import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps }
@@ -103,6 +103,11 @@ component Inspector inherits Rectangle {
     callback commit() -> bool;
     callback paint(Field,color);
     callback command(Command);
+    /// The label (1) or its second line (2) began or ended to be written.
+    callback writes(int,bool);
+    public function take-focus(field: int) {
+        if field == 2 { subtitle-entry.take-focus(); } else { label-entry.take-focus(); }
+    }
     out property <bool> has-composition: label-entry.has-composition || subtitle-entry.has-composition
         || (!root.item.edge && (x-entry.has-composition || y-entry.has-composition || w-entry.has-composition || h-entry.has-composition || rot-entry.has-composition))
         || outline-entry.has-composition || radius-entry.has-composition || (!root.item.text-box && weight-entry.has-composition)
@@ -227,12 +232,14 @@ component Inspector inherits Rectangle {
                     enabled: !root.frozen && (root.item.node || root.item.edge);
                     read-only: root.frozen;
                     submit(v) => { if !root.frozen { root.edit(root.item.headline ? Field.title : Field.label,v); } }
+                    changed input-has-focus => { root.writes(1,self.input-has-focus); }
                 }
                 subtitle-entry := Entry {
                     live:true; visible:root.item.headline; height:self.visible ? 32px : 0px;
                     label:Tokens.rtl ? "سطر ثانٍ" : "Subtitle"; value:root.item.subtitle; rtl:root.item.rtl;
                     enabled:self.visible && !root.frozen; read-only:root.frozen;
                     submit(v) => { if !root.frozen { root.edit(Field.subtitle,v); } }
+                    changed input-has-focus => { root.writes(2,self.input-has-focus); }
                 }
                 Rectangle {
                     height: 28px; background: Look.field; border-radius: 6px;
@@ -690,16 +697,29 @@ export component EditorWindow inherits Window {
         root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
-        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false;
+        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.writing = 0;
         actions-menu.close(); root.duplicate-drag = false;
         root.paste-x = root.doc-width / 2; root.paste-y = root.doc-height / 2;
         root.fit();
         root.focus-editor();
     }
+    /// False while another window has the keyboard.
+    in property <bool> window-active: true;
+    /// The label that is being written: 1 and 2 are fields of the inspector, 3
+    /// is on the drawing. It stays so behind a question and another window.
+    private property <int> writing;
+    private property <int> write-again;
+    function wrote(field:int,focused:bool) {
+        if focused { root.writing = field; }
+        else if root.writing == field && root.window-active && !root.asking { root.writing = 0; }
+    }
     function close-link(open:bool) {
         let url = root.link-prompt;
         root.link-prompt = "";
-        root.focus-editor();
+        // Back to the label, so that the next letter goes on with it.
+        if root.writing == 3 && root.typing-open { root.write-again += 1; }
+        else if (root.writing == 1 || root.writing == 2) && root.inspector-shown { inspector.take-focus(root.writing); }
+        else { root.focus-editor(); }
         if open {root.open-link(url);}
     }
     callback search-templates(string,int);
@@ -1335,6 +1355,11 @@ export component EditorWindow inherits Window {
                 horizontal-alignment: Tokens.rtl ? right : left;
                 color: Tokens.ink;
             }
+            Text {
+                text: Tokens.rtl ? "أيقونات من Tabler Icons · رخصة MIT" : "Icons from Tabler Icons · MIT License";
+                horizontal-alignment: Tokens.rtl ? right : left;
+                color: Tokens.ink;
+            }
             TextEdit {
                 accessible-label: "Kubernetes · Apache 2.0";
                 text: root.kubernetes-license;
@@ -1360,7 +1385,7 @@ export component EditorWindow inherits Window {
         }
     }
     // Ctrl+K opens the command field from anywhere in the window.
-    ChromeKeys {
+    WindowKeys {
         open-palette => { root.open-palette(); }
         window-keys := FocusScope {
             focus-on-click: false;
@@ -1946,6 +1971,7 @@ export component EditorWindow inherits Window {
                             edit(f,v) => { root.edit(f,v); }
                             stage-edit(f,v) => { root.stage-edit(f,v); }
                             commit => { return root.flush(); }
+                            writes(field,focused) => { root.wrote(field,focused); }
                             paint(f,c) => { root.paint(f,c); }
                             command(c) => {
                                 root.command(c);
@@ -2246,7 +2272,9 @@ export component EditorWindow inherits Window {
                                     horizontal-alignment: center; vertical-alignment: center;
                                     accessible-label: root.rtl ? "تسمية الموصل" : "Connector label";
                                     text <=> root.typing-text;
-                                    init => { self.focus(); self.set-selection-offsets(root.typing-from,root.typing-to); }
+                                    init => { self.focus(); self.set-selection-offsets(root.typing-from,root.typing-to); root.writing = 3; }
+                                    property <int> again: root.write-again;
+                                    changed again => { self.focus(); }
                                     edited => { root.typed(self.text); }
                                     key-pressed(e) => {
                                         if e.text == Key.Return && !e.modifiers.shift {
@@ -2256,7 +2284,10 @@ export component EditorWindow inherits Window {
                                         }
                                         return reject;
                                     }
-                                    changed has-focus => { if !self.has-focus && root.typing-open { root.flush(); } }
+                                    changed has-focus => {
+                                        root.wrote(3,self.has-focus);
+                                        if root.writing != 3 && root.typing-open { root.flush(); }
+                                    }
                                 }
                             }
                             if root.cropping: Rectangle {
@@ -2580,6 +2611,7 @@ export component EditorWindow inherits Window {
                 }
             }
             if root.link-prompt != "": Rectangle {
+                init => {cancel-link.take-focus();}
                 background:Tokens.scrim;
                 TouchArea {}
                 Rectangle {
@@ -2601,7 +2633,7 @@ export component EditorWindow inherits Window {
                         }
                         HorizontalLayout {
                             alignment:root.rtl ? start : end; spacing:8px;
-                            Tool { ghost:true; label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-link(false);} }
+                            cancel-link := Tool { ghost:true; label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-link(false);} }
                             Tool { primary:true; label:root.rtl ? "فتح في المتصفح" : "Open in browser"; clicked => {root.close-link(true);} }
                         }
                     }

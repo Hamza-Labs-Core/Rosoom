@@ -677,11 +677,15 @@ impl Editor {
         if ui.get_page() != self.page as i32 || ui.get_layer() as usize >= page.layers.len() {
             ui.set_layer(0);
         }
-        ui.set_layers(model(page.layers.iter().map(|l| LayerView {
+        let layers = page.layers.iter().map(|l| LayerView {
             name: l.name.as_str().into(),
             hidden: l.hidden,
             locked: l.locked,
-        })));
+        });
+        // A new list would end the writing of a name in the old one.
+        if !ui.get_layers().iter().eq(layers.clone()) {
+            ui.set_layers(model(layers));
+        }
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);
         ui.set_edges(page.edges.len() as i32);

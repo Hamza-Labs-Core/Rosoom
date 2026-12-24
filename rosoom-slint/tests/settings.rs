@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Language, theme and white pages are one choice for all Maktab apps, and the
 //! first update from a version that kept them to itself hands them over.
-use i_slint_backend_testing::init_no_event_loop;
+use i_slint_backend_testing::{
+    AccessibleRole, ElementHandle, init_no_event_loop, mock_elapsed_time,
+};
 use maktab_kit::{
     settings,
     shared::{Choices, Language, Store, Theme},
 };
 use rosoom_slint::{
-    EditorWindow, HelpWindow, MaktabHelp, MaktabSettings, SettingsWindow, editor,
+    EditorWindow, Gesture, HelpWindow, MaktabHelp, MaktabSettings, SettingsWindow, editor,
     update::start_window,
 };
-use slint::{ComponentHandle, SharedString, platform::Key, platform::WindowEvent};
+use slint::{
+    ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString,
+    platform::{Key, PointerEventButton, WindowEvent},
+};
 use std::path::{Path, PathBuf};
 
 fn folder(name: &str) -> PathBuf {
@@ -137,6 +142,309 @@ fn keys_open_settings_and_help_and_help_asks_before_the_website() {
     assert_eq!(ask(), "");
 }
 
+/// Let what follows a change happen, as it does between two keys.
+fn settle() {
+    mock_elapsed_time(std::time::Duration::from_millis(1));
+}
+
+fn write(ui: &EditorWindow, text: &str) {
+    for letter in text.chars() {
+        keys(ui, &[letter.into()]);
+    }
+    settle();
+}
+
+fn press(ui: &EditorWindow, label: &str) {
+    let button = ElementHandle::find_by_accessible_label(ui, label)
+        .find(|e| e.accessible_role() != Some(AccessibleRole::None) && e.size().width > 0.)
+        .unwrap_or_else(|| panic!("no {label}"));
+    let (at, size) = (button.absolute_position(), button.size());
+    let position = LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    settle();
+}
+
+/// A window in English in which "Oder" is being written, with the cursor after
+/// the first letter: on a shape in the inspector, or on a connector.
+fn writing(connector: bool) -> EditorWindow {
+    // Once per thread, so that one test can open several windows.
+    thread_local!(static BACKEND: () = init_no_event_loop());
+    BACKEND.with(|()| ());
+    let file = connector.then(|| {
+        let line = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" style="html=1;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="100" y="200" as="sourcePoint"/><mxPoint x="500" y="200" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#;
+        let file = folder(&format!("line-{:?}", std::thread::current().id())).join("line.drawio");
+        std::fs::write(&file, line).unwrap();
+        file
+    });
+    let ui = editor(file.as_deref()).unwrap();
+    if let Some(file) = file {
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+    settings::change(ENGLISH);
+    ui.show().unwrap();
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    if connector {
+        ui.invoke_pointer(Gesture::Down, 300., 200., false);
+        ui.invoke_pointer(Gesture::Up, 300., 200., false);
+        assert!(ui.get_selection().edge);
+    } else {
+        ui.invoke_insert(0);
+        press(&ui, "Shape label");
+        keys(&ui, &[Key::Control.into(), "a".into()]);
+    }
+    write(&ui, "Oder");
+    assert_eq!(ui.get_typing_open(), connector);
+    for _ in 0..3 {
+        keys(&ui, &[Key::LeftArrow.into()]);
+    }
+    settle();
+    ui
+}
+
+/// The next letter goes on where the label was left.
+fn goes_on(ui: &EditorWindow, connector: bool, after: &str) {
+    settle();
+    write(ui, "r");
+    if connector {
+        assert!(ui.get_typing_open(), "{after}");
+        assert_eq!(ui.get_typing_text(), "Order", "{after}");
+        keys(ui, &[Key::Return.into()]);
+    }
+    assert_eq!(ui.get_selection().label, "Order", "{after}");
+}
+
+#[test]
+fn a_label_goes_on_after_the_question_about_the_website() {
+    for connector in [false, true] {
+        for answer in ["Escape", "Cancel", "Open in browser"] {
+            let ui = writing(connector);
+            let opened = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+            let seen = opened.clone();
+            ui.on_open_link(move |url| seen.borrow_mut().push(url));
+            keys(&ui, &[Key::F1.into()]);
+            let help = settings::window::<HelpWindow>().expect("F1 opens help");
+            // The help window has the keyboard now.
+            let active = |active| {
+                ui.set_window_active(active);
+                ui.window()
+                    .dispatch_event(WindowEvent::WindowActiveChanged(active));
+                settle();
+            };
+            active(false);
+            help.global::<MaktabHelp>().invoke_online();
+            active(true);
+            let address = ui.get_link_prompt();
+            assert!(!address.is_empty(), "the question shows");
+            // Its buttons have the keys, not the label behind it.
+            write(&ui, "x");
+            match answer {
+                "Escape" => keys(&ui, &[Key::Escape.into()]),
+                button => press(&ui, button),
+            }
+            assert_eq!(ui.get_link_prompt(), "", "{answer}");
+            goes_on(&ui, connector, answer);
+            let expected = if answer == "Open in browser" {
+                vec![address]
+            } else {
+                vec![]
+            };
+            assert_eq!(*opened.borrow(), expected, "{answer}");
+            help.hide().unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_space_answers_the_question_and_does_not_reach_the_label() {
+    let ui = writing(false);
+    ui.on_open_link(|_| panic!("Cancel has the keys first"));
+    ui.set_link_prompt("https://rosoom.hamzalabs.dev/".into());
+    settle();
+    keys(&ui, &[" ".into()]);
+    assert_eq!(ui.get_link_prompt(), "");
+    goes_on(&ui, false, "Space");
+}
+
+#[test]
+fn a_label_goes_on_after_settings_help_and_a_change_from_another_app() {
+    for connector in [false, true] {
+        let ui = writing(connector);
+        keys(&ui, &[Key::Control.into(), ",".into()]);
+        let window = settings::window::<SettingsWindow>().expect("Ctrl+, opens Settings");
+        assert!(window.window().is_visible());
+        window.hide().unwrap();
+        goes_on(&ui, connector, "Settings");
+
+        let ui = writing(connector);
+        keys(&ui, &[Key::F1.into()]);
+        let help = settings::window::<HelpWindow>().expect("F1 opens help");
+        assert!(help.window().is_visible());
+        help.hide().unwrap();
+        goes_on(&ui, connector, "Help");
+    }
+    for connector in [false, true] {
+        let changed = move || {
+            let dir = folder(if connector {
+                "other-line"
+            } else {
+                "other-shape"
+            });
+            settings::start_in(Some(Store::at(&dir)), ENGLISH);
+            let ui = writing(connector);
+            let (dark, white) = (ui.get_dark(), ui.get_page_white());
+            Store::at(&dir)
+                .change(&Choices {
+                    language: Some(Language::Arabic),
+                    theme: Some(if dark { Theme::Light } else { Theme::Dark }),
+                    dark_pages: Some(white),
+                    ..Choices::default()
+                })
+                .unwrap();
+            settings::refresh();
+            assert!(ui.get_rtl() && ui.get_dark() != dark && ui.get_page_white() != white);
+            goes_on(&ui, connector, "another app");
+            let _ = std::fs::remove_dir_all(dir);
+        };
+        std::thread::spawn(changed).join().unwrap();
+    }
+}
+
+#[test]
+fn help_and_settings_open_from_the_title_bar_and_the_command_field() {
+    init_no_event_loop();
+    let ui = editor(None).unwrap();
+    settings::change(ENGLISH);
+    ui.show().unwrap();
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    let shows = |help: bool| {
+        let shown = if help {
+            settings::window::<HelpWindow>().map(|w| (w.window().is_visible(), w.hide().unwrap()))
+        } else {
+            settings::window::<SettingsWindow>()
+                .map(|w| (w.window().is_visible(), w.hide().unwrap()))
+        };
+        shown.is_some_and(|(visible, ())| visible)
+    };
+    let f1: SharedString = Key::F1.into();
+    let comma: [SharedString; 2] = [Key::Control.into(), ",".into()];
+    let field = || {
+        keys(&ui, &[Key::Escape.into()]);
+        ui.invoke_open_palette();
+        settle();
+    };
+    // Back from the drawing is a button above it.
+    let button = || {
+        ui.invoke_focus_editor();
+        keys(&ui, &[Key::Backtab.into()]);
+        settle();
+        assert!(!ui.get_editor_has_focus(), "a button has the keys");
+    };
+    for (place, go) in [("field", &field as &dyn Fn()), ("title bar", &button)] {
+        go();
+        keys(&ui, std::slice::from_ref(&f1));
+        assert!(shows(true), "F1 in the {place}");
+        go();
+        keys(&ui, &comma);
+        assert!(shows(false), "Ctrl+, in the {place}");
+        for (name, held) in [
+            ("Ctrl", Key::Control),
+            ("Shift", Key::Shift),
+            ("Alt", Key::Alt),
+        ] {
+            go();
+            keys(&ui, &[held.into(), f1.clone()]);
+            assert!(!shows(true), "{name}+F1 in the {place}");
+        }
+    }
+}
+
+#[test]
+fn a_layer_name_goes_on_after_a_change_from_another_app() {
+    init_no_event_loop();
+    let ui = editor(None).unwrap();
+    settings::change(ENGLISH);
+    ui.show().unwrap();
+    ui.window().set_size(LogicalSize::new(1360., 840.));
+    ui.invoke_focus_editor();
+    keys(&ui, &[Key::F2.into()]);
+    settle();
+    assert_eq!(
+        ElementHandle::find_by_accessible_label(&ui, "Layer name").count(),
+        1
+    );
+    write(&ui, "Wlls");
+    for _ in 0..3 {
+        keys(&ui, &[Key::LeftArrow.into()]);
+    }
+    let (dark, white) = (ui.get_dark(), ui.get_page_white());
+    settings::change(Choices {
+        language: Some(Language::Arabic),
+        theme: Some(if dark { Theme::Light } else { Theme::Dark }),
+        dark_pages: Some(white),
+        ..Choices::default()
+    });
+    assert!(ui.get_rtl() && ui.get_dark() != dark && ui.get_page_white() != white);
+    settle();
+    write(&ui, "a");
+    keys(&ui, &[Key::Return.into()]);
+    assert_eq!(ui.get_layers().row_data(0).unwrap().name, "Walls");
+}
+
+#[test]
+fn settings_open_from_an_arabic_keyboard() {
+    init_no_event_loop();
+    let ui = editor(None).unwrap();
+    ui.show().unwrap();
+    // What the key of the comma gives there, and the Arabic comma.
+    for letter in ["و", "،"] {
+        keys(&ui, &[Key::Control.into(), letter.into()]);
+        let window = settings::window::<SettingsWindow>().expect("Settings");
+        assert!(window.window().is_visible(), "{letter}");
+        window.hide().unwrap();
+    }
+}
+
+fn read(path: PathBuf) -> String {
+    let text = std::fs::read_to_string(&path);
+    text.unwrap_or_else(|e| panic!("{path:?}: {e}"))
+        .replace("\r\n", "\n")
+}
+
+/// The files named under `extra-files` of the release.
+fn released() -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let release = read(root.join(".github/workflows/release.yml"));
+    release.lines().map(|l| l.trim().to_owned()).collect()
+}
+
+#[test]
+fn the_tabler_notice_is_shipped() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let notice = read(root.join("packaging/TABLER-LICENSE.txt"));
+    assert!(notice.contains("MIT"));
+    let kit = Path::new(env!("KIT_FONTS")).join("../icons/tabler-LICENSE.txt");
+    assert_eq!(notice.trim(), read(kit).trim(), "the notice of the kit");
+    assert!(released().contains(&"packaging/TABLER-LICENSE.txt".to_owned()));
+}
+
+#[test]
+fn the_licenses_of_the_fonts_are_shipped() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let released = released();
+    for file in std::fs::read_dir(root.join("docs/font-licenses")).unwrap() {
+        let name = file.unwrap().file_name().into_string().unwrap();
+        let path = format!("docs/font-licenses/{name}");
+        assert!(released.contains(&path), "{path}");
+    }
+}
+
 /// What the versions before the shared settings wrote about their window:
 /// page, zoom, position, then dark, Arabic and the white page.
 const CHOSEN: &str = "0 1.5 0 0 true false true";
@@ -206,6 +514,16 @@ fn a_shared_choice_wins_over_an_older_version() {
         theme: Some(Theme::Light),
         ..Choices::default()
     };
+    // The message about a missing file has the shared language too, which
+    // `after_update` compares.
+    let arabic = Choices {
+        language: Some(Language::Arabic),
+        ..Choices::default()
+    };
+    for (name, view) in [("arabic-old", CHOSEN), ("arabic-new", SHARED)] {
+        let (shown, _) = after_update(name, arabic, "gone.drawio".into(), view);
+        assert!(shown.1, "{name}");
+    }
     let (shown, kept) = after_update("light", light, example(), CHOSEN);
     assert_eq!((shown.0, shown.1), (false, false));
     assert_eq!(kept.theme, Some(Theme::Light));
