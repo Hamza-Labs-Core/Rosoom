@@ -8,7 +8,7 @@ use maktab_kit::paper;
 use rosoom_core::{
     Box2, Color, Fill, FillRule, INK, Item, Page, Path, PathBuilder, PresetPathFill, Shape,
     SvgTree, Transform,
-    edit::{DiagramEdge, DiagramPage},
+    edit::{DiagramEdge, DiagramNode, DiagramPage},
 };
 use rosoom_render::sk::{Pixmap, Rect};
 use std::{
