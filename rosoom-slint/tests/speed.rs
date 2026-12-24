@@ -56,8 +56,8 @@ fn moves(ui: &EditorWindow, top: f32) -> f64 {
 }
 
 /// A pool of ten lanes with 200 shapes in each. The first row is at 18. The
-/// `lines` find their own way: from each shape to the next, and from the last
-/// row of a lane over the border to the next lane.
+/// `lines` find their own way: from each shape to the next in its row, and from
+/// the last row of a lane over the border to the next lane.
 fn with_lanes(lines: bool) -> String {
     let mut xml = String::from(
         r#"<mxGraphModel pageWidth="5000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
@@ -90,7 +90,9 @@ fn with_lanes(lines: bool) -> String {
         ));
     };
     for lane in 0..if lines { 10 } else { 0 } {
-        for i in 0..199 {
+        // None from the end of a row to the start of the next: it would run
+        // through every shape of the row, and a press there means the line.
+        for i in (0..199).filter(|i| i % 50 != 49) {
             line((lane, i), (lane, i + 1));
         }
         for i in 150..if lane < 9 { 200 } else { 0 } {
