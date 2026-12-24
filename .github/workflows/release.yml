@@ -27,11 +27,11 @@ permissions:
 jobs:
   release:
     # kit-ref must name the same Maktab-Kit ref as `uses:`.
-    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@v0.9.19
+    uses: Hamza-Labs-Core/Maktab-Kit/.github/workflows/release.yml@v0.9.22
     permissions:
       contents: write
     with:
-      kit-ref: v0.9.19
+      kit-ref: v0.9.22
       app-name: Rosoom
       app-name-ar: رسوم
       package: rosoom-slint
@@ -39,10 +39,18 @@ jobs:
       extra-files: |
         LICENSE
         packaging/KUBERNETES-LICENSE.txt
+        packaging/TABLER-LICENSE.txt
+        docs/font-licenses/Alexandria-OFL.txt
+        docs/font-licenses/Caladea-OFL.txt
+        docs/font-licenses/Carlito-OFL.txt
+        docs/font-licenses/Liberation-OFL.txt
+        docs/font-licenses/NotoNaskhArabic-OFL.txt
       icon: assets/rosoom.ico
       logo: assets/logo.png
       accent: '#06b6d4'
-      # All the app keeps is in `%LOCALAPPDATA%\Rosoom`, and no drawing is.
+      # All that Rosoom alone keeps is in `%LOCALAPPDATA%\Rosoom`, and no
+      # drawing is. The language, theme and dark page are of all Maktab apps
+      # and stay: `%APPDATA%\Maktab\Shared`.
       delete-data: true
       publish-feed: true
       feed-public-key: packaging/release.pub

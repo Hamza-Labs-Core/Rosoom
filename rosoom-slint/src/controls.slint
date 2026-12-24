@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { Tokens, Tooltip, Icon, FormatIcons } from "@maktab-kit/kit.slint";
+import { ChromeKeys, Tokens, Tooltip, Icon, FormatIcons } from "@maktab-kit/kit.slint";
 export { Tokens }
 
 /// Rosoom chrome shades the kit's tokens do not name: input fields and the
@@ -8,6 +8,21 @@ export global Look {
     out property <color> field: Tokens.dark ? #1f232b : #eef1f6;
     out property <color> field-border: Tokens.dark ? #3a4150 : Tokens.border-stage;
     out property <color> on-accent: #04252c;
+}
+
+/// The keys of the kit for the whole window, with help on F1 alone. The kit
+/// would open it with other keys held too.
+export component WindowKeys inherits FocusScope {
+    callback open-palette();
+    focus-on-click: false; focus-on-tab-navigation: false;
+    capture-key-pressed(e) => {
+        if e.text == Key.F1 && (e.modifiers.control || e.modifiers.shift || e.modifiers.alt || e.modifiers.meta) { return accept; }
+        return reject;
+    }
+    ChromeKeys {
+        open-palette => { root.open-palette(); }
+        @children
+    }
 }
 
 export component Caption inherits Text {
@@ -209,6 +224,8 @@ export component Entry inherits Rectangle {
     callback submit(string);
     callback commit() -> bool;
     public function clear-input-focus() { input.clear-focus(); }
+    /// The cursor stays where it was.
+    public function take-focus() { input.focus(); }
     public function flush-ime() -> bool {
         let pending = input.preedit-text;
         if pending == "" {
