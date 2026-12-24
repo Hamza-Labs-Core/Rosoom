@@ -4387,6 +4387,6 @@ use route::Scene;
 pub use route::{Grip, RouteKind};
 pub(crate) use route::{is_route, right_angled, route_mark};
 pub use state::{CellState, Fold};
-pub(crate) use state::{Hidden, unlocked};
+pub(crate) use state::unlocked;
 pub use table::{TablePart, TableText, new_table_size};
 pub use typeface::{Lettering, Retype, Typeface};
