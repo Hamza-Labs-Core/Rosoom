@@ -17,7 +17,7 @@
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="ceo" value="&lt;b&gt;Managing director&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;Company strategy&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=23;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="ceo" value="&lt;b&gt;Managing director&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#00788F;font-size:18.5px&quot;&gt;Company strategy&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=23;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="545" y="172" width="350" height="96" as="geometry" />
         </mxCell>
         <mxCell id="lead0" value="&lt;b&gt;Product director&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;Product &amp; design&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
@@ -140,7 +140,7 @@
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="ceo" value="&lt;b&gt;المدير العام&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#008BA6;font-size:18.5px&quot;&gt;استراتيجية الشركة&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=23;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
+        <mxCell id="ceo" value="&lt;b&gt;المدير العام&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#00788F;font-size:18.5px&quot;&gt;استراتيجية الشركة&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#E3F6FA;strokeColor=#008BA6;strokeWidth=2;fontFamily=Alexandria;fontSize=23;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="545" y="172" width="350" height="96" as="geometry" />
         </mxCell>
         <mxCell id="lead0" value="&lt;b&gt;مدير المنتج&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;color:#53657C;font-size:18.5px&quot;&gt;المنتج والتصميم&lt;/span&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;html=1;whiteSpace=wrap;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=1.5;fontFamily=Alexandria;fontSize=21;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">

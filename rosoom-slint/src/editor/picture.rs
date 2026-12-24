@@ -511,15 +511,21 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
             );
         }
     });
-    hear_drops(ui);
+    hear_window(ui);
 }
 
-/// Files dropped on the window. They arrive one by one and are taken together.
-fn hear_drops(ui: &EditorWindow) {
+/// Whether the window has the keyboard, and files dropped on it. They arrive
+/// one by one and are taken together.
+fn hear_window(ui: &EditorWindow) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
     let weak = ui.as_weak();
     let waiting: Rc<RefCell<Vec<slint::SharedString>>> = Rc::default();
     ui.window().on_winit_window_event(move |window, event| {
+        if let WindowEvent::Focused(active) = event
+            && let Some(w) = weak.upgrade()
+        {
+            w.set_window_active(*active);
+        }
         if let WindowEvent::DroppedFile(path) = event {
             let mut files = waiting.borrow_mut();
             files.push(path.to_string_lossy().as_ref().into());

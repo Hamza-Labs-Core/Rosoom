@@ -741,6 +741,9 @@ pub struct DiagramNode {
     pub layer: usize,
     pub radius: Option<f32>,
     pub headline: bool,
+    /// The color of the lines below the title, for the dark page on screen.
+    /// No file says it.
+    pub subtitle_color: Option<Color>,
 }
 
 /// Editable connector edge between two ports or explicit terminal coordinates.
@@ -1613,6 +1616,7 @@ impl DiagramSession {
             layer,
             radius: (kind == NodeKind::RoundedRect).then_some(10.),
             headline: true,
+            subtitle_color: None,
         });
         Ok(id)
     }
@@ -3889,6 +3893,10 @@ impl DiagramNode {
         };
         rotated_aabb(self.bounds, turn)
     }
+    /// A logo, a sign or a picture. Its colors belong to it.
+    pub fn is_artwork(&self) -> bool {
+        self.cloud_style.is_some() || self.art.is_some() || self.picture.is_some()
+    }
     pub(crate) fn service_text(&self) -> Option<TextBox> {
         let name = self.service_name()?;
         let bounds = self.service_bounds();
@@ -3941,9 +3949,10 @@ impl DiagramNode {
                     self.font_family.clone()
                 },
                 size: (self.font_size * 0.72).max(1.),
-                color: match (self.fill, self.text_color) {
-                    (Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
-                    (Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
+                color: match (self.subtitle_color, self.fill, self.text_color) {
+                    (Some(color), ..) => color,
+                    (_, Some([255, 255, 255, 255]), INK) => [70, 90, 111, 255],
+                    (_, Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
                     _ => self.text_color,
                 },
                 rtl: self.rtl,
