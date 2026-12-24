@@ -992,7 +992,7 @@ impl DiagramPage {
                     .iter()
                     .flatten()
                     .any(|(id, _)| moved.contains_key(id))
-                    || scene.disturbed(e)
+                    || !e.locked && scene.disturbed(e)
             })
             .map(|(i, e)| (i, scene.bends(e)))
             .filter(|(i, bends)| *bends != self.edges[*i].waypoints)

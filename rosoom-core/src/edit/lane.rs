@@ -87,6 +87,9 @@ impl DiagramNode {
     /// A shape of this size would lie in it at this place.
     pub(crate) fn takes(&self, b: Box2) -> bool {
         let f = self.bounds;
+        if self.locked || self.state.folded() {
+            return false;
+        }
         if f.w <= b.w && f.h <= b.h {
             return false;
         }
@@ -345,7 +348,8 @@ impl DiagramPage {
         }
         // A lane that is a pool itself hands its new size on to its own lanes.
         for id in touched.into_iter().filter(|id| *id != part.pool) {
-            if page.pool_lanes(id).is_empty() {
+            let folded = page.boxed(id).is_some_and(|n| n.state.folded());
+            if folded || page.pool_lanes(id).is_empty() {
                 continue;
             }
             let Lanes::Stack { down } = page.boxed(id).context("lane")?.source_style.lanes() else {
@@ -418,6 +422,10 @@ impl DiagramPage {
         let Some(part) = self.pool_part(id) else {
             return Ok(None);
         };
+        if part.lane.is_none() && self.boxed(id).is_some_and(|n| n.state.folded()) {
+            // Its lanes keep the sizes they have when it is open.
+            return Ok(None);
+        }
         let at = self.nodes.iter().position(|n| n.id == id).context("pool")?;
         let old = self.nodes[at].bounds;
         let mut page = Cow::Borrowed(self);
@@ -450,6 +458,19 @@ impl DiagramPage {
         page.laid(part, start, &lanes, longer, wider).map(Some)
     }
 
+    /// A lane that is folded or opened to this size. The lanes after it close up
+    /// or make room.
+    pub(super) fn lane_folded(&self, id: u64, b: Box2) -> Result<Option<Self>> {
+        let Some(part) = self.pool_part(id).filter(|p| p.lane.is_some()) else {
+            return Ok(None);
+        };
+        let (start, mut lanes) = self.lane_sizes(part)?;
+        let own = lanes.iter_mut().find(|l| l.0 == id).context("lane")?;
+        let longer = along(b, part.down).1 - own.1;
+        own.1 += longer;
+        self.laid(part, start, &lanes, longer, 0.).map(Some)
+    }
+
     /// Which place a lane takes when it is let go this much farther. It passes
     /// a lane once it covers half of it.
     fn lane_place(&self, part: PoolPart, lane: u64, by: f32) -> Result<usize> {
@@ -470,6 +491,7 @@ impl DiagramSession {
         let part = p.pool_part(id).context("not in a pool")?;
         let n = p.boxed(part.pool).context("pool")?;
         ensure!(!n.locked && p.layers[n.layer].editable(), "node is locked");
+        ensure!(!n.state.folded(), "a folded pool");
         Ok((p, part))
     }
 

@@ -138,7 +138,7 @@ impl DiagramPage {
             p.nodes.len() == keep.len()
                 && p.nodes
                     .iter()
-                    .all(|n| !n.locked && self.layers[n.layer].editable()),
+                    .all(|n| !(n.locked && ids.contains(&n.id)) && self.layers[n.layer].editable()),
             "locked selection"
         );
         for n in &mut p.nodes {
@@ -366,7 +366,8 @@ impl DiagramSession {
             .enumerate()
             .filter(|(_, n)| moving.contains(&n.id))
         {
-            ensure!(!n.locked && p.layers[n.layer].editable(), "locked node");
+            let locked = n.locked && ids.contains(&n.id);
+            ensure!(!locked && p.layers[n.layer].editable(), "locked node");
             let mut b = n.bounds;
             b.x += dx;
             b.y += dy;

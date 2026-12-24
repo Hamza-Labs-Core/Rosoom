@@ -986,6 +986,8 @@ impl DiagramPage {
             curved,
             rounded: orthogonal.then_some(true),
             auto_route: orthogonal,
+            locked: false,
+            state: CellState::default(),
         }
     }
 

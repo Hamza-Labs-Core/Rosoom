@@ -858,6 +858,31 @@ fn wrapper<'a, 'b>(cell: Node<'a, 'b>) -> Node<'a, 'b> {
         .unwrap_or(cell)
 }
 
+/// Whether the cell is locked, hidden or folded.
+fn cell_state(cell: Node, style: &str) -> Result<CellState> {
+    let folded = field(cell, "collapsed") == Some("1");
+    let other = cell
+        .children()
+        .find(|n| tag(*n) == "mxGeometry")
+        .and_then(|g| {
+            g.children()
+                .find(|n| field(*n, "as") == Some("alternateBounds"))
+        });
+    let other = match other {
+        Some(b) => {
+            let size = (val(b, "width", 0.)?, val(b, "height", 0.)?);
+            Some(size).filter(|(w, h)| *w > 0. && *h > 0. && w.max(*h) <= crate::edit::MAX_COORD)
+        }
+        None => None,
+    };
+    Ok(CellState {
+        locked: matches!(field(cell, "locked"), Some("1" | "true")) || CellState::locks(style),
+        hidden: field(cell, "visible") == Some("0"),
+        fold: (!style.contains("rosoomFrame=") && (folded || other.is_some()))
+            .then_some(Fold { folded, other }),
+    })
+}
+
 fn cell_id<'a>(cell: Node<'a, '_>) -> Option<&'a str> {
     field(cell, "id").or_else(|| field(wrapper(cell), "id"))
 }
@@ -2025,7 +2050,7 @@ fn edge_stroke(st: &Style) -> Stroke {
     stroke
 }
 
-use crate::edit::{DiagramEdge, DiagramNode, DiagramPage, NodeKind, Port};
+use crate::edit::{CellState, DiagramEdge, DiagramNode, DiagramPage, Fold, NodeKind, Port};
 use crate::{Jump, JumpKind};
 
 fn direction(st: &Style) -> Option<bool> {
@@ -2101,22 +2126,12 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             }
             let raw = field(c, "style").unwrap_or_default();
             let st = style(raw);
-            for object in [c, wrapper(c)] {
-                ensure!(
-                    layer
-                        || !matches!(field(object, "locked"), Some("1" | "true"))
-                            && !matches!(st.get("locked").copied(), Some("1" | "true"))
-                            && st.get("movable") != Some(&"0")
-                            && st.get("editable") != Some(&"0"),
-                    "locked objects require the viewer"
-                );
-                ensure!(
-                    (layer || field(object, "visible") != Some("0"))
-                        && (field(object, "collapsed") != Some("1")
-                            || st.contains_key("rosoomFrame")),
-                    "hidden or collapsed content requires the viewer"
-                );
-            }
+            ensure!(
+                layer
+                    || ["vertex", "edge"].iter().any(|k| field(c, k) == Some("1"))
+                    || (field(c, "visible") != Some("0") && field(c, "collapsed") != Some("1")),
+                "hidden or collapsed content requires the viewer"
+            );
             simplified |= wrapper(c) != c
                 || (field(c, "edge") == Some("1")
                     && st.get("rounded") == Some(&"1")
@@ -2209,6 +2224,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 .is_some_and(|p| field(*p, "edge") == Some("1"))
             {
                 let label = edge_caption(c, raw, st)
+                    .filter(|_| field(c, "visible") != Some("0"))
                     .filter(|l| {
                         let id = cell_id(c);
                         spare_text >= l.text.len()
@@ -2225,6 +2241,9 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 }
                 continue;
             }
+            let state = cell_state(c, raw)?;
+            // A group that is left out can't hide or lock what is in it.
+            let plain = state == CellState::default();
             if key == "group" {
                 let geom = c
                     .children()
@@ -2244,6 +2263,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                     || field(geom, "width").is_none()
                     || field(geom, "height").is_none()
                 {
+                    ensure!(plain, "a group without a size requires the viewer");
                     simplified = true;
                     continue;
                 }
@@ -2289,7 +2309,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             ensure!(field(geom, "relative") != Some("1"), "relative geometry");
             let mut b = match bounds(geom) {
                 Ok(b) => b,
-                Err(_) if key == "group" => {
+                Err(_) if key == "group" && plain => {
                     simplified = true;
                     continue;
                 }
@@ -2299,6 +2319,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             b.x += dx;
             b.y += dy;
             if key == "group" && crate::edit::validate_box(b).is_err() {
+                ensure!(plain, "a group without a size requires the viewer");
                 simplified = true;
                 continue;
             }
@@ -2352,6 +2373,9 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                             .insert(crate::shapes::ShapeStyle::from(
                                 if matches!(raw, "rounded=1;" | "rounded=0;" | "") {
                                     raw.to_owned()
+                                } else if CellState::locks(raw) {
+                                    // The writer locks it again.
+                                    crate::edit::unlocked(&crate::shapes::retain(raw)?)
                                 } else {
                                     crate::shapes::retain(raw)?
                                 },
@@ -2397,10 +2421,16 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
                 text_color: paint("fontColor", "textOpacity", sheet::INK),
                 locked: false,
+                state,
                 group: key == "group",
                 group_id: None,
-                cloud_style: (icon.is_some() || sign.is_some() || product.is_some())
-                    .then(|| raw.into()),
+                cloud_style: (icon.is_some() || sign.is_some() || product.is_some()).then(|| {
+                    if CellState::locks(raw) {
+                        crate::edit::unlocked(raw).into()
+                    } else {
+                        raw.into()
+                    }
+                }),
                 art,
                 picture,
                 frame: st
@@ -2654,6 +2684,11 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 curved: st.get("curved") == Some(&"1"),
                 rounded,
                 auto_route,
+                locked: false,
+                state: CellState {
+                    fold: None,
+                    ..cell_state(c, field(c, "style").unwrap_or_default())?
+                },
             };
             if is_sleek && edge.curved && edge.waypoints.len() == 2 {
                 // Rosoom wrote these two points for a curve it shapes itself.
@@ -2681,6 +2716,7 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
             }
             page.edges.push(edge);
         }
+        page.relock();
         // Charge expanded geometry before retaining the page or decompressing
         // another. Drop the temporary scene immediately.
         simplified |= !captions.is_empty();

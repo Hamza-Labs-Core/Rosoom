@@ -730,7 +730,9 @@ pub struct DiagramNode {
     pub font_size: f32,
     pub font_family: String,
     pub text_color: Color,
+    /// It is locked, or in something that is.
     pub locked: bool,
+    pub state: CellState,
     pub group: bool,
     /// Immediate parent vertex. Bounds remain in page coordinates while editing.
     pub group_id: Option<u64>,
@@ -810,6 +812,9 @@ pub struct DiagramEdge {
     /// True for Rosoom-authored sleek connectors (`rosoomAutoCurve=1` / new curved edges);
     /// false for imported draw.io files so they keep draw.io's native head sizing and typography.
     pub sleek: bool,
+    /// It is locked, or in something that is.
+    pub locked: bool,
+    pub state: CellState,
 }
 
 /// A named drawing layer inside a [`DiagramSession`].
@@ -1246,6 +1251,7 @@ impl DiagramSession {
             .iter()
             .position(|n| {
                 n.id == id
+                    && !n.locked
                     && self.pages[page].layers[n.layer].editable()
                     && n.kind == NodeKind::RoundedRect
             })
@@ -1396,6 +1402,7 @@ impl DiagramSession {
         }
         for (i, edge) in original.edges.iter().enumerate() {
             if original.layers[edge.layer].editable()
+                && !edge.locked
                 && let Some(label) = edge.html_label.as_deref()
             {
                 recolor(i, true, label, paper)?;
@@ -1429,7 +1436,7 @@ impl DiagramSession {
             n.text_color = palette.text;
         }
         for edge in &mut p.edges {
-            if p.layers[edge.layer].editable() {
+            if p.layers[edge.layer].editable() && !edge.locked {
                 edge.stroke.color = palette.border;
                 edge.label_color = Some(palette.text);
                 edge.label_color_explicit = true;
@@ -1507,6 +1514,7 @@ impl DiagramSession {
                 || !edge.curved
                 || !edge.waypoints.is_empty()
                 || !updated.layers[edge.layer].editable()
+                || edge.locked
             {
                 continue;
             }
@@ -1620,6 +1628,7 @@ impl DiagramSession {
             font_family: "Alexandria".into(),
             text_color: INK,
             locked: false,
+            state: CellState::default(),
             group: false,
             group_id: parent,
             cloud_style: None,
@@ -2144,7 +2153,9 @@ impl DiagramSession {
         let pos = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
+            .position(|n| {
+                n.id == node_id && !n.locked && self.pages[page_idx].layers[n.layer].editable()
+            })
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         let old = &self.pages[page_idx].nodes[pos];
         ensure_whole(old.html_label.as_deref(), old.label != label)?;
@@ -2285,7 +2296,9 @@ impl DiagramSession {
         let pos = self.pages[page_idx]
             .nodes
             .iter()
-            .position(|n| n.id == node_id && self.pages[page_idx].layers[n.layer].editable())
+            .position(|n| {
+                n.id == node_id && !n.locked && self.pages[page_idx].layers[n.layer].editable()
+            })
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         if let Some(sw) = stroke_width {
             ensure!(
@@ -2326,14 +2339,15 @@ impl DiagramSession {
             .filter(|n| ids.contains(&n.id) && n.frame.is_none())
             .map(|n| n.id)
             .collect();
+        // What is locked goes only with what it is in.
+        let locked = page.nodes.iter().any(|n| n.locked && ids.contains(&n.id));
+        ensure!(!locked, "locked node");
         ids.extend(page.below(containers));
         let positions: HashMap<_, _> = self.pages[page_idx]
             .nodes
             .iter()
             .enumerate()
-            .filter(|(_, n)| {
-                ids.contains(&n.id) && !n.locked && self.pages[page_idx].layers[n.layer].editable()
-            })
+            .filter(|(_, n)| ids.contains(&n.id) && self.pages[page_idx].layers[n.layer].editable())
             .map(|(i, n)| (n.id, i))
             .collect();
         ensure!(positions.len() == ids.len(), "missing or locked node");
@@ -2426,7 +2440,7 @@ impl DiagramSession {
         let node = page
             .nodes
             .iter()
-            .find(|n| n.id == node_id && page.layers[n.layer].editable())
+            .find(|n| n.id == node_id && !n.locked && page.layers[n.layer].editable())
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         let parent = node.group_id;
         let mut ids = page.below(vec![node_id]);
@@ -2567,7 +2581,7 @@ impl DiagramSession {
             .and_then(|p| {
                 p.nodes
                     .iter()
-                    .position(|n| n.id == id && p.layers[n.layer].editable())
+                    .position(|n| n.id == id && !n.locked && p.layers[n.layer].editable())
             })
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         self.checkpoint();
@@ -2581,7 +2595,7 @@ impl DiagramSession {
             .and_then(|p| {
                 p.edges
                     .iter()
-                    .position(|e| e.id == id && p.layers[e.layer].editable())
+                    .position(|e| e.id == id && !e.locked && p.layers[e.layer].editable())
             })
             .ok_or_else(|| anyhow::anyhow!("edge not found"))
     }
@@ -2672,25 +2686,16 @@ impl DiagramSession {
     }
 
     /// Topmost node hit-test at canvas coordinates `(x, y)` (rotation-aware).
+    /// None for a locked shape: see [`DiagramPage::locked_at`].
     pub fn hit_test_node(&self, page_idx: usize, x: f32, y: f32) -> Option<u64> {
         let page = self.pages.get(page_idx)?;
-        let hidden = page.hidden();
-        page.nodes
-            .iter()
-            .filter(|n| !hidden.contains(&n.id))
-            .rev()
-            .find(|n| {
-                if !page.layers[n.layer].editable() {
-                    return false;
-                }
-                let (lx, ly) = if n.rotation_deg.abs() > 0.01 {
-                    rotate_point((x, y), n.bounds.center(), -n.rotation_deg)
-                } else {
-                    (x, y)
-                };
-                n.bounds.contains(lx, ly)
-            })
-            .map(|n| n.id)
+        let mut hit = page.seen_at(x, y)?;
+        // A locked shape in a container that is not locked goes with that one.
+        while hit.locked {
+            let holder = hit.group_id?;
+            hit = page.nodes.iter().find(|n| n.id == holder)?;
+        }
+        Some(hit.id)
     }
 
     /// Lower the entire edited diagram into a paintable [`crate::Document`] ready for `rosoom-render`.
@@ -2877,7 +2882,6 @@ impl DiagramPage {
                 .enumerate()
                 .filter(|(_, n)| children.contains(&n.id))
             {
-                ensure!(!n.locked, "locked child");
                 let mut b = n.bounds;
                 b.x += shift.0;
                 b.y += shift.1;
@@ -2922,7 +2926,9 @@ impl DiagramPage {
                 .into_iter()
                 .flatten()
                 .any(|id| moves.contains_key(&id));
-            if !joined && !scene.is_some_and(|s| self.layers[e.layer].editable() && s.disturbed(e))
+            if !joined
+                && !scene
+                    .is_some_and(|s| !e.locked && self.layers[e.layer].editable() && s.disturbed(e))
             {
                 continue;
             }
@@ -3002,7 +3008,6 @@ impl DiagramPage {
                 cursor = parents.get(&id).copied().flatten();
             }
             if let Some((dx, dy)) = delta {
-                ensure!(!n.locked, "locked child");
                 n.bounds.x += dx;
                 n.bounds.y += dy;
                 validate_box(n.bounds)?;
@@ -3072,22 +3077,6 @@ impl DiagramPage {
             }
         }
         Ok(result)
-    }
-    pub(crate) fn hidden(&self) -> HashSet<u64> {
-        let mut hidden = self.below(
-            self.nodes
-                .iter()
-                .filter(|n| n.frame == Some(true))
-                .map(|n| n.id)
-                .collect(),
-        );
-        hidden.extend(
-            self.nodes
-                .iter()
-                .filter(|n| self.layers[n.layer].hidden)
-                .map(|n| n.id),
-        );
-        hidden
     }
     fn below(&self, mut roots: Vec<u64>) -> HashSet<u64> {
         if roots.is_empty() {
@@ -3318,12 +3307,18 @@ fn resolve_connectors(
     with_labels: bool,
 ) -> Vec<ResolvedConnector> {
     let hidden = dp.hidden();
+    let folded: HashMap<u64, DiagramEdge> = dp
+        .edges
+        .iter()
+        .filter_map(|e| Some((e.id, e.to_folded(&hidden)?)))
+        .collect();
     let visible: Vec<(usize, &DiagramEdge)> = dp
         .edges
         .iter()
         .enumerate()
         .filter(|(_, e)| only.is_none_or(|ids| ids.contains(&e.id)))
         .filter(|(_, e)| !e.hidden(&hidden) && !dp.layers[e.layer].hidden)
+        .map(|(i, e)| (i, folded.get(&e.id).unwrap_or(e)))
         .collect();
     if visible.is_empty() {
         return Vec::new();
@@ -3992,14 +3987,6 @@ pub(crate) fn validate_box(b: Box2) -> Result<()> {
     Ok(())
 }
 
-impl DiagramEdge {
-    pub(crate) fn hidden(&self, hidden: &HashSet<u64>) -> bool {
-        [self.from_node, self.to_node]
-            .into_iter()
-            .flatten()
-            .any(|(id, _)| hidden.contains(&id))
-    }
-}
 impl DiagramNode {
     /// Is the label too long for its words to be changed?
     pub fn label_is_cut(&self) -> bool {
@@ -4372,6 +4359,7 @@ mod next;
 mod photo;
 mod route;
 mod selection;
+mod state;
 pub(crate) mod table;
 mod typeface;
 pub use arrange::{Motion, Order, Spread};
@@ -4390,5 +4378,7 @@ pub use next::Next;
 use route::Scene;
 pub use route::{Grip, RouteKind};
 pub(crate) use route::{is_route, right_angled, route_mark};
+pub use state::{CellState, Fold};
+pub(crate) use state::{Hidden, unlocked};
 pub use table::{TablePart, TableText, new_table_size};
 pub use typeface::{Lettering, Retype, Typeface};

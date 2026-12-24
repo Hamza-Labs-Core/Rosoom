@@ -67,12 +67,7 @@ fn nested_wrappers_flatten_with_warning_and_keep_labels_and_attachments() {
     assert_eq!(page.edges[0].waypoints, [(115., 175.)]);
     assert_eq!(page.edges[0].from_node.unwrap().0, page.nodes[0].id);
     assert_eq!(page.edges[0].to_node.unwrap().0, page.nodes[1].id);
-    for attr in [
-        r#"locked="1""#,
-        r#"style="locked=1;""#,
-        r#"parent="n""#,
-        r#"parent="missing""#,
-    ] {
+    for attr in [r#"parent="n""#, r#"parent="missing""#] {
         assert!(
             import(&format!(
                 r#"<mxCell vertex="1" id="n" {attr}><mxGeometry/></mxCell>"#
