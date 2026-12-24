@@ -3992,6 +3992,7 @@ dependencies = [
  "html-escape",
  "image",
  "libc",
+ "memchr",
  "nosos-text",
  "percent-encoding",
  "png",
