@@ -2015,6 +2015,8 @@ fn set_default_paths(ui: &EditorWindow, editor: &Editor) {
 fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) -> Result<()> {
     crate::store::restore_missing(file);
     let bytes = read_file(file)?;
+    // Those of the drawing that is open until now. Reading a file finds its own.
+    rosoom_core::edit::forget_routes();
     let mut locked = false;
     let edited = DiagramSession::from_drawio(&bytes).and_then(|session| {
         locked = session.locked() && !edit;
@@ -2355,6 +2357,7 @@ fn editor_internal(
             if let Some(h) = handle_close.as_ref() {
                 h.shutdown();
             }
+            rosoom_core::edit::forget_routes();
             slint::CloseRequestResponse::HideWindow
         });
     }
@@ -2387,6 +2390,7 @@ fn editor_internal(
                 if let Some(h) = handle_discard.as_ref() {
                     h.shutdown();
                 }
+                rosoom_core::edit::forget_routes();
                 let _ = w.hide();
             }
         });

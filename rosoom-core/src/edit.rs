@@ -4062,6 +4062,11 @@ impl DiagramNode {
 
     /// How round the corners of a rounded rectangle are drawn.
     pub fn corner_radius(&self) -> f32 {
+        self.corner_radius_in(self.bounds)
+    }
+
+    /// The same, were the shape in this box.
+    pub(crate) fn corner_radius_in(&self, b: Box2) -> f32 {
         if let Some(radius) = self.radius {
             return radius;
         }
@@ -4071,7 +4076,7 @@ impl DiagramNode {
             .find_map(|part| part.strip_prefix("arcSize="))
             .and_then(|v| v.parse::<f32>().ok())
             .filter(|v| v.is_finite());
-        let short = self.bounds.w.min(self.bounds.h).max(0.);
+        let short = b.w.min(b.h).max(0.);
         (short * percent.unwrap_or(15.) / 100.).clamp(0., short / 2.)
     }
 
@@ -4462,7 +4467,7 @@ pub use look::{Look, Restyle};
 pub use next::Next;
 pub(crate) use orth::{JETTY, Tip, bends as drawio_bends, jetty};
 use route::Scene;
-pub use route::{Grip, RouteKind};
+pub use route::{Grip, RouteKind, forget_routes};
 pub(crate) use route::{is_route, right_angled, route_mark};
 pub(crate) use state::unlocked;
 pub use state::{CellState, Fold, FoldSign};

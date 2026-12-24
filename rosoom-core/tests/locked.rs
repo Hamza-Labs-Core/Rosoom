@@ -4,7 +4,8 @@
 use rosoom_core::{
     Box2, Item,
     edit::{
-        DiagramNode, DiagramPage, DiagramSession, NodeKind, PoolText, Port, RouteKind, Terminal,
+        DiagramNode, DiagramPage, DiagramSession, Layer, NodeKind, PoolText, Port, RouteKind,
+        Terminal,
     },
     write::write_drawio,
 };
@@ -849,6 +850,42 @@ fn a_kept_route_is_the_one_a_new_page_would_get() {
     s.set_node_label(0, lane, "A much longer name", None)
         .unwrap();
     check(&s, "another name");
+
+    // A shape comes between the lane and a step beside it, on its own layer.
+    let layer = |hidden: bool| Layer {
+        name: "2".into(),
+        hidden,
+        locked: false,
+    };
+    s.change_layer(0, 1, layer(false)).unwrap();
+    let without = lines(&s.pages()[0]);
+    let wall = open(&file(&[shape("wall", "1", "", "", [370, 50, 30, 60])]));
+    let wall = s.paste_nodes(0, 1, &wall.pages()[0].nodes, 0., 0.).unwrap()[0];
+    check(&s, "pasted");
+    let around = lines(&s.pages()[0]);
+    assert_ne!(around, without, "the wall is in the way");
+    s.hide(0, &[wall], &[]).unwrap();
+    check(&s, "hidden");
+    assert_eq!(lines(&s.pages()[0]), without);
+    s.show_hidden(0).unwrap();
+    check(&s, "shown");
+    assert_eq!(lines(&s.pages()[0]), around);
+    s.change_layer(0, 1, layer(true)).unwrap();
+    check(&s, "layer hidden");
+    assert_eq!(lines(&s.pages()[0]), without);
+    s.change_layer(0, 1, layer(false)).unwrap();
+    check(&s, "layer shown");
+    for degrees in [90., 45., 0.] {
+        s.rotate_node(0, wall, degrees).unwrap();
+        check(&s, &format!("turned to {degrees}"));
+    }
+    assert_eq!(lines(&s.pages()[0]), around);
+    s.delete_node(0, wall).unwrap();
+    check(&s, "deleted");
+    assert_eq!(lines(&s.pages()[0]), without);
+    assert!(s.undo());
+    check(&s, "not deleted");
+    assert_eq!(lines(&s.pages()[0]), around);
 }
 
 const UP: &str = "اسم أطول من الحارة";

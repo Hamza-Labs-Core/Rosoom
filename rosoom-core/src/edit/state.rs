@@ -576,6 +576,7 @@ impl DiagramPage {
         if lines.values().any(|e| e.auto_route) {
             let still = HashMap::new();
             let scene = super::route::Scene::unlabelled(self, &still);
+            super::route::next_pass();
             for own in &self.edges {
                 if let Some(e) = lines.get_mut(&own.id) {
                     scene.route_to_folded(e, own.folded_ends(hidden));

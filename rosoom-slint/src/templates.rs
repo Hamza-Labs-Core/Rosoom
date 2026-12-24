@@ -117,6 +117,7 @@ fn thumbnail(t: &Template, ar: bool, dark: Option<Dark>) -> Result<Image> {
 
 fn replace(ui: &EditorWindow, editor: &mut Editor, mut session: DiagramSession) -> Result<()> {
     session.mark_unsaved();
+    rosoom_core::edit::forget_routes();
     replace_document(ui, editor, session, None, None)
 }
 
