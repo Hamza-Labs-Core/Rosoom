@@ -697,8 +697,8 @@ fn lanes_pasted_in_a_folded_pool_come_beside_it() {
     assert_eq!(s.pages()[0].pool_lanes(whole).len(), 2);
 }
 
-/// Rosoom's own route goes straight to the folded lane, not around by the place
-/// of the hidden step, and is the old one again once the lane is open.
+/// Rosoom's own route goes straight down to the folded lane, not around by the
+/// place of the hidden step or to the middle of the lane, and is the old one again once the lane is open.
 #[test]
 fn a_line_to_a_folded_lane_gets_a_route_of_its_own() {
     for rtl in [false, true] {
@@ -761,16 +761,10 @@ fn a_line_to_a_folded_lane_gets_a_route_of_its_own() {
             let path = path(s, 1);
             let (from, to) = (path[0], path[path.len() - 1]);
             assert!((from.0 - pack.center().0).abs() < 1., "{path:?}");
-            assert!((to.0 - lane.center().0).abs() < 1., "{path:?}");
-            // Never off to the side, never back up, and down into the lane.
-            let (left, right) = (from.0.min(to.0) - 1., from.0.max(to.0) + 1.);
-            assert!(
-                path.iter().all(|p| p.0 >= left && p.0 <= right),
-                "{path:?} {left} {right}"
-            );
+            assert!((to.1 - lane.y).abs() < 1., "{path:?}");
+            // Never off to the side, and never back up.
+            assert!(path.iter().all(|p| (p.0 - from.0).abs() < 0.05), "{path:?}");
             assert!(path.windows(2).all(|w| w[1].1 >= w[0].1 - 0.1), "{path:?}");
-            let end = path[path.len() - 2];
-            assert!((end.0 - to.0).abs() < 0.1 && end.1 < to.1, "{path:?}");
             let line = s.pages()[0].edges[1].id;
             assert!(s.pages()[0].grips(line).is_empty());
             // The line between two steps of the lane is not seen.
@@ -779,6 +773,278 @@ fn a_line_to_a_folded_lane_gets_a_route_of_its_own() {
         s.fold(0, lanes[2], false).unwrap();
         assert_eq!([path(&s, 0), path(&s, 1), path(&s, 2)], before);
     }
+}
+
+/// Every folded container that is seen has a sign, clear of its name.
+#[test]
+fn a_folded_container_has_a_sign() {
+    let more = r#"collapsed="1""#;
+    let s = open(&file(&[
+        shape(
+            "top",
+            "1",
+            more,
+            "swimlane;startSize=30;",
+            [40, 40, 300, 30],
+        ),
+        // Below, a shape lies over the title of this one, and an empty one over
+        // the first.
+        shape("under", "1", more, "swimlane;", [400, 300, 100, 23]),
+        shape("note", "1", "", "", [390, 290, 130, 40]),
+        shape("ring", "1", "", "fillColor=none;", [30, 30, 320, 50]),
+        // The name fills the short side, so the sign goes beside the title.
+        shape("a long name", "1", more, LANE, [40, 100, 600, 60]),
+        shape(
+            "a name too long",
+            "1",
+            more,
+            "swimlane;",
+            [140, 200, 40, 23],
+        ),
+        shape(
+            "fixed",
+            "1",
+            more,
+            &format!("swimlane;{LOCK}"),
+            [40, 300, 300, 30],
+        ),
+        shape("open", "1", "", "swimlane;", [40, 400, 300, 200]),
+        shape("in it", "top", more, "swimlane;", [20, 40, 100, 23]),
+    ]));
+    let page = &s.pages()[0];
+    let signs = page.fold_signs();
+    let of = |label: &str| signs.iter().find(|sign| sign.id == id(&s, label));
+    assert_eq!(signs.len(), 4);
+    assert!(of("open").is_none() && of("in it").is_none() && of("under").is_none());
+    let top = of("top").unwrap();
+    // Before the name, which is in the middle.
+    assert!(top.opens && top.at.x > 40. && top.at.x + top.at.w < 190.);
+    assert!(top.at.y > 40. && top.at.y + top.at.h < 70.);
+    assert!((top.room.1 - 8.).abs() < 0.01);
+    let long = of("a long name").unwrap().at;
+    assert!(long.x > 70. && long.x < 80., "{long:?}");
+    assert!(long.y > 100. && long.y + long.h < 160., "{long:?}");
+    let inside = of("a name too long").unwrap().at;
+    assert!(inside.x > 140. && inside.x + inside.w < 180., "{inside:?}");
+    assert!(!of("fixed").unwrap().opens);
+    // It is no part of the drawing.
+    assert_eq!(
+        seen(&s),
+        [
+            "a long name",
+            "a name too long",
+            "fixed",
+            "note",
+            "open",
+            "ring",
+            "top",
+            "under"
+        ]
+    );
+}
+
+/// The corners of the only line that is seen.
+fn corners(s: &DiagramSession) -> Vec<(f32, f32)> {
+    let page = s.pages()[0].lower().unwrap();
+    let mut found = page.items.iter().filter_map(|item| match item {
+        Item::Connector { points, .. } => Some(points.clone()),
+        _ => None,
+    });
+    let points = found.next().expect("a line");
+    assert!(found.next().is_none());
+    points
+}
+
+/// The line meets the folded shape at a right angle, with room for its head and
+/// the corner before that, and has no tiny steps. Straight across, it stays so.
+#[test]
+fn a_line_meets_a_folded_shape_straight_on_every_side() {
+    const TOP: &str = "swimlane;startSize=30;";
+    // A pool mirrored, one with lanes side by side, and plain containers with
+    // the title on top and beside.
+    let containers = [
+        (TOP, "", [300, 300, 300, 30]),
+        (LANE, "", [300, 300, 30, 300]),
+        ("swimlane;startSize=30;flipH=1;", "", [300, 300, 300, 30]),
+        (
+            "swimlane;startSize=30;horizontal=0;flipV=1;",
+            "",
+            [300, 300, 30, 300],
+        ),
+        (LANE, STACK, [300, 300, 300, 60]),
+        (
+            "swimlane;startSize=30;",
+            "swimlane;startSize=20;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=1;",
+            [300, 300, 60, 300],
+        ),
+    ];
+    let sides = ["", "X=0.5;Y=0;", "X=1;Y=0.5;", "X=0.5;Y=1;", "X=0;Y=0.5;"];
+    let heads = [
+        // How a line looks, and how much its head and a corner take.
+        ("endArrow=block;", 0., 18.),
+        ("endArrow=block;strokeWidth=3;endSize=10;", 0., 27.),
+        ("startArrow=block;endArrow=none;", 18., 10.),
+        ("startArrow=block;endArrow=block;", 18., 18.),
+    ];
+    let mut wrong = Vec::new();
+    for (style, pool, b) in containers {
+        for (place, facing) in [("above", 3), ("right", 4), ("below", 1), ("left", 2)] {
+            // Over the middle, over another part of the side, beside it, and level
+            // with a corner.
+            for part in [0.5, 0.25, 0.8, -0.4, 0.] {
+                for (side, port) in sides.iter().enumerate() {
+                    for (n, (look, first, last)) in heads.into_iter().enumerate() {
+                        for turned in [false, true] {
+                            // All looks from one side, and one from all of them.
+                            if n > 0 && side != 0 && side != facing {
+                                continue;
+                            }
+                            let name = format!(
+                                "{style} {pool} {place} {part} {port} {look} turned {turned}"
+                            );
+                            let s = folded_with(style, pool, b, (place, part), port, look, turned);
+                            let straight = part > 0. && (side == 0 || side == facing);
+                            wrong.extend(check_line(&s, straight, (first, last), turned, &name));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // All of them at once: a fix for one can break another.
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// A folded container, a step beside it, and a line between the step and what
+/// is in the container. `turned` lines go to the step.
+fn folded_with(
+    style: &str,
+    pool: &str,
+    [x, y, w, h]: [i32; 4],
+    (place, part): (&str, f32),
+    port: &str,
+    look: &str,
+    turned: bool,
+) -> DiagramSession {
+    let (wide, high) = (100, 60);
+    let gap = 60;
+    let across = x + (w as f32 * part) as i32 - wide / 2;
+    let along = y + (h as f32 * part) as i32 - high / 2;
+    let (left, top) = match place {
+        "above" => (across, y - gap - high),
+        "below" => (across, y + h + gap),
+        "left" => (x - gap - wide, along),
+        _ => (x + w + gap, along),
+    };
+    let mut cells = Vec::new();
+    let more = r#"collapsed="1""#;
+    if pool.is_empty() {
+        cells.push(shape("lane", "1", more, style, [x, y, w, h]));
+    } else {
+        // The lane fills the pool below or beside its title.
+        // Without a name, which a line would go around.
+        let pool = shape("pool", "1", "", pool, [x, y - 20, w, h + 20]);
+        cells.push(pool.replace(r#"value="pool""#, r#"value="""#));
+        cells.push(shape("lane", "pool", more, style, [0, 20, w, h]));
+    }
+    cells.push(shape("inside", "lane", "", "", [40, 40, 80, 40]));
+    cells.push(shape("step", "1", "", "", [left, top, wide, high]));
+    let (from, to) = if turned {
+        ("inside", "step")
+    } else {
+        ("step", "inside")
+    };
+    let end = if turned { "entry" } else { "exit" };
+    let port = port
+        .replace('X', &format!("{end}X"))
+        .replace('Y', &format!("{end}Y"));
+    cells.push(format!(
+        r#"<mxCell id="line" style="edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;{port}{look}" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
+    ));
+    open(&file(&cells))
+}
+
+fn check_line(
+    s: &DiagramSession,
+    straight: bool,
+    (first, last): (f32, f32),
+    turned: bool,
+    name: &str,
+) -> Vec<String> {
+    let b = node(s, "lane").bounds;
+    let points = corners(s);
+    let mut wrong = Vec::new();
+    let mut check = |right: bool, what: &str| {
+        if !right {
+            wrong.push(format!("{what}: {name}: {points:?} {b:?}"));
+        }
+    };
+    let legs: Vec<f32> = points
+        .windows(2)
+        .map(|w| {
+            let (dx, dy) = ((w[1].0 - w[0].0).abs(), (w[1].1 - w[0].1).abs());
+            check(dx < 0.05 || dy < 0.05, "a slanted leg");
+            dx + dy
+        })
+        .collect();
+    check(legs.iter().all(|l| *l >= 7.9), "a tiny step");
+    check(
+        legs[0] >= first && legs[legs.len() - 1] >= last,
+        "no room for a head",
+    );
+    // From the last corner before the container to where the line meets it.
+    let n = points.len();
+    let (from, to) = if turned {
+        (points[1], points[0])
+    } else {
+        (points[n - 2], points[n - 1])
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 0.05;
+    let level = near(from.1, to.1);
+    let meets = if level {
+        (b.y..=b.y + b.h).contains(&to.1)
+            && (near(to.0, b.x) && from.0 < b.x || near(to.0, b.x + b.w) && from.0 > b.x + b.w)
+    } else {
+        (b.x..=b.x + b.w).contains(&to.0)
+            && (near(to.1, b.y) && from.1 < b.y || near(to.1, b.y + b.h) && from.1 > b.y + b.h)
+    };
+    check(meets, "not at a right angle to a side");
+    if straight {
+        let (a, b) = (points[0], points[n - 1]);
+        check(near(a.0, b.0) || near(a.1, b.1), "a corner");
+        let step = node(s, "step").bounds.center();
+        let middle = near(a.0, step.0) || near(a.1, step.1);
+        check(middle, "not from the middle of the step");
+    }
+    wrong
+}
+
+/// With a shape close to where the line leaves, it goes around that all the same.
+#[test]
+fn a_line_to_a_folded_shape_goes_around_what_is_close() {
+    let s = open(&file(&[
+        shape("lane", "1", r#"collapsed="1""#, "swimlane;startSize=30;", [500, 315, 300, 30]),
+        shape("inside", "lane", "", "", [40, 40, 80, 40]),
+        shape("step", "1", "", "", [40, 300, 100, 60]),
+        shape("near", "1", "", "", [152, 270, 60, 120]),
+        r#"<mxCell id="line" style="edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;endArrow=block;exitX=1;exitY=0.5;" edge="1" parent="1" source="step" target="inside"><mxGeometry relative="1" as="geometry"/></mxCell>"#.into(),
+    ]));
+    let wrong = check_line(&s, false, (0., 18.), false, "close");
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let points = corners(&s);
+    let b = node(&s, "near").bounds;
+    let through = points.windows(2).any(|w| {
+        w[0].0.min(w[1].0) < b.x + b.w
+            && w[0].0.max(w[1].0) > b.x
+            && w[0].1.min(w[1].1) < b.y + b.h
+            && w[0].1.max(w[1].1) > b.y
+    });
+    assert!(!through, "{points:?}");
 }
 
 /// Bends that somebody made stay, as in draw.io, also with an old mark of
@@ -813,8 +1079,8 @@ fn only_a_route_of_its_own_changes_for_a_folded_lane() {
             let page = &s.pages()[0];
             let points = page.route(page.edges[0].id).unwrap().points;
             let right = points.iter().fold(0f32, |x, p| x.max(p.0));
-            // The middle of the lane is at 340.
-            assert_eq!(right < 342., own, "{mark} {points:?}");
+            // The step stands at 150 over the lane.
+            assert_eq!(right < 150.1, own, "{mark} {points:?}");
             assert!(own || right > 490., "{mark} {points:?}");
             let saved = write_drawio(&s).unwrap();
             assert!(saved.contains(&line), "{mark}\n{saved}");

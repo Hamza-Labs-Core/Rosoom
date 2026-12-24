@@ -123,6 +123,18 @@ impl Editor {
         Ok(())
     }
 
+    /// Open the folded container with this sign, and select it.
+    pub(super) fn open_sign(&mut self, index: i32) -> Result<()> {
+        let signs = self.active().fold_signs();
+        let sign = signs.get(usize::try_from(index)?).context("no sign")?;
+        ensure!(sign.opens, "cannot unfold this");
+        self.cursor = Cursor {
+            nodes: vec![sign.id],
+            ..Default::default()
+        };
+        self.state_command(Command::Fold)
+    }
+
     /// Select these shapes, or these lines if there are no shapes.
     fn select_these(&mut self, ids: Vec<u64>) {
         let open = self.active().selectable();

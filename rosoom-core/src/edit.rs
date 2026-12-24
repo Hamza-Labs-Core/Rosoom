@@ -3407,13 +3407,14 @@ fn resolve_connectors(
             from_point: edge.from_point,
             to_point: edge.to_point,
             stroke: edge.stroke.clone(),
-            sleek: edge.sleek,
+            // A line to a folded shape has its own place on the side already.
+            sleek: edge.sleek && !(edge.auto_route && folded.contains_key(&edge.id)),
         })
         .collect();
     let resolved = crate::arrow::resolve_shared_endpoints(&multi_inputs);
 
     let mut staged = Vec::with_capacity(visible.len());
-    for ((vis_idx, &(_, edge)), (met, mut bends)) in visible.iter().enumerate().zip(met) {
+    for ((vis_idx, &(own, edge)), (met, mut bends)) in visible.iter().enumerate().zip(met) {
         let mut stroke = edge.stroke.clone();
         stroke.sleek = edge.sleek;
 
@@ -3470,10 +3471,12 @@ fn resolve_connectors(
 
         stroke.start_inset = s_inset;
         stroke.end_inset = e_inset;
-        // draw.io leaves room only where a line finds its own place.
+        // draw.io leaves room only where a line finds its own place. One to a
+        // folded shape is drawn with other ends than it has.
+        let own = &dp.edges[own];
         for (end, space) in [
-            (edge.from_node, &mut stroke.start_space),
-            (edge.to_node, &mut stroke.end_space),
+            (own.from_node, &mut stroke.start_space),
+            (own.to_node, &mut stroke.end_space),
         ] {
             if !matches!(end, Some((_, Port::Floating))) {
                 *space = 0.;
@@ -3540,7 +3543,9 @@ fn resolve_connectors(
             drop_repeats(&mut points);
         }
         if !edge.curved && points.len() >= 3 && edge.rounded.unwrap_or(true) {
-            stroke.curve = ConnectorCurve::Rounded { radius: 10.0 };
+            stroke.curve = ConnectorCurve::Rounded {
+                radius: route::CORNER,
+            };
         }
         staged.push((edge, points, stroke));
     }
@@ -4444,7 +4449,7 @@ use route::Scene;
 pub use route::{Grip, RouteKind};
 pub(crate) use route::{is_route, right_angled, route_mark};
 pub(crate) use state::unlocked;
-pub use state::{CellState, Fold};
+pub use state::{CellState, Fold, FoldSign};
 pub use table::{TablePart, TableText, new_table_size};
 pub use typeface::{Lettering, Retype, Typeface};
 pub use writing::{LabelRows, Spot};
