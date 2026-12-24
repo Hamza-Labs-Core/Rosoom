@@ -2,6 +2,7 @@
 //! Printing and "Save as PDF": each page of the drawing on one sheet, or over
 //! several that are put together to a poster. Text stays text, and shapes stay
 //! shapes in their own colours, whatever the window looks like.
+pub use super::fonts::use_fonts;
 use super::{EditorWindow, print_window};
 use anyhow::Context as _;
 use maktab_kit::print::{
@@ -66,6 +67,7 @@ impl Paper {
         current: usize,
         title: impl Into<String>,
     ) -> anyhow::Result<Self> {
+        use_fonts()?;
         let options = PictureOptions {
             target: Background::White,
         };
@@ -87,6 +89,7 @@ impl Paper {
         current: usize,
         title: impl Into<String>,
     ) -> anyhow::Result<Self> {
+        use_fonts()?;
         let drawings = pages.iter().map(|page| Drawing {
             area: Box2::new(0., 0., page.width, page.height),
             page: page.clone(),

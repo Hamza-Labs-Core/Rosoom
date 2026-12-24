@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Printing and "Save as PDF" from the editor. The printers only take notes.
+use i_slint_backend_testing::ElementHandle;
 use maktab_kit::files::{self, Answer};
 use maktab_kit::print::{
     Cancel, Error, Printout, Result, Setup, Source,
@@ -16,7 +17,7 @@ use rosoom_render::{LocalText, picture_region};
 use rosoom_slint::print::{self, Desktop, Paper};
 use rosoom_slint::{EditorWindow, PrintState, editor};
 use slint::platform::{Key, WindowEvent};
-use slint::{ComponentHandle, PhysicalSize};
+use slint::{ComponentHandle, Model, PhysicalSize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,11 +32,13 @@ fn sample(name: &str) -> PathBuf {
 }
 
 fn session(name: &str) -> DiagramSession {
+    print::use_fonts().unwrap();
     DiagramSession::from_drawio(&std::fs::read(sample(name)).unwrap()).unwrap()
 }
 
 /// Large slanted labels, whose font has no letters of its own for them.
 fn slanted() -> DiagramSession {
+    print::use_fonts().unwrap();
     let cell = |id: u8, y: u32, text: &str| {
         format!(
             r#"<mxCell id="{id}" value="{text}" style="rounded=0;fontFamily=Alexandria;fontSize=90;fontStyle=2" vertex="1" parent="1"><mxGeometry x="20" y="{y}" width="620" height="160" as="geometry"/></mxCell>"#
@@ -66,6 +69,21 @@ fn keep(name: &str, job: &Printout, pages: &[&[&str]]) {
     pages.resize(job.sheets.len(), String::new());
     let text = pages.join("\n\u{c}\n");
     std::fs::write(folder.join(name).with_extension("txt"), text).unwrap();
+}
+
+/// The fonts in a PDF, without the letters that mark a part of a font.
+fn fonts(pdf: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(pdf);
+    let names = text.split("/BaseFont").skip(1).map(|rest| {
+        let name = rest.trim_start().trim_start_matches('/');
+        let end = name.find(|c: char| !c.is_ascii_alphanumeric() && !"+-_".contains(c));
+        let name = &name[..end.unwrap_or(name.len())];
+        name.split_once('+').map_or(name, |(_, name)| name).into()
+    });
+    let mut names: Vec<String> = names.collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// A drawing is on paper what it is on screen, text and arrows included.
@@ -157,13 +175,17 @@ fn sheets_follow_the_choices() {
     let paper = Paper::new(&drawing, 0, "الطلبات").unwrap();
     let mut setup = paper.config(true).setup;
     setup.paper = Sized::A4;
-    assert_eq!(build(&paper, &setup).sheets.len(), 1);
+    let one = build(&paper, &setup);
+    assert_eq!(one.sheets.len(), 1);
     setup.orientation = Orientation::Portrait;
     setup.options.insert("sheets", 2);
     setup.options.insert("overlap", 1);
     let poster = build(&paper, &setup);
     assert!(poster.sheets.len() >= 3 && poster.sheets.len().is_multiple_of(3));
     assert!(poster.sheets.iter().all(|s| s.0 < s.1));
+    // The same letters as on one sheet, all in the font of the drawing.
+    assert_eq!(fonts(&one.pdf), ["Alexandria-Regular"]);
+    assert_eq!(fonts(&poster.pdf), fonts(&one.pdf));
     keep("poster-ar", &poster, &[]);
     setup.pages = "999".into();
     let cancel = Cancel::default();
@@ -248,6 +270,82 @@ fn wait(ui: &EditorWindow, ready: impl Fn(&PrintState<'_>) -> bool) {
     }
 }
 
+/// Chooses the language as people do. All windows follow the choice.
+fn speak(ui: &EditorWindow, arabic: bool) {
+    if ui.get_rtl() != arabic {
+        ui.invoke_toggle_language();
+    }
+    assert_eq!(ui.get_rtl(), arabic);
+}
+
+/// Every word of the print window is in the chosen language, on the side where
+/// that starts, also when the language or the theme changes while it is open.
+#[test]
+fn the_window_speaks_the_chosen_language() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = editor(Some(&sample("orders-en.drawio"))).unwrap();
+    ui.window().set_size(PhysicalSize::new(1360, 840));
+    ui.show().unwrap();
+    let weak = ui.as_weak();
+    ui.on_print(move || {
+        let desktop = Desktop {
+            printers: || Arc::new(Notes),
+        };
+        let paper = Paper::new(&session("orders-en.drawio"), 0, "Orders").unwrap();
+        print::open(&weak.unwrap(), paper, "Orders.pdf".into(), desktop);
+    });
+    let state = ui.global::<PrintState>();
+    let ready = |s: &PrintState<'_>| !s.get_busy() && s.get_can_print();
+    let is_arabic = |text: &str| text.contains(|c| matches!(c, '\u{620}'..='\u{64a}'));
+    let check = |arabic: bool| {
+        // The window reads its rows again by itself.
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+        let mut words = vec![state.get_position()];
+        for row in state.get_rows().iter() {
+            words.extend([row.heading, row.label, row.hint]);
+            // Printers and papers have the same names in both.
+            if !matches!(row.id.as_str(), "printer" | "paper") {
+                words.extend(row.options.iter());
+            }
+        }
+        for word in words.iter().filter(|w| w.contains(char::is_alphabetic)) {
+            assert_eq!(is_arabic(word), arabic, "{word}");
+        }
+        let (print, save, other) = if arabic {
+            ("طباعة", "حفظ بصيغة PDF", "Save as PDF")
+        } else {
+            ("Print", "Save as PDF", "حفظ بصيغة PDF")
+        };
+        let find = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).last();
+        assert!(find(other).is_none(), "{other}");
+        for label in [print, save] {
+            let button = find(label).unwrap_or_else(|| panic!("no {label}"));
+            let x = button.absolute_position().x;
+            assert_eq!(x > 680., arabic, "{label} is at {x}");
+        }
+    };
+    for arabic in [false, true] {
+        speak(&ui, arabic);
+        ui.invoke_focus_editor();
+        ctrl_p(&ui);
+        wait(&ui, ready);
+        check(arabic);
+        ui.invoke_toggle_theme();
+        check(arabic);
+        state.invoke_choose("sheets".into(), 1);
+        wait(&ui, ready);
+        for other in [!arabic, arabic] {
+            speak(&ui, other);
+            check(other);
+            let rows = state.get_rows();
+            let sheets = rows.iter().find(|row| row.id == "sheets").unwrap();
+            assert_eq!(sheets.index, 1, "the choice is lost");
+        }
+        state.invoke_close();
+        assert!(!state.get_open());
+    }
+}
+
 #[test]
 fn ctrl_p_prints_and_saves() {
     i_slint_backend_testing::init_no_event_loop();
@@ -259,7 +357,7 @@ fn ctrl_p_prints_and_saves() {
     let ui = editor(Some(&sample("orders-en.drawio"))).unwrap();
     ui.window().set_size(PhysicalSize::new(1360, 840));
     ui.show().unwrap();
-    ui.set_rtl(false);
+    speak(&ui, false);
     ui.invoke_focus_editor();
     let state = ui.global::<PrintState>();
     // As the app does it, up to the buttons.
@@ -352,7 +450,7 @@ fn print_window_captures() {
     for arabic in [false, true] {
         let name = if arabic { "orders-ar" } else { "orders-en" };
         let ui = editor(Some(&sample(&format!("{name}.drawio")))).unwrap();
-        ui.set_rtl(arabic);
+        speak(&ui, arabic);
         let weak = ui.as_weak();
         ui.on_print(move || {
             let drawing = session(&format!("{name}.drawio"));

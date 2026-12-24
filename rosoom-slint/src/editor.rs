@@ -31,6 +31,7 @@ mod cloud_window;
 mod connect;
 #[path = "dark.rs"]
 mod dark;
+mod fonts;
 mod guides;
 mod label;
 mod lane;
@@ -2288,20 +2289,7 @@ fn editor_internal(
     custom_updater: Option<CustomUpdater>,
 ) -> Result<EditorWindow> {
     let ui = EditorWindow::new()?;
-    rosoom_render::FontRegistry::default().register(
-        "Alexandria",
-        700,
-        false,
-        include_bytes!("../fonts/Alexandria-Bold.ttf"),
-        0,
-    )?;
-    rosoom_render::FontRegistry::default().register(
-        "Alexandria",
-        400,
-        false,
-        include_bytes!(concat!(env!("KIT_FONTS"), "/Alexandria-UI.ttf")),
-        0,
-    )?;
+    fonts::use_fonts()?;
     install_chrome(&ui);
     crate::shared::install(&ui);
     ui.set_kubernetes_license(include_str!("../../packaging/KUBERNETES-LICENSE.txt").into());
