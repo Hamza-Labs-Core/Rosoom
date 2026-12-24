@@ -517,6 +517,7 @@ struct StyleData {
     border: edit::Border,
     pose: edit::Pose,
     holds: edit::table::Holds,
+    titled: bool,
 }
 #[derive(Debug)]
 struct Cached {
@@ -533,6 +534,7 @@ impl From<String> for ShapeStyle {
             border: edit::Border::of(&raw),
             pose: edit::Pose::of(&raw),
             holds: edit::table::Holds::of(&raw),
+            titled: titled(&raw),
             raw,
             ..Default::default()
         }))
@@ -567,6 +569,9 @@ impl ShapeStyle {
     }
     pub(crate) fn holds(&self) -> edit::table::Holds {
         self.0.holds
+    }
+    pub(crate) fn titled(&self) -> bool {
+        self.0.titled
     }
     pub(crate) fn has_opacity(&self) -> bool {
         self.0.opacity
@@ -628,6 +633,49 @@ impl ShapeStyle {
     }
 }
 impl edit::DiagramNode {
+    /// The filled parts of the shape and their colors: all of it, or the title
+    /// and the body of a table or a lane.
+    pub fn fills(&self) -> impl Iterator<Item = (Box2, crate::Color)> {
+        let titled = self.source_style.titled() && self.frame.is_none() && !self.group;
+        let title = if titled {
+            self.source_style
+                .at(self.kind, self.radius, self.bounds)
+                .map_or(self.bounds, |g| g.text_rect)
+        } else {
+            self.bounds
+        };
+        let body = titled
+            .then(|| body_fill(&self.source_style))
+            .flatten()
+            .map(|c| (self.bounds, c));
+        // The title is on top of the body. One without a height has no fill.
+        let start = edit::style_value(&self.source_style, "startSize");
+        let bare = titled && start.and_then(|v| v.parse::<f32>().ok()) == Some(0.);
+        body.into_iter()
+            .chain(self.fill.filter(|_| !bare).map(|c| (title, c)))
+    }
+    /// The color of the shape at a place, before it is turned.
+    pub fn fill_at(&self, x: f32, y: f32) -> Option<crate::Color> {
+        self.fills()
+            .filter(|(b, _)| b.contains(x, y))
+            .last()
+            .map(|(_, c)| c)
+    }
+    /// Give the body of a table or a lane another color, where it has one.
+    pub fn recolor_body(&mut self, change: impl Fn(crate::Color) -> crate::Color) {
+        if !self.source_style.titled() {
+            return;
+        }
+        if let Some(old) = body_fill(&self.source_style) {
+            let [r, g, b, _] = change(old);
+            if [r, g, b] != old[..3] {
+                let value = format!("#{r:02X}{g:02X}{b:02X}");
+                let mut style = self.source_style.to_string();
+                edit::set_style(&mut style, "swimlaneFillColor", Some(&value));
+                self.source_style = style.into();
+            }
+        }
+    }
     pub(crate) fn outline(&self) -> Result<PresetGeometry> {
         let mut g = self.source_style.at(self.kind, self.radius, self.bounds)?;
         let key = key(&self.source_style);
@@ -753,6 +801,54 @@ pub(crate) fn retain(raw: &str) -> Result<String> {
     }
     Ok(out)
 }
+/// A shape of a title and a body, of which draw.io fills the title.
+pub(crate) fn titled(raw: &str) -> bool {
+    matches!(key(raw), "swimlane" | "table")
+}
+/// The color of the body of a table or a swimlane, if the file has one.
+pub(crate) fn body_fill(raw: &str) -> Option<crate::Color> {
+    let get = |name: &str| edit::style_value(raw, name);
+    let mut c = match get("swimlaneFillColor")? {
+        "default" => [255; 4],
+        v => crate::formats::color(v)?,
+    };
+    let share = get("fillOpacity").or_else(|| get("opacity"));
+    if let Some(share) = share.and_then(|v| v.parse::<f32>().ok()) {
+        c[3] = (share.clamp(0., 100.) / 100. * 255.).round() as u8;
+    }
+    Some(c)
+}
+/// A part of a table or a lane, with round corners at the ends that are ends
+/// of the whole shape: the upper and the lower one, or the left and the right.
+fn band(b: Box2, horizontal: bool, [first, last]: [f32; 2]) -> Option<crate::Path> {
+    let (x, y, r, d) = (b.x, b.y, b.x + b.w, b.y + b.h);
+    // Clockwise from the upper left.
+    let radii = if horizontal {
+        [first, first, last, last]
+    } else {
+        [first, last, last, first]
+    };
+    let corners = [(x, y), (r, y), (r, d), (x, d)];
+    let mut path = PathBuilder::new();
+    for (i, (&(cx, cy), &radius)) in corners.iter().zip(&radii).enumerate() {
+        let toward = |(px, py): (f32, f32)| {
+            let far = (px - cx).hypot(py - cy).max(1e-6);
+            (cx + (px - cx) / far * radius, cy + (py - cy) / far * radius)
+        };
+        let from = toward(corners[(i + 3) % 4]);
+        if i == 0 {
+            path.move_to(from.0, from.1);
+        } else {
+            path.line_to(from.0, from.1);
+        }
+        if radius > 0. {
+            let to = toward(corners[(i + 1) % 4]);
+            path.quad_to(cx, cy, to.0, to.1);
+        }
+    }
+    path.close();
+    path.finish()
+}
 pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
     let k = key(raw);
     let get = |name: &str| {
@@ -773,6 +869,7 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
         .map_or("rect", |e| e.preset);
     let mut adj = vec![];
     let short = b.w.min(b.h);
+    let mut corner = 0.;
     if preset == "rect" && get("rounded") == Some("1") {
         preset = "roundRect";
         let radius = if get("absoluteArcSize") == Some("1") {
@@ -781,6 +878,7 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
             short * number("arcSize", 15.) / 100.
         };
         {
+            corner = radius.clamp(0., short / 2.);
             adj.push(("adj", f64::from((radius / short).clamp(0., 0.5)) * 100000.));
         }
     }
@@ -969,6 +1067,45 @@ pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
             let len = if horizontal { b.h } else { b.w };
             let size = number("startSize", if k == "table" { 30. } else { 23. }).clamp(0., len);
             let t = size / len;
+            // The fill is for the title. The body has a color of its own, or
+            // the page shows through it.
+            let mut rim = std::mem::take(&mut g.layers).into_iter();
+            let mut outline = rim.next().context("outline")?;
+            let cut = if horizontal { b.y } else { b.x } + size;
+            let round = |x: f32, y: f32, w: f32, h: f32, ends: [bool; 2]| {
+                let r = corner.min(w / 2.).min(h / 2.);
+                band(
+                    Box2::new(x, y, w, h),
+                    horizontal,
+                    ends.map(|on| if on { r } else { 0. }),
+                )
+            };
+            let mut area = |path: Option<crate::Path>| {
+                if let Some(path) = path {
+                    g.layers.push(Shape {
+                        path,
+                        stroke: None,
+                        ..outline.clone()
+                    });
+                }
+            };
+            if body_fill(raw).is_some() {
+                let rest = (len - size).max(0.01);
+                area(if horizontal {
+                    round(b.x, cut, b.w, rest, [size == 0., true])
+                } else {
+                    round(cut, b.y, rest, b.h, [size == 0., true])
+                });
+            }
+            if t > 0. {
+                area(if horizontal {
+                    round(b.x, b.y, b.w, size, [true, size == len])
+                } else {
+                    round(b.x, b.y, size, b.h, [true, size == len])
+                });
+            }
+            outline.fill = None;
+            g.layers.push(outline);
             if t > 0. {
                 if horizontal {
                     line(&[(0., t), (1., t)]);

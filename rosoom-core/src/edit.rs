@@ -785,6 +785,8 @@ pub struct DiagramEdge {
     pub elbow_vertical: Option<bool>,
     /// A message of a sequence diagram (`sequenceEdgeStyle` in the file).
     pub(crate) sequence: bool,
+    /// A line between tables (`entityRelationEdgeStyle` in the file).
+    pub(crate) entity: bool,
     pub layer: usize,
     pub curved: bool,
     /// Explicit draw.io `rounded` key (`None` = omitted -> rounded bends matching draw.io default,
@@ -1265,8 +1267,9 @@ impl DiagramSession {
         }
         e.curved = curved;
         e.sequence &= !curved;
+        e.entity &= !curved;
         // An imported elbow retains its orientation while the curve is active.
-        e.orthogonal = !curved && e.elbow_vertical.is_none() && !e.sequence;
+        e.orthogonal = !curved && e.elbow_vertical.is_none() && !e.sequence && !e.entity;
         if !curved && e.elbow_vertical.is_some() {
             e.sleek = false;
         }
@@ -1406,6 +1409,7 @@ impl DiagramSession {
             .iter_mut()
             .filter(|n| paintable(n) && p.layers[n.layer].editable())
         {
+            n.recolor_body(|_| palette.fill);
             if n.fill.is_some() {
                 n.fill = Some(palette.fill);
             }
@@ -3344,11 +3348,13 @@ fn resolve_connectors(
             stroke.end_space = 0.;
         }
 
-        let elbow = edge.elbow_vertical.and_then(|_| {
+        let elbow = if edge.entity || edge.elbow_vertical.is_some() {
             let sites = [start_node, end_node]
                 .map(|end| end.and_then(|(n, ..)| sites[*places.get(&n.id)?].as_ref()));
             edge.elbow_path(sites, [start_pt, end_pt])
-        });
+        } else {
+            None
+        };
         let mut points = if let Some(line) = elbow {
             line
         } else if edge.curved {
@@ -4246,7 +4252,8 @@ pub use caption::{EdgeLabel, LabelSpot, Place};
 pub(crate) use caption::{label_line, letters};
 pub(crate) use caption::{set_style, style_value};
 pub(crate) use connect::{
-    Border, Fixing, Pose, Site, drop_repeats, elbow_line, ends, keep_level, message_bends, ways,
+    Border, Fixing, Pose, Site, drop_repeats, elbow_line, ends, entity_line, keep_level,
+    message_bends, ways,
 };
 use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};

@@ -66,10 +66,9 @@ fn readable_color(c: Color, under: Color, ratio: f32) -> Color {
         .unwrap_or([255; 4])
 }
 
-/// A light shape with a colour of its own. What lies on it was chosen for it.
-fn is_light_shape(n: &DiagramNode) -> bool {
-    n.fill
-        .is_some_and(|f| f != [255; 4] && f[3] > 127 && contrast(over(f, PAPER), INK) >= TEXT_RATIO)
+/// A light fill with a colour of its own. What lies on it was chosen for it.
+fn is_light(f: Color) -> bool {
+    f != [255; 4] && f[3] > 127 && contrast(over(f, PAPER), INK) >= TEXT_RATIO
 }
 
 /// The dark version of a page of the editor. White shapes, plain lines and
@@ -82,8 +81,10 @@ pub(crate) fn dark_page(source: &DiagramPage) -> DiagramPage {
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| is_light_shape(n))
-        .map(|(i, n)| (i, n.id, n.bounds))
+        .flat_map(|(i, n)| {
+            let fills = n.fills().filter(|(_, c)| is_light(*c));
+            fills.map(move |(b, _)| (i, n.id, b))
+        })
         .collect();
     // The topmost shape under a place decides, so a dark one on a light one wins.
     let on_light = |(x, y): (f32, f32), before: usize, ends: [Option<u64>; 2]| {
@@ -92,10 +93,9 @@ pub(crate) fn dark_page(source: &DiagramPage) -> DiagramPage {
                 && b.contains(x, y)
                 && !ends.contains(&Some(*id))
                 && !source.nodes[i + 1..before].iter().any(|n| {
-                    n.fill.is_some_and(|f| f[3] > 127)
-                        && !is_light_shape(n)
-                        && !ends.contains(&Some(n.id))
+                    !ends.contains(&Some(n.id))
                         && n.bounds.contains(x, y)
+                        && n.fill_at(x, y).is_some_and(|f| f[3] > 127 && !is_light(f))
                 })
         })
     };
@@ -106,6 +106,7 @@ pub(crate) fn dark_page(source: &DiagramPage) -> DiagramPage {
         if n.fill == Some([255; 4]) {
             n.fill = Some(PANEL);
         }
+        n.recolor_body(|c| if c == [255; 4] { PANEL } else { c });
         let clear = n.fill.is_none() || faint_frame;
         if !(clear || n.cloud_style.is_some() || n.fill == Some(PANEL)) {
             continue;
@@ -349,7 +350,13 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
                 if let Some(stroke) = &mut s.stroke
                     && fill.is_none_or(|c| c == Some(PANEL))
                     && contrast(over(stroke.color, PAPER), PAPER) < LINE_RATIO
-                    && let Some(under) = painted.under((place.x, place.y))
+                    && let Some(under) = painted
+                        .under((place.x, place.y))
+                        // The title of a lane has a color, the rest is the page.
+                        .or_else(|| {
+                            let end = (place.x + place.w, place.y + place.h);
+                            fill.is_none().then(|| painted.under(end)).flatten()
+                        })
                 {
                     stroke.color = readable_color(stroke.color, under, LINE_RATIO);
                 }
@@ -660,6 +667,20 @@ mod tests {
                     assert!(*kept == picture, "{name} keeps its colours");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn text_in_the_body_of_a_lane_is_on_the_page() {
+        for (body, lit) in [("", true), ("swimlaneFillColor=#FFF2CC;", false)] {
+            let lane = format!("swimlane;startSize=30;fillColor=#FFF2CC;{body}");
+            let cells = cell("lane", &lane, 0, 0, 300, 200)
+                + &cell("in", "text;fontColor=#000000;", 50, 100, 80, 30);
+            let page = shown(&cells);
+            let read = |text: &str, on: Color| contrast(text_color(&page, text), on);
+            assert!(read("lane", [255, 242, 204, 255]) >= TEXT_RATIO);
+            let under = if lit { PAPER } else { [255, 242, 204, 255] };
+            assert!(read("in", under) >= TEXT_RATIO, "{body}");
         }
     }
 

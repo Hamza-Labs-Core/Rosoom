@@ -17,7 +17,7 @@
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="Customer" value="Customer" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Customer" value="Customer" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="76" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Customera" value="− id: UUID" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Customer">
@@ -32,7 +32,7 @@
         <mxCell id="Customerm" value="+ placeOrder(): Order" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#008BA6;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Customer">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Order" value="Order" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Order" value="Order" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="548" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Ordera" value="− number: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Order">
@@ -47,7 +47,7 @@
         <mxCell id="Orderm" value="+ total(): Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#008BA6;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Order">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="OrderLine" value="OrderLine" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="OrderLine" value="OrderLine" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="1020" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="OrderLinea" value="− quantity: Integer" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="OrderLine">
@@ -62,7 +62,7 @@
         <mxCell id="OrderLinem" value="+ subtotal(): Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#008BA6;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="OrderLine">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Payment" value="Payment" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Payment" value="Payment" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="76" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Paymenta" value="− amount: Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Payment">
@@ -77,7 +77,7 @@
         <mxCell id="Paymentm" value="+ capture(): Boolean" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#008BA6;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Payment">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Shipment" value="Shipment" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Shipment" value="Shipment" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="548" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Shipmenta" value="− trackingId: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Shipment">
@@ -92,7 +92,7 @@
         <mxCell id="Shipmentm" value="+ track(): String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#008BA6;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Shipment">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Product" value="Product" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Product" value="Product" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="1020" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Producta" value="− sku: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Product">
@@ -177,7 +177,7 @@
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#B3C2D3;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#142237;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="Customer" value="العميل" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Customer" value="العميل" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="1020" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Customera" value="− id: UUID" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Customer">
@@ -192,7 +192,7 @@
         <mxCell id="Customerm" value="+ placeOrder(): Order" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#008BA6;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Customer">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Order" value="الطلب" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Order" value="الطلب" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="548" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Ordera" value="− number: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Order">
@@ -207,7 +207,7 @@
         <mxCell id="Orderm" value="+ total(): Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#008BA6;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Order">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="OrderLine" value="بند الطلب" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="OrderLine" value="بند الطلب" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="76" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="OrderLinea" value="− quantity: Integer" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="OrderLine">
@@ -222,7 +222,7 @@
         <mxCell id="OrderLinem" value="+ subtotal(): Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#008BA6;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="OrderLine">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Payment" value="الدفع" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Payment" value="الدفع" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="1020" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Paymenta" value="− amount: Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Payment">
@@ -237,7 +237,7 @@
         <mxCell id="Paymentm" value="+ capture(): Boolean" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#008BA6;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Payment">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Shipment" value="الشحنة" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Shipment" value="الشحنة" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="548" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Shipmenta" value="− trackingId: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Shipment">
@@ -252,7 +252,7 @@
         <mxCell id="Shipmentm" value="+ track(): String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#008BA6;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Shipment">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Product" value="المنتج" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Product" value="المنتج" style="swimlane;startSize=60;html=0;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#B3C2D3;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#142237;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="76" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Producta" value="− sku: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#53657C;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Product">
@@ -337,7 +337,7 @@
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#526070;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="Customer" value="Customer" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Customer" value="Customer" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="76" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Customera" value="− id: UUID" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Customer">
@@ -352,7 +352,7 @@
         <mxCell id="Customerm" value="+ placeOrder(): Order" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#06D4EA;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Customer">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Order" value="Order" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Order" value="Order" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="548" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Ordera" value="− number: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Order">
@@ -367,7 +367,7 @@
         <mxCell id="Orderm" value="+ total(): Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#06D4EA;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Order">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="OrderLine" value="OrderLine" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="OrderLine" value="OrderLine" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="1020" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="OrderLinea" value="− quantity: Integer" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="OrderLine">
@@ -382,7 +382,7 @@
         <mxCell id="OrderLinem" value="+ subtotal(): Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#06D4EA;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="OrderLine">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Payment" value="Payment" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Payment" value="Payment" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="76" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Paymenta" value="− amount: Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Payment">
@@ -397,7 +397,7 @@
         <mxCell id="Paymentm" value="+ capture(): Boolean" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#06D4EA;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Payment">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Shipment" value="Shipment" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Shipment" value="Shipment" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="548" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Shipmenta" value="− trackingId: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Shipment">
@@ -412,7 +412,7 @@
         <mxCell id="Shipmentm" value="+ track(): String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#06D4EA;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Shipment">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Product" value="Product" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Product" value="Product" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="1020" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Producta" value="− sku: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Product">
@@ -497,7 +497,7 @@
         <mxCell id="line" value="" style="rounded=0;html=0;whiteSpace=wrap;fillColor=#526070;strokeColor=none;strokeWidth=1.5;fontFamily=Alexandria;fontSize=20;fontColor=#F0F5FB;fontStyle=0;align=center;verticalAlign=middle;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="76" y="144" width="1288" height="1" as="geometry" />
         </mxCell>
-        <mxCell id="Customer" value="العميل" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Customer" value="العميل" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="1020" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Customera" value="− id: UUID" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Customer">
@@ -512,7 +512,7 @@
         <mxCell id="Customerm" value="+ placeOrder(): Order" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#06D4EA;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Customer">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Order" value="الطلب" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Order" value="الطلب" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="548" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Ordera" value="− number: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Order">
@@ -527,7 +527,7 @@
         <mxCell id="Orderm" value="+ total(): Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#06D4EA;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Order">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="OrderLine" value="بند الطلب" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="OrderLine" value="بند الطلب" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="76" y="206" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="OrderLinea" value="− quantity: Integer" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="OrderLine">
@@ -542,7 +542,7 @@
         <mxCell id="OrderLinem" value="+ subtotal(): Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#06D4EA;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="OrderLine">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Payment" value="الدفع" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Payment" value="الدفع" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="1020" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Paymenta" value="− amount: Money" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Payment">
@@ -557,7 +557,7 @@
         <mxCell id="Paymentm" value="+ capture(): Boolean" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#06D4EA;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Payment">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Shipment" value="الشحنة" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Shipment" value="الشحنة" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="548" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Shipmenta" value="− trackingId: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Shipment">
@@ -572,7 +572,7 @@
         <mxCell id="Shipmentm" value="+ track(): String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#06D4EA;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Shipment">
           <mxGeometry x="22" y="163" width="302" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="Product" value="المنتج" style="swimlane;startSize=60;html=0;fillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
+        <mxCell id="Product" value="المنتج" style="swimlane;startSize=60;html=0;fillColor=#222831;swimlaneFillColor=#222831;strokeColor=#4B596C;strokeWidth=2;fontFamily=Alexandria;fontSize=24;fontColor=#F1F5FA;fontStyle=1;align=center;" vertex="1" parent="1">
           <mxGeometry x="76" y="594" width="344" height="228" as="geometry" />
         </mxCell>
         <mxCell id="Producta" value="− sku: String" style="text;html=0;fillColor=none;strokeColor=none;fontFamily=Alexandria;fontSize=20;fontColor=#B4C2D5;align=left;verticalAlign=middle;spacing=0;textDirection=ltr;" vertex="1" parent="Product">
