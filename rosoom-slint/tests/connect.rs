@@ -1131,6 +1131,50 @@ fn a_flow_grows_by_clicks_and_by_keys() {
 }
 
 #[test]
+fn a_lane_offers_shapes_and_the_arrows_have_names() {
+    use i_slint_backend_testing::ElementHandle;
+    // The lane is on the second layer.
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Two" parent="0"/><mxCell id="s" value="Lane" style="swimlane;startSize=30;" vertex="1" parent="2"><mxGeometry x="150" y="150" width="300" height="140" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let path = std::env::temp_dir().join(format!("rosoom-lane-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    h.0.set_layer(0);
+    h.click(300., 165.);
+    let lane = h.0.get_selection();
+    assert_eq!(lane.label, "Lane");
+    h.down(Key::Control);
+    h.key(Key::DownArrow);
+    h.up(Key::Control);
+    assert!(h.0.get_offer_open());
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (1, 0));
+    h.key(Key::Return);
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (2, 1));
+    let new = h.0.get_selection();
+    assert!(new.top >= lane.top + lane.h && new.w < lane.w);
+    let page = h.saved().pages()[0].clone();
+    assert!(page.nodes.iter().all(|n| n.layer == 1));
+    assert_eq!(page.edges[0].layer, 1);
+    h.0.invoke_command(Command::Undo);
+    assert_eq!((h.0.get_nodes(), h.0.get_edges()), (1, 0));
+
+    for (rtl, name) in [
+        (false, "Add the next shape below"),
+        (true, "إضافة الشكل التالي في الأسفل"),
+    ] {
+        let h = Hand::with_two();
+        h.0.set_rtl(rtl);
+        h.0.invoke_navigate(rosoom_slint::Nav::Next, false);
+        let s = h.0.get_selection();
+        h.hover(s.left + s.w / 2., s.top + s.h / 2.);
+        let arrow = ElementHandle::find_by_accessible_label(&h.0, name).next();
+        arrow.expect(name).invoke_accessible_default_action();
+        assert_eq!((h.0.get_nodes(), h.0.get_edges()), (3, 1), "{name}");
+        assert!(h.0.get_selection().top > s.top + s.h);
+    }
+}
+
+#[test]
 fn a_step_to_a_shape_that_is_there_connects_it() {
     let h = Hand::with_two();
     h.click(670., 290.);

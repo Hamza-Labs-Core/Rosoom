@@ -294,20 +294,36 @@ impl Editor {
         let id = self.node().context("select a shape")?.id;
         let next = self.active().next_to(id, dir, ui.get_rtl());
         let next = next.context("select a shape")?;
-        let (_, node) = self.session.add_next(self.page, id, next, self.kind)?;
-        let offer = match next {
-            Next::Shape(_) => None,
-            Next::Copy(b) => {
-                let (x, y) = b.center();
-                Some(Offer {
+        let edge_of = |b: Box2| {
+            let (x, y) = b.center();
+            (x - dir.0 * b.w / 2., y - dir.1 * b.h / 2.)
+        };
+        if let Next::Choose(b) = next {
+            self.cursor = Cursor {
+                nodes: vec![id],
+                offer: Some(Offer {
                     from: Terminal::Node(id, Port::Floating),
                     dir,
-                    at: (x - dir.0 * b.w / 2., y - dir.1 * b.h / 2.),
-                    drawn: Some(self.session.revision()),
-                    copy: Some(node),
-                    choose,
-                })
-            }
+                    at: edge_of(b),
+                    drawn: None,
+                    copy: None,
+                    choose: true,
+                }),
+                ..Default::default()
+            };
+            return Ok(());
+        }
+        let (_, node) = self.session.add_next(self.page, id, next, self.kind)?;
+        let offer = match next {
+            Next::Shape(_) | Next::Choose(_) => None,
+            Next::Copy(b) => Some(Offer {
+                from: Terminal::Node(id, Port::Floating),
+                dir,
+                at: edge_of(b),
+                drawn: Some(self.session.revision()),
+                copy: Some(node),
+                choose,
+            }),
         };
         self.cursor = Cursor {
             nodes: vec![node],
@@ -635,7 +651,7 @@ impl Editor {
                 .zip(dir)
                 .and_then(|(n, dir)| self.active().next_to(n.id, dir, ui.get_rtl()));
             marks.target = match next {
-                Some(Next::Copy(b)) => Some((b, 0.)),
+                Some(Next::Copy(b) | Next::Choose(b)) => Some((b, 0.)),
                 Some(Next::Shape(id)) => self.shape(id).map(shape),
                 None => None,
             };
@@ -955,8 +971,17 @@ impl Editor {
             Terminal::Node(id, _) => self.shape(id),
             Terminal::Point(..) => None,
         };
+        // The next shape is on the layer of the one before, whichever it is.
+        let instead = offer.drawn.is_none();
+        let layer = source
+            .filter(|_| instead || offer.copy.is_some())
+            .map_or(ui.get_layer() as usize, |n| n.layer);
         let plain = source.filter(|n| {
-            n.frame.is_none() && !n.group && n.cloud_style.is_none() && n.kind != NodeKind::TextBox
+            !instead
+                && n.frame.is_none()
+                && !n.group
+                && n.cloud_style.is_none()
+                && n.kind != NodeKind::TextBox
         });
         let (w, h) = if kind == NodeKind::TextBox {
             (120., 36.)
@@ -1004,7 +1029,6 @@ impl Editor {
             // The connector and its shape become one step to undo.
             self.session.undo();
         }
-        let layer = ui.get_layer() as usize;
         let (_, node) =
             self.session
                 .connect_new(self.page, layer, offer.from, (kind, b), like, self.kind)?;

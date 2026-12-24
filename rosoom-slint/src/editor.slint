@@ -2151,6 +2151,13 @@ export component EditorWindow inherits Window {
                             for pt in root.side-arrows: Rectangle {
                                 x: sheet.x + pt.x * root.scale * 1px - 9px; y: sheet.y + pt.y * root.scale * 1px - 9px;
                                 width: 18px; height: 18px; border-radius: 9px; background: Tokens.accent; border-width: 1px; border-color: white;
+                                property <Nav> side: pt.angle < 0 ? Nav.up : pt.angle > 135 ? Nav.left : pt.angle > 45 ? Nav.down : Nav.right;
+                                accessible-role: button;
+                                accessible-label: self.side == Nav.up ? (Tokens.rtl ? "إضافة الشكل التالي في الأعلى" : "Add the next shape above")
+                                    : self.side == Nav.down ? (Tokens.rtl ? "إضافة الشكل التالي في الأسفل" : "Add the next shape below")
+                                    : self.side == Nav.left ? (Tokens.rtl ? "إضافة الشكل التالي على اليسار" : "Add the next shape on the left")
+                                    : (Tokens.rtl ? "إضافة الشكل التالي على اليمين" : "Add the next shape on the right");
+                                accessible-action-default => { root.grow(self.side,false); }
                                 Path {
                                     x: 4px; y: 4px; width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10;
                                     // The software renderer does not turn paths.

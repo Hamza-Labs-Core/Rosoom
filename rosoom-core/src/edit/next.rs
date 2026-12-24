@@ -8,6 +8,10 @@ const GAP: f32 = 80.;
 const BESIDE: f32 = 30.;
 /// The least that is left around a new shape.
 const ROOM: f32 = 20.;
+/// The title of a frame or a lane.
+const TITLE: f32 = 30.;
+/// The size of a shape beside one that is not copied.
+const PLAIN: (f32, f32) = (140., 80.);
 
 /// What a step to one side of a shape comes to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,6 +21,9 @@ pub enum Next {
     Copy(Box2),
     /// This shape is there already and has no connector to the first yet.
     Shape(u64),
+    /// A copy would leave out what is in the shape: a lane, a table or a
+    /// frame. A shape chosen from a list can go here.
+    Choose(Box2),
 }
 
 fn apart(a: Box2, b: Box2, room: f32) -> bool {
@@ -26,25 +33,56 @@ fn apart(a: Box2, b: Box2, room: f32) -> bool {
         || b.y >= a.y + a.h + room
 }
 
+fn holds(a: Box2, b: Box2) -> bool {
+    a.contains(b.x, b.y) && a.contains(b.x + b.w, b.y + b.h)
+}
+
 impl DiagramPage {
+    /// Is the shape made to have others in it, or does it have some?
+    fn holds_shapes(&self, node: &DiagramNode) -> bool {
+        let first = node.source_style.split(';').next().unwrap_or_default();
+        node.frame.is_some()
+            || matches!(first, "swimlane" | "shape=table" | "shape=tableRow")
+            || self.nodes.iter().any(|n| n.group_id == Some(node.id))
+    }
+
     /// The next place on the side `(dx, dy)` of a shape. When it is taken by a
     /// shape that is connected already, the new one goes beside that: below
     /// it, or after it as the text runs.
     pub fn next_to(&self, id: u64, (dx, dy): (f32, f32), rtl: bool) -> Option<Next> {
         let node = self.nodes.iter().find(|n| n.id == id && !n.group)?;
         let from = node.seen_bounds();
+        let whole = !self.holds_shapes(node);
+        let (w, h) = if whole { (from.w, from.h) } else { PLAIN };
+        // What the shape is in. That is no neighbor of it.
+        let mut around: Vec<u64> = Vec::new();
+        let mut home = None;
+        let mut parent = node.group_id;
+        while let Some(id) = parent.filter(|id| !around.contains(id)) {
+            around.push(id);
+            let holder = self.nodes.iter().find(|n| n.id == id);
+            home = home.or(holder.filter(|n| !n.group).map(|n| n.bounds));
+            parent = holder.and_then(|n| n.group_id);
+        }
         let hidden = self.hidden();
         let others: Vec<(&DiagramNode, Box2)> = self
             .nodes
             .iter()
-            .filter(|n| n.id != id && !n.group && n.frame.is_none() && !hidden.contains(&n.id))
+            .filter(|n| n.id != id && !n.group && !hidden.contains(&n.id))
+            .filter(|n| !around.contains(&n.id))
             .map(|n| (n, n.seen_bounds()))
+            .filter(|(_, b)| !holds(*b, from))
             .collect();
-        let step = |dx: f32, dy: f32| {
-            let (x, y) = (dx * (from.w + GAP), dy * (from.h + GAP));
-            Box2::new(from.x + x, from.y + y, from.w, from.h)
+        let (mid_x, mid_y) = from.center();
+        // `far` places away on that side, and `across` places beside it.
+        let step = |(dx, dy): (f32, f32), far: f32, across: f32| {
+            let away =
+                |room: f32, size: f32| room / 2. + GAP + size / 2. + (far - 1.) * (size + GAP);
+            let x = mid_x + dx * away(from.w, w) + dy.abs() * across * (w + BESIDE);
+            let y = mid_y + dy * away(from.h, h) + dx.abs() * across * (h + BESIDE);
+            Box2::new(x - w / 2., y - h / 2., w, h)
         };
-        let asked = step(dx, dy);
+        let asked = step((dx, dy), 1., 0.);
         let open: HashSet<u64> = self.selectable().into_iter().collect();
         let linked = |other: u64| {
             self.edges.iter().any(|e| {
@@ -53,13 +91,16 @@ impl DiagramPage {
             })
         };
         let center = asked.center();
-        let over = |b: &Box2| {
+        // Another lane is only meant when it is all there, not when the place
+        // is somewhere in it.
+        let over = |n: &DiagramNode, b: &Box2| {
             let (x, y) = b.center();
-            asked.contains(x, y) || b.contains(center.0, center.1)
+            asked.contains(x, y) || b.contains(center.0, center.1) && !self.holds_shapes(n)
         };
         let there = others
             .iter()
-            .filter(|(n, b)| n.kind != NodeKind::TextBox && open.contains(&n.id) && over(b))
+            .filter(|(n, b)| n.kind != NodeKind::TextBox && n.frame.is_none() && over(n, b))
+            .filter(|(n, _)| open.contains(&n.id))
             .map(|(n, b)| {
                 let (x, y) = b.center();
                 ((x - center.0).hypot(y - center.1), n.id)
@@ -85,24 +126,44 @@ impl DiagramPage {
             )
         };
         let side = if dx == 0. && rtl { -1. } else { 1. };
-        let beside = (0..=8).flat_map(|n| {
-            let n = n as f32 * side;
-            [n, -n].map(|n| {
-                let across = (dy.abs() * n, dx.abs() * n);
-                Box2::new(
-                    asked.x + across.0 * (from.w + BESIDE),
-                    asked.y + across.1 * (from.h + BESIDE),
-                    from.w,
-                    from.h,
+        let row = |far: f32| {
+            (0..=8).flat_map(move |n| [n as f32 * side, -n as f32 * side].map(|n| (far, n)))
+        };
+        let places = || {
+            let elsewhere = [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)];
+            let near = row(1.).map(|(far, n)| step((dx, dy), far, n));
+            near.chain(elsewhere.map(|dir| step(dir, 1., 0.)))
+                .chain(
+                    (2..=8)
+                        .flat_map(|far| row(far as f32))
+                        .map(|(far, n)| step((dx, dy), far, n)),
                 )
-            })
-        });
-        let elsewhere = [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)].map(|(dx, dy)| step(dx, dy));
+                .map(on_page)
+        };
         let clear = |b: &Box2| {
             apart(*b, from, ROOM) && others.iter().all(|(_, other)| apart(*b, *other, ROOM))
         };
-        let place = beside.chain(elsewhere).map(on_page).find(clear);
-        Some(Next::Copy(place.unwrap_or(asked)))
+        // What is in a lane or a frame goes on in it while there is room, and
+        // not over its title.
+        let at_home = home.and_then(|home| {
+            let top = (home.y + TITLE).min(from.y);
+            places().find(|b| holds(home, *b) && b.y >= top && clear(b))
+        });
+        // On a full page further that way, and over its border at last.
+        let further = || {
+            (1..=64)
+                .map(|far| step((dx, dy), far as f32, 0.))
+                .find(clear)
+        };
+        let place = at_home
+            .or_else(|| places().find(clear))
+            .or_else(further)
+            .unwrap_or(asked);
+        Some(if whole {
+            Next::Copy(place)
+        } else {
+            Next::Choose(place)
+        })
     }
 }
 
@@ -122,13 +183,13 @@ impl DiagramSession {
         let layer = node.layer;
         let from = Terminal::Node(id, Port::Floating);
         let to = |id| Terminal::Node(id, Port::Floating);
-        p.check_terminal(from)?;
         let place = match next {
             Next::Shape(other) => {
                 let edge = self.connect(page, layer, from, to(other), kind, "")?;
                 return Ok((edge, other));
             }
             Next::Copy(place) => place,
+            Next::Choose(_) => bail!("choose a shape first"),
         };
         ensure!(
             p.cells() + p.layers.len() < MAX_CELLS_PER_PAGE,

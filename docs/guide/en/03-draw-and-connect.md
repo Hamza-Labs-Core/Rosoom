@@ -53,6 +53,10 @@ Click one of the arrows around the selected shape. A copy of the shape without i
 - **Another shape.** After the click, a row of shapes shows below the new one. Choose one to use it instead.
 - **A shape that is there already.** If it has no connector to the first shape yet, it gets one, and nothing is added.
 - **Several from one shape.** Go back to the first shape and click the same arrow again. The new shape goes beside the others.
+- **In a frame or a lane.** The new shape stays in it while there is room.
+- **From a frame, a lane or a table.** Rosoom does not copy these, because the shapes in them would be missing. Choose a shape from the row instead.
+
+The new shape takes no stored data and no links from the first one, just as with copy and paste.
 
 With the keyboard, press <kbd>Ctrl</kbd> and an arrow key. Add <kbd>Shift</kbd> to choose the shape from the row with <kbd>←</kbd>, <kbd>→</kbd> and <kbd>Enter</kbd>. The shape and its connector are one step to undo.
 
