@@ -359,6 +359,8 @@ fn svg_label(out: &mut String, t: &crate::TextBox, angle: f32) -> Result<()> {
             }
             optional_attr("font-weight", run.bold.then_some("700"), out);
             optional_attr("font-style", run.italic.then_some("italic"), out);
+            let line = run.underline.then_some("underline");
+            optional_attr("text-decoration", line, out);
             let size = font_size(Some(index), run.size.unwrap_or(t.size));
             if size != base_size {
                 write!(out, r#" font-size="{size}""#)?;

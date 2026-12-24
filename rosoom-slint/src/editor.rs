@@ -43,6 +43,7 @@ mod state;
 mod table;
 #[path = "templates.rs"]
 mod templates;
+mod writing;
 
 /// This app in the Maktab suite.
 const APP: maktab_kit::App = maktab_kit::App::Rosoom;
@@ -211,6 +212,8 @@ struct Cursor {
     /// The label being dragged, and the one being written.
     held: Option<label::Held>,
     typing: Option<label::Typing>,
+    /// The label that is written on its shape.
+    writing: Option<writing::Writing>,
     /// A label was to be written that is too long for it.
     refused: bool,
     /// The label that the panel wrote last, and the diagram then.
@@ -240,6 +243,8 @@ struct PendingEdit {
     origin: (usize, u64),
     field: Field,
     value: slint::SharedString,
+    /// The words of the label that it is for.
+    words: Option<writing::Words>,
 }
 
 // Split only unusually large visible areas. Each render stays within the
@@ -309,7 +314,7 @@ fn raster_tiles(
 }
 
 /// The revision, the page, the dark page it is on, and whether it is in Arabic.
-type PaintKey = (u64, usize, Option<Dark>, bool);
+type PaintKey = (u64, usize, Option<Dark>, bool, Option<u64>);
 
 /// The dark page chosen in Settings, while pages are shown on one.
 fn dark_look(ui: &EditorWindow) -> Option<Dark> {
@@ -419,6 +424,8 @@ struct Editor {
     rendered: Option<Rendered>,
     /// Absent only in unit tests, which then draw at once.
     painter: Option<Rc<Painter>>,
+    /// The letters of the label that is written on its shape.
+    rows: writing::Rows,
     /// Uncommitted inspector drafts, at most one per field, oldest first.
     pending: Vec<PendingEdit>,
     /// The pointer on the page, while it is over the drawing.
@@ -527,6 +534,7 @@ impl Editor {
             cursor: Cursor::default(),
             rendered: None,
             painter: None,
+            rows: Default::default(),
             pending: Vec::new(),
             at: None,
             shift: false,
@@ -564,6 +572,7 @@ impl Editor {
             page,
             self.dark_look(ui, page),
             self.view.is_none() && ui.get_rtl(),
+            self.raw_label(page),
         )
     }
     /// The layout of the window depends on these, so set them before drawing.
@@ -606,7 +615,7 @@ impl Editor {
                 subtitle: sub.into(),
                 node: true,
                 kind: if n.group { 7 } else { n.kind as i32 },
-                radius: n.radius.unwrap_or(n.bounds.h.min(n.bounds.w) / 6.),
+                radius: n.corner_radius(),
                 outline: outline(n.stroke),
                 text_box: n.kind == NodeKind::TextBox,
                 left: b.x,
@@ -695,14 +704,15 @@ impl Editor {
             None
         } else {
             // Keep the last successful frame until both lowering and painting succeed.
+            let shown = || self.session.shown_page_with(target_page, key.4);
             let lowered = if let Some(r) = cached {
                 Arc::clone(&r.page)
             } else if let Some(look) = key.2 {
-                let mut page = lower(&dark_page(&self.session.shown_page(target_page), look))?;
+                let mut page = lower(&dark_page(&shown(), look))?;
                 dark::readable(&mut page, look);
                 Arc::new(page)
             } else {
-                Arc::new(lower(&self.session.shown_page(target_page))?)
+                Arc::new(lower(&shown())?)
             };
             let area = with_margin(crop, (page.width, page.height), raster_scale);
             let (tiles, _) = raster_tiles(&lowered, raster_scale, &area, false, &|| false)?;
@@ -777,6 +787,7 @@ impl Editor {
         let mut selection = self.selection();
         self.look_selection(ui, &mut selection);
         self.letter_selection(&mut selection);
+        self.words_selection(&mut selection);
         self.picture_selection(&mut selection);
         if selection.picture {
             selection.resource_type = if ui.get_rtl() { "صورة" } else { "Picture" }.into();
@@ -859,6 +870,7 @@ impl Editor {
         self.show_marks(ui);
         self.show_offer(ui);
         self.show_typing(ui);
+        self.show_writing(ui);
         ui.set_selection_text(self.describe(ui.get_rtl()).into());
         if let Some((frame, rendered)) = new_frame {
             ui.set_pages(model(
@@ -1255,7 +1267,12 @@ impl Editor {
             if Some(edit.origin) != self.origin() {
                 continue;
             }
-            if let Err(error) = self.edit(edit.field, &edit.value) {
+            let done = if edit.field == Field::TextSize {
+                self.edit_words(edit.words.clone(), edit.field, &edit.value)
+            } else {
+                self.edit(edit.field, &edit.value)
+            };
+            if let Err(error) = done {
                 self.pending.push(edit);
                 if result.is_ok() {
                     result = Err(error);
@@ -1267,6 +1284,10 @@ impl Editor {
 
     /// An edit from the panel. What is typed into a label is one step to undo.
     fn edit(&mut self, field: Field, value: &str) -> Result<()> {
+        if matches!(field, Field::Label | Field::Title | Field::Subtitle) {
+            // The label is written here now, and no longer on its shape.
+            self.cursor.writing = None;
+        }
         let before = self.session.revision();
         let written = Written {
             field,
@@ -1583,7 +1604,9 @@ impl Editor {
                 self.cursor.held = None;
                 if !self.bend_double(ui, p)? && !self.cursor.connecting && !self.label_double(ui, p)
                 {
-                    self.cell_double(p);
+                    // A locked line there is not the shape behind it.
+                    let _ = self.cursor.fixed.is_empty()
+                        && (self.cell_double(p) || self.shape_double(p));
                 }
             }
             // Answered before the drawing is synced.
@@ -1933,6 +1956,7 @@ fn replace_document(
         file.map(crate::update::resolve_against_cwd),
     );
     next.painter = editor.painter.clone();
+    next.rows = editor.rows.clone();
     ui.set_error(Default::default());
     next.show_mode(ui);
     ui.set_layer(0);
@@ -2396,14 +2420,33 @@ fn editor_internal(
                     .into(),
                 );
             }
+            let words = s.written_words();
             s.pending.push(PendingEdit {
                 origin,
                 field,
                 value,
+                words,
             });
             w.set_dirty(true);
             w.set_can_undo(true);
         }
+    });
+    let weak = ui.as_weak();
+    let drafts = state.clone();
+    ui.on_drop_draft(move |field| {
+        let mut s = drafts.borrow_mut();
+        let before = s.pending.len();
+        s.pending.retain(|e| e.field != field);
+        let dropped = s.pending.len() < before;
+        let Some(w) = weak.upgrade().filter(|_| dropped) else {
+            return false;
+        };
+        w.set_error(Default::default());
+        let _ = s.sync(&w);
+        if !s.pending.is_empty() {
+            w.set_dirty(true);
+        }
+        true
     });
     let weak = ui.as_weak();
     let drafts = state.clone();
@@ -2858,6 +2901,8 @@ fn editor_internal(
         ui.on_navigate(move |key, large| keys(key, large, false));
         ui.on_grow(move |key, choose| grow(key, choose, true));
     }
+    let rows = state.borrow().rows.clone();
+    writing::wire(&ui, &state, &rows, &installing);
     saving::install(&ui, &state, &installing);
     saving::offer(&ui, &state);
     let weak = ui.as_weak();
@@ -2937,6 +2982,9 @@ fn editor_internal(
                 return;
             }
             w.set_error(Default::default());
+            if phase == Gesture::Down {
+                s.cursor.writing = None;
+            }
             // The double click that opened a label ends with this.
             let typing = (phase == Gesture::Up)
                 .then(|| s.cursor.typing.take())
@@ -3084,6 +3132,7 @@ mod tests {
         session.add_page("active", 200., 150.).unwrap();
         let mut editor = Editor {
             painter: None,
+            rows: Default::default(),
             session,
             view: None,
             page: 1,
@@ -3127,6 +3176,7 @@ mod tests {
         session.add_page("broken", 300., 200.).unwrap();
         let mut editor = Editor {
             painter: None,
+            rows: Default::default(),
             session,
             view: None,
             page: 0,
@@ -3314,6 +3364,7 @@ mod tests {
             cursor: Cursor::default(),
             rendered: None,
             painter: None,
+            rows: Default::default(),
             pending: Vec::new(),
             at: None,
             shift: false,

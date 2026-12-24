@@ -19,6 +19,8 @@ pub(crate) struct Flow {
 /// A label with lines between its parts, ready to be drawn.
 pub(crate) struct Sections {
     pub texts: Vec<TextBox>,
+    /// Where each of them starts in the text of the label.
+    pub starts: Vec<usize>,
     pub rules: Vec<Rule>,
     pub clip: Option<Box2>,
 }
@@ -60,6 +62,7 @@ impl Sections {
             ..*t
         };
         let mut texts = Vec::new();
+        let mut starts = Vec::new();
         let mut rules = Vec::new();
         let (mut y, mut margin) = (0f32, 0f32);
         for part in parts {
@@ -102,6 +105,7 @@ impl Sections {
                         if texts.len() >= MOST_ROWS {
                             break;
                         }
+                        starts.push(range.start);
                         let mut row = part_of(t, &base, range);
                         let size = tallest(&row);
                         row.rtl = Some(rtl);
@@ -132,6 +136,7 @@ impl Sections {
         }
         Some(Self {
             texts,
+            starts,
             rules,
             clip: (flow.cut && y > area.h).then_some(t.bounds),
         })

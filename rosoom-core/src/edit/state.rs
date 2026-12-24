@@ -126,6 +126,18 @@ fn meets_turned(a: Box2, b: Box2, deg: f32) -> bool {
     !apart(a, rotated_aabb(b, deg)) && !apart(turned, b)
 }
 
+impl DiagramNode {
+    /// Is this place in the shape as it is turned?
+    pub fn contains_point(&self, x: f32, y: f32) -> bool {
+        let (x, y) = if self.rotation_deg.abs() > 0.01 && !self.is_official_logo() {
+            rotate_point((x, y), self.bounds.center(), -self.rotation_deg)
+        } else {
+            (x, y)
+        };
+        self.bounds.contains(x, y)
+    }
+}
+
 impl DiagramPage {
     pub(crate) fn hidden(&self) -> Hidden {
         // Every move asks for this, and on most pages nothing is hidden.
@@ -171,7 +183,7 @@ impl DiagramPage {
     }
 
     /// Whether `hidden` has this shape, without looking at all the others.
-    pub(crate) fn is_hidden(&self, node: &DiagramNode) -> bool {
+    pub fn is_hidden(&self, node: &DiagramNode) -> bool {
         if node.state.hidden || self.layers[node.layer].hidden {
             return true;
         }
@@ -246,12 +258,7 @@ impl DiagramPage {
             if hidden.contains(&n.id) || !self.layers[n.layer].editable() {
                 return false;
             }
-            let (lx, ly) = if n.rotation_deg.abs() > 0.01 {
-                rotate_point((x, y), n.bounds.center(), -n.rotation_deg)
-            } else {
-                (x, y)
-            };
-            n.bounds.contains(lx, ly)
+            n.contains_point(x, y)
         })
     }
 

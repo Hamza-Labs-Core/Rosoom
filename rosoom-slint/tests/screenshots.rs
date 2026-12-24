@@ -2019,7 +2019,7 @@ fn formatted_label() {
             "ar",
             true,
             r##"<b><font style="font-size: 20px;">مراجعة المورّد</font></b><br><font color="#0b6e6e">الموعد <i>الاثنين</i></font><ul><li><b>راجع</b> العقد</li><li>اتصل بالمالية</li></ul>"##,
-            "اعتماد العقد\nالموعد الخميس، Room 10\n• اقرأ العقد الجديد\n• اتصل بالفريق القانوني",
+            "اعتماد العقد\nالموعد الخميس، قاعة 10\n• اقرأ العقد الجديد\n• اتصل بالفريق القانوني",
         ),
     ] {
         let value = label
@@ -2065,10 +2065,89 @@ fn formatted_label() {
                 "Send the copy"
             };
             let last = rows[3].trim_start_matches("• ");
-            let list = format!("{}\n{}\n{}, {last}\n• {more}", rows[0], rows[1], rows[2]);
+            let comma = if rtl { "،" } else { "," };
+            let list = format!(
+                "{}\n{}\n{}{comma} {last}\n• {more}",
+                rows[0], rows[1], rows[2]
+            );
             ui.invoke_edit(Field::Label, list.into());
             assert!(ui.get_error().is_empty() && !ui.get_label_formatting_lost());
             shot("list");
+            ui.hide().unwrap();
+        }
+    }
+}
+
+/// Words of a label that are selected on the shape, and the address of a link.
+#[test]
+#[ignore = "writes label previews; set ROSOOM_SHOTS"]
+fn label_written_on_its_shape() {
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("words.drawio");
+    for (locale, rtl, rows) in [
+        (
+            "en",
+            false,
+            ["Order review", "Check stock", "Send invoice 12"],
+        ),
+        (
+            "ar",
+            true,
+            ["مراجعة الطلب", "فحص المخزون", "إرسال فاتورة PDF"],
+        ),
+    ] {
+        let [title, first, second] = rows;
+        let value = format!("<b>{title}</b><ul><li>{first}</li><li>{second}</li></ul>");
+        let value = value.replace('<', "&lt;");
+        let direction = if rtl { "textDirection=rtl;" } else { "" };
+        std::fs::write(&path, format!(
+            r##"<mxGraphModel pageWidth="1000" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" vertex="1" parent="1" value="{value}" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;fontSize=20;fillColor=#d9f0ee;strokeColor=#0b6e6e;fontColor=#17323a;{direction}"><mxGeometry x="340" y="240" width="320" height="160" as="geometry"/></mxCell></root></mxGraphModel>"##
+        )).unwrap();
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let ui = editor(Some(&path)).unwrap();
+            ui.window().set_size(PhysicalSize::new(1440, 900));
+            ui.show().unwrap();
+            speak(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            for phase in [
+                Gesture::Down,
+                Gesture::Up,
+                Gesture::Down,
+                Gesture::Double,
+                Gesture::Up,
+            ] {
+                ui.invoke_pointer(phase, 500., 320., false);
+            }
+            assert!(ui.get_text_open());
+            // The caret at the end of the title, and then the last row.
+            ui.set_text_from(title.len() as i32);
+            ui.set_text_to(title.len() as i32);
+            ui.set_text_again(ui.get_text_again() + 1);
+            save(
+                &ui,
+                &dir.join(format!("editor-words-{locale}-caret-{theme}.png")),
+            );
+            let label = ui.get_selection().label;
+            ui.set_text_from((label.len() - second.len()) as i32);
+            ui.set_text_to(label.len() as i32);
+            ui.set_text_again(ui.get_text_again() + 1);
+            save(
+                &ui,
+                &dir.join(format!("editor-words-{locale}-selected-{theme}.png")),
+            );
+            ui.set_address_open(true);
+            save(
+                &ui,
+                &dir.join(format!("editor-words-{locale}-link-{theme}.png")),
+            );
             ui.hide().unwrap();
         }
     }

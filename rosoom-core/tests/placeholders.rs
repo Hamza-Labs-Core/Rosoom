@@ -129,3 +129,14 @@ fn a_locked_file_says_so_and_stays_locked() {
     assert!(s.locked());
     assert!(write_drawio(&s).unwrap().contains(r#"locked="1""#));
 }
+
+/// While a label is written it shows its names, as the caret stands in them.
+#[test]
+fn a_label_that_is_written_shows_its_names() {
+    let s = DiagramSession::from_drawio(file().as_bytes()).unwrap();
+    let ids: Vec<u64> = s.pages()[0].nodes.iter().map(|n| n.id).collect();
+    let shown = s.shown_page_with(0, Some(ids[0]));
+    assert_eq!(shown.nodes[0].label, "%project% %year%");
+    assert_eq!(shown.nodes[1].label, SHOWN[1]);
+    assert!(s.has_values(0, ids[0]) && !s.has_values(0, ids[3]));
+}
