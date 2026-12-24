@@ -3,7 +3,7 @@
 """The verdict on times that a run of speed-connectors printed."""
 import unittest
 
-from connectors import rounds, verdict
+from connectors import moved_alike, rounds, verdict
 
 
 def times(*runs):
@@ -26,6 +26,10 @@ class Verdict(unittest.TestCase):
 
     def test_moves_have_less_room_than_the_rest(self):
         self.assertEqual(times(*[(5, 100, 100), (5, 107, 107)] * 2), ["LINKED moveall10"])
+
+    def test_other_places_are_named(self):
+        self.assertIn(": the same as", moved_alike("MOVED_A: 1f\nMOVED_A: 1f\n")[0])
+        self.assertIn("NOT", moved_alike("MOVED_A: 1f\nMOVED_A: 2f\n")[0])
 
     def test_nothing_measured(self):
         for text in ("", "== 1 main\n== 1 tree\n== 2 main\n== 2 tree\n"):

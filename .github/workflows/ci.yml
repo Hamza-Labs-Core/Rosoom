@@ -309,7 +309,7 @@ jobs:
         run: |
           git worktree add --detach "$RUNNER_TEMP/main" HEAD^1
           cp rosoom-core/tests/perf.rs "$RUNNER_TEMP/main/rosoom-core/tests/perf.rs"
-          time_it() { cargo test --release --locked -p rosoom-core --test perf -- --ignored --nocapture --test-threads=1 | grep -E 'SPEED|SAVE'; }
+          time_it() { cargo test --release --locked -p rosoom-core --test perf -- --ignored --nocapture --test-threads=1 | grep -E 'SPEED|SAVE|MOVED'; }
           # Twice in turns, so a slow moment of the runner shows.
           for round in 1 2; do
             for tree in "$RUNNER_TEMP/main" "$PWD"; do

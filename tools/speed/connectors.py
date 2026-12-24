@@ -32,6 +32,18 @@ def rounds(text):
     return list(zip(found[::2], found[1::2]))
 
 
+def moved_alike(text):
+    """Whether the shapes and connectors ended up in the same places in every run.
+
+    A branch may change that on purpose, so it is said and does not fail."""
+    found = {}
+    for name, result in re.findall(r"MOVED_(\w+): (\w+)", text):
+        found.setdefault(name, []).append(result)
+    return [f"Moved shapes and connectors, {name}: "
+            f"{'the same as on main' if len(set(results)) == 1 else 'NOT the same as on main'} "
+            f"({len(results)} runs)" for name, results in found.items()]
+
+
 def allowed(action):
     return limit("move" if action.split()[-1].startswith(MOVES) else action)
 
@@ -52,8 +64,9 @@ def verdict(pairs):
 
 def main():
     with open(sys.argv[1], encoding="utf-8") as f:
-        lines, slow = verdict(rounds(f.read()))
-    print("\n".join(lines))
+        text = f.read()
+    lines, slow = verdict(rounds(text))
+    print("\n".join([*lines, "", *moved_alike(text)]))
     if slow:
         sys.exit("Slower than allowed: " + ", ".join(slow))
 
