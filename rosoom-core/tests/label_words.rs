@@ -652,6 +652,65 @@ fn white_space_between_the_rows_of_a_list_is_no_text() {
 }
 
 #[test]
+fn the_indent_of_the_markup_is_no_text() {
+    let nested = "<ol><li>One <ul><li>x</li></ul> </li><li>Two</li></ol>";
+    let indented = "<ol>&#10;  <li>&#10;    One&#10;  </li>&#10;  <li>Two</li>&#10;</ol>";
+    let paragraph = "<ol><li>&#10;<p>One</p>&#10;</li><li>Two</li></ol>";
+    for (html, first) in [
+        (nested, "1. One \n• x"),
+        (indented, "1. One"),
+        (paragraph, "1. One"),
+    ] {
+        // As a file has it, with its line breaks as `&#10;`.
+        let xml = file("@@").replace("@@", &escaped(html).replace("&amp;#10;", "&#10;"));
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let id = node(&s);
+        let old = s.pages()[0].nodes[0].label.clone();
+        assert_eq!(old, format!("{first}\n2. Two"));
+        let kept = markup(&s).to_owned();
+        assert_eq!(kept, html.replace("&#10;", "\n"));
+        s.move_node(0, id, 5., 5.).unwrap();
+        let saved = write_drawio(&s).unwrap();
+        let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+        assert_eq!(markup(&again), kept);
+        let new = format!("{old}\n3. Three");
+        s.set_node_label(0, id, new.clone(), None).unwrap();
+        assert_eq!(s.pages()[0].nodes[0].label, new, "{}", markup(&s));
+        assert_eq!(markup(&s).matches("<ol>").count(), 1, "{}", markup(&s));
+        assert!(!s.lost_label_formatting(), "{}", markup(&s));
+    }
+    // Spaces that are typed stay, also beside the indent.
+    let cell = "<table><tr><td>&#10;  A&#10;</td><td>B</td></tr></table>";
+    let xml = file("@@").replace("@@", &escaped(cell).replace("&amp;#10;", "&#10;"));
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let id = node(&s);
+    for new in ["A  B", " A  B", " A c B"] {
+        s.set_node_label(0, id, new, None).unwrap();
+        assert_eq!(s.pages()[0].nodes[0].label, new, "{}", markup(&s));
+        assert!(markup(&s).contains("<table>") && !s.lost_label_formatting());
+    }
+}
+
+#[test]
+fn several_changes_at_once_keep_the_rest_of_the_label() {
+    let one = "<b>T</b><hr><ul><li>One</li></ul>";
+    let two = "<b>Title</b><hr><ul><li>One</li><li>Two</li></ul>";
+    let new = "Title\n• One\n• Two";
+    steps(one, &[(new, new, two)]);
+    // Also on a connector, where all of it is written at once.
+    let mut s = open(one);
+    let edge = s.pages()[0].edges[0].id;
+    s.set_label(0, edge, None, new.into(), None).unwrap();
+    assert_eq!(s.pages()[0].edges[0].html_label.as_deref(), Some(two));
+    assert!(!s.lost_label_formatting());
+    // In a table: other words in one cell, and one more row in another.
+    let cells = "<table><tr><td>A</td><td><ul><li>One</li></ul></td></tr></table>";
+    let more = "<table><tr><td>Name</td><td><ul><li>One</li><li>Two</li></ul></td></tr></table>";
+    let new = "Name \n• One\n• Two";
+    steps(cells, &[(new, new, more)]);
+}
+
+#[test]
 fn a_list_counts_from_its_own_number() {
     // A new row does not get the number that another one has set.
     steps(

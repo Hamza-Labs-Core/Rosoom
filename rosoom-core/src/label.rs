@@ -207,6 +207,46 @@ const NEST: [&str; 11] = [
     "ul", "ol", "li", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption",
 ];
 
+fn is_white(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_whitespace())
+}
+
+/// The name of the tag at the start, with the slash of one that closes.
+fn next_tag(tail: &str) -> &str {
+    let name = tail.strip_prefix('/').unwrap_or(tail);
+    let rest = name.trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+    &tail[..tail.len() - rest.len()]
+}
+
+/// The words between two tags in a row of a list or in a cell, without the
+/// white space that only sets out the markup: the one between two blocks, and
+/// line breaks with their indent beside a block. Other spaces were written.
+fn in_a_row<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
+    let bare = |tag: &str| tag.strip_prefix('/').unwrap_or(tag).to_ascii_lowercase();
+    let is_block = |name: &str| NEST.contains(&name) || matches!(name, "div" | "p" | "hr");
+    let (open, close) = (bare(before), bare(after));
+    let (starts, ends) = (is_block(&open), is_block(&close));
+    // A space in an empty row is one that somebody typed.
+    let empty = open == close && !before.starts_with('/') && after.starts_with('/');
+    if starts && ends && !empty && is_white(text) {
+        return &text[text.len()..];
+    }
+    let mut out = text;
+    if starts || open == "br" {
+        let rest = out.trim_ascii_start();
+        if out[..out.len() - rest.len()].contains('\n') {
+            out = rest;
+        }
+    }
+    if ends || close == "br" {
+        let kept = out.trim_ascii_end().len();
+        if let Some(i) = out[kept..].find('\n') {
+            out = &out[..kept + i];
+        }
+    }
+    out
+}
+
 /// A number that a list or a row of it counts from.
 fn number(attrs: &str, key: &str) -> Option<usize> {
     let n = attr(attrs, key)?.trim().parse().ok()?;
@@ -226,6 +266,8 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
     let mut nest: Vec<String> = Vec::new();
     // Where the last mark ends.
     let mut marked = None;
+    // The tag before the text that is read.
+    let mut before = String::new();
     let mut ignored = 0usize;
     while !input.is_empty() && t.text.len() < 4096 {
         let (head, tail) = match input.split_once('<') {
@@ -233,12 +275,15 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
             None => (input, None),
         };
         // White space between the rows of a list or a table is no text.
-        let between = nest.last().is_some_and(|name| {
-            !matches!(name.as_str(), "li" | "td" | "th" | "caption")
-                && head.bytes().all(|b| b.is_ascii_whitespace())
-        });
-        if !between {
-            whole &= piece(t, &run, raw, head, seen);
+        let words = match nest.last().map(String::as_str) {
+            None => Some(head),
+            Some("li" | "td" | "th" | "caption") => {
+                Some(in_a_row(head, &before, tail.map_or("", next_tag)))
+            }
+            Some(_) => Some(head).filter(|head| !is_white(head)),
+        };
+        if let Some(words) = words {
+            whole &= piece(t, &run, raw, words, seen);
         }
         let Some(tail) = tail else {
             input = "";
@@ -262,6 +307,7 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
         input = &tail[i + 1..];
         let (name, attrs) = tag_parts(tag);
         let name = name.to_ascii_lowercase();
+        before.clone_from(&name);
         if tag.ends_with('/') && !matches!(name.as_str(), "br" | "hr") {
             continue;
         }
@@ -837,7 +883,7 @@ pub(crate) fn replace_text(raw: &str, old: &str, new: &str) -> Option<(Changed, 
                 return anew;
             }
             // The rows made anew would cost a line, a picture or a table.
-            let kept = rows::in_place(raw, old, new).filter(real);
+            let kept = rows::in_place(raw, old, new, &same).filter(real);
             kept.map(|changed| (changed, false)).or(anew)
         })
         .or_else(|| rewrite::rebuild(raw, old, new, &same))
@@ -1178,6 +1224,7 @@ fn change(
     for (i, Piece { at, text, .. }) in touched.into_iter().enumerate() {
         out.push_str(&raw[copied..at.start]);
         copied = at.end;
+        let from = out.len();
         let (mut before, mut after) = (String::new(), String::new());
         if is_text(at) {
             let whole = html_escape::decode_html_entities(&raw[at.clone()]);
@@ -1190,6 +1237,12 @@ fn change(
             end = Some(out.len());
         }
         out.push_str(&after);
+        // Beside the indent of the markup a space would be a part of it.
+        let indent = raw[..at.start].ends_with(|c: char| c.is_ascii_whitespace());
+        if indent && out[from..].starts_with(' ') {
+            out.replace_range(from..=from, "&#32;");
+            end = end.map(|end| if end > from { end + 4 } else { end });
+        }
     }
     out.push_str(&raw[copied..]);
     Some((out, end?))
