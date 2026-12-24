@@ -81,7 +81,7 @@ Limits of printing:
 
 Web links of shapes and of words work in the PDF too.
 
-You can print a view-only drawing too. If a page has parts that Rosoom does not show, the print window names them.
+You can print a view-only drawing too. If a page has parts that Rosoom does not show, the print window names them. It also tells you when a page has so many patterns that some are printed as one color.
 
 ## Close with unsaved changes
 

@@ -126,6 +126,12 @@ fn items_bounds(
                 continue;
             }
             Item::Placeholder { bounds, .. } => box_rect(*bounds),
+            Item::Shadow(items) => {
+                if let Some(b) = items_bounds(items, tr, depth + 1, text, marker_margin) {
+                    out = expand_rect(out, b);
+                }
+                continue;
+            }
             Item::Svg(tree) => Some(tree.root().stroke_bounding_box()),
             Item::Group {
                 items,

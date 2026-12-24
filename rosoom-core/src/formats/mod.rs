@@ -211,6 +211,8 @@ const SCENE_LIMIT: usize = 600_000;
 fn scene_cost(items: &[Item]) -> usize {
     items
         .iter()
+        // Whoever makes shadows counts them on their own.
+        .filter(|i| !matches!(i, Item::Shadow(_)))
         .map(|i| {
             32 + match i {
                 Item::Text(t) => t.text.len() * 4,

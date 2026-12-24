@@ -1042,6 +1042,13 @@ fn the_sample_shows_all_but_the_object() {
         assert_eq!(note.paragraphs.last().unwrap().rtl, Some(!arabic));
         let lines = items.iter().filter(|i| matches!(i, Item::Connector { .. }));
         assert_eq!(lines.count(), 4);
+        // The four steps have a shadow, and the parcels a pattern.
+        let shadows = items.iter().filter(|i| matches!(i, Item::Shadow(_)));
+        assert_eq!(shadows.count(), 4);
+        let hatched = items
+            .iter()
+            .filter(|i| matches!(i, Item::Shape(s) if matches!(s.fill, Some(Fill::Hatch { .. }))));
+        assert_eq!(hatched.count(), 2);
     }
 }
 
@@ -1078,6 +1085,187 @@ fn the_network_shows_everything() {
         let blends = fills.iter().filter(|f| matches!(f, Fill::Linear { .. }));
         assert_eq!(blends.count(), 4);
     }
+}
+
+#[test]
+fn fill_patterns_are_hatches_in_both_colors() {
+    let fill = |own: &[(&str, &str)]| {
+        let inner = cells(own) + &outline(0, &[], BOX);
+        let items = items(&page(&shape("ID='1'", (5., 5.), (2., 1.), &inner)));
+        path(&items[0]).fill.clone()
+    };
+    let front = ("FillForegnd", "#123456");
+    let back = ("FillBkgnd", "#FEDCBA");
+    let trans = ("FillBkgndTrans", "0.5");
+    // Lines from the top to the bottom.
+    let tile = [0x20; 8];
+    let foreground = [0x12, 0x34, 0x56, 255];
+    let hatch = |background| {
+        Some(Fill::Hatch {
+            foreground,
+            background,
+            tile,
+        })
+    };
+    let lines = ("FillPattern", "7");
+    let both = fill(&[front, back, trans, lines]);
+    assert_eq!(both, hatch([0xFE, 0xDC, 0xBA, 128]));
+    assert_eq!(fill(&[front, lines]), hatch([255; 4]));
+    for number in ["1", "41", "99"] {
+        let plain = fill(&[front, back, ("FillPattern", number)]);
+        assert_eq!(plain, Some(Fill::Solid(foreground)), "{number}");
+    }
+    let old = fill(&[front, back, ("FillPattern", "25")]);
+    assert!(matches!(old, Some(Fill::Linear { .. })));
+    // Nothing of it can be seen.
+    let clear = [front, back, lines, ("FillForegndTrans", "1")];
+    let clear = [&clear[..], &[("FillBkgndTrans", "1")]].concat();
+    assert_eq!(fill(&clear), None);
+}
+
+const SHADOW: &[(&str, &str)] = &[
+    ("ShdwPattern", "1"),
+    ("ShdwForegnd", "#102030"),
+    ("ShdwForegndTrans", "0.5"),
+    ("ShapeShdwType", "1"),
+    ("ShapeShdwOffsetX", "0.1"),
+    ("ShapeShdwOffsetY", "-0.2"),
+];
+fn shadow(item: &Item) -> &[Item] {
+    match item {
+        Item::Shadow(layers) => layers,
+        other => panic!("no shadow: {other:?}"),
+    }
+}
+
+#[test]
+fn a_shadow_lies_behind_its_shape_where_the_file_says() {
+    let drawn = |sheet: &str, own: &[(&str, &str)]| {
+        let inner = cells(own) + &outline(0, &[], BOX);
+        items(&page_with(
+            sheet,
+            &shape("ID='1'", (5., 5.), (2., 1.), &inner),
+        ))
+    };
+    fn with<'a>(more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+        [SHADOW, more].concat()
+    }
+    let plain = drawn("", SHADOW);
+    assert_eq!(plain.len(), 2);
+    let layers = shadow(&plain[0]);
+    assert_eq!(layers.len(), 1);
+    assert_sides(&layers[0], [4.1, 4.3, 6.1, 5.3]);
+    let color = Some(Fill::Solid([0x10, 0x20, 0x30, 128]));
+    assert_eq!(path(&layers[0]).fill, color);
+    assert_eq!(path(&layers[0]).stroke, None);
+    assert_sides(&plain[1], [4., 4.5, 6., 5.5]);
+
+    // A shape that is turned still has it at the same side of the page.
+    let turned = drawn("", &with(&[("Angle", "1.5707963267948966")]));
+    assert_sides(&shadow(&turned[0])[0], [4.6, 3.8, 5.6, 5.8]);
+    // One that is half as large is in the middle.
+    let small = drawn("", &with(&[("ShapeShdwScaleFactor", "0.5")]));
+    assert_sides(&shadow(&small[0])[0], [4.6, 4.55, 5.6, 5.05]);
+
+    // The page says it for shapes that leave it to the page.
+    let sheet = cells(&[("ShdwOffsetX", "-0.3"), ("ShdwOffsetY", "0.4")]);
+    let of_page = with(&[("ShapeShdwType", "0")]);
+    let of_page = drawn(&sheet, &of_page[of_page.len() - 1..]);
+    assert_eq!(of_page.len(), 1, "a type alone is no shadow");
+    let own = [("ShdwPattern", "1")];
+    let of_page = drawn(&sheet, &own);
+    assert_sides(&shadow(&of_page[0])[0], [3.7, 4.9, 5.7, 5.9]);
+    let black = Some(Fill::Solid([0, 0, 0, 255]));
+    assert_eq!(path(&shadow(&of_page[0])[0]).fill, black);
+
+    for none in [
+        ("ShdwPattern", "0"),
+        ("ShapeShdwType", "3"),
+        ("ShdwForegndTrans", "1"),
+    ] {
+        let own: Vec<_> = SHADOW.iter().copied().filter(|c| c.0 != none.0).collect();
+        let items = drawn("", &[&own[..], &[none]].concat());
+        assert_eq!(items.len(), 1, "{none:?}");
+    }
+}
+
+#[test]
+fn a_soft_shadow_is_darkest_in_its_middle() {
+    let own = [SHADOW, &[("ShapeShdwBlur", "0.1")]].concat();
+    let inner = cells(&own) + &outline(0, &[], BOX);
+    let items = items(&page(&shape("ID='1'", (5., 5.), (2., 1.), &inner)));
+    let layers = shadow(&items[0]);
+    assert_eq!(layers.len(), 4);
+    assert_sides(&layers[0], [4.05, 4.25, 6.15, 5.35]);
+    assert_sides(&layers[3], [4.15, 4.35, 6.05, 5.25]);
+    let mut seen = 0.;
+    for layer in layers {
+        let Some(Fill::Solid([.., alpha])) = path(layer).fill else {
+            panic!("no color")
+        };
+        let more = f32::from(alpha) / 255.;
+        seen += more * (1. - seen);
+    }
+    assert!((seen - 0.5).abs() < 0.02, "{seen}");
+}
+
+#[test]
+fn a_group_has_one_shadow_for_all_that_is_in_it() {
+    let child = |id: u32, x: f64, own: &[(&str, &str)]| {
+        let inner = cells(own) + &outline(0, &[], BOX);
+        shape(&format!("ID='{id}'"), (x, 0.5), (0.5, 0.5), &inner)
+    };
+    let count = |group: &[(&str, &str)], own: &[(&str, &str)]| {
+        let inside = child(2, 0.5, own) + &child(3, 1.5, own);
+        let inner = cells(group) + &format!("<Shapes>{inside}</Shapes>");
+        let items = items(&page(&shape(
+            "ID='1' Type='Group'",
+            (5., 5.),
+            (2., 1.),
+            &inner,
+        )));
+        let kinds: String = items
+            .iter()
+            .map(|i| {
+                if matches!(i, Item::Shadow(_)) {
+                    's'
+                } else {
+                    'x'
+                }
+            })
+            .collect();
+        (kinds, items)
+    };
+    let (kinds, items) = count(SHADOW, SHADOW);
+    assert_eq!(kinds, "sxx");
+    // Both shapes are drawn together, so their shadow has one color.
+    let [Item::Group { opacity, items, .. }] = shadow(&items[0]) else {
+        panic!("not together")
+    };
+    assert!((opacity - 0.5).abs() < 0.01 && items.len() == 2);
+    // A soft edge is as wide around each of them.
+    let soft = [SHADOW, &[("ShapeShdwBlur", "0.1")]].concat();
+    let (_, items) = count(&soft, &[]);
+    let layers = shadow(&items[0]);
+    assert_eq!(layers.len(), 4);
+    for (at, more) in [(0, 0.05), (3, -0.05)] {
+        let Item::Group { items, .. } = &layers[at] else {
+            panic!("not together")
+        };
+        for (item, x) in items.iter().zip([4.25, 5.25]) {
+            let (left, top) = (x - more, 4.75 - more);
+            let (right, bottom) = (x + 0.5 + more, 5.25 + more);
+            assert_sides(item, [left, top, right, bottom]);
+        }
+    }
+
+    assert_eq!(count(&[], SHADOW).0, "sxsx");
+    let all = [SHADOW, &[("ShapeShdwShow", "2")]].concat();
+    assert_eq!(count(&all, SHADOW).0, "ssxsx");
+    // Only a shape in no group has one.
+    let top = [SHADOW, &[("ShapeShdwShow", "1")]].concat();
+    assert_eq!(count(&[], &top).0, "xx");
+    assert_eq!(count(&top, &[]).0, "sxx");
 }
 
 #[test]

@@ -305,7 +305,16 @@ pub fn sample(arabic: bool, photo: &[u8]) -> Vec<u8> {
     let at = |x: f64, y: f64| (across(x), y);
     let put = |id: u32, master: u32, x: f64, y: f64, text: &str| {
         let head = format!("ID='{id}' Type='Shape' Master='{master}'");
-        shape(&head, at(x, y), (1.7, 0.9), &words(text))
+        let shadow = cells(&[
+            ("ShdwPattern", "1"),
+            ("ShdwForegnd", "#164E63"),
+            ("ShdwForegndTrans", "0.65"),
+            ("ShapeShdwType", "1"),
+            ("ShapeShdwOffsetX", "0.03"),
+            ("ShapeShdwOffsetY", "-0.05"),
+            ("ShapeShdwBlur", "0.06"),
+        ]);
+        shape(&head, at(x, y), (1.7, 0.9), &(shadow + &words(text)))
     };
     let line = |id: u32, points: &[(f64, f64)]| {
         let points: Vec<_> = points.iter().map(|p| at(p.0, p.1)).collect();
@@ -332,17 +341,23 @@ pub fn sample(arabic: bool, photo: &[u8]) -> Vec<u8> {
                 ("TopMargin", "0.08"),
                 ("DisplayMode", "1"),
             ]);
-        let child = |id: u32, x: f64, fill: &str, angle: &str| {
+        // Two parcels, one with rising lines and one with a wall of bricks.
+        let child = |id: u32, x: f64, [front, back, pattern]: [&str; 3], angle: &str| {
             let place = (if arabic { 3. - x } else { x }, 0.6);
             let turn = cells(&[("Angle", angle)]);
             shape(
                 &format!("ID='{id}' Type='Shape' Master='1'"),
                 place,
                 (0.8, 0.5),
-                &(cells(&[("FillForegnd", fill)]) + &turn),
+                &(cells(&[
+                    ("FillForegnd", front),
+                    ("FillBkgnd", back),
+                    ("FillPattern", pattern),
+                ]) + &turn),
             )
         };
-        let inside = child(21, 0.7, "#BAE6FD", "0") + &child(22, 2.2, "#99F6E4", "0.35");
+        let inside = child(21, 0.7, ["#38BDF8", "#E0F2FE", "22"], "0")
+            + &child(22, 2.2, ["#0D9488", "#CCFBF1", "24"], "0.35");
         shape(
             "ID='20' Type='Group'",
             at(8., 1.6),

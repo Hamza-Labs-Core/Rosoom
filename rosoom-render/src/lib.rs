@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 pub use resvg::tiny_skia as sk;
 use rosoom_core::*;
 use sk::{FillRule, Mask, Paint, Pixmap, Point, SpreadMode};
+mod hatch;
 mod ink;
 mod links;
 mod page;
@@ -15,7 +16,7 @@ mod sharp;
 mod text;
 mod words;
 pub use nosos_text::{FontRegistry, Glyph, Line};
-pub use page::{Ink, Pen, Surface, draw_page};
+pub use page::{Drawn, Ink, Pen, Surface, draw_page};
 pub use pdf::export_pdf;
 pub use picture::{picture, picture_region};
 pub use text::LocalText;
@@ -47,6 +48,10 @@ impl std::error::Error for WorkLimit {}
 // Work is counted in nominal nanoseconds, measured on an optimized build:
 // per-sample shader cost, per-scanline active edges and per-call path setup.
 const WORK: f64 = 8.0e8;
+// A page that has to be whole gets this many times as much. The work of short
+// labels is counted well above what they take, and a page of many must not be
+// refused for it.
+const WHOLE: usize = 4;
 // Largest amount of work between two cancellation polls.
 const BAND: f32 = 6.0e6;
 // Each band walks the whole path again.
@@ -246,6 +251,7 @@ fn group_bounds(items: &[Item], tr: Transform, depth: u8) -> Option<sk::Rect> {
             Item::Text(t) => box_rect(t.clip_box()),
             Item::Placeholder { bounds, .. } => box_rect(*bounds),
             Item::Svg(t) => Some(t.root().stroke_bounding_box()),
+            Item::Shadow(items) => group_bounds(items, Transform::identity(), depth + 1),
             Item::Group {
                 items, transform, ..
             } => group_bounds(items, *transform, depth + 1),
@@ -318,7 +324,11 @@ pub fn viewport_report(
     text: &dyn TextEngine,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Preview> {
-    paint_viewport(p, w, h, tr, text, cancel, Some([255; 4]))
+    let canvas = Canvas {
+        background: Some([255; 4]),
+        room: 1,
+    };
+    paint_viewport(p, w, h, tr, text, cancel, canvas)
 }
 /// Render editor content over the workspace grid.
 pub fn render_surface(
@@ -330,15 +340,34 @@ pub fn render_surface(
     cancel: &dyn Fn() -> bool,
     transparent: bool,
 ) -> Result<Preview> {
-    paint_viewport(
-        p,
-        w,
-        h,
-        tr,
-        text,
-        cancel,
-        (!transparent).then_some([255; 4]),
-    )
+    let canvas = Canvas {
+        background: (!transparent).then_some([255; 4]),
+        room: 1,
+    };
+    paint_viewport(p, w, h, tr, text, cancel, canvas)
+}
+/// Render a page that is of no use with parts left out, such as one that is
+/// being edited. It may take more work, and is an error when it takes too much.
+pub fn render_whole(
+    p: &Page,
+    w: u32,
+    h: u32,
+    tr: Transform,
+    text: &dyn TextEngine,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Pixmap> {
+    let canvas = Canvas {
+        background: None,
+        room: WHOLE,
+    };
+    let output = paint_viewport(p, w, h, tr, text, cancel, canvas)?;
+    ensure!(!output.partial, "incomplete preview");
+    Ok(output.pixmap)
+}
+/// What a page is drawn on, and how many times the usual work it may take.
+struct Canvas {
+    background: Option<Color>,
+    room: usize,
 }
 fn paint_viewport(
     p: &Page,
@@ -347,7 +376,7 @@ fn paint_viewport(
     tr: Transform,
     text: &dyn TextEngine,
     cancel: &dyn Fn() -> bool,
-    background: Option<Color>,
+    canvas: Canvas,
 ) -> Result<Preview> {
     let paint = || {
         ensure!(
@@ -355,7 +384,7 @@ fn paint_viewport(
             "invalid viewport"
         );
         let mut pix = Pixmap::new(w, h).context("empty canvas")?;
-        if let Some(color) = background {
+        if let Some(color) = canvas.background {
             pix.fill(rgba(color));
         }
         if let Some(bg) = p.background
@@ -368,8 +397,9 @@ fn paint_viewport(
         let mut painter = Painter {
             pix: &mut pix,
             text,
-            budget: 2_000_000,
-            work: WORK,
+            budget: 2_000_000 * canvas.room,
+            work: WORK * canvas.room as f64,
+            spare: (200_000, WORK / 4.),
             partial: false,
             clip_depth: 0,
             layers: 0,
@@ -399,6 +429,8 @@ struct Painter<'a> {
     text: &'a dyn TextEngine,
     budget: usize,
     work: f64,
+    /// The same two for shadows, so that they never cost a page its shapes.
+    spare: (usize, f64),
     partial: bool,
     clip_depth: u8,
     layers: u8,
@@ -942,8 +974,32 @@ impl Painter<'_> {
         }
         Ok(())
     }
+    /// A page is whole without its shadows, so nothing is said when one of
+    /// them does not fit.
+    fn shadow(
+        &mut self,
+        items: &[Item],
+        tr: Transform,
+        mask: Option<&Mask>,
+        depth: u8,
+    ) -> Result<()> {
+        // One outside of the view takes no room from the others.
+        let place = group_bounds(items, tr, depth + 1);
+        if place.is_none_or(|b| self.visible(b, 1.).is_none()) {
+            return Ok(());
+        }
+        let partial = self.partial;
+        let own = (self.budget, self.work);
+        (self.budget, self.work) = self.spare;
+        let result = self.draw(items, tr, mask, depth + 1);
+        self.spare = (self.budget, self.work);
+        (self.budget, self.work) = own;
+        self.partial = partial;
+        result
+    }
     fn item(&mut self, i: &Item, tr: Transform, mask: Option<&Mask>, depth: u8) -> Result<()> {
         match i {
+            Item::Shadow(items) => self.shadow(items, tr, mask, depth),
             Item::Svg(t) => {
                 ensure!(
                     t.patterns().is_empty()
@@ -1033,6 +1089,7 @@ impl Painter<'_> {
                         Some(&Fill::Hatch {
                             foreground: [176, 185, 196, 255],
                             background: [240, 243, 247, 255],
+                            tile: rosoom_core::hatch::FALLING,
                         }),
                         s.stroke.as_ref(),
                         s.rule,
@@ -1221,17 +1278,17 @@ impl Painter<'_> {
             .and_then(|s| sharp::snap_rect_transform(path, s.width, tr));
         let draw_tr = snapped.map_or(tr, |(t, _)| t);
         if let Some(f) = fill {
+            let place = path.bounds().transform(draw_tr);
             let tile = if let Fill::Hatch {
                 foreground,
                 background,
+                tile,
             } = f
+                && place.is_some_and(|b| self.visible(b, 1.).is_some())
             {
-                let mut pix = Pixmap::new(8, 8).context("tile")?;
-                pix.fill(rgba(*background));
-                for a in 0..8 {
-                    pix.pixels_mut()[a * 9] = rgba(*foreground).premultiply().to_color_u8();
-                }
-                Some(pix)
+                let area = draw_tr.sx * draw_tr.sy - draw_tr.kx * draw_tr.ky;
+                let look = hatch::look(*foreground, *background, tile, area.abs().sqrt());
+                Some(look.context("tile")?)
             } else {
                 None
             };
@@ -1326,17 +1383,28 @@ impl Painter<'_> {
                             sk::Pattern::new(img, spread, sk::FilterQuality::Bilinear, 1., t);
                         IMAGE
                     }
-                    Fill::Hatch { .. } => {
-                        let Some(tile) = &tile else { return Ok(()) };
-                        paint.shader = sk::Pattern::new(
-                            tile.as_ref(),
-                            SpreadMode::Repeat,
-                            sk::FilterQuality::Nearest,
-                            1.,
-                            Transform::identity(),
-                        );
-                        PATTERN
-                    }
+                    Fill::Hatch { .. } => match &tile {
+                        None => return Ok(()),
+                        Some(hatch::Look::Mean(c)) => {
+                            paint.set_color(rgba(*c));
+                            me.solid(c[3])
+                        }
+                        Some(hatch::Look::Tile(pix, times, exact)) => {
+                            let (quality, px) = if *exact {
+                                (sk::FilterQuality::Nearest, PATTERN)
+                            } else {
+                                (sk::FilterQuality::Bilinear, IMAGE)
+                            };
+                            paint.shader = sk::Pattern::new(
+                                Pixmap::as_ref(pix),
+                                SpreadMode::Repeat,
+                                quality,
+                                1.,
+                                Transform::from_scale(1. / *times, 1. / *times),
+                            );
+                            px
+                        }
+                    },
                 };
                 paint.shader.apply_opacity(me.alpha);
                 me.fill(path, &paint, px, rule, draw_tr, mask)
