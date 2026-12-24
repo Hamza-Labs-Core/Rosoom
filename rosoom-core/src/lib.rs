@@ -9,6 +9,8 @@ mod figures;
 mod formats;
 pub mod label;
 pub mod layout;
+#[cfg(not(target_arch = "wasm32"))]
+mod new_name;
 pub mod panel;
 pub mod photo;
 pub mod picture;

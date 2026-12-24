@@ -1572,8 +1572,7 @@ fn write_atomic(content: &[u8], target: &Path, protected_input: Option<&Path>) -
         return Err(err).context("write temporary diagram");
     }
     drop(file);
-    let publish = fs::hard_link(&temp, target).and_then(|()| fs::remove_file(&temp));
-    if let Err(err) = publish {
+    if let Err(err) = crate::new_name::publish(&temp, target) {
         let _ = fs::remove_file(&temp);
         return Err(err).context("commit saved diagram");
     }
