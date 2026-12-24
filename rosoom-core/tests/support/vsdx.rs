@@ -364,8 +364,45 @@ pub fn sample(arabic: bool, photo: &[u8]) -> Vec<u8> {
         ]) + &outline(0, &[], BOX)
             + &words(word("Orders this week", "طلبات هذا الأسبوع"))),
     );
+    // Words with their own look, and a line that is read the other way.
+    let note = {
+        let (here, there) = if arabic { ("1", "0") } else { ("0", "1") };
+        let letters = [
+            [("Size", "0.17"), ("Color", "#155E75"), ("Style", "1")],
+            [("Size", "0.13"), ("Color", "#164E63"), ("Style", "0")],
+            [("Size", "0.13"), ("Color", "#0E7490"), ("Style", "5")],
+        ];
+        let lines = [
+            [
+                ("HorzAlign", if arabic { "2" } else { "0" }),
+                ("Flags", here),
+            ],
+            [
+                ("HorzAlign", if arabic { "0" } else { "2" }),
+                ("Flags", there),
+            ],
+        ];
+        let rows = |list: &[String]| -> String {
+            let rows = list.iter().enumerate();
+            rows.map(|(at, row)| format!("<Row IX='{at}'>{row}</Row>"))
+                .collect()
+        };
+        let text = word(
+            "<cp IX='0'/><pp IX='0'/>Paid orders\n<cp IX='1'/>leave the store <cp IX='2'/>the same day<cp IX='1'/>.\n<pp IX='1'/>التوصيل في اليوم نفسه",
+            "<cp IX='0'/><pp IX='0'/>الطلبات المدفوعة\n<cp IX='1'/>تخرج من المستودع <cp IX='2'/>في اليوم نفسه<cp IX='1'/>.\n<pp IX='1'/>Same-day delivery",
+        );
+        let words = format!(
+            "<Section N='Character'>{}</Section><Section N='Paragraph'>{}</Section><Text>{text}\n</Text>",
+            rows(&letters.map(|row| cells(&row))),
+            rows(&lines.map(|row| cells(&row))),
+        );
+        let room = cells(&[("LeftMargin", "0.12"), ("RightMargin", "0.12")]);
+        let inner = look("#ECFEFF") + &room + &outline(0, &[], BOX) + &words;
+        shape("ID='50' Type='Shape'", at(8., 3.4), (2.9, 0.95), &inner)
+    };
     let shapes = [
         turned,
+        note,
         put(1, 1, 2., 5., word("Order", "الطلب")),
         put(2, 2, 5., 5., word("Paid?", "مدفوع؟")),
         put(3, 4, 8., 5., word("Invoice", "الفاتورة")),

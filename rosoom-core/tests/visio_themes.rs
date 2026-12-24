@@ -28,6 +28,11 @@ const THEME: &str = "<a:theme xmlns:a='a' xmlns:vt='vt'><a:themeElements>
     <a:ext><vt:schemeID schemeEnum='33' schemeGUID='x'/></a:ext>
   </a:extLst>
 </a:clrScheme>
+<a:fontScheme name='Test'>
+  <a:majorFont><a:latin typeface='Cambria'/><a:cs typeface='Cambria'/></a:majorFont>
+  <a:minorFont><a:latin typeface='Arial'/><a:ea typeface=''/><a:cs typeface=''/><a:font script='Hebr' typeface='David'/><a:font script='Arab' typeface='Times New Roman'/></a:minorFont>
+  <a:extLst><a:ext><vt:schemeID schemeEnum='33' schemeGUID='x'/></a:ext></a:extLst>
+</a:fontScheme>
 <a:fmtScheme name='Test'>
   <a:fillStyleLst>
     <a:solidFill><a:schemeClr val='phClr'/></a:solidFill>
@@ -70,6 +75,7 @@ const IN_THEME: Cells = &[
     ("ColorSchemeIndex", "33"),
     ("EffectSchemeIndex", "33"),
     ("ConnectorSchemeIndex", "33"),
+    ("FontSchemeIndex", "33"),
 ];
 /// The style sheets that everything here is based on, as Visio has them.
 fn styles() -> String {
@@ -104,7 +110,8 @@ fn styles() -> String {
             format!("<Row IX='{at}'>{}</Row>", cells(&stop))
         })
         .collect();
-    let letters = cells(&[("Color", "Themed"), ("Style", "Themed")]);
+    let letters = ["Color", "Style", "Font", "ComplexScriptFont"].map(|name| (name, "Themed"));
+    let letters = cells(&letters);
     let base = "LineStyle='0' FillStyle='0' TextStyle='0'";
     let next = "LineStyle='6' FillStyle='6' TextStyle='6'";
     format!(
@@ -206,6 +213,47 @@ fn a_look_changes_the_color_and_a_variant_picks_the_look() {
     assert_eq!(fill(IN_THEME, "101"), Some(Fill::Solid(DARKER)));
     let other = [IN_THEME, &[("VariationStyleIndex", "1")]].concat();
     assert_eq!(fill(&other, "100"), Some(Fill::Solid(DARKER)));
+}
+
+#[test]
+fn a_text_has_the_font_of_its_theme() {
+    let text = |sheet: Cells, own: &str, words: &str| {
+        let more =
+            format!("<Section N='Character'><Row IX='0'>{own}</Row></Section><Text>{words}</Text>");
+        let items = items(&drawing(sheet, &themed_box(&[], &more)));
+        let found = items.iter().find_map(|item| match item {
+            Item::Text(text) => Some(text.clone()),
+            _ => None,
+        });
+        found.unwrap()
+    };
+    assert_eq!(text(IN_THEME, "", "Order").font, "Arial");
+    assert_eq!(text(IN_THEME, "", "طلب").font, "Times New Roman");
+    let both = text(IN_THEME, "", "Order طلب");
+    let fonts: Vec<_> = both.runs.iter().map(|r| r.font.as_deref()).collect();
+    assert_eq!(both.font, "Arial");
+    assert_eq!(fonts, [None, Some("Times New Roman")]);
+    // A font of its own stays, and no theme has no font.
+    let own = cells(&[("Font", "Cambria")]);
+    assert_eq!(text(IN_THEME, &own, "Order").font, "Cambria");
+    assert_eq!(text(&[], "", "Order").font, "");
+}
+
+#[test]
+fn words_in_the_color_of_the_theme_stand_beside_others() {
+    let rows = "<Section N='Character'><Row IX='0'><Cell N='Color' V='#123456'/></Row><Row IX='1'/></Section>";
+    let more = format!("{rows}<Text><cp IX='0'/>One <cp IX='1'/>two</Text>");
+    let own = [("QuickStyleFontColor", "2"), ("QuickStyleFontMatrix", "2")];
+    let items = items(&drawing(IN_THEME, &themed_box(&own, &more)));
+    let text = items.iter().find_map(|item| match item {
+        Item::Text(text) => Some(text),
+        _ => None,
+    });
+    let text = text.unwrap();
+    assert_eq!(text.color, [0x12, 0x34, 0x56, 255]);
+    let colors: Vec<_> = text.runs.iter().map(|r| r.color).collect();
+    assert_eq!(colors.len(), 2);
+    assert!(colors[0].is_none() && colors[1].is_some(), "{colors:?}");
 }
 
 #[test]

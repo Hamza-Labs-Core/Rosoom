@@ -191,14 +191,13 @@ impl Walker<'_> {
             self.partial |= !t.text.trim().is_empty();
             return;
         };
-        let b = t.content_box();
         let sizes = t.line_sizes(&lines);
         let mut baseline = t.first_baseline(&sizes);
         // Text that does not fit ends at its box, as on the screen.
         self.on.push_clip(&PathBuilder::from_rect(bounds), false);
         let look = |g: &Glyph| (text::ink(t, g), text::slant(t, g));
         for (i, line) in lines.iter().enumerate() {
-            let left = left(t, b, line);
+            let left = t.left_at(line.range.start, line.width);
             self.on.text(&t.text, line, left, baseline, &look);
             for (from, to, size, ink) in text::underlines(t, line) {
                 let y = baseline + size * 0.1;
@@ -593,15 +592,6 @@ impl Walker<'_> {
         self.on.push_transform(transform);
         self.on.fill(&there, &ink, even_odd);
         self.on.pop();
-    }
-}
-
-/// Where a line starts in the room for the text.
-pub(crate) fn left(t: &TextBox, room: Box2, line: &Line) -> f32 {
-    match t.align {
-        Align::Left => room.x,
-        Align::Center => room.center().0 - line.width / 2.,
-        Align::Right => room.x + room.w - line.width,
     }
 }
 

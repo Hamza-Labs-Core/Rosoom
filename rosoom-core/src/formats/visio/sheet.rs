@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 //! What a shape says about itself, its master for it, and the style sheets for
 //! both.
-use super::theme::{BACKGROUND, Fills, Line, Quick, Scope, Themes, Tone, Way, in_order, readable};
+use super::theme::{
+    BACKGROUND, Fills, Line, Quick, Scope, Themes, Tone, Way, face, in_order, readable,
+};
 use super::*;
+use crate::label::Run;
 use crate::picture::contrast;
 use roxmltree::NodeId;
+use std::ops::Range;
 
 /// A shape of a master can come from another master.
 const MASTERS: usize = 8;
@@ -455,14 +459,18 @@ impl<'a, 'b> Book<'a, 'b> {
         };
         let line = sheet.has_geometry() || sheet.cells.contains_key("BeginX");
         let text = || {
-            let text = sheet.text?;
-            let mut words = text.descendants().filter_map(|n| n.text());
-            words.find(|words| !words.trim().is_empty())?;
-            self.letters_say(sheet, first_row(text, "cp"), "Color")
+            let content = sheet.text.map(|text| written(text, 4096));
+            content.is_some_and(|content| {
+                let mut rows = rows(&content.letters, content.text.len());
+                rows.any(|(range, row)| {
+                    !content.text[range].trim().is_empty()
+                        && self.letters_say(sheet, row, "Color") == Some(THEMED)
+                })
+            })
         };
         line && themed(LINE, "LineColor") && self.stroke(sheet).is_some()
             || fill()
-            || !sheet.is_on("HideText") && text() == Some(THEMED) && unknown(TEXT)
+            || !sheet.is_on("HideText") && unknown(TEXT) && text()
     }
 
     /// The first thing that is said about the letters of a text, also that it
@@ -709,34 +717,40 @@ impl<'a, 'b> Book<'a, 'b> {
         in_order((0..count).filter_map(read).collect())
     }
 
-    /// How a text looks: its first letters and its first line say it. `inside`
-    /// says that the fill of the shape is behind it, and not the page.
-    pub fn label(&self, sheet: &Sheet<'a, 'b>, text: Node, inside: bool) -> TextBox {
-        let (letters, line) = (first_row(text, "cp"), first_row(text, "pp"));
-        let letter = |key| self.lettered(sheet, "Character", letters, key);
-        let line = |key| {
-            self.lettered(sheet, "Paragraph", line, key)
-                .and_then(number)
+    /// The font of a row of letters, for Latin letters or for Arabic ones.
+    fn font(&self, sheet: &Sheet<'a, 'b>, row: u32, complex: bool) -> Option<&'a str> {
+        let key = ["Font", "ComplexScriptFont"][usize::from(complex)];
+        let theme = || {
+            let faces = self.themes.faces(sheet.scope)?;
+            let own = if complex {
+                &faces.complex
+            } else {
+                &faces.latin
+            };
+            own.as_deref()
         };
-        let space = |key| self.styled(sheet, TEXT, key).and_then(number);
+        let themed = self.letters_say(sheet, row, key) == Some(THEMED);
+        let own = || face(self.lettered(sheet, "Character", row, key)?);
+        themed.then(theme).flatten().or_else(own)
+    }
+
+    /// How the letters of one row look. `fill` is what is behind them.
+    fn look(&self, sheet: &Sheet<'a, 'b>, row: u32, fill: Option<&Paint>) -> [Look<'a>; 2] {
+        let letter = |key| self.lettered(sheet, "Character", row, key);
         let themed =
-            |key| !self.themes.is_empty() && self.letters_say(sheet, letters, key) == Some(THEMED);
+            |key| !self.themes.is_empty() && self.letters_say(sheet, row, key) == Some(THEMED);
         let style = themed("Style")
             .then(|| Some(self.quick(sheet, TEXT)?.letters()?.style))
             .flatten()
             .or_else(|| letter("Style").and_then(number));
-        let style = style.unwrap_or(0.) as u32;
-        let margin = |key| space(key).map_or(0., |v| (v * DPI).clamp(0., 1000.) as f32);
-        let fill = inside.then(|| self.drawn_fill(sheet, &Lacks::default()));
-        let fill = fill.flatten();
-        let color = themed("Color").then(|| self.text_color(sheet, fill.as_ref()));
+        let color = themed("Color").then(|| self.text_color(sheet, fill));
         // Only the fill comes from the theme: the text has to fit it.
         let alone = color == Some(None)
             && self.said(sheet, FILL, "FillForegnd") == Some(THEMED)
             && self.quick(sheet, FILL).is_some();
         let color = color.flatten().or_else(|| letter("Color").and_then(ink));
         let mut color = color.unwrap_or(INK);
-        if alone && let Some(fill) = &fill {
+        if alone && let Some(fill) = fill {
             color = fill.ink();
         }
         // White is drawn for a color of a theme that is missing, and light
@@ -747,30 +761,167 @@ impl<'a, 'b> Book<'a, 'b> {
         if light && white && self.fill(sheet).is_some() {
             color = INK;
         }
-        TextBox {
-            align: match line("HorzAlign") {
-                Some(0.) => Align::Left,
-                Some(2.) => Align::Right,
+        let size = |key| letter(key).and_then(number);
+        let own = size("Size");
+        // -1 is the size of the other letters.
+        let other = size("ComplexScriptSize").filter(|v| *v > 0.).or(own);
+        let look = |complex: bool, size: Option<f64>| Look {
+            font: self.font(sheet, row, complex),
+            size: size.map_or(16., |v| (v * DPI) as f32).clamp(1., 512.),
+            color,
+            style: style.unwrap_or(0.) as u32 & 7,
+        };
+        [look(false, own), look(true, other)]
+    }
+
+    /// A text as it is drawn. `inside` says that the fill of the shape is
+    /// behind it, and not the page.
+    pub fn label(&self, sheet: &Sheet<'a, 'b>, content: Written, inside: bool) -> TextBox {
+        let space = |key| self.styled(sheet, TEXT, key).and_then(number);
+        let margin = |key| space(key).map_or(0., |v| (v * DPI).clamp(0., 1000.) as f32);
+        let fill = inside.then(|| self.drawn_fill(sheet, &Lacks::default()));
+        let fill = fill.flatten();
+        let end = content.text.len();
+        // The words that look alike.
+        let mut known: HashMap<u32, [Look; 2]> = HashMap::new();
+        let mut parts: Vec<(Range<usize>, Look)> = vec![];
+        for (range, row) in rows(&content.letters, end) {
+            let looks = known
+                .entry(row)
+                .or_insert_with(|| self.look(sheet, row, fill.as_ref()));
+            for (range, complex) in scripts(&content.text, range) {
+                let look = looks[usize::from(complex)];
+                let full = parts.len() == LOOKS;
+                match parts.last_mut() {
+                    Some((last, same)) if full || *same == look => last.end = range.end,
+                    _ => parts.push((range, look)),
+                }
+            }
+        }
+        let paragraph = |(range, row): (Range<usize>, u32)| {
+            let line = |key| self.lettered(sheet, "Paragraph", row, key).and_then(number);
+            let rtl = line("Flags").map(|v| v == 1.);
+            let align = match line("HorzAlign").map(|v| v as i32) {
+                Some(0) => Align::Left,
+                Some(2) => Align::Right,
+                // Spread over the whole width. The last line of such a text, and
+                // so the only one of a short one, begins where one reads from.
+                Some(3 | 4) if crate::edit::label_rtl(rtl, &content.text[range.clone()]) => {
+                    Align::Right
+                }
+                Some(3 | 4) => Align::Left,
                 _ => Align::Center,
-            },
+            };
+            Paragraph {
+                start: range.start,
+                align,
+                rtl,
+            }
+        };
+        let mut paragraphs: Vec<_> = rows(&content.lines, end).map(paragraph).collect();
+        paragraphs.dedup_by(|b, a| (a.align, a.rtl) == (b.align, b.rtl));
+        let (align, rtl) = paragraphs
+            .first()
+            .map_or((Align::Center, None), |p| (p.align, p.rtl));
+        if paragraphs.len() < 2 {
+            paragraphs.clear();
+        }
+        let first = parts.first().map(|(_, look)| *look).unwrap_or_default();
+        // What all words have is said once, for the whole text.
+        let every = parts.iter().fold(7, |all, (_, look)| all & look.style);
+        if parts.len() < 2 {
+            parts.clear();
+        }
+        let run = |(range, look): (Range<usize>, Look)| {
+            let has = |bit| look.style & !every & bit != 0;
+            Run {
+                range,
+                bold: has(1),
+                italic: has(2),
+                underline: has(4),
+                font: (look.font != first.font).then(|| look.font.unwrap_or("Calibri").into()),
+                size: (look.size != first.size).then_some(look.size),
+                color: (look.color != first.color).then_some(look.color),
+                link: None,
+            }
+        };
+        TextBox {
+            runs: parts.into_iter().map(run).collect(),
+            paragraphs,
+            align,
+            rtl,
             anchor: match space("VerticalAlign") {
                 Some(0.) => Anchor::Top,
                 Some(2.) => Anchor::Bottom,
                 _ => Anchor::Middle,
             },
-            rtl: line("Flags").map(|v| v == 1.),
             insets: ["LeftMargin", "TopMargin", "RightMargin", "BottomMargin"].map(margin),
-            size: letter("Size")
-                .and_then(number)
-                .map_or(16., |v| (v * DPI) as f32)
-                .clamp(1., 512.),
-            color,
-            bold: style & 1 != 0,
-            italic: style & 2 != 0,
-            underline: style & 4 != 0,
+            font: first.font.unwrap_or("").into(),
+            size: first.size,
+            color: first.color,
+            bold: every & 1 != 0,
+            italic: every & 2 != 0,
+            underline: every & 4 != 0,
+            text: content.text,
             ..Default::default()
         }
     }
+}
+
+/// How some letters look.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look<'a> {
+    font: Option<&'a str>,
+    size: f32,
+    color: Color,
+    /// 1 is bold, 2 italic and 4 underlined.
+    style: u32,
+}
+impl Default for Look<'_> {
+    fn default() -> Self {
+        Self {
+            font: None,
+            size: 16.,
+            color: INK,
+            style: 0,
+        }
+    }
+}
+
+/// The parts of a text of this length, and the row that each of them names.
+fn rows(marks: &[(usize, u32)], end: usize) -> impl Iterator<Item = (Range<usize>, u32)> + '_ {
+    let ends = marks.iter().map(|m| m.0).chain([end]);
+    let parts = [(0, 0)].into_iter().chain(marks.iter().copied()).zip(ends);
+    parts
+        .map(move |((from, row), to)| (from..to.min(end), row))
+        .filter(|(range, _)| !range.is_empty())
+}
+
+/// The pieces of a part of a text that have a font of their own: Arabic and the
+/// like, with `true`, and all others. Spaces, digits and signs go with the
+/// letters before them.
+fn scripts(text: &str, part: Range<usize>) -> Vec<(Range<usize>, bool)> {
+    let mut out: Vec<(Range<usize>, bool)> = vec![];
+    let kind = |c: char| {
+        let complex = matches!(c as u32, 0x0590..=0x08ff | 0xfb1d..=0xfdff | 0xfe70..=0xfefe);
+        c.is_alphabetic().then_some(complex)
+    };
+    for (at, c) in text[part.clone()].char_indices() {
+        let Some(complex) = kind(c) else { continue };
+        let at = part.start + at;
+        match out.last_mut() {
+            Some((_, last)) if *last == complex => {}
+            Some((range, _)) => {
+                range.end = at;
+                out.push((at..part.end, complex));
+            }
+            None => out.push((part.start..part.end, complex)),
+        }
+    }
+    if out.is_empty() {
+        out.push((part, false));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -781,15 +932,6 @@ thread_local! {
 fn looked() {
     #[cfg(test)]
     LOOKED.with(|count| count.set(count.get() + 1));
-}
-
-/// The row that the first letters or the first line of a text name.
-fn first_row(text: Node, mark: &str) -> u32 {
-    text.children()
-        .take_while(|n| !n.is_text())
-        .find(|n| tag(*n) == mark)
-        .and_then(|n| field(n, "IX")?.parse().ok())
-        .unwrap_or(0)
 }
 
 /// A cell in a row of a section.

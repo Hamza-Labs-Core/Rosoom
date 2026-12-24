@@ -97,18 +97,12 @@ impl OutlineBuilder for Outline<'_> {
 impl TextEngine for LocalText {
     fn layout(&self, t: &TextBox) -> Result<Vec<Item>> {
         let lines = t.shaped_lines()?;
-        let b = t.content_box();
-        let cx = b.center().0;
         let sizes = t.line_sizes(&lines);
         let mut baseline = t.first_baseline(&sizes);
         let mut items = vec![];
         for (i, line) in lines.into_iter().enumerate() {
             let mut path = PathBuilder::new();
-            let left = match t.align {
-                Align::Left => b.x,
-                Align::Center => cx - line.width / 2.,
-                Align::Right => b.x + b.w - line.width,
-            };
+            let left = t.left_at(line.range.start, line.width);
             // One path for a whole line keeps hundreds of edges active on each
             // scanline. Split at spaces, and inside very long words.
             let mut count = 0;
