@@ -21,10 +21,23 @@ struct Config {
     strict: bool,
 }
 
+/// A level line that is followed by the unbroken rows of its label. The line of
+/// a shape is followed by a label that can be broken.
+fn is_label_rule(items: &[Item]) -> bool {
+    let line = |item: &Item| {
+        matches!(item, Item::Shape(s)
+            if s.fill.is_none() && s.stroke.is_some() && s.path.bounds().height() == 0.)
+    };
+    let mut after = items.iter().skip_while(|item| line(item));
+    items.first().is_some_and(line) && matches!(after.next(), Some(Item::Text(t)) if t.no_wrap)
+}
+
 fn filter_items(items: &[Item], keep_text: bool, connectors_only: bool) -> Vec<Item> {
     let mut out = Vec::with_capacity(items.len());
-    for item in items {
+    for (i, item) in items.iter().enumerate() {
         match item {
+            // draw.io hides a whole label, and with it the lines between its parts.
+            _ if !keep_text && is_label_rule(&items[i..]) => {}
             Item::Text(_) => {
                 if keep_text && !connectors_only {
                     out.push(item.clone());
@@ -272,6 +285,31 @@ mod tests {
                 Some(gap),
                 "text-free filter must preserve real connector label_gap"
             );
+        }
+    }
+
+    #[test]
+    fn the_lines_of_a_label_go_with_its_text() {
+        let page = |style: &str, label: &str| {
+            let xml = format!(
+                r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="c" value="{label}" style="{style}" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="90" as="geometry"/></mxCell></root></mxGraphModel>"#
+            );
+            parse(xml.as_bytes()).unwrap().pages.remove(0)
+        };
+        let boxed = page(
+            "html=1;overflow=fill;align=left;verticalAlign=top;",
+            "a&lt;hr&gt;b&lt;hr&gt;c",
+        );
+        let kept = filter_items(&boxed.items, false, false);
+        assert!(matches!(&kept[..], [Item::Shape(_)]), "only the box stays");
+        assert_eq!(
+            filter_items(&boxed.items, true, false).len(),
+            boxed.items.len()
+        );
+        // The line of a shape stays, with a label or without.
+        for label in ["", "name"] {
+            let line = page("line;html=1;strokeWidth=2;", label);
+            assert!(!filter_items(&line.items, false, false).is_empty());
         }
     }
 
