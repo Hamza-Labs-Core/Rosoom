@@ -25,6 +25,15 @@ pub(super) fn rewrite(raw: &str, old: &str, new: &str) -> Option<(Arc<str>, Vec<
     Some((html, runs, dropped))
 }
 
+/// Several changes in one edit, each in its own place. None for a single one.
+pub(super) fn one_by_one(raw: &str, old: &str, new: &str) -> Option<(Arc<str>, Vec<Run>)> {
+    let same = same(old, new);
+    if changes(old, new, &same).len() < 2 {
+        return None;
+    }
+    in_place(raw, old, new, &same)
+}
+
 /// A part that is in both texts, and where it is in them.
 type Same = (Range<usize>, Range<usize>);
 
@@ -79,14 +88,16 @@ fn words(text: &str) -> Vec<&str> {
 /// How much a part says about what belongs together.
 fn weight(word: &str) -> u16 {
     match word {
-        "\n" => 2,
         w if w.starts_with(char::is_alphanumeric) => 3,
-        _ => 1,
+        // Only a space says nothing.
+        "\n" => 2,
+        w if w.starts_with(char::is_whitespace) => 1,
+        _ => 2,
     }
 }
 
-/// The parts of a text that an edit left alone, in their order. A space or a
-/// comma alone is nothing to go by, except at the start and at the end.
+/// The parts of a text that an edit left alone, in their order. A space alone
+/// is nothing to go by, except at the start and at the end.
 fn same(old: &str, new: &str) -> Vec<Same> {
     let (a, b) = (words(old), words(new));
     let head = a.iter().zip(&b).take_while(|(a, b)| a == b).count();

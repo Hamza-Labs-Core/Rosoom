@@ -182,16 +182,19 @@ fn an_emptied_label_goes_on_with_its_first_look() {
 
 #[test]
 fn a_list_or_a_table_that_cannot_stay_is_reported() {
-    for (html, new) in [
+    // A colon after the bold words belongs to them.
+    for (html, new, bold_words) in [
         (
             "<b>To do</b><ul><li>One</li><li>Two</li></ul>",
             "To do: One, Two",
+            "To do:",
         ),
         (
             "<table><tr><td><b>To do</b></td><td>One</td></tr></table>",
             "To do\nOne",
+            "To do",
         ),
-        ("<b>To do</b><hr>One", "To do One"),
+        ("<b>To do</b><hr>One", "To do One", "To do"),
     ] {
         let mut s = open(html);
         let id = node(&s);
@@ -203,7 +206,7 @@ fn a_list_or_a_table_that_cannot_stay_is_reported() {
             .filter(|l| l.1)
             .map(|l| l.0)
             .collect();
-        assert_eq!(bold.trim_end(), "To do", "{}", markup(&s));
+        assert_eq!(bold.trim_end(), bold_words, "{}", markup(&s));
         assert!(s.undo() && !s.lost_label_formatting());
     }
     // A word in a cell or a row of a list changes nothing else.
@@ -224,6 +227,15 @@ fn a_list_or_a_table_that_cannot_stay_is_reported() {
         assert_eq!(markup(&s), expected);
         assert!(!s.lost_label_formatting());
     }
+}
+
+#[test]
+fn of_two_equal_rows_the_later_one_goes() {
+    let html = "<b>One</b><br><i>Two</i><br>Two";
+    let mut s = open(html);
+    let id = node(&s);
+    s.set_node_label(0, id, "One\nTwo", None).unwrap();
+    assert_eq!(looks(markup(&s)), looks("<b>One</b><br><i>Two</i>"));
 }
 
 /// Any words can take the place of any others, and those that stay keep how

@@ -690,7 +690,9 @@ pub(crate) fn replace_text(
     old: &str,
     new: &str,
 ) -> Option<(std::sync::Arc<str>, Vec<Run>, bool)> {
-    replace_part(raw, old, new, false)
+    // Several changes are not one long one: each belongs to its own words.
+    rewrite::one_by_one(raw, old, new)
+        .or_else(|| replace_part(raw, old, new, false))
         .or_else(|| replace_rows(raw, old, new))
         .map(|(html, runs)| (html, runs, false))
         .or_else(|| rewrite::rewrite(raw, old, new))
@@ -870,6 +872,7 @@ fn places<'a>(raw: &str, pieces: &'a [Piece], gone: &Range<usize>) -> Vec<Vec<&'
 /// The ways to see a change. A new row between two others can be the end of the
 /// first or the start of the second, and only one of them may be possible in the
 /// markup. The end of the first comes first, so that a row stays in its part.
+/// Of two equal rows the later one goes, as the text before it did not change.
 fn changes(old: &str, gone: Range<usize>, added: &str) -> Vec<(Range<usize>, String)> {
     let (mut gone, mut added) = (gone, added.to_owned());
     let mut out = vec![(gone.clone(), added.clone())];
@@ -897,7 +900,8 @@ fn changes(old: &str, gone: Range<usize>, added: &str) -> Vec<(Range<usize>, Str
             added.as_str()
         };
         if moves.starts_with('\n') {
-            out.insert(0, (gone.clone(), added.clone()));
+            let later = added.is_empty() && old[out[0].0.clone()].starts_with('\n');
+            out.insert(usize::from(later), (gone.clone(), added.clone()));
         } else if moves.ends_with('\n') {
             out.push((gone.clone(), added.clone()));
         }
