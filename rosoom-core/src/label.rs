@@ -247,6 +247,46 @@ fn in_a_row<'a>(text: &'a str, before: &str, after: &str) -> &'a str {
     out
 }
 
+/// A space that was typed is written so that it is not seen as indent. `words`
+/// is markup for the place between `head` and `tail`, in a row or a cell.
+fn typed(mut words: String, head: &str, tail: &str) -> String {
+    let head = head.trim_ascii_end();
+    let open = head.rfind('<').filter(|_| head.ends_with('>'));
+    let before = open.map_or("", |i| next_tag(&head[i + 1..]));
+    let after = tail.trim_ascii_start().strip_prefix('<');
+    let after = after.map_or("", next_tag);
+    if is_white(&words) && in_a_row(&words, before, after).is_empty() {
+        first_as_entity(&mut words, 0);
+    }
+    words
+}
+
+/// The white space at this place as `&#32;`. How much longer that is.
+fn first_as_entity(markup: &mut String, at: usize) -> usize {
+    let long = markup.len();
+    if let Some(b) = markup.as_bytes().get(at).copied()
+        && b.is_ascii_whitespace()
+    {
+        markup.replace_range(at..=at, &format!("&#{b};"));
+    }
+    markup.len() - long
+}
+
+/// Markup that was made anew and has no indent: all its spaces were typed.
+fn all_typed(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some((words, tail)) = rest.split_once('<') {
+        let words = typed(words.to_owned(), &out, &rest[words.len()..]);
+        out.push_str(&words);
+        let end = end_of_tag(tail).map_or(tail.len(), |i| i + 1);
+        out.push('<');
+        out.push_str(&tail[..end]);
+        rest = &tail[end..];
+    }
+    out + rest
+}
+
 /// A number that a list or a row of it counts from.
 fn number(attrs: &str, key: &str) -> Option<usize> {
     let n = attr(attrs, key)?.trim().parse().ok()?;
@@ -292,9 +332,11 @@ fn read_all(t: &mut TextBox, raw: &str, seen: &mut dyn FnMut(Seen)) -> bool {
         input = tail;
         if let Some(comment) = tail.strip_prefix("!--") {
             input = comment.split_once("-->").map_or("", |(_, rest)| rest);
+            before.clear();
             continue;
         }
         if !tail.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') {
+            before.clear();
             whole &= push(t, &run, "<");
             continue;
         }
@@ -938,6 +980,10 @@ fn replace_part(raw: &str, old: &str, new: &str, mixed: bool) -> Option<Changed>
             )
         })
     };
+    let in_row = |open: &[String]| {
+        let near = open.iter().rfind(|name| NEST.contains(&name.as_str()));
+        near.is_some_and(|name| matches!(name.as_str(), "li" | "td" | "th" | "caption"))
+    };
     read_all(&mut TextBox::default(), raw, &mut |s| match s {
         Seen::Text(at, text) => pieces.push(Piece {
             at,
@@ -945,6 +991,7 @@ fn replace_part(raw: &str, old: &str, new: &str, mixed: bool) -> Option<Changed>
             depth,
             link: links > 0,
             between: between(&open),
+            in_row: in_row(&open),
         }),
         Seen::Break(at, n) => pieces.push(Piece {
             at,
@@ -952,6 +999,7 @@ fn replace_part(raw: &str, old: &str, new: &str, mixed: bool) -> Option<Changed>
             depth,
             link: links > 0,
             between: between(&open),
+            in_row: in_row(&open),
         }),
         Seen::Open(name, ..) if around(name) => {
             depth += 1;
@@ -1118,6 +1166,8 @@ struct Piece {
     link: bool,
     /// Right in a list or a table, where no words belong.
     between: bool,
+    /// In a row of a list or a cell, where white space can be indent.
+    in_row: bool,
 }
 
 /// The pieces that an edit of the text touches. Something new in an empty row
@@ -1221,9 +1271,17 @@ fn change(
     let mut out = String::with_capacity(raw.len() + added.len());
     let mut copied = 0;
     let mut end = None;
-    for (i, Piece { at, text, .. }) in touched.into_iter().enumerate() {
+    for (i, piece) in touched.into_iter().enumerate() {
+        let Piece { at, text, .. } = piece;
         out.push_str(&raw[copied..at.start]);
         copied = at.end;
+        if piece.in_row && text.is_empty() && i == home {
+            // Spaces that only stood between two tags are none of the text.
+            let kept = out.trim_ascii_end().len();
+            if out[..kept].ends_with('>') && !out[kept..].contains('\n') {
+                out.truncate(kept);
+            }
+        }
         let from = out.len();
         let (mut before, mut after) = (String::new(), String::new());
         if is_text(at) {
@@ -1238,10 +1296,14 @@ fn change(
         }
         out.push_str(&after);
         // Beside the indent of the markup a space would be a part of it.
-        let indent = raw[..at.start].ends_with(|c: char| c.is_ascii_whitespace());
-        if indent && out[from..].starts_with(' ') {
-            out.replace_range(from..=from, "&#32;");
-            end = end.map(|end| if end > from { end + 4 } else { end });
+        let indent = out[..from].ends_with(|c: char| c.is_ascii_whitespace());
+        let words = &out[from..];
+        let lost = piece.in_row
+            && is_text(at)
+            && typed(words.to_owned(), &raw[..at.start], &raw[at.end..]) != words;
+        if lost || (indent && words.starts_with(' ')) {
+            let more = first_as_entity(&mut out, from);
+            end = end.map(|end| if end > from { end + more } else { end });
         }
     }
     out.push_str(&raw[copied..]);
