@@ -401,3 +401,40 @@ fn a_right_to_left_table_starts_with_the_key_on_the_right() {
         );
     }
 }
+
+#[test]
+fn the_arrow_of_a_row_offers_a_shape_and_copies_nothing() {
+    let hand = Hand::new(false);
+    let nodes = hand.0.get_nodes();
+    // The table: only a list, and nothing is added.
+    hand.with_control(Key::RightArrow);
+    assert!(hand.0.get_offer_open());
+    assert_eq!((hand.0.get_nodes(), hand.0.get_edges()), (nodes, 0));
+    hand.key(Key::Escape);
+    assert!(!hand.0.get_offer_open());
+
+    let at = hand.cell(1, 1);
+    hand.click(at);
+    hand.hover(at);
+    let arrows: Vec<_> = hand.0.get_side_arrows().iter().collect();
+    assert_eq!(arrows.len(), 2);
+    // A row stays where it is with Ctrl and an arrow key up or down.
+    let before = hand.rows();
+    hand.with_control(Key::DownArrow);
+    assert_eq!(hand.rows(), before);
+    assert!(!hand.0.get_offer_open());
+
+    hand.hover(at);
+    let right = arrows.iter().find(|a| a.angle == 0.).unwrap();
+    hand.click((right.x, right.y));
+    assert!(hand.0.get_offer_open());
+    assert_eq!((hand.0.get_nodes(), hand.0.get_edges()), (nodes, 0));
+    hand.key(Key::Return);
+    assert_eq!((hand.0.get_nodes(), hand.0.get_edges()), (nodes + 1, 1));
+    let page = hand.page();
+    let row = page.table_rows(table(&page))[1];
+    let from = page.edges[0].from_node.unwrap().0;
+    assert_eq!(from, row, "the line starts at the row");
+    hand.0.invoke_command(Command::Undo);
+    assert_eq!((hand.0.get_nodes(), hand.0.get_edges()), (nodes, 0));
+}

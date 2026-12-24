@@ -2764,7 +2764,7 @@ fn editor_internal(
         let weak = ui.as_weak();
         let state = state.clone();
         let installing = installing.clone();
-        ui.on_navigate(move |key, large| {
+        let keys = move |key: Nav, large: bool, grow: bool| {
             let Some(w) = weak.upgrade() else {
                 return false;
             };
@@ -2774,14 +2774,18 @@ fn editor_internal(
             let s = &mut *state.borrow_mut();
             let before = s.cursor.clone();
             if key != Nav::Accept
+                && !grow
                 && let Some(done) = s.crop_key(&w, key, large)
             {
                 return done;
             }
             let cropping = s.cursor.crop.is_some();
-            let result = s
-                .flush()
-                .and_then(|()| Ok(cropping || s.navigate(&w, key, large)?));
+            let result = s.flush().and_then(|()| {
+                if grow {
+                    return s.grow_key(&w, key, large);
+                }
+                Ok(cropping || s.navigate(&w, key, large)?)
+            });
             if let Ok(false) = result {
                 return false;
             }
@@ -2799,7 +2803,11 @@ fn editor_internal(
                 );
             }
             true
-        });
+        };
+        let keys = Rc::new(keys);
+        let grow = keys.clone();
+        ui.on_navigate(move |key, large| keys(key, large, false));
+        ui.on_grow(move |key, choose| grow(key, choose, true));
     }
     saving::install(&ui, &state, &installing);
     saving::offer(&ui, &state);

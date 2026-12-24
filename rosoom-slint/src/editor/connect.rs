@@ -2,7 +2,7 @@
 //! Drawing connectors by hand: from a shape's points and side arrows, by moving
 //! either end, with the connector tool, and from the keyboard.
 use super::*;
-use rosoom_core::edit::{DiagramEdge, RouteKind, Terminal, rotated_aabb};
+use rosoom_core::edit::{DiagramEdge, Next, RouteKind, Terminal, rotated_aabb};
 
 /// How near the pointer must be, in screen pixels.
 const GRAB: f32 = 10.;
@@ -73,8 +73,12 @@ pub(super) struct Offer {
     from: Terminal,
     dir: Point,
     at: Point,
-    /// The connector already drawn to that place, and the revision it made.
-    drawn: Option<(u64, u64)>,
+    /// The revision that drew the connector to that place.
+    drawn: Option<u64>,
+    /// The shape that is there already and can still become another one.
+    copy: Option<u64>,
+    /// The keyboard chooses from the list.
+    choose: bool,
 }
 
 /// Everything the stage shows about connectors, set only when it changes.
@@ -253,6 +257,14 @@ impl Editor {
         (from.0 + c * along, from.1 + s * along)
     }
 
+    /// The shapes that are offered. After another change a new shape stays as
+    /// it is.
+    fn offered(&self) -> Option<&Offer> {
+        let now = Some(self.session.revision());
+        let offer = self.cursor.offer.as_ref();
+        offer.filter(|o| o.copy.is_none() || o.drawn == now)
+    }
+
     /// The side arrows of the selected shape, once the pointer is close to it.
     fn side_arrows(&self, scale: f32) -> Vec<(Point, f32)> {
         let Some((n, p)) = self.node().zip(self.at).filter(|(n, _)| {
@@ -261,7 +273,7 @@ impl Editor {
                 && !self.in_cell()
                 && !self.cursor.connecting
                 && self.cursor.link.is_none()
-                && self.cursor.offer.is_none()
+                && self.offered().is_none_or(|o| o.copy.is_some())
                 && self.cursor.drag.is_none()
         }) else {
             return Vec::new();
@@ -275,10 +287,12 @@ impl Editor {
         }
         let (cx, cy) = b.center();
         let gap = ARROW_GAP / scale;
+        // A second click must not go back to the shape before.
+        let back = self.offered().map(|o| (-o.dir.0, -o.dir.1));
         let row = self.is_row(n.id);
         SIDES
             .into_iter()
-            .filter(|((x, _), _)| !row || *x != 0.)
+            .filter(|(side, _)| Some(*side) != back && (!row || side.0 != 0.))
             .map(|((x, y), angle)| {
                 (
                     (cx + x * (b.w / 2. + gap), cy + y * (b.h / 2. + gap)),
@@ -286,6 +300,77 @@ impl Editor {
                 )
             })
             .collect()
+    }
+
+    /// Add the next shape on one side of the selected one, or connect the
+    /// shape that is there.
+    fn grow(&mut self, ui: &EditorWindow, dir: Point, choose: bool) -> Result<()> {
+        let id = self.node().context("select a shape")?.id;
+        let next = self.active().next_to(id, dir, ui.get_rtl());
+        let next = next.context("select a shape")?;
+        let edge_of = |b: Box2| {
+            let (x, y) = b.center();
+            (x - dir.0 * b.w / 2., y - dir.1 * b.h / 2.)
+        };
+        if let Next::Choose(b) = next {
+            self.cursor = Cursor {
+                nodes: vec![id],
+                offer: Some(Offer {
+                    from: Terminal::Node(id, Port::Floating),
+                    dir,
+                    at: edge_of(b),
+                    drawn: None,
+                    copy: None,
+                    choose: true,
+                }),
+                ..Default::default()
+            };
+            return Ok(());
+        }
+        let (_, node) = self.session.add_next(self.page, id, next, self.kind)?;
+        let offer = match next {
+            Next::Shape(_) | Next::Choose(_) => None,
+            Next::Copy(b) => Some(Offer {
+                from: Terminal::Node(id, Port::Floating),
+                dir,
+                at: edge_of(b),
+                drawn: Some(self.session.revision()),
+                copy: Some(node),
+                choose,
+            }),
+        };
+        self.cursor = Cursor {
+            nodes: vec![node],
+            offer,
+            ..Default::default()
+        };
+        Ok(())
+    }
+
+    /// Ctrl and an arrow key: the next shape on that side. With Shift a list
+    /// of shapes to choose from. False when no single shape is selected.
+    pub(super) fn grow_key(&mut self, ui: &EditorWindow, key: Nav, choose: bool) -> Result<bool> {
+        let dir = match key {
+            Nav::Left => (-1., 0.),
+            Nav::Right => (1., 0.),
+            Nav::Up => (0., -1.),
+            Nav::Down => (0., 1.),
+            _ => return Ok(false),
+        };
+        let one = self.cursor.nodes.len() == 1 && !self.cursor.connecting;
+        if !one
+            || self.cursor.crop.is_some()
+            || self.node().is_none_or(|n| n.group)
+            || self.in_cell()
+        {
+            return Ok(false);
+        }
+        // Lines leave a row of a table at its sides.
+        if dir.1 != 0. && self.node().is_some_and(|n| self.is_row(n.id)) {
+            return Ok(false);
+        }
+        self.grow(ui, dir, choose)?;
+        Ok(true)
     }
 
     pub(super) fn end_places(&self) -> Vec<(Point, bool)> {
@@ -576,7 +661,22 @@ impl Editor {
             return marks;
         }
         marks.arrows = self.side_arrows(scale);
-        if marks.arrows.iter().any(|(at, _)| distance(*at, p) <= reach) {
+        let arrow = marks
+            .arrows
+            .iter()
+            .find(|(at, _)| distance(*at, p) <= reach);
+        if let Some((_, angle)) = arrow {
+            // What a click does there.
+            let dir = SIDES.iter().find(|(_, a)| a == angle).map(|(dir, _)| *dir);
+            let next = self
+                .node()
+                .zip(dir)
+                .and_then(|(n, dir)| self.active().next_to(n.id, dir, ui.get_rtl()));
+            marks.target = match next {
+                Some(Next::Copy(b) | Next::Choose(b)) => Some((b, 0.)),
+                Some(Next::Shape(id)) => self.shape(id).map(shape),
+                None => None,
+            };
             marks.pointer = 1;
             return marks;
         }
@@ -677,6 +777,7 @@ impl Editor {
             moved: false,
             side: None,
         };
+        let arrows = self.side_arrows(scale);
         self.cursor.offer = None;
         self.cursor.pick = None;
         if self.cursor.connecting {
@@ -738,13 +839,11 @@ impl Editor {
             return Ok(false);
         }
         if let Some(n) = self.node().map(|n| n.id)
-            && let Some((_, angle)) = self
-                .side_arrows(scale)
-                .into_iter()
-                .find(|(at, _)| distance(*at, p) <= reach)
+            && let Some((_, angle)) = arrows.iter().find(|(at, _)| distance(*at, p) <= reach)
+            && let Some((dir, _)) = SIDES.iter().find(|(_, a)| a == angle)
         {
             self.cursor.link = Some(Link {
-                side: SIDES.iter().find(|s| s.1 == angle).map(|s| s.0),
+                side: Some(*dir),
                 ..begin(Terminal::Node(n, Port::Floating))
             });
             return Ok(true);
@@ -802,17 +901,7 @@ impl Editor {
             }
         } else if let Some(dir) = link.side {
             self.cursor.link = None;
-            let b = self
-                .node()
-                .map(|n| rotated_aabb(n.bounds, n.rotation_deg))
-                .context("select a shape")?;
-            let (cx, cy) = b.center();
-            self.cursor.offer = Some(Offer {
-                from: link.fixed,
-                dir,
-                at: (cx + dir.0 * (b.w / 2. + 80.), cy + dir.1 * (b.h / 2. + 80.)),
-                drawn: None,
-            });
+            self.grow(ui, dir, false)?;
         } else {
             self.cursor.link = None;
             if link.edge.is_none() {
@@ -877,7 +966,9 @@ impl Editor {
                     from: link.fixed,
                     dir,
                     at: (x, y),
-                    drawn: Some((id, self.session.revision())),
+                    drawn: Some(self.session.revision()),
+                    copy: None,
+                    choose: true,
                 })
             }
             Terminal::Node(..) => None,
@@ -902,8 +993,17 @@ impl Editor {
             Terminal::Node(id, _) => self.shape(id),
             Terminal::Point(..) => None,
         };
+        // The next shape is on the layer of the one before, whichever it is.
+        let instead = offer.drawn.is_none();
+        let layer = source
+            .filter(|_| instead || offer.copy.is_some())
+            .map_or(ui.get_layer() as usize, |n| n.layer);
         let plain = source.filter(|n| {
-            n.frame.is_none() && !n.group && n.cloud_style.is_none() && n.kind != NodeKind::TextBox
+            !instead
+                && n.frame.is_none()
+                && !n.group
+                && n.cloud_style.is_none()
+                && n.kind != NodeKind::TextBox
         });
         let (w, h) = if kind == NodeKind::TextBox {
             (120., 36.)
@@ -946,14 +1046,12 @@ impl Editor {
             .map(on_page)
             .find(clear)
             .unwrap_or(asked);
-        let like = source.map(|n| n.id);
-        if let Some((_, revision)) = offer.drawn
-            && self.session.revision() == revision
-        {
+        // Nothing looks like a lane, a table or a row but another one.
+        let like = source.filter(|_| !instead).map(|n| n.id);
+        if offer.drawn == Some(self.session.revision()) {
             // The connector and its shape become one step to undo.
             self.session.undo();
         }
-        let layer = ui.get_layer() as usize;
         let (_, node) =
             self.session
                 .connect_new(self.page, layer, offer.from, (kind, b), like, self.kind)?;
@@ -1269,13 +1367,25 @@ impl Editor {
     }
 
     pub(super) fn show_offer(&self, ui: &EditorWindow) {
-        if let Some(offer) = self.cursor.offer {
-            if !ui.get_offer_open() {
+        let offer = self.offered();
+        if let Some(offer) = offer {
+            let copy = offer.copy.and_then(|id| self.shape(id));
+            if !offer.choose {
+                ui.set_offer_row(-1);
+            } else if !ui.get_offer_open() || ui.get_offer_row() < 0 {
                 ui.set_offer_row(0);
             }
-            ui.set_offer_x(offer.at.0);
-            ui.set_offer_y(offer.at.1);
+            // Below the arrow under the new shape, or above the one over it.
+            let (x, y, above) = copy.map_or((offer.at.0, offer.at.1, offer.at.1), |n| {
+                let b = n.seen_bounds();
+                let gap = (ARROW_GAP + 6.) / ui.get_scale().max(0.05);
+                (b.center().0, b.y + b.h + gap, b.y - gap)
+            });
+            ui.set_offer_x(x);
+            ui.set_offer_y(y);
+            ui.set_offer_flips(copy.is_some());
+            ui.set_offer_above(above);
         }
-        ui.set_offer_open(self.cursor.offer.is_some());
+        ui.set_offer_open(offer.is_some());
     }
 }

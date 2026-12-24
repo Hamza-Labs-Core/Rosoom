@@ -946,7 +946,13 @@ export component EditorWindow inherits Window {
     in-out property <bool> offer-open;
     in property <float> offer-x;
     in property <float> offer-y;
+    // Where the list ends when it has no room below, if it may go there.
+    in property <bool> offer-flips;
+    in property <float> offer-above;
+    // None is chosen while the shape is there already and can become another.
     in-out property <int> offer-row;
+    /// The next shape on one side of the selected one, with a list or without.
+    callback grow(Nav,bool) -> bool;
     callback choose-offer(int);
     private property <[IconShape]> offer-icons: [DiagramIcons.shape-rounded,DiagramIcons.shape-rectangle,DiagramIcons.shape-ellipse,DiagramIcons.shape-diamond,DiagramIcons.shape-cylinder,DiagramIcons.shape-text];
     private property <[string]> offer-names: root.rtl ? ["مستطيل مستدير","مستطيل","شكل بيضاوي","معيّن","أسطوانة","نص"] : ["Rounded rectangle","Rectangle","Ellipse","Diamond","Cylinder","Text"];
@@ -1686,9 +1692,15 @@ export component EditorWindow inherits Window {
                 key-pressed(e) => {
                     if root.provider >= 0 || root.has-cloud-focus { return reject; }
                     if root.update-installing { return accept; }
+                    if self.has-focus && e.modifiers.control && !e.modifiers.alt && !root.confirm-close && !root.dialog-open && !root.view-only && !root.typing-open {
+                        if e.text == Key.LeftArrow { return root.grow(Nav.left,e.modifiers.shift) ? accept : reject; }
+                        if e.text == Key.RightArrow { return root.grow(Nav.right,e.modifiers.shift) ? accept : reject; }
+                        if e.text == Key.UpArrow { return root.grow(Nav.up,e.modifiers.shift) ? accept : reject; }
+                        if e.text == Key.DownArrow { return root.grow(Nav.down,e.modifiers.shift) ? accept : reject; }
+                    }
                     if root.confirm-close || root.dialog-open || e.modifiers.control { return reject; }
                     if root.view-only || root.typing-open { return reject; }
-                    if self.has-focus && root.offer-open {
+                    if self.has-focus && root.offer-open && root.offer-row >= 0 {
                         if e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.Tab || e.text == Key.Backtab {
                             let back = e.text == Key.Backtab || (e.text != Key.Tab && (e.text == Key.LeftArrow) != root.rtl);
                             root.offer-row = mod(root.offer-row + (back ? 5 : 1),6);
@@ -2184,6 +2196,13 @@ export component EditorWindow inherits Window {
                             for pt in root.side-arrows: Rectangle {
                                 x: sheet.x + pt.x * root.scale * 1px - 9px; y: sheet.y + pt.y * root.scale * 1px - 9px;
                                 width: 18px; height: 18px; border-radius: 9px; background: Tokens.accent; border-width: 1px; border-color: white;
+                                property <Nav> side: pt.angle < 0 ? Nav.up : pt.angle > 135 ? Nav.left : pt.angle > 45 ? Nav.down : Nav.right;
+                                accessible-role: button;
+                                accessible-label: self.side == Nav.up ? (Tokens.rtl ? "إضافة الشكل التالي في الأعلى" : "Add the next shape above")
+                                    : self.side == Nav.down ? (Tokens.rtl ? "إضافة الشكل التالي في الأسفل" : "Add the next shape below")
+                                    : self.side == Nav.left ? (Tokens.rtl ? "إضافة الشكل التالي على اليسار" : "Add the next shape on the left")
+                                    : (Tokens.rtl ? "إضافة الشكل التالي على اليمين" : "Add the next shape on the right");
+                                accessible-action-default => { root.grow(self.side,false); }
                                 Path {
                                     x: 4px; y: 4px; width: 10px; height: 10px; viewbox-width: 10; viewbox-height: 10;
                                     // The software renderer does not turn paths.
@@ -2368,10 +2387,14 @@ export component EditorWindow inherits Window {
                             }
                             if root.offer-open: Rectangle {
                                 x: clamp(sheet.x + root.offer-x * root.scale * 1px - self.width / 2,8px,max(8px,parent.width - self.width - 8px));
-                                y: clamp(sheet.y + root.offer-y * root.scale * 1px + 14px,8px,max(8px,parent.height - self.height - 8px));
+                                property <length> below: sheet.y + root.offer-y * root.scale * 1px + 14px;
+                                property <length> above: sheet.y + root.offer-above * root.scale * 1px - 14px - self.height;
+                                property <length> last: max(8px,parent.height - self.height - 8px);
+                                y: root.offer-flips && self.below > self.last && self.above >= 8px ? min(self.above,self.last) : clamp(self.below,8px,self.last);
                                 width: 6 * 34px + 10px; height: 42px;
                                 background: Tokens.popover; border-radius: 8px; border-width: 1px; border-color: Tokens.border-strong;
-                                accessible-role: groupbox; accessible-label: root.rtl ? "أضف شكلاً في نهاية الموصل" : "Add a shape at the end of the connector";
+                                accessible-role: groupbox; accessible-label: root.offer-row < 0 ? (root.rtl ? "اختر شكلًا آخر" : "Choose another shape")
+                                    : root.rtl ? "أضف شكلاً في نهاية الموصل" : "Add a shape at the end of the connector";
                                 TouchArea {}
                                 for name[i] in root.offer-names: IconButton {
                                     x: 5px + (root.rtl ? 5 - i : i) * 34px + 2px; y: 6px; size: 30px;
