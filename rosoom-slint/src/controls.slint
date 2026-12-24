@@ -186,7 +186,7 @@ export component MenuRow inherits Rectangle {
     opacity: root.enabled ? 1 : 0.55;
     background: root.active && root.enabled ? Tokens.accent-soft : transparent;
     accessible-role: button;
-    accessible-label: root.label + " " + root.shortcut;
+    accessible-label: root.shortcut == "" ? root.label : root.label + " " + root.shortcut;
     accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
     Caption { x: 10px; width: parent.width - 20px; text: root.label; accessible-role: none; }

@@ -633,10 +633,13 @@ fn hidden_and_arabic_content_survives_edits_and_undo() {
     assert_eq!(write_drawio(&s).unwrap(), moved);
     let again = DiagramSession::from_drawio(moved.as_bytes()).unwrap();
     assert_eq!(write_drawio(&again).unwrap(), moved);
-    // The editor cannot show a hidden shape, so such a file is view only.
+    // A hidden shape stays hidden when another one is changed.
     let hidden = MIXED.replacen(r#"<mxCell id="b""#, r#"<mxCell id="b" visible="0""#, 1);
     assert_ne!(hidden, MIXED);
-    assert!(DiagramSession::from_drawio(hidden.as_bytes()).is_err());
+    let mut s = DiagramSession::from_drawio(hidden.as_bytes()).unwrap();
+    s.move_node(0, id, 30., 0.).unwrap();
+    let expected = moved.replacen(r#"<mxCell id="b""#, r#"<mxCell id="b" visible="0""#, 1);
+    assert_eq!(write_drawio(&s).unwrap(), expected);
 }
 
 /// A damaged file is refused, or it opens and can be saved and opened again.
