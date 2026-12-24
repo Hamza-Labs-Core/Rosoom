@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Tables by hand: which part a click picks, the keys inside a table, writing
+//! in a cell, and the commands for rows.
+use super::*;
+use rosoom_core::edit::{TablePart, TableText, new_table_size};
+
+impl Editor {
+    fn part(&self, id: u64) -> Option<TablePart> {
+        self.active().table_part(id)
+    }
+
+    /// The part of a table or list that is selected alone.
+    fn chosen_part(&self) -> Option<(u64, TablePart)> {
+        match self.cursor.nodes[..] {
+            [id] if self.cursor.edge.is_none() => Some((id, self.part(id)?)),
+            _ => None,
+        }
+    }
+
+    /// A row of a table is connected at its two ends only.
+    pub(super) fn is_row(&self, id: u64) -> bool {
+        self.part(id).is_some_and(|p| p.row == Some(id))
+    }
+
+    /// One cell is selected. Nothing for connecting then covers its neighbors.
+    pub(super) fn in_cell(&self) -> bool {
+        self.chosen_part().is_some_and(|(_, p)| p.cell.is_some())
+    }
+
+    /// Tables place their rows and cells, so nothing else can.
+    pub(super) fn is_placed(&self) -> bool {
+        self.chosen_part().is_some_and(|(_, p)| p.row.is_some())
+    }
+
+    /// The row to go on with when the selected one goes.
+    pub(super) fn next_row(&self) -> Option<u64> {
+        let (id, part) = self.chosen_part()?;
+        let rows = self.active().table_rows(part.table);
+        let at = rows.iter().position(|v| *v == id)?;
+        let near = rows.get(at + 1).or(at.checked_sub(1).map(|i| &rows[i]));
+        Some(near.copied().unwrap_or(part.table))
+    }
+
+    /// Paste in the selected part of a table, if the copy fits there.
+    pub(super) fn paste_in_part(&mut self, copied: &DiagramPage) -> Result<bool> {
+        let Some((id, _)) = self.chosen_part() else {
+            return Ok(false);
+        };
+        let made = self.session.paste_in_table(self.page, id, copied)?;
+        if let Some(id) = made {
+            self.cursor = Cursor {
+                nodes: vec![id],
+                ..Default::default()
+            };
+        }
+        Ok(made.is_some())
+    }
+
+    /// Alt and a drag copy the row to where it is let go.
+    pub(super) fn drop_copy(&mut self, dy: f32) -> Result<bool> {
+        let Some((id, _)) = self.chosen_part().filter(|(_, p)| p.row.is_some()) else {
+            return Ok(false);
+        };
+        let row = self.session.copy_table_row(self.page, id, dy)?;
+        self.cursor.nodes = vec![row];
+        Ok(true)
+    }
+
+    /// What a press on this shape selects, and what a click without a drag goes
+    /// on to: first the table, then the row, then the cell.
+    pub(super) fn table_pick(&self, hit: u64, shift: bool) -> (u64, Option<u64>) {
+        let page = self.active();
+        let Some((part, row)) = self.part(hit).and_then(|p| Some((p, p.row?))) else {
+            return (page.group_root(hit), None);
+        };
+        let whole = page.group_root(part.table);
+        if shift {
+            return (whole, None);
+        }
+        match self.chosen_part() {
+            Some((id, _)) if id == part.table => (id, Some(row)),
+            Some((id, now)) if now.table == part.table => match (now.row, now.cell) {
+                (Some(r), None) if r == row => (id, part.cell),
+                (Some(_), None) => (row, None),
+                _ => (part.cell.unwrap_or(row), None),
+            },
+            _ => (whole, None),
+        }
+    }
+
+    /// Write in the cell under a double click.
+    pub(super) fn cell_double(&mut self, p: Point) -> bool {
+        let Some(hit) = self.session.hit_test_node(self.page, p.0, p.1) else {
+            return false;
+        };
+        self.write_cell(hit, None)
+    }
+
+    /// Keys on a selected cell write in it.
+    pub(super) fn type_in_cell(&mut self, first: Option<String>) -> bool {
+        self.chosen_part()
+            .is_some_and(|(id, _)| self.write_cell(id, first))
+    }
+
+    /// Can text be written right into this one: a cell, or a row without cells?
+    fn takes_text(&self, id: u64) -> bool {
+        self.part(id).is_some_and(|p| {
+            p.cell.is_some() || p.row.is_some() && self.active().table_cells(id).is_empty()
+        })
+    }
+
+    fn write_cell(&mut self, id: u64, first: Option<String>) -> bool {
+        if !self.takes_text(id) {
+            return false;
+        }
+        let Some(n) = self.active().nodes.iter().find(|n| n.id == id) else {
+            return false;
+        };
+        let typing = label::Typing::in_cell(n, first);
+        self.cursor = Cursor {
+            nodes: vec![id],
+            typing: Some(typing),
+            ..Default::default()
+        };
+        true
+    }
+
+    /// Every place for text in a table, in reading order.
+    fn places(&self, table: u64, rtl: bool) -> Vec<u64> {
+        let page = self.active();
+        let mut list = Vec::new();
+        for row in page.table_rows(table) {
+            let mut cells = page.table_cells(row);
+            if rtl {
+                cells.reverse();
+            }
+            if cells.is_empty() {
+                list.push(row);
+            }
+            list.extend(cells);
+        }
+        list
+    }
+
+    /// A key inside a table. None when the key is not about the table.
+    pub(super) fn table_key(&mut self, key: Nav, rtl: bool) -> Result<Option<bool>> {
+        let Some((id, part)) = self.chosen_part() else {
+            return Ok(None);
+        };
+        let page = self.active();
+        let step = |list: &[u64], by: isize| {
+            let at = list.iter().position(|v| *v == id)?;
+            list.get(at.checked_add_signed(by)?).copied()
+        };
+        let next = match (key, part.row, part.cell) {
+            (Nav::Accept, None, _) => page.table_rows(id).first().copied(),
+            (Nav::Accept, Some(_), None) => {
+                let mut cells = page.table_cells(id);
+                if rtl {
+                    cells.reverse();
+                }
+                cells.first().copied()
+            }
+            (Nav::Next | Nav::Previous, Some(_), cell) => {
+                let list = if cell.is_some() {
+                    self.places(part.table, rtl)
+                } else {
+                    page.table_rows(part.table)
+                };
+                let by = if key == Nav::Next { 1 } else { -1 };
+                let next = step(&list, by);
+                if next.is_none() {
+                    // On to what comes before or after the table.
+                    self.cursor.nodes = vec![page.group_root(part.table)];
+                    if key == Nav::Previous {
+                        return Ok(Some(true));
+                    }
+                    return Ok(None);
+                }
+                next
+            }
+            (Nav::Up | Nav::Down, Some(row), None) => {
+                self.session
+                    .nudge_table_row(self.page, row, key == Nav::Down)?;
+                return Ok(Some(true));
+            }
+            (Nav::Left | Nav::Right, Some(_), None) => return Ok(Some(true)),
+            (Nav::Left | Nav::Right, Some(row), Some(_)) => {
+                let by = if key == Nav::Right { 1 } else { -1 };
+                step(&page.table_cells(row), by).or(Some(id))
+            }
+            (Nav::Up | Nav::Down, Some(row), Some(_)) => {
+                let rows = page.table_rows(part.table);
+                let column = page.table_cells(row).iter().position(|v| *v == id);
+                let by = if key == Nav::Down { 1 } else { -1 };
+                let other = rows
+                    .iter()
+                    .position(|v| *v == row)
+                    .and_then(|at| rows.get(at.checked_add_signed(by)?));
+                other
+                    .zip(column)
+                    .and_then(|(row, i)| {
+                        let cells = page.table_cells(*row);
+                        cells.get(i).or(cells.last()).copied()
+                    })
+                    .or(Some(id))
+            }
+            _ => None,
+        };
+        Ok(next.map(|id| {
+            self.cursor = Cursor {
+                nodes: vec![id],
+                ..Default::default()
+            };
+            true
+        }))
+    }
+
+    /// Escape goes from the cell to its row and from the row to its table.
+    pub(super) fn leave_part(&mut self) -> bool {
+        let Some((_, part)) = self.chosen_part() else {
+            return false;
+        };
+        let Some(row) = part.row else { return false };
+        let out = if part.cell.is_some() { row } else { part.table };
+        self.cursor.nodes = vec![out];
+        true
+    }
+
+    pub(super) fn row_command(&mut self, cmd: Command) -> Result<()> {
+        let (id, part) = self.chosen_part().context("select a table")?;
+        let page = self.page;
+        // Stay in the same column of the other row.
+        let column = part
+            .row
+            .filter(|_| part.cell.is_some())
+            .and_then(|row| self.active().table_cells(row).iter().position(|v| *v == id));
+        let chosen = match cmd {
+            Command::RowAdd => Some(self.session.add_table_row(page, id, true, false)?),
+            Command::RowRemove => {
+                let row = part.row.context("select a row")?;
+                let rows = self.active().table_rows(part.table);
+                let at = rows.iter().position(|v| *v == row).context("row")?;
+                self.session.remove_selection(page, &[row])?;
+                let near = rows.get(at + 1).or(at.checked_sub(1).map(|i| &rows[i]));
+                Some(near.copied().unwrap_or(part.table))
+            }
+            _ => {
+                let row = part.row.context("select a row")?;
+                self.session
+                    .nudge_table_row(page, row, cmd == Command::RowDown)?;
+                None
+            }
+        };
+        if let Some(row) = chosen {
+            let cell = column.and_then(|i| self.active().table_cells(row).get(i).copied());
+            self.cursor = Cursor {
+                nodes: vec![cell.unwrap_or(row)],
+                ..Default::default()
+            };
+        }
+        Ok(())
+    }
+
+    /// Another row with the same words, for a row or one of its cells.
+    pub(super) fn duplicate_row(&mut self) -> Result<Option<u64>> {
+        match self.chosen_part() {
+            Some((id, part)) if part.row.is_some() => self
+                .session
+                .add_table_row(self.page, id, true, true)
+                .map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// What the panel says about the selected part of a table.
+    pub(super) fn table_selection(&self, s: &mut Selection) {
+        let Some((id, part)) = self.chosen_part() else {
+            return;
+        };
+        let rows = self.active().table_rows(part.table);
+        s.table = if part.cell.is_some() {
+            3
+        } else if part.row.is_some() {
+            2
+        } else {
+            1
+        };
+        s.can_add_row = !rows.is_empty();
+        s.writable = self.takes_text(id);
+        if let Some(at) = part.row.and_then(|r| rows.iter().position(|v| *v == r)) {
+            s.can_remove_row = rows.len() > 1;
+            s.can_raise_row = at > 0;
+            s.can_lower_row = at + 1 < rows.len();
+            // They stay straight in their table, where it puts them.
+            s.placed = true;
+            s.can_flip = false;
+            s.can_turn = false;
+        }
+    }
+
+    /// The words of a row, one after the other.
+    pub(super) fn row_words(&self, id: u64) -> Option<String> {
+        self.part(id)?.row?;
+        let page = self.active();
+        let words: Vec<_> = page
+            .table_cells(id)
+            .into_iter()
+            .filter_map(|c| page.nodes.iter().find(|n| n.id == c))
+            .map(|n| n.label.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|t| !t.is_empty())
+            .collect();
+        (!words.is_empty()).then(|| words.join(" "))
+    }
+
+    pub(super) fn describe_part(&self, rtl: bool) -> Option<String> {
+        let (id, part) = self.chosen_part()?;
+        let page = self.active();
+        let words = |id: u64| {
+            let n = page.nodes.iter().find(|n| n.id == id)?;
+            let label = n.label.split_whitespace().collect::<Vec<_>>().join(" ");
+            let text = if label.is_empty() {
+                self.row_words(id)
+            } else {
+                Some(label)
+            };
+            text.map(|t| format!(" «\u{2068}{t}\u{2069}»"))
+        };
+        let text = words(id).unwrap_or_else(|| (if rtl { "، فارغ" } else { ", empty" }).into());
+        let rows = page.table_rows(part.table);
+        let count = rows.len();
+        let Some(row) = part.row else {
+            let name = words(id).unwrap_or_default();
+            return Some(if rtl {
+                format!("جدول{name}، عدد الصفوف: {count}")
+            } else {
+                format!("Table{name}, rows: {count}")
+            });
+        };
+        let at = rows.iter().position(|v| *v == row)? + 1;
+        if part.cell.is_none() {
+            return Some(if rtl {
+                format!("الصف {at} من {count}{text}")
+            } else {
+                format!("Row {at} of {count}{text}")
+            });
+        }
+        let mut cells = page.table_cells(row);
+        if rtl {
+            cells.reverse();
+        }
+        let column = cells.iter().position(|v| *v == id)? + 1;
+        Some(if rtl {
+            format!("الصف {at}، العمود {column}{text}")
+        } else {
+            format!("Row {at}, column {column}{text}")
+        })
+    }
+
+    /// Put a new table with a few rows around the middle of this box.
+    pub(super) fn place_table(&mut self, ui: &EditorWindow, b: Box2) -> Result<u64> {
+        let rtl = ui.get_rtl();
+        let rows = [
+            ["PK", "id", "integer"],
+            ["", "name", "text"],
+            ["", "created_at", "date"],
+        ];
+        let (w, h) = new_table_size(rows.len());
+        let (x, y) = b.center();
+        self.session.insert_table(
+            self.page,
+            ui.get_layer() as usize,
+            (x - w / 2., y - h / 2.),
+            &TableText {
+                title: if rtl { "جدول" } else { "Table" },
+                rows: &rows,
+                rtl,
+            },
+        )
+    }
+}

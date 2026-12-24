@@ -21,7 +21,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, row-add, row-remove, row-up, row-down }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
 export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
@@ -55,6 +55,9 @@ export struct Selection {
     picture:bool, cropped:bool, keeps-ratio:bool,
     // What the commands that arrange shapes can work on here.
     can-spread:bool, can-match:bool, can-flip:bool, can-turn:bool,
+    // 1 a table, 2 one of its rows, 3 a cell. A writable one takes typed text.
+    // A placed one is where its table puts it.
+    table:int, writable:bool, placed:bool, has-table:bool, can-add-row:bool, can-remove-row:bool, can-raise-row:bool, can-lower-row:bool,
     letters:bool, font:string, text-size:string, bold:bool, italic:bool, underline:bool, aligns:bool, text-align:int, text-anchor:int
 }
 
@@ -177,7 +180,18 @@ component Inspector inherits Rectangle {
                     color: Tokens.ink; font-size:14px;
                 }
                 if !root.many: PropertyRow { caption:Tokens.rtl ? "النوع" : "Type";
-                    value:root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص","مجموعة"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text","Group"][root.item.kind]; }
+                    value:root.item.table > 0 ? (Tokens.rtl ? ["جدول","صف","خلية"][root.item.table - 1] : ["Table","Row","Cell"][root.item.table - 1]) : root.item.resource-type != "" ? root.item.resource-type : root.item.edge ? (Tokens.rtl ? "موصل" : "Connector") : !root.item.node ? "—" : Tokens.rtl ? ["مستطيل","مستطيل مستدير","بيضاوي","قرار","أسطوانة","متوازي الأضلاع","نص","مجموعة"][root.item.kind] : ["Rectangle","Rounded rectangle","Ellipse","Decision","Cylinder","Parallelogram","Text","Group"][root.item.kind]; }
+                if root.item.table > 0: Rectangle {
+                    height: 28px;
+                    for op[i] in [Command.row-add,Command.row-remove,Command.row-up,Command.row-down]: IconButton {
+                        x: Tokens.rtl ? parent.width - 28px - i * 32px : i * 32px; size: 28px;
+                        enabled: !root.frozen && [root.item.can-add-row,root.item.can-remove-row,root.item.can-raise-row,root.item.can-lower-row][i];
+                        icon: [DiagramIcons.row-add,DiagramIcons.row-remove,DiagramIcons.row-up,DiagramIcons.row-down][i];
+                        text: Tokens.rtl ? ["إضافة صف","حذف الصف","نقل الصف إلى الأعلى","نقل الصف إلى الأسفل"][i]
+                            : ["Add row","Remove row","Move row up","Move row down"][i];
+                        clicked => { root.command(op); }
+                    }
+                }
                 if root.item.picture: Rectangle {
                     height: 28px;
                     IconButton { x: Tokens.rtl ? parent.width - 28px : 0px; size: 28px; icon: EditIcons.crop; checked: root.cropping; enabled: !root.frozen;
@@ -269,8 +283,8 @@ component Inspector inherits Rectangle {
                     }
                     FlexboxLayout {
                         flex-direction:Tokens.rtl ? row-reverse : row; spacing:8px;
-                        x-entry := Entry { width: 94px; label: Tokens.rtl ? "س" : "X"; value: "" + root.short(root.item.left); enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.x,v); } } commit => { return !root.frozen ? root.commit() : false; } }
-                        y-entry := Entry { width: 94px; label: Tokens.rtl ? "ص" : "Y"; value: "" + root.short(root.item.top); enabled: !root.frozen && root.item.node; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.y,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                        x-entry := Entry { width: 94px; label: Tokens.rtl ? "س" : "X"; value: "" + root.short(root.item.left); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.placed; submit(v) => { if !root.frozen && !root.item.placed { root.stage-edit(Field.x,v); } } commit => { return !root.frozen && !root.item.placed ? root.commit() : false; } }
+                        y-entry := Entry { width: 94px; label: Tokens.rtl ? "ص" : "Y"; value: "" + root.short(root.item.top); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.placed; submit(v) => { if !root.frozen && !root.item.placed { root.stage-edit(Field.y,v); } } commit => { return !root.frozen && !root.item.placed ? root.commit() : false; } }
                     }
                     if root.item.multiple: Caption { text: Tokens.rtl ? "الأبعاد المشتركة" : "Shared dimensions"; }
                     FlexboxLayout {
@@ -278,12 +292,12 @@ component Inspector inherits Rectangle {
                         w-entry := Entry { width: 94px; label: Tokens.rtl ? "عرض" : "W"; value: root.item.mixed-width ? "" : "" + root.short(root.item.w); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.width,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                         h-entry := Entry { width: 94px; label: Tokens.rtl ? "ارتفاع" : "H"; value: root.item.mixed-height ? "" : "" + root.short(root.item.h); enabled: !root.frozen && root.item.node; read-only: root.frozen || root.item.multiple; submit(v) => { if !root.frozen { root.stage-edit(Field.height,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                     }
-                    rot-entry := Entry { disabled-reason: root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.official-logo ? root.commit() : false; } }
+                    rot-entry := Entry { disabled-reason: root.item.has-table ? (Tokens.rtl ? "استخدم أزرار التدوير إلى اليسار أو اليمين للجدول كله. تبقى الصفوف مستقيمة فيه." : "Turn a whole table with Turn left and Turn right. Its rows stay straight.") : root.item.has-group ? (Tokens.rtl ? "فكّ التجميع لتدوير الأشكال." : "Ungroup shapes to rotate them.") : root.item.official-logo ? (Tokens.rtl ? "تبقى الشعارات الرسمية على وضعها الأصلي." : "Official logos stay upright.") : ""; label: Tokens.rtl ? "التدوير °" : "Rotation °"; value: root.item.mixed-angle ? "" : "" + root.item.angle; enabled: !root.frozen && root.item.node && !root.item.has-group && !root.item.has-table && !root.item.official-logo; read-only: root.frozen || root.item.has-group || root.item.has-table || root.item.official-logo; submit(v) => { if !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo { root.stage-edit(Field.rotation,v); } } commit => { return !root.frozen && !root.item.has-group && !root.item.has-table && !root.item.official-logo ? root.commit() : false; } }
                     // Left and right are the page's, in both languages.
                     if root.item.node: Rectangle {
                         height: 28px;
                         for op[i] in [Command.forward,Command.backward,Command.flip-across,Command.flip-down,Command.turn-left,Command.turn-right]: IconButton {
-                            x: Tokens.rtl ? parent.width - 28px - i * 32px : i * 32px; size: 28px; enabled: !root.frozen && [true,true,root.item.can-flip,root.item.can-flip,root.item.can-turn,root.item.can-turn][i];
+                            x: Tokens.rtl ? parent.width - 28px - i * 32px : i * 32px; size: 28px; enabled: !root.frozen && [!root.item.placed,!root.item.placed,root.item.can-flip,root.item.can-flip,root.item.can-turn,root.item.can-turn][i];
                             icon: [DiagramIcons.bring-forward,DiagramIcons.send-backward,DiagramIcons.flip-across,DiagramIcons.flip-down,DiagramIcons.turn-left,DiagramIcons.turn-right][i];
                             text: Tokens.rtl ? ["إحضار خطوة للأمام","إرسال خطوة للخلف","قلب أفقي","قلب عمودي","تدوير إلى اليسار","تدوير إلى اليمين"][i]
                                 : ["Bring forward","Send backward","Flip horizontally","Flip vertically","Turn left","Turn right"][i];
@@ -936,6 +950,7 @@ export component EditorWindow inherits Window {
     in property <string> held-label;
     // A label being written on the drawing, by its place on the page.
     in-out property <bool> typing-open;
+    in property <bool> typing-cell;
     in property <float> typing-x;
     in property <float> typing-y;
     in-out property <string> typing-text;
@@ -1219,6 +1234,10 @@ export component EditorWindow inherits Window {
         { id: 53, ar: "زوايا الموصل المستديرة", en: "Rounded connector corners", keys: "" },
         { id: 54, ar: "قفز الموصل فوق الخطوط", en: "Connector line jumps", keys: "" },
         { id: 55, ar: "إعادة ضبط مسار الموصل", en: "Reset connector route", keys: "" },
+        { id: 80, ar: "إضافة صف إلى الجدول", en: "Add table row", keys: "Ctrl+Enter" },
+        { id: 81, ar: "حذف صف الجدول", en: "Remove table row", keys: "" },
+        { id: 82, ar: "نقل صف الجدول إلى الأعلى", en: "Move table row up", keys: "" },
+        { id: 83, ar: "نقل صف الجدول إلى الأسفل", en: "Move table row down", keys: "" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 48, ar: root.page-white ? "صفحة داكنة" : "صفحة بيضاء", en: root.page-white ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
@@ -1262,8 +1281,8 @@ export component EditorWindow inherits Window {
         else if id == 4 { root.command(Command.select); }
         else if id == 5 { root.command(Command.connect); }
         else if id == 6 { if root.selection.node || root.selection.edge { root.command(Command.remove); } }
-        else if id == 7 { if root.selection.node { root.command(Command.front); } }
-        else if id == 8 { if root.selection.node { root.command(Command.back); } }
+        else if id == 7 { if root.selection.node && !root.selection.placed { root.command(Command.front); } }
+        else if id == 8 { if root.selection.node && !root.selection.placed { root.command(Command.back); } }
         else if id >= 9 && id <= 14 {
             if root.boxes.length > 1 { root.command([Command.left,Command.center,Command.right,Command.top,Command.middle,Command.bottom][id - 9]); }
         }
@@ -1286,8 +1305,13 @@ export component EditorWindow inherits Window {
         else if id == 65 { if root.selection.cropped { root.command(Command.reset-crop); } }
         else if id == 66 { if root.selection.node && root.selection.kind != 7 { root.command(Command.keep-ratio); } }
         else if id >= 67 && id <= 79 {
-            if id <= 68 ? root.selection.node : id <= 72 ? root.selection.can-spread : id <= 75 ? root.selection.can-match : id <= 77 ? root.selection.can-flip : root.selection.can-turn {
+            if id <= 68 ? root.selection.node && !root.selection.placed : id <= 72 ? root.selection.can-spread : id <= 75 ? root.selection.can-match : id <= 77 ? root.selection.can-flip : root.selection.can-turn {
                 root.command([Command.forward,Command.backward,Command.gaps-across,Command.gaps-down,Command.centres-across,Command.centres-down,Command.same-width,Command.same-height,Command.same-size,Command.flip-across,Command.flip-down,Command.turn-left,Command.turn-right][id - 67]);
+            }
+        }
+        else if id >= 80 && id <= 83 {
+            if [root.selection.can-add-row,root.selection.can-remove-row,root.selection.can-raise-row,root.selection.can-lower-row][id - 80] {
+                root.command([Command.row-add,Command.row-remove,Command.row-up,Command.row-down][id - 80]);
             }
         }
         else if id >= 50 && id <= 55 {
@@ -1626,6 +1650,7 @@ export component EditorWindow inherits Window {
                                 if e.text == "l" || e.text == "L" || e.text == "م" { root.palette-run(78);return accept; }
                                 if e.text == "r" || e.text == "R" || e.text == "ق" { root.palette-run(79);return accept; }
                             }
+                            if e.modifiers.control && e.text == Key.Return && root.selection.can-add-row { root.command(Command.row-add); return accept; }
                             if e.modifiers.control || e.modifiers.meta {
                                 if e.text == "c" || e.text == "C" || e.text == "ؤ" { root.command(Command.copy);return accept; }
                                 if e.text == "x" || e.text == "X" || e.text == "ء" { root.command(Command.cut);return accept; }
@@ -1676,9 +1701,9 @@ export component EditorWindow inherits Window {
                         if e.text == Key.PageDown { return root.navigate(Nav.later,false) ? accept : reject; }
                         if e.text == Key.PageUp { return root.navigate(Nav.earlier,false) ? accept : reject; }
                     }
-                    // A connector takes what is typed as its label, before any
+                    // A connector or a cell takes what is typed as its text, before any
                     // letter counts as a shortcut.
-                    if self.has-focus && root.selection.edge && !e.modifiers.alt && !e.modifiers.meta {
+                    if self.has-focus && (root.selection.edge || root.selection.writable) && !e.modifiers.alt && !e.modifiers.meta {
                         if (e.text == Key.F2 || e.text == Key.Return) && root.start-typing("") { return accept; }
                         if e.text != Key.F2 && e.text != Key.Return && root.start-typing(e.text) { return accept; }
                     }
@@ -1751,8 +1776,8 @@ export component EditorWindow inherits Window {
                             Divider {}
                             IconButton { icon: EditIcons.delete; destructive: true; text: root.rtl ? "حذف" : "Delete"; enabled: !root.update-installing && (root.selection.node || root.selection.edge); clicked => { root.command(Command.remove); } }
                             Divider {}
-                            IconButton { icon: DiagramIcons.bring-front; text: root.rtl ? "إحضار للأمام" : "Bring to front"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.front); } }
-                            IconButton { icon: DiagramIcons.send-back; text: root.rtl ? "إرسال للخلف" : "Send to back"; enabled: !root.update-installing && root.selection.node; clicked => { root.command(Command.back); } }
+                            IconButton { icon: DiagramIcons.bring-front; text: root.rtl ? "إحضار للأمام" : "Bring to front"; enabled: !root.update-installing && root.selection.node && !root.selection.placed; clicked => { root.command(Command.front); } }
+                            IconButton { icon: DiagramIcons.send-back; text: root.rtl ? "إرسال للخلف" : "Send to back"; enabled: !root.update-installing && root.selection.node && !root.selection.placed; clicked => { root.command(Command.back); } }
                             if root.boxes.length > 1: Divider {}
                             if !root.compact-tools && root.boxes.length > 1: AlignmentActions {
                                 frozen:root.update-installing; multiple:root.boxes.length > 1;
@@ -2284,7 +2309,7 @@ export component EditorWindow inherits Window {
                                     x: 12px; width: parent.width - 24px; height: parent.height;
                                     single-line: false; wrap: no-wrap; font-size: 13px; color: Tokens.ink;
                                     horizontal-alignment: center; vertical-alignment: center;
-                                    accessible-label: root.rtl ? "تسمية الموصل" : "Connector label";
+                                    accessible-label: root.typing-cell ? (root.rtl ? "نص الخلية" : "Cell text") : root.rtl ? "تسمية الموصل" : "Connector label";
                                     text <=> root.typing-text;
                                     init => { self.focus(); self.set-selection-offsets(root.typing-from,root.typing-to); root.writing = 3; }
                                     property <int> again: root.write-again;
@@ -2294,6 +2319,12 @@ export component EditorWindow inherits Window {
                                         if e.text == Key.Return && !e.modifiers.shift {
                                             root.flush();
                                             keys.focus();
+                                            return accept;
+                                        }
+                                        if root.typing-cell && (e.text == Key.Tab || e.text == Key.Backtab) {
+                                            root.flush();
+                                            keys.focus();
+                                            root.navigate(e.text == Key.Backtab || e.modifiers.shift ? Nav.previous : Nav.next,false);
                                             return accept;
                                         }
                                         return reject;

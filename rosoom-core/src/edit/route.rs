@@ -665,6 +665,14 @@ impl<'a> Scene<'a> {
         })
     }
 
+    /// Do lines meet this shape only on the left and on the right?
+    fn sideways(&self, id: u64) -> bool {
+        self.index.get(&id).is_some_and(|i| {
+            let style = &self.page.nodes[*i].source_style;
+            style_value(style, "portConstraint") == Some("eastwest")
+        })
+    }
+
     fn walls(&self, edge: &DiagramEdge, ends: [&Exit; 2], labels: bool) -> Vec<Box2> {
         let own = [edge.from_node, edge.to_node].map(|t| t.map(|(id, _)| id));
         let clear = |b: Box2, id: u64| {
@@ -715,12 +723,19 @@ impl<'a> Scene<'a> {
         .into_iter()
         .zip(&sites)
         .filter_map(|((node, fixing, point), site)| {
-            Exit::of(
+            let mut exit = Exit::of(
                 site.as_ref(),
                 node.map_or(Port::Center, |(_, port)| port),
                 fixing,
                 point,
-            )
+            )?;
+            // A row of a table has others above and below it.
+            if exit.from.len() > 1 && node.is_some_and(|(id, _)| self.sideways(id)) {
+                exit.from
+                    .retain(|(_, d)| matches!(d, Some(PortDir::East | PortDir::West)));
+                exit.slides = false;
+            }
+            Some(exit)
         })
         .collect();
         let [from, to] = &exits[..] else {

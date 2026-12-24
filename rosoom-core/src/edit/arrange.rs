@@ -507,6 +507,10 @@ impl DiagramSession {
 
     /// Bring shapes to the front or the back, or one step nearer to it.
     pub fn order_nodes(&mut self, page_idx: usize, ids: &[u64], order: Order) -> Result<bool> {
+        // The order of rows and cells in the file is their place in the table.
+        if self.sheet(page_idx)?.has_part(ids) {
+            return Ok(false);
+        }
         let Some(new) = self.sheet(page_idx)?.ordered(ids, order)? else {
             return Ok(false);
         };
