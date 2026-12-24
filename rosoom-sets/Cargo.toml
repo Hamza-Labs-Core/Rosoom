@@ -1,6 +1,6 @@
 [package]
 name="rosoom-sets"
-version="0.1.55"
+version="0.1.56"
 edition="2024"
 license="MPL-2.0"
 publish=false
