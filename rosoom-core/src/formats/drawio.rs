@@ -1665,16 +1665,21 @@ fn model(
                 met = [0, 1].map(|i| meet(false, i, None));
             }
         }
-        let elbow = (st.get("edgeStyle") == Some(&"elbowEdgeStyle")
-            && st.get("curved") != Some(&"1"))
-        .then(|| {
-            let free = |i: usize| sites[i].as_ref().filter(|_| ![&src, &dst][i].2);
-            crate::edit::elbow_line(
+        let free = |i: usize| sites[i].as_ref().filter(|_| ![&src, &dst][i].2);
+        let way = st
+            .get("edgeStyle")
+            .filter(|_| st.get("curved") != Some(&"1"));
+        let elbow = match way.copied() {
+            Some("entityRelationEdgeStyle") => Some(crate::edit::entity_line(
+                [0, 1].map(|i| (met[i].0, free(i), sites[i].is_some())),
+            )),
+            Some("elbowEdgeStyle") => Some(crate::edit::elbow_line(
                 [(met[0].0, free(0)), (met[1].0, free(1))],
                 st.get("elbow") == Some(&"vertical"),
                 &waypoints,
-            )
-        });
+            )),
+            _ => None,
+        };
         raw_edges.push(RawEdge {
             cell: c,
             met,
@@ -2641,6 +2646,8 @@ fn editable_groups(bytes: &[u8], keep_groups: bool) -> Result<(Vec<DiagramPage>,
                 orthogonal: st.get("edgeStyle") == Some(&"orthogonalEdgeStyle"),
                 elbow_vertical: (st.get("edgeStyle") == Some(&"elbowEdgeStyle"))
                     .then_some(st.get("elbow") == Some(&"vertical")),
+                entity: st.get("edgeStyle") == Some(&"entityRelationEdgeStyle")
+                    && st.get("curved") != Some(&"1"),
                 sequence: st.get("edgeStyle") == Some(&"sequenceEdgeStyle")
                     && st.get("curved") != Some(&"1"),
                 layer,

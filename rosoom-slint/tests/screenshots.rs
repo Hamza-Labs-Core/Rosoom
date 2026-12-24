@@ -1719,7 +1719,8 @@ fn dark_page() {
     }
 }
 
-/// A cloud, a class and a sequence diagram and a floor plan on each dark page.
+/// A cloud, a class and a sequence diagram, a floor plan and tables in dark
+/// colors on each dark page.
 #[test]
 #[ignore = "writes PNG files; set ROSOOM_SHOTS"]
 fn dark_page_colors() {
@@ -1731,16 +1732,21 @@ fn dark_page_colors() {
     let cloud = std::fs::read_to_string(docs.join("orders-en.drawio")).unwrap();
     // Dividers, an accent and a dark floor without a line, once they are not on
     // the background of the page.
-    let plan = std::fs::read_to_string(docs.join("gallery/floor-plan.drawio")).unwrap();
-    let plan = plan.replace(r##"background="#191D23""##, "");
-    let dark = plan.match_indices("<diagram ").nth(2).unwrap().0;
-    let end = dark + plan[dark..].find("</diagram>").unwrap();
-    let plan = format!("<mxfile>{}</diagram></mxfile>", &plan[dark..end]);
+    let gallery = |name: &str| {
+        let all = std::fs::read_to_string(docs.join("gallery").join(name)).unwrap();
+        let all = all.replace(r##"background="#191D23""##, "");
+        let dark = all.match_indices("<diagram ").nth(2).unwrap().0;
+        let end = dark + all[dark..].find("</diagram>").unwrap();
+        format!("<mxfile>{}</diagram></mxfile>", &all[dark..end])
+    };
     for (name, rtl, text) in [
         ("cloud", false, cloud),
         ("classes", false, classes(false)),
         ("sequence", true, sequence(true)),
-        ("shapes", false, plan),
+        ("shapes", false, gallery("floor-plan.drawio")),
+        ("uml", false, gallery("uml.drawio")),
+        ("database", false, gallery("database.drawio")),
+        ("swimlanes", false, gallery("swimlanes.drawio")),
     ] {
         let file = std::env::temp_dir().join(format!("rosoom-color-{name}.drawio"));
         std::fs::write(&file, text).unwrap();

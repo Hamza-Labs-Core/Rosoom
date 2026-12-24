@@ -1506,6 +1506,13 @@ pub(crate) fn tint(key: &str, raw: &str, index: usize, layer: &mut Shape) {
                 layer.fill = Some(Fill::Solid(color));
             }
         }
+        // The first layer is the body, when it has a color. The outline that
+        // follows the title has no fill.
+        ("swimlane" | "table", 0) => {
+            if let Some(color) = shapes::body_fill(raw) {
+                layer.fill = Some(Fill::Solid(color));
+            }
+        }
         _ => {}
     }
 }

@@ -113,14 +113,14 @@ fn readable_color(c: Color, under: Color, ratio: f32, ink: Color) -> Color {
         .unwrap_or([0, 0, 0, 255])
 }
 
-/// A light shape with a colour of its own. What lies on it was chosen for it.
-fn is_light_shape(n: &DiagramNode, look: Dark) -> bool {
-    own_fill(n).is_some_and(|f| contrast(over(f, look.paper), INK) >= TEXT_RATIO)
+/// The fill of a shape that has a colour of its own.
+fn own(fill: Option<Color>) -> Option<Color> {
+    fill.filter(|f| *f != [255; 4] && f[3] > 127)
 }
 
-/// The fill of a shape that has a colour of its own.
-fn own_fill(n: &DiagramNode) -> Option<Color> {
-    n.fill.filter(|f| *f != [255; 4] && f[3] > 127)
+/// A light fill with a colour of its own. What lies on it was chosen for it.
+fn is_light(f: Color, look: Dark) -> bool {
+    own(Some(f)).is_some_and(|f| contrast(over(f, look.paper), INK) >= TEXT_RATIO)
 }
 
 /// The dark version of a page of the editor. White shapes, plain lines and
@@ -133,8 +133,10 @@ pub(crate) fn dark_page(source: &DiagramPage, look: Dark) -> DiagramPage {
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| is_light_shape(n, look))
-        .map(|(i, n)| (i, n.id, n.bounds))
+        .flat_map(|(i, n)| {
+            let fills = n.fills().filter(|(_, c)| is_light(*c, look));
+            fills.map(move |(b, _)| (i, n.id, b))
+        })
         .collect();
     // The topmost shape under a place decides, so a dark one on a light one wins.
     let on_light = |(x, y): (f32, f32), before: usize, ends: [Option<u64>; 2]| {
@@ -143,10 +145,10 @@ pub(crate) fn dark_page(source: &DiagramPage, look: Dark) -> DiagramPage {
                 && b.contains(x, y)
                 && !ends.contains(&Some(*id))
                 && !source.nodes[i + 1..before].iter().any(|n| {
-                    n.fill.is_some_and(|f| f[3] > 127)
-                        && !is_light_shape(n, look)
-                        && !ends.contains(&Some(n.id))
+                    !ends.contains(&Some(n.id))
                         && n.bounds.contains(x, y)
+                        && n.fill_at(x, y)
+                            .is_some_and(|f| f[3] > 127 && !is_light(f, look))
                 })
         })
     };
@@ -157,6 +159,7 @@ pub(crate) fn dark_page(source: &DiagramPage, look: Dark) -> DiagramPage {
         if n.fill == Some([255; 4]) {
             n.fill = Some(look.panel);
         }
+        n.recolor_body(|c| if c == [255; 4] { look.panel } else { c });
         let clear = n.fill.is_none() || faint_frame;
         if !(clear || n.cloud_style.is_some() || n.fill == Some(look.panel)) {
             continue;
@@ -222,19 +225,27 @@ fn corner(b: Box2) -> (f32, f32) {
 /// seen. A thin one is drawn in a lighter tone, as a line is. One that lies on
 /// another shape was made for that shape.
 fn outline_faint_shapes(source: &DiagramPage, page: &mut DiagramPage, look: Dark) {
-    let is_faint = |n: &DiagramNode, under: Color| {
-        let faint = |c| contrast(over(c, under), under) < LINE_RATIO;
-        !n.is_artwork() && own_fill(n).is_some_and(faint) && line_of(n).is_none_or(faint)
+    // The fill that can't be seen: of a table or a lane it can be that of the
+    // title or of the body.
+    let faint_fill = |n: &DiagramNode, under: Color| {
+        let faint = |c: &Color| contrast(over(*c, under), under) < LINE_RATIO;
+        if n.is_artwork() || line_of(n).is_some_and(|c| !faint(&c)) {
+            return None;
+        }
+        n.fills().filter_map(|(_, c)| own(Some(c))).find(faint)
     };
     // A dark colour is harder to see on a panel than on the page.
-    if !source.nodes.iter().any(|n| is_faint(n, look.panel)) {
+    if !source
+        .nodes
+        .iter()
+        .any(|n| faint_fill(n, look.panel).is_some())
+    {
         return;
     }
     let mut painted = Painted::on(look);
     for (n, shown) in source.nodes.iter().zip(&mut page.nodes) {
         if let Some(under) = painted.under(corner(n.bounds))
-            && let Some(fill) = own_fill(n)
-            && is_faint(n, under)
+            && let Some(fill) = faint_fill(n, under)
         {
             let lighter = |c| readable_color(c, under, LINE_RATIO, look.ink);
             if is_thin(n.bounds) {
@@ -257,10 +268,16 @@ fn outline_faint_shapes(source: &DiagramPage, page: &mut DiagramPage, look: Dark
         if is_thin(n.bounds) && !n.is_artwork() {
             continue;
         }
-        if n.is_artwork() || own_fill(n).is_some() {
+        if n.is_artwork() {
             painted.add(n.bounds, Seen::Unknown);
-        } else if n.fill == Some([255; 4]) {
-            painted.add(n.bounds, Seen::Page(look.panel));
+            continue;
+        }
+        for (place, fill) in n.fills() {
+            if own(Some(fill)).is_some() {
+                painted.add(place, Seen::Unknown);
+            } else if fill == [255; 4] {
+                painted.add(place, Seen::Page(look.panel));
+            }
         }
     }
 }
@@ -555,7 +572,13 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
                 // A dark shape is seen by its edge, so that is lifted too.
                 if let Some(stroke) = &mut s.stroke
                     && faint
-                    && let Some(under) = painted.under(corner(place))
+                    && let Some(under) = painted
+                        .under(corner(place))
+                        // The title of a lane has a color, the rest is the page.
+                        .or_else(|| {
+                            let end = (place.x + place.w - 1., place.y + place.h - 1.);
+                            s.fill.is_none().then(|| painted.under(end)).flatten()
+                        })
                 {
                     stroke.color = readable_color(stroke.color, under, LINE_RATIO, look.ink);
                 }
@@ -927,6 +950,71 @@ mod tests {
         }
     }
 
+    /// The color of the largest outline on the page.
+    fn outline(items: &[Item], best: &mut (f32, Option<Color>)) {
+        for item in items {
+            match item {
+                Item::Shape(s) => {
+                    let b = s.path.bounds();
+                    let size = b.width() * b.height();
+                    if let Some(stroke) = &s.stroke
+                        && size > best.0
+                    {
+                        *best = (size, Some(stroke.color));
+                    }
+                }
+                Item::Group { items, .. } => outline(items, best),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_dark_table_or_lane_has_an_edge_that_can_be_seen() {
+        for look in looks() {
+            for shape in ["swimlane", "shape=table"] {
+                for colors in [
+                    "fillColor=#222831;swimlaneFillColor=#222831;",
+                    "fillColor=#DAE8FC;swimlaneFillColor=#222831;",
+                    "fillColor=#222831;swimlaneFillColor=#DAE8FC;",
+                    "fillColor=#222831;",
+                ] {
+                    for line in ["#30363D", "#4B596C", "none"] {
+                        let style = format!("{shape};startSize=30;{colors}strokeColor={line};");
+                        let page = shown(&cell("t", &style, 0, 0, 300, 200), look);
+                        let mut found = (0., None);
+                        outline(&page.items, &mut found);
+                        let line = found.1.expect(&style);
+                        assert!(
+                            contrast(over(line, look.paper), look.paper) >= LINE_RATIO,
+                            "{style} {line:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn text_in_the_body_of_a_lane_is_on_the_page() {
+        for look in looks() {
+            for (body, lit) in [("", true), ("swimlaneFillColor=#FFF2CC;", false)] {
+                let lane = format!("swimlane;startSize=30;fillColor=#FFF2CC;{body}");
+                let cells = cell("lane", &lane, 0, 0, 300, 200)
+                    + &cell("in", "text;fontColor=#000000;", 50, 100, 80, 30);
+                let page = shown(&cells, look);
+                let read = |text: &str, on: Color| contrast(text_color(&page, text), on);
+                assert!(read("lane", [255, 242, 204, 255]) >= TEXT_RATIO);
+                let under = if lit {
+                    look.paper
+                } else {
+                    [255, 242, 204, 255]
+                };
+                assert!(read("in", under) >= TEXT_RATIO, "{body}");
+            }
+        }
+    }
+
     #[test]
     fn the_ring_of_a_line_is_filled_like_a_white_shape() {
         let ring = "endArrow=ERzeroToMany;strokeColor=#0000FF;";
@@ -1206,11 +1294,14 @@ mod tests {
 
         fn read(&mut self, items: &[Item], t: Transform, look: Dark) {
             let ratio = |c: Color, under: Color| contrast(over(c, under), under);
-            for item in items {
+            let place_of = |s: &Shape| {
+                let b = s.path.bounds();
+                placed(Box2::new(b.x(), b.y(), b.width(), b.height()), t)
+            };
+            for (i, item) in items.iter().enumerate() {
                 match item {
                     Item::Shape(s) => {
-                        let b = s.path.bounds();
-                        let place = placed(Box2::new(b.x(), b.y(), b.width(), b.height()), t);
+                        let place = place_of(s);
                         let fill = match s.fill {
                             Some(Fill::Solid(c)) => Some(c),
                             Some(_) => {
@@ -1220,7 +1311,22 @@ mod tests {
                             None => None,
                         };
                         let own = fill.filter(|c| c[3] > 127 && *c != look.panel);
-                        let line = s.stroke.as_ref().map(|s| s.color).filter(|c| c[3] > 0);
+                        // The body and the title of a table or a lane come first,
+                        // and then one outline around both.
+                        let around = |s: &Shape| {
+                            let (a, b) = (place_of(s), place);
+                            s.fill.is_none()
+                                && a.x <= b.x + 0.1
+                                && a.y <= b.y + 0.1
+                                && a.x + a.w >= b.x + b.w - 0.1
+                                && a.y + a.h >= b.y + b.h - 0.1
+                        };
+                        let outline = items[i + 1..].iter().take(2).find_map(|item| match item {
+                            Item::Shape(s) if around(s) => s.stroke.as_ref(),
+                            _ => None,
+                        });
+                        let line = s.stroke.as_ref().or(outline).map(|s| s.color);
+                        let line = line.filter(|c| c[3] > 0);
                         if let Seen::Page(under) = self.seen_at(corner(place), look)
                             && (own.is_some() || line.is_some())
                         {
