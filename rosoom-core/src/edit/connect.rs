@@ -1251,11 +1251,16 @@ impl DiagramSession {
         self.move_edges(page, &[id], dx, dy)
     }
 
-    /// The same for several connectors in one step.
+    /// The same for several connectors in one step. One to a folded shape stays:
+    /// its own bends are not seen.
     pub fn move_edges(&mut self, page: usize, ids: &[u64], dx: f32, dy: f32) -> Result<bool> {
         let mut changed = Vec::new();
         for id in ids {
             let index = self.edge_index(page, *id)?;
+            let p = &self.pages[page];
+            if p.goes_to_folded(&p.edges[index]) {
+                continue;
+            }
             if let Some(edge) = self.moved_edge(page, index, dx, dy)? {
                 changed.push((index, edge));
             }

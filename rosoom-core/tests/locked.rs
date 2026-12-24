@@ -753,6 +753,8 @@ fn a_line_to_a_folded_lane_gets_a_route_of_its_own() {
         assert!(!s.pages()[0].grips(last).is_empty());
         s.fold(0, lanes[2], true).unwrap();
         assert_eq!(path(&s, 0), before[0]);
+        // The arrow keys do not move what is not seen.
+        assert!(!s.move_edge(0, last, 10., 0.).unwrap());
         assert_eq!(written(&s), saved, "the bends wait in the file");
         for s in [&s, &open(&write_drawio(&s).unwrap())] {
             let (pack, lane) = (node(s, "Pack").bounds, node(s, "Shipping").bounds);
@@ -791,21 +793,83 @@ fn only_a_route_of_its_own_changes_for_a_folded_lane() {
         let line = format!(
             r#"<mxCell id="bent" style="edgeStyle=orthogonalEdgeStyle;html=0;exitX=0.5;exitY=1;entryX=0.5;entryY=0;{mark}" edge="1" parent="1" source="step" target="last"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="150" y="205.25"/><mxPoint x="500.5" y="205.25"/></Array></mxGeometry></mxCell>"#
         );
-        let mut s = pool(&[
-            shape("step", "one", "", "", [60, 40, 100, 60]),
-            shape("last", "two", "", "", [410, 40, 100, 60]),
-            line.clone(),
+        // The last lane, and one with another below it that closes up.
+        for third in [false, true] {
+            let mut cells = vec![
+                shape("pool", "1", "", STACK, [40, 40, 600, 320]),
+                shape("one", "pool", "", LANE, [0, 20, 600, 150]),
+                shape("two", "pool", "", LANE, [0, 170, 600, 150]),
+                shape("step", "one", "", "", [60, 40, 100, 60]),
+                shape("last", "two", "", "", [410, 40, 100, 60]),
+            ];
+            if third {
+                cells[0] = shape("pool", "1", "", STACK, [40, 40, 600, 470]);
+                cells.push(shape("three", "pool", "", LANE, [0, 320, 600, 150]));
+            }
+            cells.push(line.clone());
+            let mut s = open(&file(&cells));
+            let two = id(&s, "two");
+            s.fold(0, two, true).unwrap();
+            let page = &s.pages()[0];
+            let points = page.route(page.edges[0].id).unwrap().points;
+            let right = points.iter().fold(0f32, |x, p| x.max(p.0));
+            // The middle of the lane is at 340.
+            assert_eq!(right < 342., own, "{mark} {points:?}");
+            assert!(own || right > 490., "{mark} {points:?}");
+            let saved = write_drawio(&s).unwrap();
+            assert!(saved.contains(&line), "{mark}\n{saved}");
+        }
+    }
+}
+
+#[test]
+fn a_line_to_a_hidden_shape_stays_clear_of_what_moves() {
+    for how in ["hidden", "frame", "layer"] {
+        let layer = if how == "layer" { "2" } else { "1" };
+        let xml = file(&[
+            shape("A", "1", "", "", [0, 100, 100, 60]),
+            shape("B", layer, "", "", [400, 100, 100, 60]),
+            shape("C", "1", "", "", [200, 300, 100, 60]),
         ]);
-        let two = id(&s, "two");
-        s.fold(0, two, true).unwrap();
+        let first = r#"<mxCell id="1" parent="0"/>"#;
+        let second = r#"<mxCell id="2" parent="0"/>"#;
+        let xml = xml.replace(first, &format!("{first}{second}"));
+        let mut s = open(&xml);
+        let [a, b, c] = ["A", "B", "C"].map(|n| id(&s, n));
+        let from = Terminal::Node(a, Port::East);
+        let to = Terminal::Node(b, Port::West);
+        s.connect(0, 0, from, to, RouteKind::RightAngled, "")
+            .unwrap();
+        let frame = (how == "frame").then(|| {
+            let around = Box2::new(380., 60., 160., 140.);
+            s.add_frame(0, around, "Cloud").unwrap()
+        });
+        let show = |s: &mut DiagramSession, shown: bool| match how {
+            "hidden" if shown => s.show_hidden(0).unwrap(),
+            "hidden" => s.hide(0, &[b], &[]).unwrap(),
+            "frame" => s.fold_frame(0, frame.unwrap(), !shown).unwrap(),
+            _ => {
+                let mut layer = s.pages()[0].layers[1].clone();
+                layer.hidden = !shown;
+                s.change_layer(0, 1, layer).unwrap();
+            }
+        };
+        show(&mut s, false);
+        assert!(!seen(&s).iter().any(|n| n == "B"), "{how}");
+        s.move_node(0, c, 0., -200.).unwrap();
+        show(&mut s, true);
         let page = &s.pages()[0];
         let points = page.route(page.edges[0].id).unwrap().points;
-        let right = points.iter().fold(0f32, |x, p| x.max(p.0));
-        // The middle of the lane is at 340.
-        assert_eq!(right < 342., own, "{mark} {points:?}");
-        assert!(own || right > 490., "{mark} {points:?}");
-        let saved = write_drawio(&s).unwrap();
-        assert!(saved.contains(&line), "{mark}\n{saved}");
+        let wall = node(&s, "C").bounds;
+        assert_eq!(wall, Box2::new(200., 100., 100., 60.));
+        for w in points.windows(2) {
+            for step in 0..=100 {
+                let t = step as f32 / 100.;
+                let x = w[0].0 + (w[1].0 - w[0].0) * t;
+                let y = w[0].1 + (w[1].1 - w[0].1) * t;
+                assert!(!wall.contains(x, y), "{how}: {points:?}");
+            }
+        }
     }
 }
 

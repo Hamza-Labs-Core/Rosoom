@@ -1088,13 +1088,14 @@ impl<'a> Scene<'a> {
     }
 
     /// Does the drawn line of a connector run through a shape that moved here?
-    /// One to a hidden shape waits with its bends until that is seen.
+    /// One to a shape in a folded one waits with its bends: opening that finds
+    /// them again.
     pub(super) fn disturbed(&self, edge: &DiagramEdge) -> bool {
         let ends = [edge.from_node, edge.to_node];
         if ends
             .iter()
             .flatten()
-            .any(|(id, _)| self.hidden.contains(id))
+            .any(|(id, _)| self.hidden.in_folded(*id))
         {
             return false;
         }

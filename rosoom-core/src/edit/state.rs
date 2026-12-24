@@ -94,6 +94,14 @@ impl std::ops::Deref for Hidden {
     }
 }
 
+impl Hidden {
+    /// Is this shape not seen because the one around it is folded? Not for a
+    /// cloud frame, a hidden layer, or a shape that is hidden itself.
+    pub(crate) fn in_folded(&self, id: u64) -> bool {
+        self.folded_in.contains_key(&id)
+    }
+}
+
 impl DiagramPage {
     pub(crate) fn hidden(&self) -> Hidden {
         // Every move asks for this, and on most pages nothing is hidden.
