@@ -43,6 +43,7 @@ mod state;
 mod table;
 #[path = "templates.rs"]
 mod templates;
+mod unsaved;
 mod writing;
 
 /// This app in the Maktab suite.
@@ -2255,8 +2256,7 @@ fn editor_internal(
             splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()
         });
     ui.global::<TextOps>().on_list_key(label::list_key);
-    ui.global::<FileNames>()
-        .on_short(|name| maktab_kit::names::short(&name).into());
+    maktab_kit::install_unsaved! { ui: ui, types: crate::editor }
     ui.global::<TextOps>().on_list_word(|text, at, on| {
         let to = label::list_word(&text, at.max(0) as usize, on);
         to.map_or(-1, |to| to as i32)
@@ -2467,6 +2467,7 @@ fn editor_internal(
         if s.pending.is_empty() && s.cursor.typing.is_none() {
             return true;
         }
+        let waited = !s.pending.is_empty();
         let result = s.flush();
         let synced = s.sync(&w);
         if synced.is_err() || result.is_err() {
@@ -2482,6 +2483,10 @@ fn editor_internal(
                 .into(),
             );
             return false;
+        }
+        if waited {
+            // What was said about them is over.
+            w.set_error(Default::default());
         }
         true
     });
@@ -2691,6 +2696,7 @@ fn editor_internal(
     }
     wire_open(&ui, &state, &installing, &catalog, &update_handle);
     picture::wire(&ui, &state, &installing);
+    unsaved::wire(&ui, &state);
     wire_links(&ui, &state);
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(

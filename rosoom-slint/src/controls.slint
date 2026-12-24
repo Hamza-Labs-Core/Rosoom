@@ -207,7 +207,12 @@ export component Divider inherits Rectangle {
 
 export struct ListEdit { done: bool, text: string, caret: int }
 
+/// A part of a text, by the bytes before its start and its end.
+export struct Part { start: int, end: int }
+
 export global TextOps {
+    /// The name of the file in a path, without its ending.
+    pure callback name-in(string) -> Part;
     pure callback splice-preedit(string, string, int, int) -> string;
     /// What a key does in a list, for a text and its anchor and cursor.
     pure callback list-key(string, int, int, string) -> ListEdit;
@@ -257,6 +262,8 @@ export component Entry inherits Rectangle {
     public function clear-input-focus() { input.clear-focus(); }
     /// The cursor stays where it was.
     public function take-focus() { input.focus(); }
+    /// All of it is selected, so that what is typed takes its place.
+    public function correct() { input.focus(); input.select-all(); }
     public function flush-ime() -> bool {
         let pending = input.preedit-text;
         if pending == "" {

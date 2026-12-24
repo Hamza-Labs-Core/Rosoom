@@ -40,7 +40,7 @@ If the computer stops during a save, Rosoom tells you the next time you open the
 ## Save as
 
 1. Press <kbd>Ctrl+Shift+S</kbd> or <kbd>F12</kbd>, or choose **File** > **Save as**.
-2. The **Save as · .drawio** dialog shows a path that ends in `diagram.drawio`. Keep it if no file has that name, or type a new one.
+2. The **Save as · .drawio** dialog shows a path that ends in `diagram.drawio`. Its file name is selected, so you can type another one at once. Keep it if no file has that name.
 3. Choose **Save**.
 
 **Save as** never replaces a file. Rosoom does not save inside its own program folder.
@@ -64,7 +64,7 @@ Exporting is not saving. If your diagram had unsaved changes, they are still uns
 
 When you close the window with changes that are not saved, Rosoom asks: “Save changes to ‘name’ before closing?”
 
-- **Save** saves the diagram and then closes the window. A diagram without a file goes to **Save as** first. If you cancel that, or the file cannot be saved, the window stays open and nothing is lost.
+- **Save** saves the diagram and then closes the window. A diagram without a file goes to **Save as** first. If you cancel that, or the file cannot be saved, the window stays open and nothing is lost. If a field still has a value that Rosoom cannot use, it says which one and takes you back to it.
 - **Keep editing** goes back to your diagram. <kbd>Esc</kbd> and a click beside the question do the same.
 - **Discard changes** closes the window without saving. The changes are lost.
 

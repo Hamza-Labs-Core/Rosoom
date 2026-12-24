@@ -3,8 +3,8 @@
 //! template go on only after a save that worked, and nothing is lost otherwise.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use rosoom_slint::{EditorWindow, editor};
-use slint::platform::{Key, WindowEvent};
-use slint::{ComponentHandle, Model, PhysicalSize, SharedString};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString};
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
 include!("support/speak.rs");
@@ -53,6 +53,31 @@ fn press(ui: &EditorWindow, label: &str) {
         .unwrap_or_else(|| panic!("no button {label:?}"))
         .invoke_accessible_default_action();
     settle();
+}
+
+/// The middle of a control, for the pointer.
+#[track_caller]
+fn place(ui: &EditorWindow, label: &str, role: AccessibleRole) -> LogicalPosition {
+    let found = ElementHandle::find_by_accessible_label(ui, label)
+        .find(|e| e.accessible_role() == Some(role) && e.size().width > 0.)
+        .unwrap_or_else(|| panic!("nothing is named {label:?}"));
+    let (at, size) = (found.absolute_position(), found.size());
+    LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.)
+}
+
+fn click(ui: &EditorWindow, position: LogicalPosition) {
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+}
+
+fn write_text(ui: &EditorWindow, text: &str) {
+    text.chars().for_each(|letter| key(ui, letter));
 }
 
 fn close(ui: &EditorWindow) {
@@ -274,4 +299,167 @@ fn closing_comes_before_another_question() {
     key(&ui, Key::Return);
     assert!(!ui.window().is_visible());
     assert_eq!(count.get(), 0);
+}
+
+#[test]
+fn a_double_click_on_a_template_does_not_answer() {
+    let ui = changed(None);
+    // The third card of the second row lies behind "Discard changes".
+    close(&ui);
+    let at = place(&ui, "Discard changes", AccessibleRole::Button);
+    key(&ui, Key::Escape);
+    untouched(&ui, 1);
+
+    ui.invoke_open_templates();
+    settle();
+    click(&ui, at);
+    assert!(ui.get_confirm_close(), "the first click chose a template");
+    click(&ui, at);
+    settle();
+    assert!(ui.get_confirm_close() && ui.get_dirty());
+    assert_eq!(ui.get_nodes(), 1);
+    assert!(shown(&ui, "Save your changes before using the template?"));
+    // Once the question can be read, the same click is an answer.
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(600));
+    assert_eq!(
+        place(&ui, "Discard changes", AccessibleRole::Button).x,
+        at.x
+    );
+    click(&ui, at);
+    settle();
+    assert!(!ui.get_confirm_close() && !ui.get_templates_open());
+    assert!(ui.get_nodes() > 1);
+}
+
+#[test]
+fn a_file_dropped_on_the_question_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("other.drawio");
+    std::fs::write(&file, PLAN).unwrap();
+    let ui = changed(None);
+    let count = picks(&ui);
+    close(&ui);
+    let files: Vec<SharedString> = vec![file.to_string_lossy().as_ref().into()];
+    let files = slint::ModelRc::new(slint::VecModel::from(files));
+    ui.invoke_drop_files(files, 300., 300.);
+    settle();
+    assert!(shown(&ui, "Save your changes before closing?"));
+    assert!(ui.get_dropped_file().is_empty() && ui.get_error().is_empty());
+    press(&ui, "Keep editing");
+    untouched(&ui, 1);
+    assert_eq!(count.get(), 0);
+}
+
+#[test]
+fn the_question_names_the_file_short_and_in_its_own_direction() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, said) in [
+        (
+            "Network of the northern offices, second draft after the review, v12.drawio",
+            "Network of the northern off…view, v12.drawio",
+        ),
+        ("مخطط المكاتب (2027).drawio", "مخطط المكاتب (2027).drawio"),
+        // It would turn the rest of the sentence.
+        ("plan\u{202e}2027.drawio", "plan2027.drawio"),
+    ] {
+        let file = dir.path().join(name);
+        std::fs::write(&file, PLAN).unwrap();
+        let ui = changed(Some(&file));
+        close(&ui);
+        assert!(shown(
+            &ui,
+            &format!("Save changes to “\u{2068}{said}\u{2069}” before closing?")
+        ));
+        speak(true);
+        settle();
+        assert!(shown(
+            &ui,
+            &format!("أتريد حفظ التغييرات في «\u{2068}{said}\u{2069}» قبل الإغلاق؟")
+        ));
+        speak(false);
+    }
+}
+
+#[test]
+fn the_question_changes_its_language_and_keeps_the_keyboard() {
+    let ui = changed(None);
+    close(&ui);
+    key(&ui, Key::Tab);
+    speak(true);
+    settle();
+    assert!(ui.get_confirm_close() && ui.get_rtl());
+    for label in [
+        "أتريد حفظ التغييرات قبل الإغلاق؟",
+        "حفظ",
+        "متابعة التحرير",
+        "تجاهل التغييرات",
+    ] {
+        assert!(shown(&ui, label), "{label}");
+    }
+    assert!(!shown(&ui, "Keep editing"));
+    // Still on the button in the middle.
+    key(&ui, Key::Return);
+    untouched(&ui, 1);
+    speak(false);
+}
+
+#[test]
+fn save_as_has_the_keyboard_after_the_question() {
+    let ui = changed(None);
+    ui.set_default_save_path("/plans/diagram.drawio".into());
+    close(&ui);
+    key(&ui, Key::Return);
+    assert!(ui.get_dialog_open());
+    // The name is selected: what is typed takes its place.
+    write_text(&ui, "Offices");
+    assert_eq!(ui.get_dialog_path(), "/plans/Offices.drawio");
+    assert_eq!(ui.get_nodes(), 1, "no letter reached the drawing");
+    // An Enter that is held down saves nothing.
+    ui.window().dispatch_event(WindowEvent::KeyPressRepeated {
+        text: Key::Return.into(),
+    });
+    settle();
+    assert!(ui.get_dialog_open() && ui.get_error().is_empty());
+    key(&ui, Key::Escape);
+    untouched(&ui, 1);
+
+    // The whole way by keyboard.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("diagram.drawio");
+    ui.set_default_save_path(path.to_string_lossy().as_ref().into());
+    close(&ui);
+    key(&ui, Key::Return);
+    write_text(&ui, "Offices");
+    key(&ui, Key::Return);
+    assert!(dir.path().join("Offices.drawio").is_file());
+    assert!(!ui.window().is_visible());
+}
+
+#[test]
+fn a_value_that_cannot_be_saved_is_named_and_gets_the_keyboard() {
+    let ui = changed(None);
+    click(&ui, place(&ui, "W", AccessibleRole::TextInput));
+    settle();
+    key(&ui, Key::End);
+    write_text(&ui, "abc");
+    close(&ui);
+    assert!(ui.get_confirm_close());
+    key(&ui, Key::Return);
+    // No second question, no Save as, and the window stays.
+    assert!(!ui.get_confirm_close() && !ui.get_dialog_open());
+    assert!(ui.window().is_visible() && ui.get_dirty());
+    let said = ui.get_error();
+    assert!(
+        said.starts_with("Not saved.") && said.contains("abc"),
+        "{said}"
+    );
+    // Its text is selected, so a number takes its place at once.
+    assert!(ui.get_has_inline_focus());
+    write_text(&ui, "150");
+    key(&ui, Key::Return);
+    assert_eq!(ui.get_selection().w, 150.);
+    assert!(ui.get_error().is_empty(), "{}", ui.get_error());
+    close(&ui);
+    press(&ui, "Save");
+    assert!(ui.get_dialog_open());
 }

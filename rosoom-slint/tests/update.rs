@@ -177,6 +177,18 @@ fn click(window: &slint::Window, label: &str) {
     tap(window, at);
 }
 
+/// Click a button of the question about unsaved changes. It takes no click in
+/// the first half second.
+#[track_caller]
+fn answer(window: &slint::Window, label: &str) {
+    pump();
+    let shown = Instant::now();
+    wait_until(Duration::from_secs(5), || {
+        shown.elapsed() > Duration::from_millis(600)
+    });
+    click(window, label);
+}
+
 fn key(window: &slint::Window, text: impl Into<SharedString>) {
     let text = text.into();
     window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
@@ -707,7 +719,7 @@ fn unsaved_changes_are_asked_about_and_saving_goes_on_with_the_update() {
         wait_until(Duration::from_secs(5), || ui.get_confirm_close());
         assert!(ui.get_asking_update());
         pump();
-        click(ui.window(), "Cancel update");
+        answer(ui.window(), "Cancel update");
         wait_until(Duration::from_secs(5), || {
             ui.get_update_phase() == UpdatePhase::Blocked
         });
@@ -727,7 +739,7 @@ fn unsaved_changes_are_asked_about_and_saving_goes_on_with_the_update() {
         click(ui.window(), &t.get_update_now());
         wait_until(Duration::from_secs(5), || ui.get_asking_update());
         pump();
-        click(ui.window(), "Save");
+        answer(ui.window(), "Save");
         assert!(ui.get_dialog_open());
         ui.set_dialog_open(false);
         wait_until(Duration::from_secs(5), || {
@@ -749,7 +761,7 @@ fn unsaved_changes_are_asked_about_and_saving_goes_on_with_the_update() {
         click(ui.window(), &t.get_update_retry());
         wait_until(Duration::from_secs(5), || ui.get_asking_update());
         pump();
-        click(ui.window(), "Save");
+        answer(ui.window(), "Save");
         ui.invoke_write_file(safe_doc.to_string_lossy().as_ref().into(), false);
         assert!(!ui.get_dirty() && safe_doc.is_file());
         wait_until(Duration::from_secs(5), || !ui.window().is_visible());
@@ -793,7 +805,7 @@ fn saving_for_an_update_replaces_the_open_file_and_asks_first_if_it_changed() {
         click(ui.window(), &t.get_update_now());
         wait_until(Duration::from_secs(5), || ui.get_asking_update());
         pump();
-        click(ui.window(), "Save");
+        answer(ui.window(), "Save");
         assert!(!ui.get_save_warning().is_empty() && !ui.get_dialog_open());
         for _ in 0..50 {
             pump();
@@ -815,7 +827,7 @@ fn saving_for_an_update_replaces_the_open_file_and_asks_first_if_it_changed() {
         click(ui.window(), &t.get_update_retry());
         wait_until(Duration::from_secs(5), || ui.get_asking_update());
         pump();
-        click(ui.window(), "Save");
+        answer(ui.window(), "Save");
         pump();
         click(ui.window(), "Replace anyway");
         assert!(!ui.get_dirty() && ui.get_save_warning().is_empty());
@@ -1580,12 +1592,13 @@ fn invalid_numeric_ime_input_stays_unsaved_across_repeated_update_clicks() {
         assert!(ui.window().is_visible());
 
         // An invalid value cannot be saved: Save cancels the update and says why.
-        click(ui.window(), "Save");
+        answer(ui.window(), "Save");
         assert!(!ui.get_dialog_open());
         wait_until(Duration::from_secs(5), || {
             ui.get_update_phase() == UpdatePhase::Blocked
         });
-        assert!(!ui.get_error().is_empty());
+        assert!(ui.get_error().contains("abc"), "{}", ui.get_error());
+        assert!(ui.get_has_inline_focus(), "back in the field");
 
         // Attempt 2 (Retry): asks again without consuming the invalid draft!
         click(ui.window(), &t.get_update_retry());

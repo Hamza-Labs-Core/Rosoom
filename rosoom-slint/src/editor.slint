@@ -13,7 +13,7 @@ import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
 import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, Preset, HeadButton, PickButton, TextOps, ListEdit } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
-export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, FileNames }
+export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames }
 // The Settings and help windows of the Kit, and what fills them.
 export { CaretKeys, MaktabSettings, SettingsWindow, PageView, PageSample, MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit }
 
@@ -130,6 +130,23 @@ component Inspector inherits Rectangle {
     callback link-words();
     public function take-focus(field: int) {
         if field == 2 { subtitle-entry.take-focus(); } else { label-entry.take-focus(); }
+    }
+    /// Go to a field whose value was not accepted.
+    public function correct(field: Field) {
+        if field == Field.outline { outline-entry.correct(); }
+        else if field == Field.radius { radius-entry.correct(); }
+        else if field == Field.x { x-entry.correct(); }
+        else if field == Field.y { y-entry.correct(); }
+        else if field == Field.width { w-entry.correct(); }
+        else if field == Field.height { h-entry.correct(); }
+        else if field == Field.rotation { rot-entry.correct(); }
+        else if field == Field.text-size { size-entry.correct(); }
+        else if field == Field.weight { weight-entry.correct(); }
+        else if field == Field.opacity { opacity-entry.correct(); }
+        else if field == Field.start-size { start-size-entry.correct(); }
+        else if field == Field.end-size { end-size-entry.correct(); }
+        else if field == Field.subtitle { subtitle-entry.take-focus(); }
+        else { label-entry.take-focus(); }
     }
     out property <bool> has-composition: label-entry.has-composition || subtitle-entry.has-composition
         || (!root.item.edge && (x-entry.has-composition || y-entry.has-composition || w-entry.has-composition || h-entry.has-composition || rot-entry.has-composition))
@@ -1060,7 +1077,15 @@ export component EditorWindow inherits Window {
         unsaved.ask();
     }
     function answer-unsaved(chosen: UnsavedAnswer) {
-        if chosen == UnsavedAnswer.save {
+        if chosen == UnsavedAnswer.save && !root.flush() {
+            // Nothing is saved without a value that is half typed. Back to it.
+            root.dropped-file = "";
+            root.templates-open = false;
+            root.template-pending = -1;
+            let field = root.refused-draft();
+            if field == Field.label { root.focus-again(); }
+            else { root.inspector-open = true; inspector.correct(field); }
+        } else if chosen == UnsavedAnswer.save {
             if !root.asking-update { root.then-do = root.template-pending >= 0 ? 3 : root.opening ? 2 : 1; }
             root.quick-save(false);
         } else if chosen == UnsavedAnswer.discard {
@@ -1189,7 +1214,7 @@ export component EditorWindow inherits Window {
     in property <bool> label-formatting-lost;
     in-out property <string> default-save-path;
     in-out property <string> default-export-path;
-    private property <string> dialog-path;
+    out property <string> dialog-path;
     private property <bool> dialog-composing: false;
     in property <UpdatePhase> update-phase: UpdatePhase.idle;
     in property <string> update-message;
@@ -1208,6 +1233,9 @@ export component EditorWindow inherits Window {
     out property <float> grid-spacing: 20;
     callback stage-edit(Field,string);
     callback flush() -> bool;
+    /// Say why nothing was saved after `flush` refused a value, and which field
+    /// has it. `label` when it is none of the inspector's.
+    callback refused-draft() -> Field;
     /// Forget what was typed in a field of the inspector and not yet applied.
     callback drop-draft(Field) -> bool;
     in-out property <bool> dirty;
@@ -1534,6 +1562,8 @@ export component EditorWindow inherits Window {
     changed dialog-open => {
         if !self.dialog-open {
             root.dialog-composing = false;
+            // Its field had the keyboard.
+            root.focus-editor();
         }
     }
     changed update-installing => {
@@ -3276,6 +3306,14 @@ export component EditorWindow inherits Window {
                                 x: 8px; width: parent.width - 16px; vertical-alignment: center; horizontal-alignment: start;
                                 color: Tokens.ink; font-size: 12px;
                                 text <=> root.dialog-path;
+                                accessible-label: root.rtl ? "مسار الملف" : "File path";
+                                init => {
+                                    let name = TextOps.name-in(self.text);
+                                    self.focus();
+                                    self.set-selection-offsets(name.start, name.end);
+                                }
+                                // The Enter that opened this is still down.
+                                pressed(e) => { return e.text == Key.Return && e.repeat ? accept : reject; }
                                 enabled: !root.update-installing;
                                 read-only: root.update-installing;
                                 changed preedit-text => { root.dialog-composing = self.preedit-text != ""; }

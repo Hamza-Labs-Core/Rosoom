@@ -348,6 +348,8 @@ fn a_label_goes_on_after_the_question_about_unsaved_changes() {
         assert!(ui.get_confirm_close());
         settle();
         write(&ui, "x");
+        // A click that comes sooner is no answer.
+        mock_elapsed_time(std::time::Duration::from_millis(600));
         match answer {
             "Escape" => keys(&ui, &[Key::Escape.into()]),
             button => press(&ui, button),
