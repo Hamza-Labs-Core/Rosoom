@@ -2705,7 +2705,7 @@ export component EditorWindow inherits Window {
                                     }
                                     if e.kind == PointerEventKind.down && self.button == PointerEventButton.other {
                                         // Moving the page leaves the keys with the label.
-                                        if !root.text-open || e.button == PointerEventButton.left { keys.focus(); }
+                                        if e.button == PointerEventButton.left || (!root.text-open && !(root.inspector-shown && (root.writing == 1 || root.writing == 2))) { keys.focus(); }
                                         if e.button == PointerEventButton.middle || e.button == PointerEventButton.right {
                                             self.button = e.button;
                                             self.moved-far=false;

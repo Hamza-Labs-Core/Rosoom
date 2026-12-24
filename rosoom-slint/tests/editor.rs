@@ -605,6 +605,65 @@ fn clicks_on_an_empty_place_leave_the_keys_to_a_label() {
     assert_eq!(ui.get_nodes(), 2);
 }
 
+/// Moving the page with the mouse leaves the keys with the label that is being
+/// written in the inspector.
+#[test]
+fn a_label_in_the_inspector_keeps_the_keys_while_the_page_is_moved() {
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    use slint::{
+        LogicalPosition,
+        platform::{PointerEventButton, WindowEvent},
+    };
+    let ui = window();
+    ui.window().set_size(slint::LogicalSize::new(1360., 840.));
+    ui.invoke_insert(0);
+    let wait = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+    };
+    let field = ElementHandle::find_by_accessible_label(&ui, "تسمية الشكل")
+        .find(|e| e.accessible_role() != Some(AccessibleRole::None))
+        .expect("the field");
+    let (p, s) = (field.absolute_position(), field.size());
+    tap(&ui, p.x + s.width / 2., p.y + s.height / 2.);
+    let mut written = String::new();
+    for (button, letters) in [
+        (PointerEventButton::Middle, "cd"),
+        (PointerEventButton::Right, "dc"),
+    ] {
+        wait();
+        keys(&ui, "ab");
+        written += "ab";
+        let label = ui.get_selection().label;
+        assert!(label.contains(&written), "before {button:?}: {label:?}");
+        let pan = ui.get_pan_x();
+        let (from, to) = (
+            LogicalPosition::new(610., 420.),
+            LogicalPosition::new(646., 403.),
+        );
+        for event in [
+            WindowEvent::PointerMoved { position: from },
+            WindowEvent::PointerPressed {
+                position: from,
+                button,
+            },
+            WindowEvent::PointerMoved { position: to },
+            WindowEvent::PointerReleased {
+                position: to,
+                button,
+            },
+        ] {
+            ui.window().dispatch_event(event);
+        }
+        assert_ne!(ui.get_pan_x(), pan, "{button:?}");
+        wait();
+        keys(&ui, letters);
+        written += letters;
+        let label = ui.get_selection().label;
+        assert!(label.contains(&written), "{button:?}: {label:?}");
+        assert_eq!(ui.get_nodes(), 1, "{button:?}");
+    }
+}
+
 /// The one element with this accessible label.
 fn element(ui: &EditorWindow, label: &str) -> i_slint_backend_testing::ElementHandle {
     let found: Vec<_> =

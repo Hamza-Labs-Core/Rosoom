@@ -440,20 +440,25 @@ fn formatting_inside_a_label_stays_until_it_is_cleared() {
         line(&s, "Pay before Friday"),
     );
     let both = [Cell::Shape(node.id), Cell::Line(edge.id)];
-    let markup = node.html_label.clone();
-    assert!(markup.is_some() && edge.html_label == markup);
+    // As the file has them.
+    let markup = |s: &DiagramSession| {
+        let xml = write_drawio(s).unwrap();
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        ["rich", "line"].map(|id| {
+            let mut cells = doc.descendants();
+            let cell = cells.find(|n| n.attribute("id") == Some(id)).unwrap();
+            cell.attribute("value").unwrap().to_owned()
+        })
+    };
+    let before = markup(&s);
+    assert!(before.iter().all(|m| m.contains("<b>before</b>")));
     let style = s.pages()[0].style_of(cell(&s, "red")).unwrap();
     assert!(s.paste_style(0, &both, &style).unwrap().changed);
-    let page = &s.pages()[0];
-    let node = page.nodes.iter().find(|n| n.html_label.is_some()).unwrap();
+    let node = shape(&s, "Pay before Friday");
     assert_eq!((node.font_size, node.text_color), (20., [204, 0, 0, 255]));
-    assert_eq!(node.html_label, markup);
-    assert_eq!(page.edges[0].html_label, markup);
+    assert_eq!(markup(&s), before);
     assert!(s.clear_style(0, &both).unwrap().changed);
-    let page = &s.pages()[0];
-    let node = page.nodes.iter().find(|n| n.html_label.is_some()).unwrap();
-    for html in [&node.html_label, &page.edges[0].html_label] {
-        let html = html.as_deref().unwrap();
+    for html in markup(&s) {
         for gone in ["<b>", "Arial", "00FF00"] {
             assert!(!html.contains(gone), "{html}");
         }
