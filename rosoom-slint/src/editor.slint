@@ -2409,7 +2409,7 @@ export component EditorWindow inherits Window {
                                 Rectangle { width: parent.stroke; height: parent.height * 0.5; background: Tokens.ink; }
                                 sign-area := TouchArea {
                                     width: max(20px,parent.width); height: self.width;
-                                    enabled: parent.open; mouse-cursor: pointer;
+                                    enabled: parent.open; mouse-cursor: MouseCursor.pointer;
                                     clicked => { keys.focus(); root.unfold(i); }
                                 }
                                 Tooltip { width: 100%; height: 100%; text: Tokens.rtl ? "توسيع" : "Unfold"; hovered: sign-area.has-hover; }

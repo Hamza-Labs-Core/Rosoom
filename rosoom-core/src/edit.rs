@@ -3400,7 +3400,7 @@ fn resolve_connectors(
     let resolved = crate::arrow::resolve_shared_endpoints(&multi_inputs);
 
     let mut staged = Vec::with_capacity(visible.len());
-    for ((vis_idx, &(_, edge)), (met, mut bends)) in visible.iter().enumerate().zip(met) {
+    for ((vis_idx, &(own, edge)), (met, mut bends)) in visible.iter().enumerate().zip(met) {
         let mut stroke = edge.stroke.clone();
         stroke.sleek = edge.sleek;
 
@@ -3457,10 +3457,12 @@ fn resolve_connectors(
 
         stroke.start_inset = s_inset;
         stroke.end_inset = e_inset;
-        // draw.io leaves room only where a line finds its own place.
+        // draw.io leaves room only where a line finds its own place. One to a
+        // folded shape is drawn with other ends than it has.
+        let own = &dp.edges[own];
         for (end, space) in [
-            (edge.from_node, &mut stroke.start_space),
-            (edge.to_node, &mut stroke.end_space),
+            (own.from_node, &mut stroke.start_space),
+            (own.to_node, &mut stroke.end_space),
         ] {
             if !matches!(end, Some((_, Port::Floating))) {
                 *space = 0.;

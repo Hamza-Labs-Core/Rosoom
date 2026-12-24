@@ -874,9 +874,9 @@ fn a_line_meets_a_folded_shape_straight_on_every_side() {
         ("startArrow=block;endArrow=none;", 18., 10.),
         ("startArrow=block;endArrow=block;", 18., 18.),
     ];
+    let mut wrong = Vec::new();
     for (style, pool, b) in containers {
         for (place, facing) in [("above", 3), ("right", 4), ("below", 1), ("left", 2)] {
-            let long = if facing % 2 == 1 { b[2] } else { b[3] };
             // Over the middle, over another part of the side, and beside it.
             for part in [0.5, 0.25, 0.8, -0.4] {
                 for (side, port) in sides.iter().enumerate() {
@@ -890,16 +890,21 @@ fn a_line_meets_a_folded_shape_straight_on_every_side() {
                                 "{style} {pool} {place} {part} {port} {look} turned {turned}"
                             );
                             let s = folded_with(style, pool, b, (place, part), port, look, turned);
-                            // Too close to a corner of a short side, it has bends.
-                            let over = part == 0.5 || part > 0. && long >= 60;
-                            let straight = over && (side == 0 || side == facing);
-                            check_line(&s, straight, (first, last), turned, &name);
+                            let straight = part > 0. && (side == 0 || side == facing);
+                            wrong.extend(check_line(&s, straight, (first, last), turned, &name));
                         }
                     }
                 }
             }
         }
     }
+    // All of them at once: a fix for one can break another.
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }
 
 /// A folded container, a step beside it, and a line between the step and what
@@ -957,20 +962,28 @@ fn check_line(
     (first, last): (f32, f32),
     turned: bool,
     name: &str,
-) {
+) -> Vec<String> {
     let b = node(s, "lane").bounds;
     let points = corners(s);
-    let name = format!("{name}: {points:?} {b:?}");
+    let mut wrong = Vec::new();
+    let mut check = |right: bool, what: &str| {
+        if !right {
+            wrong.push(format!("{what}: {name}: {points:?} {b:?}"));
+        }
+    };
     let legs: Vec<f32> = points
         .windows(2)
         .map(|w| {
             let (dx, dy) = ((w[1].0 - w[0].0).abs(), (w[1].1 - w[0].1).abs());
-            assert!(dx < 0.05 || dy < 0.05, "a slanted leg: {name}");
+            check(dx < 0.05 || dy < 0.05, "a slanted leg");
             dx + dy
         })
         .collect();
-    assert!(legs.iter().all(|l| *l >= 7.9), "a tiny step: {name}");
-    assert!(legs[0] >= first && legs[legs.len() - 1] >= last, "{name}");
+    check(legs.iter().all(|l| *l >= 7.9), "a tiny step");
+    check(
+        legs[0] >= first && legs[legs.len() - 1] >= last,
+        "no room for a head",
+    );
     // From the last corner before the container to where the line meets it.
     let n = points.len();
     let (from, to) = if turned {
@@ -987,14 +1000,15 @@ fn check_line(
         (b.x..=b.x + b.w).contains(&to.0)
             && (near(to.1, b.y) && from.1 < b.y || near(to.1, b.y + b.h) && from.1 > b.y + b.h)
     };
-    assert!(meets, "not at a right angle to a side: {name}");
+    check(meets, "not at a right angle to a side");
     if straight {
         let (a, b) = (points[0], points[n - 1]);
-        assert!(near(a.0, b.0) || near(a.1, b.1), "a corner: {name}");
+        check(near(a.0, b.0) || near(a.1, b.1), "a corner");
         let step = node(s, "step").bounds.center();
         let middle = near(a.0, step.0) || near(a.1, step.1);
-        assert!(middle, "not from the middle of the step: {name}");
+        check(middle, "not from the middle of the step");
     }
+    wrong
 }
 
 /// Bends that somebody made stay, as in draw.io, also with an old mark of

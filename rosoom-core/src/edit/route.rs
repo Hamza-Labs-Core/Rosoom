@@ -284,7 +284,8 @@ impl Exit {
             // Along the top and the bottom, x changes.
             let along = d.0 == 0.;
             let (low, long) = if along { (b.x, b.w) } else { (b.y, b.h) };
-            let inset = 8f32.min(long / 4.);
+            // A title alone is low: there a line goes nearly to the corner.
+            let inset = if long < 40. { 2.5 } else { 8. };
             for (p, exit) in toward {
                 let out = exit.map_or((0., 0.), vector);
                 let v = if along {
@@ -1226,7 +1227,6 @@ impl<'a> Scene<'a> {
             return self.route(edge);
         };
         let n = path.len();
-        let mut straight = Vec::new();
         for (i, at) in [path[0], path[n - 1]].into_iter().enumerate() {
             let end = if i == 0 {
                 &mut edge.from_node
@@ -1234,11 +1234,9 @@ impl<'a> Scene<'a> {
                 &mut edge.to_node
             };
             let Some((id, port)) = end else { continue };
-            if !folded[i] {
-                // One place on the line says where a floating end leaves.
-                if n == 2 && *port == Port::Floating {
-                    straight.push(((path[0].0 + path[1].0) / 2., (path[0].1 + path[1].1) / 2.));
-                }
+            // A floating end would leave from the middle of its shape, with a
+            // step to a straight line beside that.
+            if !(folded[i] || n == 2 && *port == Port::Floating) {
                 continue;
             }
             let Some(place) = self.site(*id).and_then(|s| s.port_at(at)) else {
@@ -1251,11 +1249,7 @@ impl<'a> Scene<'a> {
                 edge.to_fixing = Fixing::default();
             }
         }
-        edge.waypoints = if n == 2 {
-            straight
-        } else {
-            path[1..n - 1].to_vec()
-        };
+        edge.waypoints = path[1..n - 1].to_vec();
         edge.local_waypoints = None;
     }
 
