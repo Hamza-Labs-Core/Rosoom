@@ -3,7 +3,9 @@
 //! resized, and shapes that go from lane to lane.
 use rosoom_core::{
     Box2,
-    edit::{DiagramNode, DiagramPage, DiagramSession, NodeKind, PoolText, new_pool_size},
+    edit::{
+        DiagramNode, DiagramPage, DiagramSession, NodeKind, PoolText, RouteKind, new_pool_size,
+    },
     write::write_drawio,
 };
 
@@ -490,4 +492,16 @@ fn untouched_lanes_are_written_back_as_they_were() {
     for cell in body.split_inclusive("</mxCell>") {
         assert!(saved.contains(cell), "{cell}\n{saved}");
     }
+}
+
+#[test]
+fn the_next_shape_stays_in_the_lane() {
+    let (mut s, pool) = with_pool(true, false);
+    let lane = page(&s).pool_lanes(pool)[1];
+    let first = step(&mut s, lane);
+    let next = page(&s).next_to(first, (1., 0.), false).unwrap();
+    let (_, new) = s.add_next(0, first, next, RouteKind::RightAngled).unwrap();
+    assert_eq!(node(&s, new).group_id, Some(lane));
+    let (x, y) = node(&s, new).bounds.center();
+    assert_eq!(s.hit_test_node(0, x, y), Some(new));
 }
