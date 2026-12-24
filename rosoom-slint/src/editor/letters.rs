@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! How labels look: font, size, bold, italic, underline, side and colour, for
 //! one label or for those of everything that is selected.
+use super::writing::Words;
 use super::*;
 use rosoom_core::INK;
 use rosoom_core::edit::{Lettering, Retype, Typeface};
@@ -77,6 +78,24 @@ fn place<T: PartialEq>(among: &[T], one: Option<T>) -> i32 {
         .map_or(-1, |at| at as i32)
 }
 
+/// What a field of the panel says about letters.
+fn change_of(field: Field, value: &str) -> Result<Retype> {
+    let value = value.trim();
+    Ok(match field {
+        Field::Font => Retype::Font(value.to_owned()),
+        Field::TextSize => Retype::Size(value.parse()?),
+        Field::TextAlign => {
+            Retype::Align(*SIDES.get(value.parse::<usize>()?).context("unknown side")?)
+        }
+        Field::TextAnchor => Retype::Anchor(
+            *HEIGHTS
+                .get(value.parse::<usize>()?)
+                .context("unknown side")?,
+        ),
+        _ => bail!("not a field for letters"),
+    })
+}
+
 impl Editor {
     /// The labels that a change of the letters is for. Of one connector it is
     /// the selected label, of several it is all of them.
@@ -109,8 +128,14 @@ impl Editor {
     }
 
     pub(super) fn retype(&mut self, change: Retype) -> Result<()> {
-        if let Some(done) = self.retype_words(&change) {
-            return done;
+        self.retype_in(self.written_words(), change)
+    }
+
+    /// Without words it is for all of the selected labels.
+    fn retype_in(&mut self, words: Option<Words>, change: Retype) -> Result<()> {
+        if let Some((id, range)) = words {
+            self.session.retype_words(self.page, id, range, &change)?;
+            return Ok(());
         }
         let labels = self.lettering();
         ensure!(!labels.is_empty(), "select a label");
@@ -134,20 +159,17 @@ impl Editor {
 
     /// A field of the panel that belongs to the letters.
     pub(super) fn edit_letters(&mut self, field: Field, value: &str) -> Result<()> {
-        let value = value.trim();
-        self.retype(match field {
-            Field::Font => Retype::Font(value.to_owned()),
-            Field::TextSize => Retype::Size(value.parse()?),
-            Field::TextAlign => {
-                Retype::Align(*SIDES.get(value.parse::<usize>()?).context("unknown side")?)
-            }
-            Field::TextAnchor => Retype::Anchor(
-                *HEIGHTS
-                    .get(value.parse::<usize>()?)
-                    .context("unknown side")?,
-            ),
-            _ => bail!("not a field for letters"),
-        })
+        self.retype(change_of(field, value)?)
+    }
+
+    /// The same for the words that were selected when it was typed.
+    pub(super) fn edit_words(
+        &mut self,
+        words: Option<Words>,
+        field: Field,
+        value: &str,
+    ) -> Result<()> {
+        self.retype_in(words, change_of(field, value)?)
     }
 
     /// Open the list of fonts: those of the page that Rosoom does not have

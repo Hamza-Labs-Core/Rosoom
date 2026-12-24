@@ -262,3 +262,58 @@ fn every_place_in_the_text_has_a_place_on_the_page() {
         assert_eq!(rows.end(0, false), 0);
     }
 }
+
+#[test]
+fn an_arrow_brings_the_caret_to_its_side() {
+    let rows = |text: &str| {
+        let mut s = DiagramSession::new_blank(900., 600.).unwrap();
+        let shape = Box2::new(100., 100., 240., 120.);
+        let id = s.add_node(0, NodeKind::Rectangle, shape, text).unwrap();
+        s.pages()[0].label_rows(id).unwrap()
+    };
+    let x = |rows: &rosoom_core::edit::LabelRows, at| rows.caret(at).unwrap().0.x;
+    let to = |rows: &rosoom_core::edit::LabelRows, at, right| rows.beside(at, at, right, false);
+    let english = rows("abc\nde");
+    assert_eq!(to(&english, 0, true), Some(1));
+    assert_eq!(to(&english, 0, false), Some(0));
+    // Over the end of a row to the next one, and back.
+    assert_eq!(to(&english, 3, true), Some(4));
+    assert_eq!(to(&english, 4, false), Some(3));
+    let arabic = rows("بحر\nيد");
+    assert_eq!(to(&arabic, 0, false), Some(2));
+    assert_eq!(to(&arabic, 2, true), Some(0));
+    assert_eq!(to(&arabic, 6, false), Some(7));
+    assert_eq!(to(&arabic, 7, true), Some(6));
+    // A selection ends at that side of it.
+    assert_eq!(arabic.beside(0, 4, false, false), Some(4));
+    assert_eq!(arabic.beside(0, 4, true, false), Some(0));
+    assert_eq!(english.beside(0, 2, true, false), Some(2));
+    assert_eq!(english.beside(0, 2, true, true), Some(3));
+    // With both languages in a row it never turns back.
+    for text in ["Order طلب 7 now", "طلب Order 7 جديد"] {
+        let mixed = rows(text);
+        let ways = [
+            (false, 0),
+            (false, text.len()),
+            (true, 0),
+            (true, text.len()),
+        ];
+        for (right, from) in ways {
+            let mut at = from;
+            for _ in 0..=text.len() {
+                let next = to(&mixed, at, right).unwrap();
+                if next == at {
+                    break;
+                }
+                assert!(
+                    (x(&mixed, next) > x(&mixed, at)) == right,
+                    "{text} {at} {next}"
+                );
+                at = next;
+            }
+            assert_eq!(to(&mixed, at, right), Some(at), "{text}");
+        }
+    }
+    // Nothing is drawn, so the field does as it likes.
+    assert_eq!(rows("").beside(0, 0, true, false), None);
+}

@@ -31,7 +31,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+Home</kbd>, <kbd>Ctrl+End</kbd> | Fold or unfold the selected container |
 | <kbd>Shift+F10</kbd> | Open the menu for the selection |
 | <kbd>F6</kbd> or <kbd>Alt+U</kbd> | Go to the update bar, when it is shown |
-| <kbd>Esc</kbd> | Close a menu or a dialog, and return to **Select** |
+| <kbd>Esc</kbd> | Close a menu or a dialog, and return to **Select**. In a number or color field of the inspector, go back to the old value |
 
 ## On the canvas
 

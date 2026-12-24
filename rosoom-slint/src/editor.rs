@@ -243,6 +243,8 @@ struct PendingEdit {
     origin: (usize, u64),
     field: Field,
     value: slint::SharedString,
+    /// The words of the label that it is for.
+    words: Option<writing::Words>,
 }
 
 // Split only unusually large visible areas. Each render stays within the
@@ -312,7 +314,7 @@ fn raster_tiles(
 }
 
 /// The revision, the page, the dark page it is on, and whether it is in Arabic.
-type PaintKey = (u64, usize, Option<Dark>, bool);
+type PaintKey = (u64, usize, Option<Dark>, bool, Option<u64>);
 
 /// The dark page chosen in Settings, while pages are shown on one.
 fn dark_look(ui: &EditorWindow) -> Option<Dark> {
@@ -570,6 +572,7 @@ impl Editor {
             page,
             self.dark_look(ui, page),
             self.view.is_none() && ui.get_rtl(),
+            self.raw_label(page),
         )
     }
     /// The layout of the window depends on these, so set them before drawing.
@@ -701,14 +704,15 @@ impl Editor {
             None
         } else {
             // Keep the last successful frame until both lowering and painting succeed.
+            let shown = || self.session.shown_page_with(target_page, key.4);
             let lowered = if let Some(r) = cached {
                 Arc::clone(&r.page)
             } else if let Some(look) = key.2 {
-                let mut page = lower(&dark_page(&self.session.shown_page(target_page), look))?;
+                let mut page = lower(&dark_page(&shown(), look))?;
                 dark::readable(&mut page, look);
                 Arc::new(page)
             } else {
-                Arc::new(lower(&self.session.shown_page(target_page))?)
+                Arc::new(lower(&shown())?)
             };
             let area = with_margin(crop, (page.width, page.height), raster_scale);
             let (tiles, _) = raster_tiles(&lowered, raster_scale, &area, false, &|| false)?;
@@ -1240,7 +1244,12 @@ impl Editor {
             if Some(edit.origin) != self.origin() {
                 continue;
             }
-            if let Err(error) = self.edit(edit.field, &edit.value) {
+            let done = if edit.field == Field::TextSize {
+                self.edit_words(edit.words.clone(), edit.field, &edit.value)
+            } else {
+                self.edit(edit.field, &edit.value)
+            };
+            if let Err(error) = done {
                 self.pending.push(edit);
                 if result.is_ok() {
                     result = Err(error);
@@ -1252,6 +1261,10 @@ impl Editor {
 
     /// An edit from the panel. What is typed into a label is one step to undo.
     fn edit(&mut self, field: Field, value: &str) -> Result<()> {
+        if matches!(field, Field::Label | Field::Title | Field::Subtitle) {
+            // The label is written here now, and no longer on its shape.
+            self.cursor.writing = None;
+        }
         let before = self.session.revision();
         let written = Written {
             field,
@@ -2384,14 +2397,30 @@ fn editor_internal(
                     .into(),
                 );
             }
+            let words = s.written_words();
             s.pending.push(PendingEdit {
                 origin,
                 field,
                 value,
+                words,
             });
             w.set_dirty(true);
             w.set_can_undo(true);
         }
+    });
+    let weak = ui.as_weak();
+    let drafts = state.clone();
+    ui.on_drop_draft(move || {
+        let mut s = drafts.borrow_mut();
+        let Some(w) = weak.upgrade().filter(|_| s.pending.pop().is_some()) else {
+            return false;
+        };
+        w.set_error(Default::default());
+        let _ = s.sync(&w);
+        if !s.pending.is_empty() {
+            w.set_dirty(true);
+        }
+        true
     });
     let weak = ui.as_weak();
     let drafts = state.clone();

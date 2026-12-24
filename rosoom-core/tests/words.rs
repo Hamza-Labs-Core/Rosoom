@@ -182,3 +182,78 @@ fn the_indent_of_the_markup_stays_where_it_is() {
     assert_eq!(markup(&s), html.replace("two", "<b>two</b>"));
     assert_eq!(label(&s), "• One two");
 }
+
+#[test]
+fn a_line_through_the_words_stays_when_the_one_under_them_changes() {
+    let through = r#"<span style="text-decoration: line-through;">One two</span>"#;
+    let both = r#"<span style="text-decoration: underline line-through;">One two</span>"#;
+    // Some of the words.
+    let mut s = open(through, "");
+    assert!(retype(&mut s, "two", Retype::Underline(true)));
+    let now = markup(&s);
+    assert!(now.contains("<u>") && !now.contains("underline"), "{now}");
+    let node = &s.pages()[0].nodes[0];
+    assert!(!node.typeface_at(&(0..3)).unwrap().underline);
+    let spans = now.matches("<span").count();
+    assert_eq!(now.matches("line-through").count(), spans, "{now}");
+    let mut s = open(both, "");
+    assert!(retype(&mut s, "two", Retype::Underline(false)));
+    let now = markup(&s).to_owned();
+    assert!(now.contains("line-through;\">two</span>"), "{now}");
+    assert_eq!(now.matches("underline").count(), 1, "{now}");
+    // All of them.
+    for (html, on) in [(through, true), (both, false), (both, true)] {
+        let mut s = open(html, "");
+        let id = s.pages()[0].nodes[0].id;
+        s.retype_words(0, id, 0..0, &Retype::Underline(on)).unwrap();
+        assert!(markup(&s).contains("line-through"), "{}", markup(&s));
+        assert!(!markup(&s).contains("underline"), "{}", markup(&s));
+        let face = s.pages()[0].nodes[0].typeface_at(&(0..0)).unwrap();
+        assert_eq!(face.underline, on);
+    }
+    // A paragraph keeps its own.
+    let html = r#"<p style="text-decoration: underline line-through;">One two</p>"#;
+    let mut s = open(html, "");
+    assert!(retype(&mut s, "two", Retype::Underline(false)));
+    let now = markup(&s);
+    assert!(
+        now.starts_with(r#"<p style="text-decoration: line-through;">"#),
+        "{now}"
+    );
+    assert_eq!(now.matches("line-through").count(), 1, "{now}");
+}
+
+#[test]
+fn a_plain_label_with_bold_words_is_the_same_after_saving() {
+    for style in ["", "html=0;"] {
+        let xml = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" vertex="1" parent="1" value="5 &lt; 7 &amp;amp;&#10;رقم  8" style="{style}whiteSpace=wrap;"><mxGeometry x="100" y="100" width="240" height="120" as="geometry"/></mxCell></root></mxGraphModel>"#
+        );
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let text = "5 < 7 &amp;\nرقم  8";
+        assert_eq!(label(&s), text);
+        assert!(retype(&mut s, "7", Retype::Bold(true)));
+        assert_eq!(label(&s), text);
+        let saved = write_drawio(&s).unwrap();
+        assert!(
+            saved.contains("html=1") && !saved.contains("html=0"),
+            "{saved}"
+        );
+        let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+        let (a, b) = (&s.pages()[0].nodes[0], &again.pages()[0].nodes[0]);
+        assert_eq!((&a.label, &a.runs), (&b.label, &b.runs));
+        for words in ["5", "7", "رقم"] {
+            let range = find(&s, words);
+            assert_eq!(a.typeface_at(&range), b.typeface_at(&range), "{words}");
+        }
+        assert!(look(&again, "7").0 && !look(&again, "5").0);
+    }
+}
+
+#[test]
+fn a_turned_shape_holds_what_is_in_it() {
+    let s = open("One", "rotation=90;");
+    let n = &s.pages()[0].nodes[0];
+    // 240 by 120 around 220, 160, and upright now.
+    assert!(n.holds(220., 270.) && !n.holds(330., 160.));
+}

@@ -2,7 +2,9 @@
 //! Another look for a part of a label, as in draw.io's text panel. All other
 //! markup stays as it is.
 use super::rewrite::{Kind, kind};
-use super::{Changed, Part, Seen, attr, css, end_of_tag, fits, read_all, tag_parts, without};
+use super::{
+    Changed, Part, Seen, attr, css, end_of_tag, fits, lines_of, read_all, tag_parts, without,
+};
 use crate::TextBox;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -200,7 +202,12 @@ fn lowered(src: &str, part: Part) -> String {
         Part::Link => "",
     };
     let all = css(parts_of(src).1).filter(|(k, _)| k.eq_ignore_ascii_case(key));
-    let style: String = all.map(|(k, v)| format!("{k}: {v};")).collect();
+    let all = all.filter_map(|(k, v)| match part {
+        // A line through the words stays with the paragraph.
+        Part::Underline => lines_of(v).0.map(|v| format!("{k}: {v};")),
+        _ => Some(format!("{k}: {v};")),
+    });
+    let style: String = all.collect();
     // A quote of the other kind can be in the name of a font.
     let quote = if style.contains('"') { '\'' } else { '"' };
     format!("<span style={quote}{style}{quote}>")

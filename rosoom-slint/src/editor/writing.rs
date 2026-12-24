@@ -3,7 +3,7 @@
 //! will be, and a caret stands in it. What the panel says about letters is for
 //! the selected words.
 use super::*;
-use rosoom_core::edit::{LabelRows, Retype, Typeface};
+use rosoom_core::edit::{LabelRows, Typeface};
 use std::ops::Range;
 
 /// The label that is being written on its shape.
@@ -16,6 +16,9 @@ pub(super) struct Writing {
     /// The label as the text field has it. None before it is open.
     text: Option<String>,
 }
+
+/// A shape and the selected words in its label.
+pub(super) type Words = (u64, Range<usize>);
 
 /// Where the letters of the label are, for the caret and the pointer.
 pub(super) type Rows = Rc<RefCell<LabelRows>>;
@@ -44,13 +47,20 @@ fn follow(old: &str, new: &str, at: usize) -> usize {
 /// The address that someone wrote, as a link needs it.
 fn address(text: &str) -> Option<String> {
     let text = text.trim();
-    let whole = if text.contains("://") {
-        text.to_owned()
-    } else {
-        format!("https://{text}")
-    };
+    for scheme in ["https://", "http://"] {
+        let typed = text.get(..scheme.len());
+        if typed.is_some_and(|t| t.eq_ignore_ascii_case(scheme)) {
+            // One in the own network needs no dot.
+            let whole = format!("{scheme}{}", &text[scheme.len()..]);
+            return web_link(&whole).map(str::to_owned);
+        }
+    }
+    let host = text.split(['/', '?', '#']).next()?;
+    let (name, port) = host.split_once(':').unwrap_or((host, "80"));
+    let port = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
+    let whole = format!("https://{text}");
     web_link(&whole)
-        .filter(|_| text.contains('.') && !text.contains(char::is_whitespace))
+        .filter(|_| port && name.contains('.'))
         .map(str::to_owned)
 }
 
@@ -88,9 +98,8 @@ impl Editor {
         let group = page.nodes.iter().any(|n| n.id == hit && n.group);
         let part = || {
             let there = |n: &&DiagramNode| {
-                let b = n.seen_bounds();
                 !n.group
-                    && b.contains(p.0, p.1)
+                    && n.holds(p.0, p.1)
                     && page.group_root(n.id) == page.group_root(hit)
                     && !page.is_hidden(n)
             };
@@ -109,7 +118,7 @@ impl Editor {
     }
 
     /// The shape whose label is written, and the selected words in it.
-    pub(super) fn written_words(&self) -> Option<(u64, Range<usize>)> {
+    pub(super) fn written_words(&self) -> Option<Words> {
         let w = self.cursor.writing.as_ref()?;
         (!w.picked.is_empty()).then(|| (w.id, w.picked.clone()))
     }
@@ -121,10 +130,12 @@ impl Editor {
         node.typeface_at(&range)
     }
 
-    pub(super) fn retype_words(&mut self, change: &Retype) -> Option<Result<()>> {
-        let (id, range) = self.written_words()?;
-        let done = self.session.retype_words(self.page, id, range, change);
-        Some(done.map(|_| ()))
+    /// The shape whose `%name%` placeholders are drawn as they are written, so
+    /// that the caret stands where the letters are.
+    pub(super) fn raw_label(&self, page: usize) -> Option<u64> {
+        let id = self.cursor.writing.as_ref()?.id;
+        let there = page == self.page && self.cursor.nodes == [id];
+        (there && self.session.has_values(page, id)).then_some(id)
     }
 
     /// Bullets or numbers for the rows with the caret or the selected words,
@@ -281,6 +292,11 @@ pub(super) fn wire(
         to.unwrap_or_else(|| all.end(last, down)) as i32
     });
     let all = rows.clone();
+    words.on_beside(move |anchor, place, right, keep, _| {
+        let to = all.borrow().beside(at(anchor), at(place), right, keep);
+        to.map_or(-1, |to| to as i32)
+    });
+    let all = rows.clone();
     words.on_row_end(move |place, end, _| all.borrow().end(at(place), end) as i32);
     words.on_word(move |text, place| {
         let place = text.floor_char_boundary(at(place));
@@ -370,4 +386,37 @@ pub(super) fn wire(
         }
         true
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::address;
+
+    #[test]
+    fn only_web_addresses_become_links() {
+        for (typed, link) in [
+            ("example.com", "https://example.com"),
+            ("example.com:8080/a", "https://example.com:8080/a"),
+            ("example.com/?u=http://x", "https://example.com/?u=http://x"),
+            ("http://localhost:3000", "http://localhost:3000"),
+            (" HTTP://intranet/page ", "http://intranet/page"),
+            ("https://مثال.example/صفحة", "https://مثال.example/صفحة"),
+        ] {
+            assert_eq!(address(typed).as_deref(), Some(link), "{typed}");
+        }
+        for typed in [
+            "",
+            "plan",
+            "https://",
+            "example.com and more",
+            "http://a b",
+            "javascript:alert(1.2)",
+            "file:///etc/hosts.txt",
+            "ftp://example.com",
+            "mailto:someone@example.com",
+            "https://example.com@other.example",
+        ] {
+            assert_eq!(address(typed), None, "{typed}");
+        }
+    }
 }

@@ -46,6 +46,18 @@ impl Row {
         there.or_else(near).map_or(0., |c| c.x)
     }
 
+    /// The places in the text, each where its caret is drawn.
+    fn places(&self) -> impl Iterator<Item = (usize, f32)> {
+        let all = self
+            .line
+            .carets
+            .iter()
+            .map(move |c| (self.from + c.byte, c.x));
+        all.filter(move |(at, x)| {
+            self.text.start <= *at && *at <= self.text.end && self.x(*at) == *x
+        })
+    }
+
     fn bottom(&self) -> f32 {
         self.top + self.height
     }
@@ -113,6 +125,51 @@ impl LabelRows {
         let row = &self.rows[i];
         let to = if down { i + 1 } else { i.checked_sub(1)? };
         Some(self.at(self.rows.get(to)?, row.left + row.x(at)))
+    }
+
+    /// Where the left or the right arrow brings the caret: to the side it points
+    /// to, whatever the language. `anchor` is the other end of the selection,
+    /// which goes unless it is to be kept. None when nothing is drawn.
+    pub fn beside(&self, anchor: usize, at: usize, right: bool, keep: bool) -> Option<usize> {
+        let drawn = self.rows.iter().find(|r| !r.line.carets.is_empty())?;
+        let i = self.row_of(at)?;
+        let row = &self.rows[i];
+        let rtl = if row.line.carets.is_empty() {
+            drawn.line.rtl
+        } else {
+            row.line.rtl
+        };
+        if !keep && anchor != at {
+            // To that end of the selection.
+            let (from, to) = (anchor.min(at), anchor.max(at));
+            let same = self.row_of(from) == self.row_of(to);
+            let onward = if same { row.x(to) > row.x(from) } else { !rtl };
+            return Some(if onward == right { to } else { from });
+        }
+        let x = row.x(at);
+        let away = |p: f32| if right { p - x } else { x - p };
+        let next = row
+            .places()
+            .filter(|(to, p)| away(*p) > 0.01 && self.row_of(*to) == Some(i))
+            .min_by(|a, b| {
+                let nearer = away(a.1).total_cmp(&away(b.1));
+                nearer.then(a.0.abs_diff(at).cmp(&b.0.abs_diff(at)))
+            });
+        if let Some((to, _)) = next {
+            return Some(to);
+        }
+        // On to the next row, or back to the one before.
+        let to = if right != rtl {
+            self.rows.get(i + 1).map(|r| r.text.start)
+        } else {
+            let before = i.checked_sub(1).map(|i| &self.rows[i]);
+            before.map(|r| {
+                let inside = r.places().map(|(to, _)| to);
+                let last = inside.filter(|to| *to < row.text.start).max();
+                last.unwrap_or(r.text.start)
+            })
+        };
+        Some(to.unwrap_or(at))
     }
 
     /// The start or the end of the row.

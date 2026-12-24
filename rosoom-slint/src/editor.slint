@@ -536,6 +536,9 @@ export global LabelText {
     pure callback hit(float,float,int) -> int;
     /// The place in the row below or above.
     pure callback step(int,bool,int) -> int;
+    /// Where the left or the right arrow goes from the caret, which is the
+    /// second place: to that side, whatever the language. -1: as usual.
+    pure callback beside(int,int,bool,bool,int) -> int;
     /// The end or the start of the row.
     pure callback row-end(int,bool,int) -> int;
     /// The word at a place.
@@ -642,6 +645,12 @@ component ShapeText inherits Rectangle {
             if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
             if e.text == Key.UpArrow || e.text == Key.DownArrow {
                 self.go(LabelText.step(self.cursor-position-byte-offset,e.text == Key.DownArrow,root.version),e.modifiers.shift);
+                return accept;
+            }
+            if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                let to = LabelText.beside(self.anchor-position-byte-offset,self.cursor-position-byte-offset,e.text == Key.RightArrow,e.modifiers.shift,root.version);
+                if to < 0 { return reject; }
+                self.go(to,e.modifiers.shift);
                 return accept;
             }
             if e.text == Key.Home || e.text == Key.End {
@@ -1094,6 +1103,8 @@ export component EditorWindow inherits Window {
     out property <float> grid-spacing: 20;
     callback stage-edit(Field,string);
     callback flush() -> bool;
+    /// Forget what was typed in a field of the inspector and not yet applied.
+    callback drop-draft() -> bool;
     in-out property <bool> dirty;
     in property <bool> can-undo;
     in property <bool> can-redo;
@@ -1922,6 +1933,11 @@ export component EditorWindow inherits Window {
                         else if e.text == Key.End { root.font-row = last; }
                         return accept;
                     }
+                    // A field of the inspector goes back to what it was.
+                    if e.text == Key.Escape && !root.confirm-close && !root.dialog-open && root.inspector-shown && inspector.has-inline-focus && root.drop-draft() {
+                        if root.text-open { root.back-to-words(); } else { self.focus(); }
+                        return accept;
+                    }
                     if root.text-open && !root.confirm-close && !root.dialog-open {
                         if e.text == Key.Escape {
                             if root.address-open { root.address-open = false; root.back-to-words(); }
@@ -2560,7 +2576,8 @@ export component EditorWindow inherits Window {
                                         root.pointer(Gesture.hover,self.px,self.py,e.modifiers.shift);
                                     }
                                     if e.kind == PointerEventKind.down && self.button == PointerEventButton.other {
-                                        keys.focus();
+                                        // Moving the page leaves the keys with the label.
+                                        if !root.text-open || e.button == PointerEventButton.left { keys.focus(); }
                                         if e.button == PointerEventButton.middle || e.button == PointerEventButton.right {
                                             self.button = e.button;
                                             self.moved-far=false;
@@ -2586,6 +2603,7 @@ export component EditorWindow inherits Window {
                                         } else if self.button == PointerEventButton.left {
                                             root.pointer(Gesture.up,self.px,self.py,e.modifiers.shift);
                                         } else if self.button == PointerEventButton.right && !self.moved-far {
+                                            keys.focus();
                                             self.remember();
                                             root.duplicate-drag=false;
                                             if !root.connecting {

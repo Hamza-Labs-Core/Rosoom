@@ -814,6 +814,20 @@ pub(crate) enum Part {
     Link,
 }
 
+/// A `text-decoration` as two: the line under the words, and those through and
+/// over them. Each keeps its color and the like.
+fn lines_of(value: &str) -> (Option<String>, Option<String>) {
+    let is = |word: &str, line: &str| word.eq_ignore_ascii_case(line);
+    let under = |w: &str| is(w, "underline");
+    let other = |w: &str| is(w, "line-through") || is(w, "overline");
+    let only = |mine: &dyn Fn(&str) -> bool, not: &dyn Fn(&str) -> bool| {
+        let words = || value.split_whitespace();
+        let kept: Vec<_> = words().filter(|w| !not(w)).collect();
+        words().any(mine).then(|| kept.join(" "))
+    };
+    (only(&under, &other), only(&other, &under))
+}
+
 /// The markup without one kind of formatting, or None when it has none of it.
 /// Everything else stays byte for byte. A `<b>` becomes a `<span>`, so that
 /// its attributes and its end still fit.
@@ -862,13 +876,24 @@ pub(crate) fn without(html: &str, part: Part) -> Option<String> {
             cuts.push((from..to, String::new()));
         }
         if let Some(style) = attr(attrs, "style") {
-            let other = |d: &&str| {
-                d.split_once(':')
-                    .is_none_or(|(k, _)| !k.trim().eq_ignore_ascii_case(css))
+            let left = |d: &str| {
+                let own = d.split_once(':');
+                match own.filter(|(k, _)| k.trim().eq_ignore_ascii_case(css)) {
+                    Some((k, v)) if part == Part::Underline => {
+                        let (under, others) = lines_of(v);
+                        if under.is_none() {
+                            return Some(d.to_owned());
+                        }
+                        others.map(|v| format!("{k}: {v}"))
+                    }
+                    Some(_) => None,
+                    None => Some(d.to_owned()),
+                }
             };
-            if !style.split(';').all(|d| other(&d)) {
-                let kept: Vec<_> = style.split(';').filter(other).collect();
-                cuts.push((at(style)..at(style) + style.len(), kept.join(";")));
+            let kept: Vec<_> = style.split(';').filter_map(left).collect();
+            let kept = kept.join(";");
+            if kept != style {
+                cuts.push((at(style)..at(style) + style.len(), kept));
             }
         }
     }

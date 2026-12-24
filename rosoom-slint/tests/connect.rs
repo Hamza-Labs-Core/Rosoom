@@ -1550,3 +1550,175 @@ fn side_arrows_leave_the_handles_free() {
         }
     }
 }
+
+/// One shape at 200, 200 with this label, in a window with room for all of the
+/// inspector.
+fn labeled(value: &str, style: &str) -> Hand {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" value="{value}" style="{style}" vertex="1" parent="1"><mxGeometry x="200" y="200" width="200" height="120" as="geometry"/></mxCell></root></mxGraphModel>"#
+    );
+    let name = format!("rosoom-labeled-{}-{n}.drawio", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    std::fs::remove_file(&path).unwrap();
+    h.0.window().set_size(LogicalSize::new(1360., 1400.));
+    h
+}
+
+/// A click in a field of the inspector.
+fn click_field(h: &Hand, label: &str) {
+    let mut all = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&h.0, label);
+    // The caret in the drawing has the same name, and no width.
+    let field = all.find(|e| e.size().width > 10.).expect(label);
+    let (p, s) = (field.absolute_position(), field.size());
+    let position = LogicalPosition::new(p.x + s.width / 2., p.y + s.height / 2.);
+    let button = LEFT;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        h.0.window().dispatch_event(event);
+    }
+}
+
+fn hold(h: &Hand, held: Key, key: impl Into<SharedString>) {
+    let held = SharedString::from(held);
+    h.down(held.clone());
+    h.key(key);
+    h.up(held);
+}
+
+#[test]
+fn the_inspector_takes_the_label_over_from_the_shape() {
+    for (value, style, field, after) in [
+        ("Old", "html=1;", "Shape label", "Oldxy"),
+        (
+            "Old&#10;more",
+            "html=0;fontStyle=1;rosoomTitle=1;",
+            "Subtitle",
+            "Old\nmorexy",
+        ),
+        (
+            "Old&#10;more",
+            "html=0;fontStyle=1;rosoomTitle=1;",
+            "Shape label",
+            "Oldxy\nmore",
+        ),
+    ] {
+        let h = labeled(value, style);
+        h.double(300., 260.);
+        assert!(h.0.get_text_open());
+        click_field(&h, field);
+        h.key(Key::End);
+        h.keys("xy");
+        assert_eq!(h.0.get_selection().label, after, "{field}");
+        assert!(!h.0.get_text_open());
+        h.0.invoke_command(Command::Undo);
+        let label = value.replace("&#10;", "\n");
+        assert_eq!(h.0.get_selection().label, label, "one step to undo");
+    }
+}
+
+#[test]
+fn a_text_size_is_for_the_words_it_was_typed_for() {
+    let state = |h: &Hand| {
+        let doc = h.saved();
+        let n = &doc.pages()[0].nodes[0];
+        let html = n.html_label.as_deref().unwrap_or_default().to_owned();
+        (n.font_size, n.font_family.clone(), n.text_color, html)
+    };
+    let start = || {
+        let h = labeled("Big news", "html=1;");
+        h.double(300., 260.);
+        h.key(Key::End);
+        for _ in 0..4 {
+            hold(&h, Key::Shift, Key::LeftArrow);
+        }
+        h
+    };
+    let sized = |h: &Hand| {
+        click_field(h, "Text size");
+        hold(h, Key::Control, "a");
+        h.keys("40");
+    };
+    // A click on the empty page, and one in the words.
+    for (x, y) in [(700., 600.), (300., 260.)] {
+        let h = start();
+        let before = state(&h);
+        sized(&h);
+        h.click(x, y);
+        let after = state(&h);
+        assert_eq!(after.0, before.0);
+        assert!(
+            after.3.starts_with("Big ") && after.3.contains("40px"),
+            "{after:?}"
+        );
+    }
+    // Escape leaves it as it was, and the keys go on with the words.
+    let h = start();
+    let before = state(&h);
+    sized(&h);
+    h.key(Key::Escape);
+    assert_eq!(state(&h), before);
+    assert!(h.0.get_text_open());
+    h.keys("day");
+    assert_eq!(h.0.get_selection().label, "Big day");
+    h.click(700., 600.);
+    assert_eq!(state(&h).0, before.0);
+    // A font and a color count at once.
+    let h = start();
+    h.0.invoke_edit(Field::Font, "Courier New".into());
+    h.0.invoke_paint(Field::Ink, slint::Color::from_rgb_u8(200, 10, 20));
+    let after = state(&h);
+    assert_eq!((&after.1, after.2), (&before.1, before.2));
+    assert!(
+        after.3.contains("Courier New") && after.3.contains("#c80a14"),
+        "{after:?}"
+    );
+}
+
+#[test]
+fn the_keys_stay_with_the_label_while_the_page_is_moved() {
+    let h = labeled("Old", "html=1;");
+    h.double(300., 260.);
+    let button = PointerEventButton::Middle;
+    let (from, to) = (h.at(600., 500.), h.at(640., 530.));
+    for event in [
+        WindowEvent::PointerMoved { position: from },
+        WindowEvent::PointerPressed {
+            position: from,
+            button,
+        },
+        WindowEvent::PointerMoved { position: to },
+        WindowEvent::PointerReleased {
+            position: to,
+            button,
+        },
+    ] {
+        h.0.window().dispatch_event(event);
+    }
+    assert!(h.0.get_pan_x() != 0.);
+    h.keys("New");
+    assert_eq!(h.0.get_selection().label, "New");
+}
+
+#[test]
+fn the_arrows_go_to_their_side_in_an_arabic_label() {
+    let h = labeled("Old", "html=1;textDirection=rtl;");
+    h.double(300., 260.);
+    h.keys("بحر");
+    h.key(Key::Home);
+    h.keys("م");
+    // Over one letter, to the left.
+    h.key(Key::LeftArrow);
+    h.keys("و");
+    assert_eq!(h.0.get_selection().label, "مبوحر");
+    h.key(Key::RightArrow);
+    h.key(Key::RightArrow);
+    h.keys("ا");
+    assert_eq!(h.0.get_selection().label, "مابوحر");
+}

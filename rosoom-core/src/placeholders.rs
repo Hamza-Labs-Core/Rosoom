@@ -102,6 +102,10 @@ impl Fields {
         Some(fields)
     }
 
+    pub(crate) fn has(&self, key: &str) -> bool {
+        self.labels.contains_key(key)
+    }
+
     /// The label with its values, or `None` when it stays as it is.
     pub(crate) fn fill(&self, key: &str, label: &str, page: &Page) -> Option<String> {
         let id = self.labels.get(key)?;
