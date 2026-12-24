@@ -224,6 +224,12 @@ impl Editor {
             | Command::Hide
             | Command::ShowHidden
             | Command::Fold => return self.state_command(cmd),
+            Command::CopyStyle
+            | Command::PasteStyle
+            | Command::DefaultStyle
+            | Command::ResetDefault
+            | Command::ClearStyle
+            | Command::EditStyle => return self.style_command(ui, cmd),
             _ => return self.command(cmd),
         };
         self.cursor = Cursor {

@@ -22,7 +22,7 @@ export struct ShapeTile { key:string, label:string, art:image, top:int, col:int 
 export struct CloudTile { label:string, hint:string, art:image, top:int, col:int }
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
-export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, lock, unlock-all, hide, show-hidden, fold }
+export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, default-style, reset-default, clear-style, edit-style }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
 export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
@@ -71,6 +71,8 @@ export struct Selection {
     table:int, sideways:bool, writable:bool, placed:bool, has-table:bool, can-add-row:bool, can-remove-row:bool, can-raise-row:bool, can-lower-row:bool,
     // Bullets or numbers, and a link, at the caret of the label.
     can-list:bool, bullets:bool, numbers:bool, can-link:bool, linked:bool,
+    // Its look can be copied, and edited as text.
+    can-copy-style:bool, can-edit-style:bool,
     letters:bool, font:string, text-size:string, bold:bool, italic:bool, underline:bool, aligns:bool, text-align:int, text-anchor:int
 }
 
@@ -115,6 +117,8 @@ component Inspector inherits Rectangle {
     in property <bool> waiting;
     in property <bool> has-hidden;
     in property <bool> has-locked;
+    in property <bool> style-copied;
+    in property <bool> has-default-style;
     /// The list of arrowheads that is open: 1 for the start, 2 for the end.
     in property <int> heads-open;
     in property <bool> fonts-open;
@@ -477,6 +481,22 @@ component Inspector inherits Rectangle {
                 }
                 start-size-entry := Entry { label: Tokens.rtl ? "حجم رأس البداية" : "Start size"; value: root.item.start-size; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.start-size,v); } } commit => { return !root.frozen ? root.commit() : false; } }
                 end-size-entry := Entry { label: Tokens.rtl ? "حجم رأس النهاية" : "End size"; value: root.item.end-size; enabled: root.item.edge && !root.frozen; read-only: root.frozen; submit(v) => { if !root.frozen { root.stage-edit(Field.end-size,v); } } commit => { return !root.frozen ? root.commit() : false; } }
+                }
+            }
+            Rule {}
+            VerticalLayout {
+                padding: 12px; spacing: 8px;
+                Caption { text: Tokens.rtl ? "النمط" : "Style"; accessible-role: none; }
+                Rectangle {
+                    height: 28px;
+                    for kind[i] in [Command.copy-style,Command.paste-style,Command.clear-style,Command.default-style,Command.reset-default,Command.edit-style]: IconButton {
+                        x: Tokens.rtl ? parent.width - 28px - i * 32px : i * 32px; size: 28px;
+                        enabled: !root.waiting && [root.item.can-copy-style,root.style-copied,true,root.item.can-copy-style,root.has-default-style,root.item.can-edit-style][i];
+                        icon: [DiagramIcons.style-copy,DiagramIcons.style-paste,DiagramIcons.style-clear,DiagramIcons.style-default,DiagramIcons.style-reset,DiagramIcons.style-text][i];
+                        text: Tokens.rtl ? ["نسخ النمط","لصق النمط","مسح التنسيق","جعله النمط الافتراضي","إلغاء النمط الافتراضي","تحرير النمط"][i]
+                            : ["Copy style","Paste style","Clear formatting","Set as default style","Clear default style","Edit style"][i];
+                        clicked => { root.command(kind); }
+                    }
                 }
             }
         }
@@ -952,8 +972,28 @@ export component EditorWindow inherits Window {
         root.focus-editor();
         if edit { root.edit-locked(); }
     }
-    /// A question with two buttons is open over the drawing.
-    out property <bool> asking: root.link-prompt != "" || root.unlocking;
+    /// A style was copied and can be pasted.
+    in property <bool> style-copied;
+    /// Where the pressed key is: "c", "v" or "d", as on an English keyboard. With
+    /// Shift these type brackets in Arabic, which other keyboards have elsewhere.
+    in property <string> key-place;
+    /// New shapes or connectors get a style that someone has set.
+    in property <bool> has-default-style;
+    /// The style of the selected shape or connector is open as text.
+    in-out property <bool> style-open;
+    in-out property <string> style-text;
+    in-out property <string> style-problem;
+    callback apply-style(string) -> bool;
+    function close-style() {
+        root.style-open = false;
+        root.style-problem = "";
+        root.focus-editor();
+    }
+    function use-style() {
+        if root.apply-style(root.style-text) { root.close-style(); }
+    }
+    /// A question or a text is open over the drawing.
+    out property <bool> asking: root.link-prompt != "" || root.unlocking || root.style-open;
     pure callback link-at(float,float) -> string;
     callback open-link(string);
     /// A diagram dropped on the window, until it is opened.
@@ -962,7 +1002,7 @@ export component EditorWindow inherits Window {
     public function open-dropped(path:string) { root.ask-open(path); }
     /// Nothing is in front of the drawing that a dropped file would change.
     public pure function takes-files() -> bool {
-        return !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && root.provider < 0 && root.link-prompt == "" && root.save-warning == "";
+        return !PrintState.open && !root.design-open && !root.templates-open && !root.dialog-open && !root.confirm-close && root.provider < 0 && root.link-prompt == "" && !root.style-open && root.save-warning == "";
     }
     // Pictures to insert, by their files.
     callback pick-picture();
@@ -1009,7 +1049,7 @@ export component EditorWindow inherits Window {
         root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
-        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.writing = 0;
+        root.confirm-close = false; root.opening = false; root.link-prompt = ""; root.unlocking = false; root.style-open = false; root.style-problem = ""; root.writing = 0;
         actions-menu.close(); root.duplicate-drag = false;
         root.paste-x = root.doc-width / 2; root.paste-y = root.doc-height / 2;
         root.fit();
@@ -1204,10 +1244,10 @@ export component EditorWindow inherits Window {
     private property <length> menu-x;
     private property <length> menu-y;
     private property <int> menu-row;
-    private property <[Command]> actions: [Command.copy,Command.cut,Command.paste,Command.duplicate,Command.group,Command.ungroup,Command.select-all,Command.lock,Command.hide,Command.fold,Command.remove];
-    private property <[string]> captions: root.rtl ? ["نسخ","قص","لصق","تكرار","تجميع","فك التجميع","تحديد الكل",root.selection.locked > 0 ? "إلغاء القفل" : "قفل","إخفاء",root.selection.folded ? "توسيع" : "طي","حذف"]
-        : ["Copy","Cut","Paste","Duplicate","Group","Ungroup","Select all",root.selection.locked > 0 ? "Unlock" : "Lock","Hide",root.selection.folded ? "Unfold" : "Fold","Delete"];
-    private property <[string]> shortcuts: ["Ctrl+C","Ctrl+X","Ctrl+V","Ctrl+D","Ctrl+G","Ctrl+Shift+G","Ctrl+A","Ctrl+Shift+L","",root.selection.folded ? "Ctrl+End" : "Ctrl+Home","Delete"];
+    private property <[Command]> actions: [Command.copy,Command.cut,Command.paste,Command.duplicate,Command.group,Command.ungroup,Command.select-all,Command.lock,Command.hide,Command.fold,Command.copy-style,Command.paste-style,Command.remove];
+    private property <[string]> captions: root.rtl ? ["نسخ","قص","لصق","تكرار","تجميع","فك التجميع","تحديد الكل",root.selection.locked > 0 ? "إلغاء القفل" : "قفل","إخفاء",root.selection.folded ? "توسيع" : "طي","نسخ النمط","لصق النمط","حذف"]
+        : ["Copy","Cut","Paste","Duplicate","Group","Ungroup","Select all",root.selection.locked > 0 ? "Unlock" : "Lock","Hide",root.selection.folded ? "Unfold" : "Fold","Copy style","Paste style","Delete"];
+    private property <[string]> shortcuts: ["Ctrl+C","Ctrl+X","Ctrl+V","Ctrl+D","Ctrl+G","Ctrl+Shift+G","Ctrl+A","Ctrl+Shift+L","",root.selection.folded ? "Ctrl+End" : "Ctrl+Home","Ctrl+Shift+C","Ctrl+Shift+V","Delete"];
     callback can-paste() -> bool;
     private property <bool> paste-ready;
     public pure function action-enabled(i:int) -> bool {
@@ -1217,6 +1257,8 @@ export component EditorWindow inherits Window {
         if i == 6 { return root.nodes > 0; }
         if i == 7 && root.selection.locked > 0 { return true; }
         if i == 9 { return root.selection.can-fold; }
+        if i == 10 { return root.selection.can-copy-style; }
+        if i == 11 && !root.style-copied { return false; }
         return root.selection.node || root.selection.edge;
     }
     function show-actions(x:length,y:length) {
@@ -1224,7 +1266,7 @@ export component EditorWindow inherits Window {
         root.paste-ready=root.can-paste();
         root.menu-row = root.action-enabled(0) ? 0 : root.selection.locked > 0 ? 7 : root.paste-ready ? 2 : 6;
         root.menu-x = clamp(x,0px,max(0px,stage.width - 218px));
-        root.menu-y = clamp(y,0px,max(0px,stage.height - 368px));
+        root.menu-y = clamp(y,0px,max(0px,stage.height - 432px));
         actions-menu.show();
     }
     function choose-action(i:int) {
@@ -1600,6 +1642,12 @@ export component EditorWindow inherits Window {
         { id: 86, ar: "إخفاء", en: "Hide", keys: "" },
         { id: 87, ar: "إظهار الأشكال المخفية", en: "Show hidden shapes", keys: "" },
         { id: 88, ar: root.selection.folded ? "توسيع" : "طي", en: root.selection.folded ? "Unfold" : "Fold", keys: root.selection.folded ? "Ctrl+End" : "Ctrl+Home" },
+        { id: 89, ar: "نسخ النمط", en: "Copy style", keys: "Ctrl+Shift+C" },
+        { id: 90, ar: "لصق النمط", en: "Paste style", keys: "Ctrl+Shift+V" },
+        { id: 91, ar: "جعله النمط الافتراضي", en: "Set as default style", keys: "Ctrl+Shift+D" },
+        { id: 92, ar: "إلغاء النمط الافتراضي", en: "Clear default style", keys: "Ctrl+Shift+R" },
+        { id: 93, ar: "مسح التنسيق", en: "Clear formatting", keys: "" },
+        { id: 94, ar: "تحرير النمط", en: "Edit style", keys: "Ctrl+E" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
         { id: 48, ar: root.page-white ? "صفحة داكنة" : "صفحة بيضاء", en: root.page-white ? "Dark page" : "White page", keys: "Ctrl+Shift+9" },
         { id: 33, ar: "Switch to English", en: "التبديل إلى العربية", keys: "" },
@@ -1681,6 +1729,12 @@ export component EditorWindow inherits Window {
         else if id == 86 { if root.action-enabled(8) { root.command(Command.hide); } }
         else if id == 87 { if root.has-hidden { root.command(Command.show-hidden); } }
         else if id == 88 { if root.selection.can-fold { root.command(Command.fold); } }
+        else if id == 89 { if root.action-enabled(10) { root.command(Command.copy-style); } }
+        else if id == 90 { if root.action-enabled(11) { root.command(Command.paste-style); } }
+        else if id == 91 { if root.selection.can-copy-style { root.command(Command.default-style); } }
+        else if id == 92 { if root.has-default-style { root.command(Command.reset-default); } }
+        else if id == 93 { if root.selection.node || root.selection.edge { root.command(Command.clear-style); } }
+        else if id == 94 { if root.selection.can-edit-style { root.command(Command.edit-style); } }
         else if id >= 50 && id <= 55 {
             if root.selection.edge { root.command([Command.route-straight,Command.route-angled,Command.route-curved,Command.route-rounded,Command.route-jumps,Command.route-reset][id - 50]); }
         }
@@ -1798,6 +1852,14 @@ export component EditorWindow inherits Window {
             focus-on-click: false;
             capture-key-pressed(e) => {
                 if root.update-installing || PrintState.open {
+                    return reject;
+                }
+                if root.style-open {
+                    if e.text == Key.Escape {root.close-style(); return accept;}
+                    if e.text == Key.Return && e.modifiers.control {
+                        root.use-style();
+                        return accept;
+                    }
                     return reject;
                 }
                 if root.asking {
@@ -2059,6 +2121,13 @@ export component EditorWindow inherits Window {
                             }
                             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && root.selection.can-fold && e.text == (root.selection.folded ? Key.End : Key.Home) { root.palette-run(88); return accept; }
                             if e.modifiers.control && !e.modifiers.alt && e.modifiers.shift && (e.text == "l" || e.text == "L" || e.text == "م" || e.text == "/") { root.palette-run(84); return accept; }
+                            if e.modifiers.control && !e.modifiers.alt && e.modifiers.shift {
+                                if e.text == "c" || e.text == "C" || e.text == "ؤ" || (e.text == "}" && root.key-place == "c") { root.palette-run(89); return accept; }
+                                if e.text == "v" || e.text == "V" || e.text == "ر" || (e.text == "{" && root.key-place == "v") { root.palette-run(90); return accept; }
+                                if e.text == "d" || e.text == "D" || e.text == "ي" || (e.text == "]" && root.key-place == "d") { root.palette-run(91); return accept; }
+                                if e.text == "r" || e.text == "R" || e.text == "ق" || e.text == "ٌ" { root.palette-run(92); return accept; }
+                            }
+                            if e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "e" || e.text == "E" || e.text == "ث") { root.palette-run(94); return accept; }
                             if e.modifiers.control && e.text == Key.Return && root.selection.can-add-row { root.command(Command.row-add); return accept; }
                             if e.modifiers.control || e.modifiers.meta {
                                 if e.text == "c" || e.text == "C" || e.text == "ؤ" { root.command(Command.copy);return accept; }
@@ -2417,7 +2486,7 @@ export component EditorWindow inherits Window {
                             width: root.end-size;
                             clip: true;
                             x: root.rtl ? 0px : parent.width - self.width;
-                            waiting: root.update-installing || !root.inspector-shown; has-hidden: root.has-hidden; has-locked: root.has-locked;
+                            waiting: root.update-installing || !root.inspector-shown; has-hidden: root.has-hidden; has-locked: root.has-locked; style-copied: root.style-copied; has-default-style: root.has-default-style;
                             item: root.selection; count:root.boxes.length; heads-open: root.heads-open; fonts-open: root.fonts-open; cropping: root.cropping;
                             frozen: root.update-installing || !root.inspector-shown || root.selection.kind == 7;
                             edit(f,v) => { root.edit(f,v); }
@@ -2624,7 +2693,7 @@ export component EditorWindow inherits Window {
                                 border-color:Tokens.accent-ink; border-width:1px; background:Tokens.accent.with-alpha(0.14);
                             }
                             actions-menu := PopupWindow {
-                                x:root.menu-x; y:root.menu-y; width:218px; height:368px;
+                                x:root.menu-x; y:root.menu-y; width:218px; height:432px;
                                 close-policy:close-on-click-outside;
                                 Rectangle { background:Tokens.popover; border-radius:8px; border-color:Tokens.border-strong; border-width:1px; }
                                 action-keys := FocusScope {
@@ -2666,7 +2735,7 @@ export component EditorWindow inherits Window {
                                     }
                                     if e.kind == PointerEventKind.down && self.button == PointerEventButton.other {
                                         // Moving the page leaves the keys with the label.
-                                        if !root.text-open || e.button == PointerEventButton.left { keys.focus(); }
+                                        if e.button == PointerEventButton.left || (!root.text-open && !(root.inspector-shown && (root.writing == 1 || root.writing == 2))) { keys.focus(); }
                                         if e.button == PointerEventButton.middle || e.button == PointerEventButton.right {
                                             self.button = e.button;
                                             self.moved-far=false;
@@ -3151,6 +3220,43 @@ export component EditorWindow inherits Window {
                             IconButton { icon: EditIcons.delete; destructive: true; enabled: !root.update-installing; text: root.rtl ? "تجاهل التغييرات" : "Discard changes"; clicked => { root.discard(); } }
                             Tool { primary: !root.asking-update; label: root.asking-update ? (root.rtl ? "إلغاء التحديث" : "Cancel update") : root.rtl ? "متابعة التحرير" : "Keep editing"; clicked => { root.confirm-close = false; root.focus-editor(); } }
                             if root.asking-update: Tool { primary: true; label: root.rtl ? "حفظ" : "Save"; clicked => { root.confirm-close = false; root.quick-save(false); } }
+                        }
+                    }
+                }
+            }
+            if root.style-open: Rectangle {
+                init => {
+                    // Slint's own text field follows the computer unless told.
+                    Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+                    style-field.focus();
+                }
+                background:Tokens.scrim;
+                TouchArea {}
+                Rectangle {
+                    width:min(560px,parent.width - 24px); height:min(340px,parent.height - 24px);
+                    accessible-role:groupbox; accessible-label:style-title.text;
+                    x:(parent.width - self.width)/2; y:(parent.height - self.height)/2;
+                    background:Tokens.popover; border-radius:10px; border-width:1px; border-color:Tokens.border-control;
+                    VerticalLayout {
+                        padding:16px; spacing:12px;
+                        style-title := Text { font-size:13.5px; font-weight:600; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left;
+                            text:root.rtl ? "تحرير النمط" : "Edit style"; }
+                        Text { font-size:12.5px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
+                            text:root.rtl ? "هذا هو النمط كما يكتبه draw.io. افصل بين الأجزاء بفاصلة منقوطة (;)." : "This is the style as draw.io writes it. Separate the parts with semicolons (;)."; }
+                        style-field := TextEdit {
+                            accessible-label:style-title.text;
+                            text <=> root.style-text;
+                            // It is code: from the left in Arabic too.
+                            wrap:char-wrap; font-size:12.5px; vertical-stretch:1; horizontal-alignment:left;
+                            read-only:root.update-installing;
+                        }
+                        // It keeps its height, so the field does not jump.
+                        Text { font-size:12.5px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap; min-height:18px;
+                            text:root.style-problem; accessible-role:AccessibleRole.text; accessible-label:root.style-problem; accessible-live-region:AccessibleLiveness.assertive; }
+                        HorizontalLayout {
+                            alignment:root.rtl ? start : end; spacing:8px;
+                            Tool { ghost:true; label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-style();} }
+                            Tool { primary:true; enabled:!root.update-installing; label:root.rtl ? "تطبيق" : "Apply"; clicked => {root.use-style();} }
                         }
                     }
                 }

@@ -1052,6 +1052,7 @@ impl DiagramPage {
             curved,
             rounded: orthogonal.then_some(true),
             auto_route: orthogonal,
+            extra: None,
             locked: false,
             state: CellState::default(),
         }
@@ -1210,6 +1211,8 @@ impl DiagramSession {
             n.text_color = m.text_color;
             n.font_size = m.font_size;
             n.font_family = m.font_family;
+        } else {
+            self.dress_last(page);
         }
         let before = self.revision;
         let edge = match self.connect(

@@ -43,6 +43,7 @@ mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
 mod state;
+mod style;
 mod table;
 #[path = "templates.rs"]
 mod templates;
@@ -826,6 +827,7 @@ impl Editor {
         self.table_selection(&mut selection);
         self.pool_selection(&mut selection);
         self.state_selection(&mut selection);
+        self.style_selection(ui, &mut selection);
         ui.set_has_hidden(page.hidden_cells() > 0);
         ui.set_has_locked(page.has_locked());
         selection.has_table = selection.table > 0 || page.has_table(&selected);
@@ -1044,7 +1046,9 @@ impl Editor {
         } else {
             ""
         };
-        let id = self.session.insert_node(self.page, layer, kind, b, label)?;
+        let id = self
+            .session
+            .insert_shape(self.page, layer, kind, b, label)?;
         self.cursor = Cursor {
             nodes: vec![id],
             ..Default::default()
@@ -2414,6 +2418,7 @@ fn editor_internal(
                     }
                     w.set_dialog_open(false);
                     w.set_link_prompt(Default::default());
+                    w.set_style_open(false);
                     w.set_opening(false);
                     w.set_save_warning(Default::default());
                     w.invoke_focus_editor();
@@ -2736,6 +2741,22 @@ fn editor_internal(
                     );
                 }
             }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing = installing.clone();
+        ui.on_apply_style(move |text| {
+            let Some(w) = weak.upgrade() else {
+                return false;
+            };
+            if is_frozen(&installing, &w) {
+                return false;
+            }
+            let done = state.borrow_mut().apply_style(&w, &text);
+            w.set_style_problem(done.as_ref().err().cloned().unwrap_or_default().into());
+            done.is_ok()
         });
     }
     templates::wire(&ui, state.clone());

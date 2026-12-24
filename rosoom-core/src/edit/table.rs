@@ -129,6 +129,11 @@ fn is_cell(n: &DiagramNode) -> bool {
     style_value(&n.source_style, "shape") == Some("partialRectangle")
 }
 
+/// A row or a cell, which has no colour of its own at first.
+pub(super) fn is_part(n: &DiagramNode) -> bool {
+    is_row(n) || is_cell(n)
+}
+
 /// Lines meet the rows of a list only at the sides.
 fn sideways(n: &DiagramNode) -> bool {
     style_value(&n.source_style, "portConstraint") == Some("eastwest")
