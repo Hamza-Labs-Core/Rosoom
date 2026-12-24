@@ -902,7 +902,11 @@ impl UpdateHost for EditorWindow {
         self.set_update_installing(installing);
     }
     fn restore_focus(&self) {
-        self.invoke_focus_editor();
+        // Not out of a field: Save may have sent the user back to a value that
+        // it could not take.
+        if !self.get_has_inline_focus() {
+            self.invoke_focus_editor();
+        }
     }
     fn apply_update_banner(&self, view: &BannerView) {
         self.set_update_phase(view.phase);

@@ -2175,7 +2175,11 @@ fn wire_open(
         if let Some(folder) = folder.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(folder);
         }
-        if let Some(path) = dialog.pick_file() {
+        // An update may have asked about unsaved changes meanwhile. The user
+        // answers that first.
+        if let Some(path) = dialog.pick_file()
+            && !w.get_confirm_close()
+        {
             open(&path, false);
         }
     });

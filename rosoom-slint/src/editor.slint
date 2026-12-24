@@ -907,8 +907,10 @@ export component EditorWindow inherits Window {
     preferred-width: 1360px; preferred-height: 840px;
     min-width: 1024px; min-height: 540px;
     background: Tokens.base;
-    // The app menu of macOS.
+    // The app menu of macOS. Without its own Quit, Slint adds one that ends the
+    // app at once, whatever is unsaved.
     in property <bool> app-menu;
+    public function quit() { root.chrome("close"); }
     if root.app-menu: MenuBar {
         Menu {
             title: root.rtl ? "رسوم" : "Rosoom";
@@ -916,7 +918,7 @@ export component EditorWindow inherits Window {
             MenuItem { title: KitText.help; activated => { MaktabHelp.open(""); } }
             MenuSeparator {}
             // Asks about unsaved changes, like the close button.
-            MenuItem { title: root.rtl ? "إنهاء رسوم" : "Quit Rosoom"; role: quit; activated => { root.chrome("close"); } }
+            MenuItem { title: root.rtl ? "إنهاء رسوم" : "Quit Rosoom"; role: quit; activated => { root.quit(); } }
         }
     }
     in-out property <bool> rtl <=> Tokens.rtl;
@@ -1029,7 +1031,8 @@ export component EditorWindow inherits Window {
         if root.view-only || root.update-installing || !root.takes-files() || !root.flush-composition() { return; }
         root.error = "";
         root.pick-picture();
-        root.focus-editor();
+        // An update may have asked about unsaved changes meanwhile.
+        if !root.confirm-close { root.focus-editor(); }
     }
     /// The middle of what is shown of the page.
     public pure function view-centre() -> PointView {
