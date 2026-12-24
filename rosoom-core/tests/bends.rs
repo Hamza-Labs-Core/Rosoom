@@ -211,10 +211,10 @@ fn partly_facing() -> [(Box2, Box2, bool); 4] {
         Box2::new(300., 300., 30., 300.),
     );
     [
-        (wide, Box2::new(660., 277., 100., 60.), true),
-        (wide, Box2::new(140., 277., 100., 60.), true),
-        (tall, Box2::new(277., 660., 60., 100.), false),
-        (tall, Box2::new(277., 140., 60., 100.), false),
+        (wide, Box2::new(660., 279., 100., 60.), true),
+        (wide, Box2::new(140., 279., 100., 60.), true),
+        (tall, Box2::new(279., 660., 60., 100.), false),
+        (tall, Box2::new(279., 140., 60., 100.), false),
     ]
 }
 
