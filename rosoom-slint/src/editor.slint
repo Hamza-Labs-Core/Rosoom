@@ -1985,15 +1985,21 @@ export component EditorWindow inherits Window {
                         stage := Rectangle {
                             x: root.rtl ? root.end-size : root.start-size;
                             width: parent.width - root.start-size - root.end-size; clip: true; background: Tokens.canvas;
+                            // Below the dots, which go on over the page.
+                            Rectangle {
+                                visible: root.page-dark && !root.page-own-look;
+                                x: sheet.x; y: sheet.y; width: sheet.width; height: sheet.height;
+                                background: root.dark-paper;
+                            }
                             for row in min(256,ceil(stage.height/18px)): Rectangle {
                                 y:9px + row * 18px; height:2px;
-                                for col in min(512,ceil(stage.width/18px)): Rectangle { x:9px + col * 18px; width:2px;height:2px;border-radius:1px;background:Tokens.dark ? #343a44 : #d7dee9; }
+                                for col in min(512,ceil(stage.width/18px)): Rectangle { x:9px + col * 18px; width:2px;height:2px;border-radius:1px;background:Tokens.dark ? #c2d7f629 : #d7dee9; }
                             }
                             sheet := Rectangle {
                                 x: root.origin(parent.width,self.width / root.pixel,root.pan-x) * root.pixel;
                                 y: root.origin(parent.height,self.height / root.pixel,root.pan-y) * root.pixel;
                                 width: max(1,round(root.doc-width * root.raster-scale)) * root.pixel; height: max(1,round(root.doc-height * root.raster-scale)) * root.pixel;
-                                background: !root.dark || root.page-own-look && !root.page-white ? transparent : root.page-white ? white : root.dark-paper;
+                                background: root.dark && root.page-white ? white : transparent;
                                 clip: true;
                                 for tile in root.tiles: Image {
                                     x:tile.left * root.pixel * root.image-scale; y:tile.top * root.pixel * root.image-scale;
