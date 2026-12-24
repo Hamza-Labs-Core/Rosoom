@@ -253,6 +253,10 @@ fn outline_faint_shapes(source: &DiagramPage, page: &mut DiagramPage, look: Dark
                 };
             }
         }
+        // A wall that begins on another wall still lies on the floor.
+        if is_thin(n.bounds) && !n.is_artwork() {
+            continue;
+        }
         if n.is_artwork() || own_fill(n).is_some() {
             painted.add(n.bounds, Seen::Unknown);
         } else if n.fill == Some([255; 4]) {
@@ -1001,7 +1005,8 @@ mod tests {
             100,
         );
         let cells = [
-            bar("divider", 0, 20, 600, 1),
+            bar("divider", 0, 20, 600, 6),
+            bar("begins on it", 0, 20, 6, 30),
             bar("accent", 0, 60, 6, 64),
             white,
             bar("on white", 0, 200, 300, 6),
@@ -1030,12 +1035,13 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(bars.len(), 4);
-            for (bar, under) in bars.iter().zip([look.paper, look.paper, look.panel]) {
+            assert_eq!(bars.len(), 5);
+            let under = [look.paper, look.paper, look.paper, look.panel];
+            for (bar, under) in bars.iter().zip(under) {
                 assert!(contrast(*bar, under) >= LINE_RATIO, "{bar:?}");
                 assert!(bar[2] > bar[1] && bar[1] > bar[0], "still blue: {bar:?}");
             }
-            assert_eq!(bars[3], own, "it was made for the sand");
+            assert_eq!(bars[4], own, "it was made for the sand");
             let text = page.items.iter().find_map(|item| match item {
                 Item::Text(t) if t.text == "accent" => Some(t),
                 _ => None,
