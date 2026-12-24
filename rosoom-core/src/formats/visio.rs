@@ -1280,13 +1280,17 @@ impl<'a, 'b> Reader<'_, 'a, 'b> {
         }
         let get = |key: &str, default: f64| sheet.length(key, names).unwrap_or(default);
         let (tw, th) = (get("TxtWidth", w).max(0.), get("TxtHeight", h).max(0.));
-        let map = map.after(Map::placed(
+        let own = Map::placed(
             (get("TxtPinX", w / 2.), get("TxtPinY", h / 2.)),
             (get("TxtLocPinX", tw / 2.), get("TxtLocPinY", th / 2.)),
             get("TxtAngle", 0.),
             (false, false),
-        ));
-        let mut label = self.book.label(sheet, node);
+        );
+        let (x, y) = own.at((tw / 2., th / 2.));
+        let within = |v: f64, size: f64| (size.min(0.)..=size.max(0.)).contains(&v);
+        let map = map.after(own);
+        let inside = within(x, w) && within(y, h);
+        let mut label = self.book.label(sheet, node, inside);
         // A line has no height, and its text is around it.
         let least = f64::from(label.size) * 1.3 / self.scale;
         let (wide, high) = (tw.max(1. / self.scale), th.max(least));
