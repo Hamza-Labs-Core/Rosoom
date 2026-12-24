@@ -245,7 +245,8 @@ fn the_buttons_of_the_panel_change_the_rows() {
 fn a_table_works_with_the_keys_alone() {
     let hand = Hand::new(false);
     hand.key(Key::Escape);
-    hand.key(Key::Tab);
+    // An arrow key begins with the first shape.
+    hand.key(Key::RightArrow);
     assert_eq!(hand.said(), "Table «Table», rows: 3");
     hand.key(Key::Return);
     assert_eq!(hand.said(), "Row 1 of 3 «PK id integer»");

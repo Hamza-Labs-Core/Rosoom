@@ -485,12 +485,14 @@ impl DiagramPage {
         }
     }
 
-    /// Which place a row takes when it is let go this much lower.
+    /// Which place a row takes when it is let go this much lower. It passes a
+    /// row once it covers half of it.
     fn row_place(&self, part: TablePart, row: u64, dy: f32) -> Result<usize> {
-        let middle = self.box_of(row)?.center().1 + dy;
+        let b = self.box_of(row)?;
+        let edge = if dy > 0. { b.y + b.h } else { b.y } + dy;
         let mut place = 0;
         for id in self.table_rows(part.table) {
-            place += usize::from(id != row && self.box_of(id)?.center().1 < middle);
+            place += usize::from(id != row && self.box_of(id)?.center().1 < edge);
         }
         Ok(place)
     }

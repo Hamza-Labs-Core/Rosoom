@@ -288,7 +288,7 @@ fn a_dragged_row_takes_the_place_it_is_dropped_at() {
     // A little is not enough to pass the next row.
     s.move_selection(0, &[rows[0]], 40., 12.).unwrap();
     assert_eq!(s.pages()[0].table_rows(id), rows);
-    s.move_selection(0, &[rows[0]], 300., 48.).unwrap();
+    s.move_selection(0, &[rows[0]], 300., 40.).unwrap();
     let p = &s.pages()[0];
     check_stack(p, id);
     assert_eq!(p.table_rows(id), [rows[1], rows[0], rows[2]]);
@@ -298,6 +298,12 @@ fn a_dragged_row_takes_the_place_it_is_dropped_at() {
     assert!(at("name") < at("id") && at("id") < at("city_id"));
     assert!(s.undo());
     assert_eq!(s.pages()[0].table_rows(id), rows);
+    // Dropped on the last row, it takes that place, and the same upward.
+    for (row, dy, order) in [(0, 60., [1, 2, 0]), (2, -60., [2, 0, 1])] {
+        s.move_selection(0, &[rows[row]], 0., dy).unwrap();
+        assert_eq!(s.pages()[0].table_rows(id), order.map(|i| rows[i]));
+        assert!(s.undo());
+    }
     assert!(s.nudge_table_row(0, rows[2], false).unwrap());
     assert!(!s.nudge_table_row(0, rows[0], false).unwrap());
     assert_eq!(s.pages()[0].table_rows(id), [rows[0], rows[2], rows[1]]);
