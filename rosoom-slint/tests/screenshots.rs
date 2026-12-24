@@ -1016,7 +1016,10 @@ fn states(ar: bool) -> String {
     };
     let mut s = DiagramSession::from_drawio(process(ar).as_bytes()).unwrap();
     let page = &s.pages()[0];
-    let steps = page.nodes.iter().filter(|n| n.kind == NodeKind::RoundedRect);
+    let steps = page
+        .nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::RoundedRect);
     let steps: Vec<u64> = steps.map(|n| n.id).collect();
     let lanes = page.pool_lanes(page.nodes[0].id);
     for (step, lane) in steps.iter().zip(&lanes) {
