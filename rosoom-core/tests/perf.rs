@@ -28,6 +28,21 @@ fn make_flat_xml(n: usize) -> String {
 #[test]
 #[ignore = "run in release mode with --test-threads=1"]
 fn large_drawing() {
+    // A connector between each shape and the next: of the three common kinds,
+    // and then all with routes that Rosoom finds. An older version draws those
+    // without looking for a way. These are first: the long drags below leave
+    // memory in pieces, and that is not what this measures.
+    let kinds = [
+        "html=0;",
+        "edgeStyle=orthogonalEdgeStyle;html=0;",
+        "html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;",
+    ];
+    let routed = ["edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;"];
+    linked_speed("LINKED", &kinds);
+    linked_speed("ROUTED", &routed);
+    moved_among_lanes();
+    folded_speed();
+
     let xml2k = make_flat_xml(2000);
     let mut open_v = vec![];
     let mut type_v = vec![];
@@ -50,11 +65,7 @@ fn large_drawing() {
         }
         type_v.push(t.elapsed().as_secs_f64() * 1000.0);
 
-        let t = Instant::now();
-        for _ in 0..100 {
-            s.move_node(0, id0, 1.0, 0.5).unwrap();
-        }
-        drag_flat_v.push(t.elapsed().as_secs_f64() * 1000.0);
+        drag_flat_v.push(drags(&mut s, id0, 1.0));
 
         let t = Instant::now();
         for _ in 0..10 {
@@ -68,11 +79,7 @@ fn large_drawing() {
         let b = sc.pages()[0].nodes[1].id;
         sc.add_edge(0, (a, Port::East), (b, Port::West), true, "link")
             .unwrap();
-        let t = Instant::now();
-        for _ in 0..100 {
-            sc.move_node(0, a, 1.0, 0.5).unwrap();
-        }
-        drag_conn_v.push(t.elapsed().as_secs_f64() * 1000.0);
+        drag_conn_v.push(drags(&mut sc, a, 1.0));
 
         // Shape in a group/container on 2,000-shape diagram
         let grp_xml = xml2k.replace(
@@ -86,11 +93,7 @@ fn large_drawing() {
             .find(|n| n.label == "G")
             .unwrap()
             .id;
-        let t = Instant::now();
-        for _ in 0..100 {
-            sg.move_node(0, gchild, 0.5, 0.5).unwrap();
-        }
-        drag_grp_v.push(t.elapsed().as_secs_f64() * 1000.0);
+        drag_grp_v.push(drags(&mut sg, gchild, 0.5));
 
         // Shape in a cloud frame on 2,000-shape diagram
         let mut sf = DiagramSession::from_drawio(xml2k.as_bytes()).unwrap();
@@ -105,11 +108,7 @@ fn large_drawing() {
                 "InFrame",
             )
             .unwrap();
-        let t = Instant::now();
-        for _ in 0..100 {
-            sf.move_node(0, fchild, 0.5, 0.5).unwrap();
-        }
-        drag_frm_v.push(t.elapsed().as_secs_f64() * 1000.0);
+        drag_frm_v.push(drags(&mut sf, fchild, 0.5));
     }
 
     println!(
@@ -122,18 +121,6 @@ fn large_drawing() {
         median(drag_frm_v),
         median(lower_v)
     );
-
-    // A connector between each shape and the next: of the three common kinds,
-    // and then all with routes that Rosoom finds. An older version draws those
-    // without looking for a way.
-    let kinds = [
-        "html=0;",
-        "edgeStyle=orthogonalEdgeStyle;html=0;",
-        "html=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;",
-    ];
-    let routed = ["edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;"];
-    linked_speed("LINKED", &kinds);
-    linked_speed("ROUTED", &routed);
 
     for n in [500usize, 2000, 4000] {
         let xml = make_flat_xml(n);
@@ -158,6 +145,130 @@ fn large_drawing() {
     }
 }
 
+/// The time of 100 steps of a drag, in ms. That is so short that one slow moment
+/// shows, so this is the middle one of many drags, there and back.
+fn drags(s: &mut DiagramSession, id: u64, dx: f32) -> f64 {
+    let mut times = vec![];
+    for turn in 0..41 {
+        let way = if turn % 2 == 0 { 1. } else { -1. };
+        let t = Instant::now();
+        for _ in 0..100 {
+            s.move_node(0, id, dx * way, 0.5 * way).unwrap();
+        }
+        times.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    median(times)
+}
+
+/// One number for where every shape and connector is, and what it is in. It is
+/// the same on main when a move does the same there.
+fn result(s: &DiagramSession) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    let mut add = |point: (f32, f32)| (point.0.to_bits(), point.1.to_bits()).hash(&mut hash);
+    let page = &s.pages()[0];
+    for n in &page.nodes {
+        add((n.bounds.x, n.bounds.y));
+        add((n.bounds.w, n.bounds.h));
+    }
+    for e in &page.edges {
+        for point in e.from_point.iter().chain(&e.to_point).chain(&e.waypoints) {
+            add(*point);
+        }
+    }
+    let held = page.nodes.iter().map(|n| (n.id, n.group_id));
+    let lines = page.edges.iter().map(|e| (e.id, e.group_id));
+    for ids in held.chain(lines) {
+        ids.hash(&mut hash);
+    }
+    hash.finish()
+}
+
+/// Shapes in 40 lanes that all move at once, half of them to another lane.
+fn moved_among_lanes() {
+    let mut xml =
+        String::from(r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#);
+    for i in 0..40 {
+        let (x, y) = (i % 8 * 500, i / 8 * 400);
+        xml.push_str(&format!(
+            r#"<mxCell id="h{i}" style="swimlane;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="460" height="360" as="geometry"/></mxCell>"#
+        ));
+    }
+    for i in 0..1000 {
+        let (x, y) = (20 + i % 5 * 90, 30 + i / 5 % 5 * 60);
+        xml.push_str(&format!(
+            r#"<mxCell id="v{i}" style="rounded=1;" vertex="1" parent="h{}"><mxGeometry x="{x}" y="{y}" width="60" height="30" as="geometry"/></mxCell>"#,
+            i / 25
+        ));
+        if i > 0 {
+            xml.push_str(&format!(
+                r#"<mxCell id="e{i}" style="edgeStyle=orthogonalEdgeStyle;" edge="1" parent="1" source="v{}" target="v{i}"><mxGeometry relative="1" as="geometry"/></mxCell>"#,
+                i - 1
+            ));
+        }
+    }
+    xml.push_str("</root></mxGraphModel>");
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let shapes = s.pages()[0].nodes[40..].iter().map(|n| n.id);
+    let shapes: Vec<u64> = shapes.collect();
+    let t = Instant::now();
+    for _ in 0..3 {
+        s.move_selection(0, &shapes, 80., 50.).unwrap();
+    }
+    let ms = t.elapsed().as_secs_f64() * 1000.0;
+    println!("MOVED_LANES: {:016x}", result(&s));
+    println!("SPEED_LANES: moveall3={ms:.2}");
+}
+
+/// Drawing 100 lines into 10 lanes among 600 other shapes, with the lanes open
+/// and folded. The name keeps it out of the comparison with older versions, some
+/// of which do not open such a file.
+fn folded_speed() {
+    let cell = |id: &str, parent: &str, more: &str, style: &str, [x, y, w, h]: [usize; 4]| {
+        format!(
+            r##"<mxCell id="{id}" value="{id}" style="{style}html=0;" vertex="1" parent="{parent}" {more}><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"##
+        )
+    };
+    for folded in [false, true] {
+        let mut cells = String::new();
+        let (more, high) = if folded {
+            (r#"collapsed="1""#, 30)
+        } else {
+            ("", 110)
+        };
+        for i in 0..600 {
+            let at = [40 + i % 30 * 100, 40 + i / 30 * 200, 60, 40];
+            cells += &cell(&format!("s{i}"), "1", "", "", at);
+        }
+        for i in 0..10 {
+            let at = [40 + i % 5 * 600, 100 + i / 5 * 2000, 500, high];
+            cells += &cell(&format!("lane{i}"), "1", more, "swimlane;startSize=30;", at);
+            for j in 0..10 {
+                let (id, from) = (format!("in{i}-{j}"), (i * 61 + j * 37) % 600);
+                let at = [5 + j * 49, 50, 40, 30];
+                cells += &cell(&id, &format!("lane{i}"), "", "", at);
+                cells += &format!(
+                    r##"<mxCell id="l{i}-{j}" style="edgeStyle=orthogonalEdgeStyle;html=0;rosoomRoute=0;exitX=1;exitY=0.5;" edge="1" parent="1" source="s{from}" target="{id}"><mxGeometry relative="1" as="geometry"/></mxCell>"##
+                );
+            }
+        }
+        let xml = format!(
+            r##"<mxGraphModel pageWidth="3200" pageHeight="4200"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"##
+        );
+        let Ok(s) = DiagramSession::from_drawio(xml.as_bytes()) else {
+            println!("LANES_SPEED: folded={folded}, not opened by this version");
+            continue;
+        };
+        let mut times = vec![];
+        for _ in 0..15 {
+            let t = Instant::now();
+            let _ = s.pages()[0].lower().unwrap();
+            times.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        println!("LANES_SPEED: folded={folded}, draw_ms={:.2}", median(times));
+    }
+}
+
 /// 2,000 shapes with a connector from each to the next, in these styles.
 fn linked_speed(name: &str, styles: &[&str]) {
     let mut linked = make_flat_xml(2000);
@@ -172,6 +283,7 @@ fn linked_speed(name: &str, styles: &[&str]) {
     linked.insert_str(linked.find("</root>").unwrap(), &edges);
     let (mut open_v, mut move_v, mut all_v) = (vec![], vec![], vec![]);
     let (mut lower_v, mut save_v) = (vec![], vec![]);
+    let mut last = None;
     for _ in 0..7 {
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
         let t = Instant::now();
@@ -197,7 +309,9 @@ fn linked_speed(name: &str, styles: &[&str]) {
         let t = Instant::now();
         write_drawio(&s).unwrap();
         save_v.push(ms(t));
+        last = Some(s);
     }
+    println!("MOVED_{name}: {:016x}", result(&last.unwrap()));
     println!(
         "SPEED_{name}: open={:.2} move100={:.2} moveall10={:.2} frame={:.2} save={:.2}",
         median(open_v),

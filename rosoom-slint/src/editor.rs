@@ -39,6 +39,7 @@ mod picture;
 mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
+mod state;
 mod table;
 #[path = "templates.rs"]
 mod templates;
@@ -203,6 +204,8 @@ struct Cursor {
     edge: Option<u64>,
     /// The other selected connectors.
     more: Vec<u64>,
+    /// Locked shapes and lines that were picked, to unlock them.
+    fixed: Vec<u64>,
     /// The selected label of `edge`: its own, or the one with that number.
     label: Option<Option<u64>>,
     /// The label being dragged, and the one being written.
@@ -716,23 +719,16 @@ impl Editor {
         };
         self.page = target_page;
         let page = &self.session.pages()[self.page];
-        self.cursor.nodes.retain(|id| {
-            page.nodes
-                .iter()
-                .any(|n| n.id == *id && page.layers[n.layer].editable())
-        });
-        let open: std::collections::HashSet<_> = page
-            .edges
-            .iter()
-            .filter(|e| page.layers[e.layer].editable())
-            .map(|e| e.id)
-            .collect();
+        page.retain_open(&mut self.cursor.nodes);
+        let open: std::collections::HashSet<_> = page.open_lines().into_iter().collect();
         self.cursor.more.retain(|id| open.contains(id));
         if !self.cursor.edge.is_some_and(|id| open.contains(&id)) {
             self.cursor.edge = self.cursor.more.pop();
         }
         self.check_grip();
         self.check_label();
+        self.check_fixed();
+        let fixed = self.fixed_boxes();
         let page = &self.session.pages()[self.page];
         if ui.get_page() != self.page as i32 || ui.get_layer() as usize >= page.layers.len() {
             ui.set_layer(0);
@@ -745,6 +741,28 @@ impl Editor {
         // A new list would end the writing of a name in the old one.
         if !ui.get_layers().iter().eq(layers.clone()) {
             ui.set_layers(model(layers));
+        }
+        let signs: Vec<_> = page
+            .fold_signs()
+            .into_iter()
+            .map(|sign| FoldView {
+                left: sign.at.x,
+                top: sign.at.y,
+                size: sign.at.w,
+                beside: sign.room.0,
+                above: sign.room.1,
+                name: page
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == sign.id)
+                    .map(|n| n.label.as_str().into())
+                    .unwrap_or_default(),
+                opens: sign.opens,
+            })
+            .collect();
+        // A new list would take the sign from under the pointer.
+        if !ui.get_fold_signs().iter().eq(signs.iter().cloned()) {
+            ui.set_fold_signs(model(signs.into_iter()));
         }
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);
@@ -793,6 +811,9 @@ impl Editor {
         selection.can_turn = turns > 0;
         self.table_selection(&mut selection);
         self.pool_selection(&mut selection);
+        self.state_selection(&mut selection);
+        ui.set_has_hidden(page.hidden_cells() > 0);
+        ui.set_has_locked(page.has_locked());
         selection.has_table = selection.table > 0 || page.has_table(&selected);
         if members.len() > 1 {
             let first = members[0];
@@ -831,7 +852,8 @@ impl Editor {
                             n.rotation_deg
                         },
                     )
-                }),
+                })
+                .chain(fixed),
         ));
         self.show_crop(ui);
         self.show_marks(ui);
@@ -913,6 +935,7 @@ impl Editor {
         ui.set_ports(Default::default());
         ui.set_route(Default::default());
         ui.set_label_boxes(Default::default());
+        ui.set_fold_signs(Default::default());
         Ok(())
     }
 
@@ -1154,7 +1177,8 @@ impl Editor {
                 self.cursor = Cursor::default();
             }
             Remove => {
-                if self.drop_grip()? || self.drop_label()? {
+                // What is locked stays.
+                if !self.cursor.fixed.is_empty() || self.drop_grip()? || self.drop_label()? {
                     return Ok(());
                 }
                 if self.cursor.edge.is_some() {
@@ -1448,24 +1472,33 @@ impl Editor {
         let scale = ui.get_scale().max(0.05);
         let tolerance = 6. / scale;
         self.cursor.marquee = None;
+        self.cursor.fixed.clear();
         self.cursor.deeper = None;
         self.cursor.others.take();
         self.cursor.duplicate = ui.get_duplicate_drag();
         let hit = self.session.hit_test_node(page, p.0, p.1);
         // A line drawn across a shape or inside a container can be picked there.
         // Where it only meets its own shape, the shape is meant.
-        let line = self
-            .line_at(p, 3. / scale)
+        let across = |page: &DiagramPage, line: u64| {
+            page.edges.iter().any(|e| {
+                e.id == line
+                    && ![e.from_node, e.to_node]
+                        .iter()
+                        .any(|t| t.is_some_and(|(id, _)| Some(id) == hit))
+            })
+        };
+        let near = self.line_at(p, 3. / scale);
+        let line = near
             .filter(|_| hit.is_some() && (!shift || self.cursor.nodes.is_empty()))
             .map(|(id, _)| id)
-            .filter(|id| {
-                self.active().edges.iter().any(|e| {
-                    e.id == *id
-                        && ![e.from_node, e.to_node]
-                            .iter()
-                            .any(|t| t.is_some_and(|(id, _)| Some(id) == hit))
-                })
-            });
+            .filter(|id| across(self.active(), *id));
+        // The same for one that is locked, or its label: a click picks it.
+        let fixed = !shift
+            && near.is_none()
+            && self
+                .fixed_line(p, 3. / scale)
+                .is_some_and(|id| across(self.active(), id));
+        let hit = hit.filter(|_| !fixed);
         let picked = hit
             .filter(|_| line.is_none())
             .map(|id| self.table_pick(id, shift));
@@ -1522,11 +1555,14 @@ impl Editor {
                     });
                 }
             }
-        } else if !shift {
+        } else if !shift && !fixed {
             self.cursor.edge = self.line_at(p, 8. / scale).map(|(id, _)| id);
         }
         if hit.is_none() && self.cursor.edge.is_none() {
             self.cursor.marquee = Some(p);
+            if !shift {
+                self.cursor.fixed = self.fixed_at(p, 3. / scale).into_iter().collect();
+            }
         }
         Ok(())
     }
@@ -1562,6 +1598,10 @@ impl Editor {
                     return Ok(());
                 }
                 if let Some((x, y)) = self.cursor.marquee.take() {
+                    if (x, y) != p {
+                        // Drawn across it, not a click on it.
+                        self.cursor.fixed.clear();
+                    }
                     let rect = Box2::new(x.min(p.0), y.min(p.1), (p.0 - x).abs(), (p.1 - y).abs());
                     let page = self.active();
                     let available: std::collections::HashSet<_> =
@@ -1592,7 +1632,10 @@ impl Editor {
                             })
                             .map(|r| r.id)
                             .collect();
-                        self.choose(chosen.into_iter().chain(inside));
+                        // A click keeps what it picked, such as a locked shape.
+                        if !inside.is_empty() {
+                            self.choose(chosen.into_iter().chain(inside));
+                        }
                         return Ok(());
                     }
                     if !add.is_empty() {
@@ -2588,6 +2631,7 @@ fn editor_internal(
         &key,
         drag.then_some((x, y))
     ));
+    bind!(on_unfold, |s, _w, index| s.open_sign(index));
     let catalog = cloud_window::wire(&ui);
     {
         let catalog = catalog.clone();

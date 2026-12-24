@@ -100,6 +100,9 @@ impl DiagramNode {
     /// A shape of this size would lie in it at this place.
     pub(crate) fn takes(&self, b: Box2) -> bool {
         let f = self.bounds;
+        if self.locked || self.state.folded() {
+            return false;
+        }
         if f.w <= b.w && f.h <= b.h {
             return false;
         }
@@ -160,7 +163,8 @@ impl DiagramPage {
         if !down {
             return !inside.any(lane);
         }
-        if style("container") == Some("1") && style("collapsible") == Some("0") {
+        // No list that draw.io makes is a container without the marks of a list.
+        if style("container") == Some("1") {
             // Rows fill the width.
             let width = self.pool_room(n.id).map_or(n.bounds.w, |b| b.w);
             return !inside.any(|c| lane(c) || c.bounds.w >= width - 1.);
@@ -176,10 +180,11 @@ impl DiagramPage {
             return;
         };
         let n = &self.nodes[at];
-        if !is_list_style(&n.source_style) && !self.is_empty_pool(n) {
+        // A hidden lane is one, too.
+        let empty = self.every_lane(id).is_empty();
+        if empty && !is_list_style(&n.source_style) && !self.is_empty_pool(n) {
             let mut style = self.nodes[at].source_style.to_string();
             set_style(&mut style, "container", Some("1"));
-            set_style(&mut style, "collapsible", Some("0"));
             self.nodes[at].source_style = style.into();
         }
     }
@@ -303,7 +308,8 @@ impl DiagramPage {
         path
     }
 
-    /// The lanes of a pool, from the left or from the top.
+    /// The lanes of a pool that take up room in it, from the left or from the top.
+    /// Hidden ones do not, as in draw.io.
     pub fn pool_lanes(&self, pool: u64) -> Vec<u64> {
         let down = match self.boxed(pool).map(|n| n.source_style.lanes()) {
             Some(Lanes::Stack { down }) => down,
@@ -313,10 +319,39 @@ impl DiagramPage {
             .nodes
             .iter()
             .filter(|n| n.group_id == Some(pool) && n.source_style.lanes() != Lanes::None)
+            .filter(|n| !n.state.hidden)
             .map(|n| (along(n.bounds, down).0, n.id))
             .collect();
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
         found.into_iter().map(|l| l.1).collect()
+    }
+
+    /// Every lane of a pool, also the hidden ones, as they go in the file.
+    fn every_lane(&self, pool: u64) -> Vec<u64> {
+        let style = self.boxed(pool).map(|n| n.source_style.lanes());
+        if !matches!(style, Some(Lanes::Stack { .. })) {
+            return Vec::new();
+        }
+        self.nodes
+            .iter()
+            .filter(|n| n.group_id == Some(pool) && n.source_style.lanes() != Lanes::None)
+            .map(|n| n.id)
+            .collect()
+    }
+
+    /// These lanes of a pool as they go in the file. A hidden one stays behind the
+    /// lane that it comes after there.
+    fn file_order(&self, pool: u64, lanes: &[(u64, f32)]) -> Vec<u64> {
+        let mut order: Vec<u64> = lanes.iter().map(|l| l.0).collect();
+        let mut before = None;
+        for id in self.every_lane(pool) {
+            if !order.contains(&id) {
+                let at = order.iter().position(|l| Some(*l) == before);
+                order.insert(at.map_or(0, |i| i + 1), id);
+            }
+            before = Some(id);
+        }
+        order
     }
 
     /// The lanes of every pool on this page.
@@ -384,12 +419,13 @@ impl DiagramPage {
         };
         let (start, now) = along(n.bounds, down);
         let inner = self.pool_lanes(id);
+        let every = self.every_lane(id);
         let on = n.group_id.map(|pool| self.riders(pool, &[id]));
         let on = on.unwrap_or_default().into_iter();
         let shapes = self
             .nodes
             .iter()
-            .filter(|n| n.group_id == Some(id) && !inner.contains(&n.id))
+            .filter(|n| n.group_id == Some(id) && !every.contains(&n.id))
             .chain(on.map(|(i, _)| &self.nodes[i]))
             .map(|n| along(n.seen_bounds(), down))
             .map(|(at, len)| at + len - start)
@@ -426,7 +462,7 @@ impl DiagramPage {
     /// inner pool has its new size, it covers a part of the next lane.
     fn laid(
         &self,
-        mut part: PoolPart,
+        part: PoolPart,
         start: f32,
         lanes: &[(u64, f32)],
         longer: f32,
@@ -434,7 +470,22 @@ impl DiagramPage {
     ) -> Result<Self> {
         let stack: Vec<u64> = lanes.iter().map(|l| l.0).collect();
         let on = self.riders(part.pool, &stack);
-        let mut page = self.placed(part, start, lanes, &on, (longer, wider), None)?;
+        self.laid_with(part, start, lanes, &on, (longer, wider), false)
+    }
+
+    /// The same, when it is known already which shapes lie `on` the lanes. To
+    /// `keep` the lanes beside a pool that gets narrower leaves room next to it,
+    /// so that all is as before when it gets its size back.
+    fn laid_with(
+        &self,
+        mut part: PoolPart,
+        start: f32,
+        lanes: &[(u64, f32)],
+        on: &[(usize, u64)],
+        (longer, wider): (f32, f32),
+        keep: bool,
+    ) -> Result<Self> {
+        let mut page = self.placed(part, start, lanes, on, (longer, wider), None)?;
         for _ in 0..64 {
             let inner = part.pool;
             let Some(outer) = page.pool_part(inner).filter(|p| p.lane.is_some()) else {
@@ -449,7 +500,22 @@ impl DiagramPage {
             let stack = self.stack_of(outer.pool);
             let on = self.riders(outer.pool, &stack);
             let (start, lanes) = page.sizes_of(&stack, outer)?;
-            let more = (more(outer.down), more(!outer.down));
+            // How wide the lanes around it are. It can be narrower itself.
+            let width = |id: u64| {
+                let b = self.boxed(id).map(|n| n.bounds);
+                b.map_or(0., |b| along(b, !outer.down).1)
+            };
+            let room = self.pool_room(outer.pool).context("pool")?;
+            let full = stack.iter().map(|id| width(*id));
+            let full = full.fold(along(room, !outer.down).1, f32::max);
+            let wider = if more(!outer.down) > 0. {
+                (along(now, !outer.down).1 - full).max(0.)
+            } else if keep || width(inner) < full - 0.5 {
+                0.
+            } else {
+                more(!outer.down)
+            };
+            let more = (more(outer.down), wider);
             page = page.placed(outer, start, &lanes, &on, more, Some(inner))?;
             part = outer;
         }
@@ -525,33 +591,183 @@ impl DiagramPage {
         }
         // A lane that is a pool itself hands its new size on to its own lanes.
         for id in touched.into_iter().filter(|id| *id != part.pool) {
-            if page.pool_lanes(id).is_empty() {
-                continue;
-            }
-            let Lanes::Stack { down } = page.boxed(id).context("lane")?.source_style.lanes() else {
-                continue;
-            };
-            let inner = PoolPart {
-                pool: id,
-                lane: None,
-                down,
-            };
-            let was = self.boxed(id).context("lane")?.bounds;
-            let now = page.boxed(id).context("lane")?.bounds;
-            let more = |down| along(now, down).1 - along(was, down).1;
-            let stack = self.stack_of(id);
-            let on = self.riders(id, &stack);
-            let (start, mut sizes) = page.sizes_of(&stack, inner)?;
-            // The last one grows. When it can't get smaller, the one before it does.
-            let mut left = more(down);
-            for (lane, len) in sizes.iter_mut().rev() {
-                let size = (*len + left).max(page.least(*lane, down));
-                left -= size - *len;
-                *len = size;
-            }
-            page = page.placed(inner, start, &sizes, &on, (0., more(!down)), Some(id))?;
+            page = self.handed_on(page, id)?;
         }
         Ok(page)
+    }
+
+    /// `page` is this page with another size for one lane. When that is a pool
+    /// itself, its own lanes get the new size, too.
+    fn handed_on(&self, page: Self, id: u64) -> Result<Self> {
+        let folded = page.boxed(id).is_some_and(|n| n.state.folded());
+        if folded || page.pool_lanes(id).is_empty() {
+            return Ok(page);
+        }
+        let Lanes::Stack { down } = page.boxed(id).context("lane")?.source_style.lanes() else {
+            return Ok(page);
+        };
+        let inner = PoolPart {
+            pool: id,
+            lane: None,
+            down,
+        };
+        let was = self.boxed(id).context("lane")?.bounds;
+        let now = page.boxed(id).context("lane")?.bounds;
+        let more = |down| along(now, down).1 - along(was, down).1;
+        let stack = self.stack_of(id);
+        let on = self.riders(id, &stack);
+        let (start, mut sizes) = page.sizes_of(&stack, inner)?;
+        // The last one grows. When it can't get smaller, the one before it does.
+        let mut left = more(down);
+        for (lane, len) in sizes.iter_mut().rev() {
+            let size = (*len + left).max(page.least(*lane, down));
+            left -= size - *len;
+            *len = size;
+        }
+        page.placed(inner, start, &sizes, &on, (0., more(!down)), Some(id))
+    }
+
+    /// The shapes that only lie on this lane, or on a lane around its pool, become
+    /// parts of it, as if they were dropped there. When the lanes close up they
+    /// would lie on another one.
+    pub(super) fn adopt(&mut self, lane: u64) {
+        let containers = self.containers();
+        let mut joined = HashMap::new();
+        for id in self.pool_path(lane) {
+            let Some(part) = self.pool_part(id).filter(|p| p.lane.is_some()) else {
+                continue;
+            };
+            let inside = self.below(vec![id]);
+            for (i, on) in self.riders(part.pool, &self.stack_of(part.pool)) {
+                if on != id {
+                    continue;
+                }
+                let n = &self.nodes[i];
+                let mut own = self.below(vec![n.id]);
+                own.insert(n.id);
+                let into = self.container_among(&containers, n.bounds, n.layer, &own);
+                joined.insert(n.id, into.filter(|c| inside.contains(c)).unwrap_or(id));
+            }
+        }
+        if joined.is_empty() {
+            return;
+        }
+        for n in &mut self.nodes {
+            if let Some(into) = joined.get(&n.id) {
+                n.group_id = Some(*into);
+                n.local_position = None;
+            }
+        }
+        let holders = self.holders();
+        let still: HashMap<_, _> = joined.keys().map(|id| (*id, (0., 0.))).collect();
+        for e in &mut self.edges {
+            e.follow(&still, &holders);
+        }
+        let joined = self.nodes.iter().filter(|n| joined.contains_key(&n.id));
+        let joined: Vec<u64> = joined.map(|n| n.id).collect();
+        self.raise(&joined);
+    }
+
+    /// This page with these lanes hidden, and what lies on them. The lanes that
+    /// are left close up, as in draw.io.
+    pub(super) fn lanes_hidden(&self, ids: &[u64]) -> Result<Self> {
+        let mut page = self.clone();
+        for &id in ids {
+            let part = page.pool_part(id).filter(|p| p.lane.is_some());
+            let part = part.context("not a lane")?;
+            page.adopt(id);
+            let (start, mut lanes) = page.lane_sizes(part)?;
+            let at = lanes.iter().position(|l| l.0 == id).context("lane")?;
+            let shorter = lanes.remove(at).1 + page.lane_gap(part.pool);
+            let n = page.nodes.iter_mut().find(|n| n.id == id);
+            n.context("lane")?.state.hidden = true;
+            // Without lanes the pool keeps its size.
+            if !page.pool_lanes(part.pool).is_empty() {
+                let stack: Vec<u64> = lanes.iter().map(|l| l.0).collect();
+                let on = page.riders(part.pool, &stack);
+                page = page.laid_with(part, start, &lanes, &on, (-shorter, 0.), true)?;
+            }
+        }
+        Ok(page)
+    }
+
+    /// This page with these hidden lanes in their pools again.
+    pub(super) fn lanes_shown(&self, ids: &[u64]) -> Result<Self> {
+        let pool = |id: &u64| self.boxed(*id).and_then(|n| n.group_id);
+        let mut pools: Vec<u64> = ids.iter().filter_map(pool).collect();
+        pools.sort_unstable();
+        pools.dedup();
+        // A pool in a lane has its place once that lane has one.
+        pools.sort_by_key(|id| self.pool_path(*id).len());
+        let mut page = self.clone();
+        for pool in pools {
+            page = page.pool_shown(pool, ids)?;
+        }
+        Ok(page)
+    }
+
+    fn pool_shown(&self, pool: u64, ids: &[u64]) -> Result<Self> {
+        let Some(Lanes::Stack { down }) = self.boxed(pool).map(|n| n.source_style.lanes()) else {
+            bail!("not a pool");
+        };
+        let part = PoolPart {
+            pool,
+            lane: None,
+            down,
+        };
+        let room = self.pool_room(pool).context("pool")?;
+        let gap = self.lane_gap(pool);
+        let there = self.pool_lanes(pool);
+        let (mut start, mut lanes, side) = match there.first() {
+            Some(first) => {
+                let (start, lanes) = self.lane_sizes(part)?;
+                (start, lanes, self.boxed(*first).context("lane")?.bounds)
+            }
+            None => (along(room, down).0, Vec::new(), room),
+        };
+        let stack: Vec<u64> = lanes.iter().map(|l| l.0).collect();
+        let on = self.riders(pool, &stack);
+
+        let every = self.every_lane(pool);
+        let new: Vec<u64> = every
+            .iter()
+            .copied()
+            .filter(|id| ids.contains(id))
+            .collect();
+        let mut page = self.clone();
+        for n in page.nodes.iter_mut().filter(|n| new.contains(&n.id)) {
+            n.state.hidden = false;
+        }
+        let mut longer = 0.;
+        for id in new {
+            let i = page.nodes.iter().position(|n| n.id == id).context("lane")?;
+            // The pool can have another width since it was hidden.
+            let old = page.nodes[i].bounds;
+            let b = put(old, !down, along(side, !down));
+            if b != old {
+                let mut wider = page.clone();
+                wider.nodes[i].sized(b);
+                page = page.handed_on(wider, id)?;
+            }
+            let before = every.iter().take_while(|l| **l != id);
+            let before = before.filter_map(|l| lanes.iter().position(|(id, _)| id == l));
+            let at = before.last().map_or(0, |i| i + 1);
+            let len = along(b, down).1;
+            lanes.insert(at, (id, len));
+            longer += len + gap;
+        }
+        if there.is_empty() {
+            // The pool has kept its size, with any room there was beside the lanes.
+            let (from, len) = along(room, down);
+            let long = longer - gap;
+            let first = lanes.first().and_then(|l| self.boxed(l.0));
+            let at = first.map_or(from, |n| along(n.bounds, down).0);
+            if at >= from && at + long <= from + len {
+                start = at;
+            }
+            longer = (long - len).max(0.);
+        }
+        page.laid_with(part, start, &lanes, &on, (longer, 0.), true)
     }
 
     /// This page with these loose lanes at this place in the pool.
@@ -614,7 +830,7 @@ impl DiagramPage {
         let mut page = page.laid(part, start, &lanes, longer, 0.)?;
         // The shapes in a lane can stand after all lanes in the file, and draw.io
         // goes by the order there.
-        page.sort_rows(&lanes.iter().map(|l| l.0).collect::<Vec<_>>());
+        page.sort_rows(&page.file_order(part.pool, &lanes));
         Ok(page)
     }
 
@@ -623,7 +839,10 @@ impl DiagramPage {
         let Some(part) = self.pool_part(id) else {
             return Ok(None);
         };
-        if self.pool_lanes(part.pool).is_empty() {
+        // A folded pool keeps the sizes its lanes have when it is open.
+        if self.pool_lanes(part.pool).is_empty()
+            || (part.lane.is_none() && self.boxed(id).is_some_and(|n| n.state.folded()))
+        {
             return Ok(None);
         }
         let at = self.nodes.iter().position(|n| n.id == id).context("pool")?;
@@ -658,6 +877,22 @@ impl DiagramPage {
         page.laid(part, start, &lanes, longer, wider).map(Some)
     }
 
+    /// A lane that is folded or opened to this size. The lanes after it close up
+    /// or make room.
+    pub(super) fn lane_folded(&self, id: u64, b: Box2) -> Result<Option<Self>> {
+        let Some(part) = self.pool_part(id).filter(|p| p.lane.is_some()) else {
+            return Ok(None);
+        };
+        let (start, mut lanes) = self.lane_sizes(part)?;
+        let own = lanes.iter_mut().find(|l| l.0 == id).context("lane")?;
+        let longer = along(b, part.down).1 - own.1;
+        own.1 += longer;
+        let stack: Vec<u64> = lanes.iter().map(|l| l.0).collect();
+        let on = self.riders(part.pool, &stack);
+        self.laid_with(part, start, &lanes, &on, (longer, 0.), true)
+            .map(Some)
+    }
+
     /// Which place a lane takes when it is let go this much farther. It passes
     /// a lane once it covers half of it.
     fn lane_place(&self, part: PoolPart, lane: u64, by: f32) -> Result<usize> {
@@ -678,6 +913,7 @@ impl DiagramSession {
         let part = p.pool_part(id).context("not in a pool")?;
         let n = p.boxed(part.pool).context("pool")?;
         ensure!(!n.locked && p.layers[n.layer].editable(), "node is locked");
+        ensure!(!n.state.folded(), "a folded pool");
         Ok((p, part))
     }
 
@@ -697,7 +933,7 @@ impl DiagramSession {
             xml.push_str(&format!("<mxCell id=\"{id}\" parent=\"{parent}\" value=\""));
             crate::write::escape_xml_attr(value, &mut xml);
             xml.push_str(&format!(
-                "\" style=\"swimlane;startSize={TITLE};{style}container=1;collapsible=0;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;\" vertex=\"1\"><mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/></mxCell>",
+                "\" style=\"swimlane;startSize={TITLE};{style}container=1;whiteSpace=wrap;strokeColor=#7C8CA0;fontColor=#233952;fontSize=14;fontFamily=Alexandria;\" vertex=\"1\"><mxGeometry x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" as=\"geometry\"/></mxCell>",
                 b.x, b.y, b.w, b.h
             ));
         };
@@ -764,7 +1000,14 @@ impl DiagramSession {
         }
         lane.local_position = None;
         let new = lane.id;
-        let len = lanes[place].1;
+        // A folded neighbor is as long as when it is open.
+        let len = match old.state.fold {
+            Some(f) if f.folded => {
+                let (w, h) = f.other.unwrap_or_else(|| p.opened_size(like));
+                if part.down { h } else { w }
+            }
+            _ => lanes[place].1,
+        };
         let mut grown = p.clone();
         let inside = p.below(vec![like]);
         let mine = |n: &DiagramNode| n.id == like || inside.contains(&n.id);
@@ -779,7 +1022,7 @@ impl DiagramSession {
         let longer = len + p.lane_gap(part.pool);
         let mut grown = grown.laid(part, start, &lanes, longer, 0.)?;
         // As in a file that is opened: lane by lane, with what is in them.
-        grown.sort_rows(&lanes.iter().map(|l| l.0).collect::<Vec<_>>());
+        grown.sort_rows(&grown.file_order(part.pool, &lanes));
         self.checkpoint();
         self.next_id = new.checked_add(1).context("id overflow")?;
         self.pages[page] = grown;
@@ -802,6 +1045,7 @@ impl DiagramSession {
             "fontStyle",
             "flipH",
             "flipV",
+            "collapsible",
         ] {
             set_style(&mut style, key, None);
         }
@@ -848,7 +1092,7 @@ impl DiagramSession {
         lanes.insert(at + usize::from(place > from), taken);
         let mut next = p.laid(part, start, &lanes, 0., 0.)?;
         // draw.io places them in the order they have in the file.
-        next.sort_rows(&lanes.iter().map(|l| l.0).collect::<Vec<_>>());
+        next.sort_rows(&next.file_order(part.pool, &lanes));
         self.checkpoint();
         self.pages[page] = next;
         Ok(true)
@@ -971,6 +1215,9 @@ impl DiagramSession {
         if !own && !roots.all(fits) {
             return Ok(None);
         }
+        if !own && p.boxed(part.pool).is_some_and(|n| n.state.folded()) {
+            return self.paste_beside(page, part.pool, source);
+        }
         self.pool_of(page, part.pool)?;
 
         let (layer, to) = match like {
@@ -1024,7 +1271,7 @@ impl DiagramSession {
             let mut lines = Vec::new();
             for e in &p.edges {
                 let on = |t: Option<(u64, Port)>| t.is_some_and(|(id, _)| ends.contains(&id));
-                if on(e.from_node) || on(e.to_node) {
+                if !e.locked && (on(e.from_node) || on(e.to_node)) {
                     ensure!(p.layers[e.layer].editable(), "a line is locked");
                     lines.push(e.id);
                 }
