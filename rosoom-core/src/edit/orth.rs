@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The way draw.io gives a right-angled line without bends, so a file from it
-//! looks the same here. This follows the local router of draw.io (jgraph,
-//! Apache-2.0), written again for Rosoom. Lines that Rosoom routes itself go
-//! another way, see `route.rs`.
+//! looks the same here. This follows `OrthConnector` and `SegmentConnector` of
+//! draw.io's mxEdgeStyle.js, written again for Rosoom, and `LEGS` is a copy of
+//! its table `routePatterns`:
+//!
+//! Copyright (c) 2006-2015, JGraph Holdings Ltd
+//! Copyright (c) 2006-2015, draw.io AG
+//! Licensed under the Apache License, Version 2.0, see
+//! packaging/KUBERNETES-LICENSE.txt.
+//!
+//! Lines that Rosoom routes itself go another way, see `route.rs`.
 use super::Box2;
 
 type Point = (f32, f32);
@@ -80,7 +87,8 @@ const CENTER: Leg = 512;
 const FROM: Leg = 1024;
 const TO: Leg = 2048;
 
-/// The legs for the side a line leaves from, then the side it arrives on.
+/// The legs for the side a line leaves from, then the side it arrives on. The
+/// numbers of `routePatterns` in draw.io.
 const LEGS: [[&[Leg]; 4]; 4] = [
     [
         &[513, 2308, 2081, 2562],
@@ -159,6 +167,24 @@ pub(crate) fn bends(tips: [Tip; 2], segment: bool) -> Option<Vec<Point>> {
         let (from, to) = (x(a, on), x(b, !on));
         if across && (from < to) == on && (a.at.is_none() || b.at.is_none()) {
             return Some(vec![((from + to) / 2., start.1)]);
+        }
+        // A corner inside the first shape is no corner: the line runs straight
+        // up or down, from the place it is fixed to or from the middle.
+        if hidden(a) && !across {
+            let x = b.at.map_or(start.0, |at| at.0);
+            let faces = |t: Tip| {
+                let free = t.body.filter(|_| t.at.is_none());
+                free.is_none_or(|r| (r.x..=r.x + r.w).contains(&x))
+            };
+            let y = |t: Tip, bottom: bool| match (t.at, t.body) {
+                (Some(at), _) => at.1,
+                (None, r) => r.map_or(0., |r| r.y + if bottom { r.h } else { 0. }),
+            };
+            let down = stop.1 > start.1;
+            let (from, to) = (y(a, down), y(b, !down));
+            if (from < to) == down && faces(a) && faces(b) {
+                return Some(vec![(x, (from + to) / 2.)]);
+            }
         }
         if across || hidden(a) || hidden(b) {
             Vec::new()
@@ -319,4 +345,59 @@ fn local(tips: [Tip; 2]) -> Option<Vec<Point>> {
             .map(|[x, y]| (round(x), round(y)))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tip([x, y, w, h]: [f32; 4], at: Option<Point>, barred: u8, jetty: f32) -> Tip {
+        Tip {
+            body: Some(Box2::new(x, y, w, h)),
+            at,
+            barred,
+            jetty,
+        }
+    }
+
+    /// The bends that draw.io itself gives lines between two boxes, with free
+    /// and fixed ends, closed sides and other distances.
+    #[test]
+    fn the_bends_are_those_of_draw_io() {
+        #[rustfmt::skip]
+        let lines: &[(Tip, Tip, &[Point])] = &[
+        (tip([260., 200., 40., 80.], Some((260., 240.)), 9, 10.), tip([230., 90., 40., 100.], Some((250., 90.)), 0, 10.), &[(250., 240.), (250., 190.), (280., 190.), (280., 80.), (250., 80.)]),
+        (tip([360., 70., 40., 120.], Some((400., 130.)), 0, 10.), tip([10., 30., 40., 70.], Some((50., 65.)), 0, 10.), &[(410., 130.), (410., 60.), (205., 60.), (205., 65.)]),
+        (tip([210., 60., 90., 60.], Some((300., 90.)), 1, 10.), tip([160., 210., 90., 100.], Some((160., 260.)), 0, 10.), &[(310., 90.), (310., 165.), (150., 165.), (150., 260.)]),
+        (tip([170., 260., 110., 120.], Some((170., 320.)), 0, 10.), tip([240., 300., 60., 120.], Some((300., 360.)), 7, 10.), &[(160., 320.), (160., 390.), (290., 390.), (290., 290.), (310., 290.), (310., 360.)]),
+        (tip([330., 350., 70., 70.], None, 4, 30.), tip([30., 150., 60., 70.], Some((90., 185.)), 0, 20.), &[(205., 385.), (205., 185.)]),
+        (tip([270., 50., 120., 90.], None, 0, 0.), tip([390., 120., 90., 110.], Some((435., 120.)), 0, 20.), &[(330., 140.), (390., 140.), (390., 100.), (435., 100.)]),
+        (tip([100., 10., 60., 70.], Some((130., 80.)), 0, 10.), tip([120., 120., 110., 40.], Some((175., 160.)), 0, 10.), &[(130., 100.), (110., 100.), (110., 170.), (175., 170.)]),
+        (tip([130., 150., 60., 120.], None, 12, 30.), tip([310., 360., 60., 110.], Some((340., 360.)), 0, 30.), &[(100., 210.), (100., 315.), (340., 315.)]),
+        (tip([20., 250., 80., 40.], Some((60., 290.)), 0, 10.), tip([250., 70., 60., 60.], None, 0, 10.), &[(60., 300.), (280., 300.)]),
+        (tip([310., 110., 50., 80.], Some((335., 110.)), 13, 10.), tip([80., 90., 90., 110.], Some((125., 200.)), 2, 10.), &[(335., 100.), (240., 100.), (240., 210.), (125., 210.)]),
+        (tip([240., 330., 50., 90.], Some((265., 330.)), 6, 10.), tip([110., 280., 120., 40.], None, 4, 10.), &[(265., 270.), (170., 270.)]),
+        (tip([40., 160., 40., 70.], Some((60., 160.)), 2, 0.), tip([370., 390., 120., 110.], None, 0, 10.), &[(430., 160.)]),
+        (tip([60., 210., 120., 100.], Some((180., 260.)), 1, 10.), tip([290., 270., 50., 90.], Some((315., 360.)), 10, 10.), &[(235., 260.), (235., 370.), (315., 370.)]),
+        (tip([70., 330., 60., 40.], Some((100., 370.)), 8, 30.), tip([70., 180., 40., 90.], Some((90., 180.)), 12, 20.), &[(100., 400.), (40., 400.), (40., 295.), (130., 295.), (130., 160.), (90., 160.)]),
+        (tip([170., 180., 50., 90.], Some((195., 270.)), 7, 10.), tip([230., 40., 120., 90.], None, 0, 10.), &[(195., 280.), (290., 280.)]),
+        (tip([170., 130., 80., 90.], Some((210., 220.)), 5, 10.), tip([300., 40., 50., 110.], None, 4, 10.), &[(210., 230.), (275., 230.), (275., 95.)]),
+        (tip([350., 370., 100., 110.], None, 0, 10.), tip([320., 20., 60., 100.], Some((380., 70.)), 0, 10.), &[(400., 70.)]),
+        (tip([240., 100., 50., 70.], Some((290., 135.)), 0, 10.), tip([90., 160., 50., 80.], Some((115., 160.)), 0, 10.), &[(300., 135.), (300., 180.), (190., 180.), (190., 150.), (115., 150.)]),
+        (tip([220., 120., 90., 60.], Some((220., 150.)), 9, 10.), tip([10., 220., 40., 100.], Some((50., 270.)), 0, 10.), &[(135., 150.), (135., 270.)]),
+        (tip([70., 240., 60., 70.], Some((130., 275.)), 0, 10.), tip([330., 160., 60., 110.], None, 0, 10.), &[(230., 275.), (230., 215.)]),
+        (tip([140., 220., 80., 120.], Some((180., 220.)), 0, 10.), tip([340., 20., 40., 60.], Some((360., 80.)), 8, 10.), &[(180., 150.), (360., 150.)]),
+        (tip([380., 40., 100., 40.], Some((380., 60.)), 1, 10.), tip([270., 120., 90., 50.], Some((270., 145.)), 0, 10.), &[(260., 60.), (260., 145.)]),
+        (tip([340., 280., 40., 100.], Some((340., 330.)), 6, 10.), tip([390., 270., 110., 70.], Some((445., 340.)), 0, 10.), &[(330., 330.), (330., 270.), (390., 270.), (390., 350.), (445., 350.)]),
+        (tip([20., 110., 70., 70.], Some((20., 145.)), 0, 10.), tip([330., 50., 100., 50.], Some((430., 75.)), 0, 10.), &[(10., 145.), (10., 100.), (210., 100.), (210., 110.), (440., 110.), (440., 75.)]),
+        (tip([370., 280., 120., 90.], Some((370., 325.)), 0, 10.), tip([60., 160., 50., 110.], Some((60., 215.)), 0, 0.), &[(60., 325.)]),
+        (tip([180., 20., 120., 120.], None, 0, 20.), tip([60., 380., 70., 100.], Some((60., 430.)), 10, 20.), &[(240., 260.), (40., 260.), (40., 430.)]),
+        (tip([390., 350., 110., 90.], Some((390., 395.)), 8, 10.), tip([60., 50., 40., 50.], None, 0, 10.), &[(80., 395.)]),
+        (tip([370., 180., 120., 80.], None, 0, 10.), tip([300., 310., 110., 60.], Some((355., 370.)), 0, 10.), &[(430., 380.), (355., 380.)]),
+        ];
+        for (from, to, wanted) in lines {
+            let found = bends([*from, *to], false).unwrap();
+            assert_eq!(found, *wanted, "{from:?} {to:?}");
+        }
+    }
 }

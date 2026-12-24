@@ -119,6 +119,23 @@ fn a_segment_line_goes_level_first() {
         ((400., 320.), (500., 320.))
     );
     assert!(level.iter().all(|p| p.1 == 320.), "{level:?}");
+    // Where the corner would be inside the first shape, it runs straight: from
+    // the middle, or to the place where it is fixed.
+    for (more, to, x) in [
+        ("", [320., 400., 100., 40.], 350.),
+        ("", [320., 200., 100., 40.], 350.),
+        ("entryX=0.25;entryY=0;", [320., 400., 100., 40.], 345.),
+    ] {
+        let path = line(&format!("{style}{more}"), HOME, to);
+        let ends = if to[1] > 300. {
+            (340., 400.)
+        } else {
+            (300., 240.)
+        };
+        assert_eq!(path[0], (x, ends.0), "{path:?}");
+        assert_eq!(path[path.len() - 1], (x, ends.1), "{path:?}");
+        assert!(path.iter().all(|p| p.0 == x), "{path:?}");
+    }
     let cells = cell("a", "", HOME) + &cell("b", "", to);
     let mut s = opened(&file(&cells, style));
     let id = s.pages()[0].edges[0].id;

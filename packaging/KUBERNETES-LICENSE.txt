@@ -4,7 +4,10 @@ https://github.com/kubernetes/community/tree/b7bb7d7c98dbdd362c4c4a631c1c1046ff4
 Proportions of the general, arrow, basic and flowchart shapes, and the routes of
 right-angled lines (draw.io, jgraph)
 https://github.com/jgraph/drawio
-The shapes and the routes were written again for Rosoom and changed.
+Copyright (c) 2006-2015, JGraph Holdings Ltd
+Copyright (c) 2006-2015, draw.io AG
+The shapes and the routes were written again for Rosoom and changed. The table
+"routePatterns" of mxEdgeStyle.js is copied (LEGS in rosoom-core/src/edit/orth.rs).
 
                                  Apache License
                            Version 2.0, January 2004
