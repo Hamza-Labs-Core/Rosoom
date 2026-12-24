@@ -1878,18 +1878,23 @@ mod tests {
             // Some shapes leave no colour that is clear on all of them. A line in
             // a colour of its own gets at most 65% white, or 78% where enough of
             // the colour is left, so grays up to these are as light.
-            let [r, g, b, _] = file;
-            let brightest = match r.max(g).max(b) - r.min(g).min(b) {
+            let hue = |[r, g, b, _]: Color| r.max(g).max(b) - r.min(g).min(b);
+            let brightest = match hue(file) {
                 _ if neutral(file) => 255,
                 0 => 255,
                 1..80 => 165u8,
                 _ => 200,
             };
-            let possible = (0..=brightest).map(|v| [v, v, v, 255]).any(|gray| {
+            let mut possible = (0..=brightest).map(|v| [v, v, v, 255]).filter(|gray| {
                 let mut pages = pages.iter().chain([&look.panel]);
-                pages.all(|under| ratio(gray, *under) >= 3.)
-                    && shapes.iter().all(|under| ratio(gray, *under) >= 2.2)
+                pages.all(|under| ratio(*gray, *under) >= 3.)
             });
+            if brightest == 200 && hue(c) < 16 && possible.clone().next().is_some() {
+                self.faults
+                    .push(format!("line {c:?} lost the hue of {file:?}"));
+            }
+            let possible =
+                possible.any(|gray| shapes.iter().all(|under| ratio(gray, *under) >= 2.2));
             for under in shapes.iter().filter(|_| possible) {
                 if ratio(c, *under) < 2. {
                     self.faults.push(format!("line {c:?} on a shape {under:?}"));
@@ -2462,10 +2467,10 @@ mod tests {
 
     #[test]
     fn the_judge_knows_a_line_that_lost_its_hue() {
-        // Darker than white, and white would do. The file says whether it may.
-        let (green, gray) = ([0x82, 0xB3, 0x66, 255], [200, 200, 200, 255]);
+        let green = [0x82, 0xB3, 0x66, 255];
+        let (dark_gray, blue) = ([0x33, 0x33, 0x33, 255], [0x1A, 0x23, 0x7E, 255]);
         let look = looks()[0];
-        let faults = |file: Color| {
+        let faults = |file: Color, color: Color| {
             let mut judge = Judge::default();
             judge.file_lines.push(file);
             let items = [
@@ -2473,16 +2478,24 @@ mod tests {
                 Item::Connector {
                     points: vec![(20., 100.), (400., 100.)],
                     stroke: Stroke {
-                        color: gray,
+                        color,
                         ..Default::default()
                     },
                 },
             ];
             judge.read(&items, Transform::identity(), look);
-            judge.faults.len()
+            judge.faults
         };
-        assert!(faults([0x33, 0x33, 0x33, 255]) > 0);
-        assert_eq!(faults([0x1A, 0x23, 0x7E, 255]), 0);
+        // White is fine for a gray line, and a darker gray is not enough.
+        assert_eq!(faults(dark_gray, [255; 4]), [""; 0]);
+        assert!(!faults(dark_gray, [200, 200, 200, 255]).is_empty());
+        // A blue one stays blue, although white can be seen better.
+        assert_eq!(faults(blue, [206, 208, 227, 255]), [""; 0]);
+        let lost = faults(blue, [255; 4]);
+        assert!(
+            lost.len() == 1 && lost[0].contains("lost the hue"),
+            "{lost:?}"
+        );
     }
 
     #[test]
