@@ -211,6 +211,9 @@ pub struct Stroke {
     pub sleek: bool,
     /// Preserve fractional border coverage on imported shapes.
     pub preserve_border: bool,
+    /// What fills the ring of draw.io's "zero" ends, at the start and at the end:
+    /// white, and dark on a dark page.
+    pub paper: [[u8; 3]; 2],
 }
 impl Default for Stroke {
     fn default() -> Self {
@@ -242,6 +245,7 @@ impl Default for Stroke {
             crossings: vec![],
             sleek: false,
             preserve_border: false,
+            paper: [[255; 3]; 2],
         }
     }
 }

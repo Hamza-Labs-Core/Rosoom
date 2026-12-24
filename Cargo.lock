@@ -3022,8 +3022,8 @@ dependencies = [
 
 [[package]]
 name = "maktab-kit"
-version = "0.9.23"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=b4905a71d0dc3ee2b713d1800bafa7a8cf4755e1#b4905a71d0dc3ee2b713d1800bafa7a8cf4755e1"
+version = "0.9.25"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=9fc4d3b94920514ae0f09c0b634108a92cfb24ef#9fc4d3b94920514ae0f09c0b634108a92cfb24ef"
 dependencies = [
  "ed25519-dalek",
  "flate2",
@@ -3047,7 +3047,7 @@ dependencies = [
 [[package]]
 name = "maktab-print"
 version = "0.9.13"
-source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=b4905a71d0dc3ee2b713d1800bafa7a8cf4755e1#b4905a71d0dc3ee2b713d1800bafa7a8cf4755e1"
+source = "git+https://github.com/Hamza-Labs-Core/Maktab-Kit?rev=9fc4d3b94920514ae0f09c0b634108a92cfb24ef#9fc4d3b94920514ae0f09c0b634108a92cfb24ef"
 dependencies = [
  "hayro",
  "image",
@@ -3234,8 +3234,8 @@ dependencies = [
 
 [[package]]
 name = "nosos-text"
-version = "0.1.31"
-source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=27655c7f6f542e208345f7a178364813c0578929#27655c7f6f542e208345f7a178364813c0578929"
+version = "0.1.40"
+source = "git+https://github.com/Hamza-Labs-Core/Nosos?rev=8ad9f051067a2a753cafa001ed0b2bd99e054d9d#8ad9f051067a2a753cafa001ed0b2bd99e054d9d"
 dependencies = [
  "fontdb",
  "hyphenation",
@@ -4338,7 +4338,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4362,7 +4362,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4375,7 +4375,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-sets"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "anyhow",
  "rosoom-core",
@@ -4387,7 +4387,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-slint"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "anyhow",
  "arboard",

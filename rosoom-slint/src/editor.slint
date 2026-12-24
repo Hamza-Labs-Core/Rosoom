@@ -38,6 +38,8 @@ export struct PointView { x: float, y: float, length: float, angle: float }
 export struct LineView { commands: string, box: BoxView }
 export struct LayerView { name:string, hidden:bool, locked:bool }
 export struct Selection {
+    // Which label of which shape or connector it is, and on which page.
+    subject:string,
     multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
     dark-preview:bool, dark-white:color, headline:bool, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
     // 0 straight, 1 right-angled, 2 curved.
@@ -228,7 +230,7 @@ component Inspector inherits Rectangle {
                 padding: 12px; spacing: 8px;
                 Caption { text: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label"); accessible-role: none; }
                 label-entry := Entry {
-                    live: true; multi-line: !root.item.headline;
+                    live: true; multi-line: !root.item.headline; subject: root.item.subject;
                     accessible-name: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label");
                     value: root.item.headline ? root.item.first-line : root.item.label; rtl: root.item.rtl;
                     enabled: !root.frozen && (root.item.node || root.item.edge);

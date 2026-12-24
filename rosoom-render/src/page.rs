@@ -246,7 +246,9 @@ impl Walker<'_> {
         };
         // The parts lie over each other: a see-through line is one shape.
         let alpha = stroke.color[3];
-        let parts = built.shaft_paths.len() + built.head_fills.len() + built.head_strokes.len();
+        let blanks = built.head_blanks.iter().flatten().count();
+        let parts =
+            blanks + built.shaft_paths.len() + built.head_fills.len() + built.head_strokes.len();
         let together = alpha < 255 && parts > 1;
         let ink = if together {
             self.on.push_opacity(f32::from(alpha) / 255.);
@@ -257,6 +259,12 @@ impl Walker<'_> {
         };
         for path in &built.shaft_paths {
             self.on.stroke(path, &ink, &shaft);
+        }
+        for (path, [r, g, b]) in built.head_blanks.iter().zip(stroke.paper) {
+            if let Some(path) = path {
+                let alpha = if together { 255 } else { alpha };
+                self.on.fill(path, &Ink::Solid([r, g, b, alpha]), false);
+            }
         }
         for path in &built.head_fills {
             self.on.fill(path, &ink, false);
