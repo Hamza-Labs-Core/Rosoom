@@ -273,9 +273,9 @@ fn view_only_and_open(locale: &str, rtl: bool, file: &str, name: &str) {
         ui.invoke_choose_template(1, false);
         shot(&ui, "template-question");
         let text = slint::SharedString::from(slint::platform::Key::Escape);
-        let window = ui.window();
-        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        window.dispatch_event(WindowEvent::KeyReleased { text });
+        let shown = ui.window();
+        shown.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        shown.dispatch_event(WindowEvent::KeyReleased { text });
         assert!(!ui.get_confirm_close() && !ui.get_templates_open());
         let bad = dir.join(format!("letter-{locale}.drawio"));
         std::fs::write(&bad, "not a drawing").unwrap();
