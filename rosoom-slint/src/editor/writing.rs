@@ -123,19 +123,27 @@ fn address(text: &str) -> Option<String> {
         Some(end) => &host[..=end],
         None => host.split(':').next()?,
     };
-    let port = host[name.len()..].strip_prefix(':').unwrap_or("80");
-    if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+    let rest = &host[name.len()..];
+    let port = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    if !rest.is_empty() && !rest.strip_prefix(':').is_some_and(port) {
+        return None;
+    }
+    let number = |label: &str| label.starts_with(|c: char| c.is_ascii_digit());
+    let real = if name.contains(['[', ']']) {
+        name == "[::1]"
+    } else if name.rsplit('.').next().is_some_and(number) {
+        // No name ends like this, so it is an IPv4 address or a slip.
+        name.parse::<std::net::Ipv4Addr>().is_ok()
+    } else {
+        name.contains('.') || name.eq_ignore_ascii_case("localhost")
+    };
+    if !real {
         return None;
     }
     // A server on this computer rarely has a certificate.
     let own = ["localhost", "127.0.0.1", "[::1]"];
-    let scheme = if own.iter().any(|own| name.eq_ignore_ascii_case(own)) {
-        "http"
-    } else if name.contains('.') {
-        "https"
-    } else {
-        return None;
-    };
+    let own = own.iter().any(|own| name.eq_ignore_ascii_case(own));
+    let scheme = if own { "http" } else { "https" };
     web_link(&format!("{scheme}://{text}")).map(str::to_owned)
 }
 
@@ -476,6 +484,10 @@ mod tests {
             ("Localhost/a?b#c", "http://Localhost/a?b#c"),
             ("127.0.0.1:8080/a", "http://127.0.0.1:8080/a"),
             ("[::1]", "http://[::1]"),
+            ("[::1]/a", "http://[::1]/a"),
+            ("[::1]?b", "http://[::1]?b"),
+            ("[::1]#c", "http://[::1]#c"),
+            ("192.168.1.20:8080", "https://192.168.1.20:8080"),
             ("[::1]:3000/a", "http://[::1]:3000/a"),
             ("https://localhost:3000", "https://localhost:3000"),
             ("localhost.example.com", "https://localhost.example.com"),
@@ -490,6 +502,16 @@ mod tests {
             "localhost:",
             "localhost:port",
             "[::1]3000",
+            "[::1]x",
+            "[::1]:",
+            "[::1]:x",
+            "[example.com]",
+            "x[::1]",
+            "localhost3000",
+            "localhostx",
+            "127.0.0.1x",
+            "127.0.0.13000",
+            "127.0.0.1:x",
             "https://",
             "example.com and more",
             "http://a b",
