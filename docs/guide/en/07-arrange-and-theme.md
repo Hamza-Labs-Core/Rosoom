@@ -19,13 +19,13 @@ One undo takes the whole change back.
 
 ## Diagram theme
 
-**Diagram theme** changes the colours of the open page.
+**Diagram theme** changes the colors of the open page.
 
 1. Choose **Diagram theme**.
 2. Choose **Cyan**, **Indigo** or **Emerald**.
 3. Choose **Light** or **Dark** for the background. Press <kbd>Space</kbd>, <kbd>←</kbd> or <kbd>→</kbd> to switch.
 4. Choose **Apply**, or **Cancel**.
 
-Logos and pictures keep their own colours.
+Logos and pictures keep their own colors.
 
 One undo takes the whole change back.

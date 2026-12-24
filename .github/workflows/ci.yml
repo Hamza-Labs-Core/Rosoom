@@ -168,6 +168,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fuzz
+      # cargo fuzz would update an old lock file without a word.
+      - run: cargo fetch --locked --manifest-path fuzz/Cargo.toml
       - run: cargo install cargo-fuzz --locked
       - name: Exercise attachment parsing and rasterization
         run: |

@@ -1185,7 +1185,7 @@ impl Editor {
             let digits = value.trim().trim_start_matches('#');
             ensure!(
                 digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()),
-                "outline colour"
+                "outline color"
             );
             let [_, r, g, b] = u32::from_str_radix(digits, 16)?.to_be_bytes();
             return self.paint(Field::Stroke, [r, g, b, 255]);

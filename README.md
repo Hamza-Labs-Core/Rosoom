@@ -79,6 +79,19 @@ ZIP entries stay in memory. Limits include 512 entries, 8 MiB expanded, 150:1 co
 
 Run `cargo +nightly fuzz run attachment` with cargo-fuzz on a supported sanitizer platform. The target parses bytes and renders bounded previews. The PNG goldens use synthetic XML. The Arabic golden uses fonts bundled by nosos-text. Set `ROSOOM_BLESS=1` only when intentionally refreshing them. CI builds and tests on Windows, macOS and Linux and runs a bounded attachment fuzz job on Linux. See the [review reproductions](docs/review.md) and [follow-up regressions](docs/rereview.md).
 
+## New version
+
+1. Set the same `version` in the `Cargo.toml` of `rosoom-core`, `rosoom-render`, `rosoom-sets` and `rosoom-slint`.
+2. Update both lock files. `fuzz` has its own, and CI stops when either is out of date:
+
+   ```sh
+   cargo update --workspace
+   cargo update --workspace --manifest-path fuzz/Cargo.toml
+   ```
+
+3. Write the release notes in English and Arabic as `packaging/notes/vX.Y.Z.md`. The release takes its text from there.
+4. After the merge, tag the commit on `main` as `vX.Y.Z`. The tag builds, signs and publishes the release.
+
 ## License
 
 Rosoom is licensed under [MPL-2.0](LICENSE). Slint is used under its royalty-free license. Applications embedding rosoom-slint must comply with Slint’s license terms. Dependencies retain their own licenses. Include the [SIL Open Font License notices](docs/font-licenses) for the fonts bundled by nosos-text when distributing the viewer. The app interface embeds the Alexandria typeface ([SIL Open Font License](docs/font-licenses/Alexandria-OFL.txt)), which is used only for menus, toolbars, panels and dialogs; diagram content keeps its own fonts. The optional license choices for r-efi include MIT and Apache-2.0. Rosoom uses the permissive option.

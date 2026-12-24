@@ -146,7 +146,7 @@ fn cylinder_layers() {
 #[cfg(feature = "bundled-fonts")]
 #[test]
 fn text_clip() {
-    let p=parse(b"<mxGraphModel pageWidth='100' pageHeight='100'><mxCell vertex='1' style='text;align=left;fontSize=40' value='MMMMMMMM'><mxGeometry x='20' y='20' width='9' height='50'/></mxCell></mxGraphModel>").unwrap().pages.remove(0);
+    let p=parse(b"<mxGraphModel pageWidth='100' pageHeight='100'><mxCell vertex='1' style='text;align=left;fontSize=40;overflow=hidden' value='MMMMMMMM'><mxGeometry x='20' y='20' width='9' height='50'/></mxCell></mxGraphModel>").unwrap().pages.remove(0);
     let pix = render(&p, 100, 100, &LocalText).unwrap();
     for (index, c) in pix.pixels().iter().enumerate() {
         if c.red() != 255 {

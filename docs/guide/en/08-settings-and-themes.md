@@ -73,4 +73,4 @@ Click a link. Rosoom shows its whole address and asks: “Open this link in your
 
 ## About Rosoom
 
-Run **About Rosoom** from the command field. The window shows the version and the licences Rosoom uses. To copy the version, choose **Copy version** next to it. Choose **Close**.
+Run **About Rosoom** from the command field. The window shows the version and the licenses Rosoom uses. To copy the version, choose **Copy version** next to it. Choose **Close**.

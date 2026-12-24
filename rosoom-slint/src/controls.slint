@@ -280,7 +280,7 @@ export component Swatches inherits Rectangle {
     opacity: root.enabled ? 1 : 0.4;
     private property <[string]> names: Tokens.rtl
         ? ["أسود", "رمادي", "أزرق", "بنفسجي", "أخضر", "برتقالي", "أبيض", "بلا تعبئة"]
-        : ["Black", "Grey", "Blue", "Purple", "Green", "Orange", "White", "No fill"];
+        : ["Black", "Gray", "Blue", "Purple", "Green", "Orange", "White", "No fill"];
     for shade[i] in [#080808, #555555, #2686eb, #705bea, #3f8f52, #e37435, #ffffff, #00000000]: Rectangle {
         x: Tokens.rtl ? parent.width - 26px - i * 24px : i * 24px;
         width: 26px; height: 26px; y: 1px;

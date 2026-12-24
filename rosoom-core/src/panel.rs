@@ -195,6 +195,8 @@ fn style(key: &str) -> String {
         }
         "line" => return "line;verticalLabelPosition=bottom;verticalAlign=top;".into(),
         "mxgraph.arrows2.arrow" => "dy=0.6;dx=40;notch=15;",
+        // Room for a name inside the arrow.
+        "singleArrow" => "arrowWidth=0.5;",
         "mxgraph.flowchart.multi-document" => "boundedLbl=1;",
         "mxgraph.flowchart.annotation_1" => "align=left;",
         "mxgraph.flowchart.annotation_2" => "align=left;labelPosition=right;",

@@ -195,6 +195,9 @@ impl Pen {
     }
 }
 
+/// The usual height of the head of a lifeline.
+pub(crate) const LIFELINE_HEAD: f32 = 40.;
+
 /// Shapes that are drawn here. Several names stand for the same shape.
 pub(crate) const NAMES: &[&str] = &[
     "actor",
@@ -229,6 +232,7 @@ pub(crate) const NAMES: &[&str] = &[
     "tapeData",
     "tee",
     "waypoint",
+    "umlLifeline",
     "wedgeCallout",
     "xor",
     "mxgraph.arrows2.arrow",
@@ -380,6 +384,51 @@ pub(crate) fn draw<'a>(
             let (dx, dy) = (dx.min(w).max(r), dy.min(h).max(r));
             p.round_rect(0., 0., w, h, r).fill();
             p.from(0., dy).to(w, dy).from(dx, 0.).to(dx, h).stroke();
+        }
+        ("umlLifeline", _) => {
+            // A head at the top, on request also at the bottom, and a line.
+            let twice = get("lifelineMirror") == Some("1");
+            let most = if twice { h / 2. } else { h };
+            let head = num("size", LIFELINE_HEAD).clamp(0., most);
+            p.from(w / 2., head)
+                .to(w / 2., if twice { h - head } else { h })
+                .stroke();
+            let r = if on("rounded") {
+                corner(w, head, 15.)
+            } else {
+                0.
+            };
+            for y in [0., h - head].into_iter().take(1 + usize::from(twice)) {
+                match get("participant") {
+                    Some("umlActor") => {
+                        p.oval(w / 4., y, w / 2., head / 4.).fill();
+                        p.from(w / 2., y + head / 4.).to(w / 2., y + head * 2. / 3.);
+                        p.from(0., y + head / 3.).to(w, y + head / 3.);
+                        p.from(0., y + head)
+                            .to(w / 2., y + head * 2. / 3.)
+                            .to(w, y + head)
+                            .stroke();
+                    }
+                    Some("umlBoundary") => {
+                        p.oval(w / 6., y, w * 5. / 6., head).fill();
+                        p.from(0., y + head / 4.).to(0., y + head * 0.75);
+                        p.from(0., y + head / 2.).to(w / 6., y + head / 2.).stroke();
+                    }
+                    Some("umlEntity") => {
+                        p.oval(0., y, w, head).fill();
+                        p.from(w / 8., y + head).to(w * 7. / 8., y + head).stroke();
+                    }
+                    Some("umlControl") => {
+                        p.oval(0., y + head / 8., w, head * 7. / 8.).fill();
+                        p.from(w * 5. / 8., y)
+                            .to(w * 3. / 8., y + head / 8.)
+                            .to(w * 5. / 8., y + head / 4.)
+                            .stroke();
+                    }
+                    _ => p.round_rect(0., y, w, head, r).fill(),
+                }
+            }
+            text.h = head.max(0.01);
         }
         ("cube", _) => {
             let s = num("size", 20.).clamp(0., short);
@@ -1463,11 +1512,26 @@ pub(crate) fn tint(key: &str, raw: &str, index: usize, layer: &mut Shape) {
 
 /// A waypoint is a dot in the colour of its line, whatever its fill is. The
 /// line goes around it twice as wide, as in draw.io.
-pub(crate) fn dot(key: &str, layer: &mut Shape) {
+pub(crate) fn dot(key: &str, raw: &str, layer: &mut Shape) {
     if key == "waypoint" {
         layer.fill = layer.stroke.as_ref().map(|s| Fill::Solid(s.color));
         if let Some(line) = &mut layer.stroke {
             line.width *= 2.;
+        }
+    }
+    let r = layer.path.bounds();
+    if key == "umlLifeline"
+        // The line below the head, not the head.
+        && layer.fill.is_none()
+        && (r.width() == 0. || r.height() == 0.)
+        && let Some(line) = &mut layer.stroke
+    {
+        let value = |name: &str| crate::edit::style_value(raw, name);
+        if value("lifelineDashed").is_none_or(|v| v == "1") {
+            line.dash = vec![(3. * line.width).max(0.5); 2];
+        }
+        if let Some(color) = value("lifelineColor").and_then(crate::formats::color) {
+            line.color = color;
         }
     }
 }

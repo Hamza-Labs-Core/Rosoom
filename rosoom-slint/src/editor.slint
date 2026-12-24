@@ -180,7 +180,7 @@ component Inspector inherits Rectangle {
                 }
                 outline-entry := Entry {
                     visible:!root.item.multiple || !root.item.text-box; height:self.visible ? 32px : 0px;
-                    label:root.item.edge ? (Tokens.rtl ? "اللون" : "Colour") : Tokens.rtl ? "لون الحد" : "Outline"; value:root.item.outline;
+                    label:root.item.edge ? (Tokens.rtl ? "اللون" : "Color") : Tokens.rtl ? "لون الحد" : "Outline"; value:root.item.outline;
                     enabled:!root.frozen && !root.item.text-box && (root.item.node || root.item.edge);
                     read-only:root.frozen;
                     submit(v) => { if !root.frozen {root.stage-edit(Field.outline,v);} }
@@ -339,7 +339,7 @@ component Inspector inherits Rectangle {
                     if root.item.aligns: Rectangle {
                         height: 28px;
                         // Left and right are sides of the shape, whatever the language.
-                        for name[i] in (Tokens.rtl ? ["النص إلى اليسار","النص في الوسط","النص إلى اليمين"] : ["Text left","Text centre","Text right"]): IconButton {
+                        for name[i] in (Tokens.rtl ? ["النص إلى اليسار","النص في الوسط","النص إلى اليمين"] : ["Text left","Text center","Text right"]): IconButton {
                             x: (Tokens.rtl ? 3 : 0) * 32px + i * 32px; size: 28px; checked: root.item.text-align == i; enabled: !root.frozen;
                             icon: { path: [FormatIcons.align-start,FormatIcons.align-center,FormatIcons.align-end][i].path };
                             text: name; clicked => { root.edit(Field.text-align,i); }
@@ -1285,7 +1285,7 @@ export component EditorWindow inherits Window {
         root.page-keeps-view = -1;
     }
     forward-focus: keys;
-    // Credits and licences.
+    // Credits and licenses.
     about := PopupWindow {
         x: (root.width - self.width)/2; y: (root.height - self.height)/2;
         width: min(460px,root.width); height: min(456px,root.height);
@@ -1325,7 +1325,7 @@ export component EditorWindow inherits Window {
                     color: Tokens.ink-body;
                 }
             }
-            // Small enough to leave room for the licence.
+            // Small enough to leave room for the license.
             Rectangle {
                 height: 140px;
                 AboutSlint { width: 200px; height: 100%; }
@@ -2503,7 +2503,7 @@ export component EditorWindow inherits Window {
                         Text {
                             y:210px; height:50px; width:parent.width; font-size:11.5px; color:Tokens.ink-body;
                             horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
-                            text:root.design-theme ? (root.rtl ? "↑ ↓ لاختيار الألوان · مسافة لتبديل الخلفية" : "↑ ↓ Choose colours · Space toggles the background") : (root.rtl ? "↑ ↓ لاختيار الترتيب" : "↑ ↓ Choose layout");
+                            text:root.design-theme ? (root.rtl ? "↑ ↓ لاختيار الألوان · مسافة لتبديل الخلفية" : "↑ ↓ Choose colors · Space toggles the background") : (root.rtl ? "↑ ↓ لاختيار الترتيب" : "↑ ↓ Choose layout");
                         }
                     }
                     Rectangle {
