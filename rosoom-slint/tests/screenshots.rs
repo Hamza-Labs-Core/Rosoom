@@ -895,8 +895,21 @@ fn line_ends(_: bool) -> String {
         line(10 + i, &style, 80 + 90 * i as i32, 360, 40);
         line(20 + i, &style, 80 + 90 * i as i32, 420, 20);
     }
+    // The same ends on short lines that Rosoom drew.
+    for (i, kind) in ["classic", "doubleBlock", "ERzeroToMany", "circle"]
+        .into_iter()
+        .enumerate()
+    {
+        for (j, length) in [20, 40].into_iter().enumerate() {
+            let (x, y) = (80 + 90 * i as i32, 470 + 40 * j as i32);
+            cells += &format!(
+                r#"<mxCell id="r{i}{j}" style="html=1;strokeWidth=2;rosoomAutoCurve=1;startArrow={kind};endArrow={kind};startFill=0;endFill=0;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{x}" y="{y}" as="sourcePoint"/><mxPoint x="{}" y="{y}" as="targetPoint"/></mxGeometry></mxCell>"#,
+                x + length
+            );
+        }
+    }
     format!(
-        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="680" pageHeight="480"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
+        r#"<mxfile><diagram id="p" name="1"><mxGraphModel pageWidth="680" pageHeight="560"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram></mxfile>"#
     )
 }
 

@@ -298,7 +298,28 @@ impl PictureOptions {
                 .map(|l| l.inked(edge_ink(l.ink(e), papers, &surfaces)))
                 .collect();
             e.labels = labels;
-            e.stroke.color = edge_ink(e.stroke.color, papers, &surfaces);
+            let own = e.stroke.color;
+            e.stroke.color = edge_ink(own, papers, &surfaces);
+            // A ring on the open page is as dark as the page, and so is one
+            // whose outline is now too light for white.
+            if self.target == Background::Dark
+                && luminance(papers[0]) < 0.13
+                && crate::arrow::has_blank(&e.stroke)
+                && let Ok(built) = crate::arrow::build_connector(&pts, &e.stroke)
+            {
+                let faint = e.stroke.color != own && contrast(e.stroke.color, WHITE) < 3.;
+                for (ring, paper) in built.head_blanks.iter().zip(&mut e.stroke.paper) {
+                    let Some(b) = ring.as_ref().map(|r| r.bounds()) else {
+                        continue;
+                    };
+                    let middle = ((b.left() + b.right()) / 2., (b.top() + b.bottom()) / 2.);
+                    let end = page.nodes.len();
+                    if faint || behind(page, &hidden, end, middle, papers) == Some(papers) {
+                        let [r, g, b, _] = papers[0];
+                        *paper = [r, g, b];
+                    }
+                }
+            }
             if !e.label.trim().is_empty() {
                 let ink = e.label_color.unwrap_or(crate::INK);
                 e.label_color = Some(edge_ink(ink, papers, &surfaces));
@@ -441,6 +462,32 @@ mod tests {
         edit::{DiagramSession, NodeKind},
         write::*,
     };
+    #[test]
+    fn a_ring_on_a_dark_page_is_dark() -> anyhow::Result<()> {
+        use crate::{Arrow::ErZeroToMany, edit::Port};
+        let mut s = DiagramSession::new_blank(600., 200.)?;
+        let mut ids = Vec::new();
+        for x in [20., 400.] {
+            let place = Box2::new(x, 50., 80., 60.);
+            ids.push(s.add_node(0, NodeKind::Rectangle, place, "a")?);
+        }
+        s.add_edge(0, (ids[0], Port::East), (ids[1], Port::West), false, "")?;
+        let mut page = s.pages()[0].clone();
+        let stroke = &mut page.edges[0].stroke;
+        stroke.color = [0, 0, 0, 255];
+        (stroke.end_arrow, stroke.end_fill) = (true, true);
+        stroke.end_kind = ErZeroToMany;
+        let ring = |target, page: &DiagramPage| {
+            let p = PictureOptions { target }.prepare(page);
+            p.edges[0].stroke.paper[1]
+        };
+        assert_ne!(ring(Background::Dark, &page), [255; 3]);
+        assert_eq!(ring(Background::White, &page), [255; 3]);
+        // The page of the file is white, and stays so.
+        page.background = Some("#FFFFFF".into());
+        assert_eq!(ring(Background::Dark, &page), [255; 3]);
+        Ok(())
+    }
     #[test]
     fn preserve_paper_and_filled_text() -> anyhow::Result<()> {
         let mut s = DiagramSession::new_blank(200., 100.)?;

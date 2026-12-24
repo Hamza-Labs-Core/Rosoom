@@ -383,7 +383,7 @@ const HEADS: [Arrow; 23] = [
 ];
 
 #[test]
-fn the_ends_of_a_short_line_do_not_overlap() {
+fn the_ends_of_a_short_line_of_rosoom_leave_a_gap() {
     let area = |points: &[(f32, f32)], stroke: &Stroke| {
         let built = build_connector(points, stroke).unwrap();
         let paths = built.head_fills.iter().chain(&built.head_strokes);
@@ -398,6 +398,7 @@ fn the_ends_of_a_short_line_do_not_overlap() {
             for (length, filled) in [(8., true), (8., false), (20., true), (20., false)] {
                 let both = Stroke {
                     width: 1.,
+                    sleek: true,
                     start_arrow: true,
                     start_kind,
                     start_fill: filled,
@@ -423,7 +424,7 @@ fn the_ends_of_a_short_line_do_not_overlap() {
                     let start = (bounds(&paths[0]).left(), bounds(&paths[0]).right());
                     let last = bounds(paths.last().unwrap());
                     let case = format!("{start_kind:?} {end_kind:?} {length} {filled}");
-                    assert!(start.1 <= last.left() + 0.01, "{case}: {start:?} {last:?}");
+                    assert!(start.1 + 1. <= last.left(), "{case}: {start:?} {last:?}");
                 }
             }
         }
@@ -432,6 +433,7 @@ fn the_ends_of_a_short_line_do_not_overlap() {
     for kind in HEADS {
         let one = Stroke {
             width: 1.,
+            sleek: true,
             end_arrow: true,
             end_kind: kind,
             end_fill: false,
@@ -445,6 +447,78 @@ fn the_ends_of_a_short_line_do_not_overlap() {
         );
         assert!((near.1 - near.0 - far.1 + far.0).abs() < 0.01, "{kind:?}");
     }
+}
+
+/// draw.io never makes the ends of a line smaller, also where they overlap.
+#[test]
+fn the_ends_of_a_short_line_of_a_file_keep_their_size() {
+    for kind in HEADS {
+        for (filled, bend) in [(true, false), (false, false), (true, true), (false, true)] {
+            let stroke = Stroke {
+                width: 1.,
+                start_arrow: true,
+                start_kind: kind,
+                start_fill: filled,
+                start_size: Some(6.),
+                end_arrow: true,
+                end_kind: kind,
+                end_fill: filled,
+                end_size: Some(6.),
+                ..Stroke::default()
+            };
+            // Where each part of the two ends begins and stops, from its own
+            // end of the line. The start comes first in each list.
+            let ends = |length: f32| {
+                let mut points = vec![(0., 0.), (length, 0.)];
+                if bend {
+                    points.insert(1, (length / 2., 0.));
+                }
+                let built = build_connector(&points, &stroke).unwrap();
+                let mut found = Vec::new();
+                for paths in [&built.head_fills, &built.head_strokes] {
+                    assert_eq!(paths.len() % 2, 0);
+                    for (i, path) in paths.iter().enumerate() {
+                        let b = path.compute_tight_bounds().unwrap();
+                        let from = if i < paths.len() / 2 { 0. } else { length };
+                        found.extend([b.left() - from, b.right() - from, b.height()]);
+                    }
+                }
+                found
+            };
+            let long = ends(600.);
+            assert!(!long.is_empty());
+            for length in [20., 30.] {
+                let short = ends(length);
+                assert_eq!(short.len(), long.len());
+                for (a, b) in short.iter().zip(&long) {
+                    assert!(
+                        (a - b).abs() < 0.01,
+                        "{kind:?} {length}: {short:?} {long:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The parts of a small hollow end stay apart.
+#[test]
+fn small_hollow_ends_of_rosoom_stay_open() {
+    let stroke = Stroke {
+        width: 2.,
+        sleek: true,
+        start_arrow: true,
+        start_kind: Arrow::ErZeroToMany,
+        start_fill: false,
+        end_arrow: true,
+        end_kind: Arrow::ErZeroToMany,
+        end_fill: false,
+        ..Stroke::default()
+    };
+    let end = |length| build_connector(&[(0., 0.), (length, 0.)], &stroke).unwrap();
+    let (short, long) = (end(20.), end(200.));
+    assert_eq!(long.head_stroke_width, 2.);
+    assert!(short.head_stroke_width < 1.2, "{}", short.head_stroke_width);
 }
 
 #[test]
@@ -474,9 +548,9 @@ fn the_ring_of_a_zero_end_is_white_unless_the_file_empties_it() {
                 panic!("no line")
             };
             let built = build_connector(points, stroke).unwrap();
-            assert_eq!(built.head_blanks.len(), count, "{ends}");
+            assert_eq!(built.head_blanks.iter().flatten().count(), count, "{ends}");
             // The white is exactly inside the ring.
-            for blank in &built.head_blanks {
+            for blank in built.head_blanks.iter().flatten() {
                 let b = blank.bounds();
                 assert!((b.width() - b.height()).abs() < 0.01 && b.width() > 4.);
                 assert!(

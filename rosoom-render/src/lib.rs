@@ -1167,15 +1167,13 @@ impl Painter<'_> {
                 self.stroke(path, &paint, px, &st, tr, mask)?;
             }
         }
-        if !built.head_blanks.is_empty() {
-            let [r, g, b] = stroke.paper;
+        for (path, [r, g, b]) in built.head_blanks.iter().zip(stroke.paper) {
+            let Some(path) = path else { continue };
             let mut paper = Paint::default();
             paper.set_color(rgba([r, g, b, stroke.color[3]]));
             paper.shader.apply_opacity(self.alpha);
-            for path in &built.head_blanks {
-                self.budget = self.budget.checked_sub(path.len()).ok_or(WorkLimit)?;
-                self.fill(path, &paper, px, FillRule::Winding, tr, mask)?;
-            }
+            self.budget = self.budget.checked_sub(path.len()).ok_or(WorkLimit)?;
+            self.fill(path, &paper, px, FillRule::Winding, tr, mask)?;
         }
         for path in &built.head_fills {
             self.budget = self.budget.checked_sub(path.len()).ok_or(WorkLimit)?;

@@ -125,8 +125,8 @@ fn svg_connector(
         }
         out.push_str("/>\n");
     }
-    let [r, g, b] = stroke.paper;
-    for path in &built.head_blanks {
+    for (path, [r, g, b]) in built.head_blanks.iter().zip(stroke.paper) {
+        let Some(path) = path else { continue };
         out.push_str("<path d=\"");
         write_svg_path_d(path, out);
         out.push_str(&format!(

@@ -359,17 +359,32 @@ fn lift(items: &mut [Item], t: Transform, painted: &mut Painted) {
             }
             Item::Connector { points, stroke } => {
                 let dim = contrast(over(stroke.color, PAPER), PAPER) < LINE_RATIO;
-                // A ring is filled like a white shape.
-                let ring = rosoom_core::arrow::has_blank(stroke);
-                if (dim || ring)
+                if dim
                     && points.windows(2).any(|p| {
                         let middle = ((p[0].0 + p[1].0) / 2., (p[0].1 + p[1].1) / 2.);
                         painted.under(moved(middle, t)).is_some()
                     })
                 {
                     stroke.color = readable_color(stroke.color, PAPER, LINE_RATIO);
-                    let [r, g, b, _] = PANEL;
-                    stroke.paper = [r, g, b];
+                }
+                // A ring is filled like a white shape: dark where it lies on
+                // the page, and white on a shape while its outline shows there.
+                if rosoom_core::arrow::has_blank(stroke)
+                    && let Ok(built) = rosoom_core::arrow::build_connector(points, stroke)
+                {
+                    let seen = |on| contrast(over(stroke.color, on), on) >= LINE_RATIO;
+                    let (on_white, on_page) = (seen([255; 4]), seen(PAPER));
+                    for (ring, paper) in built.head_blanks.iter().zip(&mut stroke.paper) {
+                        let Some(b) = ring.as_ref().map(|r| r.bounds()) else {
+                            continue;
+                        };
+                        let middle = ((b.left() + b.right()) / 2., (b.top() + b.bottom()) / 2.);
+                        let page = painted.under(moved(middle, t)).is_some();
+                        if (page && (on_page || !on_white)) || (dim && !on_white && on_page) {
+                            let [r, g, b, _] = PANEL;
+                            *paper = [r, g, b];
+                        }
+                    }
                 }
             }
             Item::Text(text) => {
@@ -673,8 +688,12 @@ mod tests {
         let ring = "endArrow=ERzeroToMany;strokeColor=#0000FF;";
         let light = "html=1;fillColor=#FFF2CC;strokeColor=none;";
         let cells = cell("box", light, 0, 200, 600, 100) + &line("on", ring, 250);
-        let page = shown(&(cells + &line("off", ring, 50)));
-        let rings: Vec<[u8; 3]> = page
+        // One line ends on the shape, and begins on the page.
+        let both = format!(
+            r#"<mxCell id="both" style="startArrow=ERzeroToOne;{ring}" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="300" y="100" as="sourcePoint"/><mxPoint x="300" y="260" as="targetPoint"/></mxGeometry></mxCell>"#
+        );
+        let page = shown(&(cells + &line("off", ring, 50) + &both));
+        let rings: Vec<[[u8; 3]; 2]> = page
             .items
             .iter()
             .filter_map(|i| match i {
@@ -682,7 +701,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(rings, [[255; 3], [PANEL[0], PANEL[1], PANEL[2]]]);
+        let (white, dark) = ([255; 3], [PANEL[0], PANEL[1], PANEL[2]]);
+        assert_eq!(rings, [[white, white], [white, dark], [dark, white]]);
     }
 
     #[test]
