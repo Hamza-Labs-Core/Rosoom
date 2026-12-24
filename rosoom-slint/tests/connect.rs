@@ -1761,40 +1761,49 @@ fn the_arrows_go_to_their_side_in_an_arabic_label() {
     assert_eq!(h.0.get_selection().label, "مابوحر");
 }
 
-/// The mark of a row goes as a whole, as without Ctrl, or Option on a Mac.
+/// The key that goes by words: Ctrl, or Option on a Mac.
+const BY_WORD: Key = if cfg!(target_os = "macos") {
+    Key::Alt
+} else {
+    Key::Control
+};
+
+/// A shape with this label. The caret is so many letters before its end, on the
+/// shape or in the inspector.
+fn writing(html: &str, inspector: bool, back: usize) -> Hand {
+    let h = labeled(&in_a_file(html), "html=1;");
+    if inspector {
+        h.click(300., 260.);
+        click_field(&h, "Shape label");
+        for _ in 0..30 {
+            h.key(Key::RightArrow);
+        }
+    } else {
+        h.double(300., 260.);
+        h.key(Key::End);
+    }
+    for _ in 0..back {
+        h.key(Key::LeftArrow);
+    }
+    h
+}
+
+fn in_a_file(html: &str) -> String {
+    let html = html.replace('&', "&amp;").replace('<', "&lt;");
+    html.replace('>', "&gt;")
+}
+
+fn markup(h: &Hand) -> Option<String> {
+    let html = h.saved().pages()[0].nodes[0].html_label.clone();
+    html.as_deref().map(str::to_owned)
+}
+
+/// The mark of a row goes as a whole, as without Ctrl.
 #[test]
 fn by_words_the_mark_of_a_row_is_deleted_whole() {
-    let held = if cfg!(target_os = "macos") {
-        Key::Alt
-    } else {
-        Key::Control
-    };
-    let shown = |html: &str| html.replace('<', "&lt;").replace('>', "&gt;");
     for (tag, one, two) in [("ol", "1. ", "2. "), ("ul", "• ", "• ")] {
         for inspector in [false, true] {
             let what = format!("{tag}, inspector: {inspector}");
-            // At the end of the label, and then so many letters back.
-            let open = |html: &str, back: usize| {
-                let h = labeled(&shown(html), "html=1;");
-                if inspector {
-                    h.click(300., 260.);
-                    click_field(&h, "Shape label");
-                    for _ in 0..30 {
-                        h.key(Key::RightArrow);
-                    }
-                } else {
-                    h.double(300., 260.);
-                    h.key(Key::End);
-                }
-                for _ in 0..back {
-                    h.key(Key::LeftArrow);
-                }
-                h
-            };
-            let markup = |h: &Hand| {
-                let html = h.saved().pages()[0].nodes[0].html_label.clone();
-                html.as_deref().map(str::to_owned)
-            };
             let undone = |h: &Hand, html: &str| {
                 h.0.invoke_command(Command::Undo);
                 assert_eq!(markup(h).as_deref(), Some(html), "{what}");
@@ -1802,9 +1811,9 @@ fn by_words_the_mark_of_a_row_is_deleted_whole() {
 
             let html = format!("<{tag}><li>One</li><li>Two</li></{tag}>");
             // Before "Two".
-            let h = open(&html, 3);
+            let h = writing(&html, inspector, 3);
             assert_eq!(h.0.get_selection().label, format!("{one}One\n{two}Two"));
-            hold(&h, held, Key::Backspace);
+            hold(&h, BY_WORD, Key::Backspace);
             assert_eq!(
                 h.0.get_selection().label,
                 format!("{one}One\nTwo"),
@@ -1813,22 +1822,82 @@ fn by_words_the_mark_of_a_row_is_deleted_whole() {
             undone(&h, &html);
 
             // After "One".
-            let h = open(&html, "Two\n".len() + two.chars().count());
-            hold(&h, held, Key::Delete);
+            let back = "Two\n".len() + two.chars().count();
+            let h = writing(&html, inspector, back);
+            hold(&h, BY_WORD, Key::Delete);
             let joined = format!("<{tag}><li>OneTwo</li></{tag}>");
             assert_eq!(markup(&h), Some(joined), "{what}");
             undone(&h, &html);
 
             // A row without words.
             let html = format!("<{tag}><li>One</li><li></li></{tag}>");
-            let h = open(&html, 0);
+            let h = writing(&html, inspector, 0);
             assert_eq!(h.0.get_selection().label, format!("{one}One\n{two}"));
-            hold(&h, held, Key::Backspace);
+            hold(&h, BY_WORD, Key::Backspace);
             let label = h.0.get_selection().label;
             assert_eq!(label.trim_end(), format!("{one}One"), "{what}");
             undone(&h, &html);
         }
     }
+}
+
+#[test]
+fn by_words_a_deletion_stays_in_its_row_of_a_list() {
+    for inspector in [false, true] {
+        // One more space after the mark.
+        let html = "<ol><li>One</li><li>&nbsp;Two</li></ol>";
+        let h = writing(html, inspector, 3);
+        hold(&h, BY_WORD, Key::Backspace);
+        let label = h.0.get_selection().label;
+        assert_eq!(label, "1. One\n2. Two", "inspector: {inspector}");
+        h.0.invoke_command(Command::Undo);
+        assert_eq!(markup(&h).as_deref(), Some(html));
+
+        // Before the "?", with no word up to the end of the row.
+        let html = "<ol><li>Really?</li><li>Two</li></ol>";
+        let h = writing(html, inspector, "?\n2. Two".len());
+        hold(&h, BY_WORD, Key::Delete);
+        let label = h.0.get_selection().label;
+        assert_eq!(label, "1. Really\n2. Two", "inspector: {inspector}");
+        h.0.invoke_command(Command::Undo);
+        assert_eq!(markup(&h).as_deref(), Some(html));
+    }
+}
+
+#[test]
+fn by_words_the_mark_goes_whole_in_the_label_of_a_connector() {
+    let value = in_a_file("<ol><li>One</li><li>Two</li></ol>");
+    let xml = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="e" value="{value}" style="html=1;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="150" y="400" as="sourcePoint"/><mxPoint x="600" y="400" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#
+    );
+    let path = std::env::temp_dir().join(format!("rosoom-rows-{}.drawio", std::process::id()));
+    std::fs::write(&path, xml).unwrap();
+    let h = Hand::opened(Some(&path));
+    // The label as the file has it.
+    let markup = || {
+        h.0.invoke_write_file(path.to_str().unwrap().into(), true);
+        let xml = std::fs::read_to_string(&path).unwrap();
+        let cell = xml.split("<mxCell ").find(|c| c.contains("edge=\"1\""));
+        let value = cell.unwrap().split("value=\"").nth(1).unwrap();
+        value.split('"').next().unwrap().to_owned()
+    };
+    let before = markup();
+    assert_eq!(before.matches("li").count(), 4, "{before}");
+    h.click(200., 400.);
+    let drawn = h.0.get_label_boxes().row_data(0).unwrap();
+    h.double(drawn.left + drawn.w / 2., drawn.top + drawn.h / 2.);
+    assert_eq!(h.0.get_typing_text(), "1. One\n2. Two");
+    h.key(Key::End);
+    for _ in 0..3 {
+        h.key(Key::LeftArrow);
+    }
+    hold(&h, BY_WORD, Key::Backspace);
+    h.key(Key::Return);
+    assert!(!h.0.get_typing_open());
+    assert_eq!(h.labels()[0].0, "1. One\nTwo");
+    h.0.invoke_command(Command::Undo);
+    assert_eq!(markup(), before);
+    std::fs::remove_file(&path).unwrap();
 }
 
 /// The rules are the kit's, and tested there.
