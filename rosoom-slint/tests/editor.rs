@@ -530,6 +530,36 @@ fn keys(ui: &EditorWindow, text: &str) {
     }
 }
 
+/// A place without a control, on the toolbar and in the side rail, does not take
+/// the shortcuts away from the drawing.
+#[test]
+fn clicks_on_an_empty_place_leave_the_keys_to_the_drawing() {
+    use slint::platform::{Key, WindowEvent};
+    let ui = window();
+    ui.window().set_size(slint::LogicalSize::new(1360., 840.));
+    let control: slint::SharedString = Key::Control.into();
+    for (place, x, y) in [
+        ("toolbar", 700., 60.),
+        ("rail", 90., 700.),
+        ("caption", 32., 455.),
+    ] {
+        // The first click and the ones after it can end differently.
+        for time in 0..4 {
+            ui.invoke_insert(0);
+            assert_eq!(ui.get_nodes(), 1);
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+            tap(&ui, x, y);
+            assert_eq!(ui.get_nodes(), 1, "{place}, click {time}");
+            let text = control.clone();
+            send(&ui, WindowEvent::KeyPressed { text });
+            keys(&ui, "z");
+            let text = control.clone();
+            send(&ui, WindowEvent::KeyReleased { text });
+            assert_eq!(ui.get_nodes(), 0, "{place}, click {time}");
+        }
+    }
+}
+
 /// The one element with this accessible label.
 fn element(ui: &EditorWindow, label: &str) -> i_slint_backend_testing::ElementHandle {
     let found: Vec<_> =

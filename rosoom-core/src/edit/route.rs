@@ -110,9 +110,10 @@ pub(super) fn corners(path: &[Point]) -> Vec<Point> {
 
 /// Two places that say where a straight line runs. With one, draw.io takes the
 /// line to the middle of a shape that it may meet anywhere, with a small step.
+/// The first counts for that, so it is as far as it can be from both shapes.
 fn on_line(p: Point, q: Point) -> [Point; 2] {
     let at = |part: f32| (p.0 + (q.0 - p.0) * part, p.1 + (q.1 - p.1) * part);
-    [at(1. / 3.), at(2. / 3.)]
+    [at(0.5), at(0.75)]
 }
 
 /// The corners of a right-angled line through the bends of a file, between
@@ -297,8 +298,7 @@ impl Exit {
             // Along the top and the bottom, x changes.
             let along = d.0 == 0.;
             let (low, long) = if along { (b.x, b.w) } else { (b.y, b.h) };
-            // A title alone is low: there a line goes nearly to the corner.
-            let inset = if long < 40. { 2.5 } else { 8. };
+            let inset = corner_room(long);
             for (p, exit) in toward {
                 let out = exit.map_or((0., 0.), vector);
                 let v = if along {
@@ -340,6 +340,12 @@ impl Exit {
     fn middle(&self) -> Point {
         self.body.map_or_else(|| self.from[0].0, |b| b.center())
     }
+}
+
+/// How far from its corners a line can meet a side of this length. On a short
+/// one, as of a title alone, it goes nearly to the corner.
+fn corner_room(side: f32) -> f32 {
+    if side < 40. { (side / 4.).min(2.5) } else { 8. }
 }
 
 fn grown(b: Box2, by: f32) -> Box2 {
@@ -469,7 +475,7 @@ fn simple(ends: [&Exit; 2], walls: &[Box2]) -> Option<Vec<Point>> {
         let range = |i: usize, level: bool| {
             let (r, at) = (if i == 0 { a } else { b }, ends[i].from[0].0);
             if ends[i].slides {
-                let inset = 8f32.min(if level { r.h } else { r.w } / 4.);
+                let inset = corner_room(if level { r.h } else { r.w });
                 if level {
                     (r.y + inset, r.y + r.h - inset)
                 } else {
@@ -1916,9 +1922,10 @@ impl DiagramPage {
             }
             let whole = std::iter::once(ends[0]).chain(mid.iter().copied());
             let whole: Vec<Point> = whole.chain([ends[1]]).collect();
-            edge.waypoints = match corners(&whole)[..] {
-                [p, q] => on_line(p, q).to_vec(),
-                _ => corners(&mid),
+            edge.waypoints = match &corners(&whole)[..] {
+                [p, q] => on_line(*p, *q).to_vec(),
+                [_, inner @ .., _] => inner.to_vec(),
+                _ => return None,
             };
             return Some(edge);
         }
