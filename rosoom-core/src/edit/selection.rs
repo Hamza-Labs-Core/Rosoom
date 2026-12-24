@@ -259,7 +259,9 @@ impl DiagramSession {
         let nodes = fragment.nodes.iter().map(|n| n.id).collect::<Vec<_>>();
         let edges: HashSet<_> = fragment.edges.iter().map(|e| e.id).collect();
         self.remove_selection(page, &nodes)?;
-        self.pages[page].edges.retain(|e| !edges.contains(&e.id));
+        self.pages[page]
+            .edges
+            .retain(|e| e.locked || !edges.contains(&e.id));
         Ok(())
     }
 
@@ -288,7 +290,9 @@ impl DiagramSession {
             .edges
             .iter()
             .filter(|e| {
-                p.layers[e.layer].editable()
+                // One that is locked stays, with free ends, as in draw.io.
+                !e.locked
+                    && p.layers[e.layer].editable()
                     && [e.from_node, e.to_node]
                         .iter()
                         .all(|v| v.is_some_and(|(id, _)| removed.contains(&id)))
@@ -358,6 +362,7 @@ impl DiagramSession {
             .map(|n| (n.id, n.bounds))
             .collect();
         ensure!(positions.len() == moving.len(), "missing selection");
+        let containers = p.containers(&p.hidden());
         let mut delta = Movement::default();
         let mut moves = HashMap::new();
         for (i, n) in p
@@ -382,7 +387,7 @@ impl DiagramSession {
                 {
                     n.group_id
                 } else {
-                    p.container_except(b, n.layer, &moving)
+                    p.container_among(&containers, b, n.layer, &moving)
                 };
                 (parent, n.local_after_move(b, parent))
             };

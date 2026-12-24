@@ -38,10 +38,13 @@ struct Hand(EditorWindow);
 
 impl Hand {
     fn new(rtl: bool) -> Self {
+        Self::with_file(rtl, FILE)
+    }
+    fn with_file(rtl: bool, file: &str) -> Self {
         thread_local!(static BACKEND: () = i_slint_backend_testing::init_no_event_loop());
         BACKEND.with(|()| ());
         let path = new_path();
-        std::fs::write(&path, FILE).unwrap();
+        std::fs::write(&path, file).unwrap();
         let ui = editor(Some(&path)).unwrap();
         std::fs::remove_file(path).unwrap();
         ui.set_rtl(rtl);
@@ -236,6 +239,70 @@ fn a_container_folds_to_its_title_and_opens_again() {
     hand.button("Unfold");
     hand.click(A);
     assert!(!hand.0.get_selection().can_fold && hand.find("Fold").is_none());
+}
+
+/// A lane, and over it a locked connector with its label off the line.
+const LABEL: &str = r#"<mxGraphModel pageWidth="900" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="box" value="Box" style="swimlane;html=0;startSize=30;" vertex="1" parent="1"><mxGeometry x="40" y="100" width="760" height="400" as="geometry"/></mxCell>
+<mxCell id="a" value="A" style="html=0;" vertex="1" parent="1"><mxGeometry x="100" y="200" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="b" value="B" style="html=0;" vertex="1" parent="1"><mxGeometry x="600" y="200" width="120" height="60" as="geometry"/></mxCell>
+<mxCell id="ab" value="Held" style="html=0;locked=1;movable=0;editable=0;" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"><mxPoint y="80" as="offset"/></mxGeometry></mxCell>
+</root></mxGraphModel>"#;
+
+#[test]
+fn the_label_of_a_locked_connector_picks_it_and_cannot_be_written_in() {
+    let hand = Hand::with_file(false, LABEL);
+    let label = (410., 310.);
+    hand.click(label);
+    assert_eq!(hand.said(), "Locked connector");
+    let before = hand.page();
+    // Two clicks at once: a double click.
+    hand.key(Key::Escape);
+    let position = hand.at(label);
+    for _ in 0..2 {
+        hand.send(WindowEvent::PointerPressed {
+            position,
+            button: LEFT,
+        });
+        hand.send(WindowEvent::PointerReleased {
+            position,
+            button: LEFT,
+        });
+    }
+    assert!(!hand.0.get_typing_open());
+    assert_eq!(hand.0.get_error(), "");
+    hand.drag(label, (label.0 + 60., label.1));
+    assert_eq!(hand.page(), before);
+
+    // Beside the label, the lane is meant.
+    hand.click((410., 400.));
+    assert_eq!(hand.said(), "Shape «Box»");
+    hand.key(Key::Escape);
+    hand.click(label);
+    hand.button("Unlock");
+    assert!(hand.0.get_selection().edge);
+}
+
+#[test]
+fn a_folded_list_takes_no_new_rows() {
+    let list = r#"<mxGraphModel pageWidth="900" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<mxCell id="c" value="Class" style="swimlane;childLayout=stackLayout;horizontal=1;startSize=26;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="160" height="52" as="geometry"/></mxCell>
+<mxCell id="r" value="Row" style="text;strokeColor=none;fillColor=none;" vertex="1" parent="c"><mxGeometry y="26" width="160" height="26" as="geometry"/></mxCell>
+</root></mxGraphModel>"#;
+    let hand = Hand::with_file(false, list);
+    hand.click((120., 53.));
+    assert!(hand.0.get_selection().can_add_row);
+    hand.with(&[Key::Control], Key::Home);
+    let s = hand.0.get_selection();
+    assert!(s.folded && !s.can_add_row);
+    let before = hand.page();
+    hand.with(&[Key::Control], Key::Return);
+    assert_eq!(hand.page(), before);
+    assert_eq!(hand.0.get_error(), "");
+    // The keyboard does not go into it either.
+    hand.key(Key::Return);
+    let s = hand.0.get_selection();
+    assert!(s.folded || !s.node);
 }
 
 #[test]

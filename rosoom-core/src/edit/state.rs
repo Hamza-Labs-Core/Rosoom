@@ -96,17 +96,21 @@ impl std::ops::Deref for Hidden {
 
 impl DiagramPage {
     pub(crate) fn hidden(&self) -> Hidden {
-        let ids = |f: &dyn Fn(&DiagramNode) -> bool| -> Vec<u64> {
-            self.nodes.iter().filter(|n| f(n)).map(|n| n.id).collect()
-        };
-        let own = ids(&|n| n.state.hidden);
-        let folded: HashSet<u64> = ids(&|n| n.state.folded()).into_iter().collect();
-        let mut roots = ids(&|n| n.frame == Some(true));
-        roots.extend(&own);
-        roots.extend(&folded);
-        let mut nodes = self.below(roots);
-        nodes.extend(own);
-        nodes.extend(ids(&|n| self.layers[n.layer].hidden));
+        // Every move asks for this, and on most pages nothing is hidden.
+        let (mut nodes, mut folded, mut roots) = (HashSet::new(), HashSet::new(), Vec::new());
+        for n in &self.nodes {
+            let own = n.state.hidden;
+            if own || self.layers[n.layer].hidden {
+                nodes.insert(n.id);
+            }
+            if n.state.folded() {
+                folded.insert(n.id);
+            }
+            if own || n.state.folded() || n.frame == Some(true) {
+                roots.push(n.id);
+            }
+        }
+        nodes.extend(self.below(roots));
         let mut folded_in = HashMap::new();
         if !folded.is_empty() {
             let index: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n)).collect();
@@ -254,10 +258,40 @@ impl DiagramPage {
         ids.retain(|id| open.contains(id));
     }
 
-    /// How many shapes and lines are hidden on their own, not with their layer.
+    /// How many shapes and lines are hidden on their own, not with their layer,
+    /// and can be shown.
     pub fn hidden_cells(&self) -> usize {
-        self.nodes.iter().filter(|n| n.state.hidden).count()
-            + self.edges.iter().filter(|e| e.state.hidden).count()
+        self.nodes.iter().filter(|n| self.can_show(n)).count()
+            + self.edges.iter().filter(|e| self.can_show_line(e)).count()
+    }
+
+    fn can_show_line(&self, e: &DiagramEdge) -> bool {
+        e.state.hidden && !self.layers[e.layer].locked
+    }
+
+    /// A lane in something folded, or on a hidden layer, waits until that is seen:
+    /// only then its pool can make room.
+    fn can_show(&self, n: &DiagramNode) -> bool {
+        if !n.state.hidden || self.layers[n.layer].locked {
+            return false;
+        }
+        if n.source_style.lanes() == lane::Lanes::None {
+            return true;
+        }
+        if self.layers[n.layer].hidden {
+            return false;
+        }
+        let mut next = n.group_id;
+        for _ in 0..=64 {
+            let Some(around) = next.and_then(|id| self.nodes.iter().find(|n| n.id == id)) else {
+                break;
+            };
+            if around.state.folded() || around.frame == Some(true) {
+                return false;
+            }
+            next = around.group_id;
+        }
+        true
     }
 
     /// Is this shape folded? None if it can't be.
@@ -269,17 +303,16 @@ impl DiagramPage {
         if n.state.folded() {
             return Some(true);
         }
-        // As in draw.io, also when nothing is in it. Tables keep their rows.
+        // As in draw.io, also when nothing is in it. Tables keep their rows, and a
+        // size to fold to is no sign: draw.io writes one in many table cells.
         let style = |key| style_value(&n.source_style, key);
         let contains = match shapes::key(&n.source_style) {
             "swimlane" => style("container") != Some("0"),
             "table" => false,
             _ => style("container") == Some("1") && !n.group,
         };
-        ((n.state.fold.is_some() || contains)
-            && style("collapsible") != Some("0")
-            && style("resizable") != Some("0"))
-        .then_some(false)
+        (contains && style("collapsible") != Some("0") && style("resizable") != Some("0"))
+            .then_some(false)
     }
 }
 
@@ -331,8 +364,22 @@ impl DiagramSession {
                     .all(|e| free(e.locked, e.layer)),
             "nothing to hide"
         );
+        let all = p.all_lanes();
+        let lanes: Vec<u64> = nodes
+            .iter()
+            .copied()
+            .filter(|id| all.contains(id))
+            .collect();
+        let closed = if lanes.is_empty() {
+            None
+        } else {
+            Some(p.lanes_hidden(&lanes)?)
+        };
         self.checkpoint();
         let p = &mut self.pages[page];
+        if let Some(closed) = closed {
+            *p = closed;
+        }
         for n in p.nodes.iter_mut().filter(|n| nodes.contains(&n.id)) {
             n.state.hidden = true;
         }
@@ -342,20 +389,26 @@ impl DiagramSession {
         Ok(())
     }
 
-    /// Show every shape and line of a page that was hidden on its own.
+    /// Show every shape and line of a page that was hidden on its own. Pools make
+    /// room for their lanes. What is on a locked layer stays as it is.
     pub fn show_hidden(&mut self, page: usize) -> Result<()> {
-        ensure!(
-            self.pages.get(page).context("page")?.hidden_cells() > 0,
-            "nothing is hidden"
-        );
-        self.checkpoint();
-        let p = &mut self.pages[page];
-        for n in &mut p.nodes {
+        let p = self.pages.get(page).context("page")?;
+        ensure!(p.hidden_cells() > 0, "nothing is hidden");
+        let all = p.all_lanes();
+        let ids = p.nodes.iter().filter(|n| p.can_show(n)).map(|n| n.id);
+        let (lanes, shapes): (Vec<u64>, Vec<u64>) = ids.partition(|id| all.contains(id));
+        let mut shown = p.clone();
+        for n in shown.nodes.iter_mut().filter(|n| shapes.contains(&n.id)) {
             n.state.hidden = false;
         }
-        for e in &mut p.edges {
-            e.state.hidden = false;
+        for (e, old) in shown.edges.iter_mut().zip(&p.edges) {
+            e.state.hidden &= !p.can_show_line(old);
         }
+        if !lanes.is_empty() {
+            shown = shown.lanes_shown(&lanes)?;
+        }
+        self.checkpoint();
+        self.pages[page] = shown;
         Ok(())
     }
 
@@ -380,6 +433,11 @@ impl DiagramSession {
         let b = Box2::new(old.x, old.y, w, h);
         validate_box(b)?;
         let mut updated = p.clone();
+        if fold {
+            updated.adopt(id);
+        }
+        let nodes = &updated.nodes;
+        let at = nodes.iter().position(|n| n.id == id).context("shape")?;
         // While a lane is folded, the lanes in it keep their sizes.
         let state = Some(Fold {
             folded: true,
@@ -391,6 +449,7 @@ impl DiagramSession {
         } else {
             updated.nodes[at].sized(b);
         }
+        // Laying out the lanes keeps the order of the shapes.
         updated.nodes[at].state.fold = state.map(|f| Fold { folded: fold, ..f });
         updated.settle(&[id]);
         self.checkpoint();
@@ -401,12 +460,13 @@ impl DiagramSession {
 
 impl DiagramPage {
     /// Room for all that is in a folded shape.
-    fn opened_size(&self, id: u64) -> (f32, f32) {
+    pub(super) fn opened_size(&self, id: u64) -> (f32, f32) {
         let Some(n) = self.nodes.iter().find(|n| n.id == id) else {
             return (0., 0.);
         };
         let b = n.bounds;
-        let inside = self.nodes.iter().filter(|c| c.group_id == Some(id));
+        let inside = self.nodes.iter();
+        let inside = inside.filter(|c| c.group_id == Some(id) && !c.state.hidden);
         // Lanes fill their pool.
         let room = if self.pool_lanes(id).is_empty() {
             10.

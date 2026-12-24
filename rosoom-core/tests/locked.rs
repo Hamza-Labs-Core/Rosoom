@@ -2,8 +2,8 @@
 //! Files with locked, hidden and folded shapes: all else can be edited, and
 //! these are the same in draw.io after a save.
 use rosoom_core::{
-    Item,
-    edit::{DiagramNode, DiagramSession},
+    Box2, Item,
+    edit::{DiagramNode, DiagramSession, NodeKind, PoolText},
     write::write_drawio,
 };
 
@@ -380,4 +380,370 @@ fn a_copy_keeps_the_state_of_what_is_in_it() {
     assert_eq!(nodes.len(), 6);
     assert_eq!(nodes.iter().filter(|n| n.locked).count(), 2);
     assert_eq!(seen(&again), ["lane", "lane", "step", "step"]);
+}
+
+/// Every shape by its words, with its place.
+fn places(s: &DiagramSession) -> Vec<(String, Box2)> {
+    let nodes = s.pages()[0].nodes.iter();
+    let mut found: Vec<_> = nodes.map(|n| (n.label.clone(), n.bounds)).collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// A class with three rows, as draw.io makes it.
+fn class() -> String {
+    let list = "swimlane;fontStyle=0;childLayout=stackLayout;horizontal=1;startSize=26;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;";
+    let cell = |id: &str, parent: &str, style: &str, [x, y, w, h]: [i32; 4]| {
+        format!(
+            r#"<mxCell id="{id}" value="{id}" style="{style}" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+        )
+    };
+    let row = "text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=4;spacingRight=4;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;";
+    file(&[
+        cell("class", "1", list, [40, 40, 160, 104]),
+        cell("r1", "class", row, [0, 26, 160, 26]),
+        cell("r2", "class", row, [0, 52, 160, 26]),
+        cell("r3", "class", row, [0, 78, 160, 26]),
+        shape("free", "1", "", "", [500, 40, 100, 60]),
+        line("out", "1", "r2", "free"),
+    ])
+}
+
+#[test]
+fn a_folded_list_keeps_its_rows_when_it_is_resized() {
+    let mut s = open(&class());
+    let (list, row) = (id(&s, "class"), id(&s, "r2"));
+    let before = places(&s);
+    let copy = s.pages()[0].fragment(&[row], None).unwrap();
+    s.fold(0, list, true).unwrap();
+    assert_eq!(node(&s, "class").bounds, Box2::new(40., 40., 160., 26.));
+
+    s.resize_node(0, list, Box2::new(40., 40., 200., 26.))
+        .unwrap();
+    assert_eq!(node(&s, "class").bounds, Box2::new(40., 40., 200., 26.));
+    assert_eq!(node(&s, "r1").bounds, before[2].1);
+    assert!(s.add_table_row(0, list, true, false).is_err());
+    assert!(s.add_table_row(0, row, true, true).is_err());
+    assert_eq!(s.pages()[0].nodes.len(), 5);
+
+    // A copied row goes beside it, where it is seen.
+    let new = s.paste_in_table(0, list, &copy).unwrap().unwrap();
+    let pasted = s.pages()[0].nodes.iter().find(|n| n.id == new).unwrap();
+    assert!(pasted.group_id.is_none() && pasted.bounds.x > 240.);
+    assert_eq!(node(&s, "class").bounds.h, 26.);
+    assert!(s.undo());
+
+    s.fold(0, list, false).unwrap();
+    assert_eq!(places(&s), before);
+    s.add_table_row(0, list, true, false).unwrap();
+    assert_eq!(node(&s, "class").bounds.h, 130.);
+}
+
+/// A pool with two lanes, one below the other, and these cells.
+fn pool(cells: &[String]) -> DiagramSession {
+    let pool = "swimlane;startSize=20;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
+    let lane = "swimlane;startSize=30;horizontal=0;";
+    let mut all = vec![
+        shape("pool", "1", "", pool, [40, 40, 600, 320]),
+        shape("one", "pool", "", lane, [0, 20, 600, 150]),
+        shape("two", "pool", "", lane, [0, 170, 600, 150]),
+    ];
+    all.extend_from_slice(cells);
+    open(&file(&all))
+}
+
+/// The same connector, locked.
+fn locked_line(id: &str, parent: &str, from: &str, to: &str) -> String {
+    let style = format!(r#"value="{id}" style="html=0;{LOCK}""#);
+    line(id, parent, from, to).replace(r#"style="html=0;""#, &style)
+}
+
+#[test]
+fn a_locked_connector_stays_when_its_shapes_are_deleted() {
+    let cells = [
+        shape("a", "1", "", "", [40, 40, 100, 60]),
+        shape("b", "1", "", "", [300, 40, 100, 60]),
+        locked_line("ab", "1", "a", "b"),
+        line("free", "1", "a", "b"),
+    ];
+    for cut in [false, true] {
+        let mut s = open(&file(&cells));
+        let drawn = lines(&s)[0];
+        let ids = [id(&s, "a"), id(&s, "b")];
+        if cut {
+            s.cut_selection(0, &ids, None, |_| Ok(())).unwrap();
+        } else {
+            s.remove_selection(0, &ids).unwrap();
+        }
+        let s = open(&write_drawio(&s).unwrap());
+        let page = &s.pages()[0];
+        assert!(page.nodes.is_empty());
+        assert_eq!(page.edges.len(), 1, "cut: {cut}");
+        let e = &page.edges[0];
+        assert!(e.locked && e.from_node.is_none() && e.to_node.is_none());
+        assert_eq!(e.label, "ab");
+        let now = lines(&s)[0];
+        for (p, q) in now.iter().zip(&drawn) {
+            assert!((p.0 - q.0).abs() < 0.1 && (p.1 - q.1).abs() < 0.1);
+        }
+    }
+
+    // The same when a lane goes, or a row.
+    let mut s = pool(&[
+        shape("step", "one", "", "", [60, 40, 100, 60]),
+        shape("last", "two", "", "", [60, 40, 100, 60]),
+        locked_line("held", "1", "step", "last"),
+        line("free", "1", "step", "last"),
+    ]);
+    let one = id(&s, "one");
+    s.remove_selection(0, &[one]).unwrap();
+    let edges = &s.pages()[0].edges;
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].label, "held");
+    assert!(edges[0].from_node.is_none() && edges[0].to_node.is_some());
+
+    let locked = locked_line("out", "1", "r2", "free");
+    let mut s = open(&class().replace(&line("out", "1", "r2", "free"), &locked));
+    let row = id(&s, "r2");
+    s.remove_selection(0, &[row]).unwrap();
+    let edges = &s.pages()[0].edges;
+    assert_eq!(edges.len(), 1);
+    assert!(edges[0].from_node.is_none() && edges[0].to_node.is_some());
+    assert_eq!(node(&s, "class").bounds.h, 78.);
+}
+
+#[test]
+fn folding_a_lane_and_back_leaves_every_shape_in_its_place() {
+    // Right in the pool, on lane one.
+    let mut s = pool(&[
+        shape("loose", "pool", "", "", [160, 60, 80, 40]),
+        shape("next", "pool", "", "", [160, 220, 80, 40]),
+        line("between", "pool", "loose", "next"),
+    ]);
+    let before = places(&s);
+    let one = id(&s, "one");
+    s.fold(0, one, true).unwrap();
+    assert_eq!(seen(&s), ["next", "one", "pool", "two"]);
+    assert_eq!(node(&s, "loose").group_id, Some(one));
+    s.fold(0, one, false).unwrap();
+    assert_eq!(places(&s), before);
+    let again = open(&write_drawio(&s).unwrap());
+    assert_eq!(places(&again), before);
+
+    // In a pool in a pool, on a lane of the inner one.
+    let stack = "swimlane;startSize=20;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
+    let lane = "swimlane;startSize=30;horizontal=0;";
+    let mut s = open(&file(&[
+        shape("outer", "1", "", stack, [40, 40, 600, 470]),
+        shape("inner", "outer", "", stack, [0, 20, 600, 300]),
+        shape("a", "inner", "", lane, [0, 20, 600, 140]),
+        shape("b", "inner", "", lane, [0, 160, 600, 140]),
+        shape("low", "outer", "", lane, [0, 320, 600, 150]),
+        shape("loose", "outer", "", "", [160, 220, 80, 40]),
+    ]));
+    let before = places(&s);
+    let a = id(&s, "a");
+    s.fold(0, a, true).unwrap();
+    let (b, loose) = (node(&s, "b").bounds, node(&s, "loose").bounds);
+    assert!(b.contains(loose.x, loose.y), "{b:?} {loose:?}");
+    s.fold(0, a, false).unwrap();
+    assert_eq!(places(&s), before);
+}
+
+#[test]
+fn new_lanes_and_rows_are_open_and_free() {
+    let lane = format!("swimlane;startSize=30;horizontal=0;{LOCK}");
+    let mut s = pool(&[]);
+    let (whole, one) = (id(&s, "pool"), id(&s, "one"));
+    s.fold(0, one, true).unwrap();
+    s.add_lane(0, one, true, "new").unwrap();
+    let new = node(&s, "new");
+    assert_eq!(new.bounds.h, 150.);
+    assert_eq!(new.state, Default::default());
+    assert_eq!(s.pages()[0].pool_lanes(whole).len(), 3);
+    let (p, two) = (node(&s, "pool").bounds, node(&s, "two").bounds);
+    assert_eq!(two.y + two.h, p.y + p.h);
+
+    let stack = "swimlane;startSize=20;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
+    let mut s = open(&file(&[
+        shape("pool", "1", "", stack, [40, 40, 600, 170]),
+        shape("one", "pool", "", &lane, [0, 20, 600, 150]),
+    ]));
+    let whole = id(&s, "pool");
+    s.add_lane(0, whole, true, "new").unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert!(node(&s, "one").locked && !node(&s, "new").locked);
+    assert!(!node(&open(&saved), "new").locked);
+
+    let locked = class().replace("text;", &format!("text;{LOCK}"));
+    let mut s = open(&locked);
+    assert!(node(&s, "r3").locked);
+    let list = id(&s, "class");
+    let new = s.add_table_row(0, list, true, false).unwrap();
+    let row = s.pages()[0].nodes.iter().find(|n| n.id == new).unwrap();
+    assert!(!row.locked && row.state == Default::default());
+}
+
+#[test]
+fn a_size_to_fold_to_does_not_make_a_container() {
+    // draw.io writes one in many cells of its tables.
+    let plain = shape("cell", "1", "", "", [40, 40, 100, 60]);
+    let sized = plain.replace(
+        r#"as="geometry"/>"#,
+        &format!(r#"as="geometry">{SIZE}</mxGeometry>"#),
+    );
+    let mut s = open(&file(&[sized]));
+    let cell = id(&s, "cell");
+    assert_eq!(s.pages()[0].folding(cell), None);
+    s.move_node(0, cell, 10., 0.).unwrap();
+    let saved = write_drawio(&s).unwrap();
+    assert!(saved.contains(r#"width="300" height="200" as="alternateBounds""#));
+}
+
+#[test]
+fn a_hidden_lane_takes_up_no_room() {
+    let lane = "swimlane;startSize=30;horizontal=0;";
+    let stack = "swimlane;startSize=20;childLayout=stackLayout;resizeParent=1;resizeParentMax=0;horizontalStack=0;";
+    // As draw.io saves it: the last lane has closed up.
+    let mut s = open(&file(&[
+        shape("pool", "1", "", stack, [40, 40, 600, 220]),
+        shape("one", "pool", "", lane, [0, 20, 600, 100]),
+        shape("two", "pool", r#"visible="0""#, lane, [0, 120, 600, 100]),
+        shape("three", "pool", "", lane, [0, 120, 600, 100]),
+        shape("step", "three", "", "", [60, 20, 100, 60]),
+    ]));
+    let whole = id(&s, "pool");
+    let lanes = [id(&s, "one"), id(&s, "three")];
+    assert_eq!(s.pages()[0].pool_lanes(whole), lanes);
+    let ends = |s: &DiagramSession| {
+        let (p, last) = (node(s, "pool").bounds, node(s, "three").bounds);
+        assert_eq!(last.y + last.h, p.y + p.h);
+    };
+    s.resize_node(0, whole, Box2::new(40., 40., 640., 270.))
+        .unwrap();
+    assert_eq!(node(&s, "three").bounds, Box2::new(40., 160., 640., 150.));
+    ends(&s);
+
+    // Shown again, it is between the others, and as wide.
+    s.show_hidden(0).unwrap();
+    assert_eq!(node(&s, "two").bounds, Box2::new(40., 160., 640., 100.));
+    assert_eq!(node(&s, "three").bounds.y, 260.);
+    assert_eq!(node(&s, "step").bounds.y, 280.);
+    ends(&s);
+    let again = open(&write_drawio(&s).unwrap());
+    assert_eq!(places(&again), places(&s));
+}
+
+#[test]
+fn hiding_a_lane_and_showing_it_leaves_every_shape_in_its_place() {
+    for names in [&["one"][..], &["two"], &["one", "two"]] {
+        let mut s = pool(&[
+            shape("step", "one", "", "", [60, 40, 100, 60]),
+            shape("loose", "pool", "", "", [260, 60, 80, 40]),
+            shape("last", "two", "", "", [60, 40, 100, 60]),
+        ]);
+        let before = places(&s);
+        let lanes: Vec<u64> = names.iter().map(|n| id(&s, n)).collect();
+        s.hide(0, &lanes, &[]).unwrap();
+        let shown = seen(&s);
+        assert!(names.iter().all(|n| !shown.iter().any(|t| t == n)));
+        assert_eq!(shown.iter().any(|t| t == "loose"), names == ["two"]);
+        assert_eq!(node(&s, "pool").bounds.h, 170.);
+        s.show_hidden(0).unwrap();
+        assert_eq!(places(&s), before, "{names:?}");
+        assert!(s.undo() && s.undo());
+        assert_eq!(places(&s), before);
+    }
+}
+
+#[test]
+fn a_hidden_lane_in_a_folded_pool_waits_until_it_is_open() {
+    let mut s = pool(&[]);
+    let before = places(&s);
+    let (whole, two) = (id(&s, "pool"), id(&s, "two"));
+    s.hide(0, &[two], &[]).unwrap();
+    s.fold(0, whole, true).unwrap();
+    assert_eq!(s.pages()[0].hidden_cells(), 0);
+    assert!(s.show_hidden(0).is_err());
+    s.fold(0, whole, false).unwrap();
+    s.show_hidden(0).unwrap();
+    assert_eq!(places(&s), before);
+}
+
+#[test]
+fn what_is_hidden_on_a_locked_layer_stays_so() {
+    let xml = file(&[shape("gone", "1", r#"visible="0""#, "", [40, 40, 100, 60])]);
+    let xml = xml.replace(
+        r#"<mxCell id="1" parent="0"/>"#,
+        r#"<mxCell id="1" parent="0" style="locked=1;"/>"#,
+    );
+    let mut s = open(&xml);
+    assert_eq!(s.pages()[0].hidden_cells(), 0);
+    assert!(s.show_hidden(0).is_err());
+}
+
+#[test]
+fn lanes_pasted_in_a_folded_pool_come_beside_it() {
+    let mut s = pool(&[shape("step", "one", "", "", [60, 40, 100, 60])]);
+    let (whole, one) = (id(&s, "pool"), id(&s, "one"));
+    let copy = s.pages()[0].fragment(&[one], None).unwrap();
+    s.fold(0, whole, true).unwrap();
+    let title = node(&s, "pool").bounds;
+    let new = s.paste_in_pool(0, whole, &copy).unwrap().unwrap();
+    let lane = s.pages()[0].nodes.iter().find(|n| n.id == new).unwrap();
+    assert!(lane.group_id.is_none() && lane.bounds.x > title.x + title.w);
+    assert!(seen(&s).iter().any(|t| t == "step"));
+    assert_eq!(node(&s, "pool").bounds, title);
+    assert_eq!(s.pages()[0].pool_lanes(whole).len(), 2);
+}
+
+/// The sample of the pictures for the website: a new pool with a step in each
+/// lane, the first locked, a hidden note, and the last lane folded.
+#[test]
+fn the_lanes_of_a_new_pool_fold() {
+    for rtl in [false, true] {
+        let mut s = DiagramSession::new_blank(800., 480.).unwrap();
+        let text = PoolText {
+            title: "New order",
+            lanes: &["Sales", "Stock", "Shipping"],
+            down: true,
+            rtl,
+        };
+        s.insert_pool(0, 0, (80., 40.), &text).unwrap();
+        for (i, step) in ["Take", "Pack", "Deliver"].into_iter().enumerate() {
+            let i = i as f32;
+            let place = Box2::new(160. + 180. * i, 107. + 120. * i, 140., 50.);
+            s.add_node(0, NodeKind::RoundedRect, place, step).unwrap();
+        }
+        let mut s = open(&write_drawio(&s).unwrap());
+        let lanes = s.pages()[0].pool_lanes(id(&s, "New order"));
+        for (step, lane) in ["Take", "Pack", "Deliver"].into_iter().zip(&lanes) {
+            let step = id(&s, step);
+            s.move_node(0, step, 0., 0.).unwrap();
+            let step = s.pages()[0].nodes.iter().find(|n| n.id == step).unwrap();
+            assert_eq!(step.group_id, Some(*lane));
+        }
+        let take = id(&s, "Take");
+        s.lock(0, &[take], &[], true).unwrap();
+        let before = places(&s);
+        s.fold(0, lanes[2], true).unwrap();
+        assert_eq!(node(&s, "Shipping").bounds.h, 60.);
+        let place = Box2::new(560., 420., 120., 40.);
+        let note = s.add_node(0, NodeKind::Rectangle, place, "").unwrap();
+        s.hide(0, &[note], &[]).unwrap();
+        let mut s = open(&write_drawio(&s).unwrap());
+        assert_eq!(
+            seen(&s),
+            ["New order", "Pack", "Sales", "Shipping", "Stock", "Take"]
+        );
+        // The pool itself folds, too, and all comes back as it was.
+        let (whole, last) = (id(&s, "New order"), id(&s, "Shipping"));
+        s.fold(0, whole, true).unwrap();
+        assert_eq!(seen(&s), ["New order"]);
+        s.fold(0, whole, false).unwrap();
+        s.fold(0, last, false).unwrap();
+        let mut now = places(&s);
+        now.retain(|(label, _)| !label.is_empty());
+        assert_eq!(now, before);
+    }
 }

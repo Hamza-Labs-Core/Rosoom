@@ -1452,18 +1452,26 @@ impl Editor {
         let hit = self.session.hit_test_node(page, p.0, p.1);
         // A line drawn across a shape or inside a container can be picked there.
         // Where it only meets its own shape, the shape is meant.
-        let line = self
-            .line_at(p, 3. / scale)
+        let across = |page: &DiagramPage, line: u64| {
+            page.edges.iter().any(|e| {
+                e.id == line
+                    && ![e.from_node, e.to_node]
+                        .iter()
+                        .any(|t| t.is_some_and(|(id, _)| Some(id) == hit))
+            })
+        };
+        let near = self.line_at(p, 3. / scale);
+        let line = near
             .filter(|_| hit.is_some() && (!shift || self.cursor.nodes.is_empty()))
             .map(|(id, _)| id)
-            .filter(|id| {
-                self.active().edges.iter().any(|e| {
-                    e.id == *id
-                        && ![e.from_node, e.to_node]
-                            .iter()
-                            .any(|t| t.is_some_and(|(id, _)| Some(id) == hit))
-                })
-            });
+            .filter(|id| across(self.active(), *id));
+        // The same for one that is locked, or its label: a click picks it.
+        let fixed = !shift
+            && near.is_none()
+            && self
+                .fixed_line(p, 3. / scale)
+                .is_some_and(|id| across(self.active(), id));
+        let hit = hit.filter(|_| !fixed);
         let picked = hit
             .filter(|_| line.is_none())
             .map(|id| self.table_pick(id, shift));
@@ -1520,7 +1528,7 @@ impl Editor {
                     });
                 }
             }
-        } else if !shift {
+        } else if !shift && !fixed {
             self.cursor.edge = self.line_at(p, 8. / scale).map(|(id, _)| id);
         }
         if hit.is_none() && self.cursor.edge.is_none() {

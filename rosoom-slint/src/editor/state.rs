@@ -4,9 +4,20 @@
 use super::*;
 
 impl Editor {
+    /// Is this shape folded? Nothing in it can be reached then.
+    pub(super) fn is_shut(&self, id: u64) -> bool {
+        self.active().folding(id) == Some(true)
+    }
+
+    /// The locked line at this place, or the one whose label is there.
+    pub(super) fn fixed_line(&mut self, p: Point, reach: f32) -> Option<u64> {
+        let label = self.near_label(p, reach, true).map(|(id, _)| id);
+        label.or_else(|| self.near_line(p, reach, true).map(|(id, _)| id))
+    }
+
     /// The locked shape or line at this place, to unlock it.
     pub(super) fn fixed_at(&mut self, p: Point, reach: f32) -> Option<u64> {
-        let line = self.near_line(p, reach, true).map(|(id, _)| id);
+        let line = self.fixed_line(p, reach);
         let page = self.active();
         line.and_then(|id| page.lock_of(id))
             .or_else(|| page.locked_at(p.0, p.1))

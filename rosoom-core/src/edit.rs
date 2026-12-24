@@ -2767,15 +2767,28 @@ impl DiagramPage {
         self.container_except(b, layer, &HashSet::new())
     }
     fn container_except(&self, b: Box2, layer: usize, excluded: &HashSet<u64>) -> Option<u64> {
-        let hidden = self.hidden();
-        self.nodes
+        self.container_among(&self.containers(&self.hidden()), b, layer, excluded)
+    }
+    /// Where the shapes are that others can be dropped in. Work this out once for
+    /// a move, however many shapes it moves.
+    fn containers(&self, hidden: &HashSet<u64>) -> Vec<usize> {
+        let nodes = self.nodes.iter().enumerate();
+        nodes
+            .filter(|(_, n)| n.takes_shapes() && !hidden.contains(&n.id))
+            .map(|(i, _)| i)
+            .collect()
+    }
+    fn container_among(
+        &self,
+        containers: &[usize],
+        b: Box2,
+        layer: usize,
+        excluded: &HashSet<u64>,
+    ) -> Option<u64> {
+        containers
             .iter()
-            .filter(|n| {
-                n.layer == layer
-                    && n.takes(b)
-                    && !hidden.contains(&n.id)
-                    && !excluded.contains(&n.id)
-            })
+            .map(|&i| &self.nodes[i])
+            .filter(|n| n.layer == layer && n.takes(b) && !excluded.contains(&n.id))
             .min_by(|a, b| (a.bounds.w * a.bounds.h).total_cmp(&(b.bounds.w * b.bounds.h)))
             .map(|n| n.id)
     }
@@ -2858,7 +2871,8 @@ impl DiagramPage {
             delta.nodes.push((index, next, None, None));
             return Ok(delta);
         }
-        if self.hidden().contains(&root.id) {
+        let hidden = self.hidden();
+        if hidden.contains(&root.id) {
             return Ok(delta);
         }
         let children = self.below(vec![root.id]);
@@ -2868,7 +2882,7 @@ impl DiagramPage {
         {
             root.group_id
         } else {
-            self.container_except(next, root.layer, &children)
+            self.container_among(&self.containers(&hidden), next, root.layer, &children)
         };
         let local = root.local_after_move(next, parent);
         delta.nodes.push((index, next, parent, local));
@@ -3020,6 +3034,7 @@ impl DiagramPage {
                 moves.insert(n.id, (dx, dy));
             }
         }
+        let containers = self.containers(&hidden);
         for &(i, _) in proposed {
             let n = &page.nodes[i];
             if hidden.contains(&n.id) {
@@ -3032,7 +3047,8 @@ impl DiagramPage {
                 continue;
             }
             let descendants = page.below(vec![n.id]);
-            page.nodes[i].group_id = page.container_except(n.bounds, n.layer, &descendants);
+            page.nodes[i].group_id =
+                page.container_among(&containers, n.bounds, n.layer, &descendants);
         }
         let positions: HashMap<_, _> = self.nodes.iter().map(|n| (n.id, n.bounds)).collect();
         for (n, old) in page.nodes.iter_mut().zip(&self.nodes) {

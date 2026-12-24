@@ -71,15 +71,25 @@ impl Editor {
     /// The label under the pointer. On top of a shape at the end of its own
     /// line, the shape is meant, unless that line is the selected one.
     pub(super) fn label_at(&mut self, p: Point, scale: f32) -> Option<(u64, Option<u64>)> {
+        self.near_label(p, 2. / scale, false)
+    }
+
+    /// The same among the labels of the locked connectors, or of all others.
+    pub(super) fn near_label(
+        &mut self,
+        p: Point,
+        reach: f32,
+        locked: bool,
+    ) -> Option<(u64, Option<u64>)> {
         self.trace();
-        let reach = 2. / scale;
-        let chosen = self.drawn_edge().map(|e| e.id);
+        let chosen = self.drawn_edge().map(|e| e.id).filter(|_| !locked);
         let page = self.active();
         let shape = self.session.hit_test_node(self.page, p.0, p.1);
         let free = |spot: &&LabelSpot| {
             Some(spot.edge) == chosen
                 || page.edges.iter().any(|e| {
                     e.id == spot.edge
+                        && e.locked == locked
                         && page.layers[e.layer].editable()
                         && (shape.is_none()
                             || ![e.from_node, e.to_node]
