@@ -182,8 +182,8 @@ fn a_table_draws_the_lines_between_its_rows_and_columns() {
             }
         }
         let svg = write_svg(&s, 0).unwrap();
-        assert_eq!(svg.contains("M40 110L240 110"), rows, "{svg}");
-        assert_eq!(svg.contains("M120 70L120 150"), columns);
+        assert_eq!(svg.contains(r#"d="M40 110L240 110""#), rows, "{svg}");
+        assert_eq!(svg.contains(r#"d="M120 70L120 150""#), columns);
     }
 }
 
