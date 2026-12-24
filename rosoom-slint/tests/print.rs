@@ -264,6 +264,16 @@ fn ctrl_p_prints_and_saves() {
         text: Key::Escape.into(),
     });
     assert!(!state.get_open());
+    // The command field finds the same window.
+    ui.invoke_open_palette();
+    for key in ["print or", Key::Return.into()].map(slint::SharedString::from) {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text: key });
+    }
+    assert!(state.get_open(), "the command does nothing");
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Escape.into(),
+    });
+    assert!(!state.get_open());
 
     // From here with printers that only take notes.
     let weak = ui.as_weak();

@@ -1205,7 +1205,7 @@ export component EditorWindow inherits Window {
         { id: 0, ar: "حفظ", en: "Save", keys: "Ctrl+S" },
         { id: 101, ar: "حفظ باسم", en: "Save as", keys: "Ctrl+Shift+S" },
         { id: 1, ar: "تصدير نسخة (.drawio / .svg / .png)", en: "Export a copy (.drawio / .svg / .png)", keys: "" },
-        { id: 55, ar: "طباعة أو حفظ بصيغة PDF…", en: "Print or save as PDF…", keys: "Ctrl+P" },
+        { id: 200, ar: "طباعة أو حفظ بصيغة PDF…", en: "Print or save as PDF…", keys: "Ctrl+P" },
         { id: 2, ar: "تراجع", en: "Undo", keys: "Ctrl+Z" },
         { id: 3, ar: "إعادة", en: "Redo", keys: "Ctrl+Y" },
         { id: 4, ar: "أداة التحديد", en: "Select tool", keys: "V" },
@@ -1355,7 +1355,7 @@ export component EditorWindow inherits Window {
         else if id == 38 { root.open-design(true); }
         else if id == 39 { root.open-about(); }
         else if id == 40 { root.open-document(); }
-        else if id == 55 { root.request-print(); }
+        else if id == 200 { root.request-print(); }
     }
     // This runs after the switch itself, so a zoom set together with the page
     // would be lost. The page named here keeps it, once.
