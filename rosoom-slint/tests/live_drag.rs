@@ -10,6 +10,8 @@ use std::time::Duration;
 
 type Point = (f32, f32);
 type Shot = SharedPixelBuffer<Rgba8Pixel>;
+/// The pixels of the page by their row and column.
+type Paper = std::collections::HashMap<(i32, i32), Rgba8Pixel>;
 
 /// How the dragged connector looks, and its bends.
 const LOOKS: [(&str, &str, &[Point]); 6] = [
@@ -129,6 +131,33 @@ impl Stage {
         assert!(self.ui.get_route().row_count() == 0 && self.ui.get_boxes().row_count() == 0);
         self.shot()
     }
+    /// The page itself as the stage shows it now, without any marks on it.
+    fn paper(&self) -> Paper {
+        let live = self.ui.get_live_tiles();
+        let mut parts: Vec<_> = live
+            .iter()
+            .map(|t| ((t.left, t.top, t.w, t.h), (t.clip_x, t.clip_y), t.art))
+            .collect();
+        if parts.is_empty() {
+            let tiles = self.ui.get_tiles();
+            let whole = tiles.iter().map(|t| {
+                let size = t.art.size();
+                let (w, h) = (size.width as i32, size.height as i32);
+                ((t.left, t.top, w, h), (0, 0), t.art)
+            });
+            parts = whole.collect();
+        }
+        let mut paper = Paper::new();
+        for ((left, top, w, h), (x, y), art) in parts {
+            let pixels = art.to_rgba8_premultiplied().expect("pixels");
+            for row in 0..h {
+                let from = ((y + row) as u32 * pixels.width()) as usize + x as usize;
+                let line = &pixels.as_slice()[from..from + w as usize];
+                paper.extend((left..).zip(line).map(|(x, p)| ((top + row, x), *p)));
+            }
+        }
+        paper
+    }
     /// How many pixels of the page differ, away from the marks.
     fn differences(&self, a: &Shot, b: &Shot) -> usize {
         let (scale, left, top) = (
@@ -221,6 +250,8 @@ fn compare(kind: &str, look: &str, stage: &Stage, line: &[Point], name: &str) ->
         }
     }
     let during = stage.shot();
+    let live = ui.get_live_tiles().row_count() > 0;
+    let paper = stage.paper();
     stage.mark();
     let route: Vec<Point> = ui.get_route().iter().map(|p| (p.x, p.y)).collect();
     stage.pointer(Gesture::Up, to);
@@ -237,7 +268,20 @@ fn compare(kind: &str, look: &str, stage: &Stage, line: &[Point], name: &str) ->
         }
     }
     let wrong = stage.differences(&during, &after);
-    (wrong > 0).then(|| format!("{name}: {wrong} pixels differ during the drag"))
+    if wrong > 0 {
+        return Some(format!("{name}: {wrong} pixels differ during the drag"));
+    }
+    // The page itself has exactly the same pixels, also where the marks are:
+    // the heads of the line are under them.
+    let rest = stage.paper();
+    let places = paper.iter().filter(|(at, p)| rest.get(at) != Some(p));
+    let (count, first) = (places.clone().count(), places.map(|(at, _)| *at).min());
+    if !live || paper.len() != rest.len() || count > 0 {
+        return Some(format!(
+            "{name}: {count} pixels of the page differ, from {first:?} (row, column); shown: {live}"
+        ));
+    }
+    None
 }
 
 #[test]

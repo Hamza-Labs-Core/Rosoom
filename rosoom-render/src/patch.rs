@@ -7,11 +7,40 @@ const PIECES: usize = 1024;
 /// A slanted line is covered by boxes of about this size.
 const PIECE: f32 = 48.;
 
-/// How far the ends of a connector and their heads reach from its last points.
+/// How far the ends of a connector and their heads reach at most from its
+/// line. The longest heads, two blocks and a circle, are twice their size.
 fn head_reach(s: &Stroke) -> f32 {
     let size = |size: Option<f32>| size.unwrap_or(s.arrow_size * s.width);
     let head = size(s.start_size).max(size(s.end_size)).max(6. * s.width);
-    head.max(12.) * 1.5 + s.width * 2. + 4.
+    head.max(12.) * 2.5 + s.width * 8. + 12.
+}
+
+/// The places of the heads of a connector, from the heads themselves: their
+/// size, kind and distance from the end all count.
+fn heads(points: &[(f32, f32)], stroke: &Stroke, out: &mut Vec<sk::Rect>) -> Option<()> {
+    let plain;
+    let stroke = if stroke.dash.is_empty() {
+        stroke
+    } else {
+        // The dashes are of no matter here.
+        plain = Stroke {
+            dash: Default::default(),
+            ..stroke.clone()
+        };
+        &plain
+    };
+    let built = cached_build_connector(points, stroke, None).ok()?;
+    let filled = built.head_blanks.iter().flatten().chain(&built.head_fills);
+    out.extend(filled.filter_map(|p| grown(p.bounds(), 2.)));
+    // Their corners may be sharp, up to four times half the line.
+    let line = built.head_stroke_width * 2. + 2.;
+    out.extend(
+        built
+            .head_strokes
+            .iter()
+            .filter_map(|p| grown(p.bounds(), line)),
+    );
+    Some(())
 }
 
 /// How far a connector reaches from its line.
@@ -68,9 +97,12 @@ fn covers(item: &Item, out: &mut Vec<sk::Rect>) {
         out.extend(reach(item, Transform::identity(), 0));
         return;
     };
-    let (by, head) = (shaft_reach(stroke), head_reach(stroke));
-    for end in [points.first(), points.last()].into_iter().flatten() {
-        out.extend(around(&[*end], head));
+    let by = shaft_reach(stroke);
+    let ends = [points.first(), points.last()].into_iter().flatten();
+    if heads(points, stroke, out).is_some() {
+        out.extend(ends.filter_map(|end| around(&[*end], by)));
+    } else {
+        out.extend(ends.filter_map(|end| around(&[*end], head_reach(stroke))));
     }
     let line = arrow::drawn_points(points, stroke.curve);
     let mut from = 0;
@@ -134,6 +166,7 @@ pub fn changed_places(before: &Page, after: &Page) -> Option<Vec<Box2>> {
 pub struct Parts<'a> {
     page: &'a Page,
     reach: Vec<Option<sk::Rect>>,
+    beside: bool,
 }
 
 impl<'a> Parts<'a> {
@@ -142,31 +175,53 @@ impl<'a> Parts<'a> {
         Self {
             page,
             reach: items.map(|i| reach(i, Transform::identity(), 0)).collect(),
+            beside: false,
         }
     }
 
-    /// The pixels of one part of the page at `scale`, as [`render_whole`]
-    /// draws them there. `left` and `top` are in pixels too.
+    /// For a picture that [`render_tile`] draws, one of several side by side.
+    pub fn beside_others(self, beside: bool) -> Self {
+        Self { beside, ..self }
+    }
+
+    /// The pixels that [`render_whole`] gives in some `places` of a picture of
+    /// the page at `scale`. The picture and the places are given by their left
+    /// and top, in pixels of the page, and their size. Outside of the places
+    /// the returned picture is not complete.
+    ///
+    /// A place is not drawn on a canvas of its own. Edges are cut where a
+    /// canvas ends and rounded there again, so a slanted line would come out a
+    /// little different on both sides, and a thin one up to a pixel aside. On
+    /// the canvas of the whole picture the pixels are the same ones.
     pub fn draw(
         &self,
         (left, top, w, h): (i32, i32, u32, u32),
+        places: &[(i32, i32, u32, u32)],
         scale: f32,
         text: &dyn TextEngine,
     ) -> Result<Pixmap> {
         ensure!(scale.is_finite() && scale > 0., "invalid scale");
         // Thin lines are moved to whole pixels, so look a little further.
-        let area = sk::Rect::from_ltrb(
-            (left as f32 - 3.) / scale,
-            (top as f32 - 3.) / scale,
-            (left as f32 + w as f32 + 3.) / scale,
-            (top as f32 + h as f32 + 3.) / scale,
-        )
-        .context("invalid part")?;
-        let meets = |r: &sk::Rect| {
+        let area = |&(left, top, w, h): &(i32, i32, u32, u32)| {
+            sk::Rect::from_ltrb(
+                (left as f32 - 3.) / scale,
+                (top as f32 - 3.) / scale,
+                (left as f32 + w as f32 + 3.) / scale,
+                (top as f32 + h as f32 + 3.) / scale,
+            )
+        };
+        let areas: Option<Vec<_>> = places.iter().map(area).collect();
+        let areas = areas.context("invalid part")?;
+        let all = areas.iter().copied();
+        let all = all.reduce(|a, b| a.join(&b).unwrap_or(a));
+        let touch = |r: &sk::Rect, area: &sk::Rect| {
             r.left() <= area.right()
                 && r.right() >= area.left()
                 && r.top() <= area.bottom()
                 && r.bottom() >= area.top()
+        };
+        let meets = |r: &sk::Rect| {
+            all.is_some_and(|all| touch(r, &all)) && areas.iter().any(|area| touch(r, area))
         };
         let mut part = Page::new(&self.page.name, self.page.width, self.page.height);
         part.background = self.page.background;
@@ -175,7 +230,30 @@ impl<'a> Parts<'a> {
             .filter(|(_, r)| r.as_ref().is_some_and(meets))
             .map(|(item, _)| item.clone())
             .collect();
-        let there = Transform::from_row(scale, 0., 0., scale, -(left as f32), -(top as f32));
+        let at = |left: i32, top: i32| {
+            Transform::from_row(scale, 0., 0., scale, -(left as f32), -(top as f32))
+        };
+        if self.beside {
+            // Such a picture is the same on every canvas, so take a small one.
+            let mut whole = Pixmap::new(w, h).context("empty canvas")?;
+            let edge = |first: i32, from: i32, size: u32| {
+                (i64::from(from) - i64::from(first)).clamp(0, i64::from(size)) as u32
+            };
+            let x = |v| edge(left, v, w);
+            let y = |v| edge(top, v, h);
+            let end = |v: i32, size: u32| v.saturating_add_unsigned(size);
+            let l = places.iter().map(|p| x(p.0)).min().unwrap_or(0);
+            let t = places.iter().map(|p| y(p.1)).min().unwrap_or(0);
+            let r = places.iter().map(|p| x(end(p.0, p.2))).max().unwrap_or(0);
+            let b = places.iter().map(|p| y(end(p.1, p.3))).max().unwrap_or(0);
+            if r > l && b > t {
+                let there = at(left + l as i32, top + t as i32);
+                let small = render_tile(&part, r - l, b - t, there, text, &|| false, false)?;
+                put_pixels(&small.pixmap, 0, &mut whole, (l, t));
+            }
+            return Ok(whole);
+        }
+        let there = at(left, top);
         render_whole(&part, w, h, there, text, &|| false)
     }
 }
@@ -246,29 +324,116 @@ mod tests {
         assert!(changed_places(&one, &wide).is_none());
     }
 
+    /// The pixels of `places`, drawn alone, are exactly those of the page.
+    fn same_as_whole(page: &Page, scale: f32, places: &[(i32, i32, u32, u32)], what: &str) {
+        let (left, top, w, h) = (12, 9, 1300, 1000);
+        let there = Transform::from_row(scale, 0., 0., scale, -(left as f32), -(top as f32));
+        for beside in [false, true] {
+            let whole = if beside {
+                let tile = render_tile(page, w, h, there, &LocalText, &|| false, false);
+                tile.unwrap().pixmap
+            } else {
+                render_whole(page, w, h, there, &LocalText, &|| false).unwrap()
+            };
+            let parts = Parts::of(page).beside_others(beside);
+            let part = parts
+                .draw((left, top, w, h), places, scale, &LocalText)
+                .unwrap();
+            for &(x0, y0, pw, ph) in places {
+                for y in y0..y0 + ph as i32 {
+                    for x in x0..x0 + pw as i32 {
+                        let (x, y) = ((x - left) as u32, (y - top) as u32);
+                        let (part, whole) = (part.pixel(x, y), whole.pixel(x, y));
+                        assert_eq!(part, whole, "{what} at {x}, {y}, beside others: {beside}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_part_has_the_pixels_of_the_whole() {
         for curve in [
+            ConnectorCurve::Straight,
             ConnectorCurve::Rounded { radius: 12. },
             ConnectorCurve::Curved,
+            ConnectorCurve::SmoothCubic,
         ] {
-            let page = page(vec![line(&BENT, curve)]);
-            let there = Transform::from_scale(1.5, 1.5);
-            let whole = render_whole(&page, 1350, 1050, there, &LocalText, &|| false).unwrap();
-            let parts = Parts::of(&page);
-            for top in (0..1050).step_by(210) {
-                for left in (0..1350).step_by(270) {
-                    let part = parts.draw((left, top, 270, 210), 1.5, &LocalText).unwrap();
-                    for (i, p) in part.pixels().iter().enumerate() {
-                        let (x, y) = (left as usize + i % 270, top as usize + i / 270);
-                        let q = whole.pixels()[y * 1350 + x];
-                        let near = |a: u8, b: u8| a.abs_diff(b) <= 4;
-                        assert!(
-                            near(p.alpha(), q.alpha())
-                                && near(p.red(), q.red())
-                                && near(p.blue(), q.blue()),
-                            "{curve:?} at {x}, {y}: {p:?} is not {q:?}"
-                        );
+            for width in [0.5, 1., 3., 9.] {
+                let mut item = line(&BENT, curve);
+                if let Item::Connector { stroke, .. } = &mut item {
+                    stroke.width = width;
+                }
+                let page = page(vec![item, line(&[(60., 20.), (700., 610.)], curve)]);
+                for scale in [0.75, 1., 1.5] {
+                    let what = format!("{curve:?} {width} at {scale}");
+                    // One square alone, and some at once.
+                    same_as_whole(&page, scale, &[(268, 265, 256, 256)], &what);
+                    let some = [
+                        (12, 9, 256, 256),
+                        (524, 265, 256, 256),
+                        (524, 521, 256, 256),
+                    ];
+                    same_as_whole(&page, scale, &some, &what);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_large_head_is_covered_across_the_border_of_a_square() {
+        use rosoom_core::Arrow::*;
+        for kind in [
+            Triangle,
+            DoubleBlock,
+            Circle,
+            CirclePlus,
+            Diamond,
+            Open,
+            HalfCircle,
+            ErZeroToMany,
+        ] {
+            for (size, width, space, sleek) in [
+                (30., 1., 0., false),
+                (30., 1., 25., false),
+                (64., 6., 0., false),
+                (30., 1., 25., true),
+            ] {
+                let head = |y: f32| Item::Connector {
+                    points: vec![(40., y), (600., y + 90.)],
+                    stroke: Stroke {
+                        width,
+                        color: [20, 60, 200, 255],
+                        end_arrow: true,
+                        end_kind: kind,
+                        end_size: Some(size),
+                        end_space: space,
+                        start_arrow: true,
+                        start_kind: kind,
+                        start_size: Some(size),
+                        start_space: space,
+                        sleek,
+                        ..Default::default()
+                    },
+                };
+                let what = format!("{kind:?} {size} {width} {space} {sleek}");
+                let (before, after) = (page(vec![head(200.)]), page(vec![head(330.)]));
+                let places = changed_places(&before, &after).unwrap();
+                let shot = |p: &Page| {
+                    render_whole(p, 900, 700, Transform::identity(), &LocalText, &|| false).unwrap()
+                };
+                let (a, b) = (shot(&before), shot(&after));
+                for (i, (p, q)) in a.pixels().iter().zip(b.pixels()).enumerate() {
+                    let at = ((i % 900) as f32 + 0.5, (i / 900) as f32 + 0.5);
+                    assert!(
+                        p == q || places.iter().any(|r| r.contains(at.0, at.1)),
+                        "{what} differs at {at:?}"
+                    );
+                }
+                // The heads lie on both sides of 524 and of 265 or 521.
+                for x in [12, 268, 524] {
+                    for y in [9, 265, 521] {
+                        same_as_whole(&after, 1., &[(x, y, 256, 256)], &what);
                     }
                 }
             }

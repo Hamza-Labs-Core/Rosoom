@@ -2060,3 +2060,66 @@ fn one_arrow_goes_over_english_and_arabic_rows() {
     h.keys("!");
     assert_eq!(h.0.get_selection().label, "ab\nبح\ncd!");
 }
+
+/// Shown while a target is picked with the keyboard, A to B.
+fn picking() -> Hand {
+    let h = Hand::with_two();
+    h.key(Key::RightArrow);
+    h.key("c");
+    h.key(Key::RightArrow);
+    finish_painting(&h.0);
+    assert!(h.0.get_connecting() && h.0.get_live_tiles().row_count() > 0);
+    h
+}
+
+#[test]
+fn another_document_never_stays_under_the_picture_of_the_last_one() {
+    let clean = |h: &Hand| {
+        // Also when a frame that was asked for before comes only now.
+        for _ in 0..2 {
+            assert_eq!(h.0.get_live_tiles().row_count(), 0);
+            assert!(h.0.get_tiles().row_count() > 0, "the page is shown");
+            finish_painting(&h.0);
+        }
+        assert!(h.route().is_empty());
+    };
+    let h = picking();
+    h.0.invoke_open_templates();
+    let card = h.0.get_template_cards().row_data(0).unwrap();
+    h.0.invoke_choose_template(card.index, true);
+    assert!(!h.0.get_templates_open() && !h.0.get_can_undo());
+    clean(&h);
+
+    let dir = tempfile::tempdir().unwrap();
+    let svg = dir.path().join("plain.svg");
+    std::fs::write(&svg, "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='60'><rect width='20' height='20'/></svg>").unwrap();
+    let h = picking();
+    h.0.invoke_open_file(svg.to_str().unwrap().into());
+    assert_eq!(h.0.get_live_tiles().row_count(), 0);
+    finish_painting(&h.0);
+    assert!(h.0.get_view_only(), "{}", h.0.get_error());
+    clean(&h);
+}
+
+#[test]
+fn a_shape_dragged_back_to_its_start_is_shown_there() {
+    let h = Hand::joined(Command::RouteAngled);
+    let before = h.saved().pages()[0].clone();
+    h.press(670., 310.);
+    for _ in 0..2 {
+        h.hover(670., 400.);
+        h.hover(670., 510.);
+        finish_painting(&h.0);
+        assert!(h.0.get_live_tiles().row_count() > 0);
+        // Back to the very point, and the pointer rests there.
+        h.hover(670., 310.);
+        finish_painting(&h.0);
+        assert_eq!(h.0.get_live_tiles().row_count(), 0);
+        assert!(h.route().is_empty() && h.0.get_route_line().commands.is_empty());
+    }
+    h.release(670., 310.);
+    let after = h.saved().pages()[0].clone();
+    assert_eq!(after.nodes[1].bounds, before.nodes[1].bounds);
+    let line = |p: &rosoom_core::edit::DiagramPage| p.route(p.edges[0].id).unwrap().points;
+    assert_eq!(line(&after), line(&before));
+}

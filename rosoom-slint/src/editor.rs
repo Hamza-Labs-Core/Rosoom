@@ -313,7 +313,13 @@ fn raster_tiles(
                 -(top as f32),
             );
             let text = &rosoom_render::LocalText;
-            let pixmap = if allow_partial {
+            let pixmap = if w < crop.w as u32 || h < crop.h as u32 {
+                // One of several, which have to go on in each other.
+                let frame =
+                    rosoom_render::render_tile(page, w, h, there, text, cancel, allow_partial)?;
+                partial |= frame.partial;
+                frame.pixmap
+            } else if allow_partial {
                 let frame = rosoom_render::render_surface(page, w, h, there, text, cancel, true)?;
                 partial |= frame.partial;
                 frame.pixmap
@@ -947,6 +953,7 @@ impl Editor {
     /// Show the current page of a view-only drawing. It is drawn in the
     /// background; until then its last picture stays, scaled to the new page.
     fn sync_view(&mut self, ui: &EditorWindow) -> Result<()> {
+        self.end_live(ui);
         let pages = self.view.as_ref().context("nothing to view")?;
         let target = self.page.min(pages.len() - 1);
         let page = pages[target].shown(dark_look(ui));
@@ -3331,6 +3338,62 @@ fn editor_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pictures_of_a_very_large_view_go_on_in_each_other() {
+        use rosoom_core::{ConnectorCurve, Item, Page, Stroke, Transform};
+        let mut page = Page::new("p", 20_000., 12_000.);
+        for (i, width) in [0.5, 1., 3., 9.].into_iter().enumerate() {
+            for (k, curve) in [ConnectorCurve::Straight, ConnectorCurve::Curved]
+                .into_iter()
+                .enumerate()
+            {
+                let by = 100. * (2 * i + k) as f32;
+                page.items.push(Item::Connector {
+                    points: vec![
+                        (4100. + by, 3100.),
+                        (9000. + by, 3500. + by),
+                        (10_500. + by, 7200.),
+                    ],
+                    stroke: Stroke {
+                        width,
+                        color: [20, 60, 200, 255],
+                        curve,
+                        end_arrow: true,
+                        ..Default::default()
+                    },
+                });
+            }
+        }
+        let area = Crop {
+            left: 4000,
+            top: 3000,
+            w: 7680,
+            h: 4320,
+        };
+        let (tiles, _) = raster_tiles(&page, 1., &area, false, &|| false).unwrap();
+        assert!(tiles.len() > 1);
+        assert_eq!(tiles.iter().map(|t| t.buffer.height()).sum::<u32>(), 4320);
+        for pair in tiles.windows(2) {
+            // The same rows in one piece, over the border of both.
+            let there = Transform::from_translate(-4000., 8. - pair[1].top as f32);
+            let text = &rosoom_render::LocalText;
+            let whole =
+                rosoom_render::render_tile(&page, 7680, 16, there, text, &|| false, false).unwrap();
+            let above = pair[0].buffer.as_bytes();
+            let row = 4 * 7680;
+            let apart = [
+                &above[above.len() - 8 * row..],
+                &pair[1].buffer.as_bytes()[..8 * row],
+            ]
+            .concat();
+            let ink = apart.iter().filter(|v| **v > 0).count();
+            assert!(ink > 1000, "the lines cross the border");
+            let whole = whole.pixmap.data();
+            let differs = whole.iter().zip(&apart).position(|(a, b)| a != b);
+            assert_eq!(differs.map(|i| (i % row / 4, i / row)), None);
+        }
+    }
 
     #[test]
     fn the_picker_offers_only_files_that_open() {

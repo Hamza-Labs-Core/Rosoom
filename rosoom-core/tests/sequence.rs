@@ -196,7 +196,18 @@ fn a_message_bent_by_hand_keeps_its_shape_while_it_is_dragged() {
         let to = (at.0 + 10., at.1 + 15.);
         assert!(s.bend(0, id, grip, to, 0., false).unwrap());
         let moved = line(&s.pages()[0].lower().unwrap());
-        let wanted: Vec<_> = bends.iter().map(|p| (p.0 + 10., p.1 + 15.)).collect();
+        // Two bends share one handle and move together. Of more bends each has
+        // its own, and the others stay where they were put.
+        let together = bends.len() == 2;
+        assert_eq!(at, if together { (200., 190.) } else { bends[0] });
+        let wanted: Vec<_> = bends
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match together || i == 0 {
+                true => (p.0 + 10., p.1 + 15.),
+                false => *p,
+            })
+            .collect();
         assert_eq!(moved[1..moved.len() - 1], wanted[..]);
         let file = write_drawio(&s).unwrap();
         let again = DiagramSession::from_drawio(file.as_bytes()).unwrap();

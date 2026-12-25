@@ -9,15 +9,25 @@ use std::time::{Duration, Instant};
 
 /// The page is drawn again in squares of this many pixels.
 const CELL: i32 = 256;
-/// The widest strip of squares that is drawn at once.
-const STRIP: i32 = 8192;
-/// A slow drawing is not drawn all the time, but at least this often.
-const PATIENCE: Duration = Duration::from_millis(250);
+/// A frame that takes longer is a slow one.
+const SLOW: Duration = Duration::from_millis(100);
+
+/// How long the window is left alone after a frame that took so long. The
+/// marks go on with the pointer meanwhile, and the frame after the pause is of
+/// where the pointer is by then.
+fn pause(took: Duration) -> Duration {
+    if took > SLOW { took * 3 } else { took }
+}
+
+/// A picture of the page at rest: its left, top, width and height.
+type Place = (i32, i32, u32, u32);
 
 /// The stage while something is dragged.
 struct Stage {
     /// The squares of the page at rest. They share its pictures.
     rest: Vec<LiveTile>,
+    /// Those pictures, and which of the squares are in each.
+    pictures: Vec<(Place, std::ops::Range<usize>)>,
     shown: Rc<VecModel<LiveTile>>,
     /// The squares that now differ from the page at rest.
     changed: Vec<usize>,
@@ -41,7 +51,9 @@ impl Live {
 impl Stage {
     fn new(tiles: &ModelRc<RasterTile>) -> Self {
         let mut rest = Vec::new();
+        let mut pictures = Vec::new();
         for tile in tiles.iter() {
+            let first = rest.len();
             let size = tile.art.size();
             let (w, h) = (size.width as i32, size.height as i32);
             for y in (0..h).step_by(CELL as usize) {
@@ -57,10 +69,13 @@ impl Stage {
                     });
                 }
             }
+            let place = (tile.left, tile.top, size.width, size.height);
+            pictures.push((place, first..rest.len()));
         }
         Self {
             shown: Rc::new(VecModel::from(rest.clone())),
             rest,
+            pictures,
             changed: Vec::new(),
         }
     }
@@ -88,35 +103,29 @@ impl Stage {
     /// Show the page with these places changed.
     fn show(&mut self, page: &rosoom_core::Page, places: &[Box2], scale: f32) -> Result<()> {
         let changed = self.under(places, scale);
-        let parts = Parts::of(page);
+        let parts = Parts::of(page).beside_others(self.pictures.len() > 1);
         let mut drawn = Vec::with_capacity(changed.len());
-        let mut left = &changed[..];
-        while let [first, ..] = *left {
-            let start = &self.rest[first];
-            // Squares beside each other are drawn in one go.
-            let mut width = 0;
-            let count = left
+        // A square has the canvas of the picture it is a part of, and so the
+        // same pixels as the page at rest.
+        for (place, squares) in &self.pictures {
+            let inside: Vec<_> = changed
                 .iter()
-                .take_while(|i| {
-                    let t = &self.rest[**i];
-                    let fits = t.top == start.top
-                        && t.h == start.h
-                        && t.left == start.left + width
-                        && width + t.w <= STRIP;
-                    width += if fits { t.w } else { 0 };
-                    fits
-                })
-                .count();
-            let (strip, after) = left.split_at(count);
-            left = after;
-            let place = (start.left, start.top, width as u32, start.h as u32);
-            let pixels = parts.draw(place, scale, &LocalText)?;
-            let stride = 4 * width as usize;
-            for i in strip {
-                let t = &self.rest[*i];
+                .filter(|i| squares.contains(*i))
+                .map(|i| &self.rest[*i])
+                .collect();
+            if inside.is_empty() {
+                continue;
+            }
+            let places: Vec<Place> = inside
+                .iter()
+                .map(|t| (t.left, t.top, t.w as u32, t.h as u32))
+                .collect();
+            let pixels = parts.draw(*place, &places, scale, &LocalText)?;
+            let stride = 4 * place.2 as usize;
+            for t in inside {
                 let mut art = SharedPixelBuffer::<slint::Rgba8Pixel>::new(t.w as u32, t.h as u32);
-                let (from, row) = (4 * (t.left - start.left) as usize, 4 * t.w as usize);
-                let lines = pixels.data().chunks_exact(stride);
+                let (from, row) = (4 * t.clip_x as usize, 4 * t.w as usize);
+                let lines = pixels.data().chunks_exact(stride).skip(t.clip_y as usize);
                 for (to, line) in art.make_mut_bytes().chunks_exact_mut(row).zip(lines) {
                     to.copy_from_slice(&line[from..from + row]);
                 }
@@ -175,7 +184,9 @@ impl Editor {
     /// Ask for a new frame. Many pointer events may ask for the same one, and
     /// the last of them always gets it.
     pub(super) fn follow_soon(&mut self, ui: &EditorWindow) {
-        if self.live.soon || !self.drags_lines() {
+        // One that is on is drawn once more when nothing is dragged any more,
+        // as for a shape that is back where it was.
+        if self.live.soon || !(self.live.is_on() || self.drags_lines()) {
             return;
         }
         self.live.soon = true;
@@ -189,9 +200,11 @@ impl Editor {
         });
     }
 
-    /// Show the page at rest again. True when it was not shown.
+    /// Show the page at rest again. True when it was not shown. What is on may
+    /// also be of the document that this one takes the place of.
     pub(super) fn end_live(&mut self, ui: &EditorWindow) -> bool {
-        let was_on = self.live.stage.take().is_some();
+        self.live.stage = None;
+        let was_on = ui.get_live_tiles().row_count() > 0;
         if was_on {
             ui.set_live_tiles(Default::default());
         }
@@ -202,7 +215,11 @@ impl Editor {
     pub(super) fn follow_now(&mut self, ui: &EditorWindow) {
         self.live.soon = false;
         if !self.drags_lines() {
-            self.end_live(ui);
+            if self.end_live(ui) && self.cursor.drag.is_some() {
+                // No connector is elsewhere now.
+                Self::show_routes(ui, &[]);
+                self.shown = None;
+            }
             return;
         }
         let begun = Instant::now();
@@ -237,7 +254,7 @@ impl Editor {
         if !shapes {
             self.show_marks(ui);
         }
-        self.live.next = Some(Instant::now() + begun.elapsed().min(PATIENCE));
+        self.live.next = Some(Instant::now() + pause(begun.elapsed()));
     }
 
     /// Draw what changes, and return the connectors that do.
@@ -289,5 +306,20 @@ impl Editor {
         }
         let p = self.at.context("the pointer is away")?;
         self.pointer(ui, Gesture::Up, p, self.shift)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_drawing_leaves_the_window_most_of_the_time() {
+        let ms = Duration::from_millis;
+        assert_eq!(pause(ms(12)), ms(12));
+        for took in [150, 2000, 9000] {
+            // At most a quarter of the time goes into drawing.
+            assert!(pause(ms(took)) >= ms(took) * 3);
+        }
     }
 }

@@ -2016,12 +2016,12 @@ impl DiagramPage {
                 [a, b] if edge.sequence && self.is_loop(&edge) => {
                     vec![(to.0, a.1), (to.0, b.1)]
                 }
-                // Bends made by hand move together and keep their shape.
-                [_, _, ..] if edge.sequence => {
-                    let shared = bends.len() / 2;
-                    let (a, b) = (path[shared], path[shared + 1]);
+                // The two bends of another message have one handle between
+                // them, so they move together and keep their shape. With more
+                // bends, each has a handle and moves alone: see `elbow`.
+                [a, b] if edge.sequence => {
                     let (dx, dy) = (to.0 - (a.0 + b.0) / 2., to.1 - (a.1 + b.1) / 2.);
-                    bends.iter().map(|p| (p.0 + dx, p.1 + dy)).collect()
+                    vec![(a.0 + dx, a.1 + dy), (b.0 + dx, b.1 + dy)]
                 }
                 _ => vec![to],
             };

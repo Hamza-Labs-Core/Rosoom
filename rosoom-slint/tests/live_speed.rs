@@ -6,7 +6,9 @@ use slint::{ComponentHandle, Model, PhysicalSize};
 use std::fmt::Write;
 use std::time::Instant;
 
-fn drawing() -> String {
+/// With `routed` the connectors find their way around the shapes.
+fn drawing(routed: bool) -> String {
+    let fixed = if routed { "" } else { "rosoomRoute=0;" };
     let mut xml = String::from(
         r#"<mxGraphModel pageWidth="5000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
     );
@@ -20,7 +22,7 @@ fn drawing() -> String {
     for i in (0..2000).filter(|i| i % 50 != 49) {
         let _ = write!(
             xml,
-            r#"<mxCell id="e{i}" style="edgeStyle=orthogonalEdgeStyle;rosoomRoute=0;" edge="1" parent="1" source="s{i}" target="s{}"><mxGeometry relative="1" as="geometry"/></mxCell>"#,
+            r#"<mxCell id="e{i}" style="edgeStyle=orthogonalEdgeStyle;{fixed}" edge="1" parent="1" source="s{i}" target="s{}"><mxGeometry relative="1" as="geometry"/></mxCell>"#,
             i + 1
         );
     }
@@ -58,14 +60,23 @@ fn frames(ui: &EditorWindow, from: (f32, f32), to: (f32, f32)) -> [f64; 2] {
 fn a_drag_keeps_up_with_the_pointer_in_a_large_drawing() {
     i_slint_backend_testing::init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("large.drawio");
-    std::fs::write(&file, drawing()).unwrap();
-    println!("live | Window | Page | Dragged | First frame | Next frames |");
-    println!("live |---|---|---|---|---|");
+    println!("live | Connectors | Window | Page | Dragged | First frame | Next frames |");
+    println!("live |---|---|---|---|---|---|");
     let mut slow = Vec::new();
+    // The most that a frame may take, in milliseconds.
+    for (routed, most) in [(false, 50.), (true, 100.)] {
+        let file = dir.path().join(format!("large-{routed}.drawio"));
+        std::fs::write(&file, drawing(routed)).unwrap();
+        measure(&file, routed, most, &mut slow);
+    }
+    assert!(slow.is_empty(), "too slow: {slow:?}");
+}
+
+fn measure(file: &std::path::Path, routed: bool, most: f64, slow: &mut Vec<String>) {
+    let lines = if routed { "find their way" } else { "simple" };
     for (w, h) in [(1440, 900), (3840, 2160)] {
         for dark in [false, true] {
-            let ui = editor(Some(&file)).unwrap();
+            let ui = editor(Some(file)).unwrap();
             ui.window().set_size(PhysicalSize::new(w, h));
             ui.show().unwrap();
             if ui.get_dark() != dark {
@@ -85,12 +96,13 @@ fn a_drag_keeps_up_with_the_pointer_in_a_large_drawing() {
                 };
                 let [first, next] = frames(&ui, from, to);
                 let page = if dark { "dark" } else { "light" };
-                println!("live | {w} x {h} | {page} | {what} | {first:.1} ms | {next:.1} ms |");
-                if next > 50. {
-                    slow.push(format!("{w} x {h} {page} {what}: {next:.1} ms"));
+                println!(
+                    "live | {lines} | {w} x {h} | {page} | {what} | {first:.1} ms | {next:.1} ms |"
+                );
+                if next > most {
+                    slow.push(format!("{lines} {w} x {h} {page} {what}: {next:.1} ms"));
                 }
             }
         }
     }
-    assert!(slow.is_empty(), "too slow: {slow:?}");
 }
