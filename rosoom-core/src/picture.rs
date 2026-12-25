@@ -361,8 +361,8 @@ impl PictureOptions {
                 })
                 .collect();
             e.labels = labels;
-            let own = e.stroke.color;
-            e.stroke.color = edge_ink(own, papers, &surfaces);
+            let line = e.stroke.color;
+            e.stroke.color = edge_ink(line, papers, &surfaces);
             // A ring on the open page is as dark as the page, and so is one
             // whose outline is now too light for white.
             if self.target == Background::Dark
@@ -370,7 +370,7 @@ impl PictureOptions {
                 && crate::arrow::has_blank(&e.stroke)
                 && let Ok(built) = crate::arrow::build_connector(&pts, &e.stroke)
             {
-                let faint = e.stroke.color != own && contrast(e.stroke.color, WHITE) < 3.;
+                let faint = e.stroke.color != line && contrast(e.stroke.color, WHITE) < 3.;
                 for (ring, paper) in built.head_blanks.iter().zip(&mut e.stroke.paper) {
                     let Some(b) = ring.as_ref().map(|r| r.bounds()) else {
                         continue;
