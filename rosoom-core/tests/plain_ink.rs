@@ -2,8 +2,8 @@
 //! Letters without a colour in the file: draw.io's black, or white where the
 //! page is dark. A save still leaves the colour out.
 use rosoom_core::{
-    Color, Item,
-    edit::{DiagramSession, Lettering, Retype},
+    Color, Item, TextBox,
+    edit::{Cell, DiagramSession, Lettering, Retype},
     picture::{Background, PictureOptions},
     write::{write_drawio, write_svg_with_options},
 };
@@ -241,4 +241,280 @@ fn a_colour_someone_chooses_stays() {
     assert_eq!(saved.matches("fontColor=#000000;").count(), 2, "{saved}");
     let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
     assert_eq!(again.pages()[0].lower().unwrap().items, shown.items);
+}
+
+/// An editor can tell letters without a colour from black ones.
+#[test]
+fn letters_without_a_colour_are_told_from_black_ones() {
+    let open = |xml: &str| DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let plain = |s: &DiagramSession, label: &str| {
+        let page = &s.pages()[0];
+        let node = page.nodes.iter().find(|n| n.label == label);
+        let line = || page.edges.iter().find(|e| e.label == label).unwrap();
+        node.map_or_else(|| line().plain_ink(), |n| n.plain_ink())
+    };
+    for background in [LIGHT, DARK] {
+        let mut s = open(&file(background));
+        for (label, is_plain) in [
+            ("Free", true),
+            ("Revise", true),
+            ("Named text", false),
+            ("Named line", false),
+        ] {
+            assert_eq!(plain(&s, label), is_plain, "{label} {background}");
+        }
+        let page = &s.pages()[0];
+        let free = page.nodes.iter().find(|n| n.label == "Free").unwrap().id;
+        s.set_node_ink(0, free, BLACK).unwrap();
+        assert!(!plain(&s, "Free"), "{background}");
+        let saved = write_drawio(&s).unwrap();
+        assert_eq!(saved.matches("fontColor=#000000;").count(), 1, "{saved}");
+        let again = open(&saved);
+        assert!(!plain(&again, "Free") && plain(&again, "Revise"));
+        // One step back it has none again, also in the file.
+        assert!(s.undo());
+        assert!(plain(&s, "Free"), "{background}");
+        assert!(!write_drawio(&s).unwrap().contains("fontColor=#000000"));
+    }
+}
+
+/// Letters that are to take over a colour where there is none.
+const HEIRS: [&str; 5] = ["Alone", "Boxed", "Twice", "Grouped", "Arrow"];
+
+fn heirs() -> String {
+    let shape = |id: &str, style: &str, parent: &str, y: i32| {
+        format!(
+            r#"<mxCell id="{id}" value="{id}" style="{style}" vertex="1" parent="{parent}"><mxGeometry x="10" y="{y}" width="120" height="40" as="geometry"/></mxCell>"#
+        )
+    };
+    let holder = |id: &str, style: &str, y: i32| {
+        format!(
+            r#"<mxCell id="{id}" value="" style="{style}" vertex="1" parent="1"><mxGeometry x="40" y="{y}" width="300" height="110" as="geometry"/></mxCell>"#
+        )
+    };
+    let bare = "html=0;fillColor=none;";
+    let asks = "text;html=0;fontColor=inherit;";
+    let cells = [
+        shape("Alone", asks, "1", 10),
+        holder("box", &format!("{bare}container=1;"), 60),
+        shape("Boxed", asks, "box", 10),
+        holder("asking", &format!("{bare}container=1;fontColor=inherit;"), 180),
+        shape("Twice", asks, "asking", 10),
+        holder("g", "group", 300),
+        shape("Grouped", asks, "g", 10),
+        holder("black", &format!("{bare}container=1;fontColor=#000000;"), 420),
+        shape("Black", asks, "black", 10),
+        r#"<mxCell id="Arrow" value="Arrow" style="html=0;fontColor=inherit;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="40" y="600" as="sourcePoint"/><mxPoint x="400" y="600" as="targetPoint"/></mxGeometry></mxCell>"#.into(),
+    ]
+    .concat();
+    format!(
+        r#"<mxGraphModel{DARK} pageWidth="640" pageHeight="700"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
+    )
+}
+
+/// The words that ask for a colour: as a file has them, and as a person writes it into
+/// their style. A file keeps its own `inherit` as it is, the other one is written anew.
+fn asking() -> [DiagramSession; 2] {
+    let from_file = DiagramSession::from_drawio(heirs().as_bytes()).unwrap();
+    let silent = heirs().replace("text;html=0;fontColor=inherit;", "text;html=0;");
+    let silent = silent.replace(
+        r#"value="Arrow" style="html=0;fontColor=inherit;"#,
+        r#"value="Arrow" style="html=0;"#,
+    );
+    assert_eq!(silent.matches("inherit").count(), 1);
+    let mut written = DiagramSession::from_drawio(silent.as_bytes()).unwrap();
+    for word in HEIRS.into_iter().chain(["Black"]) {
+        let cell = cell_of(&written, word);
+        let style = written.pages()[0].style_text(cell).unwrap() + "fontColor=inherit;";
+        assert!(written.set_style_text(0, cell, &style).unwrap(), "{word}");
+    }
+    [from_file, written]
+}
+
+fn cell_of(s: &DiagramSession, word: &str) -> Cell {
+    match letters_of(s, word) {
+        Lettering::Shape(id) => Cell::Shape(id),
+        Lettering::Line(id, _) => Cell::Line(id),
+    }
+}
+
+/// The colour that is shown, and whether the letters have none of their own.
+fn seen(s: &DiagramSession, word: &str) -> (Color, bool) {
+    let page = &s.pages()[0];
+    let node = page.nodes.iter().find(|n| n.label == word);
+    let line = || page.edges.iter().find(|e| e.label == word).unwrap();
+    let plain = node.map_or_else(|| line().plain_ink(), |n| n.plain_ink());
+    (ink(&page.lower().unwrap().items, word).unwrap(), plain)
+}
+
+fn letters_of(s: &DiagramSession, word: &str) -> Lettering {
+    let page = &s.pages()[0];
+    let node = page.nodes.iter().find(|n| n.label == word);
+    let line = || page.edges.iter().find(|e| e.label == word).unwrap().id;
+    node.map_or_else(|| Lettering::Line(line(), None), |n| Lettering::Shape(n.id))
+}
+
+fn reopened(s: &DiagramSession) -> DiagramSession {
+    DiagramSession::from_drawio(write_drawio(s).unwrap().as_bytes()).unwrap()
+}
+
+#[test]
+fn a_chosen_black_is_kept_where_there_was_no_colour_to_inherit() {
+    for (word, mut s) in HEIRS.into_iter().flat_map(|w| asking().map(|s| (w, s))) {
+        assert_eq!(seen(&s, word), (WHITE, true), "{word}");
+        let letters = letters_of(&s, word);
+        assert!(s.retype(0, &[letters], &[Retype::Color(BLACK)]).unwrap());
+        assert_eq!(seen(&s, word), (BLACK, false), "{word}");
+        let again = reopened(&s);
+        assert_eq!(seen(&again, word), (BLACK, false), "{word}");
+        // The others go on without one.
+        for other in HEIRS.iter().filter(|other| **other != word) {
+            assert_eq!(seen(&again, other), (WHITE, true), "{word}: {other}");
+        }
+        assert!(s.undo());
+        assert_eq!(seen(&s, word), (WHITE, true), "{word}");
+        assert_eq!(seen(&reopened(&s), word), (WHITE, true), "{word}");
+    }
+}
+
+#[test]
+fn a_black_that_is_inherited_stays_so() {
+    for mut s in asking() {
+        assert_eq!(seen(&s, "Black"), (BLACK, false));
+        let Lettering::Shape(id) = letters_of(&s, "Black") else {
+            panic!("a shape");
+        };
+        s.move_node(0, id, 5., 5.).unwrap();
+        let saved = write_drawio(&s).unwrap();
+        let cell = &saved[saved.find(r#"value="Black""#).unwrap()..];
+        let style = &cell[..cell.find('>').unwrap()];
+        assert!(style.contains("fontColor=inherit;"), "{style}");
+        assert_eq!(seen(&reopened(&s), "Black"), (BLACK, false));
+    }
+}
+
+/// Written here, `inherit` stands for what was there then.
+#[test]
+fn letters_without_a_colour_stay_so_when_their_holder_gets_black() {
+    let [_, mut s] = asking();
+    let boxed = s.pages()[0].nodes.iter().find(|n| n.label == "Boxed");
+    let holder = boxed.unwrap().group_id.unwrap();
+    s.set_node_ink(0, holder, BLACK).unwrap();
+    assert_eq!(seen(&s, "Boxed"), (WHITE, true));
+    assert_eq!(seen(&reopened(&s), "Boxed"), (WHITE, true));
+}
+
+#[test]
+fn a_style_that_asks_for_a_colour_that_is_not_there_has_none() {
+    for word in ["Alone", "Boxed", "Twice", "Arrow"] {
+        let mut s = DiagramSession::from_drawio(heirs().as_bytes()).unwrap();
+        let cell = cell_of(&s, word);
+        let asked = s.pages()[0].style_text(cell).unwrap();
+        s.retype(0, &[letters_of(&s, word)], &[Retype::Color(NAMED)])
+            .unwrap();
+        assert_eq!(seen(&s, word), (NAMED, false), "{word}");
+        let named = s.pages()[0].style_text(cell).unwrap();
+        let ink = named.split(';').find(|p| p.starts_with("fontColor="));
+        let back = named.replace(ink.unwrap(), "fontColor=inherit");
+        assert!(s.set_style_text(0, cell, &back).unwrap(), "{word}: {asked}");
+        assert_eq!(seen(&s, word), (WHITE, true), "{word}");
+        assert_eq!(seen(&reopened(&s), word), (WHITE, true), "{word}");
+    }
+}
+
+/// The way back from a colour, as "Automatic" in other editors.
+#[test]
+fn a_colour_can_be_taken_away_again() {
+    let named = |s: &DiagramSession| {
+        let all = [letters_of(s, "Named text"), letters_of(s, "Named line")];
+        all.map(|letters| s.pages()[0].plain_inks().get(&letters).copied())
+    };
+    for (background, shown) in [(LIGHT, BLACK), (DARK, WHITE)] {
+        let mut s = DiagramSession::from_drawio(file(background).as_bytes()).unwrap();
+        let line = s.pages()[0].edges.iter().find(|e| e.label == "No").unwrap();
+        let many = Lettering::Line(line.id, Some(line.labels[0].id));
+        s.retype(0, &[many], &[Retype::Color(NAMED)]).unwrap();
+        assert_eq!(named(&s), [None; 2]);
+        let all = [
+            letters_of(&s, "Named text"),
+            letters_of(&s, "Named line"),
+            many,
+        ];
+        assert!(s.retype(0, &all, &[Retype::NoColor]).unwrap());
+        assert!(!s.retype(0, &all, &[Retype::NoColor]).unwrap());
+        let seen_on_dark = (background == DARK).then_some(WHITE);
+        assert_eq!(named(&s), [seen_on_dark; 2]);
+        let saved = write_drawio(&s).unwrap();
+        assert!(!saved.contains("fontColor"), "{saved}");
+        for s in [&s, &reopened(&s)] {
+            for word in ["Named text", "Named line"] {
+                assert_eq!(seen(s, word), (shown, true), "{word} {background}");
+            }
+            let page = s.pages()[0].lower().unwrap();
+            assert_eq!(ink(&page.items, "many"), Some(shown), "{background}");
+        }
+        assert!(s.undo());
+        assert_eq!(seen(&s, "Named text"), (NAMED, false));
+        assert_eq!(seen(&s, "Named line"), (NAMED, false));
+    }
+}
+
+/// Also from words inside the label, and where a holder has a colour to pass on.
+#[test]
+fn a_colour_inside_a_label_goes_too() {
+    let mut s = DiagramSession::from_drawio(heirs().as_bytes()).unwrap();
+    let black = letters_of(&s, "Black");
+    assert!(s.retype(0, &[black], &[Retype::NoColor]).unwrap());
+    assert_eq!(seen(&s, "Black"), (WHITE, true));
+    assert_eq!(seen(&reopened(&s), "Black"), (WHITE, true));
+
+    let xml = format!(
+        r##"<mxGraphModel{DARK} pageWidth="640" pageHeight="480"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="one &lt;font color=&quot;#ff0000&quot;&gt;two&lt;/font&gt;" style="text;html=1;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="200" height="40" as="geometry"/></mxCell></root></mxGraphModel>"##
+    );
+    let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let letters = letters_of(&s, "one two");
+    assert!(s.retype(0, &[letters], &[Retype::NoColor]).unwrap());
+    let saved = write_drawio(&s).unwrap();
+    assert!(!saved.contains("ff0000"), "{saved}");
+}
+
+/// draw.io shows `fontColor=red` in red, so that is a colour of its own.
+#[test]
+fn a_colour_can_have_a_name() {
+    let text = file(DARK).replace("#233952", "red");
+    let mut s = DiagramSession::from_drawio(text.as_bytes()).unwrap();
+    for word in NAMES {
+        assert_eq!(seen(&s, word), ([255, 0, 0, 255], false), "{word}");
+    }
+    let id = s.pages()[0].nodes.iter().find(|n| n.label == NAMES[0]);
+    let id = id.unwrap().id;
+    s.move_node(0, id, 5., 5.).unwrap();
+    assert_eq!(seen(&reopened(&s), NAMES[0]), ([255, 0, 0, 255], false));
+    // These are no colours.
+    for word in ["none", "default", "transparent", "reddish"] {
+        let text = file(DARK).replace("#233952", word);
+        let s = DiagramSession::from_drawio(text.as_bytes()).unwrap();
+        assert_eq!(seen(&s, NAMES[0]), (WHITE, true), "{word}");
+    }
+}
+
+/// Black for some words of a label without a colour is a colour as well.
+#[test]
+fn some_words_can_be_black_on_a_dark_page() {
+    let colors = |s: &DiagramSession| -> Vec<Option<Color>> {
+        let node = s.pages()[0].nodes.iter().find(|n| n.label == "Free");
+        let mut text = TextBox::default();
+        rosoom_core::label::rich(&mut text, node.unwrap().html_label.as_deref().unwrap());
+        text.runs.iter().map(|run| run.color).collect()
+    };
+    let mut s = DiagramSession::from_drawio(file(DARK).as_bytes()).unwrap();
+    let Lettering::Shape(id) = letters_of(&s, "Free") else {
+        panic!("a shape");
+    };
+    let black = Retype::Color(BLACK);
+    assert!(s.retype_words(0, id, 0..2, &black).unwrap());
+    assert_eq!(colors(&s), [Some(BLACK), None]);
+    assert_eq!(colors(&reopened(&s)), [Some(BLACK), None]);
+    assert!(s.retype_words(0, id, 0..2, &Retype::NoColor).unwrap());
+    assert!(colors(&s).iter().all(Option::is_none));
 }

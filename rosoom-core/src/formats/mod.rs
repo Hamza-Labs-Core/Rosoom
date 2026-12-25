@@ -165,6 +165,9 @@ pub(crate) fn color(v: &str) -> Option<Color> {
         let rgb = [parts.next()??, parts.next()??, parts.next()??, 255];
         return parts.next().is_none().then_some(rgb);
     }
+    if let Some(color) = named_color(v) {
+        return Some(color);
+    }
     let s = v.trim_start_matches('#');
     if s.len() == 3 && s.is_ascii() {
         let v = u16::from_str_radix(s, 16).ok()?;
@@ -180,6 +183,15 @@ pub(crate) fn color(v: &str) -> Option<Color> {
     }
     let x = u32::from_str_radix(s, 16).ok()?;
     Some([(x >> 16) as u8, (x >> 8) as u8, x as u8, 255])
+}
+/// A name such as `red`, which draw.io hands on to the browser as it is.
+/// `transparent` is no color, and neither are the words of draw.io itself.
+fn named_color(name: &str) -> Option<Color> {
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    let c: svgtypes::Color = name.parse().ok()?;
+    (c.alpha == 255).then_some([c.red, c.green, c.blue, 255])
 }
 fn label(page: &mut Page, bounds: Box2, text: &str, size: f32) -> Result<()> {
     let text = &text[..text.floor_char_boundary(4096)];

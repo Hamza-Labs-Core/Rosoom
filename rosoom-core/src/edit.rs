@@ -3158,8 +3158,11 @@ impl DiagramPage {
         Ok(page)
     }
     /// The colours on the screen of the letters that have none in the file,
-    /// where the page is dark itself.
-    pub(crate) fn plain_inks(&self) -> HashMap<Lettering, Color> {
+    /// where the page is dark itself. Empty where it is not: they are black.
+    pub fn plain_inks(&self) -> HashMap<Lettering, Color> {
+        if crate::plain_ink::dark_paper(self.background_color()).is_none() {
+            return HashMap::new();
+        }
         let mut owners = Vec::new();
         let Ok(mut page) = self.lower_unsettled(None, Some(&mut owners)) else {
             return HashMap::new();
@@ -4124,8 +4127,10 @@ impl DiagramNode {
     }
 
     /// The file names no colour for its letters, and they have been given none
-    /// since. They are draw.io's black, or white where the page is dark.
-    pub(crate) fn plain_ink(&self) -> bool {
+    /// since. They are draw.io's black, or white where the page is dark, so
+    /// `text_color` does not tell how they look. `set_node_ink` gives them one,
+    /// black too.
+    pub fn plain_ink(&self) -> bool {
         self.plain_ink && self.text_color[..3] == crate::plain_ink::BLACK[..3]
     }
 

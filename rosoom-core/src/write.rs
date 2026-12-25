@@ -882,7 +882,8 @@ pub(crate) fn canonical_page(
                     crate::edit::set_style(&mut style, key, None);
                 }
             }
-            [0, 1, 2].map(|i| page.inherits(source, keys[i], node.group_id, inks[i]))
+            [0, 1, 2]
+                .map(|i| page.inherits(source, keys[i], node.group_id, inks[i], node.plain_ink()))
         };
         if let Some(fill) = node.fill {
             let (h, a) = hex_rgba(fill);
@@ -1097,7 +1098,7 @@ pub(crate) fn canonical_page(
         );
         let (sh, sa) = hex_rgba(edge.stroke.color);
         let marks = edge.extra.as_deref().unwrap_or_default();
-        let inherits = |key, own| page.inherits(marks, key, None, Some(own));
+        let inherits = |key, own| page.inherits(marks, key, None, Some(own), edge.plain_ink());
         let stroke_color = if edge.stroke.width == 0. {
             "none"
         } else if inherits("strokeColor", edge.stroke.color) {

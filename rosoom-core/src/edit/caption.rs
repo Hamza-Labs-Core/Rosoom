@@ -331,8 +331,9 @@ pub struct LabelSpot {
 
 impl DiagramEdge {
     /// The file names no colour for its own label, and it has been given none
-    /// since. It is draw.io's black, or white where the page is dark.
-    pub(crate) fn plain_ink(&self) -> bool {
+    /// since. It is draw.io's black, or white where the page is dark, so
+    /// `label_color` does not tell how it looks.
+    pub fn plain_ink(&self) -> bool {
         let black = |c: crate::Color| c[..3] == crate::plain_ink::BLACK[..3];
         self.plain_ink && self.label_color.is_some_and(black)
     }

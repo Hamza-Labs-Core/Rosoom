@@ -685,19 +685,29 @@ impl DiagramPage {
         }
     }
 
+    /// Does this holder name no colour for letters? They are black or white then,
+    /// by the page, which is not the same as the black that `passed_on` tells.
+    fn passes_plain_ink(&self, holder: Option<u64>) -> bool {
+        let holder = holder.and_then(|id| self.nodes.iter().find(|n| n.id == id));
+        holder.is_none_or(|n| n.group || n.plain_ink())
+    }
+
     /// Is this color still the one it was told to inherit? In a group it is
-    /// written itself: a file can say `none` for the group.
+    /// written itself: a file can say `none` for the group. `plain` is for
+    /// letters without a colour of their own.
     pub(crate) fn inherits(
         &self,
         style: &str,
         key: &str,
         holder: Option<u64>,
         own: Option<Color>,
+        plain: bool,
     ) -> bool {
         style.contains("=inherit")
             && style_value(style, key) == Some("inherit")
             && !holder.is_some_and(|id| self.nodes.iter().any(|n| n.id == id && n.group))
             && rgb(self.passed_on(key, holder)) == rgb(own)
+            && (key != "fontColor" || plain == self.passes_plain_ink(holder))
     }
 
     /// The same style with the colors themselves where it says `inherit`.
@@ -706,6 +716,7 @@ impl DiagramPage {
         for key in INKS {
             if style_value(style, key) == Some("inherit") {
                 let color = match rgb(self.passed_on(key, holder)) {
+                    _ if key == "fontColor" && self.passes_plain_ink(holder) => "default".into(),
                     Some([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}"),
                     None => "none".into(),
                 };
@@ -723,7 +734,7 @@ impl DiagramPage {
                 let n = self.nodes.iter().find(|n| n.id == id)?;
                 let mut text = n.style_text(self.width, self.height).ok()?;
                 for (key, own) in INKS.into_iter().zip(n.inks()) {
-                    if self.inherits(&n.source_style, key, n.group_id, own) {
+                    if self.inherits(&n.source_style, key, n.group_id, own, n.plain_ink()) {
                         set_style(&mut text, key, Some("inherit"));
                     }
                 }
