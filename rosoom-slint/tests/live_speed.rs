@@ -100,6 +100,32 @@ fn a_drag_keeps_up_with_the_pointer_in_a_large_drawing() {
         std::fs::write(&file, drawing(kind)).unwrap();
         measure(&file, lines, most, &mut slow);
     }
+    println!("live |");
+    println!("live | Exported in 8K | Time | File |");
+    println!("live |---|---|---|");
+    for kind in [Kind::Simple, Kind::Nested] {
+        let file = dir.path().join("large.drawio");
+        std::fs::write(&file, drawing(kind)).unwrap();
+        let ui = editor(Some(&file)).unwrap();
+        ui.set_picture_size(2);
+        let name = format!("{}.png", kind == Kind::Nested);
+        let picture = dir.path().join(name);
+        let start = Instant::now();
+        ui.invoke_write_file(picture.to_str().unwrap().into(), true);
+        let time = start.elapsed().as_secs_f64();
+        assert_eq!(ui.get_error(), "");
+        let size = std::fs::metadata(&picture).unwrap().len() as f64 / 1e6;
+        let what = if kind == Kind::Nested {
+            "in containers"
+        } else {
+            "simple"
+        };
+        println!("live | 2,000 shapes, {what} | {time:.2} s | {size:.1} MB |");
+        // The window waits for it.
+        if time > 2. {
+            slow.push(format!("8K export, {what}: {time:.2} s"));
+        }
+    }
     assert!(slow.is_empty(), "too slow: {slow:?}");
 }
 

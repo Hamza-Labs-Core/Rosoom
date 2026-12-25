@@ -1933,6 +1933,47 @@ fn a_png_is_exported_as_drawn_or_in_4k_or_8k() {
         let picture = rosoom_render::sk::Pixmap::load_png(file).unwrap();
         sizes.push((picture.width(), picture.height()));
     }
+    // Only a PNG has a size to choose.
+    speak(false);
+    ui.invoke_file_dialog(true);
+    for (path, on) in [("a.svg", false), ("a.drawio", false), ("a.PNG", true)] {
+        ui.set_dialog_path(path.into());
+        for (i, label) in ["PNG as drawn", "PNG in 4K", "PNG in 8K"]
+            .into_iter()
+            .enumerate()
+        {
+            ui.set_picture_size(-1);
+            press(&ui, label);
+            let chosen = if on { i as i32 } else { -1 };
+            assert_eq!(ui.get_picture_size(), chosen, "{label} for {path}");
+        }
+    }
+
+    // Too large as it is drawn: the message says what to choose.
+    let far = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" vertex="1" parent="1"><mxGeometry x="0" y="0" width="80" height="40" as="geometry"/></mxCell><mxCell id="b" vertex="1" parent="1"><mxGeometry x="9000" y="0" width="80" height="40" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let wide = dir.path().join("wide.drawio");
+    std::fs::write(&wide, far).unwrap();
+    ui.invoke_open_file(wide.to_str().unwrap().into());
+    let file = dir.path().join("wide.png");
+    for (rtl, words) in [(false, "too large"), (true, "كبيرة جدًا")] {
+        speak(rtl);
+        ui.set_picture_size(0);
+        ui.invoke_write_file(file.to_str().unwrap().into(), true);
+        let error = ui.get_error();
+        assert!(
+            error.contains(words) && error.contains("4K") && error.contains("8K"),
+            "{error}"
+        );
+        assert!(!file.exists());
+    }
+    ui.set_picture_size(2);
+    ui.invoke_write_file(file.to_str().unwrap().into(), true);
+    assert!(
+        ui.get_error().is_empty() && file.exists(),
+        "{}",
+        ui.get_error()
+    );
+
     assert!(sizes[0].0.max(sizes[0].1) < 2000, "{sizes:?}");
     assert_eq!(sizes[1].0.max(sizes[1].1), 3840);
     assert_eq!(sizes[2].0.max(sizes[2].1), 7680);

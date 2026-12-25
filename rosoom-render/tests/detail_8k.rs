@@ -216,6 +216,31 @@ fn an_8k_picture_has_no_seams() {
 }
 
 #[test]
+fn a_drawing_that_starts_anywhere_has_no_seams() {
+    // 1024 wide, so that a unit is 7.5 pixels, and many starts are half a pixel
+    // aside.
+    let session = drawing(false, false);
+    let page = &session.pages()[0];
+    let options = PictureOptions {
+        target: Background::White,
+    };
+    let picture = |x: f32, y: f32| {
+        let view = Box2::new(x, y, 1024., 576.);
+        let png = picture_png(page, options, view, (7680, 4320), &LocalText).unwrap();
+        sk::Pixmap::decode_png(&png).unwrap()
+    };
+    for start in [1., 2., 3., 4.] {
+        // The same drawing 120 pixels higher. Its strips meet at other places,
+        // so a seam in one of the two pictures is not in the other.
+        let (one, other) = (picture(-start, -start), picture(-start, 16. - start));
+        let mut rows = one.pixels()[120 * 7680..].iter().zip(other.pixels());
+        let differs = rows.position(|(a, b)| a != b);
+        let place = differs.map(|i| (i % 7680, 120 + i / 7680));
+        assert_eq!(place, None, "from {start}: a seam at column and row");
+    }
+}
+
+#[test]
 fn a_picture_beyond_the_bound_is_refused() {
     let session = drawing(false, false);
     let page = &session.pages()[0];

@@ -78,9 +78,9 @@ impl Ready {
         };
         let mut there = self.transform;
         if beside {
-            // A place that is exact in every part, however far down it is.
-            let near = |v: f32| (v * 64.).round() / 64.;
-            (there.tx, there.ty) = (near(there.tx), near(there.ty));
+            // On a whole pixel. That is at most half a pixel aside, the same in
+            // every part, and patterns lie on the pixels as they do on a page.
+            (there.tx, there.ty) = ((there.tx + 0.5).floor(), (there.ty + 0.5).floor());
         }
         let there = there.post_translate(0., -(top as f32));
         let output = paint_viewport(&self.page, w, h, there, text, &|| false, canvas)?;

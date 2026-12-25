@@ -318,6 +318,7 @@ fn a_dragged_connector_looks_as_it_will_after_letting_go() {
         let stage = Stage::open(&file, arabic, arabic);
         stage.ui.set_picture_size(2);
         stage.ui.invoke_file_dialog(true);
+        stage.ui.set_dialog_path("orders.png".into());
         let name = if arabic { "ar" } else { "en" };
         keep(&format!("export-window-{name}"), &stage.shot());
     }

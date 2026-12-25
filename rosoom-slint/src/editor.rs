@@ -270,6 +270,8 @@ struct PendingEdit {
 // renderer’s 8 Mi-pixel budget, regardless of the document size or zoom.
 // All of them together take at most 192 MiB. An 8K screen needs 127 MiB, and
 // the rest is for what lies just outside it, which a small move brings in.
+// While the next ones are drawn the last ones stay on the stage, so that it
+// never goes blank: then it is about 520 MiB for a moment.
 const MAX_VIEW_PIXELS: i64 = 48 * 1024 * 1024;
 struct Pixels {
     left: i32,
@@ -596,6 +598,18 @@ fn picture_size(choice: i32, region: Box2) -> (u32, u32) {
     let side = |v: f32| (v * scale).round().max(1.) as u32;
     (side(region.w), side(region.h))
 }
+
+/// The picture has more pixels on a side than a file may have.
+#[derive(Debug)]
+struct PictureTooLarge;
+
+impl std::fmt::Display for PictureTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the picture is too large")
+    }
+}
+
+impl std::error::Error for PictureTooLarge {}
 
 fn output_extension(path: &Path) -> String {
     path.extension()
@@ -1905,6 +1919,10 @@ impl Editor {
                         .into_bytes()
                 } else {
                     let size = picture_size(ui.get_picture_size(), region);
+                    ensure!(
+                        size.0.max(size.1) <= rosoom_render::LONGEST_SIDE,
+                        PictureTooLarge
+                    );
                     let text = &rosoom_render::LocalText;
                     rosoom_render::picture_png(&shown, options, region, size, text)?
                 }
@@ -3102,6 +3120,7 @@ fn editor_internal(
         let state = state.clone();
         let installing_write = installing.clone();
         ui.on_writes_drawio(|path| output_extension(Path::new(path.as_str())) == "drawio");
+        ui.on_writes_png(|path| output_extension(Path::new(path.as_str())) == "png");
         ui.on_write_file(move |path, export| {
             if let Some(w) = weak.upgrade() {
                 if is_frozen(&installing_write, &w) {
@@ -3121,9 +3140,16 @@ fn editor_internal(
                     return;
                 }
                 let result = s.flush().and_then(|()| s.write(&w, target, export));
+                let large = result
+                    .as_ref()
+                    .is_err_and(|e| e.is::<PictureTooLarge>());
                 if s.sync(&w).is_err() || result.is_err() {
                     w.set_error(
-                        if w.get_rtl() {
+                        if large && w.get_rtl() {
+                            "الصورة كبيرة جدًا: أكثر من 8192 بكسل في أحد أضلاعها. اختر PNG بدقة 4K أو PNG بدقة 8K."
+                        } else if large {
+                            "The picture is too large: more than 8192 pixels on a side. Choose PNG in 4K or PNG in 8K."
+                        } else if w.get_rtl() {
                             "تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا."
                         } else {
                             "Could not complete the action. Check the values or choose a new filename."
