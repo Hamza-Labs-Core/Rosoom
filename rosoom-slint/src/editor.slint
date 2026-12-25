@@ -1836,6 +1836,8 @@ export component EditorWindow inherits Window {
     }
     pure callback writes-drawio(string) -> bool;
     pure callback writes-png(string) -> bool;
+    /// The same path for a PNG.
+    pure callback png-path(string) -> string;
     out property <string> file-hint: root.error != "" ? root.error : !root.shapes-lost ? root.usual-hint
         : (root.rtl ? "تنقص العمل المستعاد بعض أشكال الملف الأصلي." : "The restored work lacks some shapes of the original file.") + "\n" + root.usual-hint;
     private property <string> usual-hint: root.parts-lost && root.writes-drawio(root.dialog-path)
@@ -3926,11 +3928,11 @@ export component EditorWindow inherits Window {
                         if root.exporting: FlexboxLayout {
                             height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
                             for title[i] in root.rtl ? ["PNG بحجم الرسم","PNG بدقة 4K","PNG بدقة 8K"] : ["PNG as drawn","PNG in 4K","PNG in 8K"]: Tool {
-                                label:title; active:root.picture-size == i; ghost:!self.active;
+                                label:title; ghost:!self.active;
                                 // The other kinds of file have no size in pixels.
-                                enabled:root.writes-png(root.dialog-path);
+                                active:root.picture-size == i && root.writes-png(root.dialog-path);
                                 hint:(root.rtl ? "حجم الصورة · " : "Picture size · ") + (i == 0 ? title : i == 1 ? (root.rtl ? "3840 بكسل للضلع الأطول" : "3840 pixels on the longest side") : (root.rtl ? "7680 بكسل للضلع الأطول" : "7680 pixels on the longest side"));
-                                clicked => {root.picture-size = i;}
+                                clicked => {root.picture-size = i; root.dialog-path = root.png-path(root.dialog-path);}
                             }
                         }
                         Text {

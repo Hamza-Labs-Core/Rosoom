@@ -55,7 +55,7 @@ When you change the words of a label, their formatting stays: bold, italic, colo
 
 1. Choose **Export** on the toolbar, or run **Export a copy (.drawio / .svg / .png)** from the command field.
 2. Type a path. The last part chooses what you get: `.drawio` writes the whole diagram, and `.svg` or `.png` writes the current page as a picture. What a save can lose, a `.drawio` copy can lose too.
-3. For a picture, choose the background: **Any background**, **Light**, **Dark** or **White**. For a `.png`, also choose its size: **PNG as drawn**, **PNG in 4K** (3840 pixels on the longest side) or **PNG in 8K** (7680 pixels). An `.svg` is sharp at any size.
+3. For a picture, choose the background: **Any background**, **Light**, **Dark** or **White**. For a `.png`, also choose its size: **PNG as drawn**, **PNG in 4K** (3840 pixels on the longest side) or **PNG in 8K** (7680 pixels). Choosing a size changes the end of the path to `.png`. An `.svg` is sharp at any size.
 4. Choose **Export**.
 
 Exporting is not saving. If your diagram had unsaved changes, they are still unsaved.

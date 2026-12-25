@@ -1397,6 +1397,36 @@ impl ArcCurve {
         best.1
     }
 
+    /// How far the line goes on in about the same direction from the place `at`,
+    /// forwards or `back`. No more than `far`.
+    fn straight(&self, at: f32, far: f32, back: bool) -> f32 {
+        let last = self.pts.len() - 1;
+        let mut i = self.cum.partition_point(|&v| v < at).clamp(1, last);
+        let way = |i: usize| {
+            let (a, b) = (self.pts[i - 1], self.pts[i]);
+            let len = (b.0 - a.0).hypot(b.1 - a.1).max(1e-6);
+            ((b.0 - a.0) / len, (b.1 - a.1) / len)
+        };
+        let first = way(i);
+        loop {
+            // The end of this step, and then the next one.
+            let gone = if back {
+                at - self.cum[i - 1]
+            } else {
+                self.cum[i] - at
+            };
+            if gone >= far || (back && i == 1) || (!back && i == last) {
+                return far;
+            }
+            i = if back { i - 1 } else { i + 1 };
+            let next = way(i);
+            // About 8 degrees.
+            if first.0 * next.0 + first.1 * next.1 < 0.99 {
+                return gone.max(0.);
+            }
+        }
+    }
+
     /// Append the sub-polyline spanning arc length `[s0, s1]` directly into `pb` with zero
     /// intermediate heap allocations.
     fn push_slice(&self, s0: f32, s1: f32, pb: &mut PathBuilder) {
@@ -1783,7 +1813,13 @@ fn jump_spans(arc: &ArcCurve, stroke: &Stroke, open: &[(f32, f32)]) -> Vec<JumpS
             _ => b - to,
         };
         // A piece of the line stays, also between two jumps.
-        (half / 2.).min(before.min(after) * 0.9).max(0.)
+        let room = (half / 2.).min(before.min(after) * 0.9);
+        // Not around a corner of the line either: a thick one would be cut off.
+        let room = room
+            .min(arc.straight(from, room, true))
+            .min(arc.straight(to, room, false));
+        // So small a turn cannot be seen.
+        if room > 0.1 { room } else { 0. }
     };
     (0..spans.len())
         .map(|i| JumpSpan {
@@ -1833,7 +1869,7 @@ fn jump_path(arc: &ArcCurve, span: JumpSpan, stroke: &Stroke) -> Option<Path> {
                 pb.line_to(at.0 + side.0, at.1 + side.1);
             }
         }
-        crate::JumpKind::Arc if turn > 0.1 => {
+        crate::JumpKind::Arc if turn > 0. => {
             soft_arc(arc, span, stroke, [p, q], side, &mut pb);
         }
         crate::JumpKind::Sharp | crate::JumpKind::Arc => {
@@ -2887,6 +2923,7 @@ pub(crate) fn build_geometry(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use usvg::tiny_skia_path::Point;
 
     /// The sharpest turn in the jump of such a line, in degrees, and its paths.
     fn jump_turn(stroke: &Stroke, points: &[(f32, f32)], over: (f32, f32)) -> (f32, Vec<Path>) {
@@ -2926,6 +2963,107 @@ mod tests {
             })
             .fold(0., f32::max);
         (most, built.shaft_paths.clone())
+    }
+
+    /// The two ends of each jump on the line, and that the line meets them.
+    fn jumps_meet_the_line(
+        points: &[(f32, f32)],
+        stroke: &Stroke,
+        jumps: usize,
+    ) -> Vec<[(f32, f32); 2]> {
+        let built = build_connector(points, stroke).unwrap();
+        let (line, arcs) = built.shaft_paths.split_at(built.shaft_paths.len() - jumps);
+        let near = |a: Point, b: Point| (a.x - b.x).hypot(a.y - b.y) < 0.02;
+        arcs.iter()
+            .map(|arc| {
+                let p = arc.points();
+                let (from, to) = (p[1], p[p.len() - 2]);
+                if stroke.dash.is_empty() {
+                    let ends = |p: &Path| (p.points()[0], *p.points().last().unwrap());
+                    assert!(line.iter().any(|p| near(ends(p).1, from)), "{from:?}");
+                    assert!(line.iter().any(|p| near(ends(p).0, to)), "{to:?}");
+                }
+                [(from.x, from.y), (to.x, to.y)]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_soft_jump_keeps_to_its_own_part_of_the_line() {
+        let stroke = |width, crossings: &[(f32, f32)]| Stroke {
+            width,
+            curve: ConnectorCurve::Rounded { radius: 10. },
+            jump: Some(crate::Jump {
+                kind: crate::JumpKind::Arc,
+                size: 6.,
+            }),
+            crossings: crossings.to_vec(),
+            ..Default::default()
+        };
+        let level = [(0., 0.), (200., 0.)];
+
+        // Beside a corner: the turn ends before the line does turn. With a line
+        // of 12 the jump is 28 long.
+        let corner = [(0., 0.), (100., 0.), (100., 100.)];
+        let [_, to] = jumps_meet_the_line(&corner, &stroke(12., &[(74., 0.)]), 1)[0];
+        assert!((88. ..92.).contains(&to.0) && to.1 < 0.2, "{to:?}");
+        let [_, to] = jumps_meet_the_line(&corner, &stroke(12., &[(40., 0.)]), 1)[0];
+        assert!((to.0 - 61.).abs() < 0.1, "a whole turn: {to:?}");
+
+        // Two close ones: each has less than half of what is between them.
+        for gap in [0.05, 1., 4.] {
+            let both = [(60., 0.), (60. + 14. + gap, 0.)];
+            let ends = jumps_meet_the_line(&level, &stroke(5., &both), 2);
+            assert!(ends[0][1].0 < ends[1][0].0, "{gap}: {ends:?}");
+        }
+
+        // As close to a head, and to a label, as a jump can be.
+        let nearest = |stroke: &Stroke, from: usize, to: usize| {
+            let pieces = |x: f32| {
+                let stroke = Stroke {
+                    crossings: vec![(x, 0.)],
+                    ..stroke.clone()
+                };
+                (build_connector(&level, &stroke).unwrap(), stroke)
+            };
+            let usual = pieces(-50.).0.shaft_paths.len();
+            (from..to)
+                .rev()
+                .map(|x| pieces(x as f32))
+                .find(|(built, _)| built.shaft_paths.len() == usual + 2)
+                .expect("a place for a jump")
+                .1
+        };
+        let mut head = stroke(5., &[]);
+        head.end_arrow = true;
+        head.end_kind = Arrow::Triangle;
+        let head = nearest(&head, 100, 200);
+        let [_, to] = jumps_meet_the_line(&level, &head, 1)[0];
+        assert!(to.0 < 200., "{to:?}");
+        let mut label = stroke(5., &[]);
+        label.label_gap = Some(Box2::new(89., -8., 30., 16.));
+        let label = nearest(&label, 40, 89);
+        let [_, to] = jumps_meet_the_line(&level, &label, 1)[0];
+        assert!(to.0 < 89., "{to:?}");
+
+        // No dash is under a jump.
+        let mut dashed = stroke(5., &[(100., 0.)]);
+        dashed.dash = vec![6., 4.];
+        let [from, to] = jumps_meet_the_line(&level, &dashed, 1)[0];
+        let dashes = build_connector(&level, &dashed).unwrap();
+        let points = dashes.shaft_paths[0].points();
+        assert!(points.len() > 10);
+        let under = |x: f32| x > from.0 + 0.05 && x < to.0 - 0.05;
+        assert!(!points.iter().any(|p| under(p.x)), "{from:?} {to:?}");
+
+        // So thin that there is no turn: then nothing is cut off for one.
+        let mut thin = stroke(0.15, &[(100., 0.)]);
+        thin.jump = Some(crate::Jump {
+            kind: crate::JumpKind::Arc,
+            size: 2.,
+        });
+        let [from, to] = jumps_meet_the_line(&level, &thin, 1)[0];
+        assert!((to.0 - from.0 - 0.3).abs() < 0.02, "{from:?} {to:?}");
     }
 
     #[test]

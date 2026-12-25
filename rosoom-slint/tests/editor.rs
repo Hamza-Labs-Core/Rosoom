@@ -1933,20 +1933,57 @@ fn a_png_is_exported_as_drawn_or_in_4k_or_8k() {
         let picture = rosoom_render::sk::Pixmap::load_png(file).unwrap();
         sizes.push((picture.width(), picture.height()));
     }
-    // Only a PNG has a size to choose.
-    speak(false);
-    ui.invoke_file_dialog(true);
-    for (path, on) in [("a.svg", false), ("a.drawio", false), ("a.PNG", true)] {
-        ui.set_dialog_path(path.into());
-        for (i, label) in ["PNG as drawn", "PNG in 4K", "PNG in 8K"]
-            .into_iter()
-            .enumerate()
-        {
-            ui.set_picture_size(-1);
-            press(&ui, label);
-            let chosen = if on { i as i32 } else { -1 };
-            assert_eq!(ui.get_picture_size(), chosen, "{label} for {path}");
+    // A size can be chosen for every name, and makes it that of a PNG.
+    let labels = [
+        [
+            "Picture size · PNG as drawn",
+            "Picture size · 3840 pixels on the longest side",
+            "Picture size · 7680 pixels on the longest side",
+        ],
+        [
+            "حجم الصورة · PNG بحجم الرسم",
+            "حجم الصورة · 3840 بكسل للضلع الأطول",
+            "حجم الصورة · 7680 بكسل للضلع الأطول",
+        ],
+    ];
+    for (arabic, labels) in [false, true].into_iter().zip(labels) {
+        speak(arabic);
+        ui.set_picture_size(0);
+        ui.invoke_file_dialog(true);
+        assert!(ui.get_dialog_path().ends_with("diagram.svg"));
+        for (i, label) in labels.into_iter().enumerate() {
+            for (path, png) in [
+                ("a.svg", "a.png"),
+                ("a.drawio", "a.png"),
+                ("a", "a.png"),
+                ("a.PNG", "a.PNG"),
+            ] {
+                ui.set_dialog_path(path.into());
+                press(&ui, label);
+                assert_eq!(ui.get_picture_size(), i as i32, "{label}");
+                assert_eq!(ui.get_dialog_path(), png, "{label}");
+            }
         }
+        // With another ending typed after that, it is that kind of file.
+        let name = format!("typed-{arabic}.svg");
+        let svg = dir.path().join(&name);
+        ui.set_dialog_path(svg.to_str().unwrap().into());
+        ui.invoke_write_file(ui.get_dialog_path(), true);
+        assert_eq!(ui.get_error(), "");
+        assert!(fs::read_to_string(&svg).unwrap().contains("<svg"));
+
+        // A file that is there already is never replaced by a chosen size.
+        let taken = dir.path().join(format!("taken-{arabic}.png"));
+        fs::write(&taken, "mine").unwrap();
+        ui.invoke_file_dialog(true);
+        ui.set_dialog_path(taken.with_extension("svg").to_str().unwrap().into());
+        press(&ui, labels[1]);
+        assert_eq!(ui.get_dialog_path(), taken.to_str().unwrap());
+        ui.invoke_write_file(ui.get_dialog_path(), true);
+        assert!(ui.get_dialog_open() && !ui.get_error().is_empty());
+        assert_eq!(fs::read(&taken).unwrap(), b"mine");
+        ui.set_error(Default::default());
+        ui.set_dialog_open(false);
     }
 
     // Too large as it is drawn: the message says what to choose.

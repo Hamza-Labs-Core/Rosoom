@@ -599,6 +599,24 @@ fn picture_size(choice: i32, region: Box2) -> (u32, u32) {
     (side(region.w), side(region.h))
 }
 
+/// The path for a PNG: its ending takes the place of another kind of file's.
+/// Any other dot is a part of the name.
+fn png_path(path: &str) -> String {
+    let extension = output_extension(Path::new(path));
+    if extension == "png" {
+        return path.to_owned();
+    }
+    let folder = path.ends_with(['/', '\\']);
+    let known = !folder && OPEN_TYPES.contains(&extension.as_str());
+    let name = if known {
+        &path[..path.len() - extension.len() - 1]
+    } else {
+        path.trim_end_matches(['.', ' '])
+    };
+    let nameless = name.is_empty() || name.ends_with(['/', '\\']);
+    format!("{name}{}.png", if nameless { "diagram" } else { "" })
+}
+
 /// The picture has more pixels on a side than a file may have.
 #[derive(Debug)]
 struct PictureTooLarge;
@@ -3121,6 +3139,7 @@ fn editor_internal(
         let installing_write = installing.clone();
         ui.on_writes_drawio(|path| output_extension(Path::new(path.as_str())) == "drawio");
         ui.on_writes_png(|path| output_extension(Path::new(path.as_str())) == "png");
+        ui.on_png_path(|path| png_path(&path).into());
         ui.on_write_file(move |path, export| {
             if let Some(w) = weak.upgrade() {
                 if is_frozen(&installing_write, &w) {
@@ -3401,6 +3420,24 @@ fn editor_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_becomes_that_of_a_png() {
+        for (path, png) in [
+            ("C:/x/orders.svg", "C:/x/orders.png"),
+            ("orders.DrawIO", "orders.png"),
+            ("orders.PNG", "orders.PNG"),
+            ("orders", "orders.png"),
+            ("orders.", "orders.png"),
+            ("v1.2", "v1.2.png"),
+            ("الطلبات.svg", "الطلبات.png"),
+            ("C:/x/", "C:/x/diagram.png"),
+            ("C:/x.svg/", "C:/x.svg/diagram.png"),
+            ("", "diagram.png"),
+        ] {
+            assert_eq!(png_path(path), png, "{path}");
+        }
+    }
 
     #[test]
     fn an_8k_screen_is_drawn_with_a_margin() {

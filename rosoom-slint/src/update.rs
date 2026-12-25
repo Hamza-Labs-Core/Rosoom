@@ -279,9 +279,17 @@ pub fn default_document_path(
     install_dir: Option<&Path>,
 ) -> PathBuf {
     let name = if exporting {
-        "diagram.svg"
+        // A copy has the name of the drawing: orders.drawio, orders.svg.
+        let own = current_file.and_then(Path::file_stem);
+        let own = own.map(|name| name.to_string_lossy().into_owned());
+        let own = own.map(|name| match name.strip_suffix(".drawio") {
+            Some(name) => name.to_owned(),
+            None => name,
+        });
+        let own = own.filter(|name| !name.is_empty());
+        format!("{}.svg", own.as_deref().unwrap_or("diagram"))
     } else {
-        "diagram.drawio"
+        "diagram.drawio".to_owned()
     };
     if let Some(file) = current_file {
         let resolved = resolve_against_cwd(file);
@@ -1945,6 +1953,19 @@ mod tests {
             &sibling.join("diagram.drawio"),
             &install
         ));
+
+        // A copy is named after the drawing, beside it.
+        let docs = base.join("docs");
+        for (file, copy) in [
+            ("orders.drawio", "orders.svg"),
+            ("orders.drawio.svg", "orders.svg"),
+            ("v1.2 الطلبات.drawio", "v1.2 الطلبات.svg"),
+        ] {
+            let copied = default_document_path(true, Some(&docs.join(file)), Some(&install));
+            assert_eq!(copied, docs.join(copy));
+        }
+        let unnamed = default_document_path(true, None, Some(&install));
+        assert_eq!(unnamed.file_name().unwrap(), "diagram.svg");
 
         let default_save = default_document_path(false, None, Some(&install));
         assert!(default_save.is_absolute());
