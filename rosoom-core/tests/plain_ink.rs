@@ -15,7 +15,7 @@ const DARK: &str = r##" background="#1C1F24""##;
 const LIGHT: &str = r##" background="#FFFFFF""##;
 const SVG: &str = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz48L3N2Zz4=";
 /// Letters without a colour, and the one they have on a dark page.
-const PLAIN: [(&str, Color); 17] = [
+const PLAIN: [(&str, Color); 18] = [
     ("Shape", BLACK),
     ("Night", WHITE),
     ("Free", WHITE),
@@ -33,9 +33,13 @@ const PLAIN: [(&str, Color); 17] = [
     ("Round", BLACK),
     // In the box of the round shape, but not on it.
     ("Corner", WHITE),
-    ("Photo", WHITE),
-    // On a picture they are as in draw.io.
+    // On a picture they are black, as in draw.io's light mode. The label of
+    // `shape=image` is there too: draw.io's `defaultVertex` puts it in the
+    // middle of the cell, and only the style named `image` puts it below.
+    ("Photo", BLACK),
     ("Over", BLACK),
+    // This one asks to be below its picture, so it stands on the page.
+    ("Caption", WHITE),
     ("Turned", WHITE),
 ];
 const NAMES: [&str; 2] = ["Named text", "Named line"];
@@ -79,6 +83,11 @@ fn file(background: &str) -> String {
             "Photo",
             &format!("shape=image;html=0;image=data:image/svg+xml,{SVG};"),
             [760, 600, 120, 80],
+        ),
+        shape(
+            "Caption",
+            &format!("shape=image;html=0;verticalLabelPosition=bottom;verticalAlign=top;image=data:image/svg+xml,{SVG};"),
+            [760, 740, 120, 80],
         ),
         shape(
             "Over",

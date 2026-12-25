@@ -3348,9 +3348,9 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
 }
 
 /// Ids are Rosoom's own numbers, so a quick hash is enough for them.
-type ById = std::hash::BuildHasherDefault<IdHasher>;
+pub(crate) type ById = std::hash::BuildHasherDefault<IdHasher>;
 #[derive(Default)]
-struct IdHasher(u64);
+pub(crate) struct IdHasher(u64);
 impl std::hash::Hasher for IdHasher {
     fn finish(&self) -> u64 {
         self.0

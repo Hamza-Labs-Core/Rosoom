@@ -70,7 +70,7 @@ const MOST_SQUARES: i64 = 64;
 struct Under<'a> {
     paper: Color,
     covers: Vec<Cover<'a>>,
-    near: HashMap<(i64, i64), Vec<usize>>,
+    near: HashMap<(i64, i64), Vec<usize>, crate::edit::ById>,
     wide: Vec<usize>,
 }
 
@@ -84,7 +84,7 @@ impl<'a> Under<'a> {
         Self {
             paper,
             covers: Vec::new(),
-            near: HashMap::new(),
+            near: HashMap::default(),
             wide: Vec::new(),
         }
     }
@@ -171,6 +171,11 @@ fn inside(shape: &Shape, at: Point) -> bool {
             }
             PathSegment::CubicTo(b, c, d) => [last, b, c, d],
         };
+        // A curve is between its points, so this one is above or below the place.
+        if ends.iter().all(|p| p.y <= at.y) || ends.iter().all(|p| p.y > at.y) {
+            last = ends[3];
+            continue;
+        }
         for step in 1..=8u8 {
             let t = f32::from(step) / 8.;
             let u = 1. - t;
