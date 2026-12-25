@@ -99,7 +99,7 @@ const LINE_KEYS: [&str; 20] = [
 
 /// What the text of a style leaves out, because something else says it: what
 /// the label has inside, a frame, and bends that Rosoom finds.
-const APART: [&str; 3] = ["html", "rosoomFrame", "rosoomRoute"];
+const APART: [&str; 4] = ["html", "rosoomFrame", "rosoomRoute", super::CURVE_MARK];
 
 /// The colors that `inherit` can stand for: the ones of the holder.
 const INKS: [&str; 3] = ["fillColor", "strokeColor", "fontColor"];

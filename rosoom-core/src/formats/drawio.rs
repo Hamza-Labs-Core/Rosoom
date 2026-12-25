@@ -1824,6 +1824,43 @@ fn model(
             .get("rosoomRoute")
             .is_some_and(|mark| crate::edit::is_route(mark, &waypoints));
         let one = field(c, "source").is_some() && field(c, "source") == field(c, "target");
+        let meet = |bends: &[(f32, f32)], i: usize, seen: Option<(f32, f32)>| {
+            let (end, other) = [(&src, &dst), (&dst, &src)][i];
+            let Some(site) = &sites[i] else {
+                return (end.0, end.3, false);
+            };
+            if end.2 {
+                let (at, upright) = fixed(site, i);
+                return (at, end.3, upright);
+            }
+            let far = match &sites[1 - i] {
+                Some(site) if !other.2 => site.around(),
+                _ => Box2::new(other.0.0, other.0.1, 0., 0.),
+            };
+            let far = seen.map_or(far, |(x, y)| Box2::new(x, y, 0., 0.));
+            let look = (right_angled, st.get("curved") == Some(&"1"));
+            let bend = if i == 0 { bends.first() } else { bends.last() };
+            let (port, at) = site.floating(look, bend.copied(), Some(far));
+            let (x, y) = port.drawio_ratio();
+            (
+                at,
+                crate::edit::port_exit_dir(x, y, site.turn),
+                port.is_vertical(),
+            )
+        };
+        if let Some(mark) = st.get(crate::edit::CURVE_MARK)
+            && st.get("curved") == Some(&"1")
+            && waypoints.len() == 2
+        {
+            // Rosoom's own two points for a curve, if they are still there.
+            let met = [0, 1].map(|i| meet(&[], i, None));
+            let ways = met.map(|end| (end.1, end.2));
+            if crate::edit::is_route(mark, &waypoints)
+                || crate::edit::own_curve(&waypoints, met[0].0, met[1].0, ways)
+            {
+                waypoints.clear();
+            }
+        }
         if right_angled && waypoints.is_empty() && !own && !one && st.get("curved") != Some(&"1") {
             let jetty = jetties(&st, &stroke);
             let tips = std::array::from_fn(|i| {
@@ -1861,51 +1898,23 @@ fn model(
             let sites = sites.each_ref().map(Option::as_ref);
             waypoints = crate::edit::message_bends(sites, held, &waypoints);
         }
-        let meet = |auto: bool, i: usize, seen: Option<(f32, f32)>| {
-            let (end, other) = [(&src, &dst), (&dst, &src)][i];
-            let Some(site) = &sites[i] else {
-                return (end.0, end.3, false);
-            };
-            if end.2 {
-                let (at, upright) = fixed(site, i);
-                return (at, end.3, upright);
-            }
-            let far = match &sites[1 - i] {
-                Some(site) if !other.2 => site.around(),
-                _ => Box2::new(other.0.0, other.0.1, 0., 0.),
-            };
-            let far = seen.map_or(far, |(x, y)| Box2::new(x, y, 0., 0.));
-            let look = (right_angled, st.get("curved") == Some(&"1"));
-            let bend = if i == 0 {
-                waypoints.first()
-            } else {
-                waypoints.last()
-            };
-            // The bends of an automatic curve are where Rosoom put them.
-            let bend = bend.filter(|_| !auto);
-            let (port, at) = site.floating(look, bend.copied(), Some(far));
-            let (x, y) = port.drawio_ratio();
-            (
-                at,
-                crate::edit::port_exit_dir(x, y, site.turn),
-                port.is_vertical(),
-            )
-        };
-        let mut met = [0, 1].map(|i| meet(is_auto_curve, i, None));
+        // The bends of an automatic curve are where Rosoom put them.
+        let bends: &[(f32, f32)] = if is_auto_curve { &[] } else { &waypoints };
+        let mut met = [0, 1].map(|i| meet(bends, i, None));
         if waypoints.is_empty()
             && !right_angled
             && st.get("curved") != Some(&"1")
             && crate::edit::keep_level(sites.each_ref().map(Option::as_ref))
         {
             // The start goes by the place that the end has taken.
-            met[0] = meet(false, 0, Some(met[1].0));
+            met[0] = meet(&[], 0, Some(met[1].0));
         }
         if is_auto_curve && !waypoints.is_empty() {
             let ways = met.map(|end| (end.1, end.2));
             if !crate::edit::own_curve(&waypoints, met[0].0, met[1].0, ways) {
                 // Bent by hand.
                 is_auto_curve = false;
-                met = [0, 1].map(|i| meet(false, i, None));
+                met = [0, 1].map(|i| meet(&waypoints, i, None));
             }
         }
         let free = |i: usize| sites[i].as_ref().filter(|_| ![&src, &dst][i].2);
@@ -2318,7 +2327,7 @@ pub(crate) fn dash_style(dash: &[f32]) -> String {
 /// The parts of a connector's style that the writer has no other place for.
 /// A new way of the connector would not get along with `noEdgeStyle`.
 fn spare_style(raw: &str) -> Option<std::sync::Arc<str>> {
-    const READ: [&str; 42] = [
+    const READ: [&str; 43] = [
         "edgeStyle",
         "noEdgeStyle",
         "elbow",
@@ -2345,6 +2354,7 @@ fn spare_style(raw: &str) -> Option<std::sync::Arc<str>> {
         "curveGeometry",
         "rosoomAutoCurve",
         "rosoomRoute",
+        crate::edit::CURVE_MARK,
         "jettySize",
         "sourceJettySize",
         "targetJettySize",
@@ -3068,8 +3078,10 @@ fn editable_groups(
                 },
                 data: crate::placeholders::data(c),
             };
-            if is_sleek && edge.curved && edge.waypoints.len() == 2 {
-                // Rosoom wrote these two points for a curve it shapes itself.
+            let mark = st.get(crate::edit::CURVE_MARK);
+            if (is_sleek || mark.is_some()) && edge.curved && edge.waypoints.len() == 2 {
+                // Rosoom wrote these two points for a curve it shapes itself,
+                // unless another program has moved them since.
                 let mut free = edge.clone();
                 free.waypoints.clear();
                 let met = crate::edit::ends(&free, |id| page.nodes.iter().find(|n| n.id == id));
@@ -3077,7 +3089,8 @@ fn editable_groups(
                 if let (Some(a), Some(b)) = (
                     met[0].map(|e| e.at).or(free.from_point),
                     met[1].map(|e| e.at).or(free.to_point),
-                ) && crate::edit::own_curve(&edge.waypoints, a, b, ways)
+                ) && (mark.is_some_and(|mark| crate::edit::is_route(mark, &edge.waypoints))
+                    || crate::edit::own_curve(&edge.waypoints, a, b, ways))
                 {
                     edge = free;
                 }

@@ -295,12 +295,33 @@ fn style_parts(style: &str) -> BTreeMap<&str, &str> {
         .filter_map(|kv| kv.split_once('='))
         .collect()
 }
+/// The points of a connector, as they are written.
+fn points<'a>(cell: Node<'_, 'a>) -> Option<&'a str> {
+    let mut parts = geometry(cell)?.children();
+    parts.find(|n| n.attribute("as") == Some("points")).map(raw)
+}
+/// The mark that has to go with the points that the file gets, or has already,
+/// for a curve that Rosoom shapes itself. Without them it says nothing.
+fn curve_mark<'a>(cell: Node, old: Node, new: Node<'a, '_>) -> Option<&'a str> {
+    fn mark<'a>(n: Node<'a, '_>) -> Option<&'a str> {
+        let style = style_parts(n.attribute("style")?);
+        style.get(crate::edit::CURVE_MARK).copied()
+    }
+    let now = mark(new)?;
+    let written = geometry(cell).is_none()
+        || old.attribute("parent") != new.attribute("parent")
+        || points(old) != points(new);
+    let stale = points(cell).is_some() && mark(old) != Some(now);
+    ((written || stale) && mark(cell) != Some(now)).then_some(now)
+}
 fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
+    let mark = curve_mark(cell, old, new);
     let moved = |end: &str| old.attribute(end) != new.attribute(end);
     if old.attribute("style") == new.attribute("style")
         && label(old) == label(new)
         && !moved("source")
         && !moved("target")
+        && mark.is_none()
     {
         return;
     }
@@ -313,6 +334,10 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
         .filter(|k| a.get(*k) != b.get(*k))
         .map(|&k| (k, b.get(k).copied()))
         .collect();
+    if b.contains_key(crate::edit::CURVE_MARK) {
+        delta.remove(crate::edit::CURVE_MARK);
+        delta.extend(mark.map(|v| (crate::edit::CURVE_MARK, Some(v))));
+    }
     if cell.has_attribute("locked")
         && let Some(&v) = delta.get("locked")
     {
