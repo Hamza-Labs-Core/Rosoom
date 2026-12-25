@@ -3945,8 +3945,11 @@ pub(crate) fn curve_controls(a: (f32, f32), b: (f32, f32), ways: [Way; 2]) -> [(
 }
 
 /// Did Rosoom write these bends for a curve that it shapes itself? The two
-/// points are there for diagrams.net.
+/// points are there for diagrams.net. A file with a mark is from a version that
+/// writes only the form of today. Without one the earlier forms count too,
+/// which are also places where people put a bend.
 pub(crate) fn own_curve(
+    mark: Option<&str>,
     bends: &[(f32, f32)],
     a: (f32, f32),
     b: (f32, f32),
@@ -3960,6 +3963,9 @@ pub(crate) fn own_curve(
             |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() <= 0.6 && (p.1 - q.1).abs() <= 0.6;
         close(p, c1) && close(q, c2)
     };
+    if let Some(mark) = mark {
+        return is_route(mark, bends) || near(curve_controls(a, b, ways));
+    }
     let [vs, ve] = ways.map(|w| w.1);
     let (dx, dy) = ((b.0 - a.0) * 0.5, (b.1 - a.1) * 0.5);
     // The forms it had in earlier versions come after the one it has now.
@@ -4624,8 +4630,8 @@ pub use look::{Look, Restyle};
 pub use next::Next;
 pub(crate) use orth::{JETTY, Tip, bends as drawio_bends, jetty};
 use route::Scene;
+pub(crate) use route::{CURVE_MARK, is_route, right_angled, route_mark};
 pub use route::{Grip, RouteKind, forget_routes};
-pub(crate) use route::{is_route, right_angled, route_mark};
 pub(crate) use state::unlocked;
 pub use state::{CellState, Fold, FoldSign};
 pub use style::{BadStyle, Cell, CellStyle, Unworn, Worn};
