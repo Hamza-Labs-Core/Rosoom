@@ -3158,8 +3158,11 @@ impl DiagramPage {
         Ok(page)
     }
     /// The colours on the screen of the letters that have none in the file,
-    /// where the page is dark itself.
-    pub(crate) fn plain_inks(&self) -> HashMap<Lettering, Color> {
+    /// where the page is dark itself. Empty where it is not: they are black.
+    pub fn plain_inks(&self) -> HashMap<Lettering, Color> {
+        if crate::plain_ink::dark_paper(self.background_color()).is_none() {
+            return HashMap::new();
+        }
         let mut owners = Vec::new();
         let Ok(mut page) = self.lower_unsettled(None, Some(&mut owners)) else {
             return HashMap::new();

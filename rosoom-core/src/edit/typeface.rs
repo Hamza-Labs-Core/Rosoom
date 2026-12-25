@@ -22,6 +22,9 @@ pub enum Retype {
     Italic(bool),
     Underline(bool),
     Color(Color),
+    /// No colour of its own, as in a new shape of draw.io: black, or white where
+    /// the page is dark. See `DiagramNode::plain_ink`.
+    NoColor,
     /// For labels inside a shape. Others stay where they are.
     Align(Align),
     Anchor(Anchor),
@@ -44,6 +47,12 @@ pub struct Typeface {
 pub(super) const BOLD: u8 = 1;
 pub(super) const ITALIC: u8 = 2;
 pub(super) const UNDERLINE: u8 = 4;
+
+/// Letters without a colour, as clear as these.
+fn plain([.., clear]: Color) -> Color {
+    let [r, g, b, _] = crate::plain_ink::BLACK;
+    [r, g, b, clear]
+}
 
 impl Typeface {
     pub(super) fn of(text: &TextBox, align: bool) -> Self {
@@ -95,7 +104,7 @@ impl Retype {
             Self::Bold(_) => Part::Bold,
             Self::Italic(_) => Part::Italic,
             Self::Underline(_) => Part::Underline,
-            Self::Color(_) => Part::Color,
+            Self::Color(_) | Self::NoColor => Part::Color,
             Self::Align(_) | Self::Anchor(_) => return None,
         })
     }
@@ -199,6 +208,10 @@ impl DiagramNode {
                 self.text_color = *color;
                 self.plain_ink = false;
             }
+            Retype::NoColor => {
+                self.text_color = plain(self.text_color);
+                self.plain_ink = true;
+            }
             _ => {}
         }
         let side = match change {
@@ -279,6 +292,11 @@ impl DiagramEdge {
                 self.label_color_explicit = true;
                 self.plain_ink = false;
             }
+            Retype::NoColor => {
+                self.label_color = Some(plain(self.label_color.unwrap_or(INK)));
+                self.label_color_explicit = true;
+                self.plain_ink = true;
+            }
             _ => {}
         }
     }
@@ -304,6 +322,7 @@ impl DiagramEdge {
                 let color = format!("#{r:02X}{g:02X}{b:02X}");
                 set_style(&mut l.style, "fontColor", Some(&color));
             }
+            Retype::NoColor => set_style(&mut l.style, "fontColor", None),
             _ => {}
         }
         change.clear(&mut l.html, &mut l.runs)?;
