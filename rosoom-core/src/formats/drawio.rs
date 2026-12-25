@@ -145,7 +145,7 @@ fn style(s: &str) -> Style<'_> {
 /// The style of a connector. `noEdgeStyle` puts its edge style out of use: the
 /// line runs straight from bend to bend.
 fn edge_style(s: &str) -> Style<'_> {
-    let mut st = style(s);
+    let mut st = shape_style(s);
     if st.get("noEdgeStyle") == Some(&"1") {
         st.remove("edgeStyle");
     }
@@ -168,35 +168,178 @@ mod sheet {
     pub const SPACE_ABOVE: f32 = 5.;
     pub const SPACE_BELOW: f32 = 1.;
 
-    /// The styles that a cell names without a value, such as `blue;`. Alignment
-    /// is not here: Rosoom's own files count on `text;` being centred.
-    pub fn named(name: &str) -> &'static [(&'static str, &'static str)] {
+    type Row = (&'static str, &'static str);
+    /// The styles that a cell names without a value, such as `blue;`, with the
+    /// keys of `default.xml` that Rosoom reads.
+    pub fn named(name: &str) -> &'static [Row] {
         macro_rules! paint {
-            ($fill:literal, $end:literal, $line:literal) => {
-                &[
-                    ("fillColor", $fill),
-                    ("gradientColor", $end),
-                    ("strokeColor", $line),
-                ]
+            ($fancy:ident, $fill:literal, $end:literal, $line:literal) => {
+                if $fancy {
+                    &[
+                        ("shadow", "1"),
+                        ("glass", "1"),
+                        ("fillColor", $fill),
+                        ("gradientColor", $end),
+                        ("strokeColor", $line),
+                    ]
+                } else {
+                    &[
+                        ("fillColor", $fill),
+                        ("gradientColor", $end),
+                        ("strokeColor", $line),
+                    ]
+                }
             };
         }
         match name {
-            "swimlane" => &[("fontStyle", "1")],
-            "label" => &[("fontStyle", "1")],
-            "line" => &[("strokeWidth", "4")],
-            _ => match name.strip_prefix("plain-").unwrap_or(name) {
-                "gray" => paint!("#F5F5F5", "#B3B3B3", "#666666"),
-                "blue" => paint!("#DAE8FC", "#7EA6E0", "#6C8EBF"),
-                "green" => paint!("#D5E8D4", "#97D077", "#82B366"),
-                "turquoise" => paint!("#D5E8D4", "#67AB9F", "#6A9153"),
-                "yellow" => paint!("#FFF2CC", "#FFD966", "#D6B656"),
-                "orange" => paint!("#FFCD28", "#FFA500", "#D79B00"),
-                "red" => paint!("#F8CECC", "#EA6B66", "#B85450"),
-                "pink" => paint!("#E6D0DE", "#B5739D", "#996185"),
-                "purple" => paint!("#E1D5E7", "#8C6C9C", "#9673A6"),
-                _ => &[],
-            },
+            "text" => &[
+                ("fillColor", "none"),
+                ("gradientColor", "none"),
+                ("strokeColor", "none"),
+                ("align", "left"),
+                ("verticalAlign", "top"),
+            ],
+            "edgeLabel" => &[
+                ("fillColor", "none"),
+                ("gradientColor", "none"),
+                ("strokeColor", "none"),
+                ("align", "left"),
+                ("verticalAlign", "top"),
+                ("labelBackgroundColor", "default"),
+                ("fontSize", "11"),
+            ],
+            "label" => &[
+                ("fontStyle", "1"),
+                ("align", "left"),
+                ("verticalAlign", "middle"),
+                ("spacing", "2"),
+                ("spacingLeft", "52"),
+                ("imageWidth", "42"),
+                ("imageHeight", "42"),
+                ("rounded", "1"),
+            ],
+            "icon" => &[
+                ("fontStyle", "0"),
+                ("align", "center"),
+                ("imageAlign", "center"),
+                ("verticalLabelPosition", "bottom"),
+                ("verticalAlign", "top"),
+                ("labelBackgroundColor", "default"),
+                ("spacing", "0"),
+                ("spacingLeft", "0"),
+                ("spacingTop", "6"),
+                ("imageWidth", "48"),
+                ("imageHeight", "48"),
+                ("rounded", "1"),
+            ],
+            "swimlane" => &[
+                ("shape", "swimlane"),
+                ("fontSize", "12"),
+                ("fontStyle", "1"),
+                ("startSize", "23"),
+            ],
+            "group" => &[
+                ("verticalAlign", "top"),
+                ("fillColor", "none"),
+                ("gradientColor", "none"),
+                ("strokeColor", "none"),
+            ],
+            "ellipse" => &[("shape", "ellipse"), ("perimeter", "ellipsePerimeter")],
+            "rhombus" => &[("shape", "rhombus"), ("perimeter", "rhombusPerimeter")],
+            "triangle" => &[("shape", "triangle"), ("perimeter", "trianglePerimeter")],
+            "line" => &[
+                ("shape", "line"),
+                ("strokeWidth", "4"),
+                ("labelBackgroundColor", "default"),
+                ("verticalAlign", "top"),
+                ("spacingTop", "8"),
+            ],
+            "image" => &[
+                ("shape", "image"),
+                ("labelBackgroundColor", "default"),
+                ("verticalAlign", "top"),
+                ("verticalLabelPosition", "bottom"),
+            ],
+            "roundImage" => &[
+                ("shape", "image"),
+                ("labelBackgroundColor", "default"),
+                ("verticalAlign", "top"),
+                ("verticalLabelPosition", "bottom"),
+                ("perimeter", "ellipsePerimeter"),
+            ],
+            "rhombusImage" => &[
+                ("shape", "image"),
+                ("labelBackgroundColor", "default"),
+                ("verticalAlign", "top"),
+                ("verticalLabelPosition", "bottom"),
+                ("perimeter", "rhombusPerimeter"),
+            ],
+            "arrow" => &[
+                ("shape", "arrow"),
+                ("edgeStyle", "none"),
+                ("fillColor", "default"),
+            ],
+            "fancy" => &[("shadow", "1"), ("glass", "1")],
+            _ => {
+                let plain = name.strip_prefix("plain-");
+                let fancy = plain.is_none();
+                match plain.unwrap_or(name) {
+                    "gray" => paint!(fancy, "#F5F5F5", "#B3B3B3", "#666666"),
+                    "blue" => paint!(fancy, "#DAE8FC", "#7EA6E0", "#6C8EBF"),
+                    "green" => paint!(fancy, "#D5E8D4", "#97D077", "#82B366"),
+                    "turquoise" => paint!(fancy, "#D5E8D4", "#67AB9F", "#6A9153"),
+                    "yellow" => paint!(fancy, "#FFF2CC", "#FFD966", "#D6B656"),
+                    "orange" => paint!(fancy, "#FFCD28", "#FFA500", "#D79B00"),
+                    "red" => paint!(fancy, "#F8CECC", "#EA6B66", "#B85450"),
+                    "pink" => paint!(fancy, "#E6D0DE", "#B5739D", "#996185"),
+                    "purple" => paint!(fancy, "#E1D5E7", "#8C6C9C", "#9673A6"),
+                    _ => &[],
+                }
+            }
         }
+    }
+    /// What this named style says about a key.
+    pub fn of(name: &str, key: &str) -> Option<&'static str> {
+        named(name).iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+    }
+    /// Does this named style say how the letters look, or where they are?
+    pub fn letters(name: &str) -> bool {
+        named(name).iter().any(|(k, _)| {
+            matches!(*k, "align" | "verticalAlign" | "fontStyle") || k.starts_with("spacing")
+        })
+    }
+}
+/// What a style says about a key, itself or by a style that it names. The
+/// later of the two counts.
+pub(crate) fn said<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
+    raw.rsplit(';').find_map(|part| match part.split_once('=') {
+        Some((k, value)) => (k == key).then_some(value),
+        None => sheet::of(part, key),
+    })
+}
+/// The shape that a part of a style asks for.
+pub(crate) fn shape_in(part: &str) -> Option<&str> {
+    match part.split_once('=') {
+        Some((key, value)) => (key == "shape").then_some(value),
+        None => sheet::of(part, "shape"),
+    }
+}
+/// Is this the name of a style that says how a box looks, not what shape it is?
+pub(crate) fn only_look(name: &str) -> bool {
+    !matches!(name, "text" | "group")
+        && !sheet::named(name).is_empty()
+        && sheet::of(name, "shape").is_none()
+}
+/// What to write for a key that a style is to say no more, though a style that
+/// it names does.
+pub(crate) fn unsaid(key: &str) -> &'static str {
+    match key {
+        "align" => "center",
+        "verticalAlign" => "middle",
+        "spacing" => "2",
+        "rounded" | "shadow" | "glass" => "0",
+        _ if key.starts_with("spacing") => "0",
+        _ => "none",
     }
 }
 /// A shape's style with the named styles filled in. As in draw.io, the later
@@ -235,7 +378,14 @@ fn inherit<'a>(st: &mut Style<'a>, cell: Node<'a, '_>, cells: &HashMap<&'a str, 
             let Some(c) = holder.filter(|c| field(**c, "vertex") == Some("1")) else {
                 break;
             };
-            match shape_style(field(*c, "style").unwrap_or("")).get(key) {
+            let raw = field(*c, "style").unwrap_or("");
+            // A group has no colours to pass on, only those that it says itself.
+            let own = if crate::shapes::key(raw) == "group" {
+                style(raw)
+            } else {
+                shape_style(raw)
+            };
+            match own.get(key) {
                 Some(&"inherit") => holder = field(*c, "parent").and_then(|id| cells.get(id)),
                 Some(v) => {
                     st.insert(key, v);
@@ -347,7 +497,7 @@ fn caption_with_default_size(
 /// Give a label of a connector the look its style asks for. Gives its turn.
 /// Without a size of its own it hangs from a point.
 pub(crate) fn label_style(t: &mut TextBox, source: &str, from: Option<(f32, f32)>) -> f32 {
-    let mut st = style(source);
+    let mut st = shape_style(source);
     if let Some(at) = from {
         t.bounds = hung(&mut st, at, (t.bounds.w, t.bounds.h));
     }
@@ -441,10 +591,7 @@ pub(crate) fn font_bits(source: &str) -> Option<u8> {
         .split(';')
         .filter_map(|part| match part.split_once('=') {
             Some((key, value)) => (key == "fontStyle").then(|| bits(value)),
-            None => sheet::named(part)
-                .iter()
-                .find(|(key, _)| *key == "fontStyle")
-                .map(|(_, value)| bits(value)),
+            None => sheet::of(part, "fontStyle").map(bits),
         })
         .next_back()
 }
@@ -453,11 +600,11 @@ pub(crate) fn edit_style(t: &mut TextBox, source: &str) -> f32 {
     // table on every frame for the common unformatted shapes.
     if source.is_empty()
         || source.split(';').all(|v| {
-            (!v.contains('=') && sheet::named(v).is_empty())
+            (!v.contains('=') && !sheet::letters(v))
                 || v == "whiteSpace=wrap"
                 || v.starts_with("rounded=")
                 || v == "html=1"
-                || (v.starts_with("shape=") && v != "shape=umlLifeline")
+                || (v.starts_with("shape=") && !matches!(v, "shape=umlLifeline" | "shape=line"))
         })
     {
         t.insets = [0.; 4];
@@ -572,7 +719,8 @@ fn apply_style(t: &mut TextBox, st: &Style) -> f32 {
     {
         let was = t.bounds.center();
         keep_words(t);
-        if st.get("shape") == Some(&"umlLifeline") {
+        // A flat line has no room for its label either.
+        if matches!(st.get("shape"), Some(&("umlLifeline" | "line"))) {
             keep_lines(t);
         }
         if angle != 0. {
@@ -729,7 +877,15 @@ fn edge_label(
     cache: &HashMap<&str, &str>,
 ) -> Result<()> {
     let raw = filled.as_deref().unwrap_or_else(|| cell_label(c));
-    let mut st = style(field(c, "style").unwrap_or(""));
+    let own = field(c, "style").unwrap_or("");
+    let mut st = shape_style(own);
+    if stroke.sleek {
+        // Rosoom's own lines have another usual size, also with `edgeLabel;`.
+        match style(own).get("fontSize") {
+            Some(&size) => st.insert("fontSize", size),
+            None => st.remove("fontSize"),
+        };
+    }
     let (text, runs) = display_label(raw, &st, cache);
     if text.trim().is_empty() {
         return Ok(());
@@ -1290,6 +1446,12 @@ fn model(
                 d.external.push(url.clone());
             }
             image.place(&mut p.items, b);
+            if product.is_none()
+                && image.border != crate::edit::Border::Box
+                && let Some(id) = field(c, "id").or_else(|| field(wrapper, "id"))
+            {
+                borders.insert(id, (image.border, None));
+            }
         }
         if let Some(url) = field(c, "link").or_else(|| field(wrapper, "link")) {
             reference(d, &mut p, b, url, true)?
@@ -2304,7 +2466,7 @@ fn editable_groups(
                 || raw
                     .split(';')
                     .flat_map(sheet::named)
-                    .any(|(k, _)| *k == "gradientColor")
+                    .any(|(k, v)| matches!(*k, "gradientColor" | "shadow") && *v != "none")
                 || (!layer
                     && field(c, "vertex") != Some("1")
                     && field(c, "edge") != Some("1")

@@ -192,7 +192,12 @@ impl EdgeLabel {
     /// The text as it is drawn with its place on the line at `at`, and its turn.
     pub(crate) fn text_box(&self, edge: &DiagramEdge, at: Point) -> (TextBox, f32) {
         let (usual, ink) = label_defaults(&self.style, edge.sleek);
-        let size = style_value(&self.style, "fontSize")
+        let size = if edge.sleek {
+            style_value(&self.style, "fontSize")
+        } else {
+            crate::formats::drawio::said(&self.style, "fontSize")
+        };
+        let size = size
             .and_then(|v| v.trim().parse::<f32>().ok())
             .filter(|v| v.is_finite() && *v > 0. && *v <= 256.)
             .unwrap_or(usual);

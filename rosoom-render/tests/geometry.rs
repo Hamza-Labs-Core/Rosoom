@@ -107,7 +107,7 @@ fn cancellation() {
 
 #[test]
 fn edge_relative_label_and_offset() {
-    let doc=parse(br#"<mxGraphModel><root><mxCell id="e" edge="1" value="edge"><mxGeometry><mxPoint x="100" y="100" as="sourcePoint"/><mxPoint x="300" y="100" as="targetPoint"/></mxGeometry></mxCell><mxCell parent="e" vertex="1" value="child" style="edgeLabel"><mxGeometry x="-0.5" y="10" relative="1"><mxPoint as="offset" x="5" y="4"/></mxGeometry></mxCell></root></mxGraphModel>"#).unwrap();
+    let doc=parse(br#"<mxGraphModel><root><mxCell id="e" edge="1" value="edge"><mxGeometry><mxPoint x="100" y="100" as="sourcePoint"/><mxPoint x="300" y="100" as="targetPoint"/></mxGeometry></mxCell><mxCell parent="e" vertex="1" value="child" style="edgeLabel;align=center;verticalAlign=middle"><mxGeometry x="-0.5" y="10" relative="1"><mxPoint as="offset" x="5" y="4"/></mxGeometry></mxCell></root></mxGraphModel>"#).unwrap();
     let p = &doc.pages[0];
     let positions: Vec<_> = p
         .items
@@ -146,7 +146,7 @@ fn cylinder_layers() {
 #[cfg(feature = "bundled-fonts")]
 #[test]
 fn text_clip() {
-    let p=parse(b"<mxGraphModel pageWidth='100' pageHeight='100'><mxCell vertex='1' style='text;align=left;fontSize=40;overflow=hidden' value='MMMMMMMM'><mxGeometry x='20' y='20' width='9' height='50'/></mxCell></mxGraphModel>").unwrap().pages.remove(0);
+    let p=parse(b"<mxGraphModel pageWidth='100' pageHeight='100'><mxCell vertex='1' style='text;align=left;verticalAlign=middle;fontSize=40;overflow=hidden' value='MMMMMMMM'><mxGeometry x='20' y='20' width='9' height='50'/></mxCell></mxGraphModel>").unwrap().pages.remove(0);
     let pix = render(&p, 100, 100, &LocalText).unwrap();
     for (index, c) in pix.pixels().iter().enumerate() {
         if c.red() != 255 {

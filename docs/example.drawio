@@ -1,14 +1,14 @@
 <mxfile>
 <diagram name="مراجعة المستند">
 <mxGraphModel pageWidth="900" pageHeight="485"><root>
-<mxCell id="title" vertex="1" value="مسار مراجعة المستند" style="text;fontSize=27"><mxGeometry x="520" y="20" width="360" height="52"/></mxCell>
+<mxCell id="title" vertex="1" value="مسار مراجعة المستند" style="text;align=center;verticalAlign=middle;fontSize=27"><mxGeometry x="520" y="20" width="360" height="52"/></mxCell>
 <mxCell id="a" vertex="1" value="استلام الطلب" style="rounded=1;fillColor=#CDEFE5;gradientColor=#B5E7DA;fontSize=19"><mxGeometry x="666" y="174" width="170" height="74"/></mxCell>
 <mxCell id="b" vertex="1" value="مراجعة الملف" style="rounded=1;fillColor=#E0EDFF;fontSize=19"><mxGeometry x="436" y="174" width="170" height="74"/></mxCell>
 <mxCell id="c" vertex="1" value="مكتمل؟" style="rhombus;fillColor=#FFEBBA;fontSize=19"><mxGeometry x="226" y="142" width="150" height="138"/></mxCell>
 <mxCell id="d" vertex="1" value="اعتماد" style="ellipse;fillColor=#CAEFE0;fontSize=19"><mxGeometry x="36" y="176" width="130" height="70"/></mxCell>
 <mxCell id="e" vertex="1" value="طلب تعديلات" style="rounded=1;fillColor=#FFDDD8;fontSize=19"><mxGeometry x="216" y="354" width="170" height="70"/></mxCell>
-<mxCell id="yes" vertex="1" value="نعم" style="text"><mxGeometry x="166" y="168" width="60" height="30"/></mxCell>
-<mxCell id="no" vertex="1" value="لا" style="text"><mxGeometry x="306" y="300" width="35" height="30"/></mxCell>
+<mxCell id="yes" vertex="1" value="نعم" style="text;align=center;verticalAlign=middle"><mxGeometry x="166" y="168" width="60" height="30"/></mxCell>
+<mxCell id="no" vertex="1" value="لا" style="text;align=center;verticalAlign=middle"><mxGeometry x="306" y="300" width="35" height="30"/></mxCell>
 <mxCell edge="1" source="a" target="b"/><mxCell edge="1" source="b" target="c"/><mxCell edge="1" source="c" target="d"/><mxCell edge="1" source="c" target="e"/>
 <mxCell edge="1" style="dashed=1"><mxGeometry><mxPoint as="sourcePoint" x="386" y="389"/><Array><mxPoint x="521" y="389"/></Array><mxPoint as="targetPoint" x="521" y="248"/></mxGeometry></mxCell>
 </root></mxGraphModel></diagram>

@@ -4186,6 +4186,14 @@ impl DiagramNode {
         } else {
             &self.source_style
         };
+        let placed;
+        let style = match &self.picture {
+            Some(pic) if self.cloud_style.is_none() && !pic.words.is_empty() => {
+                placed = format!("{}{style}", pic.words);
+                placed.as_str()
+            }
+            _ => style,
+        };
         let mut text = TextBox {
             align: if self.frame.is_some() {
                 if rtl { Align::Right } else { Align::Left }

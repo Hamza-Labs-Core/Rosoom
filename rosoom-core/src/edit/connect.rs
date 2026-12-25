@@ -130,8 +130,11 @@ impl Border {
     pub fn of(style: &str) -> Self {
         // A border that the style names, or that a style it names brings. Most
         // name none, and this runs for every shape of a file.
-        if style.contains("perimeter=") || style.contains("ellipse") {
-            match super::caption::style_value(style, "perimeter") {
+        if ["perimeter=", "ellipse", "rhombus", "Image"]
+            .iter()
+            .any(|part| style.contains(part))
+        {
+            match crate::formats::drawio::said(style, "perimeter") {
                 Some("ellipsePerimeter") => return Self::Ellipse,
                 Some("rhombusPerimeter") => return Self::Diamond,
                 Some("rectanglePerimeter") => return Self::Box,
@@ -146,7 +149,6 @@ impl Border {
                     let foot = if twice { head } else { 0. };
                     return Self::Lifeline { head, foot };
                 }
-                None if style.split(';').any(|name| name == "ellipse") => return Self::Ellipse,
                 _ => {}
             }
         }
@@ -302,7 +304,9 @@ pub(crate) struct Site {
 impl Site {
     pub fn of(n: &DiagramNode) -> Self {
         let plain = n.cloud_style.is_some() || n.picture.is_some() || n.frame.is_some() || n.group;
-        let border = if plain {
+        let border = if let (None, Some(pic)) = (&n.cloud_style, &n.picture) {
+            pic.border
+        } else if plain {
             Border::Box
         } else if n.source_style.is_empty() {
             match n.kind {

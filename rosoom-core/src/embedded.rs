@@ -38,7 +38,25 @@ pub(crate) struct Picture {
     /// Its proportions stay when it is resized.
     pub fixed: bool,
     pub pose: crate::edit::Pose,
+    /// The border that its connectors meet.
+    pub border: crate::edit::Border,
+    /// The parts of the style that say where in [`Self::caption`] the label is.
+    pub words: Arc<str>,
 }
+/// What a style says about where a label is, besides on which side.
+const WORDS: [&str; 11] = [
+    "align",
+    "verticalAlign",
+    "spacing",
+    "spacingTop",
+    "spacingBottom",
+    "spacingLeft",
+    "spacingRight",
+    "whiteSpace",
+    "overflow",
+    "horizontal",
+    "textRotation",
+];
 pub(crate) struct Budget {
     /// The most bytes of all pictures together.
     most: usize,
@@ -280,12 +298,31 @@ impl Budget {
         if matches!(url, "" | "none") {
             return None;
         }
-        let get = |k: &str| {
-            raw.rsplit(';')
-                .filter_map(|v| v.split_once('='))
-                .find(|(name, _)| *name == k)
-                .map(|(_, v)| v)
+        // The picture itself can be long, and says nothing about these.
+        let mut brief = String::new();
+        for part in raw.split(';') {
+            if !part.starts_with("image=") && !part.starts_with("base64,") {
+                brief.push_str(part);
+                brief.push(';');
+            }
+        }
+        let get = |k: &str| crate::formats::drawio::said(&brief, k);
+        let label = match get("shape") {
+            Some(shape) => shape == "label",
+            None => brief.split(';').any(|v| matches!(v, "label" | "icon")),
         };
+        // `caption` leaves the room at the side of the picture already.
+        let beside = match get("imageAlign") {
+            _ if !label => "",
+            Some("center") => "",
+            Some("right") => "spacingRight",
+            _ => "spacingLeft",
+        };
+        let words: String = WORDS
+            .iter()
+            .filter(|k| **k != beside)
+            .filter_map(|k| Some(format!("{k}={};", get(k)?)))
+            .collect();
         let content = self.decode(url, tail).unwrap_or_else(|reason| {
             Content::Unavailable(format!(
                 "This picture can't be shown / تعذّر عرض هذه الصورة\n{reason}"
@@ -301,7 +338,7 @@ impl Budget {
         Some(Arc::new(Picture {
             style: raw.into(),
             content,
-            label: get("shape") == Some("label") || raw.starts_with("label;"),
+            label,
             size: (n("imageWidth", 24.), n("imageHeight", 24.)),
             spacing: n(
                 if get("imageAlign") == Some("right") {
@@ -333,7 +370,12 @@ impl Budget {
             clip: get("clipPath").map(Into::into),
             crop: get("clipPath").and_then(Crop::read),
             fixed: get("aspect") == Some("fixed"),
-            pose: crate::edit::Pose::of(raw),
+            pose: crate::edit::Pose::of(&brief),
+            border: match crate::edit::Border::of(&brief) {
+                border @ (crate::edit::Border::Ellipse | crate::edit::Border::Diamond) => border,
+                _ => crate::edit::Border::Box,
+            },
+            words: words.into(),
         }))
     }
 }

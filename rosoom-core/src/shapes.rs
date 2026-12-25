@@ -544,7 +544,7 @@ struct Cached {
 impl From<String> for ShapeStyle {
     fn from(raw: String) -> Self {
         Self(std::sync::Arc::new(StyleData {
-            spacing: raw.split(';').any(|v| v.starts_with("spacing=")),
+            spacing: crate::formats::drawio::said(&raw, "spacing").is_some(),
             opacity: raw.split(';').any(|v| v.starts_with("opacity=")),
             border: edit::Border::of(&raw),
             pose: edit::Pose::of(&raw),
@@ -731,7 +731,7 @@ pub fn key(raw: &str) -> &str {
     let first = raw.split(';').next().unwrap_or("");
     match raw
         .rsplit(';')
-        .find_map(|s| s.strip_prefix("shape="))
+        .find_map(crate::formats::drawio::shape_in)
         .unwrap_or(first)
     {
         "" | "rect" => "rectangle",
@@ -742,7 +742,7 @@ pub fn key(raw: &str) -> &str {
         "tableRow" => "partialRectangle",
         "mxgraph.er.attribute" => "ellipse",
         "mxgraph.er.relationship" | "mxgraph.flowchart.decision" => "rhombus",
-        s if s.contains('=') => "rectangle",
+        s if s.contains('=') || crate::formats::drawio::only_look(s) => "rectangle",
         s => s,
     }
 }
@@ -870,12 +870,7 @@ fn band(b: Box2, horizontal: bool, [first, last]: [f32; 2]) -> Option<crate::Pat
 }
 pub fn geometry(raw: &str, b: Box2) -> Result<PresetGeometry> {
     let k = key(raw);
-    let get = |name: &str| {
-        raw.rsplit(';')
-            .filter_map(|s| s.split_once('='))
-            .find(|(n, _)| *n == name)
-            .map(|(_, v)| v)
-    };
+    let get = |name: &str| crate::formats::drawio::said(raw, name);
     let number = |name: &str, d: f32| {
         get(name)
             .and_then(|s| s.parse::<f32>().ok())
@@ -1315,7 +1310,7 @@ pub fn handles(style: &str) -> &'static [&'static str] {
         "callout" => &["size", "position", "position2", "base"],
         "umlFrame" => &["width", "height"],
         "swimlane" | "table" => &["startSize"],
-        "rectangle" if style.split(';').any(|s| s == "rounded=1") => &["arcSize"],
+        "rectangle" if crate::formats::drawio::said(style, "rounded") == Some("1") => &["arcSize"],
         _ => &[],
     }
 }

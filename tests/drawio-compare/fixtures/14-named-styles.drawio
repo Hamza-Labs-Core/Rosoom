@@ -1,0 +1,64 @@
+<mxfile>
+  <diagram name="Named styles">
+    <mxGraphModel dx="860" dy="600" grid="1" gridSize="10" page="1" pageScale="1" pageWidth="860" pageHeight="600" background="#ffffff">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="s0" value="text" style="text;" vertex="1" parent="1">
+          <mxGeometry x="40" y="40" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s1" value="label" style="label;" vertex="1" parent="1">
+          <mxGeometry x="240" y="40" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s2" value="picture and label" style="label;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz48L3N2Zz4=;" vertex="1" parent="1">
+          <mxGeometry x="440" y="40" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s3" value="icon" style="icon;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz48L3N2Zz4=;" vertex="1" parent="1">
+          <mxGeometry x="640" y="40" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s4" value="image" style="image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz48L3N2Zz4=;" vertex="1" parent="1">
+          <mxGeometry x="40" y="180" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s5" value="swimlane" style="swimlane;" vertex="1" parent="1">
+          <mxGeometry x="240" y="180" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s6" value="ellipse" style="html=1;ellipse;" vertex="1" parent="1">
+          <mxGeometry x="440" y="180" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s7" value="rhombus" style="html=1;rhombus;" vertex="1" parent="1">
+          <mxGeometry x="640" y="180" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s8" value="triangle" style="html=1;triangle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="320" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s9" value="line" style="line;" vertex="1" parent="1">
+          <mxGeometry x="240" y="320" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s10" value="blue" style="plain-blue;" vertex="1" parent="1">
+          <mxGeometry x="440" y="320" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s11" value="orange" style="html=1;plain-orange;" vertex="1" parent="1">
+          <mxGeometry x="640" y="320" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="e0" style="html=1;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="40" y="480" as="sourcePoint"/>
+            <mxPoint x="440" y="480" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="l0" value="label" style="edgeLabel;" vertex="1" connectable="0" parent="e0">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="e1" style="html=1;plain-red;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="40" y="540" as="sourcePoint"/>
+            <mxPoint x="440" y="540" as="targetPoint"/>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="l1" value="label" style="edgeLabel;html=1;align=center;verticalAlign=middle;" vertex="1" connectable="0" parent="e1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

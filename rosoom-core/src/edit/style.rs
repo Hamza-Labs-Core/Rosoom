@@ -416,7 +416,7 @@ fn copy_keys<'a>(to: &mut String, from: &str, keys: impl IntoIterator<Item = &'a
             continue;
         }
         // A name such as `blue;` would still say something else.
-        let value = value.or(named.contains_key(key).then_some("none"));
+        let value = value.or_else(|| named.contains_key(key).then(|| drawio::unsaid(key)));
         set_style(to, key, value);
     }
 }
