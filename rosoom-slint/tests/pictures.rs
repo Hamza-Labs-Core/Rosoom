@@ -409,3 +409,44 @@ fn an_svg_that_cannot_be_read_says_what_to_do() {
     h.drop(&[&file], 300., 300.);
     assert!(h.ui.get_error().contains("PNG"));
 }
+
+/// A picture in a drawing that is saved, while it is being cropped.
+fn cropping_a_saved_picture(changes: bool) -> Hand {
+    let h = Hand::with_picture();
+    let file = h.dir.path().join("plan.drawio");
+    h.ui.invoke_write_file(file.to_str().unwrap().into(), false);
+    assert!(!h.ui.get_dirty(), "{}", h.ui.get_error());
+    h.ui.invoke_command(Command::Crop);
+    assert!(h.ui.get_cropping());
+    if changes {
+        h.drag((400., 300.), (300., 250.));
+    }
+    assert!(!h.ui.get_dirty() && !h.ui.get_selection().cropped);
+    h
+}
+
+#[test]
+fn closing_asks_about_a_crop_that_is_not_finished() {
+    let h = cropping_a_saved_picture(true);
+    h.ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(h.ui.window().is_visible() && h.ui.get_confirm_close());
+    assert!(h.ui.get_dirty() && h.ui.get_selection().cropped);
+
+    // Nothing is cropped yet: nothing to ask about.
+    let h = cropping_a_saved_picture(false);
+    h.ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(!h.ui.window().is_visible() && !h.ui.get_confirm_close());
+}
+
+#[test]
+fn opening_another_file_asks_about_a_crop_that_is_not_finished() {
+    for changes in [true, false] {
+        let h = cropping_a_saved_picture(changes);
+        let picks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = picks.clone();
+        h.ui.on_pick_file(move || seen.set(seen.get() + 1));
+        h.ui.invoke_open_document();
+        assert_eq!(h.ui.get_confirm_close(), changes);
+        assert_eq!(picks.get(), i32::from(!changes));
+    }
+}

@@ -385,3 +385,34 @@ fn labels_show_the_name_of_the_file_and_the_date() {
     let svg = hand.picture();
     assert!(svg.contains("renamed.drawio"), "{svg}");
 }
+
+#[test]
+fn closing_asks_about_data_that_is_not_applied() {
+    let hand = Hand::new(false);
+    hand.click(A);
+    hand.open("m");
+    hand.press("Add entry");
+    hand.write("two words");
+    // It cannot be used. The window stays, with the reason, and nothing typed is gone.
+    hand.send(WindowEvent::CloseRequested);
+    assert!(hand.0.window().is_visible() && hand.0.get_data_open());
+    assert!(hand.0.get_data_problem().contains("two words"));
+    assert!(!hand.0.get_confirm_close() && !hand.0.get_dirty());
+    assert_eq!(hand.rows(), pairs(&[("two words", "")]));
+
+    hand.with(&[Key::Control], "a");
+    hand.write("words");
+    hand.send(WindowEvent::CloseRequested);
+    assert!(hand.0.window().is_visible() && hand.0.get_confirm_close());
+    assert!(!hand.0.get_data_open() && hand.0.get_dirty());
+    assert_eq!(hand.data(1).entries, pairs(&[("words", "")]));
+}
+
+#[test]
+fn closing_asks_nothing_about_data_that_is_only_shown() {
+    let hand = Hand::new(false);
+    hand.click(RED);
+    hand.open("m");
+    hand.send(WindowEvent::CloseRequested);
+    assert!(!hand.0.window().is_visible() && !hand.0.get_dirty());
+}

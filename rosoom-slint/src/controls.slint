@@ -302,6 +302,8 @@ export global TextOps {
     /// The name of the file in a path, without its ending.
     pure callback name-in(string) -> Part;
     pure callback splice-preedit(string, string, int, int) -> string;
+    /// A text with what an input method has not finished, and the place after that.
+    pure callback with-composed(string, string, int, int) -> ListEdit;
     /// What a key does in a list, for a text and its anchor and cursor.
     pure callback list-key(string, int, int, string) -> ListEdit;
     /// Where a word in a row of a list is deleted to, for a text, the place of

@@ -127,7 +127,10 @@ pub(super) fn install(
         let start = Instant::now();
         // What is typed belongs to the work. What cannot be used is missing.
         let can_type = !ui.get_view_only() && !ui.get_update_installing();
-        let typed = !can_type || ui.invoke_flush_composition();
+        let typed = !can_type || {
+            let is_usable = ui.invoke_settle_windows();
+            ui.invoke_flush_composition() && is_usable
+        };
         let left = Duration::from_millis(left.try_into().unwrap_or_default());
         let left = left.saturating_sub(start.elapsed());
         shared.borrow_mut().copy_now(&ui, left) && typed
@@ -210,7 +213,11 @@ pub(super) fn look_for_file(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
 /// Offer the first copy that was found, as soon as nothing else is asked. Not over work: it
 /// is restored in this window.
 fn offer(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
-    let found = state.borrow().tell_offer(ui);
+    let found = {
+        let s = state.borrow();
+        // A picture that is being cropped is work too.
+        s.tell_offer(ui) && !s.has_unsaved_work()
+    };
     if found && ui.get_nothing_asked() && !ui.get_dirty() {
         ui.invoke_offer_work();
     }

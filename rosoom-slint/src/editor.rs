@@ -2237,6 +2237,11 @@ fn is_frozen(flag: &AtomicBool, ui: &EditorWindow) -> bool {
 }
 
 pub(crate) fn splice_preedit(base: &str, preedit: &str, anchor: i32, cursor: i32) -> String {
+    with_composed(base, preedit, anchor, cursor).0
+}
+
+/// The text with `preedit` in place of what is selected, and the place after it.
+fn with_composed(base: &str, preedit: &str, anchor: i32, cursor: i32) -> (String, usize) {
     fn clamp_char_boundary(s: &str, offset: i32) -> usize {
         if offset <= 0 {
             return 0;
@@ -2254,7 +2259,7 @@ pub(crate) fn splice_preedit(base: &str, preedit: &str, anchor: i32, cursor: i32
     out.push_str(&base[..start]);
     out.push_str(preedit);
     out.push_str(&base[end..]);
-    out
+    (out, start + preedit.len())
 }
 
 /// The files the picker offers. A flat .fodg drawing cannot be read.
@@ -2465,6 +2470,15 @@ fn editor_internal(
         .on_splice_preedit(|base, preedit, anchor, cursor| {
             splice_preedit(base.as_str(), preedit.as_str(), anchor, cursor).into()
         });
+    ui.global::<TextOps>()
+        .on_with_composed(|base, preedit, anchor, cursor| {
+            let (text, caret) = with_composed(&base, &preedit, anchor, cursor);
+            ListEdit {
+                done: true,
+                text: text.into(),
+                caret: caret as i32,
+            }
+        });
     ui.global::<TextOps>().on_list_key(label::list_key);
     maktab_kit::install_unsaved! { ui: ui, types: crate::editor }
     ui.global::<TextOps>().on_list_word(|text, at, on| {
@@ -2569,7 +2583,13 @@ fn editor_internal(
                 if !agreed && (print_window::hold_close(&w) || print_window::busy(&w)) {
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
-                let saved = agreed || w.invoke_flush();
+                // What is changed in an open window belongs to the drawing. What cannot be
+                // used stays there, with the reason.
+                if !agreed && !w.invoke_settle_windows() {
+                    return slint::CloseRequestResponse::KeepWindowShown;
+                }
+                // So does what is typed, composed or cropped.
+                let saved = agreed || w.invoke_flush_composition();
                 if !saved || w.get_dirty() || state_close.borrow().session.is_dirty() {
                     w.invoke_ask_unsaved(false);
                     return slint::CloseRequestResponse::KeepWindowShown;
@@ -2710,6 +2730,32 @@ fn editor_internal(
         if waited {
             // What was said about them is over.
             w.set_error(Default::default());
+        }
+        true
+    });
+
+    let weak = ui.as_weak();
+    let cropped = state.clone();
+    ui.on_finish_crop(move || {
+        let Some(w) = weak.upgrade() else {
+            return false;
+        };
+        let mut s = cropped.borrow_mut();
+        if !s.crop_is_new() {
+            return true;
+        }
+        let done = s.finish_crop();
+        let is_shown = s.sync(&w).is_ok();
+        if done.is_err() || !is_shown {
+            w.set_error(
+                if w.get_rtl() {
+                    "تعذّر قصّ الصورة."
+                } else {
+                    "Could not crop the picture."
+                }
+                .into(),
+            );
+            return false;
         }
         true
     });

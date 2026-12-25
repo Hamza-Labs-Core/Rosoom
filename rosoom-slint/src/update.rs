@@ -846,7 +846,11 @@ trait UpdateHost: ComponentHandle + 'static {
     fn view(&self) -> String;
     /// The changes are saved or may go: they need no recovery copy.
     fn let_work_go(&self);
+    /// What is changed in the window with the data or the style belongs to the diagram. False
+    /// when it cannot be used, and that window says why.
+    fn settle_windows(&self) -> bool;
     fn show_save_question(&self);
+    fn come_forward(&self);
     fn hide_save_question(&self);
     fn flush_before_update(&self) -> bool;
     fn set_installing(&self, installing: bool);
@@ -889,8 +893,14 @@ impl UpdateHost for EditorWindow {
     fn let_work_go(&self) {
         self.invoke_let_work_go();
     }
+    fn settle_windows(&self) -> bool {
+        self.invoke_settle_windows()
+    }
     fn show_save_question(&self) {
         self.invoke_ask_unsaved(true);
+        self.come_forward();
+    }
+    fn come_forward(&self) {
         // The user is in another window of the app.
         use slint::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
         self.window().with_winit_window(|window| {
@@ -1113,6 +1123,12 @@ impl<W: UpdateHost> UpdateRuntime<W> {
         };
         let waiting = asked_before && ui.has_open_dialog();
         if waiting || (self.guards.is_busy)() {
+            return;
+        }
+        if !asked_before && !ui.settle_windows() {
+            // It can be put right, and then the update starts anew.
+            self.refuse_update();
+            ui.come_forward();
             return;
         }
         // Half-typed text joins the diagram first. The name in a save dialog

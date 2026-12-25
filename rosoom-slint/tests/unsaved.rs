@@ -2,6 +2,7 @@
 //! The question about unsaved changes: closing, opening another file and a
 //! template go on only after a save that worked, and nothing is lost otherwise.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use i_slint_core::input::{InternalKeyEvent, KeyEventType};
 use rosoom_slint::{EditorWindow, editor};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString};
@@ -477,4 +478,70 @@ fn a_value_that_cannot_be_saved_is_named_and_gets_the_keyboard() {
     close(&ui);
     press(&ui, "Save");
     assert!(ui.get_dialog_open());
+}
+
+/// The label of the shape in `PLAN` is open for writing.
+fn writing_a_label(dir: &Path) -> EditorWindow {
+    let file = dir.join("plan.drawio");
+    std::fs::write(&file, PLAN).unwrap();
+    let ui = editor(Some(&file)).unwrap();
+    ui.window().set_size(PhysicalSize::new(1360, 840));
+    ui.show().unwrap();
+    speak(false);
+    settle();
+    let at = LogicalPosition::new(
+        ui.get_sheet_x() + 90. * ui.get_scale(),
+        ui.get_sheet_y() + 60. * ui.get_scale(),
+    );
+    click(&ui, at);
+    click(&ui, at);
+    settle();
+    assert!(ui.get_text_open() && !ui.get_dirty());
+    ui
+}
+
+fn compose(ui: &EditorWindow, text: &str) {
+    let event = InternalKeyEvent {
+        event_type: KeyEventType::UpdateComposition,
+        preedit_text: text.into(),
+        ..Default::default()
+    };
+    ui.window().dispatch_event(WindowEvent::internal(event));
+    settle();
+}
+
+fn label(ui: &EditorWindow) -> String {
+    ui.get_selection().label.to_string()
+}
+
+#[test]
+fn a_word_that_is_still_composed_on_a_shape_is_asked_about() {
+    let _ = changed(None);
+    let dir = tempfile::tempdir().unwrap();
+    let ui = writing_a_label(dir.path());
+    key(&ui, Key::End);
+    compose(&ui, "\u{6f22}");
+    assert!(ui.get_has_composition() && !ui.get_dirty());
+    close(&ui);
+    assert!(ui.window().is_visible() && ui.get_confirm_close());
+    assert!(ui.get_dirty() && !ui.get_has_composition());
+    assert_eq!(label(&ui), "Box\u{6f22}");
+    // Writing goes on after it.
+    press(&ui, "Keep editing");
+    key(&ui, "x");
+    assert_eq!(label(&ui), "Box\u{6f22}x");
+    close(&ui);
+    press(&ui, "Save");
+    assert!(!ui.window().is_visible());
+    let saved = std::fs::read_to_string(dir.path().join("plan.drawio")).unwrap();
+    assert!(saved.contains("Box\u{6f22}x"), "{saved}");
+}
+
+#[test]
+fn a_label_that_is_only_open_is_not_asked_about() {
+    let _ = changed(None);
+    let dir = tempfile::tempdir().unwrap();
+    let ui = writing_a_label(dir.path());
+    close(&ui);
+    assert!(!ui.window().is_visible() && !ui.get_dirty());
 }

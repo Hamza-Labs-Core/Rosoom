@@ -699,3 +699,30 @@ fn a_style_copied_in_another_process_can_be_pasted() {
     hand.ctrl_shift("V");
     assert_eq!(hand.shape("B").stroke_width, 3.);
 }
+
+#[test]
+fn closing_asks_about_the_text_of_a_style_that_is_not_applied() {
+    let style = |from: &str, to: &str| {
+        let hand = Hand::new(false);
+        hand.click(RED);
+        hand.ctrl("e");
+        let field = hand.field("Edit style").unwrap();
+        let text = field.accessible_value().unwrap().to_string();
+        field.set_accessible_value(text.replace(from, to));
+        hand.send(WindowEvent::CloseRequested);
+        hand
+    };
+    let hand = style("strokeWidth=3", "strokeWidth=6");
+    assert!(hand.0.window().is_visible() && hand.0.get_confirm_close());
+    assert!(hand.0.get_dirty() && !hand.0.get_style_open());
+    assert_eq!(hand.shape("Red").stroke_width, 6.);
+
+    // It cannot be used: the text stays open and says why.
+    let hand = style("strokeWidth=3", "strokeWidth=wide");
+    assert!(hand.0.window().is_visible() && hand.0.get_style_open());
+    assert!(!hand.0.get_style_problem().is_empty() && !hand.0.get_confirm_close());
+
+    // Nothing was changed in it.
+    let hand = style("", "");
+    assert!(!hand.0.window().is_visible() && !hand.0.get_dirty());
+}

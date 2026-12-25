@@ -662,6 +662,23 @@ component ShapeText inherits Rectangle {
         root.kept-cursor = input.cursor-position-byte-offset;
         root.picked(root.kept-anchor,root.kept-cursor);
     }
+    /// What an input method had not finished is in the label now. The field shows it, and the
+    /// method starts anew.
+    in property <ListEdit> joined;
+    in property <int> join-again;
+    changed join-again => {
+        let had-focus = input.has-focus;
+        if had-focus { input.clear-focus(); }
+        input.text = root.joined.text;
+        root.kept-anchor = root.joined.caret;
+        root.kept-cursor = root.joined.caret;
+        if had-focus {
+            input.focus();
+            input.set-selection-offsets(root.joined.caret,root.joined.caret);
+        }
+    }
+    /// The text, what is composed in it, and the anchor and the cursor.
+    callback composing(string,string,int,int);
     function take() {
         input.text = root.text;
         input.focus();
@@ -709,7 +726,8 @@ component ShapeText inherits Rectangle {
         text: root.text;
         property <int> anchor: self.anchor-position-byte-offset;
         changed anchor => { if self.has-focus { root.keep(); } }
-        init => { self.focus(); self.set-selection-offsets(root.from,root.to); }
+        init => { root.composing("","",0,0); self.focus(); self.set-selection-offsets(root.from,root.to); }
+        changed preedit-text => { root.composing(self.text,self.preedit-text,self.anchor-position-byte-offset,self.cursor-position-byte-offset); }
         cursor-position-changed(at) => {
             root.lit = true;
             root.keep();
@@ -1396,7 +1414,7 @@ export component EditorWindow inherits Window {
     in property <string> update-version;
     in property <bool> update-busy;
     in property <bool> update-installing: false;
-    out property <bool> has-composition: (root.inspector-shown && inspector.has-composition) || root.dialog-composing;
+    out property <bool> has-composition: (root.inspector-shown && inspector.has-composition) || root.dialog-composing || root.composes-here;
     out property <bool> has-inline-focus: root.typing-open || root.text-open || (root.inspector-shown && inspector.has-inline-focus);
     out property <bool> editor-has-focus: keys.has-focus;
     out property <bool> update-banner-has-focus: banner-scope.has-focus;
@@ -1814,9 +1832,54 @@ export component EditorWindow inherits Window {
     }
     public function flush-composition() -> bool {
         if root.update-installing { return false; }
+        root.join-composed();
         if root.inspector-shown && !inspector.flush-composition() { return false; }
-        if !root.flush() { return false; }
+        if !root.flush() || !root.finish-crop() { return false; }
         return !root.has-composition;
+    }
+    // What an input method has not finished in the text on the drawing.
+    private property <string> composed-in;
+    private property <string> composed;
+    private property <int> composed-anchor;
+    private property <int> composed-cursor;
+    private property <ListEdit> joined;
+    private property <int> join-again;
+    private property <bool> composes-here: (root.typing-open || root.text-open) && root.composed != "";
+    function composing(text:string,composed:string,anchor:int,cursor:int) {
+        root.composed-in = text;
+        root.composed = composed;
+        root.composed-anchor = anchor;
+        root.composed-cursor = cursor;
+    }
+    /// Put it in the text, as if it was finished.
+    function join-composed() {
+        if !root.composes-here { return; }
+        let whole = TextOps.with-composed(root.composed-in,root.composed,root.composed-anchor,root.composed-cursor);
+        root.composed = "";
+        if root.typing-open {
+            root.typing-text = whole.text;
+            root.typed(whole.text);
+        } else {
+            let kept = root.words-written(whole.text,whole.caret);
+            root.joined = kept.done ? kept : whole;
+            root.join-again += 1;
+        }
+    }
+    /// Put the picture that is being cropped in the drawing as it is now.
+    callback finish-crop() -> bool;
+    /// What is changed in the window with the data or the style is in the drawing after this.
+    /// False when it cannot be used: the window stays open and says why.
+    public function settle-windows() -> bool {
+        if root.view-only || root.update-installing { return true; }
+        if root.style-open {
+            if !root.apply-style(root.style-text) { return false; }
+            root.close-style();
+        }
+        if root.data-open {
+            if !root.apply-data() { return false; }
+            root.close-data();
+        }
+        return true;
     }
     changed rtl => { root.refresh-language(); if recovered.open { root.tell-offer(); } if root.cloud-open {root.show-library(root.library-open);} }
     changed dialog-open => {
@@ -3204,7 +3267,8 @@ export component EditorWindow inherits Window {
                                     horizontal-alignment: center; vertical-alignment: center;
                                     accessible-label: root.typing-cell ? (root.rtl ? "نص الخلية" : "Cell text") : root.rtl ? "تسمية الموصل" : "Connector label";
                                     text <=> root.typing-text;
-                                    init => { self.focus(); self.set-selection-offsets(root.typing-from,root.typing-to); root.writing = 3; }
+                                    init => { root.composing("","",0,0); self.focus(); self.set-selection-offsets(root.typing-from,root.typing-to); root.writing = 3; }
+                                    changed preedit-text => { root.composing(self.text,self.preedit-text,self.anchor-position-byte-offset,self.cursor-position-byte-offset); }
                                     property <int> again: root.write-again;
                                     changed again => { self.focus(); }
                                     edited => { root.typed(self.text); }
@@ -3245,6 +3309,8 @@ export component EditorWindow inherits Window {
                                 area: root.text-area; version: root.text-version; listed: root.text-listed;
                                 text: root.shape-text; from: root.text-from; to: root.text-to;
                                 again: root.text-again; focus-again: root.write-again;
+                                joined: root.joined; join-again: root.join-again;
+                                composing(text,composed,anchor,cursor) => { root.composing(text,composed,anchor,cursor); }
                                 picked(anchor,cursor) => { root.words-picked(anchor,cursor); }
                                 written(text,caret) => { return root.words-written(text,caret); }
                                 done => { root.stop-writing(); keys.focus(); }
