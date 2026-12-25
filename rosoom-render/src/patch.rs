@@ -209,7 +209,7 @@ mod tests {
     fn what_changed_is_covered_and_the_rest_is_not() {
         for curve in [
             ConnectorCurve::Straight,
-            ConnectorCurve::Rounded,
+            ConnectorCurve::Rounded { radius: 12. },
             ConnectorCurve::Curved,
             ConnectorCurve::SmoothCubic,
         ] {
@@ -248,7 +248,10 @@ mod tests {
 
     #[test]
     fn a_part_has_the_pixels_of_the_whole() {
-        for curve in [ConnectorCurve::Rounded, ConnectorCurve::Curved] {
+        for curve in [
+            ConnectorCurve::Rounded { radius: 12. },
+            ConnectorCurve::Curved,
+        ] {
             let page = page(vec![line(&BENT, curve)]);
             let there = Transform::from_scale(1.5, 1.5);
             let whole = render_whole(&page, 1350, 1050, there, &LocalText, &|| false).unwrap();
