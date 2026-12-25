@@ -2,7 +2,7 @@
 //! Letters without a colour in the file: draw.io's black, or white where the
 //! page is dark. A save still leaves the colour out.
 use rosoom_core::{
-    Color, Item,
+    Color, Item, TextBox,
     edit::{Cell, DiagramSession, Lettering, Retype},
     picture::{Background, PictureOptions},
     write::{write_drawio, write_svg_with_options},
@@ -472,4 +472,25 @@ fn a_colour_can_have_a_name() {
         let s = DiagramSession::from_drawio(text.as_bytes()).unwrap();
         assert_eq!(seen(&s, NAMES[0]), (WHITE, true), "{word}");
     }
+}
+
+/// Black for some words of a label without a colour is a colour as well.
+#[test]
+fn some_words_can_be_black_on_a_dark_page() {
+    let colors = |s: &DiagramSession| -> Vec<Option<Color>> {
+        let node = s.pages()[0].nodes.iter().find(|n| n.label == "Free");
+        let mut text = TextBox::default();
+        rosoom_core::label::rich(&mut text, node.unwrap().html_label.as_deref().unwrap());
+        text.runs.iter().map(|run| run.color).collect()
+    };
+    let mut s = DiagramSession::from_drawio(file(DARK).as_bytes()).unwrap();
+    let Lettering::Shape(id) = letters_of(&s, "Free") else {
+        panic!("a shape");
+    };
+    let black = Retype::Color(BLACK);
+    assert!(s.retype_words(0, id, 0..2, &black).unwrap());
+    assert_eq!(colors(&s), [Some(BLACK), None]);
+    assert_eq!(colors(&reopened(&s)), [Some(BLACK), None]);
+    assert!(s.retype_words(0, id, 0..2, &Retype::NoColor).unwrap());
+    assert!(colors(&s).iter().all(Option::is_none));
 }

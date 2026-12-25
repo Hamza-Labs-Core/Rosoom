@@ -29,10 +29,10 @@ impl Retype {
             Self::Size(size) => {
                 (*size != node.font_size).then(|| format!("<font style=\"font-size: {size}px;\">"))
             }
-            Self::Color(color) => {
-                (*color != node.text_color).then(|| format!("<font color=\"{}\">", hex(*color)))
-            }
-            Self::Align(_) | Self::Anchor(_) => None,
+            // The black of a label without a colour is white on a dark page.
+            Self::Color(color) => (*color != node.text_color || node.plain_ink())
+                .then(|| format!("<font color=\"{}\">", hex(*color))),
+            Self::NoColor | Self::Align(_) | Self::Anchor(_) => None,
         }
     }
 
