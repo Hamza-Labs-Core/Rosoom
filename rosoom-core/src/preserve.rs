@@ -305,7 +305,8 @@ fn points<'a>(cell: Node<'_, 'a>) -> Option<&'a str> {
 enum Mark<'a> {
     /// As it is in the file, with the points as they are there.
     Kept,
-    /// Rosoom shapes the curve. The mark and its points are written together.
+    /// Rosoom shapes the curve, or it is Rosoom's own and bent by hand, which
+    /// has a mark too. The mark and its points are written together.
     Made(&'a str),
     /// The points that are written were made by hand.
     Gone,

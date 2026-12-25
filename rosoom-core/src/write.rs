@@ -1209,6 +1209,12 @@ pub(crate) fn canonical_page(
             }
             if edge.sleek {
                 edge_style.push_str("rosoomAutoCurve=1;");
+                if !controls.is_empty() {
+                    // Made by hand: a mark that no bends have. Without one the
+                    // file would count as an old one, see `own_curve`.
+                    let mark = crate::edit::route_mark(&[]);
+                    edge_style.push_str(&format!("{}={mark};", crate::edit::CURVE_MARK));
+                }
             }
             if controls.is_empty() {
                 // diagrams.net needs explicit control points even for automatic

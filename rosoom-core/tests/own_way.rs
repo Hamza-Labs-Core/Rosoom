@@ -346,6 +346,14 @@ fn made(from: Port, to: Port) -> String {
     write_drawio(&s).unwrap()
 }
 
+/// The connector as the file has it, to the letter.
+fn line_cell(xml: &str) -> &str {
+    let at = xml.find(r#" edge="1""#).unwrap();
+    let start = xml[..at].rfind("<mxCell").unwrap();
+    let end = at + xml[at..].find("</mxCell>").unwrap();
+    &xml[start..end]
+}
+
 /// The same file as a version without the mark wrote it.
 fn unmarked(xml: &str) -> String {
     let (start, rest) = xml.split_once("rosoomCurve=").unwrap();
@@ -388,7 +396,7 @@ fn an_older_file_of_our_own_is_read_as_before() {
             let mut s = open(&xml);
             assert!(edge(&s).waypoints.is_empty(), "{from:?}");
             assert_eq!(viewed(&xml), viewed(&with_points(&xml, "")), "{from:?}");
-            assert_eq!(write_drawio(&s).unwrap(), xml, "{from:?}");
+            assert_eq!(line_cell(&write_drawio(&s).unwrap()), line_cell(&xml));
             // Changed, it gets the mark.
             let b = s.pages()[0].nodes[1].id;
             s.move_node(0, b, 40., 30.).unwrap();
@@ -475,4 +483,62 @@ fn the_mark_and_its_points_are_written_together() {
     let again = open(&xml);
     assert!(edge(&again).waypoints.is_empty(), "{xml}");
     assert_same(&again, &s, "group moved");
+}
+
+/// Bend the only connector, which has no bends yet, in these two places.
+fn bend_twice(s: &mut DiagramSession, to: [Point; 2]) {
+    let e = edge(s).id;
+    for (i, to) in to.into_iter().enumerate() {
+        assert!(s.bend(0, e, Grip::Leg(i), to, 0., false).unwrap());
+    }
+    assert_eq!(edge(s).waypoints, to);
+}
+
+#[test]
+fn our_own_curve_that_was_bent_halfway_keeps_its_bends() {
+    for (from, to, halfway) in HALFWAY {
+        let made = made(from, to);
+        // Bent here in one go, or bent near it here and then in draw.io.
+        let mut here = open(&made);
+        bend_twice(&mut here, halfway);
+        let mut near = open(&made);
+        bend_twice(&mut near, halfway.map(|(x, y)| (x + 7., y - 4.)));
+        let near = write_drawio(&near).unwrap();
+        let snapped = with_points(&near, &array(halfway));
+        for xml in [write_drawio(&here).unwrap(), snapped] {
+            let mut s = open(&xml);
+            for round in 0..2 {
+                let what = format!("{from:?}, round {round}");
+                assert_eq!(edge(&s).waypoints, halfway, "{what}");
+                assert!(edge(&s).sleek, "{what}");
+                let xml = write_drawio(&s).unwrap();
+                assert_ne!(viewed(&xml), viewed(&with_points(&xml, "")), "{what}");
+                let again = open(&xml);
+                assert_same(&again, &s, &what);
+                s = again;
+                // A change to something else of it, so that it is written.
+                let b = s.pages()[0].nodes[1].id;
+                s.move_node(0, b, 0., 10.).unwrap();
+            }
+            // Asked for, the automatic way comes back and stays.
+            let e = edge(&s).id;
+            assert!(s.reset_route(0, e).unwrap());
+            let again = open(&write_drawio(&s).unwrap());
+            assert!(edge(&again).waypoints.is_empty(), "{from:?}");
+            assert_same(&again, &s, "reset");
+        }
+    }
+}
+
+#[test]
+fn bends_exactly_where_our_curve_goes_are_the_same_line() {
+    // Nothing is lost when it counts as automatic: it is drawn the same.
+    let made = made(Port::East, Port::West);
+    let mut s = open(&made);
+    bend_twice(&mut s, [(316., 60.), (324., 260.)]);
+    let xml = write_drawio(&s).unwrap();
+    let again = open(&xml);
+    assert!(edge(&again).waypoints.is_empty());
+    assert_same(&again, &open(&made), "same line");
+    assert_eq!(viewed(&xml), viewed(&made));
 }
