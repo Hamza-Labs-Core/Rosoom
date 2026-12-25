@@ -598,6 +598,25 @@ impl Painter<'_> {
         let (x, y) = (x as f32, y as f32);
         (tr.post_translate(-x, -y), Transform::from_translate(x, y))
     }
+    /// The way back for something at such a place on the page. The place is kept
+    /// to 1/256 of a pixel: added to that of the canvas, a finer one would be
+    /// rounded differently on each canvas, and its edges with it.
+    fn from_page(&self, mut on_page: Transform) -> Transform {
+        let Some((x, y)) = self.grid else {
+            return on_page;
+        };
+        let fine = |v: f32| (v * 256.).round() / 256.;
+        on_page.tx = fine(on_page.tx) + x as f32;
+        on_page.ty = fine(on_page.ty) + y as f32;
+        on_page
+    }
+    /// The transform of what lies in a group that has its own.
+    fn inside(&self, tr: Transform, own: Transform) -> Transform {
+        if own.is_identity() {
+            return tr;
+        }
+        self.from_page(self.on_page(tr).0.pre_concat(own))
+    }
     /// Paint on another canvas that starts at `x`, `y` of this one.
     fn move_grid(&mut self, x: f32, y: f32) {
         if let Some(origin) = &mut self.grid {
@@ -1038,7 +1057,7 @@ impl Painter<'_> {
         self.composite(&tile, x, y, opacity * self.alpha, mask)
     }
     fn svg(&mut self, g: &usvg::Group, parent: Transform, mask: Option<&Mask>) -> Result<()> {
-        let tr = parent.pre_concat(g.transform());
+        let tr = self.inside(parent, g.transform());
         let opacity = g.opacity().get();
         if opacity == 0. {
             return Ok(());
@@ -1261,7 +1280,7 @@ impl Painter<'_> {
                 clip,
                 opacity,
             } => {
-                let t = tr.pre_concat(*transform);
+                let t = self.inside(tr, *transform);
                 if *opacity <= 0. {
                     return Ok(());
                 }
@@ -1532,7 +1551,7 @@ impl Painter<'_> {
         let snapped = stroke
             .filter(|s| !s.preserve_border && s.dash.is_empty() && !s.start_arrow && !s.end_arrow)
             .and_then(|s| sharp::snap_rect_transform(path, s.width, page));
-        let draw_tr = snapped.map_or(tr, |(t, _)| t.post_concat(back));
+        let draw_tr = snapped.map_or(tr, |(t, _)| self.from_page(t));
         if let Some(f) = fill {
             let place = path.bounds().transform(draw_tr);
             let tile = if let Fill::Hatch {

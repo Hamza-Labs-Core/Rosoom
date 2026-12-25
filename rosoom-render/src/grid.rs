@@ -465,6 +465,34 @@ mod tests {
             items,
         };
         let clip = preset("diamond", c, &[]).unwrap().remove(0).path;
+        // A group in a group, each with a transform of its own.
+        let nested = |items| {
+            let inner = Item::Group {
+                opacity: 0.7,
+                transform: Transform::from_row(0.93, 0.11, -0.07, 0.88, 13.37, 9.71),
+                clip: Some(clip.clone()),
+                items,
+            };
+            group(0.8, None, vec![inner])
+        };
+        // The shape and its outline are moved to whole pixels.
+        let framed = {
+            let mut shape = preset("roundRect", b, &[]).unwrap().remove(0);
+            shape.fill = Some(solid.clone());
+            shape.stroke = Some(Stroke {
+                width: 1.5,
+                color: INK,
+                ..Default::default()
+            });
+            Item::Group {
+                opacity: 0.6,
+                transform: Transform::from_translate(7.77, 3.33),
+                clip: None,
+                items: vec![Item::Shape(shape)],
+            }
+        };
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><g opacity="0.6" transform="rotate(11 200 200) translate(3.3 5.7)"><circle cx="170" cy="180" r="140" fill="#14A05A"/><path d="M40 60 L360 330" stroke="#143CC8" stroke-width="7"/></g></svg>"##;
+        let svg = usvg::Tree::from_str(svg, &Default::default()).unwrap();
         let rgba: Vec<u8> = (0..32 * 32)
             .flat_map(|i| [(i % 32 * 8) as u8, (i / 32 * 8) as u8, 90, 255])
             .collect();
@@ -503,7 +531,7 @@ mod tests {
             ("see-through", round(b, solid.clone()), 0),
             (
                 "clip",
-                group(1., Some(clip), vec![round(b, solid.clone())]),
+                group(1., Some(clip.clone()), vec![round(b, solid.clone())]),
                 0,
             ),
             (
@@ -515,7 +543,15 @@ mod tests {
                 ),
                 0,
             ),
-            ("shadow", Item::Shadow(vec![round(c, solid)]), 0),
+            ("nested groups", nested(vec![round(b, solid.clone())]), 0),
+            ("frame in a group", framed, 0),
+            ("SVG group", Item::Svg(SvgTree(std::sync::Arc::new(svg))), 0),
+            ("shadow", Item::Shadow(vec![round(c, solid.clone())]), 0),
+            (
+                "shadow in groups",
+                Item::Shadow(vec![nested(vec![round(c, solid)])]),
+                0,
+            ),
             ("text", text, 0),
             ("linear", round(b, linear), 1),
             ("radial", round(b, radial), 1),
@@ -525,7 +561,7 @@ mod tests {
         ] {
             let mut page = Page::new("p", 400., 400.);
             page.items.push(item);
-            for scale in [1., 1.5] {
+            for scale in [0.8, 1., 1.1, 1.25, 1.5, 1.7] {
                 let seen = seam(&page, (400. * scale) as u32, scale, 0.);
                 assert!(seen <= most, "{name} at {scale}: {seen} levels");
             }
@@ -594,6 +630,33 @@ mod tests {
                 "{width:?}: {a}, {b}"
             );
         }
+    }
+
+    #[test]
+    fn many_paths_with_too_many_cuts_share_what_may_be_cut() {
+        let mut page = Page::new("p", 1000., 400.);
+        let mut shape = preset("rect", Box2::new(0., 0., 1., 1.), &[])
+            .unwrap()
+            .remove(0);
+        shape.path = zigzag(20_000, 990., 390.);
+        shape.fill = Some(Fill::Solid([20, 60, 200, 3]));
+        shape.stroke = None;
+        page.items = vec![Item::Shape(shape); 100];
+        let asked = std::cell::Cell::new(0);
+        let go_on = || {
+            asked.set(asked.get() + 1);
+            false
+        };
+        let there = Transform::identity();
+        // Not refused, and nothing is left out.
+        let tile = render_tile(&page, 1000, 400, there, &LocalText, &go_on, false).unwrap();
+        assert!(!tile.partial && tile.pixmap.pixels().iter().any(|p| p.alpha() > 0));
+        // Cutting asks each time it has made so many places. Alone, every path
+        // would come to its own limit.
+        let shared = (WORK * WHOLE as f64 / f64::from(POINT)) as usize / ASK;
+        let alone = 100 * (MOST / ASK);
+        assert!(shared + 1000 < alone, "{shared}, {alone}");
+        assert!(asked.get() < shared + 1000, "{} times", asked.get());
     }
 
     #[test]
