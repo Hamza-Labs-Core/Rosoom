@@ -427,10 +427,15 @@ mod tests {
         let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
         let mut s = Editor::new(session, None, None, None);
         s.sync(&ui).unwrap();
+        // The page fitted to this small window has letters of 5 pixels, and
+        // none of those is solid.
+        ui.set_zoom(2.);
+        s.sync(&ui).unwrap();
         (ui, s)
     }
 
-    /// The lightest of the solid pixels in the picture at the pointer.
+    /// The lightest of the solid pixels in the picture at the pointer. None
+    /// without a picture, which is not the same as one without letters.
     fn letters(ui: &EditorWindow) -> Option<u8> {
         let art = ui.get_drag_art();
         if art.size().width == 0 {
@@ -438,7 +443,8 @@ mod tests {
         }
         let pixels = art.to_rgba8_premultiplied().unwrap();
         let solid = pixels.as_slice().iter().filter(|p| p.a > 200);
-        solid.map(|p| p.r.max(p.g).max(p.b)).max()
+        let lightest = solid.map(|p| p.r.max(p.g).max(p.b)).max();
+        Some(lightest.expect("the picture has letters that can be judged"))
     }
 
     /// The letters need not wait any more.
