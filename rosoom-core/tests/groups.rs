@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Groups of draw.io with a label or a turn of their own. A file with one is
 //! open for editing, and why another file is not is said in two languages.
+use std::collections::BTreeSet;
+
 use rosoom_core::{
     Align, Anchor, Box2, Fill, Item, Page, Transform,
     edit::{DiagramNode, DiagramSession, Lettering, Motion, Port, Retype},
@@ -651,6 +653,7 @@ fn no_edit_of_groups_loses_anything_in_the_file() {
         labels.sort();
         labels
     };
+    let mut worked = BTreeSet::new();
     for start in 1..=12_u32 {
         let mut dice = start.wrapping_mul(0x9e37_79b9) | 1;
         let mut roll = |sides: usize| {
@@ -671,18 +674,25 @@ fn no_edit_of_groups_loses_anything_in_the_file() {
             let what = roll(9);
             // One that is not possible, such as grouping what is in two
             // groups, is refused and changes nothing.
-            let done = match what {
-                0 | 1 => s.group_selection(0, &chosen).map(|_| ()),
-                2 | 3 => s.ungroup_selection(0, &chosen).map(|_| ()),
-                4 if ids.len() > 8 => s.remove_selection(0, &chosen),
-                4 | 5 if ids.len() < 30 => s
-                    .duplicate_selection(0, 0, &chosen, None, (15., 10.))
-                    .map(|_| ()),
-                6 => s.move_selection(0, &chosen, 20., -10.),
-                7 => s.stir_nodes(0, &chosen, Motion::FlipAcross).map(|_| ()),
-                _ => s.stir_nodes(0, &chosen, Motion::TurnRight).map(|_| ()),
+            let (kind, done) = match what {
+                0 | 1 => ("group", s.group_selection(0, &chosen).map(|_| true)),
+                2 | 3 => ("ungroup", s.ungroup_selection(0, &chosen).map(|_| true)),
+                4 if ids.len() > 8 => ("delete", s.remove_selection(0, &chosen).map(|()| true)),
+                4 | 5 if ids.len() < 30 => {
+                    let copies = s.duplicate_selection(0, 0, &chosen, None, (15., 10.));
+                    ("copy", copies.map(|_| true))
+                }
+                6 => {
+                    let moved = s.move_selection(0, &chosen, 20., -10.);
+                    ("move", moved.map(|()| true))
+                }
+                7 => ("flip", s.stir_nodes(0, &chosen, Motion::FlipAcross)),
+                _ => ("turn", s.stir_nodes(0, &chosen, Motion::TurnRight)),
             };
-            let when = format!("run {start}, step {step}, action {what} {done:?}");
+            if matches!(done, Ok(true)) {
+                worked.insert(kind);
+            }
+            let when = format!("run {start}, step {step}, action {what} {kind} {done:?}");
             let (was, now) = (labels(&before), labels(&s));
             let changed = parts(&before) != parts(&s);
             if done.is_err() {
@@ -709,6 +719,7 @@ fn no_edit_of_groups_loses_anything_in_the_file() {
                     // A turn that changes nothing is no step of its own.
                     if changed {
                         same(&before, &s, &format!("{when}, undone"));
+                        worked.insert("undo");
                     }
                     let xml = saved(&s);
                     same(&s, &open(&xml), &format!("{when}, undone"));
@@ -717,6 +728,12 @@ fn no_edit_of_groups_loses_anything_in_the_file() {
                 _ => {}
             }
         }
+    }
+    // The runs are the same each time, so none of them is ever only refused.
+    for kind in [
+        "group", "ungroup", "delete", "copy", "move", "flip", "turn", "undo",
+    ] {
+        assert!(worked.contains(kind), "{kind} never worked: {worked:?}");
     }
 }
 
@@ -781,13 +798,52 @@ fn a_group_without_a_label_has_nothing_to_write_in() {
 #[test]
 fn a_group_without_a_size_does_not_keep_the_file_from_being_edited() {
     let bare = r#"<mxCell id="g" value="Bare" style="group;transparentBounds=1;" vertex="1" parent="1"><mxGeometry as="geometry"/></mxCell>"#;
-    let mut s = open(&file(
-        &(bare.to_owned() + &cell("a", "g", "A", BOX, [30, 40, 60, 20])),
-    ));
-    s.move_node(0, node(&s, "A").id, 5., 5.).unwrap();
-    let xml = saved(&s);
-    assert!(xml.contains(bare), "{xml}");
-    assert_eq!(bounds(&open(&xml), "A"), [35., 45., 60., 20.]);
+    let shapes =
+        cell("a", "g", "A", BOX, [30, 40, 60, 20]) + &cell("b", "g", "B", BOX, [130, 40, 60, 20]);
+    let mut s = open(&file(&(bare.to_owned() + &shapes)));
+    // The label stays in the file, and all else is there again.
+    let check = |s: &DiagramSession, when: &str, labels: &[&str]| {
+        let xml = saved(s);
+        assert!(xml.contains(bare), "{when}: {xml}");
+        let again = open(&xml);
+        same(s, &again, when);
+        assert!(again.pages()[0].hides_a_label(), "{when}");
+        let mut found: Vec<_> = again.pages()[0].nodes.iter().map(|n| &n.label).collect();
+        found.sort();
+        assert_eq!(found, labels, "{when}");
+        again
+    };
+    let ids = [node(&s, "A").id, node(&s, "B").id];
+    let mut steps = vec![s.clone()];
+    s.move_node(0, ids[0], 5., 5.).unwrap();
+    let again = check(&s, "moved", &["A", "B"]);
+    assert_eq!(bounds(&again, "A"), [35., 45., 60., 20.]);
+
+    // Shapes of the group are copied, though the page hides a label.
+    steps.push(s.clone());
+    let copied = s.pages()[0].clipboard_xml(&ids, None).unwrap();
+    s.paste_page(0, 0, &open(&copied).pages()[0], 0., 100.)
+        .unwrap();
+    check(&s, "pasted", &["A", "A", "B", "B"]);
+    steps.push(s.clone());
+    s.duplicate_selection(0, 0, &ids, None, (0., 200.)).unwrap();
+    check(&s, "duplicated", &["A", "A", "A", "B", "B", "B"]);
+    steps.push(s.clone());
+    s.remove_selection(0, &ids).unwrap();
+    check(&s, "deleted", &["A", "A", "B", "B"]);
+
+    let labels: [&[&str]; 4] = [
+        &["A", "B"],
+        &["A", "B"],
+        &["A", "A", "B", "B"],
+        &["A", "A", "A", "B", "B", "B"],
+    ];
+    for (before, labels) in steps.iter().zip(labels).rev() {
+        assert!(s.undo());
+        same(before, &s, "undone");
+        check(&s, "undone", labels);
+    }
+    assert!(saved(&s).contains(&shapes));
 }
 
 #[test]
