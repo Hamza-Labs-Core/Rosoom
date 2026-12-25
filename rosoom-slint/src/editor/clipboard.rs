@@ -363,7 +363,7 @@ mod tests {
         ui.invoke_place_shape("table".into(), false, 0., 0.);
         let shapes = ui.get_nodes();
         // Into the table: its first row.
-        ui.invoke_navigate(Nav::Accept, false);
+        ui.invoke_navigate(Nav::Accept, false, false);
         assert_eq!(ui.get_selection().table, 2);
         ui.invoke_command(Command::Cut);
         assert_eq!((ui.get_nodes(), ui.get_selection().table), (shapes - 4, 2));

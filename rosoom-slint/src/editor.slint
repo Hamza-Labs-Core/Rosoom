@@ -1514,7 +1514,8 @@ export component EditorWindow inherits Window {
     // 1 crosshair, 2 move, 3 hand, 4 up-down, 5 sideways, 6 and 7 diagonal.
     in property <int> pointer-shape;
     in property <string> selection-text;
-    callback navigate(Nav,bool) -> bool;
+    // The key, whether it goes far, and whether it repeats because it is held.
+    callback navigate(Nav,bool,bool) -> bool;
     // The shapes offered at the end of a new connector, by its place on the page.
     in-out property <bool> offer-open;
     in property <float> offer-x;
@@ -2506,15 +2507,15 @@ export component EditorWindow inherits Window {
                         if e.text == Key.Return || e.text == " " { root.choose-offer(root.offer-row); return accept; }
                     }
                     if self.has-focus && !e.modifiers.alt && !e.modifiers.meta {
-                        if e.text == Key.LeftArrow { return root.navigate(Nav.left,e.modifiers.shift) ? accept : reject; }
-                        if e.text == Key.RightArrow { return root.navigate(Nav.right,e.modifiers.shift) ? accept : reject; }
-                        if e.text == Key.UpArrow { return root.navigate(Nav.up,e.modifiers.shift) ? accept : reject; }
-                        if e.text == Key.DownArrow { return root.navigate(Nav.down,e.modifiers.shift) ? accept : reject; }
-                        if e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) { return root.navigate(Nav.previous,false) ? accept : reject; }
-                        if e.text == Key.Tab { return root.navigate(Nav.next,false) ? accept : reject; }
-                        if e.text == Key.Return { return root.navigate(Nav.accept,false) ? accept : reject; }
-                        if e.text == Key.PageDown { return root.navigate(Nav.later,false) ? accept : reject; }
-                        if e.text == Key.PageUp { return root.navigate(Nav.earlier,false) ? accept : reject; }
+                        if e.text == Key.LeftArrow { return root.navigate(Nav.left,e.modifiers.shift,e.repeat) ? accept : reject; }
+                        if e.text == Key.RightArrow { return root.navigate(Nav.right,e.modifiers.shift,e.repeat) ? accept : reject; }
+                        if e.text == Key.UpArrow { return root.navigate(Nav.up,e.modifiers.shift,e.repeat) ? accept : reject; }
+                        if e.text == Key.DownArrow { return root.navigate(Nav.down,e.modifiers.shift,e.repeat) ? accept : reject; }
+                        if e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) { return root.navigate(Nav.previous,false,false) ? accept : reject; }
+                        if e.text == Key.Tab { return root.navigate(Nav.next,false,false) ? accept : reject; }
+                        if e.text == Key.Return { return root.navigate(Nav.accept,false,false) ? accept : reject; }
+                        if e.text == Key.PageDown { return root.navigate(Nav.later,false,false) ? accept : reject; }
+                        if e.text == Key.PageUp { return root.navigate(Nav.earlier,false,false) ? accept : reject; }
                     }
                     // A connector or a cell takes what is typed as its text, before any
                     // letter counts as a shortcut.
@@ -3214,7 +3215,7 @@ export component EditorWindow inherits Window {
                                         if root.typing-cell && (e.text == Key.Tab || e.text == Key.Backtab) {
                                             root.flush();
                                             keys.focus();
-                                            root.navigate(e.text == Key.Backtab || e.modifiers.shift ? Nav.previous : Nav.next,false);
+                                            root.navigate(e.text == Key.Backtab || e.modifiers.shift ? Nav.previous : Nav.next,false,false);
                                             return accept;
                                         }
                                         if root.typing-list && self.preedit-text == "" && TextOps.for-list(e) {

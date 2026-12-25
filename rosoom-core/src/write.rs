@@ -1207,11 +1207,18 @@ pub(crate) fn canonical_page(
             if edge.along_curve {
                 edge_style.push_str("curveGeometry=1;");
             }
-            if edge.sleek && !controls.is_empty() {
+            if edge.sleek {
                 edge_style.push_str("rosoomAutoCurve=1;");
+                if !controls.is_empty() {
+                    // Made by hand: a mark that no bends have. Without one the
+                    // file would count as an old one, see `own_curve`.
+                    let mark = crate::edit::route_mark(&[]);
+                    edge_style.push_str(&format!("{}={mark};", crate::edit::CURVE_MARK));
+                }
             }
             if controls.is_empty() {
-                // diagrams.net needs explicit control points even for automatic curves.
+                // diagrams.net needs explicit control points even for automatic
+                // curves. The mark says that nobody made them by hand.
                 let met = crate::edit::ends(edge, |id| page.nodes.iter().find(|n| n.id == id));
                 let ways = crate::edit::ways(met, |id| page.nodes.iter().find(|n| n.id == id));
                 if let (Some(a), Some(b)) = (
@@ -1219,7 +1226,8 @@ pub(crate) fn canonical_page(
                     met[1].map(|e| e.at).or(edge.to_point),
                 ) {
                     controls.extend(crate::edit::curve_controls(a, b, ways));
-                    edge_style.push_str("rosoomAutoCurve=1;");
+                    let mark = crate::edit::route_mark(&controls);
+                    edge_style.push_str(&format!("{}={mark};", crate::edit::CURVE_MARK));
                 }
             }
         }

@@ -67,6 +67,10 @@ fn length(path: &[Point]) -> f32 {
         .sum()
 }
 
+/// Where a file keeps the mark of the two points that shape an automatic curve.
+/// They are there for draw.io. An automatic route has `rosoomRoute`.
+pub(crate) const CURVE_MARK: &str = "rosoomCurve";
+
 /// What a file keeps beside an automatic route: the bends that Rosoom gave it.
 /// A line whose bends are others was bent since, in another program.
 pub(crate) fn route_mark(bends: &[Point]) -> String {

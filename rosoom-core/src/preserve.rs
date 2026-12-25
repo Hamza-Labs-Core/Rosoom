@@ -295,12 +295,44 @@ fn style_parts(style: &str) -> BTreeMap<&str, &str> {
         .filter_map(|kv| kv.split_once('='))
         .collect()
 }
-fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
+/// The points of a connector, as they are written.
+fn points<'a>(cell: Node<'_, 'a>) -> Option<&'a str> {
+    let mut parts = geometry(cell)?.children();
+    parts.find(|n| n.attribute("as") == Some("points")).map(raw)
+}
+/// What becomes of the mark beside the points of a curve.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark<'a> {
+    /// As it is in the file, with the points as they are there.
+    Kept,
+    /// Rosoom shapes the curve, or it is Rosoom's own and bent by hand, which
+    /// has a mark too. The mark and its points are written together.
+    Made(&'a str),
+    /// The points that are written were made by hand.
+    Gone,
+}
+fn curve_mark<'a>(cell: Node, old: Node, new: Node<'a, '_>) -> Mark<'a> {
+    fn mark<'a>(n: Node<'a, '_>) -> Option<&'a str> {
+        let style = style_parts(n.attribute("style")?);
+        style.get(crate::edit::CURVE_MARK).copied()
+    }
+    let written = old.attribute("parent") != new.attribute("parent")
+        || points(old) != points(new)
+        || geometry(cell).is_none() && geometry(old).map(raw) != geometry(new).map(raw);
+    let stale = points(cell).is_some() && mark(old) != mark(new);
+    match mark(new) {
+        Some(now) if written || stale => Mark::Made(now),
+        None if mark(cell).is_some() && (written || stale) => Mark::Gone,
+        _ => Mark::Kept,
+    }
+}
+fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node, mark: Mark) {
     let moved = |end: &str| old.attribute(end) != new.attribute(end);
     if old.attribute("style") == new.attribute("style")
         && label(old) == label(new)
         && !moved("source")
         && !moved("target")
+        && mark == Mark::Kept
     {
         return;
     }
@@ -313,6 +345,11 @@ fn update_style(changes: &mut Edits, cell: Node, old: Node, new: Node) {
         .filter(|k| a.get(*k) != b.get(*k))
         .map(|&k| (k, b.get(k).copied()))
         .collect();
+    match mark {
+        Mark::Kept => delta.remove(crate::edit::CURVE_MARK),
+        Mark::Made(mark) => delta.insert(crate::edit::CURVE_MARK, Some(mark)),
+        Mark::Gone => delta.insert(crate::edit::CURVE_MARK, None),
+    };
     if cell.has_attribute("locked")
         && let Some(&v) = delta.get("locked")
     {
@@ -448,11 +485,13 @@ fn update_geometry(
     new: Node,
     offset: (f32, f32),
     reparented: bool,
+    mark: Mark,
 ) -> Result<()> {
+    let marked = matches!(mark, Mark::Made(_));
     let (Some(a), Some(b)) = (geometry(old), geometry(new)) else {
         return Ok(());
     };
-    if raw(a) == raw(b) && !reparented {
+    if raw(a) == raw(b) && !reparented && !marked {
         return Ok(());
     }
     let Some(g) = geometry(cell) else {
@@ -484,7 +523,8 @@ fn update_geometry(
         }
         let previous = child(a, role).map(raw);
         let next = child(b, role);
-        if previous == next.map(raw) && !reparented {
+        let same = previous == next.map(raw) && !(marked && role == "points");
+        if same && !reparented {
             continue;
         }
         let shift = if role == "offset" { (0., 0.) } else { offset };
@@ -755,10 +795,11 @@ impl Source {
                     attribute(&mut changes, c, name, v);
                 }
             }
-            update_style(&mut changes, c, a, b);
+            let mark = curve_mark(c, a, b);
+            update_style(&mut changes, c, a, b, mark);
             let reparented = a.attribute("parent") != b.attribute("parent");
             let offset = if reparented { (0., 0.) } else { skipped(c)? };
-            update_geometry(&mut changes, c, a, b, offset, reparented)?;
+            update_geometry(&mut changes, c, a, b, offset, reparented, mark)?;
         }
         let mut added = String::new();
         for cell in pending {

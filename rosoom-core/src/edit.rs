@@ -912,9 +912,15 @@ impl Movement {
             std::mem::swap(parent, &mut n.group_id);
             std::mem::swap(local, &mut n.local_position);
         }
-        let mut size = std::mem::size_of::<Self>() + std::mem::size_of_val(self.nodes.as_slice());
         for (i, e) in &mut self.edges {
             std::mem::swap(e, &mut page.edges[*i]);
+        }
+        self.size()
+    }
+
+    fn size(&self) -> usize {
+        let mut size = std::mem::size_of::<Self>() + std::mem::size_of_val(self.nodes.as_slice());
+        for (_, e) in &self.edges {
             size += std::mem::size_of::<DiagramEdge>()
                 + e.text_len()
                 + e.waypoints.len() * 8
@@ -949,6 +955,7 @@ pub struct DiagramSession {
     undo_stack: VecDeque<Snapshot>,
     redo_stack: VecDeque<Snapshot>,
     history_bytes: usize,
+    hold: hold::Hold,
     /// What new connectors look like. None for Rosoom's own look.
     look: Option<Look>,
     /// What new shapes and connectors look like, if someone has set it.
@@ -986,6 +993,7 @@ impl DiagramSession {
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             history_bytes: 0,
+            hold: Default::default(),
             look: None,
             defaults: Default::default(),
         })
@@ -1006,6 +1014,7 @@ impl DiagramSession {
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             history_bytes: 0,
+            hold: Default::default(),
             look: None,
             defaults: Default::default(),
         }
@@ -1106,6 +1115,7 @@ impl DiagramSession {
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             history_bytes: 0,
+            hold: Default::default(),
             look: self.look.clone(),
             defaults: self.defaults.clone(),
         }
@@ -1143,6 +1153,7 @@ impl DiagramSession {
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             history_bytes: 0,
+            hold: Default::default(),
             look: self.look.clone(),
             defaults: self.defaults.clone(),
         }
@@ -1183,6 +1194,7 @@ impl DiagramSession {
     }
 
     fn replay(&mut self, redo: bool) -> bool {
+        self.let_go();
         let from = if redo {
             &mut self.redo_stack
         } else {
@@ -1265,6 +1277,12 @@ impl DiagramSession {
         for ev in self.redo_stack.drain(..) {
             self.history_bytes = self.history_bytes.saturating_sub(ev.approx_bytes);
         }
+        if self.joins_step(change.as_ref()) {
+            self.join_step(change);
+            self.revision = self.alloc_revision();
+            return;
+        }
+        self.step_recorded(cur_bytes <= MAX_HISTORY_BYTES);
         if cur_bytes <= MAX_HISTORY_BYTES {
             self.history_bytes = self.history_bytes.saturating_add(cur_bytes);
             self.undo_stack.push_back(Snapshot {
@@ -3946,8 +3964,11 @@ pub(crate) fn curve_controls(a: (f32, f32), b: (f32, f32), ways: [Way; 2]) -> [(
 }
 
 /// Did Rosoom write these bends for a curve that it shapes itself? The two
-/// points are there for diagrams.net.
+/// points are there for diagrams.net. A file with a mark is from a version that
+/// writes only the form of today. Without one the earlier forms count too,
+/// which are also places where people put a bend.
 pub(crate) fn own_curve(
+    mark: Option<&str>,
     bends: &[(f32, f32)],
     a: (f32, f32),
     b: (f32, f32),
@@ -3961,6 +3982,9 @@ pub(crate) fn own_curve(
             |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).abs() <= 0.6 && (p.1 - q.1).abs() <= 0.6;
         close(p, c1) && close(q, c2)
     };
+    if let Some(mark) = mark {
+        return is_route(mark, bends) || near(curve_controls(a, b, ways));
+    }
     let [vs, ve] = ways.map(|w| w.1);
     let (dx, dy) = ((b.0 - a.0) * 0.5, (b.1 - a.1) * 0.5);
     // The forms it had in earlier versions come after the one it has now.
@@ -4594,6 +4618,7 @@ mod caption;
 mod connect;
 mod data;
 mod find;
+mod hold;
 pub(crate) mod lane;
 pub(crate) mod links;
 mod look;
@@ -4620,13 +4645,14 @@ use connect::{End, Met, met_on};
 pub use connect::{Route, Terminal};
 pub use data::{BadData, CellData, DataChange};
 pub use find::Found;
+pub use hold::Held;
 pub use lane::{PoolPart, PoolText, new_pool_size};
 pub use look::{Look, Restyle};
 pub use next::Next;
 pub(crate) use orth::{JETTY, Tip, bends as drawio_bends, jetty};
 use route::Scene;
+pub(crate) use route::{CURVE_MARK, is_route, right_angled, route_mark};
 pub use route::{Grip, RouteKind, forget_routes};
-pub(crate) use route::{is_route, right_angled, route_mark};
 pub(crate) use state::unlocked;
 pub use state::{CellState, Fold, FoldSign};
 pub use style::{BadStyle, Cell, CellStyle, Unworn, Worn};
