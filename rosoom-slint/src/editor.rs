@@ -41,6 +41,7 @@ mod guides;
 mod label;
 mod lane;
 mod letters;
+mod live;
 mod look;
 mod picture;
 #[path = "print.rs"]
@@ -400,9 +401,11 @@ impl Painter {
 }
 
 /// Wait for the picture of a view-only drawing, which is drawn in the
-/// background. For snapshots and tests, where no event loop delivers it.
+/// background, and for the next frame of a drag. For snapshots and tests,
+/// where no event loop delivers them.
 #[doc(hidden)]
 pub fn finish_painting(ui: &EditorWindow) {
+    ui.invoke_follow_ready();
     if !ui.get_view_only() {
         return;
     }
@@ -461,6 +464,7 @@ struct Editor {
     style_given: bool,
     /// Not before then are the lines of dragged shapes worked out again.
     next_follow: Option<std::time::Instant>,
+    live: live::Live,
     install_dir: Option<PathBuf>,
     current_file: Option<PathBuf>,
     saving: saving::Saving,
@@ -583,6 +587,7 @@ impl Editor {
             brush: None,
             style_given: false,
             next_follow: None,
+            live: Default::default(),
             install_dir,
             current_file,
             saving: Default::default(),
@@ -731,6 +736,7 @@ impl Editor {
             return self.sync_view(ui);
         }
         self.tell_losses(ui);
+        let was_live = self.end_live(ui);
         let target_page = self.page.min(self.session.pages().len() - 1);
         let page = &self.session.pages()[target_page];
         // Compute fit with the candidate dimensions before committing a page switch.
@@ -746,15 +752,9 @@ impl Editor {
             None
         } else {
             // Keep the last successful frame until both lowering and painting succeed.
-            let shown = || self.session.shown_page_with(target_page, key.4);
-            let lowered = if let Some(r) = cached {
-                Arc::clone(&r.page)
-            } else if let Some(look) = key.2 {
-                let mut page = lower(&dark_page(&shown(), look))?;
-                dark::readable(&mut page, look);
-                Arc::new(page)
-            } else {
-                Arc::new(lower(&shown())?)
+            let lowered = match cached {
+                Some(r) => Arc::clone(&r.page),
+                None => Arc::new(live::lowered(&self.session, target_page, &key, lower)?),
             };
             let area = with_margin(crop, (page.width, page.height), raster_scale);
             let (tiles, _) = raster_tiles(&lowered, raster_scale, &area, false, &|| false)?;
@@ -934,6 +934,11 @@ impl Editor {
             ui.set_painted_scale(raster_scale);
             ui.set_tiles(frame);
             self.rendered = Some(rendered);
+        }
+        if was_live {
+            self.follow_now(ui);
+        } else {
+            self.follow_soon(ui);
         }
         self.drop_needless_copy();
         Ok(())
@@ -2721,6 +2726,8 @@ fn editor_internal(
                 w.set_painted_scale(paint.scale);
                 s.rendered = Some(paint);
                 w.set_zoom_preview(false);
+                s.end_live(&w);
+                s.follow_soon(&w);
                 return;
             }
             if !cancelled && current {
@@ -3185,6 +3192,16 @@ fn editor_internal(
     saving::offer(&ui, &state);
     // After it: what an interrupted save left is asked about first.
     unsaved_copy::install(&ui, &state, &shared_catalog, &update_handle);
+    {
+        let (weak, state) = (ui.as_weak(), state.clone());
+        ui.on_follow_ready(move || {
+            if let Some(w) = weak.upgrade()
+                && let Ok(mut s) = state.try_borrow_mut()
+            {
+                s.follow_now(&w);
+            }
+        });
+    }
     let weak = ui.as_weak();
     let installing_ptr = installing.clone();
     let (can_paste_ui, can_paste_installing) = (ui.as_weak(), installing.clone());
@@ -3215,6 +3232,7 @@ fn editor_internal(
             s.shift = shift;
             if matches!(phase, Gesture::Hover | Gesture::Leave) {
                 s.show_marks(&w);
+                s.follow_soon(&w);
                 return;
             }
             if s.crop_pointer(&w, phase, (x, y), shift) {
@@ -3223,6 +3241,7 @@ fn editor_internal(
             }
             if phase == Gesture::Drag {
                 if s.link_drag(&w, (x, y)) {
+                    s.follow_soon(&w);
                     return;
                 }
                 if let Some(d) = s.cursor.drag {
@@ -3260,6 +3279,7 @@ fn editor_internal(
                         w.set_boxes(model(std::iter::once(box_view(b, d.angle))));
                     }
                     s.follow(&w, &d, b);
+                    s.follow_soon(&w);
                 } else if let Some((ax, ay)) = s.cursor.marquee {
                     w.set_marquee(box_view(
                         Box2::new(ax.min(x), ay.min(y), (x - ax).abs(), (y - ay).abs()),
@@ -3440,6 +3460,7 @@ mod tests {
             brush: None,
             style_given: false,
             next_follow: None,
+            live: Default::default(),
             rendered: None,
             install_dir: None,
             current_file: None,
@@ -3489,6 +3510,7 @@ mod tests {
             brush: None,
             style_given: false,
             next_follow: None,
+            live: Default::default(),
             rendered: None,
             install_dir: None,
             current_file: None,
@@ -3678,6 +3700,7 @@ mod tests {
             brush: None,
             style_given: false,
             next_follow: None,
+            live: Default::default(),
             install_dir: None,
             current_file: None,
             saving: Default::default(),

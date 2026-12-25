@@ -1974,6 +1974,16 @@ impl DiagramPage {
         })
     }
 
+    /// Does this message go back to the lifeline it comes from?
+    fn is_loop(&self, edge: &DiagramEdge) -> bool {
+        let site = |end: Option<(u64, Port)>| {
+            let node = self.nodes.iter().find(|n| Some(n.id) == end.map(|e| e.0));
+            node.map(Site::of)
+        };
+        let sites = [site(edge.from_node), site(edge.to_node)];
+        matches!(&sites, [Some(a), Some(b)] if super::connect::on_one_line(a, b))
+    }
+
     /// A connector with one part dragged to `to`. It settles on the places
     /// where the line gets straight within `snap`, and Shift (`level`) keeps
     /// a leg level or upright.
@@ -2000,9 +2010,19 @@ impl DiagramPage {
         edge.auto_route = false;
         edge.entity = false;
         if edge.elbow() {
-            edge.waypoints = match path[..] {
+            let bends = &path[1..path.len() - 1];
+            edge.waypoints = match bends {
                 // The loop of a message to itself keeps its two heights.
-                [_, a, b, _] if edge.sequence => vec![(to.0, a.1), (to.0, b.1)],
+                [a, b] if edge.sequence && self.is_loop(&edge) => {
+                    vec![(to.0, a.1), (to.0, b.1)]
+                }
+                // Bends made by hand move together and keep their shape.
+                [_, _, ..] if edge.sequence => {
+                    let shared = bends.len() / 2;
+                    let (a, b) = (path[shared], path[shared + 1]);
+                    let (dx, dy) = (to.0 - (a.0 + b.0) / 2., to.1 - (a.1 + b.1) / 2.);
+                    bends.iter().map(|p| (p.0 + dx, p.1 + dy)).collect()
+                }
                 _ => vec![to],
             };
             return Some(edge);
@@ -2323,7 +2343,15 @@ impl DiagramSession {
         if edit(&mut session).is_err() {
             return Vec::new();
         }
-        let next = &session.pages[0];
+        now.changed_routes(&session.pages[0])
+    }
+}
+
+impl DiagramPage {
+    /// The connectors of `next`, this page after an edit, that are not where
+    /// they were.
+    pub fn changed_routes(&self, next: &DiagramPage) -> Vec<Route> {
+        let now = self;
         let before: HashMap<u64, &DiagramNode> = now.nodes.iter().map(|n| (n.id, n)).collect();
         let moved: HashSet<u64> = next
             .nodes

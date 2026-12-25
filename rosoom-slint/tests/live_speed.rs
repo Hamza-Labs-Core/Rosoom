@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MPL-2.0
+//! How long a frame takes while something is dragged in a drawing of 2,000
+//! shapes and 1,960 connectors. CI prints it in the summary of the run.
+use rosoom_slint::{EditorWindow, Gesture, editor, finish_painting};
+use slint::{ComponentHandle, Model, PhysicalSize};
+use std::fmt::Write;
+use std::time::Instant;
+
+fn drawing() -> String {
+    let mut xml = String::from(
+        r#"<mxGraphModel pageWidth="5000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
+    );
+    for i in 0..2000 {
+        let (x, y) = (i % 50 * 98 + 10, i / 50 * 98 + 10);
+        let _ = write!(
+            xml,
+            r#"<mxCell id="s{i}" value="Box" style="rounded=0;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="70" height="50" as="geometry"/></mxCell>"#
+        );
+    }
+    for i in (0..2000).filter(|i| i % 50 != 49) {
+        let _ = write!(
+            xml,
+            r#"<mxCell id="e{i}" style="edgeStyle=orthogonalEdgeStyle;rosoomRoute=0;" edge="1" parent="1" source="s{i}" target="s{}"><mxGeometry relative="1" as="geometry"/></mxCell>"#,
+            i + 1
+        );
+    }
+    // On top of them the one whose end is dragged, across half of the page.
+    xml.push_str(r#"<mxCell id="m" style="curved=1;strokeWidth=3;jumpStyle=arc;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="90" y="680" as="sourcePoint"/><mxPoint x="2540" y="1660" as="targetPoint"/><Array as="points"><mxPoint x="1070" y="1562"/></Array></mxGeometry></mxCell>"#);
+    xml.push_str("</root></mxGraphModel>");
+    xml
+}
+
+/// The first frame and the middle one of twenty more, in milliseconds.
+fn frames(ui: &EditorWindow, from: (f32, f32), to: (f32, f32)) -> [f64; 2] {
+    ui.invoke_pointer(Gesture::Down, from.0, from.1, false);
+    let mut times: Vec<f64> = (1..=21)
+        .map(|i| {
+            // The first step is far enough to be a drag and not a click.
+            let t = (i + 2) as f32 / 23.;
+            let (x, y) = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+            let start = Instant::now();
+            ui.invoke_pointer(Gesture::Drag, x, y, false);
+            ui.invoke_follow_ready();
+            let time = start.elapsed().as_secs_f64() * 1e3;
+            assert!(ui.get_live_tiles().row_count() > 0, "drawn as it will be");
+            time
+        })
+        .collect();
+    ui.invoke_command(rosoom_slint::Command::Cancel);
+    assert_eq!(ui.get_live_tiles().row_count(), 0);
+    let first = times.remove(0);
+    times.sort_by(f64::total_cmp);
+    [first, times[10]]
+}
+
+#[test]
+#[ignore = "measures time; CI runs it alone"]
+fn a_drag_keeps_up_with_the_pointer_in_a_large_drawing() {
+    i_slint_backend_testing::init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("large.drawio");
+    std::fs::write(&file, drawing()).unwrap();
+    println!("live | Window | Page | Dragged | First frame | Next frames |");
+    println!("live |---|---|---|---|---|");
+    let mut slow = Vec::new();
+    for (w, h) in [(1440, 900), (3840, 2160)] {
+        for dark in [false, true] {
+            let ui = editor(Some(&file)).unwrap();
+            ui.window().set_size(PhysicalSize::new(w, h));
+            ui.show().unwrap();
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            finish_painting(&ui);
+            for what in ["end of a long connector", "shape with two connectors"] {
+                let (from, to) = if what.starts_with("end") {
+                    // The line can be picked where no shape is.
+                    let place = (2540., 1660.);
+                    ui.invoke_pointer(Gesture::Down, place.0, place.1, false);
+                    ui.invoke_pointer(Gesture::Up, place.0, place.1, false);
+                    assert!(ui.get_selection().edge, "the long connector is selected");
+                    (place, (2840., 1860.))
+                } else {
+                    ((1025., 1015.), (1090., 1090.))
+                };
+                let [first, next] = frames(&ui, from, to);
+                let page = if dark { "dark" } else { "light" };
+                println!("live | {w} x {h} | {page} | {what} | {first:.1} ms | {next:.1} ms |");
+                if next > 50. {
+                    slow.push(format!("{w} x {h} {page} {what}: {next:.1} ms"));
+                }
+            }
+        }
+    }
+    assert!(slow.is_empty(), "too slow: {slow:?}");
+}

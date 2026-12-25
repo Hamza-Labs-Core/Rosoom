@@ -1111,6 +1111,43 @@ impl DiagramSession {
         }
     }
 
+    /// A copy for trying an edit on one page. Of the other pages it has only
+    /// the names and sizes, so that it is quick to make in a large document.
+    pub fn trial_copy(&self, page: usize) -> Self {
+        let pages = self.pages.iter().enumerate().map(|(i, p)| {
+            if i == page {
+                return p.clone();
+            }
+            DiagramPage {
+                origin: Default::default(),
+                background: None,
+                name: p.name.clone(),
+                width: p.width,
+                height: p.height,
+                nodes: Vec::new(),
+                edges: Vec::new(),
+                layers: p.layers.clone(),
+                data: None,
+            }
+        });
+        Self {
+            pages: pages.collect(),
+            around: self.around.clone(),
+            vars: self.vars.clone(),
+            shown: self.shown.clone(),
+            next_id: self.next_id,
+            revision: self.revision,
+            next_revision: self.next_revision,
+            saved_revision: self.saved_revision,
+            import_simplified: self.import_simplified,
+            undo_stack: VecDeque::new(),
+            redo_stack: VecDeque::new(),
+            history_bytes: 0,
+            look: self.look.clone(),
+            defaults: self.defaults.clone(),
+        }
+    }
+
     /// A new document made from a template has no saved revision.
     pub fn mark_unsaved(&mut self) {
         self.saved_revision = u64::MAX;

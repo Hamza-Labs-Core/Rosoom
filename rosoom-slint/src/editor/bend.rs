@@ -394,6 +394,10 @@ impl Editor {
 
     /// Show where the connectors go while a shape is dragged to `b`.
     pub(super) fn follow(&mut self, ui: &EditorWindow, drag: &Drag, b: Box2) {
+        // The drawing itself shows them.
+        if self.live.is_on() {
+            return;
+        }
         if self.cursor.duplicate || !self.active().has_followers(&self.cursor.nodes) {
             return;
         }
@@ -420,7 +424,7 @@ impl Editor {
         self.session.trial(self.page, edit)
     }
 
-    fn show_routes(ui: &EditorWindow, routes: &[Route]) {
+    pub(super) fn show_routes(ui: &EditorWindow, routes: &[Route]) {
         ui.set_label_boxes(Default::default());
         let lines: Vec<_> = routes.iter().map(|r| r.points.as_slice()).collect();
         connect::show_route(ui, &lines);

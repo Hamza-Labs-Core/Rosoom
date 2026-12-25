@@ -4,7 +4,7 @@ use rosoom_core::{
     Box2,
     edit::{DiagramSession, Port},
 };
-use rosoom_slint::{Command, EditorWindow, Field, editor};
+use rosoom_slint::{Command, EditorWindow, Field, editor, finish_painting};
 use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString,
     platform::{Key, PointerEventButton, WindowEvent},
@@ -610,6 +610,12 @@ fn lines_follow_a_shape_while_it_is_dragged() {
     h.hover(670., 510.);
     let shown = h.route();
     assert!(shown.len() >= 2, "the line shows on the way");
+    // The next frame draws the page itself with that line, and no mark on it.
+    finish_painting(&h.0);
+    assert!(h.0.get_live_tiles().row_count() > 0);
+    assert_eq!(h.route(), shown);
+    assert_eq!(h.0.get_route_line().commands, "");
+    assert_eq!(h.0.get_drag_art().size().width, 0);
     h.release(670., 510.);
     assert!(h.route().is_empty());
     h.click(445., 290.);
@@ -621,6 +627,53 @@ fn lines_follow_a_shape_while_it_is_dragged() {
         h.click(middle.0, middle.1);
     }
     assert_eq!(h.route(), shown, "and is the line drawn");
+}
+
+#[test]
+fn a_drag_that_is_given_up_leaves_the_drawing_as_it_was() {
+    let h = Hand::joined(Command::RouteCurved);
+    let before = h.saved();
+    let tiles = h.0.get_tiles();
+    let undo = h.0.get_can_undo();
+    let end = h.0.get_link_ends().iter().last().unwrap();
+    h.press(end.x, end.y);
+    h.hover(500., 450.);
+    h.hover(520., 480.);
+    assert_eq!(h.0.get_live_tiles().row_count(), 0);
+    assert_ne!(
+        h.0.get_route_line().commands,
+        "",
+        "a mark until it is drawn"
+    );
+    finish_painting(&h.0);
+    assert!(h.0.get_live_tiles().row_count() > 0);
+    assert_eq!(h.0.get_route_line().commands, "");
+    assert!(h.route().len() > 2);
+    // The page at rest is still there and nothing has been changed yet.
+    assert_eq!(h.saved().pages()[0].edges, before.pages()[0].edges);
+    assert_eq!(h.0.get_can_undo(), undo);
+    h.key(Key::Escape);
+    assert_eq!(h.0.get_live_tiles().row_count(), 0);
+    assert_eq!(h.0.get_tiles(), tiles);
+    h.release(520., 480.);
+    assert_eq!(h.saved().pages()[0].edges, before.pages()[0].edges);
+}
+
+#[test]
+fn a_connector_drawn_with_two_clicks_shows_as_it_will_be() {
+    let h = Hand::with_two();
+    h.0.invoke_command(Command::Connect);
+    h.click(A_EAST.0, A_EAST.1);
+    h.hover(450., 420.);
+    finish_painting(&h.0);
+    let shown = h.route();
+    assert!(shown.len() >= 2);
+    assert!(h.0.get_live_tiles().row_count() > 0);
+    assert_eq!(h.0.get_route_line().commands, "");
+    assert_eq!(h.0.get_edges(), 0, "not before the second click");
+    h.click(450., 420.);
+    assert_eq!(h.0.get_live_tiles().row_count(), 0);
+    assert_eq!(h.0.get_edges(), 1);
 }
 
 #[test]

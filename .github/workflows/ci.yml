@@ -103,6 +103,12 @@ jobs:
         env:
           ROSOOM_PRINT_OUT: ${{ runner.temp }}/print
           ROSOOM_DRAG_OUT: ${{ runner.temp }}/drag
+      - name: Drag connectors in a drawing of 2,000 shapes
+        if: runner.os == 'Linux' && !cancelled() && steps.build.outcome == 'success'
+        run: |
+          set -o pipefail
+          cargo test --release --locked -j 4 -p rosoom-slint --test live_speed -- --ignored --nocapture | tee "$RUNNER_TEMP/live.txt"
+          sed -n 's/^live //p' "$RUNNER_TEMP/live.txt" | tee -a "$GITHUB_STEP_SUMMARY"
       # What a connector looks like during a drag and after it.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: runner.os == 'Linux' && !cancelled() && steps.build.outcome == 'success'

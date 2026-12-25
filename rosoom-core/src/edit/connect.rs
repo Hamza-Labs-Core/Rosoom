@@ -624,6 +624,23 @@ fn toward_box(a: Box2, b: Box2) -> Point {
 /// How long the loop of a message to the same lifeline is.
 const SELF_CALL: f32 = 30.;
 
+/// Where lines can meet the shape: a lifeline has a line only.
+fn message_reach(s: &Site) -> Box2 {
+    let r = s.around();
+    match s.border {
+        Border::Lifeline { head, foot } => {
+            Box2::new(r.center().0, r.y + head, 0., (r.h - head - foot).max(0.))
+        }
+        _ => r,
+    }
+}
+
+/// Is a message between these a loop at the side of one lifeline?
+pub(crate) fn on_one_line(a: &Site, b: &Site) -> bool {
+    let (ra, rb) = (message_reach(a), message_reach(b));
+    ra.x <= rb.x + rb.w && rb.x <= ra.x + ra.w
+}
+
 /// The bends of a message in a sequence diagram, as draw.io finds them: level
 /// between two lifelines, and a loop at the side when both ends are on the
 /// same one. `fixed` has the ends that stay on one place.
@@ -638,18 +655,8 @@ pub(crate) fn message_bends(
     if bends.len() > 2 {
         return bends.to_vec();
     }
-    // Where lines can meet the shape: a lifeline has a line only.
-    let reach = |s: &Site| {
-        let r = s.around();
-        match s.border {
-            Border::Lifeline { head, foot } => {
-                Box2::new(r.center().0, r.y + head, 0., (r.h - head - foot).max(0.))
-            }
-            _ => r,
-        }
-    };
-    let (ra, rb) = (reach(a), reach(b));
-    if ra.x <= rb.x + rb.w && rb.x <= ra.x + ra.w {
+    let (ra, rb) = (message_reach(a), message_reach(b));
+    if on_one_line(a, b) {
         let first = bends.first();
         let from = fixed[0].or(first.copied()).map_or(a.b.center().1, |p| p.1);
         let to = fixed[1]
