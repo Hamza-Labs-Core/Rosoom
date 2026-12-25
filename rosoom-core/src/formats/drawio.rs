@@ -318,6 +318,7 @@ fn caption_with_default_size(
     if let Some(Item::Text(t)) = p.items.last_mut() {
         t.runs = runs;
         t.color = sheet::INK;
+        t.plain_ink = st.get("fontColor").and_then(|v| color(v)).is_none();
         let angle = apply_style(t, st);
         let (x, y) = t.bounds.center();
         let sections = (st.get("html") == Some(&"1"))
@@ -427,7 +428,7 @@ fn hang_style(st: &Style) -> String {
 /// The size and ink of a further label of a connector that names none.
 pub(crate) fn label_defaults(source: &str, sleek: bool) -> (f32, Color) {
     if sleek {
-        (14., INK)
+        (14., sheet::INK)
     } else if source.split(';').any(|v| v == "edgeLabel") {
         (sheet::LINE_TEXT, sheet::INK)
     } else {
@@ -838,14 +839,8 @@ fn edge_label(
     for item in &mut p.items[before_len..] {
         if let Item::Text(t) = item {
             t.no_wrap |= !wrap;
-            if stroke.sleek {
-                if t.font.is_empty() {
-                    t.font = "Alexandria".into();
-                }
-                // Rosoom's own lines have always left their ink out.
-                if st.get("fontColor").and_then(|v| color(v)).is_none() {
-                    t.color[..3].copy_from_slice(&INK[..3]);
-                }
+            if stroke.sleek && t.font.is_empty() {
+                t.font = "Alexandria".into();
             }
         }
     }
@@ -1952,6 +1947,7 @@ fn model(
             p.items.push(Item::Connector { points, stroke });
         }
     }
+    crate::plain_ink::settle(&mut p);
     push_page(d, p)?;
     Ok(())
 }
@@ -2576,6 +2572,7 @@ fn editable_groups(
                 font_size: number("fontSize", sheet::SHAPE_TEXT)?,
                 font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
                 text_color: paint("fontColor", "textOpacity", sheet::INK),
+                plain_ink: st.get("fontColor").and_then(|v| color(v)).is_none(),
                 locked: false,
                 state,
                 group: key == "group",
@@ -2755,23 +2752,20 @@ fn editable_groups(
                     }
                 }
             }
-            // Rosoom's own lines have always left their ink and size out.
-            let ink = st.get("fontColor").and_then(|v| color(v));
-            let ink = ink.or((!is_sleek).then_some(sheet::INK));
-            let label_color = ink.map(|mut c| {
-                let op = st
-                    .get("textOpacity")
-                    .or_else(|| st.get("opacity"))
-                    .and_then(|v| num(v).ok());
-                if let Some(pct) = op {
-                    c[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
-                }
-                c
-            });
+            let named = st.get("fontColor").and_then(|v| color(v));
+            let mut label_color = named.unwrap_or(sheet::INK);
+            if let Some(pct) = st
+                .get("textOpacity")
+                .or_else(|| st.get("opacity"))
+                .and_then(|v| num(v).ok())
+            {
+                label_color[3] = (pct.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+            }
             let font_size = st
                 .get("fontSize")
                 .and_then(|v| num(v).ok())
                 .filter(|v| v.is_finite() && *v > 0.0 && *v <= 256.0)
+                // Rosoom's own lines have always left their size out.
                 .or((!is_sleek).then_some(sheet::LINE_TEXT));
             let raw = field(c, "style").unwrap_or_default();
             let fixes = ["Dx=", "Dy=", "Perimeter="].iter().any(|k| raw.contains(k));
@@ -2820,8 +2814,9 @@ fn editable_groups(
                 hang: hang_style(&st),
                 labels: Vec::new(),
                 rtl: direction(&st),
-                label_color,
-                label_color_explicit: label_color.is_some(),
+                label_color: Some(label_color),
+                label_color_explicit: true,
+                plain_ink: named.is_none(),
                 font_size,
                 font_family: st.get("fontFamily").copied().unwrap_or_default().into(),
                 font_style: st

@@ -16,6 +16,7 @@ pub mod panel;
 pub mod photo;
 pub mod picture;
 mod placeholders;
+mod plain_ink;
 mod preserve;
 pub mod recovery;
 mod sections;
@@ -288,6 +289,8 @@ pub struct TextBox {
     /// Where paragraphs stand or are read in another way than `align` and `rtl`
     /// say, in the order of the text. Each one goes on to the next.
     pub paragraphs: Vec<Paragraph>,
+    /// The file names no colour for it. Lowering a page settles this.
+    pub plain_ink: bool,
 }
 /// How the lines of a part of a label stand, from the byte `start` on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -316,6 +319,7 @@ impl Default for TextBox {
             color: INK,
             rtl: None,
             paragraphs: vec![],
+            plain_ink: false,
         }
     }
 }

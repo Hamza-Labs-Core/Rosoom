@@ -730,6 +730,8 @@ pub struct DiagramNode {
     pub font_size: f32,
     pub font_family: String,
     pub text_color: Color,
+    /// The file names no colour for its letters.
+    pub(crate) plain_ink: bool,
     /// It is locked, or in something that is.
     pub locked: bool,
     pub state: CellState,
@@ -829,12 +831,14 @@ pub struct DiagramEdge {
     /// Explicit draw.io `rounded` key (`None` = omitted -> rounded bends matching draw.io default,
     /// `Some(false)` = explicit `rounded=0` square bends, `Some(true)` = explicit `rounded=1`).
     pub rounded: Option<bool>,
-    /// Label ink (`None` = Rosoom's own `INK`, not the line color). A line from draw.io
+    /// Label ink (`None` = Rosoom's own `INK`, not the line color). A line in a file
     /// that names no ink gets draw.io's black.
     pub label_color: Option<Color>,
     /// True when `label_color` came explicitly from `fontColor=` in a loaded file (so recoloring
     /// the stroke alone does not overwrite the file's explicit label ink).
     pub label_color_explicit: bool,
+    /// The file names no colour for its label.
+    pub(crate) plain_ink: bool,
     /// Explicit label font size from `fontSize=` (`None` = 14 px for sleek edges, 12 px otherwise).
     /// A line from draw.io that names no size gets draw.io's 11 px.
     pub font_size: Option<f32>,
@@ -1507,12 +1511,14 @@ impl DiagramSession {
             }
             n.stroke = palette.border;
             n.text_color = palette.text;
+            n.plain_ink = false;
         }
         for edge in &mut p.edges {
             if p.layers[edge.layer].editable() && !edge.locked {
                 edge.stroke.color = palette.border;
                 edge.label_color = Some(palette.text);
                 edge.label_color_explicit = true;
+                edge.plain_ink = false;
             }
         }
         Ok(())
@@ -2625,7 +2631,9 @@ impl DiagramSession {
             })
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         self.checkpoint();
-        self.pages[page].nodes[index].text_color = ink;
+        let node = &mut self.pages[page].nodes[index];
+        node.text_color = ink;
+        node.plain_ink = false;
         Ok(())
     }
 
@@ -3282,6 +3290,7 @@ impl DiagramPage {
                 });
             }
         }
+        crate::plain_ink::settle(&mut page);
         Ok(page)
     }
 }
@@ -3637,6 +3646,7 @@ fn resolve_as_seen(
             });
             let text = TextBox {
                 color: text_color,
+                plain_ink: edge.plain_ink(),
                 ..hung
             };
             captions.push(Caption {
@@ -4057,6 +4067,7 @@ impl DiagramNode {
             font_size: 15.0,
             font_family: "Alexandria".into(),
             text_color: INK,
+            plain_ink: false,
             locked: false,
             state: CellState::default(),
             group: false,
@@ -4071,6 +4082,12 @@ impl DiagramNode {
             subtitle_color: None,
             data: None,
         }
+    }
+
+    /// The file names no colour for its letters, and they have been given none
+    /// since. They are draw.io's black, or white where the page is dark.
+    pub(crate) fn plain_ink(&self) -> bool {
+        self.plain_ink && self.text_color[..3] == crate::plain_ink::BLACK[..3]
     }
 
     /// Is the label too long for its words to be changed?
@@ -4125,6 +4142,7 @@ impl DiagramNode {
             text: name,
             font: self.font_family.clone(),
             color: self.text_color,
+            plain_ink: self.plain_ink(),
             size: self.font_size,
             rtl: Some(false),
             ..Default::default()
@@ -4175,6 +4193,7 @@ impl DiagramNode {
                     (_, Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
                     _ => self.text_color,
                 },
+                plain_ink: self.plain_ink() && self.subtitle_color.is_none(),
                 rtl: self.rtl,
                 eastern_digits: false,
                 ..Default::default()
@@ -4210,6 +4229,7 @@ impl DiagramNode {
             runs: self.runs.to_vec(),
             size: self.font_size,
             color: self.text_color,
+            plain_ink: self.plain_ink(),
             rtl: self.rtl,
             ..TextBox::default()
         };

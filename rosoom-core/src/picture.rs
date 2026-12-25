@@ -30,7 +30,7 @@ fn luminance([r, g, b, _]: Color) -> f64 {
 }
 const WHITE: Color = [255; 4];
 const GRAPHITE: Color = [27, 30, 37, 255];
-fn over(c: Color, bg: Color) -> Color {
+pub(crate) fn over(c: Color, bg: Color) -> Color {
     let alpha = u32::from(c[3]);
     let mut out = WHITE;
     for i in 0..3 {
@@ -213,6 +213,61 @@ fn edge_ink(source: Color, papers: [Color; 2], surfaces: &[Color]) -> Color {
     }
     best
 }
+/// Letters without a colour in the file are as on the screen, where the page of
+/// the file is dark itself.
+fn settle_plain(page: &DiagramPage, p: &mut DiagramPage, paper: Color) {
+    use crate::plain_ink::{BLACK, ink_on};
+    let hidden = page.hidden();
+    // What is painted at a place by the first shapes of the page.
+    let under = |count: usize, at: (f32, f32)| {
+        let shown = page.nodes[..count]
+            .iter()
+            .filter(|n| !hidden.contains(&n.id) && n.cloud_style.is_none());
+        shown.fold(paper, |paper, n| {
+            let (x, y) = crate::edit::rotate_point(at, n.bounds.center(), -n.rotation_deg);
+            let fill = n.fill_at(x, y).filter(|_| n.bounds.contains(x, y));
+            fill.map_or(paper, |fill| over(fill, paper))
+        })
+    };
+    for (i, n) in p.nodes.iter_mut().enumerate() {
+        if n.plain_ink() && !hidden.contains(&n.id) {
+            n.text_color = ink_on(n.text_color, under(i + 1, n.caption_bounds().center()));
+        }
+    }
+    let plain = |e: &crate::edit::DiagramEdge| {
+        e.plain_ink() || e.labels.iter().any(|label| label.plain_ink())
+    };
+    if !page.edges.iter().any(plain) {
+        return;
+    }
+    let mut places = std::collections::HashMap::new();
+    for line in crate::edit::resolve_page_connectors(page) {
+        for caption in line.labels {
+            let at = caption.text.bounds.center();
+            places.insert((line.edge, caption.label), at);
+        }
+    }
+    for e in &mut p.edges {
+        let at = |label| {
+            let at = places.get(&(Some(e.id), label))?;
+            Some(under(page.nodes.len(), *at))
+        };
+        let own = at(None).filter(|_| e.plain_ink());
+        let further: Vec<_> = e
+            .labels
+            .iter()
+            .map(|l| at(Some(l.id)).filter(|_| l.plain_ink()))
+            .collect();
+        if let (Some(under), Some(ink)) = (own, &mut e.label_color) {
+            *ink = ink_on(*ink, under);
+        }
+        for (label, under) in e.labels.iter_mut().zip(further) {
+            if let Some(under) = under {
+                *label = label.inked(ink_on(BLACK, under));
+            }
+        }
+    }
+}
 impl PictureOptions {
     pub fn background(self, page: &DiagramPage) -> Option<Color> {
         page.background_color()
@@ -231,6 +286,10 @@ impl PictureOptions {
     pub fn prepare(self, page: &DiagramPage) -> DiagramPage {
         let mut p = page.clone();
         let papers = self.papers(page);
+        let own = crate::plain_ink::dark_paper(page.background_color());
+        if let Some(paper) = own {
+            settle_plain(page, &mut p, paper);
+        }
         if self.target == Background::White {
             return p;
         }
@@ -265,7 +324,7 @@ impl PictureOptions {
                 n.stroke = legible(n.stroke, bg);
             }
         }
-        for e in &mut p.edges {
+        for (e, before) in p.edges.iter_mut().zip(&page.edges) {
             if e.hidden(&hidden) || page.layers[e.layer].hidden {
                 continue;
             }
@@ -293,7 +352,13 @@ impl PictureOptions {
             let labels: Vec<_> = e
                 .labels
                 .iter()
-                .map(|l| l.inked(edge_ink(l.ink(e), papers, &surfaces)))
+                .zip(&before.labels)
+                .map(|(l, before)| {
+                    if own.is_some() && before.plain_ink() {
+                        return l.clone();
+                    }
+                    l.inked(edge_ink(l.ink(e), papers, &surfaces))
+                })
                 .collect();
             e.labels = labels;
             let own = e.stroke.color;
@@ -318,7 +383,7 @@ impl PictureOptions {
                     }
                 }
             }
-            if !e.label.trim().is_empty() {
+            if !e.label.trim().is_empty() && !(own.is_some() && before.plain_ink()) {
                 let ink = e.label_color.unwrap_or(crate::INK);
                 e.label_color = Some(edge_ink(ink, papers, &surfaces));
             }

@@ -146,9 +146,11 @@ impl EdgeLabel {
         if !edge.font_family.is_empty() {
             style.push_str(&format!("fontFamily={};", edge.font_family));
         }
-        // draw.io writes an unnamed ink in black, so name the one shown here.
-        let [r, g, b, _] = edge.label_color.unwrap_or(INK);
-        style.push_str(&format!("fontColor=#{r:02X}{g:02X}{b:02X};"));
+        // draw.io writes an unnamed ink in black, so name any other one.
+        if !edge.plain_ink() {
+            let [r, g, b, _] = edge.label_color.unwrap_or(INK);
+            style.push_str(&format!("fontColor=#{r:02X}{g:02X}{b:02X};"));
+        }
         if edge.font_style != 0 {
             style.push_str(&format!("fontStyle={};", edge.font_style));
         }
@@ -172,6 +174,13 @@ impl EdgeLabel {
             Some("ltr") => Some(false),
             _ => None,
         }
+    }
+
+    /// The file names no colour for its letters.
+    pub(crate) fn plain_ink(&self) -> bool {
+        style_value(&self.style, "fontColor")
+            .and_then(crate::formats::color)
+            .is_none()
     }
 
     /// The colour of its letters.
@@ -205,6 +214,7 @@ impl EdgeLabel {
             size,
             font: edge.label_font(),
             color: ink,
+            plain_ink: self.plain_ink(),
             ..TextBox::default()
         };
         let mut look = text.clone();
@@ -315,6 +325,13 @@ pub struct LabelSpot {
 }
 
 impl DiagramEdge {
+    /// The file names no colour for its own label, and it has been given none
+    /// since. It is draw.io's black, or white where the page is dark.
+    pub(crate) fn plain_ink(&self) -> bool {
+        let black = |c: crate::Color| c[..3] == crate::plain_ink::BLACK[..3];
+        self.plain_ink && self.label_color.is_some_and(black)
+    }
+
     pub(crate) fn label_size(&self) -> f32 {
         self.font_size
             .unwrap_or(if self.sleek { 14.0 } else { 12.0 })
