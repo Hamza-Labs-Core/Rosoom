@@ -1667,6 +1667,8 @@ export component EditorWindow inherits Window {
     private property <length> end-size: inspector-shown ? 220px : 0px;
     private property <bool> page-tab;
     in-out property <int> picture-background;
+    /// Of a PNG: as the drawing, 4K or 8K.
+    in-out property <int> picture-size;
     in-out property <bool> cloud-open;
     // A shape or an icon that is dragged from a pane onto the drawing. Rust makes
     // it, shows where it lands and puts it there.
@@ -3887,7 +3889,7 @@ export component EditorWindow inherits Window {
                 background: Tokens.scrim;
                 TouchArea {}
                 Rectangle {
-                    width: 480px; height: root.exporting ? 242px : 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+                    width: 480px; height: root.exporting ? 284px : 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
                     background: Tokens.popover; border-color: Tokens.border-control; border-width: 1px; border-radius: 10px;
                     VerticalLayout {
                         padding: 16px; spacing: 10px;
@@ -3918,6 +3920,14 @@ export component EditorWindow inherits Window {
                                 label:title; active:root.picture-background == i; ghost:!self.active;
                                 hint:(root.rtl ? "خلفية الصورة · " : "Picture background · ") + title;
                                 clicked => {root.picture-background = i;}
+                            }
+                        }
+                        if root.exporting: FlexboxLayout {
+                            height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            for title[i] in root.rtl ? ["PNG بحجم الرسم","PNG بدقة 4K","PNG بدقة 8K"] : ["PNG as drawn","PNG in 4K","PNG in 8K"]: Tool {
+                                label:title; active:root.picture-size == i; ghost:!self.active;
+                                hint:(root.rtl ? "حجم الصورة · " : "Picture size · ") + (i == 0 ? title : i == 1 ? (root.rtl ? "3840 بكسل للضلع الأطول" : "3840 pixels on the longest side") : (root.rtl ? "7680 بكسل للضلع الأطول" : "7680 pixels on the longest side"));
+                                clicked => {root.picture-size = i;}
                             }
                         }
                         Text {

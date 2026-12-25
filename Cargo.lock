@@ -4388,6 +4388,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "nosos-text",
+ "png",
  "resvg",
  "rosoom-core",
  "roxmltree",

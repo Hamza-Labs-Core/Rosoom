@@ -1001,7 +1001,7 @@ pub fn place_edge_label_indexed(
             short: false,
         };
     }
-    let arc = flatten_connector(points, stroke.curve);
+    let arc = flatten_connector(points, stroke.curve, 1);
     let total = arc.total_len();
     if total <= 1e-3 {
         return PlacedLabel {
@@ -1452,10 +1452,11 @@ impl ArcCurve {
 
 /// The line as it is drawn, with curves and rounded corners as short segments.
 pub fn drawn_points(points: &[(f32, f32)], curve: ConnectorCurve) -> Vec<(f32, f32)> {
-    flatten_connector(points, curve).pts
+    flatten_connector(points, curve, 1).pts
 }
 
-fn flatten_connector(points: &[(f32, f32)], curve: ConnectorCurve) -> ArcCurve {
+/// `detail` is how many times the usual number of steps a curve gets.
+fn flatten_connector(points: &[(f32, f32)], curve: ConnectorCurve, detail: usize) -> ArcCurve {
     match curve {
         ConnectorCurve::SmoothCubic if points.len() == 4 => {
             let (p0, p1, p2, p3) = (points[0], points[1], points[2], points[3]);
@@ -1463,7 +1464,7 @@ fn flatten_connector(points: &[(f32, f32)], curve: ConnectorCurve) -> ArcCurve {
                 + (p1.0 - p0.0).hypot(p1.1 - p0.1)
                 + (p2.0 - p1.0).hypot(p2.1 - p1.1)
                 + (p3.0 - p2.0).hypot(p3.1 - p2.1);
-            let steps = ((chord * 0.5).ceil() as usize).clamp(32, 256);
+            let steps = ((chord * 0.5).ceil() as usize).clamp(32, 256) * detail;
             let mut pts = Vec::with_capacity(steps + 1);
             let mut ts = Vec::with_capacity(steps + 1);
             for i in 0..=steps {
@@ -1478,7 +1479,7 @@ fn flatten_connector(points: &[(f32, f32)], curve: ConnectorCurve) -> ArcCurve {
             let eval_quad =
                 |a: (f32, f32), c: (f32, f32), b: (f32, f32), out: &mut Vec<(f32, f32)>| {
                     let len = (c.0 - a.0).hypot(c.1 - a.1) + (b.0 - c.0).hypot(b.1 - c.1);
-                    let steps = ((len * 0.5).ceil() as usize).clamp(12, 96);
+                    let steps = ((len * 0.5).ceil() as usize).clamp(12, 96) * detail;
                     for j in 1..=steps {
                         let t = j as f32 / steps as f32;
                         let u = 1.0 - t;
@@ -1524,7 +1525,7 @@ fn flatten_connector(points: &[(f32, f32)], curve: ConnectorCurve) -> ArcCurve {
                         curr.1 + (next.1 - curr.1) / l2 * d,
                     );
                     pts.push(before);
-                    let steps = ((d * 1.2).ceil() as usize).clamp(8, 24);
+                    let steps = ((d * 1.2).ceil() as usize).clamp(8, 24) * detail;
                     for j in 1..=steps {
                         let t = j as f32 / steps as f32;
                         let u = 1.0 - t;
@@ -2380,7 +2381,27 @@ pub fn build_connector_clipped(
     stroke: &Stroke,
     clip: Option<Box2>,
 ) -> Result<BuiltConnector> {
-    build_geometry(points, stroke, clip, false)
+    build_geometry(points, stroke, clip, false, 1)
+}
+
+/// How many times the usual number of steps a curve needs, so that none of
+/// them can be seen when a page unit takes this many pixels.
+pub fn curve_detail(scale: f32) -> usize {
+    match scale {
+        s if s > 10. => 4,
+        s if s > 2.5 => 2,
+        _ => 1,
+    }
+}
+
+/// The same with the steps of [`curve_detail`].
+pub fn build_connector_detailed(
+    points: &[(f32, f32)],
+    stroke: &Stroke,
+    clip: Option<Box2>,
+    detail: usize,
+) -> Result<BuiltConnector> {
+    build_geometry(points, stroke, clip, false, detail.clamp(1, 4))
 }
 
 pub(crate) fn build_geometry(
@@ -2388,6 +2409,7 @@ pub(crate) fn build_geometry(
     stroke: &Stroke,
     clip: Option<Box2>,
     native_dash: bool,
+    detail: usize,
 ) -> Result<BuiltConnector> {
     ensure!(points.len() >= 2, "connector endpoints");
     let is_curved = matches!(
@@ -2515,7 +2537,7 @@ pub(crate) fn build_geometry(
         });
     }
 
-    let arc = flatten_connector(points, stroke.curve);
+    let arc = flatten_connector(points, stroke.curve, detail);
     let total = arc.total_len();
     if total <= 1e-3 || !total.is_finite() {
         return Ok(BuiltConnector {

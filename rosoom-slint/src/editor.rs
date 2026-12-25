@@ -268,7 +268,9 @@ struct PendingEdit {
 
 // Split only unusually large visible areas. Each render stays within the
 // renderer’s 8 Mi-pixel budget, regardless of the document size or zoom.
-const MAX_VIEW_PIXELS: i64 = 32 * 1024 * 1024;
+// All of them together take at most 192 MiB. An 8K screen needs 127 MiB, and
+// the rest is for what lies just outside it, which a small move brings in.
+const MAX_VIEW_PIXELS: i64 = 48 * 1024 * 1024;
 struct Pixels {
     left: i32,
     top: i32,
@@ -288,50 +290,69 @@ fn raster_tiles(
     scale: f32,
     crop: &Crop,
     allow_partial: bool,
-    cancel: &dyn Fn() -> bool,
+    cancel: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Vec<Pixels>, bool)> {
     ensure!(
         crop.w > 0 && crop.h > 0 && i64::from(crop.w) * i64::from(crop.h) <= MAX_VIEW_PIXELS,
         "viewport too large"
     );
-    let mut tiles = Vec::new();
-    let mut partial = false;
+    let mut places = Vec::new();
     let width = crop.w.min(8192);
     let height = (8 * 1024 * 1024 / width).min(8192);
     for y in (0..crop.h).step_by(height as usize) {
         for x in (0..crop.w).step_by(width as usize) {
-            let left = crop.left + x;
-            let top = crop.top + y;
             let w = width.min(crop.w - x) as u32;
             let h = height.min(crop.h - y) as u32;
-            let there = rosoom_core::Transform::from_row(
-                scale,
-                0.,
-                0.,
-                scale,
-                -(left as f32),
-                -(top as f32),
-            );
-            let text = &rosoom_render::LocalText;
-            let pixmap = if w < crop.w as u32 || h < crop.h as u32 {
-                // One of several, which have to go on in each other.
-                let frame =
-                    rosoom_render::render_tile(page, w, h, there, text, cancel, allow_partial)?;
-                partial |= frame.partial;
-                frame.pixmap
-            } else if allow_partial {
-                let frame = rosoom_render::render_surface(page, w, h, there, text, cancel, true)?;
-                partial |= frame.partial;
-                frame.pixmap
-            } else {
-                rosoom_render::render_whole(page, w, h, there, text, cancel)?
-            };
-            tiles.push(Pixels {
-                left,
-                top,
-                buffer: SharedPixelBuffer::clone_from_slice(pixmap.data(), w, h),
-            });
+            places.push((crop.left + x, crop.top + y, w, h));
         }
+    }
+    let draw = |(left, top, w, h): (i32, i32, u32, u32)| -> Result<(Pixels, bool)> {
+        let mut partial = false;
+        let there =
+            rosoom_core::Transform::from_row(scale, 0., 0., scale, -(left as f32), -(top as f32));
+        let text = &rosoom_render::LocalText;
+        let pixmap = if w < crop.w as u32 || h < crop.h as u32 {
+            // One of several, which have to go on in each other.
+            let frame = rosoom_render::render_tile(page, w, h, there, text, cancel, allow_partial)?;
+            partial |= frame.partial;
+            frame.pixmap
+        } else if allow_partial {
+            let frame = rosoom_render::render_surface(page, w, h, there, text, cancel, true)?;
+            partial |= frame.partial;
+            frame.pixmap
+        } else {
+            rosoom_render::render_whole(page, w, h, there, text, cancel)?
+        };
+        let pixels = Pixels {
+            left,
+            top,
+            buffer: SharedPixelBuffer::clone_from_slice(pixmap.data(), w, h),
+        };
+        Ok((pixels, partial))
+    };
+    let drawn: Vec<_> = if let [place] = places[..] {
+        vec![draw(place)]
+    } else {
+        // Only a very large screen needs several, and each core draws one.
+        std::thread::scope(|scope| {
+            let draw = &draw;
+            let tasks: Vec<_> = places
+                .into_iter()
+                .map(|place| scope.spawn(move || draw(place)))
+                .collect();
+            let failed = || Err(anyhow::anyhow!("a part of the page could not be drawn"));
+            tasks
+                .into_iter()
+                .map(|task| task.join().unwrap_or_else(|_| failed()))
+                .collect()
+        })
+    };
+    let mut tiles = Vec::with_capacity(drawn.len());
+    let mut partial = false;
+    for tile in drawn {
+        let (pixels, cut) = tile?;
+        tiles.push(pixels);
+        partial |= cut;
     }
     Ok((tiles, partial))
 }
@@ -424,19 +445,19 @@ pub fn finish_painting(ui: &EditorWindow) {
 }
 
 fn with_margin(view: Crop, (width, height): (f32, f32), scale: f32) -> Crop {
-    let dx = view.w / 4;
-    let dy = view.h / 4;
-    let left = (view.left - dx).max(0);
-    let top = (view.top - dy).max(0);
-    let right = (view.left + view.w + dx).min((width * scale).round().max(1.) as i32);
-    let bottom = (view.top + view.h + dy).min((height * scale).round().max(1.) as i32);
-    let w = right - left;
-    let h = bottom - top;
-    if i64::from(w) * i64::from(h) > MAX_VIEW_PIXELS {
-        view
-    } else {
-        Crop { left, top, w, h }
+    // A very large screen gets a smaller margin, so that it still has one.
+    for part in [4, 6, 8, 12, 16, 32] {
+        let (dx, dy) = (view.w / part, view.h / part);
+        let left = (view.left - dx).max(0);
+        let top = (view.top - dy).max(0);
+        let right = (view.left + view.w + dx).min((width * scale).round().max(1.) as i32);
+        let bottom = (view.top + view.h + dy).min((height * scale).round().max(1.) as i32);
+        let (w, h) = (right - left, bottom - top);
+        if i64::from(w) * i64::from(h) <= MAX_VIEW_PIXELS {
+            return Crop { left, top, w, h };
+        }
     }
+    view
 }
 
 struct Editor {
@@ -557,6 +578,19 @@ impl Viewed {
             }
         }
     }
+}
+
+/// The pixels of an exported picture: as many as the drawing has, or 4K or 8K
+/// on the longest side.
+fn picture_size(choice: i32, region: Box2) -> (u32, u32) {
+    let longest = match choice {
+        1 => 3840.,
+        2 => 7680.,
+        _ => return (region.w as u32, region.h as u32),
+    };
+    let scale = longest / region.w.max(region.h);
+    let side = |v: f32| (v * scale).round().max(1.) as u32;
+    (side(region.w), side(region.h))
 }
 
 fn output_extension(path: &Path) -> String {
@@ -1556,7 +1590,12 @@ impl Editor {
         if let Some(look) = dark {
             dark::readable(&mut page, look);
         }
-        let scale = ui.get_raster_scale().min(2048. / (b.w.max(b.h) + 8.));
+        // As sharp as the screen, up to 4096 pixels and what one drawing may have.
+        let (w, h) = (b.w + 8., b.h + 8.);
+        let scale = ui
+            .get_raster_scale()
+            .min(4096. / w.max(h))
+            .min((8_000_000. / (w * h)).sqrt());
         let width = ((b.w + 8.) * scale).ceil() as u32;
         let height = ((b.h + 8.) * scale).ceil() as u32;
         let frame = rosoom_render::render_surface(
@@ -1861,15 +1900,9 @@ impl Editor {
                     write::write_svg_region_with_options(&self.session, self.page, region, options)?
                         .into_bytes()
                 } else {
-                    rosoom_render::picture_region(
-                        &shown,
-                        options,
-                        region,
-                        region.w as u32,
-                        region.h as u32,
-                        &rosoom_render::LocalText,
-                    )?
-                    .encode_png()?
+                    let size = picture_size(ui.get_picture_size(), region);
+                    let text = &rosoom_render::LocalText;
+                    rosoom_render::picture_png(&shown, options, region, size, text)?
                 }
             }
             _ => bail!("unsupported extension"),

@@ -22,28 +22,111 @@ pub fn picture_region(
     h: u32,
     text: &dyn TextEngine,
 ) -> Result<Pixmap> {
-    ensure!(view.w > 0. && view.h > 0., "invalid picture viewport");
-    let mut prepared = options.prepare(page);
-    // Paint the entire cropped viewport once, including the padding.
-    prepared.background = None;
-    let p = prepared.lower_with_frame_ink(Some(options.frame_ink(page)))?;
-    let scale = (w as f32 / view.w).min(h as f32 / view.h);
-    let transform = Transform::from_row(
-        scale,
-        0.,
-        0.,
-        scale,
-        (w as f32 - view.w * scale) / 2. - view.x * scale,
-        (h as f32 - view.h * scale) / 2. - view.y * scale,
+    let ready = Ready::new(page, options, view, w, h)?;
+    ready.part(page, options, (w, h), 0, false, text)
+}
+
+/// The most pixels on a side of a picture: 7680 for 8K, and some room.
+pub const LONGEST_SIDE: u32 = 8192;
+
+/// A page made ready for a picture of it.
+struct Ready {
+    page: Page,
+    transform: Transform,
+}
+
+impl Ready {
+    fn new(
+        page: &DiagramPage,
+        options: PictureOptions,
+        view: Box2,
+        w: u32,
+        h: u32,
+    ) -> Result<Self> {
+        ensure!(view.w > 0. && view.h > 0., "invalid picture viewport");
+        let mut prepared = options.prepare(page);
+        // Paint the entire cropped viewport once, including the padding.
+        prepared.background = None;
+        let p = prepared.lower_with_frame_ink(Some(options.frame_ink(page)))?;
+        let scale = (w as f32 / view.w).min(h as f32 / view.h);
+        let transform = Transform::from_row(
+            scale,
+            0.,
+            0.,
+            scale,
+            (w as f32 - view.w * scale) / 2. - view.x * scale,
+            (h as f32 - view.h * scale) / 2. - view.y * scale,
+        );
+        Ok(Self { page: p, transform })
+    }
+
+    /// The pixels from the row `top` on. With others `beside` it, the lines go
+    /// on from one part into the next: see [`grid`].
+    fn part(
+        &self,
+        page: &DiagramPage,
+        options: PictureOptions,
+        (w, h): (u32, u32),
+        top: u32,
+        beside: bool,
+        text: &dyn TextEngine,
+    ) -> Result<Pixmap> {
+        let canvas = Canvas {
+            background: options.background(page),
+            room: WHOLE,
+            beside,
+        };
+        let mut there = self.transform;
+        if beside {
+            // A place that is exact in every part, however far down it is.
+            let near = |v: f32| (v * 64.).round() / 64.;
+            (there.tx, there.ty) = (near(there.tx), near(there.ty));
+        }
+        let there = there.post_translate(0., -(top as f32));
+        let output = paint_viewport(&self.page, w, h, there, text, &|| false, canvas)?;
+        ensure!(!output.partial, "incomplete picture export");
+        Ok(output.pixmap)
+    }
+}
+
+/// A PNG file of a part of a page, `w` by `h` pixels. It is drawn and written
+/// in strips, so that a picture of any size needs the memory of one strip, at
+/// most 32 MiB and about as much again while it is drawn, and that of the file.
+pub fn picture_png(
+    page: &DiagramPage,
+    options: PictureOptions,
+    view: Box2,
+    (w, h): (u32, u32),
+    text: &dyn TextEngine,
+) -> Result<Vec<u8>> {
+    use std::io::Write;
+    ensure!(
+        (1..=LONGEST_SIDE).contains(&w) && (1..=LONGEST_SIDE).contains(&h),
+        "the picture is too large"
     );
-    let canvas = Canvas {
-        background: options.background(page),
-        room: WHOLE,
-        beside: false,
-    };
-    let output = paint_viewport(&p, w, h, transform, text, &|| false, canvas)?;
-    ensure!(!output.partial, "incomplete picture export");
-    Ok(output.pixmap)
+    let ready = Ready::new(page, options, view, w, h)?;
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    let mut rows = writer.stream_writer()?;
+    let strip = (PIXELS / u64::from(w)) as u32;
+    let mut line = Vec::with_capacity(4 * w as usize);
+    for top in (0..h).step_by(strip as usize) {
+        let part = ready.part(page, options, (w, strip.min(h - top)), top, strip < h, text)?;
+        for row in part.pixels().chunks_exact(w as usize) {
+            line.clear();
+            for pixel in row {
+                let c = pixel.demultiply();
+                line.extend([c.red(), c.green(), c.blue(), c.alpha()]);
+            }
+            rows.write_all(&line)?;
+        }
+    }
+    rows.finish()?;
+    writer.finish()?;
+    Ok(file)
 }
 #[cfg(all(test, feature = "bundled-fonts"))]
 mod tests {
