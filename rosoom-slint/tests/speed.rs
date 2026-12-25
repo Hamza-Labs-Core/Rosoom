@@ -8,7 +8,7 @@ use rosoom_core::{
     write,
 };
 use rosoom_slint::{EditorWindow, Gesture, editor};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use std::time::Instant;
 
 fn best(times: usize, mut run: impl FnMut() -> f64) -> f64 {
@@ -170,9 +170,31 @@ fn with_hatches() -> String {
     format!("<wsDr>{shapes}</wsDr>")
 }
 
-/// Everything selected and dragged on a 4K screen: the first frame, the best of
-/// three more, and what follows the pointer between two frames.
-fn move_all(file: &std::path::Path, dark: bool) -> [f64; 3] {
+/// 1,000 labels, and below them 1,000 light shapes.
+fn with_labels_and_shapes() -> String {
+    let mut xml = String::from(
+        r#"<mxGraphModel pageWidth="5000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
+    );
+    for i in 0..2000 {
+        let (x, y) = (i % 50 * 98 + 10, i / 50 * 98 + 10);
+        let style = if i < 1000 {
+            "text;html=1;"
+        } else {
+            "rounded=0;fillColor=#DAE8FC;"
+        };
+        xml.push_str(&format!(
+            r#"<mxCell id="s{i}" value="Box" style="{style}" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="70" height="50" as="geometry"/></mxCell>"#
+        ));
+    }
+    xml.push_str("</root></mxGraphModel>");
+    xml
+}
+
+/// Everything selected and dragged on a 4K screen, or the upper half over the
+/// lower one: the first frame, the best of the next ones, and the best and the
+/// worst of what follows the pointer between two frames. The worst one makes
+/// the picture at the pointer, if a frame is slow enough to need it.
+fn move_all(file: &std::path::Path, dark: bool, half: bool) -> [f64; 4] {
     let ui = editor(Some(file)).unwrap();
     ui.window().set_size(slint::PhysicalSize::new(3840, 2160));
     ui.show().unwrap();
@@ -180,21 +202,30 @@ fn move_all(file: &std::path::Path, dark: bool) -> [f64; 3] {
         ui.invoke_toggle_theme();
     }
     ui.invoke_refresh_view();
-    ui.invoke_command(rosoom_slint::Command::SelectAll);
+    if half {
+        ui.invoke_pointer(Gesture::Down, 3., 3., false);
+        ui.invoke_pointer(Gesture::Drag, 4990., 1958., false);
+        ui.invoke_pointer(Gesture::Up, 4990., 1958., false);
+        assert_eq!(ui.get_boxes().row_count(), 1000);
+    } else {
+        ui.invoke_command(rosoom_slint::Command::SelectAll);
+    }
     ui.invoke_pointer(Gesture::Down, 1025., 1015., false);
+    let down = if half { 1960. } else { 0. };
     let step = |i: usize| {
         let by = 20. * i as f32;
         let start = Instant::now();
-        ui.invoke_pointer(Gesture::Drag, 1025. + by, 1015. + by, false);
+        ui.invoke_pointer(Gesture::Drag, 1025. + by, 1015. + down + by, false);
         let follows = ms(start);
         ui.invoke_follow_ready();
         [ms(start), follows]
     };
     let [first, _] = step(1);
-    let next: Vec<_> = (2..=4).map(step).collect();
+    let next: Vec<_> = (2..=5).map(step).collect();
     let least = |k: usize| next.iter().map(|t| t[k]).fold(f64::MAX, f64::min);
     ui.invoke_command(rosoom_slint::Command::Cancel);
-    [first, least(0), least(1)]
+    let worst = next.iter().map(|t| t[1]).fold(0., f64::max);
+    [first, least(0), least(1), worst]
 }
 
 #[test]
@@ -214,11 +245,18 @@ fn everyday_actions_in_a_large_drawing() {
         time
     });
     // Only reported. The version before this could not show the drawing itself.
-    for (dark, name) in [(false, "light"), (true, "dark")] {
-        let [first, next, follows] = move_all(&file, dark);
-        println!("speed report-all-4k-{name}-first {first:.3}");
-        println!("speed report-all-4k-{name}-next {next:.3}");
-        println!("speed report-all-4k-{name}-pointer {follows:.3}");
+    let half = dir.join("half.drawio");
+    std::fs::write(&half, with_labels_and_shapes()).unwrap();
+    for (file, dark, name) in [
+        (&file, false, "all-4k-light"),
+        (&file, true, "all-4k-dark"),
+        (&half, true, "labels-over-shapes-4k-dark"),
+    ] {
+        let [first, next, follows, worst] = move_all(file, dark, name.starts_with("labels"));
+        println!("speed report-{name}-first {first:.3}");
+        println!("speed report-{name}-next {next:.3}");
+        println!("speed report-{name}-pointer {follows:.3}");
+        println!("speed report-{name}-pointer-worst {worst:.3}");
     }
     let ui = editor(Some(&file)).unwrap();
     ui.window().set_size(slint::PhysicalSize::new(1440, 900));

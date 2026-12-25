@@ -1637,6 +1637,8 @@ export component EditorWindow inherits Window {
     callback refresh-view();
     callback zoom-ready();
     callback follow-ready();
+    // The picture at the pointer may get other letters now.
+    callback letters-ready();
     in-out property <bool> zoom-preview;
     in property <float> painted-scale: 1;
     private property <float> image-scale: raster-scale / max(0.000001,painted-scale);

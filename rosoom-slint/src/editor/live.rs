@@ -42,6 +42,8 @@ pub(super) struct Live {
     next: Option<Instant>,
     /// The last frame was a slow one.
     slow: bool,
+    /// The letters of the picture at the pointer will be looked at again.
+    pub(super) looks_soon: bool,
 }
 
 impl Live {
@@ -52,8 +54,12 @@ impl Live {
     /// Does the drawing itself show where everything is? Not in the pause after
     /// a slow frame: then marks go on with the pointer, over the last frame.
     pub(super) fn keeps_up(&self) -> bool {
-        let resting = self.slow && self.next.is_some_and(|at| Instant::now() < at);
-        self.is_on() && !resting
+        self.is_on() && !self.is_resting()
+    }
+
+    /// Is this the pause after a slow frame? It can go on into the next drag.
+    pub(super) fn is_resting(&self) -> bool {
+        self.slow && self.next.is_some_and(|at| Instant::now() < at)
     }
 
     /// As after a slow frame, for a long time.
@@ -435,6 +441,95 @@ mod tests {
         solid.map(|p| p.r.max(p.g).max(p.b)).max()
     }
 
+    /// The letters need not wait any more.
+    fn look_now(s: &mut Editor) {
+        s.cursor.stand_in.as_mut().unwrap().wait(false);
+    }
+
+    /// Drag what is held to here.
+    fn drag_to(ui: &EditorWindow, s: &mut Editor, p: Point) {
+        let drag = s.cursor.drag.expect("something is held");
+        s.at = Some(p);
+        let b = s.guided(ui, drag, p);
+        s.follow(ui, &drag, b);
+    }
+
+    #[test]
+    fn a_second_drag_in_the_pause_after_a_slow_frame_has_its_picture_too() {
+        i_slint_backend_testing::init_no_event_loop();
+        let (ui, mut s) = on_dark();
+        s.live.rest();
+        s.pointer(&ui, Gesture::Down, (90., 85.), false).unwrap();
+        assert!(!s.live.is_on() && letters(&ui).is_none());
+        drag_to(&ui, &mut s, (110., 100.));
+        assert!(letters(&ui).is_some_and(|c| c < 100), "at the first move");
+        // Another look of the page asks for other letters, without a wait.
+        s.cursor.stand_in.as_mut().unwrap().wait(true);
+        let dark = ui.get_drag_art();
+        ui.global::<Tokens>().set_dark(false);
+        drag_to(&ui, &mut s, (111., 100.));
+        assert!(ui.get_drag_art() != dark);
+        // It is not kept after letting go.
+        s.pointer(&ui, Gesture::Up, (111., 100.), false).unwrap();
+        s.sync(&ui).unwrap();
+        assert!(s.cursor.stand_in.is_none());
+    }
+
+    #[test]
+    fn many_letters_on_a_dark_page_are_not_drawn_again_at_every_move() {
+        i_slint_backend_testing::init_no_event_loop();
+        let (ui, _) = on_dark();
+        let mut cells = String::new();
+        for i in 0..60 {
+            let (x, y) = (20 + 45 * (i % 10), 20 + 25 * (i / 10));
+            for (kind, value, style, y) in [
+                ("s", "", "fillColor=#DAE8FC;", y + 300),
+                ("t", "Ab", "text;html=1;", y),
+            ] {
+                cells += &format!(
+                    r#"<mxCell id="{kind}{i}" value="{value}" style="{style}" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="40" height="20" as="geometry"/></mxCell>"#
+                );
+            }
+        }
+        let xml = format!(
+            r#"<mxGraphModel pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
+        );
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let mut s = Editor::new(session, None, None, None);
+        s.sync(&ui).unwrap();
+        let texts = s.active().nodes.iter().filter(|n| n.label == "Ab");
+        s.cursor.nodes = texts.map(|n| n.id).collect();
+        assert_eq!(s.cursor.nodes.len(), 60);
+        s.pointer(&ui, Gesture::Down, (30., 30.), false).unwrap();
+        assert_eq!(s.cursor.nodes.len(), 60, "all of them are held");
+        s.live.rest();
+        drag_to(&ui, &mut s, (32., 32.));
+        let count = |s: &Editor| s.cursor.stand_in.as_ref().unwrap().count();
+        assert_eq!(count(&s), (1, 1));
+        let first = ui.get_drag_art();
+        // Over all the others, each move over other ones.
+        s.cursor.stand_in.as_mut().unwrap().wait(true);
+        for i in 0..50 {
+            drag_to(&ui, &mut s, (30. + 7. * i as f32, 330.));
+        }
+        drag_to(&ui, &mut s, (30., 330.));
+        assert_eq!(count(&s), (1, 1), "nothing is looked at or made");
+        assert!(ui.get_drag_art() == first, "the picture still follows");
+        assert!(s.live.looks_soon, "but the last place is not forgotten");
+        // The pointer rests, and the wait is over.
+        look_now(&mut s);
+        s.look_again(&ui);
+        assert_eq!(count(&s), (2, 2));
+        assert!(ui.get_drag_art() != first);
+        assert!(!s.live.looks_soon);
+        s.look_again(&ui);
+        assert_eq!(count(&s), (2, 2), "it is right here");
+        // On, but over the same ones: only a look.
+        look_now(&mut s);
+        drag_to(&ui, &mut s, (31., 331.));
+        assert_eq!(count(&s), (3, 2));
+    }
+
     #[test]
     fn a_shape_without_connectors_follows_in_the_pause_after_a_slow_frame() {
         i_slint_backend_testing::init_no_event_loop();
@@ -464,6 +559,7 @@ mod tests {
             to(&mut s, (130., 115.));
             assert!(ui.get_drag_art() == first, "made once");
             // Out on the dark page, still in the same pause.
+            look_now(&mut s);
             to(&mut s, (560., 450.));
             let light = letters(&ui).expect("the picture follows");
             assert!(light > 180, "light letters on the dark page: {light}");
@@ -493,6 +589,8 @@ mod tests {
         s.aim(&ui, (540., 430.)).unwrap();
         assert!(letters(&ui).is_some_and(|c| c > 180), "it follows");
         let place = ui.get_drag_box();
+        let carried = s.carried.as_mut().unwrap();
+        carried.stand_in.as_mut().unwrap().wait(false);
         s.aim(&ui, (190., 160.)).unwrap();
         assert!(letters(&ui).is_some_and(|c| c < 100), "on the container");
         assert!((ui.get_drag_box().left - place.left + 350.).abs() < 0.1);

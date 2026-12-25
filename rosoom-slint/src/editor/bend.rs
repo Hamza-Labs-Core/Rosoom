@@ -399,8 +399,9 @@ impl Editor {
         if self.live.keeps_up() {
             return;
         }
-        // Before the first frame there is nothing to wait for.
-        if self.live.is_on() || ui.get_drag_art().size().width > 0 {
+        // The first frame comes at once, but not in a pause that goes on from
+        // the drag before.
+        if self.live.is_on() || self.live.is_resting() || ui.get_drag_art().size().width > 0 {
             self.show_stand_in(ui, drag, b);
         }
         if self.cursor.duplicate || !self.active().has_followers(&self.cursor.nodes) {

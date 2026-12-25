@@ -249,6 +249,68 @@ fn zoomed(ui: &EditorWindow, theme: &str) -> Option<String> {
     })
 }
 
+/// The zoom goes back before the page is painted for the other one.
+fn zoomed_back(ui: &EditorWindow) {
+    ui.invoke_pointer(Gesture::Down, 245., 115., false);
+    ui.invoke_pointer(Gesture::Drag, 90., 265., false);
+    finish_painting(ui);
+    assert!(ui.get_live_tiles().row_count() > 0);
+    let zoom = ui.get_zoom();
+    ui.invoke_step_zoom(1.);
+    ui.invoke_refresh_view();
+    finish_painting(ui);
+    assert!(ui.get_zoom_preview() && ui.get_live_tiles().row_count() == 0);
+    assert!(ui.get_drag_art().size().width > 0);
+    ui.set_zoom(zoom);
+    ui.invoke_refresh_view();
+    assert!(!ui.get_zoom_preview(), "the page is still there");
+    assert!(ui.get_live_tiles().row_count() > 0, "at once");
+    assert_eq!(ui.get_drag_art().size().width, 0);
+}
+
+/// The page is moved about while the end of a connector is held.
+fn moved_about(ui: &EditorWindow) {
+    ui.invoke_pointer(Gesture::Down, 780., 600., false);
+    ui.invoke_pointer(Gesture::Up, 780., 600., false);
+    assert!(ui.get_selection().edge);
+    ui.invoke_pointer(Gesture::Down, 860., 600., false);
+    ui.invoke_pointer(Gesture::Drag, 720., 540., false);
+    finish_painting(ui);
+    let shown = || ui.get_live_tiles().iter().collect::<Vec<_>>();
+    let frame = shown();
+    assert!(!frame.is_empty());
+    for i in 1..=5 {
+        ui.invoke_pan_view(4. * i as f32, 3. * i as f32);
+        assert!(!ui.get_zoom_preview(), "the page still covers the view");
+        assert!(shown() == frame, "no new frame");
+    }
+    // A new one has other pictures, also when they look the same.
+    finish_painting(ui);
+    assert!(shown() != frame);
+}
+
+/// An undo while a shape gets a new size leaves no guide.
+fn undone_size(ui: &EditorWindow) {
+    ui.set_guides(true);
+    ui.invoke_pointer(Gesture::Down, 55., 45., false);
+    ui.invoke_pointer(Gesture::Up, 55., 45., false);
+    ui.invoke_pointer(Gesture::Down, 140., 70., false);
+    // As far as the left side of the container.
+    ui.invoke_pointer(Gesture::Drag, 199., 90., false);
+    assert!(ui.get_guide_x() > -900_000., "a guide");
+    assert_eq!(ui.get_drag_box().w, 0.);
+    ui.invoke_command(Command::Undo);
+    let is_over = || {
+        ui.get_guide_x() < -900_000.
+            && ui.get_guide_y() < -900_000.
+            && ui.get_measures().row_count() == 0
+    };
+    assert!(is_over());
+    ui.invoke_pointer(Gesture::Drag, 199., 95., false);
+    ui.invoke_pointer(Gesture::Up, 199., 95., false);
+    assert!(is_over());
+}
+
 /// An undo ends the drag and takes back what was done before it.
 fn undone(ui: &EditorWindow) {
     let first = paper(ui);
@@ -370,6 +432,8 @@ fn the_page_is_the_same_during_a_drag_and_after_it() {
 
         wrong.extend(zoomed(&open(&file, dark), theme));
         undone(&open(&file, dark));
+        zoomed_back(&open(&file, dark));
+        undone_size(&open(&file, dark));
 
         // The label of a connector, from the page onto something light.
         let xml = drawing(dark, true);
@@ -377,6 +441,7 @@ fn the_page_is_the_same_during_a_drag_and_after_it() {
         let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
         let from = session.pages()[0].label_spots()[0].bounds.center();
         let to = (520., 440.);
+        moved_about(&open(&file, dark));
         let ui = open(&file, dark);
         let before = paper(&ui);
         ui.invoke_pointer(Gesture::Down, from.0, from.1, false);

@@ -816,9 +816,18 @@ impl Editor {
         }
         self.tell_losses(ui);
         let was_live = self.end_live(ui);
-        if ui.get_drag_box().w > 0. && self.cursor.drag.is_none() && self.carried.is_none() {
-            // It ended without letting go, as by an undo.
-            clear_drag(ui);
+        if self.cursor.drag.is_none() {
+            // It can be large.
+            self.cursor.stand_in = None;
+            // Only a new size has no box, but it has guides.
+            let shown = ui.get_drag_box().w > 0.
+                || ui.get_guide_x() > NO_GUIDE
+                || ui.get_guide_y() > NO_GUIDE
+                || ui.get_measures().row_count() > 0;
+            if shown && self.carried.is_none() {
+                // It ended without letting go, as by an undo.
+                clear_drag(ui);
+            }
         }
         let target_page = self.page.min(self.session.pages().len() - 1);
         let page = &self.session.pages()[target_page];
@@ -2804,7 +2813,11 @@ fn editor_internal(
                     if r.covers(scale, &view) {
                         if w.get_zoom_preview() {
                             w.set_zoom_preview(false);
-                            s.follow_now(&w);
+                            // Moving the page about comes here each time. What
+                            // is dragged is shown already then.
+                            if !s.live.is_on() {
+                                s.follow_now(&w);
+                            }
                         }
                         return;
                     }
@@ -3256,6 +3269,16 @@ fn editor_internal(
                 && let Ok(mut s) = state.try_borrow_mut()
             {
                 s.follow_now(&w);
+            }
+        });
+    }
+    {
+        let (weak, state) = (ui.as_weak(), state.clone());
+        ui.on_letters_ready(move || {
+            if let Some(w) = weak.upgrade()
+                && let Ok(mut s) = state.try_borrow_mut()
+            {
+                s.look_again(&w);
             }
         });
     }
