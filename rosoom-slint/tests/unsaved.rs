@@ -2,7 +2,8 @@
 //! The question about unsaved changes: closing, opening another file and a
 //! template go on only after a save that worked, and nothing is lost otherwise.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
-use rosoom_slint::{EditorWindow, editor};
+use i_slint_core::input::{InternalKeyEvent, KeyEventType};
+use rosoom_slint::{EditorWindow, PrintState, editor};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString};
 use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
@@ -124,6 +125,74 @@ fn closing_saves_to_the_open_file_and_then_closes() {
     assert!(saved.contains("Box") && saved != PLAN);
 }
 
+/// A name that is typed and waits for Enter.
+#[test]
+fn a_layer_name_that_is_not_confirmed_is_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("plan.drawio");
+    for name in ["", "Review"] {
+        let ui = changed(None);
+        let _ = std::fs::remove_file(&file);
+        write(&ui, &file);
+        key(&ui, Key::Escape);
+        key(&ui, Key::F2);
+        assert!(!ui.get_dirty() && shown(&ui, "Layer name"));
+        write_text(&ui, name);
+        close(&ui);
+        assert_eq!(ui.get_confirm_close(), !name.is_empty());
+        assert_eq!(ui.window().is_visible(), !name.is_empty());
+        if name.is_empty() {
+            continue;
+        }
+        key(&ui, Key::Return);
+        assert!(!ui.window().is_visible());
+        assert!(std::fs::read_to_string(&file).unwrap().contains(name));
+    }
+}
+
+#[test]
+fn a_layer_name_that_is_too_long_keeps_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let ui = changed(None);
+    write(&ui, &dir.path().join("plan.drawio"));
+    key(&ui, Key::Escape);
+    key(&ui, Key::F2);
+    write_text(&ui, &"x".repeat(129));
+    let picks = picks(&ui);
+    for _ in 0..2 {
+        close(&ui);
+        assert!(ui.window().is_visible() && !ui.get_confirm_close());
+        assert!(!ui.get_error().is_empty() && shown(&ui, "Layer name"));
+    }
+    // Another file does not take it away either.
+    ui.invoke_open_document();
+    assert!(picks.get() == 0 && shown(&ui, "Layer name"));
+    // One letter less will do.
+    key(&ui, Key::Backspace);
+    ui.invoke_open_document();
+    assert!(picks.get() == 0 && ui.get_confirm_close() && ui.get_dirty());
+}
+
+/// A design that is picked and not applied.
+#[test]
+fn a_design_that_is_not_applied_is_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    for picks in [false, true] {
+        let ui = changed(None);
+        write(&ui, &dir.path().join(format!("{picks}.drawio")));
+        ui.invoke_open_design(true);
+        settle();
+        assert!(ui.get_design_open());
+        if picks {
+            ui.invoke_preview_design(ui.get_design_index() + 1, ui.get_design_dark());
+        }
+        close(&ui);
+        assert_eq!(ui.get_confirm_close(), picks);
+        assert_eq!(ui.window().is_visible(), picks);
+        assert_eq!(ui.get_dirty(), picks);
+    }
+}
+
 /// Cmd+Q on macOS ends in `ask-to-quit` of the app menu.
 #[test]
 fn quitting_asks_like_the_close_button() {
@@ -210,6 +279,35 @@ fn keeping_and_discarding() {
     close(&ui);
     press(&ui, "Discard changes");
     assert!(!ui.window().is_visible());
+}
+
+/// Asked to close once more, the window does not take that for an answer.
+#[test]
+fn closing_again_answers_nothing() {
+    let ui = changed(None);
+    for _ in 0..3 {
+        close(&ui);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1500));
+        assert!(ui.get_confirm_close() && ui.get_dirty() && ui.window().is_visible());
+        assert!(shown(&ui, "Save your changes before closing?"));
+    }
+    key(&ui, Key::Escape);
+    untouched(&ui, 1);
+
+    // The same for the question about a print job.
+    let state = ui.global::<PrintState>();
+    let stops = Rc::new(Cell::new(0));
+    let seen = stops.clone();
+    state.on_stop(move || seen.set(seen.get() + 1));
+    state.set_open(true);
+    state.set_printing(true);
+    for _ in 0..3 {
+        close(&ui);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1500));
+        assert!(state.get_asking() && state.get_printing() && state.get_open());
+        assert!(ui.window().is_visible() && !ui.get_confirm_close());
+    }
+    assert_eq!(stops.get(), 0);
 }
 
 #[test]
@@ -477,4 +575,70 @@ fn a_value_that_cannot_be_saved_is_named_and_gets_the_keyboard() {
     close(&ui);
     press(&ui, "Save");
     assert!(ui.get_dialog_open());
+}
+
+/// The label of the shape in `PLAN` is open for writing.
+fn writing_a_label(dir: &Path) -> EditorWindow {
+    let file = dir.join("plan.drawio");
+    std::fs::write(&file, PLAN).unwrap();
+    let ui = editor(Some(&file)).unwrap();
+    ui.window().set_size(PhysicalSize::new(1360, 840));
+    ui.show().unwrap();
+    speak(false);
+    settle();
+    let at = LogicalPosition::new(
+        ui.get_sheet_x() + 90. * ui.get_scale(),
+        ui.get_sheet_y() + 60. * ui.get_scale(),
+    );
+    click(&ui, at);
+    click(&ui, at);
+    settle();
+    assert!(ui.get_text_open() && !ui.get_dirty());
+    ui
+}
+
+fn compose(ui: &EditorWindow, text: &str) {
+    let event = InternalKeyEvent {
+        event_type: KeyEventType::UpdateComposition,
+        preedit_text: text.into(),
+        ..Default::default()
+    };
+    ui.window().dispatch_event(WindowEvent::internal(event));
+    settle();
+}
+
+fn label(ui: &EditorWindow) -> String {
+    ui.get_selection().label.to_string()
+}
+
+#[test]
+fn a_word_that_is_still_composed_on_a_shape_is_asked_about() {
+    let _ = changed(None);
+    let dir = tempfile::tempdir().unwrap();
+    let ui = writing_a_label(dir.path());
+    key(&ui, Key::End);
+    compose(&ui, "\u{6f22}");
+    assert!(ui.get_has_composition() && !ui.get_dirty());
+    close(&ui);
+    assert!(ui.window().is_visible() && ui.get_confirm_close());
+    assert!(ui.get_dirty() && !ui.get_has_composition());
+    assert_eq!(label(&ui), "Box\u{6f22}");
+    // Writing goes on after it.
+    press(&ui, "Keep editing");
+    key(&ui, "x");
+    assert_eq!(label(&ui), "Box\u{6f22}x");
+    close(&ui);
+    press(&ui, "Save");
+    assert!(!ui.window().is_visible());
+    let saved = std::fs::read_to_string(dir.path().join("plan.drawio")).unwrap();
+    assert!(saved.contains("Box\u{6f22}x"), "{saved}");
+}
+
+#[test]
+fn a_label_that_is_only_open_is_not_asked_about() {
+    let _ = changed(None);
+    let dir = tempfile::tempdir().unwrap();
+    let ui = writing_a_label(dir.path());
+    close(&ui);
+    assert!(!ui.window().is_visible() && !ui.get_dirty());
 }

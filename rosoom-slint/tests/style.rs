@@ -2,6 +2,7 @@
 //! Styles in the editor: copied and pasted, set for new shapes, cleared, and
 //! edited as text, with the keys, the menu, the inspector and the commands.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use i_slint_core::input::{InternalKeyEvent, KeyEventType};
 use rosoom_core::edit::{DiagramNode, DiagramPage, DiagramSession, RouteKind};
 use rosoom_slint::{EditorWindow, editor};
 use slint::{
@@ -52,6 +53,23 @@ fn new_path() -> std::path::PathBuf {
 
 fn wait(ms: u64) {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+}
+
+/// A word as an input method shows it before it is finished.
+fn compose(ui: &EditorWindow, word: &str) {
+    let event = InternalKeyEvent {
+        event_type: KeyEventType::UpdateComposition,
+        preedit_text: word.into(),
+        ..Default::default()
+    };
+    ui.window().dispatch_event(WindowEvent::internal(event));
+    wait(5);
+}
+
+/// Whether the question says that it counts what was not applied yet.
+fn says_applied(ui: &EditorWindow) -> bool {
+    let words = "This includes what you entered or chose but had not applied yet.";
+    ElementHandle::find_by_accessible_label(ui, words).any(|e| e.size().height > 0.)
 }
 
 struct Hand(EditorWindow);
@@ -698,4 +716,49 @@ fn a_style_copied_in_another_process_can_be_pasted() {
     other(1);
     hand.ctrl_shift("V");
     assert_eq!(hand.shape("B").stroke_width, 3.);
+}
+
+#[test]
+fn closing_asks_about_the_text_of_a_style_that_is_not_applied() {
+    let style = |from: &str, to: &str| {
+        let hand = Hand::new(false);
+        hand.click(RED);
+        hand.ctrl("e");
+        let field = hand.field("Edit style").unwrap();
+        let text = field.accessible_value().unwrap().to_string();
+        field.set_accessible_value(text.replace(from, to));
+        hand.send(WindowEvent::CloseRequested);
+        hand
+    };
+    let hand = style("strokeWidth=3", "strokeWidth=6");
+    assert!(hand.0.window().is_visible() && hand.0.get_confirm_close());
+    assert!(hand.0.get_dirty() && !hand.0.get_style_open());
+    assert_eq!(hand.shape("Red").stroke_width, 6.);
+
+    assert!(says_applied(&hand.0));
+
+    // It cannot be used: the text stays open and says why.
+    let hand = style("strokeWidth=3", "strokeWidth=wide");
+    assert!(hand.0.window().is_visible() && hand.0.get_style_open());
+    assert!(!hand.0.get_style_problem().is_empty() && !hand.0.get_confirm_close());
+
+    // Nothing was changed in it.
+    let hand = style("", "");
+    assert!(!hand.0.window().is_visible() && !hand.0.get_dirty());
+}
+
+#[test]
+fn closing_counts_a_word_that_is_still_composed_in_a_style() {
+    let hand = Hand::new(false);
+    hand.click(RED);
+    hand.ctrl("e");
+    // In the place of the whole text.
+    hand.ctrl("a");
+    compose(&hand.0, "html=0;strokeWidth=7;");
+    assert!(!hand.0.get_dirty() && !hand.0.get_style_text().contains("=7"));
+    hand.send(WindowEvent::CloseRequested);
+    assert!(hand.0.window().is_visible() && hand.0.get_confirm_close());
+    assert_eq!(hand.0.get_style_problem(), "");
+    assert_eq!(hand.shape("Red").stroke_width, 7.);
+    assert!(says_applied(&hand.0));
 }
