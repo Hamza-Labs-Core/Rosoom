@@ -215,55 +215,31 @@ fn edge_ink(source: Color, papers: [Color; 2], surfaces: &[Color]) -> Color {
 }
 /// Letters without a colour in the file are as on the screen, where the page of
 /// the file is dark itself.
-fn settle_plain(page: &DiagramPage, p: &mut DiagramPage, paper: Color) {
-    use crate::plain_ink::{BLACK, ink_on};
-    let hidden = page.hidden();
-    // What is painted at a place by the first shapes of the page.
-    let under = |count: usize, at: (f32, f32)| {
-        let shown = page.nodes[..count]
+fn settle_plain(page: &DiagramPage, p: &mut DiagramPage) {
+    use crate::edit::Lettering;
+    let plain = page.nodes.iter().any(|n| n.plain_ink())
+        || page
+            .edges
             .iter()
-            .filter(|n| !hidden.contains(&n.id) && n.cloud_style.is_none());
-        shown.fold(paper, |paper, n| {
-            let (x, y) = crate::edit::rotate_point(at, n.bounds.center(), -n.rotation_deg);
-            let fill = n.fill_at(x, y).filter(|_| n.bounds.contains(x, y));
-            fill.map_or(paper, |fill| over(fill, paper))
-        })
-    };
-    for (i, n) in p.nodes.iter_mut().enumerate() {
-        if n.plain_ink() && !hidden.contains(&n.id) {
-            n.text_color = ink_on(n.text_color, under(i + 1, n.caption_bounds().center()));
-        }
-    }
-    let plain = |e: &crate::edit::DiagramEdge| {
-        e.plain_ink() || e.labels.iter().any(|label| label.plain_ink())
-    };
-    if !page.edges.iter().any(plain) {
+            .any(|e| e.plain_ink() || e.labels.iter().any(|l| l.plain_ink()));
+    if !plain {
         return;
     }
-    let mut places = std::collections::HashMap::new();
-    for line in crate::edit::resolve_page_connectors(page) {
-        for caption in line.labels {
-            let at = caption.text.bounds.center();
-            places.insert((line.edge, caption.label), at);
+    let inks = page.plain_inks();
+    for n in p.nodes.iter_mut().filter(|n| n.plain_ink()) {
+        if let Some(ink) = inks.get(&Lettering::Shape(n.id)) {
+            n.text_color = *ink;
         }
     }
     for e in &mut p.edges {
-        let at = |label| {
-            let at = places.get(&(Some(e.id), label))?;
-            Some(under(page.nodes.len(), *at))
-        };
-        let own = at(None).filter(|_| e.plain_ink());
-        let further: Vec<_> = e
-            .labels
-            .iter()
-            .map(|l| at(Some(l.id)).filter(|_| l.plain_ink()))
-            .collect();
-        if let (Some(under), Some(ink)) = (own, &mut e.label_color) {
-            *ink = ink_on(*ink, under);
+        if e.plain_ink()
+            && let Some(ink) = inks.get(&Lettering::Line(e.id, None))
+        {
+            e.label_color = Some(*ink);
         }
-        for (label, under) in e.labels.iter_mut().zip(further) {
-            if let Some(under) = under {
-                *label = label.inked(ink_on(BLACK, under));
+        for l in e.labels.iter_mut().filter(|l| l.plain_ink()) {
+            if let Some(ink) = inks.get(&Lettering::Line(e.id, Some(l.id))) {
+                *l = l.inked(*ink);
             }
         }
     }
@@ -287,8 +263,8 @@ impl PictureOptions {
         let mut p = page.clone();
         let papers = self.papers(page);
         let own = crate::plain_ink::dark_paper(page.background_color());
-        if let Some(paper) = own {
-            settle_plain(page, &mut p, paper);
+        if own.is_some() {
+            settle_plain(page, &mut p);
         }
         if self.target == Background::White {
             return p;
@@ -308,7 +284,9 @@ impl PictureOptions {
                 if let Some(fill) = n.fill.filter(|_| n.cloud_style.is_none()) {
                     bg = bg.map(|p| over(fill, p));
                 }
-                n.text_color = legible(n.text_color, bg);
+                if !(own.is_some() && page.nodes[i].plain_ink()) {
+                    n.text_color = legible(n.text_color, bg);
+                }
                 if let Some(html) = n
                     .html_label
                     .as_deref()

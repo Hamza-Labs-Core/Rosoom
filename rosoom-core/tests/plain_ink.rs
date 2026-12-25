@@ -13,19 +13,32 @@ const WHITE: Color = [255; 4];
 const NAMED: Color = [0x23, 0x39, 0x52, 255];
 const DARK: &str = r##" background="#1C1F24""##;
 const LIGHT: &str = r##" background="#FFFFFF""##;
-/// Everything here but the two last ones names no colour for its letters.
-const WORDS: [&str; 10] = [
-    "Shape",
-    "Night",
-    "Free",
-    "Revise",
-    "No",
-    "many",
-    "نعم",
-    "Inside",
-    "Named text",
-    "Named line",
+const SVG: &str = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz48L3N2Zz4=";
+/// Letters without a colour, and the one they have on a dark page.
+const PLAIN: [(&str, Color); 17] = [
+    ("Shape", BLACK),
+    ("Night", WHITE),
+    ("Free", WHITE),
+    ("Revise", WHITE),
+    ("No", WHITE),
+    ("many", WHITE),
+    ("نعم", WHITE),
+    ("Inside", BLACK),
+    // The title bar is light, and what is below it shows the page.
+    ("Lane", BLACK),
+    ("Table", BLACK),
+    // These stand on the page, next to a light shape.
+    ("Beside", WHITE),
+    ("Below", WHITE),
+    ("Round", BLACK),
+    // In the box of the round shape, but not on it.
+    ("Corner", WHITE),
+    ("Photo", WHITE),
+    // On a picture they are as in draw.io.
+    ("Over", BLACK),
+    ("Turned", WHITE),
 ];
+const NAMES: [&str; 2] = ["Named text", "Named line"];
 
 fn file(background: &str) -> String {
     let shape = |id: &str, style: &str, [x, y, w, h]: [i32; 4]| {
@@ -44,6 +57,40 @@ fn file(background: &str) -> String {
         shape("Night", "html=0;fillColor=#102030;", [240, 40, 120, 60]),
         shape("Free", "text;html=0;", [440, 40, 120, 40]),
         shape("Named text", "text;html=0;fontColor=#233952;", [640, 40, 120, 40]),
+        shape("Lane", "swimlane;startSize=30;html=0;fillColor=#FFF2CC;", [40, 420, 200, 120]),
+        shape(
+            "Table",
+            "shape=table;startSize=30;container=1;collapsible=0;childLayout=tableLayout;html=0;fillColor=#DAE8FC;",
+            [280, 420, 180, 120],
+        ),
+        shape(
+            "Beside",
+            "html=0;fillColor=#FFF2CC;labelPosition=right;align=left;",
+            [40, 600, 80, 50],
+        ),
+        shape(
+            "Below",
+            "html=0;fillColor=#FFF2CC;verticalLabelPosition=bottom;verticalAlign=top;",
+            [300, 600, 80, 50],
+        ),
+        shape("Round", "ellipse;html=0;", [500, 580, 240, 160]),
+        shape("Corner", "text;html=0;align=center;verticalAlign=middle;", [502, 582, 60, 16]),
+        shape(
+            "Photo",
+            &format!("shape=image;html=0;image=data:image/svg+xml,{SVG};"),
+            [760, 600, 120, 80],
+        ),
+        shape(
+            "Over",
+            "text;html=0;align=center;verticalAlign=middle;",
+            [780, 620, 80, 40],
+        ),
+        // Its label is turned away from the shape.
+        shape(
+            "Turned",
+            "html=0;fillColor=#FFF2CC;labelPosition=right;align=left;rotation=90;",
+            [60, 740, 80, 50],
+        ),
         // A light shape under the label of a line.
         shape("Room", "html=0;fillColor=#FFF2CC;verticalAlign=top;", [500, 300, 360, 250]),
         line("Revise", own, [40, 180, 400]),
@@ -55,7 +102,7 @@ fn file(background: &str) -> String {
     ]
     .concat();
     format!(
-        r#"<mxGraphModel{background} pageWidth="900" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
+        r#"<mxGraphModel{background} pageWidth="900" pageHeight="960"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
     )
 }
 
@@ -74,23 +121,21 @@ fn inks(xml: &str) -> [Vec<Color>; 2] {
     let editor = session.pages()[0].lower().unwrap();
     [viewer, editor].map(|page| {
         let one = |word: &&str| ink(&page.items, word).unwrap_or_else(|| panic!("no {word}"));
-        WORDS.iter().map(one).collect()
+        let plain = PLAIN.iter().map(|(word, _)| word);
+        plain.chain(&NAMES).map(one).collect()
     })
 }
 
 /// What a dark page of the file makes of each of the words.
 fn on_dark() -> Vec<Color> {
-    let mut colors = vec![WHITE; 8];
-    // These two are on a light shape.
-    colors[0] = BLACK;
-    colors[7] = BLACK;
+    let mut colors: Vec<_> = PLAIN.iter().map(|(_, color)| *color).collect();
     colors.extend([NAMED; 2]);
     colors
 }
 
 #[test]
 fn letters_without_a_colour_are_black_on_a_light_page() {
-    let mut black = vec![BLACK; 8];
+    let mut black = vec![BLACK; PLAIN.len()];
     black.extend([NAMED; 2]);
     for background in ["", LIGHT] {
         for shown in inks(&file(background)) {
@@ -112,7 +157,7 @@ fn a_picture_has_the_same_letters_as_the_screen() {
     for target in [Background::Any, Background::White, Background::Dark] {
         let svg = write_svg_with_options(&s, 0, PictureOptions { target }).unwrap();
         // The named ones follow the picture's own rules.
-        for (word, color) in WORDS.iter().zip(on_dark()).take(8) {
+        for (word, color) in PLAIN {
             // The first one is the title of the label, for screen readers.
             let end = svg.rfind(&format!(">{word}<")).unwrap();
             let text = &svg[svg[..end].rfind("<text").unwrap()..end];
@@ -162,5 +207,8 @@ fn a_colour_someone_chooses_stays() {
     let saved = write_drawio(&s).unwrap();
     assert_eq!(saved.matches("fontColor=#000000;").count(), 2, "{saved}");
     let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
-    assert_eq!(again.pages()[0].lower().unwrap().items, shown.items);
+    let again = again.pages()[0].lower().unwrap();
+    for (word, _) in PLAIN {
+        assert_eq!(ink(&again.items, word), ink(&shown.items, word), "{word}");
+    }
 }

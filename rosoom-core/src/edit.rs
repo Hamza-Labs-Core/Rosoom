@@ -3145,6 +3145,32 @@ impl DiagramPage {
         self.lower_with_frame_ink(None)
     }
     pub fn lower_with_frame_ink(&self, ink: Option<Color>) -> Result<Page> {
+        let mut page = self.lower_unsettled(ink, None)?;
+        crate::plain_ink::settle(&mut page);
+        Ok(page)
+    }
+    /// The colours on the screen of the letters that have none in the file,
+    /// where the page is dark itself.
+    pub(crate) fn plain_inks(&self) -> HashMap<Lettering, Color> {
+        let mut owners = Vec::new();
+        let Ok(mut page) = self.lower_unsettled(None, Some(&mut owners)) else {
+            return HashMap::new();
+        };
+        let mut inks = HashMap::new();
+        for (item, color) in crate::plain_ink::settle(&mut page) {
+            let owner = owners.partition_point(|(start, _)| *start <= item);
+            if let Some((_, whose)) = owner.checked_sub(1).and_then(|i| owners.get(i)) {
+                inks.entry(*whose).or_insert(color);
+            }
+        }
+        inks
+    }
+    /// `owners` takes whose items begin where in the page.
+    fn lower_unsettled(
+        &self,
+        ink: Option<Color>,
+        mut owners: Option<&mut Vec<(usize, Lettering)>>,
+    ) -> Result<Page> {
         let dp = self;
         let mut page = Page::new(&dp.name, dp.width, dp.height);
         // 1. Render shapes & labels in z-order.
@@ -3152,6 +3178,9 @@ impl DiagramPage {
         let hidden = dp.hidden();
         let mut table_lines = dp.table_lines(&hidden);
         for node in dp.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
+            if let Some(owners) = &mut owners {
+                owners.push((page.items.len(), Lettering::Shape(node.id)));
+            }
             let mut group_items = Vec::new();
             let style = if node.source_style.is_empty() {
                 node.kind.drawio_style()
@@ -3276,6 +3305,9 @@ impl DiagramPage {
                 });
             }
             for caption in conn.labels {
+                if let (Some(owners), Some(edge)) = (&mut owners, conn.edge) {
+                    owners.push((page.items.len(), Lettering::Line(edge, caption.label)));
+                }
                 let (x, y) = caption.text.bounds.center();
                 let item = Item::Text(caption.text);
                 page.items.push(if caption.angle == 0. {
@@ -3290,7 +3322,6 @@ impl DiagramPage {
                 });
             }
         }
-        crate::plain_ink::settle(&mut page);
         Ok(page)
     }
 }
