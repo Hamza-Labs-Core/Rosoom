@@ -9,7 +9,7 @@ use rosoom_core::{
     picture::{Background, PictureOptions},
     usvg::tiny_skia_path::PathSegment,
 };
-use rosoom_render::{LONGEST_SIDE, LocalText, picture_png, picture_region, sk};
+use rosoom_render::{LONGEST_SIDE, LocalText, picture_png, picture_region, render_tile, sk};
 
 const HEADS: [&str; 22] = [
     "block",
@@ -67,6 +67,31 @@ fn drawing(arabic: bool, dark: bool) -> DiagramSession {
             y + 30,
         );
     }
+    // The strips of an 8K picture meet at 136.5, 273 and 409.5. Lines of every
+    // look, their heads and a shape lie across each of these borders.
+    for i in 0..15 {
+        let (x, y) = (i % 5 * 180, 136.5 * (i / 5 + 1) as f32);
+        let (style, head) = (LOOKS[i % 5], HEADS[i]);
+        for (part, from, to) in [("a", 70, 170), ("b", 10, 45)] {
+            // The first crosses the border half way, the other with its head.
+            let end = if part == "a" { 9. } else { 3. };
+            cells += &format!(
+                r#"<mxCell id="b{i}{part}" style="{style}startArrow={head};endArrow={head};strokeColor={ink};" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{}" y="{}" as="sourcePoint"/><mxPoint x="{}" y="{}" as="targetPoint"/><Array as="points"><mxPoint x="{}" y="{}"/></Array></mxGeometry></mxCell>"#,
+                x + from,
+                y - 11.,
+                x + to,
+                y + end,
+                x + (from + to) / 2,
+                y - 5.,
+            );
+        }
+    }
+    for i in 1..4 {
+        cells += &format!(
+            r#"<mxCell id="c{i}" value="" style="ellipse;fillColor=#FFF2CC;strokeColor=#1A3A6B;" vertex="1" parent="1"><mxGeometry x="910" y="{}" width="40" height="17" as="geometry"/></mxCell>"#,
+            136.5 * i as f32 - 8.
+        );
+    }
     let label = if arabic { "الدفع" } else { "Payment" };
     cells += &format!(
         r#"<mxCell id="s" value="{label}" style="rounded=1;shadow=1;fillColor=#DBEAFE;strokeColor=#1A3A6B;fontColor=#1A3A6B;" vertex="1" parent="1"><mxGeometry x="670" y="430" width="120" height="60" as="geometry"/></mxCell><mxCell id="o" value="" style="ellipse;fillColor=#FFF2CC;strokeColor=#1A3A6B;" vertex="1" parent="1"><mxGeometry x="820" y="430" width="100" height="60" as="geometry"/></mxCell>"#
@@ -108,6 +133,10 @@ fn an_8k_picture_has_no_seams() {
     if let Some(dir) = &keep {
         std::fs::create_dir_all(dir).unwrap();
     }
+    // The height of the strips that it is drawn in.
+    let strip = 8_388_608 / 7680;
+    let borders = || (strip..4320).step_by(strip as usize);
+    let mut drawn = Vec::new();
     for (name, arabic, dark) in [("light-en", false, false), ("dark-ar", true, true)] {
         let session = drawing(arabic, dark);
         let page = &session.pages()[0];
@@ -120,30 +149,9 @@ fn an_8k_picture_has_no_seams() {
         };
         let png = picture_png(page, options, PAGE, (7680, 4320), &LocalText).unwrap();
         let whole = sk::Pixmap::decode_png(&png).unwrap();
-        assert_eq!((whole.width(), whole.height()), (7680, 4320));
-        // It is drawn in strips of this height. Each border again in one piece.
-        let strip = 8_388_608 / 7680;
-        let mut ink = 0;
-        for border in (strip..4320).step_by(strip as usize) {
-            let top = border - 8;
-            let view = Box2::new(0., top as f32 / 8., 960., 2.);
-            let piece = picture_region(page, options, view, 7680, 16, &LocalText).unwrap();
-            let there = &whole.pixels()[(top * 7680) as usize..][..16 * 7680];
-            for (i, (a, b)) in piece.pixels().iter().zip(there).enumerate() {
-                let near = |a: u8, b: u8| a.abs_diff(b) <= 6;
-                assert!(
-                    near(a.alpha(), b.alpha())
-                        && near(a.red(), b.red())
-                        && near(a.green(), b.green())
-                        && near(a.blue(), b.blue()),
-                    "{name}: {a:?} is not {b:?} at {}, {}",
-                    i % 7680,
-                    top as usize + i / 7680
-                );
-                ink += usize::from(*a != piece.pixels()[0]);
-            }
-        }
-        assert!(ink > 1000, "{name}: something crosses the borders");
+        // The pictures are kept first, so that they are there when a check fails.
+        let shown = (name, session.clone(), options);
+        drawn.push((shown, whole.clone()));
         let Some(dir) = &keep else { continue };
         std::fs::write(dir.join(format!("{name}-8k.png")), &png).unwrap();
         let small = picture_region(page, options, PAGE, 960, 540, &LocalText).unwrap();
@@ -169,6 +177,41 @@ fn an_8k_picture_has_no_seams() {
         on_paper(&crop(&whole, (5280, 3360, 2400, 960)), dark)
             .save_png(dir.join(format!("{name}-shapes.png")))
             .unwrap();
+        for (i, border) in borders().enumerate() {
+            on_paper(&crop(&whole, (0, border - 160, 7680, 320)), dark)
+                .save_png(dir.join(format!("{name}-border-{}.png", i + 1)))
+                .unwrap();
+        }
+    }
+
+    for ((name, session, options), whole) in drawn {
+        assert_eq!((whole.width(), whole.height()), (7680, 4320));
+        let page = &session.pages()[0];
+        let mut lowered = options.prepare(page);
+        lowered.background = None;
+        let mut lowered = lowered
+            .lower_with_frame_ink(Some(options.frame_ink(page)))
+            .unwrap();
+        // As the picture has it, on all of the page.
+        lowered.background = options.background(page);
+        for border in borders() {
+            // The rows around a border in one piece have the very same pixels.
+            let top = border - 8;
+            let there = sk::Transform::from_row(8., 0., 0., 8., 0., -(top as f32));
+            let piece = render_tile(&lowered, 7680, 16, there, &LocalText, &|| false, false);
+            let png = piece.unwrap().pixmap.encode_png().unwrap();
+            let piece = sk::Pixmap::decode_png(&png).unwrap();
+            let rows = &whole.pixels()[(top * 7680) as usize..][..16 * 7680];
+            let differs = piece.pixels().iter().zip(rows).position(|(a, b)| a != b);
+            let place = differs.map(|i| (i % 7680, top as usize + i / 7680));
+            assert_eq!(place, None, "{name}: a seam at column and row");
+            let ink = |rows: std::ops::Range<usize>| {
+                let rows = &piece.pixels()[rows.start * 7680..rows.end * 7680];
+                rows.iter().filter(|p| **p != piece.pixels()[0]).count()
+            };
+            // On both sides of it.
+            assert!(ink(0..8) > 500 && ink(8..16) > 500, "{name}: a sample");
+        }
     }
 }
 

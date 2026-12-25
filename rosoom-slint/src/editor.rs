@@ -334,7 +334,7 @@ fn raster_tiles(
         vec![draw(place)]
     } else {
         // Only a very large screen needs several. Four at a time, as each one
-        // takes 32 MiB more while it is drawn.
+        // takes about 34 MiB more while it is drawn.
         let draw = &draw;
         let four = |places: &[_]| -> Vec<_> {
             std::thread::scope(|scope| {
@@ -3375,6 +3375,29 @@ fn editor_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_8k_screen_is_drawn_with_a_margin() {
+        let page = (20_000., 12_000.);
+        let view = |w, h| Crop {
+            left: 4000,
+            top: 3000,
+            w,
+            h,
+        };
+        let pixels = |c: &Crop| i64::from(c.w) * i64::from(c.h);
+        let area = with_margin(view(7680, 4320), page, 1.);
+        assert!(area.w > 7680 + 800 && area.h > 4320 + 400, "{area:?}");
+        assert!(pixels(&area) <= MAX_VIEW_PIXELS);
+        // A smaller screen has the same margin as ever.
+        assert_eq!(with_margin(view(1600, 800), page, 1.).w, 2400);
+        // Beyond the bound a view is refused.
+        let blank = rosoom_core::Page::new("p", page.0, page.1);
+        let over = view(9000, 6000);
+        assert!(pixels(&over) > MAX_VIEW_PIXELS);
+        assert!(raster_tiles(&blank, 1., &over, false, &|| false).is_err());
+        assert!(raster_tiles(&blank, 1., &view(7680, 4320), false, &|| true).is_err());
+    }
 
     #[test]
     fn the_pictures_of_a_very_large_view_go_on_in_each_other() {
