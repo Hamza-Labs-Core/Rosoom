@@ -165,7 +165,6 @@ fn a_drawing_the_editor_cannot_take_is_shown_view_only() {
     assert_eq!((ui.get_page(), ui.get_doc_width()), (2, 640.));
 }
 
-/// A file with a group that has a label can be edited, and so can the label.
 #[test]
 fn a_label_of_a_group_that_is_not_shown_is_mentioned() {
     let dir = Folder::new("bare-group");
@@ -189,6 +188,7 @@ fn a_label_of_a_group_that_is_not_shown_is_mentioned() {
     }
 }
 
+/// A file with a group that has a label can be edited, and so can the label.
 #[test]
 fn a_group_with_a_label_is_open_for_editing() {
     let dir = Folder::new("group");

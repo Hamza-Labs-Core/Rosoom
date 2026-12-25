@@ -3,7 +3,7 @@
 //! open for editing, and why another file is not is said in two languages.
 use rosoom_core::{
     Align, Anchor, Box2, Fill, Item, Page, Transform,
-    edit::{DiagramNode, DiagramSession, Lettering, Motion, Port, Retype},
+    edit::{DiagramNode, DiagramSession, Lettering, Motion, Port, Retype, Terminal},
     refusal::Refusal,
     write::write_drawio,
 };
@@ -459,6 +459,134 @@ fn a_group_that_is_seen_without_its_shapes_stays_when_it_is_ungrouped() {
         assert!(s.ungroup_selection(0, &[id]).is_err());
         assert!(s.undo());
         assert_eq!(saved(&s), first);
+    }
+}
+
+#[test]
+fn a_group_with_nothing_to_see_is_removed_when_it_is_ungrouped() {
+    for style in [
+        "group;gradientColor=#7EA6E0;",
+        "group;fillColor=none;strokeColor=#000000;strokeWidth=0;strokeOpacity=0;",
+        "group;fillColor=#DAE8FC;opacity=0;",
+    ] {
+        let cells = cell("g", "1", "Team", style, [100, 100, 200, 120])
+            + &cell("a", "g", "A", BOX, [20, 40, 60, 30]);
+        let mut s = open(&file(&cells));
+        let (id, a) = (node(&s, "Team").id, node(&s, "A").id);
+        assert_eq!(s.ungroup_selection(0, &[id]).unwrap(), [a], "{style}");
+        assert!(!holds(&s).contains(r#"id="g""#), "{style}");
+    }
+}
+
+/// A connector from a shape to a group without a size, which is in another
+/// group, or the other way round.
+fn to_bare(start: bool) -> String {
+    let (from, to) = if start { ("g", "o") } else { ("o", "g") };
+    [
+        cell("out", "1", "Out", "group;", [100, 100, 300, 200]),
+        r#"<mxCell id="g" value="Bare" style="group;transparentBounds=1;" vertex="1" parent="out"><mxGeometry as="geometry"/></mxCell>"#.into(),
+        cell("a", "g", "A", BOX, [30, 40, 60, 20]),
+        cell("o", "1", "O", BOX, [500, 140, 60, 20]),
+        format!(
+            r#"<mxCell id="l" style="html=0;endArrow=none;" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
+        ),
+    ]
+    .concat()
+}
+
+/// The editor shows the same after a save. The viewer also shows the label of
+/// the group without a size.
+fn settled(s: &DiagramSession) -> String {
+    let xml = saved(s);
+    assert_eq!(edited(&open(&xml)), edited(s), "{xml}");
+    xml
+}
+
+#[test]
+fn an_end_at_a_group_without_a_size_goes_where_it_is_put() {
+    for start in [true, false] {
+        let names = if start {
+            r#"source="g""#
+        } else {
+            r#"target="g""#
+        };
+        let mut s = open(&file(&to_bare(start)));
+        let first = saved(&s);
+        assert!(first.contains(names));
+        let line = s.pages()[0].edges[0].id;
+        let end = |s: &DiagramSession| {
+            let page = &s.pages()[0];
+            let way = page.outline(&page.edges[0]);
+            if start { way[0] } else { *way.last().unwrap() }
+        };
+        let near = |a: (f32, f32), b: (f32, f32)| {
+            assert!(
+                (a.0 - b.0).abs() < 0.1 && (a.1 - b.1).abs() < 0.1,
+                "{a:?} {b:?}"
+            );
+        };
+        let before = end(&s);
+        near(before, (190., 150.));
+        let undone = |s: &mut DiagramSession| {
+            while s.undo() {}
+            assert_eq!(saved(s), first);
+        };
+
+        // To an empty place.
+        let empty = (300., 320.);
+        s.set_terminal(0, line, start, Terminal::Point(empty.0, empty.1))
+            .unwrap();
+        let xml = settled(&s);
+        assert!(!xml.contains(names), "{xml}");
+        near(end(&open(&xml)), empty);
+        undone(&mut s);
+
+        // The outer group is deleted, and all in it.
+        s.remove_selection(0, &[node(&s, "Out").id]).unwrap();
+        let xml = settled(&s);
+        assert!(!xml.contains(r#"id="g""#) && !xml.contains(names), "{xml}");
+        near(end(&open(&xml)), before);
+        undone(&mut s);
+
+        // Only what is in the inner one.
+        s.remove_selection(0, &[node(&s, "A").id]).unwrap();
+        let xml = settled(&s);
+        assert!(!xml.contains(names), "{xml}");
+        near(end(&open(&xml)), before);
+        undone(&mut s);
+
+        // Taken apart, the inner group and its label are still there.
+        let a = bounds(&s, "A");
+        s.ungroup_selection(0, &[node(&s, "Out").id]).unwrap();
+        let xml = settled(&s);
+        assert!(xml.contains(names) && !xml.contains(r#"id="out""#), "{xml}");
+        assert!(xml.contains(r#"value="Bare""#), "{xml}");
+        let again = open(&xml);
+        assert!(again.pages()[0].hides_a_label());
+        assert_eq!(bounds(&again, "A"), a);
+        near(end(&again), before);
+        undone(&mut s);
+
+        // It goes along with the shape, or the shape moves alone.
+        s.move_node(0, node(&s, "A").id, 0., 30.).unwrap();
+        assert!(settled(&s).contains(names));
+        s.move_edge(0, line, 0., 30.).unwrap();
+        assert!(settled(&s).contains(names));
+        undone(&mut s);
+
+        // A copy has a free end in the same place.
+        let o = node(&s, "O").id;
+        let copied = s.pages()[0].clipboard_xml(&[o], [line]).unwrap();
+        assert!(!copied.contains(names), "{copied}");
+        near(end(&open(&copied)), before);
+        s.duplicate_selection(0, 0, &[o], [line], (0., 100.))
+            .unwrap();
+        let xml = settled(&s);
+        assert_eq!(xml.matches(names).count(), 1, "{xml}");
+        let again = open(&xml);
+        assert_eq!(again.pages()[0].edges.len(), 2);
+        near(end(&again), before);
+        undone(&mut s);
     }
 }
 

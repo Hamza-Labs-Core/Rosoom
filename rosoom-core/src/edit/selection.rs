@@ -185,22 +185,6 @@ impl DiagramPage {
         Ok(p)
     }
 
-    /// Has the file this group with a fill, a border or a picture of its own?
-    fn is_painted(&self, group: u64) -> bool {
-        let Some(node) = self.nodes.iter().find(|n| n.id == group) else {
-            return false;
-        };
-        let raw = if node.source_style.is_empty() {
-            self.origin.style_of(group).unwrap_or_default()
-        } else {
-            node.source_style.to_string()
-        };
-        let style = crate::formats::drawio::shape_style(&raw);
-        ["fillColor", "strokeColor", "gradientColor", "image"]
-            .iter()
-            .any(|key| style.get(key).is_some_and(|v| !matches!(*v, "none" | "")))
-    }
-
     /// Has the file a label of a group that is not shown here?
     pub fn hides_a_label(&self) -> bool {
         self.origin.hides_a_label()
@@ -226,6 +210,22 @@ impl DiagramPage {
         DiagramSession::from_drawio(text.as_bytes())?;
         Ok(text.into())
     }
+}
+
+/// Has a group with this style a fill, a border or a picture that is seen?
+fn is_painted(raw: &str) -> bool {
+    let style = crate::formats::drawio::shape_style(raw);
+    let said = |key: &str| style.get(key).is_some_and(|v| !matches!(*v, "none" | ""));
+    // Rosoom writes its own groups with a border that is not seen.
+    let is_nothing = |key: &str| {
+        let value = style.get(key).and_then(|v| crate::formats::num(v).ok());
+        value.is_some_and(|v| v <= 0.)
+    };
+    let seen =
+        |color: &str, share: &str| said(color) && !is_nothing(share) && !is_nothing("opacity");
+    seen("fillColor", "fillOpacity")
+        || (seen("strokeColor", "strokeOpacity") && !is_nothing("strokeWidth"))
+        || said("image")
 }
 
 impl DiagramSession {
@@ -482,10 +482,12 @@ impl DiagramSession {
             .map(|n| (n.id, n.group_id))
             .collect();
         // One that is seen without its shapes stays, as in draw.io.
-        let kept: Vec<u64> = groups
-            .keys()
-            .copied()
-            .filter(|id| p.is_painted(*id))
+        let kept: Vec<u64> = p
+            .origin
+            .styles_of(|id| groups.contains_key(&id))
+            .into_iter()
+            .filter(|(_, style)| is_painted(style))
+            .map(|(id, _)| id)
             .collect();
         ensure!(
             groups.len() > kept.len()

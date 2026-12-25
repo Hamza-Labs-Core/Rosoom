@@ -114,7 +114,16 @@ fn the_look_of_a_new_shape_brings_its_room() {
                 .changed
         );
         left(&mut s, to);
-        assert_eq!(room(&s), [6., 6.], "{case}");
+        // The same as a new one with round corners, which take some room too.
+        let mut plain = DiagramSession::new_blank(640., 400.).unwrap();
+        let b = Box2::new(40., 40., 120., 60.);
+        let id = plain
+            .add_node(0, NodeKind::RoundedRect, b, "Shape")
+            .unwrap();
+        left(&mut plain, id);
+        let [now, then] = room(&plain);
+        assert!(now > 6. && now == then, "{now} {then}");
+        assert_eq!(room(&s), [now, then], "{case}");
     }
 }
 
