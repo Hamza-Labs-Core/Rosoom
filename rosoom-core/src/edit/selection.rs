@@ -185,6 +185,27 @@ impl DiagramPage {
         Ok(p)
     }
 
+    /// Has the file this group with a fill, a border or a picture of its own?
+    fn is_painted(&self, group: u64) -> bool {
+        let Some(node) = self.nodes.iter().find(|n| n.id == group) else {
+            return false;
+        };
+        let raw = if node.source_style.is_empty() {
+            self.origin.style_of(group).unwrap_or_default()
+        } else {
+            node.source_style.to_string()
+        };
+        let style = crate::formats::drawio::shape_style(&raw);
+        ["fillColor", "strokeColor", "gradientColor", "image"]
+            .iter()
+            .any(|key| style.get(key).is_some_and(|v| !matches!(*v, "none" | "")))
+    }
+
+    /// Has the file a label of a group that is not shown here?
+    pub fn hides_a_label(&self) -> bool {
+        self.origin.hides_a_label()
+    }
+
     pub fn clipboard_xml(
         &self,
         ids: &[u64],
@@ -460,16 +481,29 @@ impl DiagramSession {
             .filter(|n| n.group && ids.contains(&n.id) && !n.locked && p.layers[n.layer].editable())
             .map(|n| (n.id, n.group_id))
             .collect();
-        ensure!(!groups.is_empty(), "no group");
+        // One that is seen without its shapes stays, as in draw.io.
+        let kept: Vec<u64> = groups
+            .keys()
+            .copied()
+            .filter(|id| p.is_painted(*id))
+            .collect();
+        ensure!(
+            groups.len() > kept.len()
+                || p.nodes
+                    .iter()
+                    .any(|n| n.group_id.is_some_and(|id| groups.contains_key(&id))),
+            "no group"
+        );
         ensure!(
             !p.edges.iter().any(|e| [e.from_node, e.to_node]
                 .iter()
-                .any(|v| v.is_some_and(|(id, _)| groups.contains_key(&id)))),
+                .any(|v| v.is_some_and(|(id, _)| groups.contains_key(&id) && !kept.contains(&id)))),
             "attached group"
         );
         self.checkpoint();
         let p = &mut self.pages[page];
-        p.nodes.retain(|n| !groups.contains_key(&n.id));
+        p.nodes
+            .retain(|n| !groups.contains_key(&n.id) || kept.contains(&n.id));
         let mut children = Vec::new();
         for n in &mut p.nodes {
             if let Some(&parent) = n.group_id.and_then(|i| groups.get(&i)) {
@@ -483,6 +517,7 @@ impl DiagramSession {
                 e.reparent_selection(parent);
             }
         }
+        children.extend(kept);
         Ok(children)
     }
 }

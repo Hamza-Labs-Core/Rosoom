@@ -159,6 +159,8 @@ struct Source {
     before: String,
     keys: HashMap<usize, String>,
     node_ids: HashSet<u64>,
+    /// A group with a label is not among its nodes.
+    hides_a_label: bool,
 }
 type Edits = Vec<(Range<usize>, String)>;
 fn apply(source: &str, mut changes: Edits) -> Result<String> {
@@ -522,6 +524,19 @@ impl Origin {
             .as_ref()
             .is_some_and(|source| source.node_ids.contains(&id))
     }
+    pub(crate) fn hides_a_label(&self) -> bool {
+        self.0.as_ref().is_some_and(|source| source.hides_a_label)
+    }
+    /// The style that the file gives a shape or a group.
+    pub(crate) fn style_of(&self, id: u64) -> Option<String> {
+        let source = self.0.as_ref()?;
+        let key = format!("n{id}");
+        let (at, _) = source.keys.iter().find(|(_, k)| **k == key)?;
+        let doc = Document::parse(&source.model).ok()?;
+        let mut cells = doc.descendants().filter(|n| n.has_tag_name("mxCell"));
+        let cell = cells.find(|n| n.range().start == *at)?;
+        cell.attribute("style").map(str::to_owned)
+    }
     pub(crate) fn capture(
         model: Node,
         diagram: Option<Node>,
@@ -559,6 +574,12 @@ impl Origin {
                 })
                 .map(|d| raw(d).to_owned()),
             before,
+            hides_a_label: model.descendants().any(|n| {
+                n.has_tag_name("mxCell")
+                    && n.attribute("vertex") == Some("1")
+                    && !keys.contains_key(&(n.range().start - model.range().start))
+                    && crate::formats::drawio::is_named_group(n)
+            }),
             node_ids: keys
                 .values()
                 .filter_map(|k| k.strip_prefix('n')?.parse().ok())

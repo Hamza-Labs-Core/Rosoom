@@ -816,6 +816,16 @@ impl Editor {
         if !ui.get_fold_signs().iter().eq(signs.iter().cloned()) {
             ui.set_fold_signs(model(signs.into_iter()));
         }
+        let [en, ar] = if page.hides_a_label() {
+            [
+                "The label of a group is not shown here. It stays in the file, but not in copies or new groups.",
+                "لا تظهر هنا تسمية إحدى المجموعات. تبقى في الملف، ولا تنتقل إلى النسخ ولا إلى المجموعات الجديدة.",
+            ]
+        } else {
+            [""; 2]
+        };
+        ui.set_unshown(en.into());
+        ui.set_unshown_ar(ar.into());
         ui.set_page(self.page as i32);
         ui.set_nodes(page.nodes.len() as i32);
         ui.set_edges(page.edges.len() as i32);

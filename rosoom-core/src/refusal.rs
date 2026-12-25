@@ -55,10 +55,9 @@ impl Refusal {
 
     /// The same error with a reason in it.
     pub(crate) fn given(error: anyhow::Error) -> anyhow::Error {
-        let words = error.to_string();
-        if Self::of(&error).is_some() || words == crate::FILE_TOO_LARGE {
+        if Self::of(&error).is_some() || error.to_string() == crate::FILE_TOO_LARGE {
             error
-        } else if words == crate::formats::XML_TOO_LARGE {
+        } else if crate::formats::is_too_much(&error) {
             error.context(Self::Large)
         } else {
             error.context(Self::Broken)

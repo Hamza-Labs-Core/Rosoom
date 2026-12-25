@@ -61,10 +61,10 @@
         <mxCell id="l0" value="label" style="edgeLabel;" vertex="1" connectable="0" parent="e0">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <mxCell id="s15" value="turned group" style="group;rotation=90;" vertex="1" parent="1">
-          <mxGeometry x="640" y="590" width="140" height="90" as="geometry"/>
+        <mxCell id="s16" value="turned group" style="group;rotation=90;" vertex="1" parent="1">
+          <mxGeometry x="640" y="445" width="140" height="90" as="geometry"/>
         </mxCell>
-        <mxCell id="s16" value="in it" style="html=0;plain-blue;rotation=90;" vertex="1" parent="s15">
+        <mxCell id="s17" value="in it" style="html=0;plain-blue;rotation=90;" vertex="1" parent="s16">
           <mxGeometry x="20" y="30" width="80" height="30" as="geometry"/>
         </mxCell>
         <mxCell id="e1" style="html=1;plain-red;" edge="1" parent="1">

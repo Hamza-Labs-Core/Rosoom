@@ -3,7 +3,7 @@
 //! whatever is changed first, and after a save.
 use rosoom_core::{
     Align, Anchor, Box2, Item,
-    edit::{DiagramSession, Lettering, Motion, NodeKind, Retype},
+    edit::{Cell, CellStyle, DiagramSession, Lettering, Motion, NodeKind, Retype},
     write::write_drawio,
 };
 
@@ -76,6 +76,45 @@ fn a_new_shape_keeps_its_room_whatever_is_changed_first() {
         left(&mut last, id);
         other(&mut last, id);
         assert_eq!(room(&last), [6., 6.], "left, then {i}");
+    }
+}
+
+#[test]
+fn the_look_of_a_new_shape_brings_its_room() {
+    let bold = |s: &mut DiagramSession, id: u64| {
+        let bold = [Retype::Bold(false), Retype::Italic(true)];
+        assert!(s.retype(0, &[Lettering::Shape(id)], &bold).unwrap());
+    };
+    let left = |s: &mut DiagramSession, id: u64| {
+        let left = [Retype::Align(Align::Left)];
+        s.retype(0, &[Lettering::Shape(id)], &left).unwrap();
+    };
+    // Copied here or in another window, to a new shape with or without changes.
+    for case in 0..8 {
+        let mut s = DiagramSession::new_blank(640., 400.).unwrap();
+        let mut add = |kind, x: f32| {
+            let b = Box2::new(x, 40., 120., 60.);
+            s.add_node(0, kind, b, "Shape").unwrap()
+        };
+        let to = add(NodeKind::Rectangle, 40.);
+        let from = add(NodeKind::RoundedRect, 240.);
+        if case & 1 != 0 {
+            bold(&mut s, to);
+        }
+        if case & 2 != 0 {
+            left(&mut s, from);
+        }
+        let mut style = s.pages()[0].style_of(Cell::Shape(from)).unwrap();
+        if case & 4 != 0 {
+            style = CellStyle::from_text(&style.to_text().unwrap()).unwrap();
+        }
+        assert!(
+            s.paste_style(0, &[Cell::Shape(to)], &style)
+                .unwrap()
+                .changed
+        );
+        left(&mut s, to);
+        assert_eq!(room(&s), [6., 6.], "{case}");
     }
 }
 

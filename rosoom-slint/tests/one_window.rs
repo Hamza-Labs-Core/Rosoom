@@ -167,6 +167,29 @@ fn a_drawing_the_editor_cannot_take_is_shown_view_only() {
 
 /// A file with a group that has a label can be edited, and so can the label.
 #[test]
+fn a_label_of_a_group_that_is_not_shown_is_mentioned() {
+    let dir = Folder::new("bare-group");
+    let page = |style: &str, size: &str| {
+        format!(
+            r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="g" value="Team" style="group;{style}" vertex="1" parent="1"><mxGeometry {size} as="geometry"/></mxCell><mxCell id="in" value="Order" style="html=0;" vertex="1" parent="g"><mxGeometry x="20" y="60" width="100" height="50" as="geometry"/></mxCell></root></mxGraphModel>"#
+        )
+    };
+    for (name, xml, hidden) in [
+        ("bare.drawio", page("transparentBounds=1;", ""), true),
+        (
+            "sized.drawio",
+            page("", r#"width="240" height="140""#),
+            false,
+        ),
+    ] {
+        let ui = start(Some(&dir.file(name, &xml)));
+        assert!(!ui.get_view_only());
+        assert_eq!(!ui.get_unshown().is_empty(), hidden, "{name}");
+        assert_eq!(!ui.get_unshown_ar().is_empty(), hidden, "{name}");
+    }
+}
+
+#[test]
 fn a_group_with_a_label_is_open_for_editing() {
     let dir = Folder::new("group");
     let page = |id: &str, style: &str| {

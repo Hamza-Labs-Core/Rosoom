@@ -348,6 +348,41 @@ fn groups_are_pasted_with_their_label_and_turn() {
 }
 
 #[test]
+fn a_copy_of_a_group_beside_it_has_ids_of_its_own() {
+    // The least there is: a group with a label and nothing in it. Then one
+    // that is turned, with a shape in it.
+    let bare = cell("g", "1", "Team", "group;", [40, 40, 120, 60]);
+    let turned = cell("g", "1", "Team", TURNED, [40, 40, 120, 60])
+        + &cell("a", "g", "A", BOX, [20, 20, 40, 20]);
+    for (cells, parts) in [(bare, 1), (turned, 2)] {
+        let mut s = open(&file(&cells));
+        let first = saved(&s);
+        let id = node(&s, "Team").id;
+        let copied = s.pages()[0].clipboard_xml(&[id], None).unwrap();
+        s.duplicate_selection(0, 0, &[id], None, (200., 0.))
+            .unwrap();
+        s.paste_page(0, 0, &open(&copied).pages()[0], 400., 0.)
+            .unwrap();
+        // Saved twice, as the second save starts from other IDs.
+        let mut s = open(&holds(&s));
+        let id = node(&s, "Team").id;
+        s.duplicate_selection(0, 0, &[id], None, (0., 200.))
+            .unwrap();
+        let again = open(&holds(&s));
+        assert_eq!(again.pages()[0].nodes.len(), 4 * parts);
+        let teams = again.pages()[0].nodes.iter().filter(|n| n.label == "Team");
+        assert_eq!(teams.filter(|n| n.group).count(), 4);
+        let last = saved(&again);
+        for cell in cells.split_inclusive("</mxCell>") {
+            assert!(
+                first.contains(cell) && last.contains(cell),
+                "{cell}\n{last}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_mirror_leans_a_turned_group_the_other_way() {
     let xml = file(&cell(
         "g",
@@ -391,6 +426,121 @@ fn ungrouping_takes_the_label_away_and_undo_brings_it_back() {
     assert_eq!(bounds(&s, "A"), [120., 140., 60., 30.]);
     assert!(s.undo());
     assert_eq!(saved(&s), first);
+}
+
+#[test]
+fn a_group_that_is_seen_without_its_shapes_stays_when_it_is_ungrouped() {
+    // One with a label, and one without.
+    for (label, paint) in [
+        ("Team", "fillColor=#DAE8FC;"),
+        ("", "strokeColor=#6C8EBF;"),
+        ("", "group;fillColor=#DAE8FC;"),
+    ] {
+        let group = cell(
+            "g",
+            "1",
+            label,
+            &format!("group;{paint}"),
+            [100, 100, 200, 120],
+        );
+        let o = cell("o", "1", "O", BOX, [400, 120, 60, 40]);
+        let line = r#"<mxCell id="l" style="html=0;" edge="1" parent="1" source="o" target="g"><mxGeometry relative="1" as="geometry"/></mxCell>"#;
+        let all = group.clone() + &cell("a", "g", "A", BOX, [20, 40, 60, 30]) + &o + line;
+        let mut s = open(&file(&all));
+        let first = saved(&s);
+        let id = s.pages()[0].nodes.iter().find(|n| n.group).unwrap().id;
+        let a = node(&s, "A").id;
+        assert_eq!(s.ungroup_selection(0, &[id]).unwrap(), [a, id]);
+        assert_eq!(node(&s, "A").group_id, None);
+        assert_eq!(bounds(&s, "A"), [120., 140., 60., 30.]);
+        let xml = holds(&s);
+        assert!(xml.contains(&group) && xml.contains(line), "{xml}");
+        // There is nothing more to take out of it.
+        assert!(s.ungroup_selection(0, &[id]).is_err());
+        assert!(s.undo());
+        assert_eq!(saved(&s), first);
+    }
+}
+
+#[test]
+fn a_named_group_in_another_is_edited_and_deleted() {
+    let cells = [
+        cell("out", "1", "Outer", TEAM, [100, 100, 400, 250]),
+        cell("in", "out", "Inner", TURNED, [60, 60, 200, 100]),
+        cell("a", "in", "A", BOX, [20, 40, 60, 30]),
+        cell("o", "1", "O", BOX, [560, 120, 60, 40]),
+    ];
+    let mut s = open(&file(&cells.concat()));
+    let first = saved(&s);
+    assert_eq!(edited(&s), viewed(&first));
+    let (outer, inner) = (node(&s, "Outer").id, node(&s, "Inner").id);
+    assert_eq!(node(&s, "Inner").group_id, Some(outer));
+    assert_eq!(bounds(&s, "A"), [180., 200., 60., 30.]);
+    s.set_node_label(0, inner, "الداخلية", None).unwrap();
+    s.move_node(0, outer, 10., 20.).unwrap();
+    assert_eq!(bounds(&s, "A"), [190., 220., 60., 30.]);
+    assert_eq!(bounds(&s, "الداخلية"), [170., 180., 200., 100.]);
+    let xml = holds(&s);
+    assert!(xml.contains(cells[2].as_str()), "{xml}");
+    // The inner one goes with what is in it, then the outer one.
+    let left = |s: &DiagramSession| {
+        let nodes = s.pages()[0].nodes.iter();
+        nodes.map(|n| n.label.clone()).collect::<Vec<_>>()
+    };
+    s.remove_selection(0, &[inner]).unwrap();
+    assert_eq!(left(&s), ["Outer", "O"]);
+    let xml = holds(&s);
+    assert!(!xml.contains(r#"id="in""#) && !xml.contains(r#"id="a""#));
+    s.remove_selection(0, &[outer]).unwrap();
+    assert_eq!(left(&s), ["O"]);
+    assert!(!holds(&s).contains(r#"id="out""#));
+    while s.undo() {}
+    assert_eq!(saved(&s), first);
+}
+
+#[test]
+fn a_connector_to_a_group_without_a_size_is_kept() {
+    let bare = |label: &str| {
+        format!(
+            r#"<mxCell id="g" value="{label}" style="group;transparentBounds=1;" vertex="1" parent="1"><mxGeometry as="geometry"/></mxCell>"#
+        )
+    };
+    let line = r#"<mxCell id="l" style="html=0;endArrow=none;" edge="1" parent="1" source="o" target="g"><mxGeometry relative="1" as="geometry"/></mxCell>"#;
+    let o = cell("o", "1", "O", BOX, [400, 40, 60, 20]);
+    let inside = cell("a", "g", "A", BOX, [30, 40, 60, 20]);
+    for (cells, end) in [
+        // It ends at the side of the shape in the group.
+        (bare("Bare") + &inside + &o + line, (90., 50.)),
+        // One with nothing in it.
+        (bare("") + &o + line, (0., 0.)),
+    ] {
+        let mut s = open(&file(&cells));
+        let page = &s.pages()[0];
+        assert_eq!(page.hides_a_label(), cells.contains("Bare"));
+        let (x, y) = *page.outline(&page.edges[0]).last().unwrap();
+        assert!(
+            (x - end.0).abs() < 0.1 && (y - end.1).abs() < 0.1,
+            "{x} {y}"
+        );
+        s.move_node(0, node(&s, "O").id, 0., 40.).unwrap();
+        let xml = saved(&s);
+        assert!(xml.contains(line), "{xml}");
+        assert_eq!(open(&xml).pages()[0].edges.len(), 1);
+    }
+    // A label that is shown is not said to be hidden.
+    assert!(!open(&drawing()).pages()[0].hides_a_label());
+}
+
+#[test]
+fn a_page_with_too_much_in_it_is_not_called_damaged() {
+    let deep = "<a>".repeat(80) + &"</a>".repeat(80);
+    for inside in [deep, "<b/>".repeat(30_001)] {
+        let page = format!("<mxGraphModel><root>{inside}</root></mxGraphModel>");
+        let page = page.replace('<', "&lt;").replace('>', "&gt;");
+        let xml = format!("<mxfile><diagram>{page}</diagram></mxfile>");
+        let error = DiagramSession::from_drawio(xml.as_bytes()).err().unwrap();
+        assert_eq!(Refusal::of(&error), Some(Refusal::Large), "{error:#}");
+    }
 }
 
 #[test]
@@ -484,6 +634,8 @@ fn a_file_that_is_refused_says_why() {
             Refusal::Far,
             cell("x", "1", "", "", [200_000, 0, 80, 40]),
         ),
+        (Refusal::Far, cell("x", "1", "", "", [0, 0, 200_000, 40])),
+        (Refusal::Unusual, shape("a", "1", "fontSize=200000;")),
         (Refusal::Nested, shape("a", "b", "") + &shape("b", "a", "")),
         (
             Refusal::LayerName,

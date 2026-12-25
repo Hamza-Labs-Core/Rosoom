@@ -4,6 +4,25 @@ use crate::edit::table::{Holds, lines_between, painted_lines};
 use crate::sections::{Flow, Sections};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::{DeflateDecoder, ZlibDecoder};
+/// A number of a place or a size. One that is too large says so.
+fn val(n: Node, k: &str, default: f32) -> Result<f32> {
+    let Some(v) = field(n, k) else {
+        return Ok(default);
+    };
+    num(v).map_err(|error| too_large(v, error, Refusal::Far))
+}
+/// Give this reason for a number that is one, but is too large.
+fn too_large(v: &str, error: anyhow::Error, why: Refusal) -> anyhow::Error {
+    let digits = v
+        .trim()
+        .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+        .parse::<f32>();
+    if digits.is_ok() {
+        error.context(why)
+    } else {
+        error
+    }
+}
 fn decode(b: &[u8]) -> Result<String> {
     Ok(percent_encoding::percent_decode(b)
         .decode_utf8()?
@@ -90,10 +109,7 @@ fn visit_models(
                 {
                     let mut stream = DeflateDecoder::new(&z[..]);
                     let data = read_limit(&mut stream, (room.file - total).min(z.len() * 150))?;
-                    ensure!(
-                        data.len() as u64 <= stream.total_in() * 150,
-                        "draw.io expansion ratio"
-                    );
+                    ensure!(data.len() as u64 <= stream.total_in() * 150, Refusal::Large);
                     decode(&data)?
                 }
             };
@@ -1052,6 +1068,12 @@ fn cell_id<'a>(cell: Node<'a, '_>) -> Option<&'a str> {
     field(cell, "id").or_else(|| field(wrapper(cell), "id"))
 }
 
+/// Is it a group with a label of its own?
+pub(crate) fn is_named_group(cell: Node) -> bool {
+    crate::shapes::key(field(cell, "style").unwrap_or_default()) == "group"
+        && !cell_label(cell).trim().is_empty()
+}
+
 fn cell_label<'a>(cell: Node<'a, '_>) -> &'a str {
     let label = field(cell, "value")
         .or_else(|| field(wrapper(cell), "label"))
@@ -1196,10 +1218,11 @@ fn model(
             };
             if field(parent, "visible") == Some("0")
                 || field(parent, "collapsed") == Some("1")
-                || field(parent, "style")
-                    .unwrap_or("")
-                    .split(';')
-                    .any(|p| p == "rosoomFrame=1")
+                || field(parent, "style").is_some_and(|raw| {
+                    // A plain group is never one of Rosoom's own frames.
+                    raw.split(';').any(|p| p == "rosoomFrame=1")
+                        && crate::shapes::key(raw) != "group"
+                })
             {
                 hidden.insert(id);
                 break;
@@ -2504,6 +2527,8 @@ fn editable_groups(
             bail!(Refusal::Nested)
         };
         let mut ids = HashMap::new();
+        // Groups without a size. They stay in the file, out of the editor.
+        let mut bare: std::collections::HashSet<&str> = Default::default();
         let mut captions: HashMap<&str, Vec<(Node, crate::edit::EdgeLabel)>> = HashMap::new();
         let parents: std::collections::HashSet<&str> =
             cells.clone().filter_map(|c| field(c, "parent")).collect();
@@ -2570,6 +2595,7 @@ fn editable_groups(
                 {
                     ensure!(plain, Refusal::Sizeless);
                     simplified = true;
+                    bare.extend(cell_id(c));
                     continue;
                 }
             }
@@ -2624,6 +2650,7 @@ fn editable_groups(
                 Ok(b) => b,
                 Err(_) if group && plain => {
                     simplified = true;
+                    bare.extend(cell_id(c));
                     continue;
                 }
                 Err(err) => return Err(err),
@@ -2634,6 +2661,7 @@ fn editable_groups(
             if group && crate::edit::validate_box(b).is_err() {
                 ensure!(plain, Refusal::Sizeless);
                 simplified = true;
+                bare.extend(cell_id(c));
                 continue;
             }
             ensure!(
@@ -2652,7 +2680,11 @@ fn editable_groups(
                 }
                 rgba
             };
-            let number = |key: &str, default: f32| st.get(key).map_or(Ok(default), |v| num(v));
+            let number = |key: &str, default: f32| {
+                st.get(key).map_or(Ok(default), |v| {
+                    num(v).map_err(|error| too_large(v, error, Refusal::Unusual))
+                })
+            };
             keys.insert(key_offset(c), format!("n{next_id}"));
             let art = if product.is_some()
                 && let Some(crate::embedded::Content::Svg(tree)) =
@@ -2795,6 +2827,33 @@ fn editable_groups(
                 node.group_id = editable_parent(c);
             }
         }
+        // As draw.io shows them: around what is in them.
+        let mut around: HashMap<&str, Box2> = HashMap::new();
+        if !bare.is_empty() {
+            for (id, &(_, b)) in &ids {
+                let above = |id: &str| indexed.get(id).and_then(|c| field(*c, "parent"));
+                for holder in std::iter::successors(above(id), |id| above(id)).take(64) {
+                    if bare.contains(holder) {
+                        let all = around.entry(holder).or_insert(b);
+                        let (x, y) = (all.x.min(b.x), all.y.min(b.y));
+                        let right = (all.x + all.w).max(b.x + b.w);
+                        let bottom = (all.y + all.h).max(b.y + b.h);
+                        *all = Box2::new(x, y, right - x, bottom - y);
+                    }
+                }
+            }
+            for &id in &bare {
+                if !around.contains_key(id) {
+                    let group = indexed[id];
+                    let (mut x, mut y, _) = parent_offset(group)?;
+                    if let Some(g) = group.children().find(|n| tag(*n) == "mxGeometry") {
+                        x += val(g, "x", 0.).unwrap_or(0.);
+                        y += val(g, "y", 0.).unwrap_or(0.);
+                    }
+                    around.insert(id, Box2::new(x, y, 0., 0.));
+                }
+            }
+        }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             let st = edge_style(field(c, "style").unwrap_or_default());
             let (dx, dy, layer) = parent_offset(c)?;
@@ -2855,8 +2914,41 @@ fn editable_groups(
                 );
                 Ok((x, y))
             };
+            // An end at a group without a size is drawn at the side of what is
+            // in the group. The file still says which group it is.
+            let beside = |key: &str, b: Box2| -> Result<(f32, f32)> {
+                let (other, terminal) = match key {
+                    "source" => ("target", "targetPoint"),
+                    _ => ("source", "sourcePoint"),
+                };
+                let mut bends = c
+                    .descendants()
+                    .filter(|n| tag(*n) == "mxPoint" && field(*n, "as").is_none());
+                let bend = if key == "source" {
+                    bends.next()
+                } else {
+                    bends.next_back()
+                };
+                let shape = field(c, other).and_then(|id| {
+                    let shape = ids.get(id).map(|(_, b)| b);
+                    shape.or_else(|| around.get(id))
+                });
+                let free = || c.descendants().find(|n| field(*n, "as") == Some(terminal));
+                let (mx, my) = b.center();
+                let (tx, ty) = match (bend, shape) {
+                    (Some(bend), _) => point(bend)?,
+                    (None, Some(shape)) => shape.center(),
+                    (None, None) => free().map_or(Ok((mx, my)), point)?,
+                };
+                let (dx, dy) = (tx - mx, ty - my);
+                let part = |half: f32, way: f32| if way == 0. { 1. } else { half / way.abs() };
+                let share = part(b.w / 2., dx).min(part(b.h / 2., dy)).min(1.);
+                Ok((mx + dx * share, my + dy * share))
+            };
             let endpoint = |key: &str, terminal: &str, x: &str, y: &str| -> Result<_> {
-                if let Some(id) = field(c, key) {
+                if let Some(&b) = field(c, key).and_then(|id| around.get(id)) {
+                    Ok((None, Some(beside(key, b)?)))
+                } else if let Some(id) = field(c, key) {
                     let &(node, b) = ids.get(id).context(Refusal::NoEnd)?;
                     let port = if let (Some(rx), Some(ry)) = (st.get(x), st.get(y)) {
                         match (num(rx)?, num(ry)?) {

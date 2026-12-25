@@ -14,6 +14,17 @@ mod weight;
 const MAX: usize = 8 * 1024 * 1024;
 pub(crate) const XML_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) const XML_TOO_LARGE: &str = "XML too large";
+const TOO_MANY_NAMES: &str = "too many XML attributes or namespaces";
+const TOO_DEEP: &str = "XML too deep";
+const UNPACKED_TOO_LARGE: &str = "expanded size limit";
+/// Is there nothing wrong with the file but its size, or that of a page in it?
+pub(crate) fn is_too_much(error: &anyhow::Error) -> bool {
+    let limits = [XML_TOO_LARGE, TOO_MANY_NAMES, TOO_DEEP, UNPACKED_TOO_LARGE];
+    matches!(
+        error.downcast_ref(),
+        Some(roxmltree::Error::NodesLimitReached)
+    ) || limits.contains(&error.to_string().as_str())
+}
 /// How much a diagram may hold.
 pub(crate) struct Room {
     /// Bytes of the file, and of its pages once they are unpacked.
@@ -89,10 +100,7 @@ fn document_xml<'a>(s: &'a str, room: &Room) -> Result<Xml<'a>> {
     Ok(d)
 }
 fn parse_xml(s: &str, nodes_limit: u32) -> Result<Xml<'_>> {
-    ensure!(
-        weight::can_be_parsed(s),
-        "too many XML attributes or namespaces"
-    );
+    ensure!(weight::can_be_parsed(s), TOO_MANY_NAMES);
     let d = Xml::parse_with_options(
         s,
         roxmltree::ParsingOptions {
@@ -102,14 +110,14 @@ fn parse_xml(s: &str, nodes_limit: u32) -> Result<Xml<'_>> {
         },
     )?;
     for n in d.descendants() {
-        ensure!(n.ancestors().take(66).count() <= 65, "XML too deep")
+        ensure!(n.ancestors().take(66).count() <= 65, TOO_DEEP)
     }
     Ok(d)
 }
 fn read_limit(r: impl Read, limit: usize) -> Result<Vec<u8>> {
     let mut out = vec![];
     r.take(limit as u64 + 1).read_to_end(&mut out)?;
-    ensure!(out.len() <= limit, "expanded size limit");
+    ensure!(out.len() <= limit, UNPACKED_TOO_LARGE);
     Ok(out)
 }
 fn tag<'a>(n: Node<'a, '_>) -> &'a str {

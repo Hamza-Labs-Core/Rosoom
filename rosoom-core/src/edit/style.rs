@@ -149,11 +149,12 @@ impl CellStyle {
                     (n.bounds.x, n.bounds.y) = (0., 0.);
                     let Box2 { w, h, .. } = n.bounds;
                     let text = n.style_text(1000., 1000.).map(|mut style| {
-                        if !n.source_style.has_spacing() {
-                            // The writer adds one for draw.io, which others
-                            // would take over.
-                            set_style(&mut style, "spacing", None);
-                        }
+                        // The writer adds one for draw.io, which others would
+                        // take over. That of a new shape counts.
+                        let counts = n.source_style.is_empty() || n.source_style.has_spacing();
+                        let room = style_value(&style, "spacing").map(str::to_owned);
+                        set_style(&mut style, "spacing", None);
+                        set_style(&mut style, "spacing", room.filter(|_| counts).as_deref());
                         let style = shape_look(&style);
                         format!("{PASSED}\nshape {w} {h}\n{style}\n")
                     });
@@ -487,8 +488,18 @@ impl DiagramNode {
         };
         self.set_letters(&n.letters())?;
         self.plain_ink = n.plain_ink();
-        let mut style = self.own_style().to_owned();
-        let theirs = n.own_style();
+        // A new shape has more room at its border than its style says.
+        let whole = |n: &Self| {
+            let mut style = n.own_style().to_owned();
+            if n.source_style.is_empty() && n.aligns() && drawio::said(&style, "spacing").is_none()
+            {
+                set_style(&mut style, "spacing", Some("6"));
+            }
+            style
+        };
+        let before = whole(self);
+        let mut style = before.clone();
+        let theirs = &whole(n);
         let texts = self.kind == NodeKind::TextBox && n.kind == NodeKind::TextBox;
         if self.painted() && n.painted() {
             self.fill = n.fill;
@@ -511,7 +522,11 @@ impl DiagramNode {
         if self.aligns() && n.aligns() && self.source_style.titled() == n.source_style.titled() {
             copy_keys(&mut style, theirs, SIDES);
         }
-        self.set_source(style)
+        if style != before {
+            ensure!(style.len() <= MAX_STYLE, LongStyle);
+            self.source_style = style.into();
+        }
+        Ok(())
     }
 
     fn set_source(&mut self, style: String) -> Result<()> {
@@ -529,6 +544,11 @@ impl DiagramNode {
         if table::is_part(self) {
             // Its table shows through.
             plain.fill = None;
+        }
+        if !self.source_style.is_empty() && style_value(&self.source_style, "spacing") != Some("6")
+        {
+            // This one had the room of draw.io, or a room of its own.
+            plain.source_style = self.kind.drawio_style().to_owned().into();
         }
         // The name of an icon or a picture is no title.
         plain.headline = self.painted() || self.kind == NodeKind::TextBox;
@@ -631,6 +651,10 @@ impl DiagramPage {
                 n.label.clear();
                 n.html_label = None;
                 n.runs = Default::default();
+                if n.source_style.is_empty() && self.origin.contains_node(id) {
+                    // It has the room of draw.io, not that of a new shape.
+                    n.source_style = n.kind.drawio_style().to_owned().into();
+                }
                 Model::Shape(Box::new(n))
             }
             Cell::Line(id) => {
