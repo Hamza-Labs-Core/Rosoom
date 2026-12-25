@@ -2188,7 +2188,7 @@ fn connector_states() {
             assert_eq!(ui.get_side_arrows().row_count(), 4);
             shot("arrows");
             ui.invoke_command(Command::Link);
-            assert!(ui.invoke_navigate(rosoom_slint::Nav::Next, false));
+            assert!(ui.invoke_navigate(rosoom_slint::Nav::Next, false, false));
             shot("keyboard");
             // Bending: a straight, a right-angled and a curved connector.
             ui.invoke_command(Command::Cancel);

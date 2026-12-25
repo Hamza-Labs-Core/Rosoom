@@ -3229,7 +3229,7 @@ fn editor_internal(
         let weak = ui.as_weak();
         let state = state.clone();
         let installing = installing.clone();
-        let keys = move |key: Nav, large: bool, grow: bool| {
+        let keys = move |key: Nav, large: bool, repeats: bool, grow: bool| {
             let Some(w) = weak.upgrade() else {
                 return false;
             };
@@ -3250,7 +3250,7 @@ fn editor_internal(
                 if grow {
                     return s.grow_key(&w, key, large);
                 }
-                Ok(cropping || s.navigate(&w, key, large)?)
+                Ok(cropping || s.navigate(&w, key, large, repeats)?)
             });
             if let Ok(false) = result {
                 return false;
@@ -3272,8 +3272,8 @@ fn editor_internal(
         };
         let keys = Rc::new(keys);
         let grow = keys.clone();
-        ui.on_navigate(move |key, large| keys(key, large, false));
-        ui.on_grow(move |key, choose| grow(key, choose, true));
+        ui.on_navigate(move |key, large, repeats| keys(key, large, repeats, false));
+        ui.on_grow(move |key, choose| grow(key, choose, false, true));
     }
     let rows = state.borrow().rows.clone();
     writing::wire(&ui, &state, &rows, &installing);
@@ -3324,6 +3324,8 @@ fn editor_internal(
                 s.follow_soon(&w);
                 return;
             }
+            // Another selection, or the same one again: a held key starts anew.
+            s.session.let_go();
             if s.crop_pointer(&w, phase, (x, y), shift) {
                 s.show_marks(&w);
                 return;

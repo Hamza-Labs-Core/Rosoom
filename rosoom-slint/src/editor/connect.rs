@@ -2,7 +2,8 @@
 //! Drawing connectors by hand: from a shape's points and side arrows, by moving
 //! either end, with the connector tool, and from the keyboard.
 use super::*;
-use rosoom_core::edit::{DiagramEdge, Next, RouteKind, Terminal, rotated_aabb};
+use rosoom_core::edit::{Cell, DiagramEdge, Held, Next, RouteKind, Terminal, rotated_aabb};
+use std::time::Instant;
 
 /// How near the pointer must be, in screen pixels.
 const GRAB: f32 = 10.;
@@ -1216,8 +1217,40 @@ impl Editor {
             .map(|(_, id)| id)
     }
 
-    /// A key on the drawing. False when the key has nothing to do there.
-    pub(super) fn navigate(&mut self, ui: &EditorWindow, key: Nav, large: bool) -> Result<bool> {
+    /// A key on the drawing. False when the key has nothing to do there. What an
+    /// arrow key does while it is held down is one step to undo.
+    pub(super) fn navigate(
+        &mut self,
+        ui: &EditorWindow,
+        key: Nav,
+        large: bool,
+        repeats: bool,
+    ) -> Result<bool> {
+        static CLOCK: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+        let way = match key {
+            Nav::Left => (-1, 0),
+            Nav::Right => (1, 0),
+            Nav::Up => (0, -1),
+            Nav::Down => (0, 1),
+            _ => {
+                self.session.let_go();
+                return self.navigate_by(ui, key, large);
+            }
+        };
+        let shapes = self.cursor.nodes.iter().map(|id| Cell::Shape(*id));
+        let lines = self.chosen().into_iter().map(Cell::Line);
+        let held = Held {
+            way,
+            page: self.page,
+            cells: shapes.chain(lines).collect(),
+        };
+        self.session.press(held, repeats, CLOCK.elapsed());
+        let done = self.navigate_by(ui, key, large);
+        self.session.pressed();
+        done
+    }
+
+    fn navigate_by(&mut self, ui: &EditorWindow, key: Nav, large: bool) -> Result<bool> {
         let rtl = ui.get_rtl();
         let dir = match key {
             Nav::Left => Some((-1., 0.)),
@@ -1501,5 +1534,30 @@ mod tests {
         let square = [(0., 0.), (50., 0.), (100., 0.), (100., 80.)];
         let few = with_fewer_points(&square, 1.);
         assert_eq!(few, [(0., 0.), (100., 0.), (100., 80.)]);
+    }
+
+    #[test]
+    fn a_held_arrow_key_is_one_step_to_undo() {
+        use slint::Model;
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = editor(None).unwrap();
+        ui.invoke_insert(0);
+        let left = || ui.get_boxes().iter().map(|b| b.left).next().unwrap();
+        let first = left();
+        // Pressed once and let go, then held for longer than there are steps.
+        assert!(ui.invoke_navigate(Nav::Right, false, false));
+        let second = left();
+        assert!(second > first);
+        for i in 0..200 {
+            assert!(ui.invoke_navigate(Nav::Right, false, i > 0));
+        }
+        assert!(left() > second);
+        ui.invoke_command(Command::Undo);
+        assert_eq!(left(), second);
+        ui.invoke_command(Command::Undo);
+        assert_eq!(left(), first);
+        assert!(ui.get_can_undo());
+        ui.invoke_command(Command::Undo);
+        assert_eq!(ui.get_nodes(), 0);
     }
 }

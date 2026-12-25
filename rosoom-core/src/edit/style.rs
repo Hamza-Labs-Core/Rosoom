@@ -111,7 +111,7 @@ pub(crate) const SHARES: [&str; 3] = ["fillOpacity", "strokeOpacity", "textOpaci
 const MAX_STYLE: usize = 3800;
 
 /// A shape or a connector.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Cell {
     Shape(u64),
     Line(u64),
