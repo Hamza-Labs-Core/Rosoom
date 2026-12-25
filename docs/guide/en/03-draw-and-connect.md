@@ -22,7 +22,7 @@ For more shapes, see [Shape library, cloud icons and templates](06-shapes-cloud-
 - Drag one of the handles around it to resize it. Hold <kbd>Shift</kbd> before you press to keep its proportions. Pictures keep theirs by themselves, and <kbd>Shift</kbd> frees them.
 - Type exact values in the inspector. See [Change properties](04-change-properties.md).
 
-While you drag, colored guides show which edges and centers line up with other shapes.
+While you drag, colored guides show which edges and centers line up with other shapes. You see the drawing as it will be when you let go. In a very large diagram, a see-through picture of the shape follows the pointer until the drawing catches up.
 
 ## Write a label
 
