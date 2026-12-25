@@ -1389,7 +1389,7 @@ export component EditorWindow inherits Window {
     in property <bool> shapes-lost;
     in-out property <string> default-save-path;
     in-out property <string> default-export-path;
-    out property <string> dialog-path;
+    in-out property <string> dialog-path;
     private property <bool> dialog-composing: false;
     in property <UpdatePhase> update-phase: UpdatePhase.idle;
     in property <string> update-message;
@@ -1667,6 +1667,8 @@ export component EditorWindow inherits Window {
     private property <length> end-size: inspector-shown ? 220px : 0px;
     private property <bool> page-tab;
     in-out property <int> picture-background;
+    /// Of a PNG: as the drawing, 4K or 8K.
+    in-out property <int> picture-size;
     in-out property <bool> cloud-open;
     // A shape or an icon that is dragged from a pane onto the drawing. Rust makes
     // it, shows where it lands and puts it there.
@@ -1833,6 +1835,9 @@ export component EditorWindow inherits Window {
         }
     }
     pure callback writes-drawio(string) -> bool;
+    pure callback writes-png(string) -> bool;
+    /// The same path for a PNG.
+    pure callback png-path(string) -> string;
     out property <string> file-hint: root.error != "" ? root.error : !root.shapes-lost ? root.usual-hint
         : (root.rtl ? "تنقص العمل المستعاد بعض أشكال الملف الأصلي." : "The restored work lacks some shapes of the original file.") + "\n" + root.usual-hint;
     private property <string> usual-hint: root.parts-lost && root.writes-drawio(root.dialog-path)
@@ -3887,7 +3892,7 @@ export component EditorWindow inherits Window {
                 background: Tokens.scrim;
                 TouchArea {}
                 Rectangle {
-                    width: 480px; height: root.exporting ? 242px : 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
+                    width: 480px; height: root.exporting ? 284px : 196px; x: (parent.width - self.width)/2; y: (parent.height - self.height)/2;
                     background: Tokens.popover; border-color: Tokens.border-control; border-width: 1px; border-radius: 10px;
                     VerticalLayout {
                         padding: 16px; spacing: 10px;
@@ -3918,6 +3923,16 @@ export component EditorWindow inherits Window {
                                 label:title; active:root.picture-background == i; ghost:!self.active;
                                 hint:(root.rtl ? "خلفية الصورة · " : "Picture background · ") + title;
                                 clicked => {root.picture-background = i;}
+                            }
+                        }
+                        if root.exporting: FlexboxLayout {
+                            height:32px; spacing:6px; flex-direction:root.rtl ? row-reverse : row;
+                            for title[i] in root.rtl ? ["PNG بحجم الرسم","PNG بدقة 4K","PNG بدقة 8K"] : ["PNG as drawn","PNG in 4K","PNG in 8K"]: Tool {
+                                label:title; ghost:!self.active;
+                                // The other kinds of file have no size in pixels.
+                                active:root.picture-size == i && root.writes-png(root.dialog-path);
+                                hint:(root.rtl ? "حجم الصورة · " : "Picture size · ") + (i == 0 ? title : i == 1 ? (root.rtl ? "3840 بكسل للضلع الأطول" : "3840 pixels on the longest side") : (root.rtl ? "7680 بكسل للضلع الأطول" : "7680 pixels on the longest side"));
+                                clicked => {root.picture-size = i; root.dialog-path = root.png-path(root.dialog-path);}
                             }
                         }
                         Text {

@@ -50,7 +50,7 @@ fn connector(points: &[(f32, f32)], s: &Stroke, marker_margin: bool) -> Option<s
     }
     // The route margin alone can clip custom heads and curved shafts.
     // Use the same painted paths as the renderer, including hollow markers.
-    if let Ok(built) = cached_build_connector(points, s, None) {
+    if let Ok(built) = cached_build_connector(points, s, None, 1) {
         for (paths, pad) in [
             (&built.shaft_paths, s.width * 0.5),
             (&built.head_strokes, built.head_stroke_width * 0.5),

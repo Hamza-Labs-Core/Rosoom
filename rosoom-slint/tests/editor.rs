@@ -1917,3 +1917,100 @@ fn typing_a_label_is_one_step_to_undo() {
     ui.invoke_command(Command::Undo);
     assert_eq!(ui.get_selection().label, old);
 }
+
+#[test]
+fn a_png_is_exported_as_drawn_or_in_4k_or_8k() {
+    let ui = window();
+    ui.invoke_insert(0);
+    ui.invoke_insert(2);
+    let dir = tempfile::tempdir().unwrap();
+    let mut sizes = Vec::new();
+    for choice in 0..3 {
+        ui.set_picture_size(choice);
+        let file = dir.path().join(format!("{choice}.png"));
+        ui.invoke_write_file(file.to_str().unwrap().into(), true);
+        assert_eq!(ui.get_error(), "");
+        let picture = rosoom_render::sk::Pixmap::load_png(file).unwrap();
+        sizes.push((picture.width(), picture.height()));
+    }
+    // A size can be chosen for every name, and makes it that of a PNG.
+    let labels = [
+        [
+            "Picture size · PNG as drawn",
+            "Picture size · 3840 pixels on the longest side",
+            "Picture size · 7680 pixels on the longest side",
+        ],
+        [
+            "حجم الصورة · PNG بحجم الرسم",
+            "حجم الصورة · 3840 بكسل للضلع الأطول",
+            "حجم الصورة · 7680 بكسل للضلع الأطول",
+        ],
+    ];
+    for (arabic, labels) in [false, true].into_iter().zip(labels) {
+        speak(arabic);
+        ui.set_picture_size(0);
+        ui.invoke_file_dialog(true);
+        assert!(ui.get_dialog_path().ends_with("diagram.svg"));
+        for (i, label) in labels.into_iter().enumerate() {
+            for (path, png) in [
+                ("a.svg", "a.png"),
+                ("a.drawio", "a.png"),
+                ("a", "a.png"),
+                ("a.PNG", "a.PNG"),
+            ] {
+                ui.set_dialog_path(path.into());
+                press(&ui, label);
+                assert_eq!(ui.get_picture_size(), i as i32, "{label}");
+                assert_eq!(ui.get_dialog_path(), png, "{label}");
+            }
+        }
+        // With another ending typed after that, it is that kind of file.
+        let svg = dir.path().join(format!("typed-{arabic}.svg"));
+        ui.set_dialog_path(svg.to_str().unwrap().into());
+        ui.invoke_write_file(ui.get_dialog_path(), true);
+        assert_eq!(ui.get_error(), "");
+        assert!(fs::read_to_string(&svg).unwrap().contains("<svg"));
+
+        // A file that is there already is never replaced by a chosen size.
+        let taken = dir.path().join(format!("taken-{arabic}.png"));
+        fs::write(&taken, "mine").unwrap();
+        ui.invoke_file_dialog(true);
+        ui.set_dialog_path(taken.with_extension("svg").to_str().unwrap().into());
+        press(&ui, labels[1]);
+        assert_eq!(ui.get_dialog_path(), taken.to_str().unwrap());
+        ui.invoke_write_file(ui.get_dialog_path(), true);
+        assert!(ui.get_dialog_open() && !ui.get_error().is_empty());
+        assert_eq!(fs::read(&taken).unwrap(), b"mine");
+        ui.set_error(Default::default());
+        ui.set_dialog_open(false);
+    }
+
+    // Too large as it is drawn: the message says what to choose.
+    let far = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" vertex="1" parent="1"><mxGeometry x="0" y="0" width="80" height="40" as="geometry"/></mxCell><mxCell id="b" vertex="1" parent="1"><mxGeometry x="9000" y="0" width="80" height="40" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let wide = dir.path().join("wide.drawio");
+    std::fs::write(&wide, far).unwrap();
+    ui.invoke_open_file(wide.to_str().unwrap().into());
+    let file = dir.path().join("wide.png");
+    for (rtl, words) in [(false, "too large"), (true, "كبيرة جدًا")] {
+        speak(rtl);
+        ui.set_picture_size(0);
+        ui.invoke_write_file(file.to_str().unwrap().into(), true);
+        let error = ui.get_error();
+        assert!(
+            error.contains(words) && error.contains("4K") && error.contains("8K"),
+            "{error}"
+        );
+        assert!(!file.exists());
+    }
+    ui.set_picture_size(2);
+    ui.invoke_write_file(file.to_str().unwrap().into(), true);
+    assert!(
+        ui.get_error().is_empty() && file.exists(),
+        "{}",
+        ui.get_error()
+    );
+
+    assert!(sizes[0].0.max(sizes[0].1) < 2000, "{sizes:?}");
+    assert_eq!(sizes[1].0.max(sizes[1].1), 3840);
+    assert_eq!(sizes[2].0.max(sizes[2].1), 7680);
+}

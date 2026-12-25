@@ -21,7 +21,7 @@ pub use nosos_text::{FontRegistry, Glyph, Line};
 pub use page::{Drawn, Ink, Pen, Surface, draw_page};
 pub use patch::{Parts, changed_places};
 pub use pdf::export_pdf;
-pub use picture::{picture, picture_region};
+pub use picture::{LONGEST_SIDE, picture, picture_png, picture_region};
 pub use text::LocalText;
 pub use words::page_words;
 const PIXELS: u64 = 8_388_608;
@@ -1425,7 +1425,10 @@ impl Painter<'_> {
                 vy1 = vy1.max(c.y);
             }
             if vx0.is_finite() && vy0.is_finite() && vx1.is_finite() && vy1.is_finite() {
-                let head_pad = (stroke.width * 8.0 + 32.0).max(48.0);
+                // A head can be larger than the line suggests.
+                let size = |s: Option<f32>| s.unwrap_or(0.).clamp(0., 64.);
+                let size = size(stroke.start_size).max(size(stroke.end_size));
+                let head_pad = (stroke.width * 8.0 + 32.0).max(48.0) + size;
                 let vis = Box2::new(
                     vx0 - head_pad,
                     vy0 - head_pad,
@@ -1468,7 +1471,8 @@ impl Painter<'_> {
             }
         }
 
-        let built = cached_build_connector(points, stroke, clip_for_build)?;
+        let detail = arrow::curve_detail(max_scale(tr));
+        let built = cached_build_connector(points, stroke, clip_for_build, detail)?;
         let mut paint = Paint::default();
         paint.set_color(rgba(stroke.color));
         paint.shader.apply_opacity(self.alpha);
@@ -1955,6 +1959,7 @@ impl ConnectorStrokeKey {
 
 struct CachedConnector {
     hash: u64,
+    detail: usize,
     points: Vec<(u32, u32)>,
     stroke: ConnectorStrokeKey,
     clip: Option<[u32; 4]>,
@@ -2045,20 +2050,22 @@ fn cached_build_connector(
     points: &[(f32, f32)],
     stroke: &Stroke,
     clip: Option<Box2>,
+    detail: usize,
 ) -> Result<std::sync::Arc<rosoom_core::arrow::BuiltConnector>> {
     if points.len() > 64 {
         return Ok(std::sync::Arc::new(
-            rosoom_core::arrow::build_connector_clipped(points, stroke, clip)?,
+            rosoom_core::arrow::build_connector_detailed(points, stroke, clip, detail)?,
         ));
     }
     let clip_bits = clip.map(|c| [c.x.to_bits(), c.y.to_bits(), c.w.to_bits(), c.h.to_bits()]);
-    let hash = hash_connector(points, stroke, clip_bits);
+    let hash = fnv_u32(hash_connector(points, stroke, clip_bits), detail as u32);
     let bucket_idx = (hash as usize) & (CONNECTOR_CACHE_BUCKETS - 1);
 
     let hit = CONNECTOR_CACHE.with(|cell| {
         let cache = cell.borrow();
         for entry in cache.buckets[bucket_idx].iter().flatten() {
             if entry.hash == hash
+                && entry.detail == detail
                 && entry.clip == clip_bits
                 && entry.points.len() == points.len()
                 && entry
@@ -2077,8 +2084,8 @@ fn cached_build_connector(
         return Ok(built);
     }
 
-    let built = std::sync::Arc::new(rosoom_core::arrow::build_connector_clipped(
-        points, stroke, clip,
+    let built = std::sync::Arc::new(rosoom_core::arrow::build_connector_detailed(
+        points, stroke, clip, detail,
     )?);
     CONNECTOR_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
@@ -2092,6 +2099,7 @@ fn cached_build_connector(
         };
         cache.buckets[bucket_idx][slot] = Some(CachedConnector {
             hash,
+            detail,
             points: points
                 .iter()
                 .map(|&(x, y)| (x.to_bits(), y.to_bits()))

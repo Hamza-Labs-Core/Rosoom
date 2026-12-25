@@ -103,6 +103,14 @@ jobs:
         env:
           ROSOOM_PRINT_OUT: ${{ runner.temp }}/print
           ROSOOM_DRAG_OUT: ${{ runner.temp }}/drag
+          ROSOOM_8K_OUT: ${{ runner.temp }}/8k
+      # Each arrow at full size from pictures in 8K, and the pictures.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: runner.os == 'Linux' && !cancelled() && steps.build.outcome == 'success'
+        with:
+          name: arrows-8k
+          path: ${{ runner.temp }}/8k
+          if-no-files-found: error
       - name: Drag connectors in a drawing of 2,000 shapes
         if: runner.os == 'Linux' && !cancelled() && steps.build.outcome == 'success'
         run: |

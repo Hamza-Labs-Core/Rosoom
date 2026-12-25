@@ -29,7 +29,7 @@ fn heads(points: &[(f32, f32)], stroke: &Stroke, out: &mut Vec<sk::Rect>) -> Opt
         };
         &plain
     };
-    let built = cached_build_connector(points, stroke, None).ok()?;
+    let built = cached_build_connector(points, stroke, None, 1).ok()?;
     let filled = built.head_blanks.iter().flatten().chain(&built.head_fills);
     out.extend(filled.filter_map(|p| grown(p.bounds(), 2.)));
     // Their corners may be sharp, up to four times half the line.

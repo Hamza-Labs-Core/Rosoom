@@ -90,7 +90,7 @@ fn svg_connector(
     color: &str,
     alpha: f32,
 ) -> Result<()> {
-    let built = crate::arrow::build_geometry(pts, stroke, None, true)?;
+    let built = crate::arrow::build_geometry(pts, stroke, None, true, 1)?;
     let cap = match built.shaft_cap {
         crate::LineCap::Round => "round",
         crate::LineCap::Square => "square",
