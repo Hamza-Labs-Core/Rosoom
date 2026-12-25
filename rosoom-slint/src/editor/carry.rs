@@ -20,12 +20,16 @@ pub(super) struct Carried {
     item: Item,
     /// A copy of the drawing with the shape in its middle, and with the shape
     /// selected. The drawing itself stays as it is until the shape lands.
-    session: DiagramSession,
-    cursor: Cursor,
-    middle: Point,
-    /// All that can be seen of the shape there, and its picture.
-    seen: Box2,
-    art: Image,
+    pub(super) session: DiagramSession,
+    pub(super) cursor: Cursor,
+    pub(super) middle: Point,
+    /// All that can be seen of the shape there.
+    pub(super) seen: Box2,
+    /// Its picture over the drawing, once it has been needed.
+    pub(super) stand_in: Option<stand_in::StandIn>,
+    catalog: SharedCatalog,
+    /// Where its middle lands. None while it is not over the drawing.
+    pub(super) at: Option<Point>,
 }
 
 /// A shape that has just landed, and the drawing then. What is typed next is
@@ -57,19 +61,26 @@ impl Editor {
         let made = self.add(ui, &item, middle, catalog).and_then(|()| {
             let seen = self.active().visible_selection_bounds(&self.cursor.nodes);
             let seen = seen.context("nothing to drag")?;
-            Ok((seen, self.drag_image(ui, seen)?))
+            let page = self.session.shown_page(self.page);
+            let nodes = &self.cursor.nodes;
+            Ok((
+                seen,
+                stand_in::drag_image(ui, &page, nodes, seen, Vec::new())?,
+            ))
         });
         let session = std::mem::replace(&mut self.session, session);
         let cursor = std::mem::replace(&mut self.cursor, cursor);
         let (seen, art) = made?;
-        ui.set_carry_art(art.clone());
+        ui.set_carry_art(art);
         self.carried = Some(Carried {
             item,
             session,
             cursor,
             middle,
             seen,
-            art,
+            stand_in: None,
+            catalog: catalog.clone(),
+            at: None,
         });
         ui.set_carrying(true);
         Ok(())
@@ -97,7 +108,7 @@ impl Editor {
     }
 
     /// Show where the shape lands with the pointer here. Gives its middle.
-    fn aim(&mut self, ui: &EditorWindow, p: Point) -> Option<Point> {
+    pub(super) fn aim(&mut self, ui: &EditorWindow, p: Point) -> Option<Point> {
         let mut c = self.carried.take()?;
         std::mem::swap(&mut self.session, &mut c.session);
         std::mem::swap(&mut self.cursor, &mut c.cursor);
@@ -113,13 +124,37 @@ impl Editor {
         self.show_landing(ui, by);
         std::mem::swap(&mut self.session, &mut c.session);
         std::mem::swap(&mut self.cursor, &mut c.cursor);
-        if ui.get_drag_box().w == 0. {
-            ui.set_drag_art(c.art.clone());
-        }
         ui.set_drag_box(box_view(b, 0.));
         let middle = (c.middle.0 + by.0, c.middle.1 + by.1);
+        c.at = Some(middle);
         self.carried = Some(c);
+        if !self.live.keeps_up() {
+            self.show_carried(ui);
+        }
+        self.follow_soon(ui);
         Some(middle)
+    }
+
+    /// Where the middle of what is dragged from a pane lands.
+    pub(super) fn landing_place(&self) -> Option<Point> {
+        self.carried.as_ref()?.at
+    }
+
+    /// Let it land here, on a copy of the drawing.
+    pub(super) fn land(&mut self, ui: &EditorWindow, at: Point) -> Result<()> {
+        let c = self.carried.take().context("nothing is dragged")?;
+        let done = self.add(ui, &c.item, at, &c.catalog);
+        self.carried = Some(c);
+        done
+    }
+
+    /// It is not over the drawing any more.
+    fn carry_away(&mut self, ui: &EditorWindow) {
+        if let Some(c) = &mut self.carried {
+            c.at = None;
+        }
+        clear_drag(ui);
+        self.end_live(ui);
     }
 
     /// Let the shape land.
@@ -174,7 +209,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
         if over {
             s.borrow_mut().aim(&w, (x, y));
         } else {
-            clear_drag(&w);
+            s.borrow_mut().carry_away(&w);
         }
     });
     let (weak, s) = (ui.as_weak(), state.clone());
@@ -183,6 +218,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
         // Another document may be opening, which leaves nothing of this one.
         if let Ok(mut s) = s.try_borrow_mut() {
             s.carried = None;
+            s.end_live(&w);
         }
         w.set_carrying(false);
         w.set_carry_art(Default::default());

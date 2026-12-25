@@ -3177,7 +3177,8 @@ impl DiagramPage {
         }
         Ok(result)
     }
-    fn below(&self, mut roots: Vec<u64>) -> HashSet<u64> {
+    /// All shapes in these ones, at any depth.
+    pub fn below(&self, mut roots: Vec<u64>) -> HashSet<u64> {
         if roots.is_empty() {
             return HashSet::new();
         }

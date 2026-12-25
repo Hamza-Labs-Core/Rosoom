@@ -4,7 +4,8 @@
 
 The programs run in turn on one computer, so both meet the same noise, and the
 best time of each action counts. Moving may not get slower; 5% covers what the
-clock cannot tell apart. Everything else may take up to 10% longer.
+clock cannot tell apart. Everything else may take up to 10% longer. Actions with
+"report" in front are only shown.
 """
 import subprocess
 import sys
@@ -13,6 +14,8 @@ ROUNDS = 7
 
 
 def limit(action):
+    if action.startswith("report"):
+        return None
     return 1.05 if action.startswith("move") else 1.10
 
 
@@ -24,10 +27,14 @@ def verdict(base, new):
     slow = []
     for action, before in base.items():
         after = new[action]
+        most = limit(action)
+        if most is None:
+            lines.append(f"| {action.removeprefix('report-')} | {before:.2f} | {after:.2f} | | none |")
+            continue
         lines.append(f"| {action} | {before:.2f} | {after:.2f} | {(after / before - 1) * 100:+.1f}% "
-                     f"| {(limit(action) - 1) * 100:+.0f}% |")
+                     f"| {(most - 1) * 100:+.0f}% |")
         # A tenth of a millisecond is below what the clock can tell.
-        if after > before * limit(action) + 0.1:
+        if after > before * most + 0.1:
             slow.append(action)
     return lines, slow
 

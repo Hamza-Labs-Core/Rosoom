@@ -392,11 +392,17 @@ impl Editor {
         })
     }
 
-    /// Show where the connectors go while a shape is dragged to `b`.
+    /// Show where a dragged shape and its connectors go, which is `b`, while the
+    /// drawing itself does not.
     pub(super) fn follow(&mut self, ui: &EditorWindow, drag: &Drag, b: Box2) {
         // The drawing itself shows them.
         if self.live.keeps_up() {
             return;
+        }
+        // The first frame comes at once, but not in a pause that goes on from
+        // the drag before.
+        if self.live.is_on() || self.live.is_resting() || ui.get_drag_art().size().width > 0 {
+            self.show_stand_in(ui, drag, b);
         }
         if self.cursor.duplicate || !self.active().has_followers(&self.cursor.nodes) {
             return;

@@ -53,6 +53,12 @@ fn drawing(kind: Kind) -> String {
             i + 1
         );
     }
+    // One that no connector is on, in the room between two rows.
+    let (x, y) = (1000 - start, 1046 - start);
+    let _ = write!(
+        xml,
+        r#"<mxCell id="free" value="Box" style="rounded=0;" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="50" height="36" as="geometry"/></mxCell>"#
+    );
     // On top of them the one whose end is dragged, across half of the page.
     xml.push_str(r#"<mxCell id="m" style="curved=1;strokeWidth=3;jumpStyle=arc;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="90" y="680" as="sourcePoint"/><mxPoint x="2540" y="1660" as="targetPoint"/><Array as="points"><mxPoint x="1070" y="1562"/></Array></mxGeometry></mxCell>"#);
     xml.push_str("</root></mxGraphModel>");
@@ -139,7 +145,11 @@ fn measure(file: &std::path::Path, lines: &str, most: f64, slow: &mut Vec<String
                 ui.invoke_toggle_theme();
             }
             finish_painting(&ui);
-            for what in ["end of a long connector", "shape with two connectors"] {
+            for what in [
+                "end of a long connector",
+                "shape with two connectors",
+                "shape without connectors",
+            ] {
                 let (from, to) = if what.starts_with("end") {
                     // The line can be picked where no shape is.
                     let place = (2540., 1660.);
@@ -147,6 +157,8 @@ fn measure(file: &std::path::Path, lines: &str, most: f64, slow: &mut Vec<String
                     ui.invoke_pointer(Gesture::Up, place.0, place.1, false);
                     assert!(ui.get_selection().edge, "the long connector is selected");
                     (place, (2840., 1860.))
+                } else if what.ends_with("without connectors") {
+                    ((1010., 1055.), (1075., 1130.))
                 } else {
                     ((1025., 1015.), (1090., 1090.))
                 };

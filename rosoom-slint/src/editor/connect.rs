@@ -641,9 +641,13 @@ impl Editor {
             marks.route = route
                 .map(|r| self.beside_labels(&r, scale))
                 .unwrap_or_default();
+            marks.live = self.live.keeps_up();
             if let Some((b, text)) = self.label_preview(&held, p, scale) {
                 marks.labels = vec![b];
-                marks.text = text.to_owned();
+                // The drawing has the words where they go.
+                if !marks.live {
+                    marks.text = text.to_owned();
+                }
             }
             marks.pointer = 2;
             return marks;
