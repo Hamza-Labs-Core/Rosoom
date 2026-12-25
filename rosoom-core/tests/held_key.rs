@@ -126,7 +126,7 @@ fn what_starts_a_new_step() {
     keys.send(&mut s, DOWN, &ba, true, 33, move_on);
     assert_eq!(steps(&s), had + 6);
     // Something else was done, or this was undone.
-    s.set_node_label(0, a, "New").unwrap();
+    s.set_node_label(0, a, "New", None).unwrap();
     keys.send(&mut s, DOWN, &ba, true, 33, move_on);
     assert_eq!(steps(&s), had + 8);
     assert!(s.undo() && s.redo());
