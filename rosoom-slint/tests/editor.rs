@@ -1965,8 +1965,7 @@ fn a_png_is_exported_as_drawn_or_in_4k_or_8k() {
             }
         }
         // With another ending typed after that, it is that kind of file.
-        let name = format!("typed-{arabic}.svg");
-        let svg = dir.path().join(&name);
+        let svg = dir.path().join(format!("typed-{arabic}.svg"));
         ui.set_dialog_path(svg.to_str().unwrap().into());
         ui.invoke_write_file(ui.get_dialog_path(), true);
         assert_eq!(ui.get_error(), "");
