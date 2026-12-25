@@ -573,8 +573,7 @@ mod tests {
         let mut line = PathBuilder::new();
         line.move_to(0., 1.);
         for i in 1..points {
-            let x = if i % 2 == 0 { 0. } else { w };
-            line.line_to(x, 1. + (h - 2.) * i as f32 / points as f32);
+            line.line_to([0., w][i % 2], 1. + (h - 2.) * i as f32 / points as f32);
         }
         line.finish().unwrap()
     }

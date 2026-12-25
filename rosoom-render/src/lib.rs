@@ -601,7 +601,7 @@ impl Painter<'_> {
     /// The way back for something at such a place on the page. The place is kept
     /// to 1/256 of a pixel: added to that of the canvas, a finer one would be
     /// rounded differently on each canvas, and its edges with it.
-    fn from_page(&self, mut on_page: Transform) -> Transform {
+    fn to_canvas(&self, mut on_page: Transform) -> Transform {
         let Some((x, y)) = self.grid else {
             return on_page;
         };
@@ -615,7 +615,7 @@ impl Painter<'_> {
         if own.is_identity() {
             return tr;
         }
-        self.from_page(self.on_page(tr).0.pre_concat(own))
+        self.to_canvas(self.on_page(tr).0.pre_concat(own))
     }
     /// Paint on another canvas that starts at `x`, `y` of this one.
     fn move_grid(&mut self, x: f32, y: f32) {
@@ -1551,7 +1551,7 @@ impl Painter<'_> {
         let snapped = stroke
             .filter(|s| !s.preserve_border && s.dash.is_empty() && !s.start_arrow && !s.end_arrow)
             .and_then(|s| sharp::snap_rect_transform(path, s.width, page));
-        let draw_tr = snapped.map_or(tr, |(t, _)| self.from_page(t));
+        let draw_tr = snapped.map_or(tr, |(t, _)| self.to_canvas(t));
         if let Some(f) = fill {
             let place = path.bounds().transform(draw_tr);
             let tile = if let Fill::Hatch {
