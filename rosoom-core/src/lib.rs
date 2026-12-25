@@ -19,6 +19,7 @@ mod placeholders;
 mod plain_ink;
 mod preserve;
 pub mod recovery;
+pub mod refusal;
 mod sections;
 pub mod shapes;
 pub mod templates;

@@ -42,7 +42,7 @@ impl DiagramNode {
                 self.source_style.to_string()
             };
             set_style(&mut style, "aspect", value);
-            self.source_style = style.into();
+            self.put_style(style);
         }
     }
 }
@@ -159,7 +159,13 @@ impl DiagramSession {
         }
         self.checkpoint();
         for at in changed {
-            self.pages[page].nodes[at].keep_ratio(on);
+            let sheet = &self.pages[page];
+            let mut node = sheet.nodes[at].clone();
+            sheet.restyle(&mut node, |n| {
+                n.keep_ratio(on);
+                Ok(())
+            })?;
+            self.pages[page].nodes[at] = node;
         }
         Ok(true)
     }

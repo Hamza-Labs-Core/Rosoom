@@ -847,7 +847,7 @@ pub(crate) fn canonical_page(
             "node label exceeds reader 4,096-byte cap"
         );
         let mut style = String::new();
-        if node.group {
+        if node.group && node.source_style.is_empty() {
             style.push_str("group;")
         } else if node.source_style.is_empty() {
             style.push_str(node.kind.drawio_style())

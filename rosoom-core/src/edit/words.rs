@@ -134,7 +134,7 @@ impl DiagramNode {
 
     /// How a part of the label looks. An empty part stands for all of it.
     pub fn typeface_at(&self, range: &Range<usize>) -> Option<Typeface> {
-        if self.group {
+        if self.is_mute() {
             return None;
         }
         let range = self.letters_in(range);
@@ -198,12 +198,14 @@ impl DiagramSession {
         let at = sheet
             .nodes
             .iter()
-            .position(|n| n.id == id && !n.group && !n.locked && sheet.layers[n.layer].editable())
+            .position(|n| {
+                n.id == id && !n.is_mute() && !n.locked && sheet.layers[n.layer].editable()
+            })
             .context("node not found")?;
         let old = &sheet.nodes[at];
         ensure_whole(old.html_label.as_deref(), true)?;
         let mut node = old.clone();
-        change(&mut node)?;
+        sheet.restyle(&mut node, change)?;
         if node == *old {
             return Ok(false);
         }

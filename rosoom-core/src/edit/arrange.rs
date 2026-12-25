@@ -126,11 +126,15 @@ impl DiagramNode {
             for (key, value) in keys(&style) {
                 set_style(&mut style, key, value);
             }
-            self.source_style = style.into();
+            self.put_style(style);
         }
-        // A turned shape leans the other way in a mirror.
-        self.rotation_deg = (-self.rotation_deg).rem_euclid(360.);
+        self.lean();
         true
+    }
+
+    /// A turned shape leans the other way in a mirror.
+    fn lean(&mut self) {
+        self.rotation_deg = (-self.rotation_deg).rem_euclid(360.);
     }
 }
 
@@ -192,7 +196,7 @@ impl DiagramPage {
             let id = self.nodes[root].id;
             let inside = self.below(vec![id]);
             if inside.is_empty() && !self.nodes[root].group && self.nodes[root].frame.is_none() {
-                if page.nodes[root].stir(motion) {
+                if self.restyle(&mut page.nodes[root], |n| Ok(n.stir(motion)))? {
                     touched.push(id);
                 }
                 continue;
@@ -207,6 +211,8 @@ impl DiagramPage {
                 node.source_style = node.source_style.to_string().into();
                 node.local_position = None;
                 validate_box(node.bounds)?;
+            } else if page.nodes[root].group {
+                page.nodes[root].lean();
             }
             for n in page.nodes.iter_mut().filter(|n| inside.contains(&n.id)) {
                 let (x, y) = motion.about(n.bounds.center(), middle);
@@ -217,8 +223,10 @@ impl DiagramPage {
                 if holder && motion.is_turn() {
                     n.bounds = upended(n.bounds);
                     n.source_style = n.source_style.to_string().into();
+                } else if n.group {
+                    n.lean();
                 }
-                if holder || !n.stir(motion) {
+                if holder || !self.restyle(n, |n| Ok(n.stir(motion)))? {
                     still.insert(n.id);
                 }
                 validate_box(n.bounds)?;

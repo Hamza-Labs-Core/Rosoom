@@ -185,6 +185,11 @@ impl DiagramPage {
         Ok(p)
     }
 
+    /// Has the file a label of a group that is not shown here?
+    pub fn hides_a_label(&self) -> bool {
+        self.origin.hides_a_label()
+    }
+
     pub fn clipboard_xml(
         &self,
         ids: &[u64],
@@ -207,6 +212,22 @@ impl DiagramPage {
     }
 }
 
+/// Has a group with this style a fill, a border or a picture that is seen?
+fn is_painted(raw: &str) -> bool {
+    let style = crate::formats::drawio::shape_style(raw);
+    let said = |key: &str| style.get(key).is_some_and(|v| !matches!(*v, "none" | ""));
+    // Rosoom writes its own groups with a border that is not seen.
+    let is_nothing = |key: &str| {
+        let value = style.get(key).and_then(|v| crate::formats::num(v).ok());
+        value.is_some_and(|v| v <= 0.)
+    };
+    let seen =
+        |color: &str, share: &str| said(color) && !is_nothing(share) && !is_nothing("opacity");
+    seen("fillColor", "fillOpacity")
+        || (seen("strokeColor", "strokeOpacity") && !is_nothing("strokeWidth"))
+        || said("image")
+}
+
 impl DiagramSession {
     pub fn paste_page(
         &mut self,
@@ -216,6 +237,8 @@ impl DiagramSession {
         dx: f32,
         dy: f32,
     ) -> Result<Vec<u64>> {
+        // It is not among the nodes, so it would be left out.
+        ensure!(!source.hides_a_label(), Refusal::BareLabel);
         let ids = self.paste_cells(
             page,
             layer,
@@ -460,29 +483,54 @@ impl DiagramSession {
             .filter(|n| n.group && ids.contains(&n.id) && !n.locked && p.layers[n.layer].editable())
             .map(|n| (n.id, n.group_id))
             .collect();
-        ensure!(!groups.is_empty(), "no group");
+        // One that is seen without its shapes stays, as in draw.io.
+        let mut kept: Vec<u64> = p
+            .origin
+            .styles_of(|id| groups.contains_key(&id))
+            .into_iter()
+            .filter(|(_, style)| is_painted(style))
+            .map(|(id, _)| id)
+            .collect();
+        ensure!(
+            groups.len() > kept.len()
+                || p.nodes
+                    .iter()
+                    .any(|n| n.group_id.is_some_and(|id| groups.contains_key(&id))),
+            "no group"
+        );
         ensure!(
             !p.edges.iter().any(|e| [e.from_node, e.to_node]
                 .iter()
-                .any(|v| v.is_some_and(|(id, _)| groups.contains_key(&id)))),
+                .any(|v| v.is_some_and(|(id, _)| groups.contains_key(&id) && !kept.contains(&id)))),
             "attached group"
         );
         self.checkpoint();
         let p = &mut self.pages[page];
-        p.nodes.retain(|n| !groups.contains_key(&n.id));
+        p.nodes
+            .retain(|n| !groups.contains_key(&n.id) || kept.contains(&n.id));
+        // Several around each other can be taken apart at once.
+        let above = |group: u64| {
+            let mut parent = *groups.get(&group)?;
+            while let Some(&next) = parent.and_then(|id| groups.get(&id)) {
+                parent = next;
+            }
+            Some(parent)
+        };
         let mut children = Vec::new();
         for n in &mut p.nodes {
-            if let Some(&parent) = n.group_id.and_then(|i| groups.get(&i)) {
+            if let Some(parent) = n.group_id.and_then(above) {
                 n.group_id = parent;
                 n.local_position = None;
                 children.push(n.id);
             }
         }
         for e in &mut p.edges {
-            if let Some(&parent) = e.group_id.and_then(|i| groups.get(&i)) {
+            if let Some(parent) = e.group_id.and_then(above) {
                 e.reparent_selection(parent);
             }
         }
+        kept.retain(|id| !children.contains(id));
+        children.extend(kept);
         Ok(children)
     }
 }

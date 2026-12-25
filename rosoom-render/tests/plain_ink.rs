@@ -181,3 +181,25 @@ fn letters_beside_their_shape_and_on_connectors_count_where_they_are() {
     check("label", &(white([222, 243, 80, 40]) + &label), true);
     check("label away", &(white([120, 200, 99, 80]) + &label), false);
 }
+
+/// An Arabic text from right to left. The rows below its box are not drawn, so
+/// only what is under the others counts.
+#[test]
+fn arabic_letters_that_are_cut_off_do_not_count() {
+    let rows = "طلب جديد&#10;قيد المراجعة&#10;تمت الموافقة&#10;الدفع&#10;الشحن&#10;التسليم&#10;الإغلاق&#10;الأرشيف&#10;النهاية&#10;ملاحظات";
+    // A little larger than the text, so that all of its rows are on white.
+    let white = cell("", "fillColor=#FFFFFF;", [190, 90, 140, 80]);
+    for side in ["", "align=right;", "align=center;"] {
+        let style = format!("text;textDirection=rtl;{side}");
+        // The name of the style comes first, as draw.io writes it.
+        let text = cell(rows, &style, [200, 100, 120, 60]).replace(
+            "html=0;strokeColor=none;text;",
+            "text;html=0;strokeColor=none;",
+        );
+        check(&style, &(white.clone() + &text), true);
+        check(&style, &text, false);
+        // White below the box is under none of the letters that are seen.
+        let below = cell("", "fillColor=#FFFFFF;", [190, 164, 140, 200]);
+        check(&style, &(below + &text), false);
+    }
+}

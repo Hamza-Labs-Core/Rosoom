@@ -835,6 +835,7 @@ impl DiagramSession {
         let Some(p) = self.pages.get(page).filter(|p| p.table_part(id).is_some()) else {
             return Ok(None);
         };
+        ensure!(!source.hides_a_label(), Refusal::BareLabel);
         let part = p.table_part(id).context("not in a table")?;
         let rows = p.table_rows(part.table);
         let Some(like) = part.row.or(rows.last().copied()) else {

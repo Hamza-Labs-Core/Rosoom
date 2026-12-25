@@ -388,13 +388,13 @@ impl LabelRows {
 }
 
 impl DiagramPage {
-    /// Where the letters of the label of a shape are. None for a group, which
-    /// has no label.
+    /// Where the letters of the label of a shape are. None for a group without
+    /// a label.
     pub fn label_rows(&self, id: u64) -> Option<LabelRows> {
-        let node = self.nodes.iter().find(|n| n.id == id && !n.group)?;
+        let node = self.nodes.iter().find(|n| n.id == id && !n.is_mute())?;
         let mut bounds = node.caption_bounds();
         let plain = node.cloud_style.is_none() && node.art.is_none() && node.picture.is_none();
-        if plain && node.kind != NodeKind::TextBox && node.frame.is_none() {
+        if plain && node.kind != NodeKind::TextBox && node.frame.is_none() && !node.group {
             bounds = node.outline().ok()?.text_rect;
         }
         let (text, angle, second) = node.caption_text(bounds, &node.label);
