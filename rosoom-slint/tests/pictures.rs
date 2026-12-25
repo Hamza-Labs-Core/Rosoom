@@ -6,7 +6,10 @@ use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, Model, ModelRc, SharedString, VecModel,
     platform::{Key, PointerEventButton, WindowEvent},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+};
 
 struct Hand {
     ui: EditorWindow,
@@ -15,7 +18,11 @@ struct Hand {
 
 impl Hand {
     fn new() -> Self {
-        i_slint_backend_testing::init_no_event_loop();
+        // A test can open more windows than one.
+        thread_local!(static READY: Cell<bool> = const { Cell::new(false) });
+        if !READY.replace(true) {
+            i_slint_backend_testing::init_no_event_loop();
+        }
         let ui = editor(None).unwrap();
         ui.show().unwrap();
         ui.window().set_size(LogicalSize::new(1360., 840.));
@@ -442,7 +449,7 @@ fn closing_asks_about_a_crop_that_is_not_finished() {
 fn opening_another_file_asks_about_a_crop_that_is_not_finished() {
     for changes in [true, false] {
         let h = cropping_a_saved_picture(changes);
-        let picks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let picks = std::rc::Rc::new(Cell::new(0));
         let seen = picks.clone();
         h.ui.on_pick_file(move || seen.set(seen.get() + 1));
         h.ui.invoke_open_document();

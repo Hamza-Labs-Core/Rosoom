@@ -1186,7 +1186,7 @@ export component EditorWindow inherits Window {
     function ask-open(dropped:string) {
         root.dropped-file = "";
         root.file-menu = false;
-        if PrintState.open || root.design-open || root.templates-open || root.dialog-open || root.confirm-close || root.provider >= 0 || root.asking || !root.flush-composition() {return;}
+        if PrintState.open || root.design-open || root.templates-open || root.dialog-open || root.confirm-close || root.provider >= 0 || root.asking || !root.settle-windows() || !root.flush-composition() {return;}
         root.error = "";
         root.dropped-file = dropped;
         if root.dirty {
@@ -1331,7 +1331,7 @@ export component EditorWindow inherits Window {
     }
     public function open-templates() {
         root.file-menu = false;
-        if root.design-open || root.dialog-open || root.confirm-close || recovered.open || !root.flush-composition() {return;}
+        if root.design-open || root.dialog-open || root.confirm-close || recovered.open || !root.settle-windows() || !root.flush-composition() {return;}
         root.provider = -1;
         root.close-cloud();
         root.templates-open = true;
@@ -1366,6 +1366,9 @@ export component EditorWindow inherits Window {
     out property <int> design-index;
     out property <bool> design-dark;
     private property <bool> design-ready;
+    // The one that shows when the window comes up.
+    private property <int> design-was;
+    private property <bool> design-was-dark;
     callback page-design(bool,int,bool,bool) -> bool;
     public function preview-design(index:int, dark:bool) {
         if !root.design-open || root.update-installing {return;}
@@ -1378,7 +1381,9 @@ export component EditorWindow inherits Window {
         keys.focus();
         root.design-theme = theme;
         root.design-open = true;
-        root.preview-design(!theme && root.rtl ? 1 : 0,root.dark);
+        root.design-was = !theme && root.rtl ? 1 : 0;
+        root.design-was-dark = root.dark;
+        root.preview-design(root.design-was,root.dark);
     }
     public function close-design() {
         root.design-open = false;
@@ -1587,8 +1592,14 @@ export component EditorWindow inherits Window {
     function open-address() {
         if !root.text-open || !root.selection.can-link { return; }
         root.address = root.words-link();
+        root.address-now = root.address;
         root.address-open = true;
     }
+    // What the field of the address and that of a layer had at first, and what they have now
+    // with a word that an input method has not finished.
+    private property <string> address-now;
+    private property <string> layer-was;
+    private property <string> layer-now;
     function put-address(url:string) {
         if root.set-words-link(url) { root.address-open = false; root.write-again += 1; }
     }
@@ -1867,10 +1878,30 @@ export component EditorWindow inherits Window {
     }
     /// Put the picture that is being cropped in the drawing as it is now.
     callback finish-crop() -> bool;
-    /// What is changed in the window with the data or the style is in the drawing after this.
-    /// False when it cannot be used: the window stays open and says why.
+    /// The same for a name or an address that waits for Enter, and for a design that was picked
+    /// and not applied yet. What is as it was does nothing.
+    function settle-fields() -> bool {
+        if root.renaming >= 0 && root.layer-now != root.layer-was {
+            root.layer-action(root.renaming,0,root.layer-now);
+            if root.error != "" { return false; }
+            root.renaming = -1;
+        }
+        if root.text-open && root.address-open && root.address-now != root.address {
+            root.put-address(root.address-now);
+            if root.address-open { return false; }
+        }
+        if root.design-open && (root.design-index != root.design-was || root.design-dark != root.design-was-dark) {
+            root.apply-design();
+            if root.design-open { return false; }
+        }
+        return true;
+    }
+    /// What is changed in the window with the data or the style is in the drawing after this,
+    /// and so is what waits in a field. False when it cannot be used: the window stays open and
+    /// says why.
     public function settle-windows() -> bool {
         if root.view-only || root.update-installing { return true; }
+        if !root.settle-fields() { return false; }
         if root.style-open {
             if !root.apply-style(root.style-text) { return false; }
             root.close-style();
@@ -2750,7 +2781,10 @@ export component EditorWindow inherits Window {
                                     }
                                     if root.renaming == i: TextField {
                                         x:root.rtl ? 52px : 4px; width:106px; height:30px;
-                                        init => { self.focus(); self.select-all(); }
+                                        init => { root.layer-was = l.name; root.layer-now = l.name; self.focus(); self.select-all(); }
+                                        function told() { root.layer-now = TextOps.with-composed(self.text,self.preedit-text,self.anchor-position-byte-offset,self.cursor-position-byte-offset).text; }
+                                        edited => { self.told(); }
+                                        changed preedit-text => { self.told(); }
                                         text:l.name; color:Tokens.ink; font-size:11px; horizontal-alignment:start; vertical-alignment:top;
                                         accessible-label:root.rtl ? "اسم الطبقة" : "Layer name";
                                         accepted => {root.layer-action(i,0,self.text);root.renaming = -1;}
@@ -3338,6 +3372,9 @@ export component EditorWindow inherits Window {
                                         accessible-label: root.rtl ? "عنوان الرابط" : "Link address";
                                         text: root.address;
                                         init => { self.focus(); self.select-all(); }
+                                        function told() { root.address-now = TextOps.with-composed(self.text,self.preedit-text,self.anchor-position-byte-offset,self.cursor-position-byte-offset).text; }
+                                        edited => { self.told(); }
+                                        changed preedit-text => { self.told(); }
                                         accepted => { root.put-address(self.text); }
                                     }
                                 }

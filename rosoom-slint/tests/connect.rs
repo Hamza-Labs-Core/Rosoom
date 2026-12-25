@@ -922,6 +922,35 @@ fn a_long_number_is_shown_short_and_kept_whole() {
     assert_eq!(radius.as_deref(), Some("12"));
 }
 
+/// An address that is typed and waits for Enter.
+#[test]
+fn a_link_address_that_is_not_confirmed_is_asked_about() {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" value="Old" style="html=1;" vertex="1" parent="1"><mxGeometry x="200" y="200" width="200" height="120" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plan.drawio");
+    std::fs::write(&path, xml).unwrap();
+    for typed in ["", "example.org/plan", "no address"] {
+        let h = Hand::opened(Some(&path));
+        h.double(300., 260.);
+        h.down(Key::Control);
+        h.key("k");
+        h.up(Key::Control);
+        assert!(h.0.get_address_open() && !h.0.get_dirty());
+        h.keys(typed);
+        h.0.window().dispatch_event(WindowEvent::CloseRequested);
+        let is_used = typed.contains('/');
+        assert_eq!(h.0.window().is_visible(), !typed.is_empty());
+        assert_eq!(h.0.get_confirm_close(), is_used);
+        assert_eq!(h.0.get_dirty(), is_used);
+        if is_used {
+            let label = h.saved().pages()[0].nodes[0].html_label.clone();
+            assert!(label.unwrap().contains("href=\"https://example.org/plan\""));
+        } else if !typed.is_empty() {
+            assert!(h.0.get_address_open() && h.0.get_error().contains("web address"));
+        }
+    }
+}
+
 #[test]
 fn a_label_is_written_and_formatted_on_its_shape() {
     let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n" value="Old" style="html=1;" vertex="1" parent="1"><mxGeometry x="200" y="200" width="200" height="120" as="geometry"/></mxCell></root></mxGraphModel>"#;
