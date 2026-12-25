@@ -1263,6 +1263,7 @@ export component EditorWindow inherits Window {
         unsaved.ask();
     }
     function answer-unsaved(chosen: UnsavedAnswer) {
+        root.brought-in = false;
         if chosen == UnsavedAnswer.save && !root.flush() {
             // Nothing is saved without a value that is half typed. Back to it.
             root.dropped-file = "";
@@ -1900,7 +1901,11 @@ export component EditorWindow inherits Window {
     /// and so is what waits in a field. False when it cannot be used: the window stays open and
     /// says why.
     public function settle-windows() -> bool {
+        // The question that is open already goes on saying what it counts.
+        if !root.confirm-close { root.brought-in = false; }
         if root.view-only || root.update-installing { return true; }
+        let before = root.revision();
+        if root.style-open || root.data-open { root.finish-composing(); }
         if !root.settle-fields() { return false; }
         if root.style-open {
             if !root.apply-style(root.style-text) { return false; }
@@ -1910,8 +1915,15 @@ export component EditorWindow inherits Window {
             if !root.apply-data() { return false; }
             root.close-data();
         }
+        if root.revision() != before { root.brought-in = true; }
         return true;
     }
+    /// A word that an input method has not finished goes into its field.
+    callback finish-composing();
+    /// Another number after each change of the drawing.
+    callback revision() -> int;
+    /// The question about unsaved changes counts something that was not applied yet, and says so.
+    in-out property <bool> brought-in;
     changed rtl => { root.refresh-language(); if recovered.open { root.tell-offer(); } if root.cloud-open {root.show-library(root.library-open);} }
     changed dialog-open => {
         if !self.dialog-open {
@@ -4078,6 +4090,8 @@ export component EditorWindow inherits Window {
                 occasion: root.asking-update ? UnsavedOccasion.update : root.template-pending >= 0 ? UnsavedOccasion.template
                     : root.opening ? UnsavedOccasion.open-file : UnsavedOccasion.close;
                 name: root.doc-name;
+                note: !root.brought-in ? ""
+                    : root.rtl ? "يشمل ذلك ما أدخلته أو اخترته ولم تطبّقه بعد." : "This includes what you entered or chose but had not applied yet.";
                 answered(chosen) => { root.answer-unsaved(chosen); }
             }
             // A hairline outline keeps the frameless window distinct from what is behind it.

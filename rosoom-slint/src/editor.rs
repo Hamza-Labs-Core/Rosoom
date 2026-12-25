@@ -2416,6 +2416,11 @@ pub(crate) fn ask_to_open(ui: &EditorWindow, url: &str) {
     if let Some(url) = web_link(url).filter(|_| !busy) {
         ui.set_link_prompt(url.into());
     }
+    bring_forward(ui);
+}
+
+/// The window has something to say, also when it is minimised or behind another one.
+fn bring_forward(ui: &EditorWindow) {
     use slint::winit_030::WinitWindowAccessor;
     ui.window().with_winit_window(|window| {
         window.set_minimized(false);
@@ -2480,6 +2485,12 @@ fn editor_internal(
             }
         });
     ui.global::<TextOps>().on_list_key(label::list_key);
+    let weak = ui.as_weak();
+    ui.on_finish_composing(move || {
+        if let Some(ui) = weak.upgrade() {
+            crate::composing::finish(ui.window());
+        }
+    });
     maktab_kit::install_unsaved! { ui: ui, types: crate::editor }
     ui.global::<TextOps>().on_list_word(|text, at, on| {
         let to = label::list_word(&text, at.max(0) as usize, on);
@@ -2586,12 +2597,14 @@ fn editor_internal(
                 // What is changed in an open window belongs to the drawing. What cannot be
                 // used stays there, with the reason.
                 if !agreed && !w.invoke_settle_windows() {
+                    bring_forward(&w);
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
                 // So does what is typed, composed or cropped.
                 let saved = agreed || w.invoke_flush_composition();
                 if !saved || w.get_dirty() || state_close.borrow().session.is_dirty() {
                     w.invoke_ask_unsaved(false);
+                    bring_forward(&w);
                     return slint::CloseRequestResponse::KeepWindowShown;
                 }
             }
@@ -2733,6 +2746,9 @@ fn editor_internal(
         }
         true
     });
+
+    let revised = state.clone();
+    ui.on_revision(move || revised.borrow().session.revision() as i32);
 
     let weak = ui.as_weak();
     let cropped = state.clone();

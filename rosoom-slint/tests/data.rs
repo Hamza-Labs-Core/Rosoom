@@ -2,6 +2,7 @@
 //! The window with the names and values of a shape, the page and the file, with
 //! the keys, the buttons and in Arabic.
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use i_slint_core::input::{InternalKeyEvent, KeyEventType};
 use rosoom_core::edit::{CellData, DiagramSession};
 use rosoom_slint::{EditorWindow, editor};
 use slint::{
@@ -34,6 +35,23 @@ fn wait(ms: u64) {
 fn pairs(entries: &[(&str, &str)]) -> Vec<(String, String)> {
     let own = |(n, v): &(&str, &str)| ((*n).to_owned(), (*v).to_owned());
     entries.iter().map(own).collect()
+}
+
+/// A word as an input method shows it before it is finished.
+fn compose(ui: &EditorWindow, word: &str) {
+    let event = InternalKeyEvent {
+        event_type: KeyEventType::UpdateComposition,
+        preedit_text: word.into(),
+        ..Default::default()
+    };
+    ui.window().dispatch_event(WindowEvent::internal(event));
+    wait(5);
+}
+
+/// Whether the question says that it counts what was not applied yet.
+fn says_applied(ui: &EditorWindow) -> bool {
+    let words = "This includes what you entered or chose but had not applied yet.";
+    ElementHandle::find_by_accessible_label(ui, words).any(|e| e.size().height > 0.)
 }
 
 struct Hand(EditorWindow);
@@ -406,6 +424,25 @@ fn closing_asks_about_data_that_is_not_applied() {
     assert!(hand.0.window().is_visible() && hand.0.get_confirm_close());
     assert!(!hand.0.get_data_open() && hand.0.get_dirty());
     assert_eq!(hand.data(1).entries, pairs(&[("words", "")]));
+    assert!(says_applied(&hand.0));
+    // Asked once more, it still says so.
+    hand.send(WindowEvent::CloseRequested);
+    assert!(hand.0.get_confirm_close() && says_applied(&hand.0));
+}
+
+#[test]
+fn closing_asks_about_a_word_that_is_still_composed_in_the_data() {
+    let hand = Hand::new(false);
+    hand.click(A);
+    hand.open("m");
+    hand.press("Add entry");
+    compose(&hand.0, "\u{540d}");
+    assert_eq!(hand.rows(), pairs(&[("", "")]));
+    assert!(!hand.0.get_dirty());
+    hand.send(WindowEvent::CloseRequested);
+    assert!(hand.0.window().is_visible() && hand.0.get_confirm_close());
+    assert!(hand.0.get_dirty() && says_applied(&hand.0));
+    assert_eq!(hand.data(1).entries, pairs(&[("\u{540d}", "")]));
 }
 
 #[test]

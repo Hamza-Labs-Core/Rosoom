@@ -91,7 +91,7 @@ When you close the window with changes that are not saved, Rosoom asks: “Save 
 - **Keep editing** goes back to your diagram. <kbd>Esc</kbd> and a click beside the question do the same.
 - **Discard changes** closes the window without saving. The changes are lost.
 
-A name or an address that you typed without <kbd>Enter</kbd>, and a design that you picked but did not apply, go into the diagram first, so the question counts them. If one cannot be used, the window stays open and says why.
+A name or an address that you typed without <kbd>Enter</kbd>, and a design that you picked but did not apply, go into the diagram first, so the question counts them and says so. The same is true for what you changed in **Edit data** or **Edit style**. If one cannot be used, the window stays open and says why.
 
 ## Get unsaved work back
 

@@ -2,6 +2,7 @@
 //! The Rosoom window, [`EditorWindow`]. A host that shows drawings in a window
 //! of its own imports RosoomViewer from src/viewer.slint and paints its pages
 //! with [`frame`].
+mod composing;
 mod editor;
 use maktab_kit::store;
 mod shared;
