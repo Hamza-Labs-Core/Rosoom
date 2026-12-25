@@ -913,8 +913,11 @@ pub(crate) fn canonical_page(
             style.push_str(&format!("strokeOpacity={};", (sa * 100.0).round() as u32));
         }
         let (th, ta) = hex_rgba(node.text_color);
-        let th = if text_from { "inherit" } else { &th };
-        style.push_str(&format!("fontColor={th};"));
+        // Without a colour in the file it stays without one.
+        if text_from || !node.plain_ink() {
+            let th = if text_from { "inherit" } else { &th };
+            style.push_str(&format!("fontColor={th};"));
+        }
         if inherited || node.text_color[3] < 255 {
             style.push_str(&format!("textOpacity={};", (ta * 100.0).round() as u32));
         }
@@ -1151,7 +1154,7 @@ pub(crate) fn canonical_page(
             );
         if edge.label_color.is_some_and(|c| inherits("fontColor", c)) {
             edge_style.push_str("fontColor=inherit;");
-        } else if let Some(lc) = ink {
+        } else if let Some(lc) = ink.filter(|_| !edge.plain_ink()) {
             let (lh, _) = hex_rgba(lc);
             edge_style.push_str(&format!("fontColor={lh};"));
         }

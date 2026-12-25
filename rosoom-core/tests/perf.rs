@@ -79,6 +79,11 @@ fn large_drawing() {
     if wanted("ROUTED") {
         linked_speed("ROUTED", &routed);
     }
+    // The same on a page that is dark itself, with a label without a colour on
+    // each connector. It becomes white or black by what lies under it.
+    if wanted("DARK") {
+        linked_speed("DARK", &kinds);
+    }
     if wanted("LANES") {
         moved_among_lanes();
     }
@@ -366,6 +371,11 @@ fn linked_speed(name: &str, styles: &[&str]) {
         ));
     }
     linked.insert_str(linked.find("</root>").unwrap(), &edges);
+    if name == "DARK" {
+        linked = linked
+            .replace("<mxGraphModel ", r##"<mxGraphModel background="#1C1F24" "##)
+            .replace(r##"" edge="1""##, r##"" value="Yes" edge="1""##);
+    }
     let (mut open_v, mut move_v, mut all_v) = (vec![], vec![], vec![]);
     let (mut lower_v, mut save_v) = (vec![], vec![]);
     let mut last = None;
