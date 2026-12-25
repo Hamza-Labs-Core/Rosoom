@@ -1489,6 +1489,85 @@ fn write_diagrams(name: &str, diagram: fn(bool) -> String) {
 }
 
 #[test]
+#[ignore = "writes previews of a shape that is dragged in"]
+fn drag_in_progress() {
+    use slint::platform::PointerEventButton;
+    let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {
+        return;
+    };
+    let dir = Path::new(&root);
+    std::fs::create_dir_all(dir).unwrap();
+    init_renderer();
+    for (locale, rtl, theme) in [("en", false, "light"), ("ar", true, "dark")] {
+        let ui = editor(None).unwrap();
+        ui.window().set_size(PhysicalSize::new(1440, 900));
+        ui.show().unwrap();
+        speak(rtl);
+        if ui.get_dark() != (theme == "dark") {
+            ui.invoke_toggle_theme();
+        }
+        let page = ui.invoke_view_centre();
+        ui.invoke_place_shape("pool".into(), true, page.x, page.y);
+        let pool = ui.get_selection();
+        let send = |event| ui.window().dispatch_event(event);
+        let middle = |label: &str| {
+            // The toolbar has smaller buttons with these names.
+            let (at, size) = ElementHandle::find_by_accessible_label(&ui, label)
+                .map(|e| (e.absolute_position(), e.size()))
+                .find(|(_, size)| size.height > 40.)
+                .unwrap_or_else(|| panic!("no {label}"));
+            LogicalPosition::new(at.x + size.width / 2., at.y + size.height / 2.)
+        };
+        let hold = |label: &str, to: LogicalPosition| {
+            let position = middle(label);
+            send(WindowEvent::PointerMoved { position });
+            let button = PointerEventButton::Left;
+            send(WindowEvent::PointerPressed { position, button });
+            for position in [LogicalPosition::new(position.x, position.y + 12.), to] {
+                send(WindowEvent::PointerMoved { position });
+            }
+            assert!(ui.get_carrying());
+        };
+        let drop_nothing = |position: LogicalPosition| {
+            let text: slint::SharedString = slint::platform::Key::Escape.into();
+            send(WindowEvent::KeyPressed { text: text.clone() });
+            send(WindowEvent::KeyReleased { text });
+            let button = PointerEventButton::Left;
+            send(WindowEvent::PointerReleased { position, button });
+            assert!(!ui.get_carrying());
+        };
+        // Over the middle lane, which will take it.
+        let scale = ui.get_scale();
+        let there = LogicalPosition::new(
+            ui.get_sheet_x() + (pool.left + pool.w * 0.4) * scale,
+            ui.get_sheet_y() + (pool.top + pool.h * 0.55) * scale,
+        );
+        hold(if rtl { "قرار" } else { "Decision" }, there);
+        assert!(ui.get_drag_box().w > 0. && ui.get_landing().w > 0.);
+        save(
+            &ui,
+            &dir.join(format!("editor-{locale}-drag-shape-{theme}.png")),
+        );
+        drop_nothing(there);
+        // Still over the pane.
+        ui.invoke_show_library(true);
+        ui.set_shape_query(if rtl { "نجمة" } else { "star" }.into());
+        ui.invoke_search_shapes(ui.get_shape_query());
+        let name = ui.get_shape_tiles().row_data(0).unwrap().label;
+        let from = middle(&name);
+        let pane = LogicalPosition::new(from.x, from.y + 130.);
+        hold(&name, pane);
+        assert_eq!(ui.get_drag_box().w, 0.);
+        save(
+            &ui,
+            &dir.join(format!("editor-{locale}-drag-pane-{theme}.png")),
+        );
+        drop_nothing(pane);
+        ui.hide().unwrap();
+    }
+}
+
+#[test]
 #[ignore = "writes bilingual shape library previews"]
 fn shape_library() {
     let Some(root) = std::env::var_os("ROSOOM_SHOTS") else {

@@ -430,6 +430,20 @@ impl Editor {
         ui.set_text_open(true);
     }
 
+    /// Begin the label of the selected shape with this, in place of all it says.
+    pub(super) fn write_first(&mut self, ui: &EditorWindow, first: &str) -> Result<bool> {
+        if !self.write_on_selected() {
+            return Ok(false);
+        }
+        self.write_words(ui, first, first.len() as i32)?;
+        // The text field is not open yet, so it knows nothing of this.
+        if let Some(w) = &mut self.cursor.writing {
+            w.text = None;
+        }
+        self.sync(ui)?;
+        Ok(true)
+    }
+
     fn link_words(&mut self, url: Option<&str>) -> Result<()> {
         let w = self.cursor.writing.as_ref().context("no words")?;
         let (id, range) = (w.id, w.picked.clone());

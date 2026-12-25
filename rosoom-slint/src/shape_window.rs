@@ -196,6 +196,18 @@ impl Editor {
         key: &str,
         at: Option<Point>,
     ) -> Result<()> {
+        self.add_shape(ui, key, at)?;
+        ui.invoke_remember_shape(key.into());
+        Ok(())
+    }
+
+    /// The same without a place among the recent ones, which are shown anew.
+    pub(super) fn add_shape(
+        &mut self,
+        ui: &EditorWindow,
+        key: &str,
+        at: Option<Point>,
+    ) -> Result<()> {
         let entry = LIBRARY
             .iter()
             .find(|e| e.key == key)
@@ -235,11 +247,7 @@ impl Editor {
                 "",
             )?
         };
-        self.cursor = Cursor {
-            nodes: vec![id],
-            ..Default::default()
-        };
-        ui.invoke_remember_shape(key.into());
+        self.select_new(id);
         Ok(())
     }
 }
