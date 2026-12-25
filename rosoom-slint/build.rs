@@ -5,6 +5,11 @@
 fn main() {
     maktab_kit::guide::embed("../docs/guide");
     let kit = std::env::var_os("DEP_MAKTAB_KIT_UI_DIR").expect("maktab-kit is a dependency");
+    // For tests/cashmere.rs.
+    println!(
+        "cargo:rustc-env=MAKTAB_KIT_UI={}",
+        std::path::Path::new(&kit).display()
+    );
     println!(
         "cargo:rustc-env=KIT_FONTS={}/fonts",
         std::path::Path::new(&kit).display()
