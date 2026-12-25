@@ -2315,6 +2315,73 @@ fn update_windows() {
     }
 }
 
+/// Connector labels and a text without a colour in the file, on a page that is
+/// dark or light itself.
+#[test]
+#[ignore = "writes PNG files; set ROSOOM_SHOTS"]
+fn labels_without_a_colour() {
+    let dir = std::path::PathBuf::from(std::env::var_os("ROSOOM_SHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    init_renderer();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    for (locale, rtl, file, words) in [
+        (
+            "en",
+            false,
+            "Contract_approval.drawio",
+            "Text without a colour",
+        ),
+        ("ar", true, "اعتماد_العقود.drawio", "نص بلا لون"),
+    ] {
+        for (theme, dark, from, paper) in [
+            ("dark", true, docs.clone(), "#1C1F24"),
+            ("light", false, docs.join("light"), "#FFFFFF"),
+        ] {
+            let text = std::fs::read_to_string(from.join(file)).unwrap();
+            let mut plain = String::new();
+            for line in text.lines() {
+                match line.split_once("fontColor=") {
+                    Some((start, rest)) if line.contains("edge=\"1\"") => {
+                        plain.push_str(start);
+                        plain.push_str(rest.split_once(';').unwrap().1);
+                    }
+                    _ => plain.push_str(line),
+                }
+                plain.push('\n');
+            }
+            let free = format!(
+                r#"<mxCell id="free" value="{words}" style="text;html=0;align=center;fontSize=16;" vertex="1" parent="1"><mxGeometry x="340" y="640" width="330" height="30" as="geometry"/></mxCell></root>"#
+            );
+            let plain = plain
+                .replacen(
+                    "<mxGraphModel ",
+                    &format!("<mxGraphModel background=\"{paper}\" "),
+                    1,
+                )
+                .replacen("</root>", &free, 1);
+            let path = std::env::temp_dir().join(format!("rosoom-plain-{locale}-{theme}.drawio"));
+            std::fs::write(&path, plain).unwrap();
+            let ui = editor(Some(&path)).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            ui.show().unwrap();
+            let window = ui.window();
+            let size = PhysicalSize::new(2880, 1800);
+            window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2. });
+            window.set_size(size);
+            window.dispatch_event(WindowEvent::Resized {
+                size: size.to_logical(2.),
+            });
+            speak(rtl);
+            if ui.get_dark() != dark {
+                ui.invoke_toggle_theme();
+            }
+            let name = format!("editor-{locale}-plain-labels-{theme}@2x.png");
+            capture(&ui, &dir.join(name));
+            ui.hide().unwrap();
+        }
+    }
+}
+
 /// A drawing made for white paper in the dark appearance, on the dark page and
 /// flipped to white.
 #[test]

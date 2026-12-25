@@ -730,6 +730,8 @@ pub struct DiagramNode {
     pub font_size: f32,
     pub font_family: String,
     pub text_color: Color,
+    /// The file names no colour for its letters.
+    pub(crate) plain_ink: bool,
     /// It is locked, or in something that is.
     pub locked: bool,
     pub state: CellState,
@@ -829,12 +831,14 @@ pub struct DiagramEdge {
     /// Explicit draw.io `rounded` key (`None` = omitted -> rounded bends matching draw.io default,
     /// `Some(false)` = explicit `rounded=0` square bends, `Some(true)` = explicit `rounded=1`).
     pub rounded: Option<bool>,
-    /// Label ink (`None` = Rosoom's own `INK`, not the line color). A line from draw.io
+    /// Label ink (`None` = Rosoom's own `INK`, not the line color). A line in a file
     /// that names no ink gets draw.io's black.
     pub label_color: Option<Color>,
     /// True when `label_color` came explicitly from `fontColor=` in a loaded file (so recoloring
     /// the stroke alone does not overwrite the file's explicit label ink).
     pub label_color_explicit: bool,
+    /// The file names no colour for its label.
+    pub(crate) plain_ink: bool,
     /// Explicit label font size from `fontSize=` (`None` = 14 px for sleek edges, 12 px otherwise).
     /// A line from draw.io that names no size gets draw.io's 11 px.
     pub font_size: Option<f32>,
@@ -1507,12 +1511,14 @@ impl DiagramSession {
             }
             n.stroke = palette.border;
             n.text_color = palette.text;
+            n.plain_ink = false;
         }
         for edge in &mut p.edges {
             if p.layers[edge.layer].editable() && !edge.locked {
                 edge.stroke.color = palette.border;
                 edge.label_color = Some(palette.text);
                 edge.label_color_explicit = true;
+                edge.plain_ink = false;
             }
         }
         Ok(())
@@ -2625,7 +2631,9 @@ impl DiagramSession {
             })
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         self.checkpoint();
-        self.pages[page].nodes[index].text_color = ink;
+        let node = &mut self.pages[page].nodes[index];
+        node.text_color = ink;
+        node.plain_ink = false;
         Ok(())
     }
 
@@ -3137,6 +3145,32 @@ impl DiagramPage {
         self.lower_with_frame_ink(None)
     }
     pub fn lower_with_frame_ink(&self, ink: Option<Color>) -> Result<Page> {
+        let mut page = self.lower_unsettled(ink, None)?;
+        crate::plain_ink::settle(&mut page);
+        Ok(page)
+    }
+    /// The colours on the screen of the letters that have none in the file,
+    /// where the page is dark itself.
+    pub(crate) fn plain_inks(&self) -> HashMap<Lettering, Color> {
+        let mut owners = Vec::new();
+        let Ok(mut page) = self.lower_unsettled(None, Some(&mut owners)) else {
+            return HashMap::new();
+        };
+        let mut inks = HashMap::new();
+        for (item, color) in crate::plain_ink::settle(&mut page) {
+            let owner = owners.partition_point(|(start, _)| *start <= item);
+            if let Some((_, whose)) = owner.checked_sub(1).and_then(|i| owners.get(i)) {
+                inks.entry(*whose).or_insert(color);
+            }
+        }
+        inks
+    }
+    /// `owners` takes whose items begin where in the page.
+    fn lower_unsettled(
+        &self,
+        ink: Option<Color>,
+        mut owners: Option<&mut Vec<(usize, Lettering)>>,
+    ) -> Result<Page> {
         let dp = self;
         let mut page = Page::new(&dp.name, dp.width, dp.height);
         // 1. Render shapes & labels in z-order.
@@ -3144,6 +3178,9 @@ impl DiagramPage {
         let hidden = dp.hidden();
         let mut table_lines = dp.table_lines(&hidden);
         for node in dp.nodes.iter().filter(|n| !hidden.contains(&n.id)) {
+            if let Some(owners) = &mut owners {
+                owners.push((page.items.len(), Lettering::Shape(node.id)));
+            }
             let mut group_items = Vec::new();
             let style = if node.source_style.is_empty() {
                 node.kind.drawio_style()
@@ -3271,6 +3308,9 @@ impl DiagramPage {
                 });
             }
             for caption in conn.labels {
+                if let (Some(owners), Some(edge)) = (&mut owners, conn.edge) {
+                    owners.push((page.items.len(), Lettering::Line(edge, caption.label)));
+                }
                 let (x, y) = caption.text.bounds.center();
                 let item = Item::Text(caption.text);
                 page.items.push(if caption.angle == 0. {
@@ -3311,9 +3351,9 @@ pub(crate) fn resolve_page_connectors(dp: &DiagramPage) -> Vec<ResolvedConnector
 }
 
 /// Ids are Rosoom's own numbers, so a quick hash is enough for them.
-type ById = std::hash::BuildHasherDefault<IdHasher>;
+pub(crate) type ById = std::hash::BuildHasherDefault<IdHasher>;
 #[derive(Default)]
-struct IdHasher(u64);
+pub(crate) struct IdHasher(u64);
 impl std::hash::Hasher for IdHasher {
     fn finish(&self) -> u64 {
         self.0
@@ -3640,6 +3680,7 @@ fn resolve_as_seen(
             });
             let text = TextBox {
                 color: text_color,
+                plain_ink: edge.plain_ink(),
                 ..hung
             };
             captions.push(Caption {
@@ -4060,6 +4101,7 @@ impl DiagramNode {
             font_size: 15.0,
             font_family: "Alexandria".into(),
             text_color: INK,
+            plain_ink: false,
             locked: false,
             state: CellState::default(),
             group: false,
@@ -4074,6 +4116,12 @@ impl DiagramNode {
             subtitle_color: None,
             data: None,
         }
+    }
+
+    /// The file names no colour for its letters, and they have been given none
+    /// since. They are draw.io's black, or white where the page is dark.
+    pub(crate) fn plain_ink(&self) -> bool {
+        self.plain_ink && self.text_color[..3] == crate::plain_ink::BLACK[..3]
     }
 
     /// Is the label too long for its words to be changed?
@@ -4128,6 +4176,7 @@ impl DiagramNode {
             text: name,
             font: self.font_family.clone(),
             color: self.text_color,
+            plain_ink: self.plain_ink(),
             size: self.font_size,
             rtl: Some(false),
             ..Default::default()
@@ -4178,6 +4227,7 @@ impl DiagramNode {
                     (_, Some([28, 31, 36, 255]), [236, 241, 249, 255]) => [160, 173, 190, 255],
                     _ => self.text_color,
                 },
+                plain_ink: self.plain_ink() && self.subtitle_color.is_none(),
                 rtl: self.rtl,
                 eastern_digits: false,
                 ..Default::default()
@@ -4221,6 +4271,7 @@ impl DiagramNode {
             runs: self.runs.to_vec(),
             size: self.font_size,
             color: self.text_color,
+            plain_ink: self.plain_ink(),
             rtl: self.rtl,
             ..TextBox::default()
         };

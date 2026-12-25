@@ -195,7 +195,10 @@ impl DiagramNode {
                 }
             }
             Retype::Size(size) => self.font_size = *size,
-            Retype::Color(color) => self.text_color = *color,
+            Retype::Color(color) => {
+                self.text_color = *color;
+                self.plain_ink = false;
+            }
             _ => {}
         }
         let side = match change {
@@ -246,6 +249,7 @@ impl DiagramEdge {
             Retype::Color(color) => {
                 self.label_color = Some(*color);
                 self.label_color_explicit = true;
+                self.plain_ink = false;
             }
             _ => {}
         }

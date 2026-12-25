@@ -1042,6 +1042,7 @@ impl DiagramPage {
             rtl: None,
             label_color: curved.then_some(stroke.color),
             label_color_explicit: false,
+            plain_ink: false,
             font_size: None,
             font_family: "Alexandria".into(),
             font_style: 0,
@@ -1215,6 +1216,7 @@ impl DiagramSession {
             n.stroke = m.stroke;
             n.stroke_width = m.stroke_width;
             n.text_color = m.text_color;
+            n.plain_ink = m.plain_ink;
             n.font_size = m.font_size;
             n.font_family = m.font_family;
         } else {

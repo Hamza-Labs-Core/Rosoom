@@ -1527,8 +1527,9 @@ impl Editor {
         if let Some(look) = dark {
             page = dark_page(&page, look);
         }
-        page.background = None;
+        // Its letters are for the page of the file, which is not in the picture.
         let mut page = page.lower()?;
+        page.background = None;
         if let Some(look) = dark {
             dark::readable(&mut page, look);
         }

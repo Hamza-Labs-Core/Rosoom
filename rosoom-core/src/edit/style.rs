@@ -469,6 +469,7 @@ impl DiagramNode {
             Model::Shape(n) => n,
             Model::Line(e) => {
                 self.set_letters(&e.letters())?;
+                self.plain_ink = e.plain_ink();
                 if self.painted() && e.stroke.width > 0. {
                     self.stroke = e.stroke.color;
                     self.stroke_width = e.stroke.width;
@@ -481,6 +482,7 @@ impl DiagramNode {
             }
         };
         self.set_letters(&n.letters())?;
+        self.plain_ink = n.plain_ink();
         let mut style = self.own_style().to_owned();
         let theirs = n.own_style();
         let texts = self.kind == NodeKind::TextBox && n.kind == NodeKind::TextBox;
@@ -558,6 +560,7 @@ impl DiagramEdge {
             Model::Line(e) => e,
             Model::Shape(n) => {
                 self.set_letters(&n.letters());
+                self.plain_ink = n.plain_ink();
                 if n.painted() && n.stroke_width > 0. {
                     self.stroke.color = n.stroke;
                     self.stroke.width = n.stroke_width;
@@ -570,6 +573,7 @@ impl DiagramEdge {
         // A label in the colour of its line goes on doing so.
         self.label_color = e.label_color;
         self.label_color_explicit = e.label_color_explicit;
+        self.plain_ink = e.plain_ink();
         let (to, from) = (&mut self.stroke, &e.stroke);
         to.color = from.color;
         to.width = from.width;
@@ -935,7 +939,7 @@ impl DiagramNode {
             self.rotation_deg = new.rotation_deg.rem_euclid(360.);
         }
         take!(self, old, new: kind, source_style, fill, stroke, stroke_width, font_size,
-            font_family, text_color, radius, headline, rtl);
+            font_family, text_color, plain_ink, radius, headline, rtl);
         let mut style = self.own_style().to_owned();
         for key in INKS {
             // The writer says it for as long as the color is still that one.
@@ -987,8 +991,8 @@ impl DiagramEdge {
             }
         }
         take!(self, old, new: stroke, orthogonal, elbow_vertical, sequence, entity, segment,
-            jetty, curved, rounded, label_color, label_color_explicit, font_size, font_family,
-            font_style, sleek, hang, rtl, along_curve, extra, from_fixing, to_fixing);
+            jetty, curved, rounded, label_color, label_color_explicit, plain_ink, font_size,
+            font_family, font_style, sleek, hang, rtl, along_curve, extra, from_fixing, to_fixing);
         let mut extra = self.extra.as_deref().unwrap_or_default().to_owned();
         for key in &INKS[1..] {
             let asked = style_value(text, key).filter(|v| *v == "inherit");

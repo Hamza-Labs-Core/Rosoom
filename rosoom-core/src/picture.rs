@@ -30,7 +30,7 @@ fn luminance([r, g, b, _]: Color) -> f64 {
 }
 const WHITE: Color = [255; 4];
 const GRAPHITE: Color = [27, 30, 37, 255];
-fn over(c: Color, bg: Color) -> Color {
+pub(crate) fn over(c: Color, bg: Color) -> Color {
     let alpha = u32::from(c[3]);
     let mut out = WHITE;
     for i in 0..3 {
@@ -213,6 +213,37 @@ fn edge_ink(source: Color, papers: [Color; 2], surfaces: &[Color]) -> Color {
     }
     best
 }
+/// Letters without a colour in the file are as on the screen, where the page of
+/// the file is dark itself.
+fn settle_plain(page: &DiagramPage, p: &mut DiagramPage) {
+    use crate::edit::Lettering;
+    let plain = page.nodes.iter().any(|n| n.plain_ink())
+        || page
+            .edges
+            .iter()
+            .any(|e| e.plain_ink() || e.labels.iter().any(|l| l.plain_ink()));
+    if !plain {
+        return;
+    }
+    let inks = page.plain_inks();
+    for n in p.nodes.iter_mut().filter(|n| n.plain_ink()) {
+        if let Some(ink) = inks.get(&Lettering::Shape(n.id)) {
+            n.text_color = *ink;
+        }
+    }
+    for e in &mut p.edges {
+        if e.plain_ink()
+            && let Some(ink) = inks.get(&Lettering::Line(e.id, None))
+        {
+            e.label_color = Some(*ink);
+        }
+        for l in e.labels.iter_mut().filter(|l| l.plain_ink()) {
+            if let Some(ink) = inks.get(&Lettering::Line(e.id, Some(l.id))) {
+                *l = l.inked(*ink);
+            }
+        }
+    }
+}
 impl PictureOptions {
     pub fn background(self, page: &DiagramPage) -> Option<Color> {
         page.background_color()
@@ -231,6 +262,10 @@ impl PictureOptions {
     pub fn prepare(self, page: &DiagramPage) -> DiagramPage {
         let mut p = page.clone();
         let papers = self.papers(page);
+        let own = crate::plain_ink::dark_paper(page.background_color());
+        if own.is_some() {
+            settle_plain(page, &mut p);
+        }
         if self.target == Background::White {
             return p;
         }
@@ -249,7 +284,9 @@ impl PictureOptions {
                 if let Some(fill) = n.fill.filter(|_| n.cloud_style.is_none()) {
                     bg = bg.map(|p| over(fill, p));
                 }
-                n.text_color = legible(n.text_color, bg);
+                if !(own.is_some() && page.nodes[i].plain_ink()) {
+                    n.text_color = legible(n.text_color, bg);
+                }
                 if let Some(html) = n
                     .html_label
                     .as_deref()
@@ -265,7 +302,7 @@ impl PictureOptions {
                 n.stroke = legible(n.stroke, bg);
             }
         }
-        for e in &mut p.edges {
+        for (e, before) in p.edges.iter_mut().zip(&page.edges) {
             if e.hidden(&hidden) || page.layers[e.layer].hidden {
                 continue;
             }
@@ -293,11 +330,17 @@ impl PictureOptions {
             let labels: Vec<_> = e
                 .labels
                 .iter()
-                .map(|l| l.inked(edge_ink(l.ink(e), papers, &surfaces)))
+                .zip(&before.labels)
+                .map(|(l, before)| {
+                    if own.is_some() && before.plain_ink() {
+                        return l.clone();
+                    }
+                    l.inked(edge_ink(l.ink(e), papers, &surfaces))
+                })
                 .collect();
             e.labels = labels;
-            let own = e.stroke.color;
-            e.stroke.color = edge_ink(own, papers, &surfaces);
+            let line = e.stroke.color;
+            e.stroke.color = edge_ink(line, papers, &surfaces);
             // A ring on the open page is as dark as the page, and so is one
             // whose outline is now too light for white.
             if self.target == Background::Dark
@@ -305,7 +348,7 @@ impl PictureOptions {
                 && crate::arrow::has_blank(&e.stroke)
                 && let Ok(built) = crate::arrow::build_connector(&pts, &e.stroke)
             {
-                let faint = e.stroke.color != own && contrast(e.stroke.color, WHITE) < 3.;
+                let faint = e.stroke.color != line && contrast(e.stroke.color, WHITE) < 3.;
                 for (ring, paper) in built.head_blanks.iter().zip(&mut e.stroke.paper) {
                     let Some(b) = ring.as_ref().map(|r| r.bounds()) else {
                         continue;
@@ -318,7 +361,7 @@ impl PictureOptions {
                     }
                 }
             }
-            if !e.label.trim().is_empty() {
+            if !e.label.trim().is_empty() && !(own.is_some() && before.plain_ink()) {
                 let ink = e.label_color.unwrap_or(crate::INK);
                 e.label_color = Some(edge_ink(ink, papers, &surfaces));
             }
