@@ -207,8 +207,5 @@ fn a_colour_someone_chooses_stays() {
     let saved = write_drawio(&s).unwrap();
     assert_eq!(saved.matches("fontColor=#000000;").count(), 2, "{saved}");
     let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
-    let again = again.pages()[0].lower().unwrap();
-    for (word, _) in PLAIN {
-        assert_eq!(ink(&again.items, word), ink(&shown.items, word), "{word}");
-    }
+    assert_eq!(again.pages()[0].lower().unwrap().items, shown.items);
 }
