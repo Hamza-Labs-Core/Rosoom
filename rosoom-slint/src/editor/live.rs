@@ -55,6 +55,13 @@ impl Live {
         let resting = self.slow && self.next.is_some_and(|at| Instant::now() < at);
         self.is_on() && !resting
     }
+
+    /// As after a slow frame, for a long time.
+    #[cfg(test)]
+    pub(super) fn rest(&mut self) {
+        self.slow = true;
+        self.next = Some(Instant::now() + Duration::from_secs(600));
+    }
 }
 
 impl Stage {
@@ -256,15 +263,10 @@ impl Editor {
                 if let Some(d) = self.cursor.drag.filter(|_| shapes)
                     && let Some(p) = self.at
                 {
-                    if d.handle == (0., 0.) && ui.get_drag_art().size().width == 0 {
-                        let key = self.paint_key(ui, self.page);
-                        let page = self.rendered.as_ref().filter(|r| r.key == key);
-                        let art = self.drag_image(ui, d.bounds, page.map(|r| &*r.page));
-                        ui.set_drag_art(art.unwrap_or_default());
-                    }
                     // The place where the pointer rests is never left out.
                     self.next_follow = None;
                     let b = self.guided(ui, d, p);
+                    self.show_stand_in(ui, &d, b);
                     self.follow(ui, &d, b);
                 }
             }
@@ -406,5 +408,96 @@ mod tests {
         assert!(!line(&ui).is_empty(), "the line follows");
         s.follow_now(&ui);
         assert!(s.live.is_on() && line(&ui).is_empty());
+    }
+
+    /// A light container with a text in it, on a dark page.
+    fn on_dark() -> (EditorWindow, Editor) {
+        let ui = EditorWindow::new().unwrap();
+        ui.global::<Tokens>().set_dark(true);
+        assert!(ui.get_page_dark());
+        ui.set_guides(false);
+        ui.set_grid(false);
+        let xml = r##"<mxGraphModel pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="c" style="container=1;fillColor=#DAE8FC;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="300" height="240" as="geometry"/></mxCell><mxCell id="t" value="Inside" style="text;html=1;" vertex="1" parent="c"><mxGeometry x="20" y="20" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel>"##;
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let mut s = Editor::new(session, None, None, None);
+        s.sync(&ui).unwrap();
+        (ui, s)
+    }
+
+    /// The lightest of the solid pixels in the picture at the pointer.
+    fn letters(ui: &EditorWindow) -> Option<u8> {
+        let art = ui.get_drag_art();
+        if art.size().width == 0 {
+            return None;
+        }
+        let pixels = art.to_rgba8_premultiplied().unwrap();
+        let solid = pixels.as_slice().iter().filter(|p| p.a > 200);
+        solid.map(|p| p.r.max(p.g).max(p.b)).max()
+    }
+
+    #[test]
+    fn a_shape_without_connectors_follows_in_the_pause_after_a_slow_frame() {
+        i_slint_backend_testing::init_no_event_loop();
+        for copy in [false, true] {
+            let (ui, mut s) = on_dark();
+            ui.set_duplicate_drag(copy);
+            let from = (90., 85.);
+            s.pointer(&ui, Gesture::Down, from, false).unwrap();
+            let drag = s.cursor.drag.expect("the text is held");
+            let to = |s: &mut Editor, p: Point| {
+                s.at = Some(p);
+                let b = s.guided(&ui, drag, p);
+                s.follow(&ui, &drag, b);
+            };
+            to(&mut s, (100., 95.));
+            assert_eq!(letters(&ui), None, "the first frame comes at once");
+            s.follow_now(&ui);
+            assert!(s.live.is_on());
+            s.live.slow = false;
+            to(&mut s, (110., 100.));
+            assert_eq!(letters(&ui), None, "the drawing keeps up");
+            s.live.rest();
+            to(&mut s, (120., 110.));
+            let dark = letters(&ui).expect("the picture follows");
+            assert!(dark < 100, "dark letters on the light container: {dark}");
+            let first = ui.get_drag_art();
+            to(&mut s, (130., 115.));
+            assert!(ui.get_drag_art() == first, "made once");
+            // Out on the dark page, still in the same pause.
+            to(&mut s, (560., 450.));
+            let light = letters(&ui).expect("the picture follows");
+            assert!(light > 180, "light letters on the dark page: {light}");
+            // The frame after the pause takes its place.
+            s.follow_now(&ui);
+            assert!(s.live.is_on());
+            assert_eq!(letters(&ui), None);
+        }
+    }
+
+    #[test]
+    fn a_shape_from_a_pane_follows_in_the_pause_after_a_slow_frame() {
+        i_slint_backend_testing::init_no_event_loop();
+        let (ui, mut s) = on_dark();
+        let text = DragItem {
+            from: DragFrom::Preset,
+            key: Default::default(),
+            index: 6,
+        };
+        s.lift(&ui, &text, &Default::default()).unwrap();
+        s.aim(&ui, (560., 450.)).unwrap();
+        assert!(letters(&ui).is_some_and(|c| c > 180));
+        s.follow_now(&ui);
+        assert!(s.live.is_on());
+        assert_eq!(letters(&ui), None, "the drawing shows it");
+        s.live.rest();
+        s.aim(&ui, (540., 430.)).unwrap();
+        assert!(letters(&ui).is_some_and(|c| c > 180), "it follows");
+        let place = ui.get_drag_box();
+        s.aim(&ui, (190., 160.)).unwrap();
+        assert!(letters(&ui).is_some_and(|c| c < 100), "on the container");
+        assert!((ui.get_drag_box().left - place.left + 350.).abs() < 0.1);
+        s.follow_now(&ui);
+        assert!(s.live.is_on());
+        assert_eq!(letters(&ui), None);
     }
 }

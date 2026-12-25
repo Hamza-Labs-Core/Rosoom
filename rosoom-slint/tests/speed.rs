@@ -170,6 +170,33 @@ fn with_hatches() -> String {
     format!("<wsDr>{shapes}</wsDr>")
 }
 
+/// Everything selected and dragged on a 4K screen: the first frame, the best of
+/// three more, and what follows the pointer between two frames.
+fn move_all(file: &std::path::Path, dark: bool) -> [f64; 3] {
+    let ui = editor(Some(file)).unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(3840, 2160));
+    ui.show().unwrap();
+    if ui.get_dark() != dark {
+        ui.invoke_toggle_theme();
+    }
+    ui.invoke_refresh_view();
+    ui.invoke_command(rosoom_slint::Command::SelectAll);
+    ui.invoke_pointer(Gesture::Down, 1025., 1015., false);
+    let step = |i: usize| {
+        let by = 20. * i as f32;
+        let start = Instant::now();
+        ui.invoke_pointer(Gesture::Drag, 1025. + by, 1015. + by, false);
+        let follows = ms(start);
+        ui.invoke_follow_ready();
+        [ms(start), follows]
+    };
+    let [first, _] = step(1);
+    let next: Vec<_> = (2..=4).map(step).collect();
+    let least = |k: usize| next.iter().map(|t| t[k]).fold(f64::MAX, f64::min);
+    ui.invoke_command(rosoom_slint::Command::Cancel);
+    [first, least(0), least(1)]
+}
+
 #[test]
 #[ignore = "measures time; run by tools/speed/compare.py"]
 fn everyday_actions_in_a_large_drawing() {
@@ -186,6 +213,13 @@ fn everyday_actions_in_a_large_drawing() {
         drop(ui);
         time
     });
+    // Only reported. The version before this could not show the drawing itself.
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        let [first, next, follows] = move_all(&file, dark);
+        println!("speed report-all-4k-{name}-first {first:.3}");
+        println!("speed report-all-4k-{name}-next {next:.3}");
+        println!("speed report-all-4k-{name}-pointer {follows:.3}");
+    }
     let ui = editor(Some(&file)).unwrap();
     ui.window().set_size(slint::PhysicalSize::new(1440, 900));
     ui.show().unwrap();

@@ -136,6 +136,8 @@ impl Hand {
         let ui = &self.0;
         !ui.get_carrying()
             && ui.get_drag_box().w == 0.
+            && ui.get_drag_art().size().width == 0
+            && ui.get_live_tiles().row_count() == 0
             && ui.get_landing().w == 0.
             && ui.get_guide_x() < -900_000.
             && ui.get_guide_y() < -900_000.
@@ -262,6 +264,19 @@ fn escape_or_a_release_beside_the_drawing_adds_nothing() {
             let (open, view) = (ui.get_cloud_open(), ui.invoke_view_centre());
             let to = hand.carry(source, (view.x, view.y));
             assert!(ui.get_carrying());
+            hand.key(Key::Escape);
+            assert!(hand.is_clear(), "{from:?}");
+            // The same when the drawing already shows it.
+            hand.release(to);
+            hand.carry(source, (view.x, view.y));
+            hand.wait();
+            // The pane beside it may have changed the zoom.
+            let end = std::time::Instant::now() + Duration::from_secs(60);
+            while ui.get_zoom_preview() && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(2));
+                ui.invoke_zoom_ready();
+            }
+            assert!(ui.get_live_tiles().row_count() > 0, "{from:?}");
             hand.key(Key::Escape);
             assert!(hand.is_clear(), "{from:?}");
             // It ends the drag and nothing else, and the rest of it is ignored.

@@ -5,7 +5,7 @@
 //! have a colour for what they lie on, and that changes on the way.
 //! Alone in its file: an open editor registers fonts for the whole process.
 use rosoom_core::edit::DiagramSession;
-use rosoom_slint::{DragFrom, DragItem, EditorWindow, Gesture, editor, finish_painting};
+use rosoom_slint::{Command, DragFrom, DragItem, EditorWindow, Gesture, editor, finish_painting};
 use slint::{ComponentHandle, Model, PhysicalSize};
 use std::path::Path;
 use std::time::Duration;
@@ -211,6 +211,73 @@ fn compare(ui: &EditorWindow, name: &str, before: &Paper, let_go: impl FnOnce())
         .then(|| format!("{name}: {count} pixels of the page differ, from {first:?} (row, column)"))
 }
 
+/// The page gets another zoom while a text is dragged out of its container.
+fn zoomed(ui: &EditorWindow, theme: &str) -> Option<String> {
+    let (from, to) = ((245., 115.), (90., 265.));
+    ui.invoke_pointer(Gesture::Down, from.0, from.1, false);
+    for (_, (x, y)) in way(from, to) {
+        ui.invoke_pointer(Gesture::Drag, x, y, false);
+    }
+    finish_painting(ui);
+    assert!(ui.get_live_tiles().row_count() > 0);
+    ui.invoke_step_zoom(0.25);
+    ui.invoke_refresh_view();
+    assert!(ui.get_zoom_preview(), "painted away from the window");
+    finish_painting(ui);
+    assert!(
+        ui.get_drag_art().size().width > 0,
+        "its picture is at the pointer meanwhile"
+    );
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    while ui.get_zoom_preview() && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(2));
+        ui.invoke_zoom_ready();
+    }
+    assert!(!ui.get_zoom_preview());
+    // At once, and not only with the next frame.
+    assert!(ui.get_live_tiles().row_count() > 0, "no jump back");
+    assert_eq!(ui.get_drag_art().size().width, 0);
+    let before = {
+        let tiles = ui.get_live_tiles();
+        ui.set_live_tiles(Default::default());
+        let rest = paper(ui);
+        ui.set_live_tiles(tiles);
+        rest
+    };
+    compare(ui, &format!("zoomed, {theme}"), &before, || {
+        ui.invoke_pointer(Gesture::Up, to.0, to.1, false);
+    })
+}
+
+/// An undo ends the drag and takes back what was done before it.
+fn undone(ui: &EditorWindow) {
+    let first = paper(ui);
+    ui.invoke_pointer(Gesture::Down, 55., 45., false);
+    ui.invoke_pointer(Gesture::Up, 75., 200., false);
+    settle(ui);
+    assert!(paper(ui) != first && ui.get_can_undo());
+    ui.invoke_pointer(Gesture::Down, 245., 115., false);
+    ui.invoke_pointer(Gesture::Drag, 255., 195., false);
+    settle(ui);
+    assert!(ui.get_live_tiles().row_count() > 0);
+    ui.invoke_command(Command::Undo);
+    let is_over = || {
+        ui.get_live_tiles().row_count() == 0
+            && ui.get_drag_box().w == 0.
+            && ui.get_drag_art().size().width == 0
+    };
+    assert!(is_over());
+    assert!(paper(ui) == first, "as it was in the beginning");
+    // The button is still down. The rest of it changes nothing.
+    ui.invoke_pointer(Gesture::Drag, 90., 265., false);
+    settle(ui);
+    assert!(is_over());
+    ui.invoke_pointer(Gesture::Up, 90., 265., false);
+    settle(ui);
+    assert!(is_over() && !ui.get_can_undo());
+    assert!(paper(ui) == first);
+}
+
 #[test]
 fn the_page_is_the_same_during_a_drag_and_after_it() {
     slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
@@ -284,6 +351,25 @@ fn the_page_is_the_same_during_a_drag_and_after_it() {
                 ui.invoke_let_go();
             },
         ));
+
+        // The same, given up.
+        let ui = open(&file, dark);
+        ui.invoke_lift(DragItem {
+            from: DragFrom::Preset,
+            key: Default::default(),
+            index: 6,
+        });
+        ui.invoke_carry(280., 220., true);
+        settle(&ui);
+        assert!(ui.get_live_tiles().row_count() > 0);
+        ui.invoke_let_go();
+        assert_eq!(ui.get_live_tiles().row_count(), 0);
+        assert!(ui.get_drag_box().w == 0. && ui.get_drag_art().size().width == 0);
+        settle(&ui);
+        assert!(paper(&ui) == before && !ui.get_dirty(), "nothing is left");
+
+        wrong.extend(zoomed(&open(&file, dark), theme));
+        undone(&open(&file, dark));
 
         // The label of a connector, from the page onto something light.
         let xml = drawing(dark, true);

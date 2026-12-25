@@ -49,6 +49,7 @@ pub mod print;
 mod saving;
 #[path = "shape_window.rs"]
 mod shape_window;
+mod stand_in;
 mod state;
 mod style;
 pub use style::share_styles;
@@ -249,6 +250,8 @@ struct Cursor {
     /// The shapes that the dragged one can line up with. They stay where they
     /// are during a drag, so they are looked up once.
     others: std::cell::OnceCell<Vec<Box2>>,
+    /// The picture of the dragged shapes, once it has been needed.
+    stand_in: Option<stand_in::StandIn>,
     /// The picture being cropped.
     crop: Option<picture::Cropping>,
     marquee: Option<Point>,
@@ -813,6 +816,10 @@ impl Editor {
         }
         self.tell_losses(ui);
         let was_live = self.end_live(ui);
+        if ui.get_drag_box().w > 0. && self.cursor.drag.is_none() && self.carried.is_none() {
+            // It ended without letting go, as by an undo.
+            clear_drag(ui);
+        }
         let target_page = self.page.min(self.session.pages().len() - 1);
         let page = &self.session.pages()[target_page];
         // Compute fit with the candidate dimensions before committing a page switch.
@@ -1610,58 +1617,6 @@ impl Editor {
         }
     }
 
-    /// A picture of the selected shapes alone. It moves with the pointer while
-    /// the drawing itself cannot be drawn again. On the dark page its letters
-    /// are for what the shapes lie on in `around`, the page as it is shown.
-    fn drag_image(
-        &self,
-        ui: &EditorWindow,
-        b: Box2,
-        around: Option<&rosoom_core::Page>,
-    ) -> Result<Image> {
-        let whole = self.session.shown_page(self.page);
-        let nodes = &self.cursor.nodes;
-        let dark = dark_look(ui).filter(|_| whole.background_color().is_none());
-        let page = match dark {
-            Some(look) if around.is_some() => dark_page(&whole, look).fragment(nodes, None)?,
-            Some(look) => dark_page(&whole.fragment(nodes, None)?, look),
-            None => whole.fragment(nodes, None)?,
-        };
-        // Its letters are for the page of the file, which is not in the picture.
-        let mut page = page.lower()?;
-        page.background = None;
-        if let Some(look) = dark {
-            dark::readable_on(&mut page, around, look);
-        }
-        // As sharp as the screen, up to 4096 pixels and what one drawing may have.
-        let (w, h) = (b.w + 8., b.h + 8.);
-        let scale = ui
-            .get_raster_scale()
-            .min(4096. / w.max(h))
-            .min((8_000_000. / (w * h)).sqrt());
-        let width = ((b.w + 8.) * scale).ceil() as u32;
-        let height = ((b.h + 8.) * scale).ceil() as u32;
-        let frame = rosoom_render::render_surface(
-            &page,
-            width,
-            height,
-            rosoom_core::Transform::from_row(
-                scale,
-                0.,
-                0.,
-                scale,
-                (4. - b.x) * scale,
-                (4. - b.y) * scale,
-            ),
-            &rosoom_render::LocalText,
-            &|| false,
-            true,
-        )?;
-        Ok(Image::from_rgba8_premultiplied(
-            SharedPixelBuffer::clone_from_slice(frame.pixmap.data(), width, height),
-        ))
-    }
-
     /// A press on the drawing that selects, moves or resizes.
     fn select_down(&mut self, ui: &EditorWindow, p: Point, shift: bool) -> Result<()> {
         let page = self.page;
@@ -1671,6 +1626,7 @@ impl Editor {
         self.cursor.fixed.clear();
         self.cursor.deeper = None;
         self.cursor.others.take();
+        self.cursor.stand_in = None;
         self.cursor.duplicate = ui.get_duplicate_drag();
         let hit = self.session.hit_test_node(page, p.0, p.1);
         // A line drawn across a shape or inside a container can be picked there.
@@ -2813,8 +2769,10 @@ fn editor_internal(
                 w.set_painted_scale(paint.scale);
                 s.rendered = Some(paint);
                 w.set_zoom_preview(false);
+                // In the same step, or what is dragged would jump back to its
+                // place for a moment.
                 s.end_live(&w);
-                s.follow_soon(&w);
+                s.follow_now(&w);
                 return;
             }
             if !cancelled && current {
@@ -2844,7 +2802,10 @@ fn editor_internal(
                     .filter(|r| r.key == s.paint_key(&w, s.page))
                 {
                     if r.covers(scale, &view) {
-                        w.set_zoom_preview(false);
+                        if w.get_zoom_preview() {
+                            w.set_zoom_preview(false);
+                            s.follow_now(&w);
+                        }
                         return;
                     }
                     if w.get_zoom_preview() {

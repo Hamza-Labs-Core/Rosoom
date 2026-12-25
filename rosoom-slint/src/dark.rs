@@ -759,14 +759,10 @@ pub(crate) fn readable(page: &mut Page, look: Dark) {
 }
 
 /// The same for a part of a drawing that lies on `around`.
-pub(crate) fn readable_on(page: &mut Page, around: Option<&Page>, look: Dark) {
+pub(crate) fn readable_on(page: &mut Page, around: Option<Page>, look: Dark) {
     let mut painted = Painted::on(look);
-    if let Some(around) = around {
-        lift(
-            &mut around.items.clone(),
-            Transform::identity(),
-            &mut painted,
-        );
+    if let Some(mut around) = around {
+        lift(&mut around.items, Transform::identity(), &mut painted);
     }
     lift(&mut page.items, Transform::identity(), &mut painted);
 }
@@ -1388,7 +1384,7 @@ mod tests {
                 let id = source.nodes.iter().find(|n| n.label == name).unwrap().id;
                 let part = dark_page(source, look).fragment(&[id], None).unwrap();
                 let mut part = part.lower().unwrap();
-                readable_on(&mut part, Some(&whole), look);
+                readable_on(&mut part, Some(whole.clone()), look);
                 assert_eq!(text_color(&part, name), text_color(&whole, name), "{name}");
             }
             assert_ne!(text_color(&whole, "on it"), text_color(&whole, "beside"));

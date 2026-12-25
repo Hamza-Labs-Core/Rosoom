@@ -2889,6 +2889,14 @@ export component EditorWindow inherits Window {
                                 height:(root.drag-box.h + 8) * root.scale * 1px;
                                 source:root.drag-art; image-fit:fill; opacity:0.76;
                             }
+                            // Shapes of the drawing have their own outline.
+                            if root.carrying && root.drag-box.w > 0: Rectangle {
+                                x:sheet.x + root.drag-box.left * root.scale * 1px - 4px;
+                                y:sheet.y + root.drag-box.top * root.scale * 1px - 4px;
+                                width:root.drag-box.w * root.scale * 1px + 8px;
+                                height:root.drag-box.h * root.scale * 1px + 8px;
+                                border-width:1px; border-radius:5px; border-color:Tokens.accent;
+                            }
                             if root.guide-x > -900000: Rectangle {
                                 x:sheet.x + root.guide-x * root.scale * 1px; width:1px;
                                 y:sheet.y + root.guide-span.top * root.scale * 1px - 12px;

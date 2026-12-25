@@ -20,15 +20,16 @@ pub(super) struct Carried {
     item: Item,
     /// A copy of the drawing with the shape in its middle, and with the shape
     /// selected. The drawing itself stays as it is until the shape lands.
-    session: DiagramSession,
-    cursor: Cursor,
-    middle: Point,
-    /// All that can be seen of the shape there, and its picture.
-    seen: Box2,
-    art: Image,
+    pub(super) session: DiagramSession,
+    pub(super) cursor: Cursor,
+    pub(super) middle: Point,
+    /// All that can be seen of the shape there.
+    pub(super) seen: Box2,
+    /// Its picture over the drawing, once it has been needed.
+    pub(super) stand_in: Option<stand_in::StandIn>,
     catalog: SharedCatalog,
     /// Where its middle lands. None while it is not over the drawing.
-    at: Option<Point>,
+    pub(super) at: Option<Point>,
 }
 
 /// A shape that has just landed, and the drawing then. What is typed next is
@@ -60,19 +61,24 @@ impl Editor {
         let made = self.add(ui, &item, middle, catalog).and_then(|()| {
             let seen = self.active().visible_selection_bounds(&self.cursor.nodes);
             let seen = seen.context("nothing to drag")?;
-            Ok((seen, self.drag_image(ui, seen, None)?))
+            let page = self.session.shown_page(self.page);
+            let nodes = &self.cursor.nodes;
+            Ok((
+                seen,
+                stand_in::drag_image(ui, &page, nodes, seen, Vec::new())?,
+            ))
         });
         let session = std::mem::replace(&mut self.session, session);
         let cursor = std::mem::replace(&mut self.cursor, cursor);
         let (seen, art) = made?;
-        ui.set_carry_art(art.clone());
+        ui.set_carry_art(art);
         self.carried = Some(Carried {
             item,
             session,
             cursor,
             middle,
             seen,
-            art,
+            stand_in: None,
             catalog: catalog.clone(),
             at: None,
         });
@@ -102,7 +108,7 @@ impl Editor {
     }
 
     /// Show where the shape lands with the pointer here. Gives its middle.
-    fn aim(&mut self, ui: &EditorWindow, p: Point) -> Option<Point> {
+    pub(super) fn aim(&mut self, ui: &EditorWindow, p: Point) -> Option<Point> {
         let mut c = self.carried.take()?;
         std::mem::swap(&mut self.session, &mut c.session);
         std::mem::swap(&mut self.cursor, &mut c.cursor);
@@ -118,13 +124,13 @@ impl Editor {
         self.show_landing(ui, by);
         std::mem::swap(&mut self.session, &mut c.session);
         std::mem::swap(&mut self.cursor, &mut c.cursor);
-        if ui.get_drag_box().w == 0. {
-            ui.set_drag_art(c.art.clone());
-        }
         ui.set_drag_box(box_view(b, 0.));
         let middle = (c.middle.0 + by.0, c.middle.1 + by.1);
         c.at = Some(middle);
         self.carried = Some(c);
+        if !self.live.keeps_up() {
+            self.show_carried(ui);
+        }
         self.follow_soon(ui);
         Some(middle)
     }
@@ -140,15 +146,6 @@ impl Editor {
         let done = self.add(ui, &c.item, at, &c.catalog);
         self.carried = Some(c);
         done
-    }
-
-    /// Show its picture where it lands, while the drawing cannot show it.
-    pub(super) fn show_carried(&self, ui: &EditorWindow) {
-        if let Some(c) = &self.carried
-            && ui.get_drag_art().size().width == 0
-        {
-            ui.set_drag_art(c.art.clone());
-        }
     }
 
     /// It is not over the drawing any more.
