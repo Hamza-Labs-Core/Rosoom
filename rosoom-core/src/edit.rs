@@ -2,6 +2,7 @@
 //! Reversible diagram editing session (`DiagramSession`), port-attached connectors,
 //! z-order/alignment/grouping operations, and lowering to paintable [`crate::Document`].
 
+use crate::refusal::Refusal;
 use crate::{
     Align, Anchor, Box2, Color, ConnectorCurve, Document, INK, Item, Page, Stroke, TextBox,
     Transform,
@@ -1017,32 +1018,30 @@ impl DiagramSession {
 
     pub(crate) fn from_drawio_in(bytes: &[u8], room: &crate::formats::Room) -> Result<Self> {
         let (pages, simplified) = crate::formats::drawio::editable(bytes, room)?;
-        ensure!(
-            !pages.is_empty() && pages.len() <= MAX_PAGES,
-            "invalid page count"
-        );
-        ensure!(session_text_bytes(&pages) <= room.text, "text limit");
+        ensure!(!pages.is_empty(), "invalid page count");
+        ensure!(pages.len() <= MAX_PAGES, Refusal::Large);
+        ensure!(session_text_bytes(&pages) <= room.text, Refusal::Large);
         let mut session = Self::new_blank(1., 1.)?;
         for page in &pages {
-            validate_size(page.width, page.height)?;
+            ensure!(validate_size(page.width, page.height).is_ok(), Refusal::Far);
             ensure!(
                 page.name.len() <= 128
                     && page.nodes.len() + page.edges.len() + page.layers.len() < room.cells,
-                "page limit"
+                Refusal::Large
             );
             for node in &page.nodes {
-                validate_box(node.bounds)?;
+                ensure!(validate_box(node.bounds).is_ok(), Refusal::Far);
                 ensure!(
                     node.label.len() <= MAX_LABEL_BYTES
                         && (1.0..=512.).contains(&node.font_size)
                         && (0.0..=64.).contains(&node.stroke_width),
-                    "invalid node"
+                    Refusal::Unusual
                 );
             }
             for edge in &page.edges {
                 ensure!(
                     edge.label.len() <= MAX_LABEL_BYTES && (0.0..=64.).contains(&edge.stroke.width),
-                    "invalid edge"
+                    Refusal::Unusual
                 );
             }
             let captions: usize = page.edges.iter().map(|e| e.labels.len()).sum();
@@ -2215,6 +2214,10 @@ impl DiagramSession {
         );
         self.checkpoint_node(page_idx, pos);
         let node = &mut self.pages[page_idx].nodes[pos];
+        if node.is_mute() && !label.is_empty() {
+            // Where draw.io puts the label of a group.
+            node.source_style = "group;".to_owned().into();
+        }
         node.html_edited |= node.label != label;
         update_label(
             &mut node.label,
@@ -3227,7 +3230,7 @@ impl DiagramPage {
                 && node.picture.as_ref().is_none_or(|p| p.label)
             {
                 let g = node.outline()?;
-                if node.frame.is_none() && node.picture.is_none() {
+                if node.frame.is_none() && node.picture.is_none() && !node.group {
                     label_bounds = g.text_rect;
                 }
                 group_items.extend(g.layers.into_iter().map(Item::Shape));
@@ -4124,6 +4127,12 @@ impl DiagramNode {
     /// since. They are draw.io's black, or white where the page is dark.
     pub(crate) fn plain_ink(&self) -> bool {
         self.plain_ink && self.text_color[..3] == crate::plain_ink::BLACK[..3]
+    }
+
+    /// Is it a group without a label? Such a one has nothing to write in or
+    /// to give a look.
+    pub fn is_mute(&self) -> bool {
+        self.group && self.source_style.is_empty()
     }
 
     /// Is the label too long for its words to be changed?

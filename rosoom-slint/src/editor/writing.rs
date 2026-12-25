@@ -231,7 +231,12 @@ fn address(text: &str) -> Option<String> {
 impl Editor {
     /// Write the label of a shape in its place. False when it cannot be.
     fn write_on(&mut self, id: u64) -> bool {
-        let Some(n) = self.active().nodes.iter().find(|n| n.id == id && !n.group) else {
+        let Some(n) = self
+            .active()
+            .nodes
+            .iter()
+            .find(|n| n.id == id && !n.is_mute())
+        else {
             return false;
         };
         if n.locked || !self.active().layers[n.layer].editable() {
@@ -253,7 +258,8 @@ impl Editor {
         true
     }
 
-    /// A double click on a shape. In a group it is for the shape there.
+    /// A double click on a shape. In a group it is for the shape there, or for
+    /// the label of the group.
     pub(super) fn shape_double(&mut self, p: Point) -> bool {
         let Some(hit) = self.session.hit_test_node(self.page, p.0, p.1) else {
             return false;
@@ -262,12 +268,16 @@ impl Editor {
         let group = page.nodes.iter().any(|n| n.id == hit && n.group);
         let part = || {
             let there = |n: &&DiagramNode| {
-                !n.group
+                !n.is_mute()
                     && n.contains_point(p.0, p.1)
                     && page.group_root(n.id) == page.group_root(hit)
                     && !page.is_hidden(n)
             };
-            page.nodes.iter().rev().find(there).map(|n| n.id)
+            let found = || page.nodes.iter().rev().filter(there);
+            found()
+                .find(|n| !n.group)
+                .or_else(|| found().next())
+                .map(|n| n.id)
         };
         let id = if group { part() } else { Some(hit) };
         id.is_some_and(|id| self.write_on(id))
@@ -322,7 +332,7 @@ impl Editor {
         };
         let inside = n.label_inside();
         let other = inside.table || inside.rule || inside.picture;
-        s.can_list = !n.group && !n.locked && !n.label_is_cut() && !other;
+        s.can_list = !n.is_mute() && !n.locked && !n.label_is_cut() && !other;
         let range = match &self.cursor.writing {
             Some(w) => {
                 s.linked = n.link_at(w.picked.start).is_some();

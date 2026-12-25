@@ -173,6 +173,7 @@ fn text_is_where_drawio_puts_it() {
         // Below the shape.
         ("icon;", Center, Top, None, Some(111.), 12., false),
         ("line;", Center, Top, None, Some(55.), 12., false),
+        ("group;", Center, Top, None, Some(47.), 12., false),
         ("swimlane;", Center, Middle, None, None, 12., true),
         ("ellipse;", Center, Middle, None, None, 12., false),
         ("blue;", Center, Middle, None, None, 12., false),
@@ -196,9 +197,6 @@ fn text_is_where_drawio_puts_it() {
             }
         }
     }
-    // The editor has no label for a group.
-    let t = text(&viewer(&file("group;", "Shape")), "Shape");
-    assert_eq!((t.align, t.anchor, corner(&t).1), (Center, Top, 47.));
 }
 
 #[test]
@@ -465,8 +463,9 @@ fn a_line_has_the_colour_of_its_named_style() {
 fn a_save_writes_no_default_into_a_named_style() {
     let mut names: Vec<String> = styles().into_iter().map(|(name, _)| name).collect();
     names.push("group".into());
-    for name in names {
-        let words = if name == "group" { "" } else { "Shape" };
+    // A group without a label too.
+    let bare = ("group".to_owned(), "");
+    for (name, words) in names.into_iter().map(|name| (name, "Shape")).chain([bare]) {
         for style in [format!("{name};"), format!("html=0;{name};myKey=7;")] {
             let xml = file(&style, words);
             let mut s = open(&xml);
@@ -535,7 +534,8 @@ fn a_copy_of_a_named_style_looks_the_same() {
         });
         texts.collect()
     };
-    for (name, _) in styles() {
+    let group = ("group".to_owned(), String::new());
+    for (name, _) in styles().into_iter().chain([group]) {
         for picture in ["", SVG] {
             if !picture.is_empty() && !matches!(&*name, "label" | "icon") && !name.ends_with("mage")
             {
@@ -562,7 +562,8 @@ fn a_copy_of_a_named_style_looks_the_same() {
 
 #[test]
 fn undo_brings_a_named_style_back_as_it_was() {
-    for (name, _) in styles() {
+    let group = ("group".to_owned(), String::new());
+    for (name, _) in styles().into_iter().chain([group]) {
         let xml = file(&format!("{name};"), "Shape");
         let mut s = open(&xml);
         let (page, first) = (s.pages()[0].clone(), write_drawio(&s).unwrap());
@@ -571,7 +572,7 @@ fn undo_brings_a_named_style_back_as_it_was() {
         let changes = [Retype::Italic(true), Retype::Align(Align::Right)];
         s.move_node(0, id, 10., 10.).unwrap();
         assert!(s.retype(0, &[Lettering::Shape(id)], &changes).unwrap());
-        if !matches!(&*name, "text" | "edgeLabel") {
+        if !matches!(&*name, "text" | "edgeLabel" | "group") {
             s.set_node_style(0, id, None, Some([0, 128, 0, 255]), None)
                 .unwrap();
         }

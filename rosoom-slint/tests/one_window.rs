@@ -144,6 +144,7 @@ fn a_drawing_the_editor_cannot_take_is_shown_view_only() {
     assert_eq!(ui.get_pages().row_count(), 3);
     assert!(ui.get_frame().size().width > 0, "the page is drawn");
     assert_eq!(shown(&ui, VIEW_EN).len(), 1);
+    assert_eq!(shown(&ui, "The name of a layer is too long.").len(), 1);
     // The pages, zoom, moving the page and the dark appearance work.
     press(&ui, "Delivery");
     assert_eq!((ui.get_page(), ui.get_doc_width()), (1, 400.));
@@ -159,8 +160,80 @@ fn a_drawing_the_editor_cannot_take_is_shown_view_only() {
     speak(true);
     wait();
     assert_eq!(shown(&ui, VIEW_AR).len(), 1);
+    assert_eq!(shown(&ui, "اسم إحدى الطبقات أطول من اللازم.").len(), 1);
     press(&ui, "Notes");
     assert_eq!((ui.get_page(), ui.get_doc_width()), (2, 640.));
+}
+
+/// A file with a group that has a label can be edited, and so can the label.
+#[test]
+fn a_group_with_a_label_is_open_for_editing() {
+    let dir = Folder::new("group");
+    let page = |id: &str, style: &str| {
+        format!(
+            r#"<diagram name="{id}"><mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="{id}" value="Team" style="group;{style}" vertex="1" parent="1"><mxGeometry x="100" y="100" width="240" height="140" as="geometry"/></mxCell><mxCell id="in-{id}" value="Order" style="html=0;" vertex="1" parent="{id}"><mxGeometry x="20" y="60" width="100" height="50" as="geometry"/></mxCell></root></mxGraphModel></diagram>"#
+        )
+    };
+    let xml = format!(
+        "<mxfile>{}{}</mxfile>",
+        page("one", ""),
+        page("two", "rotation=90;")
+    );
+    let file = dir.file("team.drawio", &xml);
+    let ui = start(Some(&file));
+    let copies = RefCell::new(0);
+    let label = |ui: &EditorWindow, page: usize| {
+        *copies.borrow_mut() += 1;
+        let copy = dir.0.join(format!("copy-{}.drawio", copies.borrow()));
+        ui.invoke_write_file(copy.to_str().unwrap().into(), true);
+        let bytes = fs::read(&copy).unwrap();
+        let s = rosoom_core::edit::DiagramSession::from_drawio(&bytes).unwrap();
+        let nodes = &s.pages()[page].nodes;
+        [true, false].map(|group| {
+            nodes
+                .iter()
+                .find(|n| n.group == group)
+                .unwrap()
+                .label
+                .clone()
+        })
+    };
+    for (page, word) in [(0, "Sales"), (1, "المبيعات")] {
+        ui.invoke_switch_page(page);
+        finish_painting(&ui);
+        assert!(!ui.get_view_only() && ui.get_error().is_empty());
+        // Two clicks in the group, beside its shape and in the turned one too.
+        for _ in 0..2 {
+            drag(&ui, (270., 140.), (0., 0.));
+        }
+        assert!(ui.get_text_open(), "page {page}");
+        assert_eq!(ui.get_selection().kind, 7);
+        assert_eq!(ui.get_selection().label, "Team");
+        for letter in word.chars() {
+            keys(&ui, &[letter.to_string().into()]);
+        }
+        keys(&ui, &[Key::Escape.into()]);
+        assert!(!ui.get_text_open());
+        assert_eq!(label(&ui, page as usize), [word, "Order"]);
+        // Its letters can be changed, but it has no outline or fill.
+        assert!(ui.get_selection().letters && !ui.get_selection().bold);
+        ui.invoke_command(Command::Bold);
+        assert!(ui.get_selection().bold);
+        // F2 opens it again, and the panel has the label as well.
+        keys(&ui, &[Key::F2.into()]);
+        assert!(ui.get_text_open());
+        keys(&ui, &[Key::Escape.into()]);
+        ui.invoke_edit(Field::Label, "Team 2".into());
+        assert_eq!(label(&ui, page as usize), ["Team 2", "Order"]);
+        ui.invoke_command(Command::Undo);
+        assert_eq!(label(&ui, page as usize), [word, "Order"]);
+        // The shape in it keeps the double click.
+        for _ in 0..2 {
+            drag(&ui, (180., 185.), (0., 0.));
+        }
+        assert_eq!(ui.get_selection().label, "Order");
+        keys(&ui, &[Key::Escape.into()]);
+    }
 }
 
 #[test]
@@ -170,6 +243,8 @@ fn a_plain_svg_opens_view_only() {
     let ui = start(Some(&dir.file("shape.svg", svg)));
     assert!(ui.get_view_only());
     assert_eq!((ui.get_doc_width(), ui.get_doc_height()), (300., 200.));
+    // Another kind of file is not refused for one of its parts.
+    assert!(ui.get_refused().is_empty() && ui.get_refused_ar().is_empty());
     // One page needs no list of pages, and no button for one.
     assert!(!ui.get_rail_shown());
     assert!(shown(&ui, "Pages").is_empty());

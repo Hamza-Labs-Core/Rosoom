@@ -115,7 +115,7 @@ impl Editor {
         let ids: std::collections::HashSet<_> = self.cursor.nodes.iter().collect();
         let nodes = self.active().nodes.iter();
         nodes
-            .filter(|n| !n.group && ids.contains(&n.id))
+            .filter(|n| !n.is_mute() && ids.contains(&n.id))
             .map(|n| Lettering::Shape(n.id))
             .collect()
     }

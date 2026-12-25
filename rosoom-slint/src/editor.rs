@@ -8,6 +8,7 @@ use rosoom_core::{
         AlignOp, DiagramNode, DiagramPage, DiagramSession, Motion, NodeKind, Order, Port, Spread,
         label_rtl,
     },
+    refusal::Refusal,
     write,
 };
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedPixelBuffer, VecModel};
@@ -1986,8 +1987,8 @@ fn page_error(rtl: bool) -> &'static str {
 }
 
 /// Why a file was not opened, for the person who chose it.
-fn open_error(error: &anyhow::Error, path: &Path, rtl: bool) -> String {
-    let error = error.to_string();
+fn open_error(said: &anyhow::Error, path: &Path, rtl: bool) -> String {
+    let error = said.to_string();
     let limits = [rosoom_core::FILE_TOO_LARGE, rosoom_core::TOO_MANY_PARTS];
     if limits.contains(&error.as_str())
         && let Some((en, ar)) = error.split_once(" / ")
@@ -1996,10 +1997,11 @@ fn open_error(error: &anyhow::Error, path: &Path, rtl: bool) -> String {
     }
     // Isolate the name so its own direction cannot reorder the sentence.
     let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let why = Refusal::of(said).map_or(String::new(), |why| format!(" {}", why.reason(rtl)));
     if rtl {
-        format!("تعذّر فتح «\u{2068}{name}\u{2069}». بقي المخطط الحالي كما هو.")
+        format!("تعذّر فتح «\u{2068}{name}\u{2069}».{why} بقي المخطط الحالي كما هو.")
     } else {
-        format!("Could not open “\u{2068}{name}\u{2069}”. The current diagram is unchanged.")
+        format!("Could not open “\u{2068}{name}\u{2069}”.{why} The current diagram is unchanged.")
     }
 }
 
@@ -2117,7 +2119,8 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) ->
         Ok(doc) if !doc.pages.is_empty() => (doc.pages, doc.unshown),
         _ => return Err(error),
     };
-    tracing::warn!(%error, "the editor cannot take this drawing; showing it");
+    let cause = format!("{error:#}");
+    tracing::warn!(error = %cause, "the editor cannot take this drawing; showing it");
     let pages = pages.into_iter().enumerate().map(|(at, page)| {
         let parts: Vec<_> = unshown.iter().filter(|part| part.page == at).collect();
         Viewed {
@@ -2128,6 +2131,9 @@ fn show_file(ui: &EditorWindow, editor: &mut Editor, file: &Path, edit: bool) ->
     let stand_in = DiagramSession::new_blank(1., 1.)?;
     replace_document(ui, editor, stand_in, Some(pages.collect()), Some(file))?;
     ui.set_file_locked(locked);
+    let why = |rtl| Refusal::of(&error).map_or("", |why| why.reason(rtl));
+    ui.set_refused(why(false).into());
+    ui.set_refused_ar(why(true).into());
     Ok(())
 }
 
@@ -2831,14 +2837,19 @@ fn editor_internal(
                     w.set_dirty(s.session.is_dirty());
                     w.set_can_undo(s.session.can_undo());
                     w.set_can_redo(s.session.can_redo());
-                    w.set_error(
-                        if w.get_rtl() {
-                            "تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا."
-                        } else {
-                            "Could not complete the action. Check the values or choose a new filename."
+                    let rtl = w.get_rtl();
+                    let refused = result.as_ref().err().and_then(Refusal::of);
+                    w.set_error(match refused.filter(|_| cmd == Command::Paste) {
+                        Some(why) if rtl => format!("تعذّر اللصق. {}", why.reason(rtl)).into(),
+                        Some(why) => format!("Could not paste. {}", why.reason(rtl)).into(),
+                        None if rtl => {
+                            "تعذّر تنفيذ العملية. تحقّق من القيم أو اختر اسم ملف جديدًا.".into()
                         }
-                        .into(),
-                    );
+                        None => {
+                            "Could not complete the action. Check the values or choose a new filename."
+                                .into()
+                        }
+                    });
                 }
             }
         });

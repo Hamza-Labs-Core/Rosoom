@@ -39,14 +39,16 @@ enum Copied {
 }
 
 pub(super) fn can_paste() -> bool {
-    read_clipboard().is_ok_and(|copied| match copied {
-        Copied::Drawing(doc) => doc
+    match read_clipboard() {
+        Ok(Copied::Drawing(doc)) => doc
             .pages()
             .first()
             .is_some_and(|p| !p.nodes.is_empty() || !p.edges.is_empty()),
         // Reading a large picture takes time, so that waits for Paste.
-        Copied::Files(_) | Copied::Image(_) => true,
-    })
+        Ok(Copied::Files(_) | Copied::Image(_)) => true,
+        // Paste says why it cannot take this drawing.
+        Err(error) => Refusal::of(&error).is_some(),
+    }
 }
 
 fn read_clipboard() -> Result<Copied> {
@@ -287,6 +289,51 @@ mod tests {
         );
         b.invoke_command(Command::Undo);
         assert_eq!(b.get_nodes(), 0);
+    }
+    fn cell(style: &str, more: &str) -> String {
+        format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="g" value="Team" style="{style}" vertex="1" parent="1"><mxGeometry x="50" y="60" width="200" height="90" as="geometry"/></mxCell><mxCell id="a" value="A" style="html=0;" vertex="1" parent="g"><mxGeometry x="20" y="40" width="60" height="30" as="geometry"/></mxCell>{more}</root></mxGraphModel>"#
+        )
+    }
+    #[test]
+    fn a_group_with_a_label_is_pasted_from_draw_io() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = editor(None).unwrap();
+        for (style, text) in [("group;", false), ("group;rotation=90;", true)] {
+            let xml = cell(style, "");
+            // draw.io writes it with percent signs.
+            let xml = if text {
+                percent_encoding::utf8_percent_encode(&xml, percent_encoding::NON_ALPHANUMERIC)
+                    .to_string()
+            } else {
+                xml
+            };
+            TEST_TEXT.set(Some(xml));
+            assert!(ui.invoke_can_paste());
+            ui.invoke_command(Command::Paste);
+            assert_eq!(ui.get_error(), "");
+            assert_eq!(ui.get_nodes(), 2);
+            let group = ui.get_selection();
+            assert_eq!((group.kind, group.label.as_str()), (7, "Team"));
+            assert!(group.letters);
+            ui.invoke_command(Command::Undo);
+            assert_eq!(ui.get_nodes(), 0);
+        }
+    }
+    #[test]
+    fn a_drawing_that_cannot_be_pasted_says_why() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = editor(None).unwrap();
+        let far = r#"<mxCell id="far" vertex="1" parent="1"><mxGeometry x="900000" y="0" width="60" height="30" as="geometry"/></mxCell>"#;
+        TEST_TEXT.set(Some(cell("group;", far)));
+        for (rtl, start) in [(false, "Could not paste. "), (true, "تعذّر اللصق. ")] {
+            ui.set_rtl(rtl);
+            assert!(ui.invoke_can_paste());
+            ui.invoke_command(Command::Paste);
+            let why = Refusal::Far.reason(rtl);
+            assert_eq!(ui.get_error(), format!("{start}{why}"));
+            assert_eq!(ui.get_nodes(), 0);
+        }
     }
     #[test]
     fn a_style_leaves_the_clipboard_alone() {

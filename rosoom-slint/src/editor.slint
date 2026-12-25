@@ -124,6 +124,8 @@ component Inspector inherits Rectangle {
     in property <Selection> item;
     in property <int> count;
     in property <bool> frozen: false;
+    /// The same for the label and its letters, which a group can have too.
+    in property <bool> letters-frozen: root.frozen;
     /// Groups have nothing to edit here, but can be locked and hidden.
     in property <bool> waiting;
     in property <bool> has-hidden;
@@ -343,12 +345,12 @@ component Inspector inherits Rectangle {
                     value: root.item.headline ? root.item.first-line : root.item.label; rtl: root.item.rtl;
                     // Its end is not read, and a change would lose it.
                     disabled-reason: !root.item.long-label ? "" : Tokens.rtl ? "هذه التسمية أطول من أن يعدّلها رسوم." : "This label is too long to edit in Rosoom.";
-                    enabled: !root.frozen && (root.item.node || root.item.edge);
-                    read-only: root.frozen || root.item.long-label;
-                    submit(v) => { if !root.frozen { root.edit(root.item.headline ? Field.title : Field.label,v); } }
+                    enabled: !root.letters-frozen && (root.item.node || root.item.edge);
+                    read-only: root.letters-frozen || root.item.long-label;
+                    submit(v) => { if !root.letters-frozen { root.edit(root.item.headline ? Field.title : Field.label,v); } }
                     changed input-has-focus => { root.writes(1,self.input-has-focus); }
                 }
-                if root.item.label-holds > 0 && !root.item.long-label && !root.frozen: Caption {
+                if root.item.label-holds > 0 && !root.item.long-label && !root.letters-frozen: Caption {
                     font-size: 11.5px; font-weight: 400; wrap: word-wrap; color: Tokens.ink-secondary;
                     // A sentence for each thing that the label has.
                     property <string> table: Math.mod(root.item.label-holds, 2) == 0 ? "" : Tokens.rtl ? "عدّل النص داخل الخلايا. دمج صفوف الجدول يزيله. " : "Edit the words in the cells. Joining the rows of the table removes it. ";
@@ -358,16 +360,16 @@ component Inspector inherits Rectangle {
                 subtitle-entry := Entry {
                     live:true; visible:root.item.headline; height:self.visible ? 32px : 0px;
                     label:Tokens.rtl ? "سطر ثانٍ" : "Subtitle"; value:root.item.subtitle; rtl:root.item.rtl;
-                    enabled:self.visible && !root.frozen; read-only:root.frozen || root.item.long-label;
-                    submit(v) => { if !root.frozen { root.edit(Field.subtitle,v); } }
+                    enabled:self.visible && !root.letters-frozen; read-only:root.letters-frozen || root.item.long-label;
+                    submit(v) => { if !root.letters-frozen { root.edit(Field.subtitle,v); } }
                     changed input-has-focus => { root.writes(2,self.input-has-focus); }
                 }
                 Rectangle {
                     height: 28px; background: Look.field; border-radius: 6px;
                     IconButton { x: Tokens.rtl ? 97px : 2px; y: 2px; width: 93px; height: 24px; checked: !root.item.rtl; icon: FormatIcons.paragraph-ltr;
-                        text: Tokens.rtl ? "التسمية من اليسار إلى اليمين" : "Label left to right"; enabled: !root.frozen && (root.item.node || root.item.edge); clicked => { if !root.frozen { root.edit(Field.direction,"ltr"); } } }
+                        text: Tokens.rtl ? "التسمية من اليسار إلى اليمين" : "Label left to right"; enabled: !root.letters-frozen && (root.item.node || root.item.edge); clicked => { if !root.letters-frozen { root.edit(Field.direction,"ltr"); } } }
                     IconButton { x: Tokens.rtl ? 2px : 97px; y: 2px; width: 93px; height: 24px; checked: root.item.rtl; icon: FormatIcons.paragraph-rtl;
-                        text: Tokens.rtl ? "التسمية من اليمين إلى اليسار" : "Label right to left"; enabled: !root.frozen && (root.item.node || root.item.edge); clicked => { if !root.frozen { root.edit(Field.direction,"rtl"); } } }
+                        text: Tokens.rtl ? "التسمية من اليمين إلى اليسار" : "Label right to left"; enabled: !root.letters-frozen && (root.item.node || root.item.edge); clicked => { if !root.letters-frozen { root.edit(Field.direction,"rtl"); } } }
                 }
             }
             }
@@ -444,20 +446,20 @@ component Inspector inherits Rectangle {
                     padding: 12px; spacing: 8px;
                     Caption { text: Tokens.rtl ? "النص" : "Text"; accessible-role: none; }
                     PickButton {
-                        label: Tokens.rtl ? "الخط" : "Font"; value: root.item.font; open: root.fonts-open; enabled: root.item.letters && !root.frozen;
-                        clicked => { if !root.frozen { root.command(Command.fonts); } }
+                        label: Tokens.rtl ? "الخط" : "Font"; value: root.item.font; open: root.fonts-open; enabled: root.item.letters && !root.letters-frozen;
+                        clicked => { if !root.letters-frozen { root.command(Command.fonts); } }
                     }
                     Rectangle {
                         height: 32px;
                         size-entry := Entry {
                             x: Tokens.rtl ? parent.width - self.width : 0px; width: 94px;
                             label: Tokens.rtl ? "الحجم" : "Size"; accessible-name: Tokens.rtl ? "حجم النص" : "Text size"; value: root.item.text-size;
-                            enabled: root.item.letters && !root.frozen; read-only: root.frozen;
-                            submit(v) => { if !root.frozen { root.stage-edit(Field.text-size,v); } }
-                            commit => { return !root.frozen ? root.commit() : false; }
+                            enabled: root.item.letters && !root.letters-frozen; read-only: root.letters-frozen;
+                            submit(v) => { if !root.letters-frozen { root.stage-edit(Field.text-size,v); } }
+                            commit => { return !root.letters-frozen ? root.commit() : false; }
                         }
                         for kind[i] in [Command.bold,Command.italic,Command.underline]: IconButton {
-                            x: Tokens.rtl ? parent.width - 130px - i * 32px : 102px + i * 32px; y: 2px; size: 28px; enabled: !root.frozen;
+                            x: Tokens.rtl ? parent.width - 130px - i * 32px : 102px + i * 32px; y: 2px; size: 28px; enabled: !root.letters-frozen;
                             checked: [root.item.bold,root.item.italic,root.item.underline][i];
                             icon: [FormatIcons.bold,FormatIcons.italic,FormatIcons.underline][i];
                             text: Tokens.rtl ? ["غامق","مائل","تسطير"][i] : ["Bold","Italic","Underline"][i];
@@ -466,28 +468,28 @@ component Inspector inherits Rectangle {
                     }
                     if root.item.node && !root.item.multiple: Rectangle {
                         height: 28px;
-                        IconButton { x: Tokens.rtl ? parent.width - 28px : 0px; size: 28px; enabled: root.item.can-list && !root.frozen; checked: root.item.bullets; directional: true;
+                        IconButton { x: Tokens.rtl ? parent.width - 28px : 0px; size: 28px; enabled: root.item.can-list && !root.letters-frozen; checked: root.item.bullets; directional: true;
                             icon: FormatIcons.bullets; text: Tokens.rtl ? "تعداد نقطي" : "Bullets"; clicked => { root.command(Command.bullets); } }
-                        IconButton { x: Tokens.rtl ? parent.width - 60px : 32px; size: 28px; enabled: root.item.can-list && !root.frozen; checked: root.item.numbers; directional: true;
+                        IconButton { x: Tokens.rtl ? parent.width - 60px : 32px; size: 28px; enabled: root.item.can-list && !root.letters-frozen; checked: root.item.numbers; directional: true;
                             icon: FormatIcons.numbering; text: Tokens.rtl ? "ترقيم" : "Numbering"; clicked => { root.command(Command.numbers); } }
-                        IconButton { x: Tokens.rtl ? parent.width - 92px : 64px; size: 28px; enabled: root.item.can-link && !root.frozen; checked: root.item.linked;
+                        IconButton { x: Tokens.rtl ? parent.width - 92px : 64px; size: 28px; enabled: root.item.can-link && !root.letters-frozen; checked: root.item.linked;
                             icon: DiagramIcons.link; text: Tokens.rtl ? "رابط" : "Link"; clicked => { root.link-words(); } }
                     }
                     if root.item.aligns: Rectangle {
                         height: 28px;
                         // Left and right are sides of the shape, whatever the language.
                         for name[i] in (Tokens.rtl ? ["النص إلى اليسار","النص في الوسط","النص إلى اليمين"] : ["Text left","Text center","Text right"]): IconButton {
-                            x: (Tokens.rtl ? 3 : 0) * 32px + i * 32px; size: 28px; checked: root.item.text-align == i; enabled: !root.frozen;
+                            x: (Tokens.rtl ? 3 : 0) * 32px + i * 32px; size: 28px; checked: root.item.text-align == i; enabled: !root.letters-frozen;
                             icon: { path: [FormatIcons.align-start,FormatIcons.align-center,FormatIcons.align-end][i].path };
                             text: name; clicked => { root.edit(Field.text-align,i); }
                         }
                         for name[i] in (Tokens.rtl ? ["النص في الأعلى","النص في المنتصف","النص في الأسفل"] : ["Text at the top","Text in the middle","Text at the bottom"]): IconButton {
-                            x: (Tokens.rtl ? 2 - i : 3 + i) * 32px; size: 28px; checked: root.item.text-anchor == i; enabled: !root.frozen;
+                            x: (Tokens.rtl ? 2 - i : 3 + i) * 32px; size: 28px; checked: root.item.text-anchor == i; enabled: !root.letters-frozen;
                             icon: [DiagramIcons.text-top,DiagramIcons.text-middle,DiagramIcons.text-bottom][i];
                             text: name; clicked => { root.edit(Field.text-anchor,i); }
                         }
                     }
-                    Swatches { enabled: !root.frozen; selected: root.item.ink; accessible-role: groupbox; accessible-label: Tokens.rtl ? "لون النص" : "Ink"; picked(c) => { if !root.frozen { root.paint(Field.ink,c); } } }
+                    Swatches { enabled: !root.letters-frozen; selected: root.item.ink; accessible-role: groupbox; accessible-label: Tokens.rtl ? "لون النص" : "Ink"; picked(c) => { if !root.letters-frozen { root.paint(Field.ink,c); } } }
                 }
             }
             if !root.item.text-box && !root.item.multiple: Rule {}
@@ -967,6 +969,9 @@ export component EditorWindow inherits Window {
     // What a view-only page leaves out, in English and in Arabic.
     in property <string> unshown;
     in property <string> unshown-ar;
+    // Why a drawing can only be viewed, where that is known.
+    in property <string> refused;
+    in property <string> refused-ar;
     out property <bool> rail-shown: rail-open && (!view-only || pages.length > 1);
     out property <bool> inspector-shown: inspector-open && !view-only;
     in-out property <bool> rail-open: true;
@@ -2557,6 +2562,10 @@ export component EditorWindow inherits Window {
                                 color:Tokens.ink; font-size:12.5px; vertical-alignment:center; accessible-role:none;
                                 text:root.file-locked ? (root.rtl ? "هذا الملف مقفل للقراءة." : "This file is locked for reading.") : root.rtl ? "للعرض فقط: يحتوي هذا المخطط على أجزاء لا يستطيع رسوم تحريرها." : "View only: this diagram has parts Rosoom cannot edit.";
                             }
+                            if !root.file-locked && root.refused != "": Text {
+                                color:Tokens.ink-body; font-size:11.5px; vertical-alignment:center; overflow:elide;
+                                text:root.rtl ? root.refused-ar : root.refused;
+                            }
                             Rectangle { horizontal-stretch:1; }
                             if root.file-locked: IconButton { icon:EditIcons.edit; text:root.rtl ? "تحرير" : "Edit"; enabled:!root.update-installing; clicked => {root.ask-to-edit();} }
                             if root.dark: IconButton {
@@ -2805,6 +2814,7 @@ export component EditorWindow inherits Window {
                             waiting: root.update-installing || !root.inspector-shown; has-hidden: root.has-hidden; has-locked: root.has-locked; style-copied: root.style-copied; painting: root.painting; data-copied: root.data-copied; has-default-style: root.has-default-style;
                             item: root.selection; count:root.boxes.length; heads-open: root.heads-open; fonts-open: root.fonts-open; cropping: root.cropping;
                             frozen: root.update-installing || !root.inspector-shown || root.selection.kind == 7;
+                            letters-frozen: root.update-installing || !root.inspector-shown || (root.selection.kind == 7 && !root.selection.letters);
                             edit(f,v) => { root.edit(f,v); }
                             stage-edit(f,v) => { root.stage-edit(f,v); }
                             commit => { return root.flush(); }

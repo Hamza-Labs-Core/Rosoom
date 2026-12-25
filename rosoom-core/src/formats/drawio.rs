@@ -74,12 +74,12 @@ fn visit_models(
     ensure!(tag(root) == "mxfile", "expected mxfile");
     let mut total = 0;
     for (index, n) in root.children().filter(|n| tag(*n) == "diagram").enumerate() {
-        ensure!(index < 64, "page limit");
+        ensure!(index < 64, Refusal::Large);
 
         let name = field(n, "name").unwrap_or("Diagram");
         if let Some(m) = n.first_element_child() {
             total += m.range().len();
-            ensure!(total <= room.file, "page expansion limit");
+            ensure!(total <= room.file, Refusal::Large);
             visit(m, name)?
         } else {
             let text = n.text().context("empty diagram")?.trim();
@@ -98,7 +98,7 @@ fn visit_models(
                 }
             };
             total += source.len();
-            ensure!(total <= room.file, "page expansion limit");
+            ensure!(total <= room.file, Refusal::Large);
             let expanded = document_xml(&source, room)?;
             visit(expanded.root_element(), name)?
         }
@@ -2271,6 +2271,7 @@ fn edge_stroke(st: &Style) -> Stroke {
 }
 
 use crate::edit::{CellState, DiagramEdge, DiagramNode, DiagramPage, Fold, NodeKind, Port};
+use crate::refusal::Refusal;
 use crate::{Jump, JumpKind};
 
 /// The dashes that this style gives a line of this width.
@@ -2402,7 +2403,7 @@ fn editable_groups(
     visit_models(doc.root_element(), room, |m, name| {
         ensure!(tag(m) == "mxGraphModel", "expected graph");
         let cells = m.descendants().filter(|n| tag(*n) == "mxCell");
-        ensure!(cells.clone().nth(room.cells).is_none(), "cell limit");
+        ensure!(cells.clone().nth(room.cells).is_none(), Refusal::Large);
         let mut keys: HashMap<usize, String> = HashMap::new();
         let key_offset = |cell: Node| cell.range().start - m.range().start;
         let mut page = DiagramPage {
@@ -2426,7 +2427,7 @@ fn editable_groups(
                 && field(c, "edge") != Some("1");
             if layer {
                 let name = cell_label(c);
-                ensure!(name.len() <= 128, "layer name limit");
+                ensure!(name.len() <= 128, Refusal::LayerName);
                 keys.insert(key_offset(c), (page.layers.len() + 1).to_string());
                 layers.insert(cell_id(c).context("layer id")?, page.layers.len());
                 page.layers.push(crate::edit::Layer {
@@ -2437,7 +2438,7 @@ fn editable_groups(
                 });
             }
             if let Some(id) = cell_id(c) {
-                ensure!(indexed.insert(id, c).is_none(), "duplicate cell id");
+                ensure!(indexed.insert(id, c).is_none(), Refusal::SameId);
             }
             let raw = field(c, "style").unwrap_or_default();
             let st = style(raw);
@@ -2445,7 +2446,7 @@ fn editable_groups(
                 layer
                     || ["vertex", "edge"].iter().any(|k| field(c, k) == Some("1"))
                     || (field(c, "visible") != Some("0") && field(c, "collapsed") != Some("1")),
-                "hidden or collapsed content requires the viewer"
+                Refusal::Hidden
             );
             simplified |= (field(c, "edge") == Some("1")
                     && st.get("rounded") == Some(&"1")
@@ -2489,10 +2490,7 @@ fn editable_groups(
                     ensure!(matches!(id, "0" | "1"), "missing parent");
                     return Ok((x, y, 0));
                 };
-                ensure!(
-                    field(p, "edge") != Some("1"),
-                    "edge children require the viewer"
-                );
+                ensure!(field(p, "edge") != Some("1"), Refusal::OnConnector);
                 if field(p, "vertex") == Some("1") {
                     let geom = p
                         .children()
@@ -2503,7 +2501,7 @@ fn editable_groups(
                 }
                 parent = field(p, "parent");
             }
-            bail!("cyclic or deeply nested parents")
+            bail!(Refusal::Nested)
         };
         let mut ids = HashMap::new();
         let mut captions: HashMap<&str, Vec<(Node, crate::edit::EdgeLabel)>> = HashMap::new();
@@ -2563,40 +2561,41 @@ fn editable_groups(
                     .children()
                     .find(|n| tag(*n) == "mxGeometry")
                     .context("missing group geometry")?;
-                ensure!(
-                    field(geom, "relative") != Some("1"),
-                    "relative group geometry"
-                );
+                ensure!(field(geom, "relative") != Some("1"), Refusal::Relative);
                 parent_offset(c)?;
-                ensure!(
-                    cell_label(c).is_empty() && !st.contains_key("rotation"),
-                    "unsupported group content"
-                );
                 if !keep_groups
                     || cell_id(c).is_none()
                     || field(geom, "width").is_none()
                     || field(geom, "height").is_none()
                 {
-                    ensure!(plain, "a group without a size requires the viewer");
+                    ensure!(plain, Refusal::Sizeless);
                     simplified = true;
                     continue;
                 }
             }
-            // A group is an invisible coordinate space. Ignore shape, label and
-            // artwork settings while the source overlay retains their exact XML.
+            // A group is an invisible coordinate space. Only its label can be
+            // seen. Ignore the rest, which the source overlay keeps as it is.
+            // Its turn is for the label and for the connectors that meet it:
+            // what is in it has a turn of its own, as in draw.io.
+            let group = key == "group";
+            let turn = st
+                .get("rotation")
+                .filter(|_| group)
+                .and_then(|v| num(v).ok());
             let empty_style = Style::new();
-            let (raw, st) = if key == "group" {
+            let (raw, st) = if group && cell_label(c).is_empty() {
                 ("", &empty_style)
             } else {
                 (raw, st)
             };
-            let (icon, sign) = artwork(raw, key);
-            let product = crate::cloud::display_name(raw);
+            let artful = if group { "" } else { raw };
+            let (icon, sign) = artwork(artful, key);
+            let product = crate::cloud::display_name(artful);
             let mut picture = if icon.is_none()
                 && sign.is_none()
-                && (product.is_none() || crate::cloud::has_product_picture(raw))
+                && (product.is_none() || crate::cloud::has_product_picture(artful))
             {
-                images.read(raw)
+                images.read(artful)
             } else {
                 None
             };
@@ -2611,7 +2610,7 @@ fn editable_groups(
                 s if s.contains('=') => NodeKind::Rectangle,
                 _ => NodeKind::Rectangle,
             };
-            let kind = if kind == NodeKind::Rectangle && st.get("rounded") == Some(&"1") {
+            let kind = if kind == NodeKind::Rectangle && !group && st.get("rounded") == Some(&"1") {
                 NodeKind::RoundedRect
             } else {
                 kind
@@ -2620,10 +2619,10 @@ fn editable_groups(
                 .children()
                 .find(|n| tag(*n) == "mxGeometry")
                 .context("missing geometry")?;
-            ensure!(field(geom, "relative") != Some("1"), "relative geometry");
+            ensure!(field(geom, "relative") != Some("1"), Refusal::Relative);
             let mut b = match bounds(geom) {
                 Ok(b) => b,
-                Err(_) if key == "group" && plain => {
+                Err(_) if group && plain => {
                     simplified = true;
                     continue;
                 }
@@ -2632,14 +2631,14 @@ fn editable_groups(
             let (dx, dy, layer) = parent_offset(c)?;
             b.x += dx;
             b.y += dy;
-            if key == "group" && crate::edit::validate_box(b).is_err() {
-                ensure!(plain, "a group without a size requires the viewer");
+            if group && crate::edit::validate_box(b).is_err() {
+                ensure!(plain, Refusal::Sizeless);
                 simplified = true;
                 continue;
             }
             ensure!(
                 b.x.is_finite() && b.y.is_finite() && b.x.abs() <= 100000. && b.y.abs() <= 100000.,
-                "coordinate range"
+                Refusal::Far
             );
             ids.insert(cell_id(c).context("missing id")?, (next_id, b));
             let paint = |key: &str, opacity: &str, default: Color| {
@@ -2703,7 +2702,9 @@ fn editable_groups(
                     None
                 },
                 bounds: b,
-                rotation_deg: if icon.is_some() || crate::cloud::embedded_logo(raw) {
+                rotation_deg: if group {
+                    turn.unwrap_or(0.)
+                } else if icon.is_some() || crate::cloud::embedded_logo(raw) {
                     0.
                 } else {
                     number("rotation", 0.)?
@@ -2725,7 +2726,9 @@ fn editable_groups(
                         sheet::INK
                     },
                 ),
-                stroke_width: if kind == NodeKind::TextBox || st.get("strokeColor") == Some(&"none")
+                stroke_width: if group
+                    || kind == NodeKind::TextBox
+                    || st.get("strokeColor") == Some(&"none")
                 {
                     0.
                 } else {
@@ -2737,7 +2740,7 @@ fn editable_groups(
                 plain_ink: st.get("fontColor").and_then(|v| color(v)).is_none(),
                 locked: false,
                 state,
-                group: key == "group",
+                group,
                 group_id: None,
                 cloud_style: (icon.is_some() || sign.is_some() || product.is_some()).then(|| {
                     if CellState::locks(raw) {
@@ -2750,6 +2753,7 @@ fn editable_groups(
                 picture,
                 frame: st
                     .get("rosoomFrame")
+                    .filter(|_| !group)
                     .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),
                 layer,
                 data: crate::placeholders::data(c),
@@ -2758,16 +2762,15 @@ fn editable_groups(
                     Some(v) => *v == "1",
                     None => st.get("fontStyle") == Some(&"1"),
                 },
-                radius: if st.get("absoluteArcSize") == Some(&"1") {
+                radius: if !group && st.get("absoluteArcSize") == Some(&"1") {
                     Some(number("arcSize", 20.)?.max(0.) * 0.5)
                 } else {
                     None
                 },
             });
-            if key == "group" {
+            if group {
                 let n = page.nodes.last_mut().unwrap();
                 n.fill = None;
-                n.stroke_width = 0.;
                 n.stroke = [0; 4];
             }
             next_id += 1;
@@ -2848,13 +2851,13 @@ fn editable_groups(
                 let y = dy + val(pt, "y", 0.)?;
                 ensure!(
                     x.is_finite() && y.is_finite() && x.abs() <= 100000. && y.abs() <= 100000.,
-                    "coordinate range"
+                    Refusal::Far
                 );
                 Ok((x, y))
             };
             let endpoint = |key: &str, terminal: &str, x: &str, y: &str| -> Result<_> {
                 if let Some(id) = field(c, key) {
-                    let &(node, b) = ids.get(id).context("missing endpoint")?;
+                    let &(node, b) = ids.get(id).context(Refusal::NoEnd)?;
                     let port = if let (Some(rx), Some(ry)) = (st.get(x), st.get(y)) {
                         match (num(rx)?, num(ry)?) {
                             (0.5, 0.) => Port::North,
@@ -2869,7 +2872,7 @@ fn editable_groups(
                             {
                                 Port::Fraction(x.to_bits(), y.to_bits())
                             }
-                            _ => bail!("unsupported anchor"),
+                            _ => bail!(Refusal::Far),
                         }
                     } else {
                         Port::Floating
@@ -2879,7 +2882,7 @@ fn editable_groups(
                     let pt = c
                         .descendants()
                         .find(|n| field(*n, "as") == Some(terminal))
-                        .context("missing terminal")?;
+                        .context(Refusal::NoEnd)?;
                     Ok((None, Some(point(pt)?)))
                 }
             };
@@ -3046,9 +3049,7 @@ fn editable_groups(
             simplified = true;
             cost = scene_cost(&page.lower()?.items);
         }
-        remaining = remaining
-            .checked_sub(cost)
-            .context("expanded scene limit")?;
+        remaining = remaining.checked_sub(cost).context(Refusal::Large)?;
         page.origin = crate::preserve::Origin::capture(
             m,
             diagrams.next(),
@@ -3057,6 +3058,11 @@ fn editable_groups(
         );
         pages.push(page);
         Ok(())
+    })
+    .map_err(|error| match tag(doc.root_element()) {
+        "mxfile" | "mxGraphModel" => Refusal::given(error),
+        // Another kind of file, which can only be shown.
+        _ => error,
     })?;
     Ok((pages, simplified))
 }

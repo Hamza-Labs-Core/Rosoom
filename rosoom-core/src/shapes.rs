@@ -543,6 +543,16 @@ struct Cached {
 }
 impl From<String> for ShapeStyle {
     fn from(raw: String) -> Self {
+        if key(&raw) == "group" {
+            // It is seen by its label alone, whatever shape its style says.
+            return Self(std::sync::Arc::new(StyleData {
+                spacing: crate::formats::drawio::said(&raw, "spacing").is_some(),
+                opacity: raw.split(';').any(|v| v.starts_with("opacity=")),
+                pose: edit::Pose::of(&raw),
+                raw,
+                ..Default::default()
+            }));
+        }
         Self(std::sync::Arc::new(StyleData {
             spacing: crate::formats::drawio::said(&raw, "spacing").is_some(),
             opacity: raw.split(';').any(|v| v.starts_with("opacity=")),
@@ -793,7 +803,7 @@ pub fn entry(raw: &str) -> Option<&'static Entry> {
     LIBRARY.iter().find(|e| e.key == k)
 }
 pub(crate) fn retain(raw: &str) -> Result<String> {
-    ensure!(raw.len() <= 4096, "vertex style limit");
+    ensure!(raw.len() <= 4096, crate::refusal::Refusal::LongStyle);
     let absolute = raw.split(';').any(|v| v == "absoluteArcSize=1");
     let mut out = String::new();
     for part in raw.split(';').filter(|s| !s.is_empty()) {

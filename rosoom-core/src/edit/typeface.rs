@@ -329,7 +329,7 @@ impl DiagramPage {
     }
 
     /// How a label looks. None when there is no such label, or it cannot have
-    /// one: a group.
+    /// one: a group without a label.
     pub fn typeface(&self, whose: Lettering) -> Option<Typeface> {
         match whose {
             Lettering::Shape(id) => self.nodes.iter().find(|n| n.id == id)?.typeface(),
@@ -340,7 +340,7 @@ impl DiagramPage {
 
 impl DiagramNode {
     fn typeface(&self) -> Option<Typeface> {
-        if self.group {
+        if self.is_mute() {
             return None;
         }
         let (text, ..) = self.caption_text(self.bounds, &self.label);
@@ -372,7 +372,7 @@ impl DiagramEdge {
 
 impl DiagramSession {
     /// Change the letters of labels, all in one step to undo. False when that
-    /// changes nothing. Groups are left out, as they have no label.
+    /// changes nothing. Groups without a label are left out.
     pub fn retype(
         &mut self,
         page: usize,
@@ -393,7 +393,7 @@ impl DiagramSession {
                         .iter()
                         .position(|n| n.id == id && !n.locked && sheet.layers[n.layer].editable())
                         .context("node not found")?;
-                    if sheet.nodes[at].group {
+                    if sheet.nodes[at].is_mute() {
                         continue;
                     }
                     let mut node = sheet.nodes[at].clone();
