@@ -33,6 +33,56 @@ export component Caption inherits Text {
     vertical-alignment: center;
 }
 
+export enum DragStep { start, move, drop, cancel }
+
+/// Something to click, or to drag onto the drawing. The places are in the window.
+export component DragSource inherits TouchArea {
+    in property <bool> can-drag;
+    out property <bool> dragging;
+    callback tapped;
+    callback drag(DragStep,length,length);
+    private property <bool> tracking;
+    // This press has been a drag, so it is no click, however it ends.
+    private property <bool> spent;
+    private property <bool> finger;
+    // A list scrolls under a finger from 8px on, so that comes first.
+    private property <length> slack: root.finger ? 14px : 5px;
+    function tell(step:DragStep) {
+        root.drag(step,self.absolute-position.x + self.mouse-x,self.absolute-position.y + self.mouse-y);
+    }
+    mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+    // This comes before the release.
+    clicked => { if !root.spent { root.tapped(); } }
+    moved => {
+        if root.tracking && !root.dragging && (abs(self.mouse-x - self.pressed-x) >= root.slack || abs(self.mouse-y - self.pressed-y) >= root.slack) {
+            root.dragging = true;
+            root.spent = true;
+            root.tell(DragStep.start);
+        }
+        if root.dragging { root.tell(DragStep.move); }
+    }
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down {
+            // Another button ends the drag: with its release the press is lost, and
+            // nothing would tell of that.
+            if root.dragging {
+                root.dragging = false;
+                root.tell(DragStep.cancel);
+            }
+            if e.button == PointerEventButton.left { root.spent = false; }
+            root.tracking = root.can-drag && e.button == PointerEventButton.left;
+            root.finger = e.touch-finger-id != 0;
+        }
+        if e.kind == PointerEventKind.cancel || (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+            root.tracking = false;
+            if root.dragging {
+                root.dragging = false;
+                root.tell(e.kind == PointerEventKind.up ? DragStep.drop : DragStep.cancel);
+            }
+        }
+    }
+}
+
 export component Tool inherits Rectangle {
     in property <string> label;
     in property <string> hint: label;
@@ -53,6 +103,9 @@ export component Tool inherits Rectangle {
     in property <string> tip;
     callback clicked;
     callback double-clicked;
+    /// It can be dragged onto the drawing too.
+    in property <bool> can-drag;
+    callback drag(DragStep,length,length);
     height: rail ? 34px : tab ? 24px : 30px;
     width: rail ? 34px : icon != "" ? 30px : max(30px,txt.preferred-width + (primary ? 24px : ghost ? 20px : 12px));
     border-radius: tab ? 4px : Tokens.radius;
@@ -94,13 +147,14 @@ export component Tool inherits Rectangle {
             return reject;
         }
     }
-    hit := TouchArea {
+    hit := DragSource {
         enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        can-drag: root.can-drag;
+        tapped => { root.clicked(); }
         double-clicked => { root.double-clicked(); }
+        drag(step,x,y) => { root.drag(step,x,y); }
     }
-    if root.tip != "": Tooltip { width: 100%; height: 100%; text: root.tip; hovered: hit.has-hover; }
+    if root.tip != "": Tooltip { width: 100%; height: 100%; text: root.tip; hovered: hit.has-hover && !hit.dragging; }
     accessible-role: button;
     accessible-label: hint;
     accessible-action-default => { if root.enabled { root.clicked(); } }
@@ -477,6 +531,9 @@ export component Preset inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
     callback clicked;
+    /// It can be dragged onto the drawing too.
+    in property <bool> can-drag;
+    callback drag(DragStep,length,length);
     in property <bool> selected;
     accessible-role: button; accessible-label: label;
     accessible-action-default => { if root.enabled { root.clicked(); } }
@@ -508,5 +565,9 @@ export component Preset inherits Rectangle {
         text: root.label; font-size: root.label == "متوازي الأضلاع" ? 9.5px : 11px; color: Tokens.ink;
         horizontal-alignment: center; vertical-alignment: center;
     }
-    hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { if root.enabled { root.clicked(); } } }
+    hit := DragSource {
+        enabled: root.enabled; can-drag: root.can-drag;
+        tapped => { if root.enabled { root.clicked(); } }
+        drag(step,x,y) => { root.drag(step,x,y); }
+    }
 }

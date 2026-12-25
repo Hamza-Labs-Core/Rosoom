@@ -80,6 +80,7 @@ On a Mac, press <kbd>Cmd</kbd> in place of <kbd>Ctrl</kbd>. In a view-only drawi
 | <kbd>Ctrl+R</kbd> | Turn right |
 | <kbd>G</kbd> | Show or hide the grid |
 | <kbd>F2</kbd> | Write the label of the selected shape or connector, or rename the selected layer |
+| Letters, straight after you drop a shape from the library pane | Write its label. After anything else, they are shortcuts again |
 | Mouse wheel | Zoom towards the pointer |
 | Middle or right button drag | Pan the view |
 | <kbd>Alt</kbd> + drag | Move a copy |

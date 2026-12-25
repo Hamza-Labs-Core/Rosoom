@@ -29,7 +29,7 @@ pub fn options(index: i32) -> PictureOptions {
 }
 
 #[derive(Clone, Copy)]
-enum Sign {
+pub(super) enum Sign {
     Resource(&'static Icon),
     Product(&'static Product),
 }
@@ -196,35 +196,64 @@ impl Catalog {
         layer: usize,
         index: i32,
     ) -> Result<u64> {
-        let row = *self.rows.get(index as usize).context("missing sign")?;
+        let row = self.sign(index)?;
         let p = &doc.pages()[page];
         let n = p.nodes.len();
         let cols = ((p.width / 120.) as usize).max(1);
         let x = ((n % cols) as f32 + 0.5) * p.width / cols as f32;
         let y = (((n / cols) % ((p.height / 112.) as usize).max(1)) as f32 + 0.5) * p.height
             / ((p.height / 112.) as usize).max(1) as f32;
-        match row {
-            Sign::Resource(i) => {
-                let id = doc.drop_icon(
-                    page,
-                    layer,
-                    i,
-                    (x - i.size.0 as f32 / 2.).max(0.),
-                    (y - i.size.1 as f32 / 2.).max(0.),
-                    false,
-                )?;
-                self.panel.used(i);
-                Ok(id)
-            }
+        // All of it is on the page.
+        let (w, h) = size(row);
+        let id = self.add(doc, page, layer, row, (x.max(w / 2.), y.max(h / 2.)))?;
+        self.used(row);
+        Ok(id)
+    }
+
+    /// The sign with this place in the list.
+    pub(super) fn sign(&self, index: i32) -> Result<Sign> {
+        self.rows
+            .get(index as usize)
+            .copied()
+            .context("missing sign")
+    }
+
+    /// Put this sign with its middle here.
+    pub(super) fn add(
+        &mut self,
+        doc: &mut DiagramSession,
+        page: usize,
+        layer: usize,
+        sign: Sign,
+        (x, y): (f32, f32),
+    ) -> Result<u64> {
+        let (w, h) = size(sign);
+        let (x, y) = (x - w / 2., y - h / 2.);
+        match sign {
+            Sign::Resource(i) => doc.drop_icon(page, layer, i, x, y, false),
             Sign::Product(p) => {
-                let id =
-                    doc.drop_product(page, layer, p, (x - 40.).max(0.), (y - 32.).max(0.), false)?;
+                let id = doc.drop_product(page, layer, p, x, y, false)?;
                 if let Some(lib) = self.libraries.get_mut(p.set) {
                     doc.apply_icons(lib, false);
                 }
                 Ok(id)
             }
         }
+    }
+
+    /// It comes first among the recent ones, when they are shown again.
+    pub(super) fn used(&mut self, sign: Sign) {
+        if let Sign::Resource(i) = sign {
+            self.panel.used(i);
+        }
+    }
+}
+
+/// How large a sign is on the page.
+fn size(sign: Sign) -> (f32, f32) {
+    match sign {
+        Sign::Resource(i) => (i.size.0 as f32, i.size.1 as f32),
+        Sign::Product(_) => (80., 64.),
     }
 }
 

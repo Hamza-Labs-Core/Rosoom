@@ -73,6 +73,7 @@ pub(super) fn install(
             return;
         }
         let mut s = shared.borrow_mut();
+        s.landed = None;
         let rtl = w.get_rtl();
         let error = s.save_current(&w, confirmed);
         let _ = s.sync(&w);

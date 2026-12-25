@@ -11,7 +11,7 @@ import {
     MaktabHelp, HelpWindow, GuideBlock, GuideRow, GuideLink, GuideHit, Tooltip, SettingsSwitch, CaretKeys, Field as TextField,
 } from "@maktab-kit/kit.slint";
 import { AboutSlint, Palette, TextEdit } from "std-widgets.slint";
-import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, HeadButton, PickButton, BrushButton, TextOps, ListEdit, Part } from "controls.slint";
+import { WindowKeys, Tokens, Look, Tool, MenuRow, Caption, Divider, Entry, Swatches, Rule, DataField, Preset, DragSource, DragStep, HeadButton, PickButton, BrushButton, TextOps, ListEdit, Part } from "controls.slint";
 import { TitleBar } from "diagram-titlebar.slint";
 import { DiagramIcons } from "icons.slint";
 export { Tokens, PaletteItem, TooltipState, KitText, UpdatePhase, TextOps, ListEdit, Part, FileNames, RecoveredAnswer, PrintState, PrintRow, PrintRowKind }
@@ -29,6 +29,9 @@ export struct CloudTile { label:string, hint:string, art:image, top:int, col:int
 export struct CloudGroup { label:string, top:int, provider:int, loaded:bool }
 export struct CloudSource { title:string, summary:string, notice:string, maker:string, quote:string, attribution:string, url:string, size:string, download:bool, installed:bool }
 export enum Command { undo, redo, select, connect, add-page, delete-page, remove, front, back, start-arrow, end-arrow, left, center, right, top, middle, bottom, copy, cut, paste, duplicate, group, ungroup, select-all, cancel, link, reverse, route-straight, route-angled, route-curved, route-rounded, route-jumps, route-reset, select-lines, fonts, bold, italic, underline, crop, reset-crop, keep-ratio, forward, backward, gaps-across, gaps-down, centres-across, centres-down, same-width, same-height, same-size, flip-across, flip-down, turn-left, turn-right, bullets, numbers, row-add, row-remove, row-up, row-down, lock, unlock-all, hide, show-hidden, fold, copy-style, paste-style, paint-style, keep-painting, give-style, default-style, reset-default, clear-style, edit-style, edit-data, copy-data, paste-data, find }
+/// Where a shape is dragged from, and which one it is there.
+export enum DragFrom { preset, shape, cloud }
+export struct DragItem { from:DragFrom, key:string, index:int }
 export enum Gesture { down, drag, up, cancel, hover, leave, double }
 export enum Nav { left, right, up, down, next, previous, accept, later, earlier }
 export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
@@ -832,8 +835,7 @@ component ShapeShelf inherits Rectangle {
     callback focused(bool);
     callback search(string);
     callback insert(string);
-    callback drop-shape(string,length,length);
-    callback drag-preview(image,length,length,bool);
+    callback drag(string,DragStep,length,length);
 
     function reveal(i:int) {
         if root.rows.length == 0 {return;}
@@ -896,26 +898,10 @@ component ShapeShelf inherits Rectangle {
                     return reject;
                 }
             }
-            hit := TouchArea {
-                enabled:root.enabled; mouse-cursor:pointer;
-                private property <bool> tracking;
-                moved => {
-                    if self.tracking && abs(self.mouse-x - self.pressed-x)>5px {
-                        root.drag-preview(row.art,self.absolute-position.x+self.mouse-x,self.absolute-position.y+self.mouse-y,true);
-                    }
-                }
-                pointer-event(e) => {
-                    if e.kind==PointerEventKind.down && e.button==PointerEventButton.left {self.tracking=true;}
-                    if e.kind==PointerEventKind.cancel {self.tracking=false;root.drag-preview(row.art,0px,0px,false);}
-                    if e.kind==PointerEventKind.up && e.button==PointerEventButton.left && self.tracking {
-                        self.tracking=false;root.drag-preview(row.art,0px,0px,false);
-                        if abs(self.mouse-x - self.pressed-x)<5px && abs(self.mouse-y - self.pressed-y)<5px {
-                            root.insert(row.key);
-                        } else {
-                            root.drop-shape(row.key,self.absolute-position.x+self.mouse-x,self.absolute-position.y+self.mouse-y);
-                        }
-                    }
-                }
+            hit := DragSource {
+                enabled:root.enabled; can-drag:true;
+                tapped => {root.insert(row.key);}
+                drag(step,x,y) => {root.drag(row.key,step,x,y);}
             }
         }
     }
@@ -1189,7 +1175,7 @@ export component EditorWindow inherits Window {
     public function opened() {
         root.cancel-set();
         root.provider = -1;
-        root.cloud-open = false; root.library-open = false; root.shape-drag = false; root.has-cloud-focus = false;
+        root.cloud-open = false; root.library-open = false; root.end-carry(); root.has-cloud-focus = false;
         root.renaming = -1; root.more-tools = false; root.file-menu = false; root.heads-open = 0; root.fonts-open = false;
         root.templates-open = false; root.template-pending = -1; root.design-open = false;
         root.dialog-open = false; root.dialog-path = "";
@@ -1672,10 +1658,64 @@ export component EditorWindow inherits Window {
     private property <bool> page-tab;
     in-out property <int> picture-background;
     in-out property <bool> cloud-open;
-    private property <bool> shape-drag;
-    private property <image> shape-ghost;
-    private property <length> ghost-x;
-    private property <length> ghost-y;
+    // A shape or an icon that is dragged from a pane onto the drawing. Rust makes
+    // it, shows where it lands and puts it there.
+    in-out property <bool> carrying;
+    in property <image> carry-art;
+    private property <bool> carry-over;
+    private property <length> carry-x;
+    private property <length> carry-y;
+    callback lift(DragItem);
+    callback carry(float,float,bool);
+    callback put-down(float,float);
+    callback let-go();
+    /// A letter for a shape that was just put down. False when there is none.
+    callback name-new(string) -> bool;
+    /// Any key, and whether Ctrl, Alt or the like is held with it.
+    callback key-heard(string,bool);
+    /// Something else is done, so the next letter is no label.
+    callback forget-landed();
+    // What buttons and the wheel change without a word to Rust. A letter is for
+    // the label only while it is as it was when the shape was put down.
+    private property <string> desk: "" + root.zoom + " " + root.pan-x / 1px + " " + root.pan-y / 1px + " " + root.layer + " " + root.page
+        + (root.grid ? "g" : "") + (root.guides ? "s" : "") + (root.rail-shown ? "r" : "") + (root.inspector-shown ? "i" : "") + (root.dark ? "d" : "")
+        + (root.rtl ? "a" : "") + (root.page-tab ? "p" : "") + (root.cloud-open ? "c" : "") + (root.library-open ? "l" : "") + (root.file-menu ? "f" : "") + (root.more-tools ? "m" : "");
+    private property <string> landed-desk;
+    function drag-in(item:DragItem,step:DragStep,x:length,y:length) {
+        if step == DragStep.start {
+            if root.view-only || !root.takes-files() || !root.flush-composition() { return; }
+            if root.has-inline-focus { keys.focus(); }
+            root.carry-over = false;
+            root.carry-x = x; root.carry-y = y;
+            root.lift(item);
+        }
+        // After Escape, or when it could not be lifted, the rest means nothing.
+        if !root.carrying { return; }
+        if step == DragStep.cancel { root.end-carry(); return; }
+        let dx = x - stage.absolute-position.x;
+        let dy = y - stage.absolute-position.y;
+        let over = dx >= 0px && dx < stage.width && dy >= 0px && dy < stage.height;
+        let px = (x - root.sheet-x) / 1px / root.scale;
+        let py = (y - root.sheet-y) / 1px / root.scale;
+        if step == DragStep.drop {
+            if over {
+                root.put-down(px,py);
+                root.has-cloud-focus = false;
+                root.focus-editor();
+                root.landed-desk = root.desk;
+            }
+            root.end-carry();
+            return;
+        }
+        root.carry-x = x; root.carry-y = y; root.carry-over = over;
+        root.carry(px,py,over);
+    }
+    function end-carry() { if root.carrying { root.let-go(); } }
+    // The pane it came from, and all that must stay as it is meanwhile. When the
+    // pressed button goes away, no release comes.
+    private property <string> carry-ground: "" + root.page + (root.rail-shown ? "r" : "") + (root.cloud-open ? "c" : "") + (root.library-open ? "l" : "")
+        + (root.page-tab ? "p" : "") + (root.view-only ? "v" : "") + (root.update-installing ? "u" : "") + (root.takes-files() ? "" : "q") + (root.window-active ? "" : "w");
+    changed carry-ground => { root.end-carry(); }
     in-out property <bool> library-open;
     in-out property <string> shape-query;
     in property <[ShapeTile]> shape-tiles;
@@ -1710,7 +1750,7 @@ export component EditorWindow inherits Window {
     function close-cloud() {
         root.cancel-set();
         if root.provider < 0 {
-            root.cloud-open = false;root.shape-drag=false;root.library-open=false;root.has-cloud-focus=false;
+            root.cloud-open = false;root.end-carry();root.library-open=false;root.has-cloud-focus=false;
             root.focus-editor();
         } else {
             root.provider = -1;
@@ -2100,6 +2140,12 @@ export component EditorWindow inherits Window {
         window-keys := FocusScope {
             focus-on-click: false;
             capture-key-pressed(e) => {
+                // No key changes the drawing while a shape is dragged onto it.
+                if root.carrying {
+                    if e.text == Key.Escape { root.end-carry(); }
+                    return accept;
+                }
+                root.key-heard(e.text,e.modifiers.control || e.modifiers.alt || e.modifiers.meta);
                 // The question about unsaved changes takes every key itself, and so does the
                 // offer of unsaved work.
                 if root.update-installing || PrintState.open || root.confirm-close || recovered.open {
@@ -2314,6 +2360,7 @@ export component EditorWindow inherits Window {
                 property <int> label-left;
                 focus-gained(reason) => { root.look-for-style(); self.label-left = reason == FocusReason.pointer-click && root.inspector-shown && (root.writing == 1 || root.writing == 2) ? root.writing : 0; }
                 changed has-focus => {
+                    if !self.has-focus { root.forget-landed(); }
                     if self.has-focus && !root.confirm-close && !root.dialog-open {
                         root.back-to-words();
                         if self.label-left > 0 { inspector.take-focus(self.label-left); }
@@ -2461,6 +2508,8 @@ export component EditorWindow inherits Window {
                         if e.text != Key.F2 && e.text != Key.Return && root.start-typing(e.text) { return accept; }
                     }
                     if self.has-focus && root.selection.node && !root.selection.multiple && e.text == Key.F2 && !e.modifiers.alt && root.start-typing("") { return accept; }
+                    // A shape that was just dragged in takes what is typed as its label.
+                    if self.has-focus && root.selection.node && !root.selection.multiple && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.desk == root.landed-desk && root.name-new(e.text) { return accept; }
                     if e.text == Key.Delete { root.command(Command.remove); return accept; }
                     if e.modifiers.alt && !root.has-inline-focus {
                         if e.modifiers.shift && root.selection.node {
@@ -2579,12 +2628,16 @@ export component EditorWindow inherits Window {
                             }
                             if !root.view-only && !root.cloud-open: IconButton { x:root.rtl ? 12px : 144px; y:10px; checked:root.page-tab; icon:NavIcons.thumbnails; text:root.rtl ? "الصفحات" : "Pages"; clicked => {root.page-tab = !root.page-tab;} }
                             if !root.view-only && !root.page-tab && !root.cloud-open: Flickable {
+                                // The pointer drags the shapes. The wheel and a finger still scroll.
+                                mouse-drag-pan-enabled:false;
                                 y:44px; height:parent.height - 44px; content-width:self.width; content-height:max(self.height,370px + root.layers.length * 40px);
                                 for kind[i] in [1,3,2,0,4,5,6]: Preset {
                                     x:12px + (root.rtl ? 1 - mod(i,2) : mod(i,2)) * 85px; width:77px; y:floor(i/2) * 60px;
                                     index:kind; selected:root.selection.node && !root.selection.multiple && root.selection.kind == kind; enabled:!root.update-installing;
                                     label:root.rtl ? ["مستدير","قرار","بيضاوي","مستطيل","أسطوانة","متوازي الأضلاع","نص"][i] : ["Rounded","Decision","Ellipse","Rectangle","Cylinder","Slanted","Text"][i];
                                     clicked => {keys.focus();root.insert(kind);}
+                                    can-drag:true;
+                                    drag(step,x,y) => {root.drag-in({from:DragFrom.preset,index:kind},step,x,y);}
                                 }
                                 Preset { x:root.rtl ? 12px : 97px; y:180px; width:77px; index:7; label:root.rtl ? "رابط" : "Link"; selected:root.connecting; clicked => {root.command(Command.connect);} }
                                 Caption { x:12px; y:322px; width:162px; text:root.rtl ? "الطبقات" : "Layers"; }
@@ -2647,16 +2700,7 @@ export component EditorWindow inherits Window {
                                     search(text) => {root.search-shapes(text);}
                                     focused(value) => {root.has-cloud-focus=value;}
                                     insert(key) => {root.place-shape(key,false,0,0);}
-                                    drag-preview(art,x,y,show) => {
-                                        root.shape-ghost=art; root.ghost-x=x; root.ghost-y=y; root.shape-drag=show;
-                                    }
-                                    drop-shape(key,x,y) => {
-                                        let dx=x - stage.absolute-position.x;
-                                        let dy=y - stage.absolute-position.y;
-                                        if dx>=0px && dx<stage.width && dy>=0px && dy<stage.height {
-                                            root.place-shape(key,true,(x - root.sheet-x)/1px/root.scale,(y - root.sheet-y)/1px/root.scale);
-                                        }
-                                    }
+                                    drag(key,step,x,y) => {root.drag-in({from:DragFrom.shape,key:key},step,x,y);}
                                 }
                                 if !root.library-open: Rectangle {
                                 Rectangle {
@@ -2684,6 +2728,7 @@ export component EditorWindow inherits Window {
                                     }
                                 }
                                 signs := Flickable {
+                                    mouse-drag-pan-enabled:false;
                                     y:154px; height:parent.height - self.y - 8px;content-width:self.width;content-height:max(self.height,root.cloud-height * 1px);
                                     changed content-height => { self.content-y = 0px; }
                                     if root.cloud-tiles.length == 0: Caption {text:root.rtl ? "لا توجد نتائج" : "No matches";}
@@ -2714,7 +2759,8 @@ export component EditorWindow inherits Window {
                                             wrap:word-wrap; horizontal-alignment:center;
                                         }
                                         Tool {width:parent.width;height:parent.height;label:"";hint:tile.hint;tip:tile.hint;
-                                            background:transparent; enabled:!root.update-installing;clicked => {root.place-cloud(i);} }
+                                            background:transparent; enabled:!root.update-installing;clicked => {root.place-cloud(i);}
+                                            can-drag:true; drag(step,x,y) => {root.drag-in({from:DragFrom.cloud,index:i},step,x,y);} }
                                     }
                                 }
                                 if signs.content-height > signs.height: Rectangle {
@@ -3478,10 +3524,16 @@ export component EditorWindow inherits Window {
                     }
                 }
             }
-            if root.shape-drag && root.library-open: Rectangle {
-                x:root.ghost-x - 34px;y:root.ghost-y - 26px;width:68px;height:52px;
-                background:Tokens.panel;border-color:Tokens.accent-ink;border-width:1px;border-radius:6px;opacity:0.85;
-                Image {x:2px;y:2px;width:64px;height:48px;source:root.shape-ghost;image-fit:contain;}
+            if root.carrying: TouchArea {
+                // The pressed button has the pointer until it is let go. An event that
+                // comes here says that the press was lost.
+                pointer-event(e) => { root.end-carry(); }
+                // Over the drawing the shape is drawn where it lands.
+                if !root.carry-over: Rectangle {
+                    x:root.carry-x - 34px;y:root.carry-y - 26px;width:68px;height:52px;
+                    background:Tokens.panel;border-color:Tokens.accent-ink;border-width:1px;border-radius:6px;opacity:0.85;
+                    Image {x:2px;y:2px;width:64px;height:48px;source:root.carry-art;image-fit:contain;}
+                }
             }
             if root.style-open: Rectangle {
                 init => {

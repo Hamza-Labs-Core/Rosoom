@@ -25,6 +25,7 @@ use std::{
 slint::include_modules!();
 maktab_kit::print_window!(EditorWindow);
 mod bend;
+mod carry;
 mod clipboard;
 #[path = "cloud_window.rs"]
 mod cloud_window;
@@ -463,6 +464,9 @@ struct Editor {
     current_file: Option<PathBuf>,
     saving: saving::Saving,
     copies: unsaved_copy::Copies,
+    /// What is dragged from a pane onto the drawing, and what has just landed.
+    carried: Option<carry::Carried>,
+    landed: Option<carry::Landed>,
     /// The window reads from right to left.
     rtl: bool,
 }
@@ -568,6 +572,8 @@ impl Editor {
             painter: None,
             rows: Default::default(),
             pending: Vec::new(),
+            carried: None,
+            landed: None,
             at: None,
             shift: false,
             lines: None,
@@ -1083,8 +1089,16 @@ impl Editor {
         )
     }
     fn place(&mut self, index: i32, rtl: bool, layer: usize) -> Result<()> {
+        self.place_at(index, rtl, layer, None)
+    }
+    /// A new shape with its middle here, or in the next free place.
+    fn place_at(&mut self, index: i32, rtl: bool, layer: usize, at: Option<Point>) -> Result<()> {
         let kind = *PRESETS.get(index as usize).context("unknown preset")?;
-        let b = self.next_bounds();
+        let mut b = self.next_bounds();
+        if let Some((x, y)) = at {
+            b.x = x - b.w / 2.;
+            b.y = y - b.h / 2.;
+        }
         let label = if kind == NodeKind::TextBox {
             if rtl { "نص" } else { "Text" }
         } else {
@@ -1093,11 +1107,14 @@ impl Editor {
         let id = self
             .session
             .insert_shape(self.page, layer, kind, b, label)?;
+        self.select_new(id);
+        Ok(())
+    }
+    fn select_new(&mut self, id: u64) {
         self.cursor = Cursor {
             nodes: vec![id],
             ..Default::default()
         };
-        Ok(())
     }
 
     // Render from a detached session. Cancelling a preview never advances
@@ -2041,6 +2058,7 @@ fn replace_document(
     ui.set_can_replace(false);
     ui.set_file_locked(false);
     clear_drag(ui);
+    ui.set_carrying(false);
     ui.set_doc_name(file.map(file_name).unwrap_or_default().into());
     ui.set_simplified(editor.session.import_simplified());
     set_default_paths(ui, editor);
@@ -2637,6 +2655,7 @@ fn editor_internal(
                         let $state=&mut *state.borrow_mut();
                         $window.set_error(Default::default());
                         $state.style_given = false;
+                        $state.landed = None;
                         let result:Result<()>=match $state.flush() { Ok(()) => $body, Err(e) => Err(e) };
                         let long=result.as_ref().is_err_and(|e|e.is::<rosoom_core::label::TooLong>());
                         if $state.sync(&$window).is_err()||result.is_err(){
@@ -2794,6 +2813,7 @@ fn editor_internal(
                 let s = &mut *state.borrow_mut();
                 w.set_error(Default::default());
                 s.style_given = false;
+                s.landed = None;
                 let cropping = s.cursor.crop.is_some();
                 let result = if cropping && cmd == Command::Cancel {
                     // Leave the picture as it was.
@@ -2913,6 +2933,7 @@ fn editor_internal(
     wire_links(&ui, &state);
     let shared_catalog = catalog.clone();
     wire_print(&ui, &state, &installing);
+    let carry_catalog = catalog.clone();
     bind!(on_place_cloud, |s, w, index| (|| -> Result<()> {
         ensure!(
             s.active()
@@ -2926,12 +2947,17 @@ fn editor_internal(
                 .lock()
                 .unwrap()
                 .place(&mut s.session, s.page, w.get_layer() as usize, index)?;
-        s.cursor = Cursor {
-            nodes: vec![id],
-            ..Default::default()
-        };
+        s.select_new(id);
         Ok(())
     })());
+    carry::wire(&ui, &state, &installing);
+    bind!(on_lift, |s, w, what| s.lift(&w, &what, &carry_catalog));
+    let carry_catalog = shared_catalog.clone();
+    bind!(on_put_down, |s, w, x, y| s.put_down(
+        &w,
+        (x, y),
+        &carry_catalog
+    ));
     bind!(on_insert, |s, w, index| s.place(
         index,
         w.get_rtl(),
@@ -3010,6 +3036,7 @@ fn editor_internal(
                     return;
                 }
                 let s = &mut *state.borrow_mut();
+                s.landed = None;
                 w.set_error(Default::default());
                 let target = Path::new(path.as_str());
                 if s.install_dir
@@ -3225,6 +3252,7 @@ fn editor_internal(
             }
             s.style_given = false;
             if phase == Gesture::Down {
+                s.landed = None;
                 s.cursor.writing = None;
             }
             // The double click that opened a label ends with this.
@@ -3380,6 +3408,8 @@ mod tests {
             page: 1,
             cursor: Cursor::default(),
             pending: Vec::new(),
+            carried: None,
+            landed: None,
             at: None,
             shift: false,
             lines: None,
@@ -3427,6 +3457,8 @@ mod tests {
             page: 0,
             cursor: Cursor::default(),
             pending: Vec::new(),
+            carried: None,
+            landed: None,
             at: None,
             shift: false,
             lines: None,
@@ -3614,6 +3646,8 @@ mod tests {
             painter: None,
             rows: Default::default(),
             pending: Vec::new(),
+            carried: None,
+            landed: None,
             at: None,
             shift: false,
             lines: None,
