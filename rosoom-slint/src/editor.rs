@@ -2655,6 +2655,7 @@ fn editor_internal(
                         let $state=&mut *state.borrow_mut();
                         $window.set_error(Default::default());
                         $state.style_given = false;
+                        $state.landed = None;
                         let result:Result<()>=match $state.flush() { Ok(()) => $body, Err(e) => Err(e) };
                         let long=result.as_ref().is_err_and(|e|e.is::<rosoom_core::label::TooLong>());
                         if $state.sync(&$window).is_err()||result.is_err(){
@@ -2812,6 +2813,7 @@ fn editor_internal(
                 let s = &mut *state.borrow_mut();
                 w.set_error(Default::default());
                 s.style_given = false;
+                s.landed = None;
                 let cropping = s.cursor.crop.is_some();
                 let result = if cropping && cmd == Command::Cancel {
                     // Leave the picture as it was.
@@ -3034,6 +3036,7 @@ fn editor_internal(
                     return;
                 }
                 let s = &mut *state.borrow_mut();
+                s.landed = None;
                 w.set_error(Default::default());
                 let target = Path::new(path.as_str());
                 if s.install_dir

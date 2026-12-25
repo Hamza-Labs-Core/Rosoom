@@ -475,3 +475,183 @@ fn the_link_tool_is_no_shape_to_drag() {
     hand.release(to);
     assert_eq!(ui.get_nodes(), 0);
 }
+
+#[test]
+fn another_button_ends_the_drag_and_the_next_click_works() {
+    for from in ALL {
+        let hand = Hand::new(false);
+        let ui = &hand.0;
+        let source = hand.open(from);
+        let view = ui.invoke_view_centre();
+        // Over the drawing, and back over the pane, where a release could be a click.
+        for back in [false, true] {
+            let mut to = hand.carry(source, (view.x, view.y));
+            if back {
+                to = source;
+                hand.hover(to);
+            }
+            assert!(ui.get_carrying());
+            let button = PointerEventButton::Right;
+            let position = LogicalPosition::new(to.0, to.1);
+            hand.send(WindowEvent::PointerPressed { position, button });
+            assert!(hand.is_clear(), "{from:?}");
+            hand.send(WindowEvent::PointerReleased { position, button });
+            hand.release(to);
+            assert!(hand.is_clear(), "{from:?}");
+            assert_eq!(ui.get_nodes(), 0, "{from:?}, back {back}");
+        }
+        hand.press(source);
+        hand.release(source);
+        assert_eq!(ui.get_nodes(), 1, "a click, {from:?}");
+        // A click can put the tile in another place, among the recent ones.
+        let source = hand.open(from);
+        let to = hand.carry(source, (view.x, view.y));
+        assert!(ui.get_carrying(), "{from:?}");
+        hand.release(to);
+        assert_eq!(ui.get_nodes(), 2, "a drag, {from:?}");
+    }
+}
+
+#[test]
+fn a_letter_is_a_shortcut_again_after_something_else() {
+    type Act = fn(&Hand);
+    let acts: [(&str, Act); 4] = [
+        ("Ctrl+S", |hand| {
+            let held: SharedString = Key::Control.into();
+            hand.send(WindowEvent::KeyPressed { text: held.clone() });
+            hand.key("s");
+            hand.send(WindowEvent::KeyReleased { text: held });
+            assert!(!hand.0.get_dirty() && !hand.0.get_dialog_open());
+        }),
+        ("the wheel", |hand| {
+            let view = hand.0.invoke_view_centre();
+            let before = hand.0.get_scale();
+            hand.wheel(hand.at((view.x, view.y)), 60.);
+            assert_ne!(hand.0.get_scale(), before);
+        }),
+        ("the grid", |hand| hand.0.set_grid(true)),
+        ("a command", |hand| hand.0.invoke_command(Command::Copy)),
+    ];
+    for (n, (name, act)) in acts.into_iter().enumerate() {
+        let hand = Hand::new(false);
+        let ui = &hand.0;
+        let path =
+            std::env::temp_dir().join(format!("rosoom-landed-{}-{n}.drawio", std::process::id()));
+        ui.invoke_write_file(path.to_str().unwrap().into(), false);
+        let source = hand.open(Source::Preset);
+        let view = ui.invoke_view_centre();
+        let to = hand.carry(source, (view.x, view.y));
+        hand.release(to);
+        assert_eq!(ui.get_nodes(), 1, "{name}");
+        act(&hand);
+        hand.key("r");
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(ui.get_nodes(), 2, "{name}");
+        assert_eq!(ui.get_selection().label, "", "{name}");
+    }
+}
+
+#[test]
+fn a_table_and_a_pool_are_dragged_into_a_lane_whole() {
+    for arabic in [false, true] {
+        for key in ["table", "poolVertical"] {
+            let hand = Hand::new(arabic);
+            let ui = &hand.0;
+            ui.invoke_place_shape("pool".into(), false, 0., 0.);
+            let p = hand.page();
+            let lane = p.pool_lanes(p.nodes[0].id)[2];
+            let b = p.nodes.iter().find(|n| n.id == lane).unwrap().bounds;
+            let count = ui.get_nodes();
+            hand.open(Source::Shelf);
+            let query = if key == "table" { "table" } else { "lanes" };
+            ui.set_shape_query(query.into());
+            ui.invoke_search_shapes(query.into());
+            hand.wait();
+            let tile = ui.get_shape_tiles().iter().find(|t| t.key == key);
+            let label = tile.unwrap_or_else(|| panic!("no {key}")).label;
+            let source = ElementHandle::find_by_accessible_label(ui, &label)
+                .map(|e| (e.absolute_position(), e.size()))
+                .find(|(_, size)| size.height > 40.)
+                .map(|(at, size)| (at.x + size.width / 2., at.y + size.height / 2.))
+                .unwrap();
+            let to = hand.carry(source, b.center());
+            let mark = ui.get_landing();
+            assert_eq!((mark.top, mark.h), (b.y, b.h), "{key}");
+            hand.release(to);
+            assert_eq!(ui.get_error(), "", "{key}");
+            assert!(hand.is_clear(), "{key}");
+            let p = hand.page();
+            let lane = p.pool_lanes(p.nodes[0].id)[2];
+            let inside = p.nodes.iter().filter(|n| n.group_id == Some(lane));
+            assert_eq!(inside.count(), 1, "{key}");
+            assert!(ui.get_nodes() > count + 1, "{key}");
+            ui.invoke_command(Command::Undo);
+            assert_eq!(ui.get_nodes(), count, "{key}");
+        }
+    }
+}
+
+#[test]
+fn a_drag_ends_the_writing_of_a_label_and_keeps_its_words() {
+    for from in ALL {
+        let hand = Hand::new(false);
+        let ui = &hand.0;
+        let view = ui.invoke_view_centre();
+        ui.invoke_place_shape("rectangle".into(), true, view.x - 180., view.y - 120.);
+        let source = hand.open(from);
+        // On its shape, where the search field does not have the keys.
+        let there = hand.at((view.x - 180., view.y - 120.));
+        hand.press(there);
+        hand.release(there);
+        hand.key(Key::F2);
+        assert!(ui.get_text_open(), "{from:?}");
+        for letter in ["a", "b"] {
+            hand.key(letter);
+        }
+        assert_eq!(ui.get_selection().label, "ab");
+        let to = hand.carry(source, (view.x + 60., view.y + 90.));
+        assert!(ui.get_carrying() && ui.get_drag_box().w > 0., "{from:?}");
+        assert!(!ui.get_text_open(), "{from:?}");
+        hand.release(to);
+        assert_eq!(ui.get_nodes(), 2, "{from:?}");
+        assert!(hand.page().nodes.iter().any(|n| n.label == "ab"));
+        ui.invoke_command(Command::Undo);
+        assert_eq!(ui.get_nodes(), 1, "{from:?}");
+        assert_eq!(hand.page().nodes[0].label, "ab");
+    }
+}
+
+#[test]
+fn a_new_list_under_the_pressed_tile_ends_the_drag() {
+    for from in [Source::Shelf, Source::Cloud] {
+        for moved in [false, true] {
+            let hand = Hand::new(false);
+            let ui = &hand.0;
+            let source = hand.open(from);
+            let view = ui.invoke_view_centre();
+            let to = hand.at((view.x, view.y));
+            hand.press(source);
+            if moved {
+                hand.hover(to);
+                assert!(ui.get_carrying());
+            }
+            if from == Source::Shelf {
+                ui.invoke_search_shapes("star".into());
+            } else {
+                ui.invoke_search_cloud("s3".into());
+            }
+            hand.wait();
+            // The new tiles are there from here on.
+            hand.find("");
+            hand.hover((to.0 + 5., to.1));
+            hand.release((to.0 + 5., to.1));
+            assert!(hand.is_clear(), "{from:?}, moved {moved}");
+            assert_eq!(ui.get_nodes(), 0, "{from:?}, moved {moved}");
+            // And the next drag works.
+            let source = hand.open(from);
+            let to = hand.carry(source, (view.x, view.y));
+            hand.release(to);
+            assert_eq!(ui.get_nodes(), 1, "{from:?}, moved {moved}");
+        }
+    }
+}

@@ -50,7 +50,10 @@ impl Editor {
         };
         let page = self.active();
         let middle = (page.width / 2., page.height / 2.);
-        let (session, cursor) = (self.session.clone(), self.cursor.clone());
+        // The copy needs no history, which can be long.
+        let copy = self.session.without_history();
+        let session = std::mem::replace(&mut self.session, copy);
+        let cursor = self.cursor.clone();
         let made = self.add(ui, &item, middle, catalog).and_then(|()| {
             let seen = self.active().visible_selection_bounds(&self.cursor.nodes);
             let seen = seen.context("nothing to drag")?;
@@ -184,6 +187,23 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
         w.set_carrying(false);
         w.set_carry_art(Default::default());
         clear_drag(&w);
+    });
+    let s = state.clone();
+    ui.on_key_heard(move |key, held| {
+        let modifier = |c: char| ('\u{10}'..='\u{18}').contains(&c);
+        let special = |c: char| c.is_control() || ('\u{E000}'..='\u{F8FF}').contains(&c);
+        if (held || key.contains(special))
+            && !key.contains(modifier)
+            && let Ok(mut s) = s.try_borrow_mut()
+        {
+            s.landed = None;
+        }
+    });
+    let s = state.clone();
+    ui.on_forget_landed(move || {
+        if let Ok(mut s) = s.try_borrow_mut() {
+            s.landed = None;
+        }
     });
     let (weak, s, busy) = (ui.as_weak(), state.clone(), installing.clone());
     ui.on_name_new(move |first| {

@@ -42,6 +42,8 @@ export component DragSource inherits TouchArea {
     callback tapped;
     callback drag(DragStep,length,length);
     private property <bool> tracking;
+    // This press has been a drag, so it is no click, however it ends.
+    private property <bool> spent;
     private property <bool> finger;
     // A list scrolls under a finger from 8px on, so that comes first.
     private property <length> slack: root.finger ? 14px : 5px;
@@ -50,16 +52,24 @@ export component DragSource inherits TouchArea {
     }
     mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
     // This comes before the release.
-    clicked => { if !root.dragging { root.tapped(); } }
+    clicked => { if !root.spent { root.tapped(); } }
     moved => {
         if root.tracking && !root.dragging && (abs(self.mouse-x - self.pressed-x) >= root.slack || abs(self.mouse-y - self.pressed-y) >= root.slack) {
             root.dragging = true;
+            root.spent = true;
             root.tell(DragStep.start);
         }
         if root.dragging { root.tell(DragStep.move); }
     }
     pointer-event(e) => {
         if e.kind == PointerEventKind.down {
+            // Another button ends the drag: with its release the press is lost, and
+            // nothing would tell of that.
+            if root.dragging {
+                root.dragging = false;
+                root.tell(DragStep.cancel);
+            }
+            if e.button == PointerEventButton.left { root.spent = false; }
             root.tracking = root.can-drag && e.button == PointerEventButton.left;
             root.finger = e.touch-finger-id != 0;
         }

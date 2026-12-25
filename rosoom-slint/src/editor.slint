@@ -1671,6 +1671,16 @@ export component EditorWindow inherits Window {
     callback let-go();
     /// A letter for a shape that was just put down. False when there is none.
     callback name-new(string) -> bool;
+    /// Any key, and whether Ctrl, Alt or the like is held with it.
+    callback key-heard(string,bool);
+    /// Something else is done, so the next letter is no label.
+    callback forget-landed();
+    // What buttons and the wheel change without a word to Rust. A letter is for
+    // the label only while it is as it was when the shape was put down.
+    private property <string> desk: "" + root.zoom + " " + root.pan-x / 1px + " " + root.pan-y / 1px + " " + root.layer + " " + root.page
+        + (root.grid ? "g" : "") + (root.guides ? "s" : "") + (root.rail-shown ? "r" : "") + (root.inspector-shown ? "i" : "") + (root.dark ? "d" : "")
+        + (root.rtl ? "a" : "") + (root.page-tab ? "p" : "") + (root.cloud-open ? "c" : "") + (root.library-open ? "l" : "") + (root.file-menu ? "f" : "") + (root.more-tools ? "m" : "");
+    private property <string> landed-desk;
     function drag-in(item:DragItem,step:DragStep,x:length,y:length) {
         if step == DragStep.start {
             if root.view-only || !root.takes-files() || !root.flush-composition() { return; }
@@ -1692,6 +1702,7 @@ export component EditorWindow inherits Window {
                 root.put-down(px,py);
                 root.has-cloud-focus = false;
                 root.focus-editor();
+                root.landed-desk = root.desk;
             }
             root.end-carry();
             return;
@@ -2134,6 +2145,7 @@ export component EditorWindow inherits Window {
                     if e.text == Key.Escape { root.end-carry(); }
                     return accept;
                 }
+                root.key-heard(e.text,e.modifiers.control || e.modifiers.alt || e.modifiers.meta);
                 // The question about unsaved changes takes every key itself, and so does the
                 // offer of unsaved work.
                 if root.update-installing || PrintState.open || root.confirm-close || recovered.open {
@@ -2348,6 +2360,7 @@ export component EditorWindow inherits Window {
                 property <int> label-left;
                 focus-gained(reason) => { root.look-for-style(); self.label-left = reason == FocusReason.pointer-click && root.inspector-shown && (root.writing == 1 || root.writing == 2) ? root.writing : 0; }
                 changed has-focus => {
+                    if !self.has-focus { root.forget-landed(); }
                     if self.has-focus && !root.confirm-close && !root.dialog-open {
                         root.back-to-words();
                         if self.label-left > 0 { inspector.take-focus(self.label-left); }
@@ -2496,7 +2509,7 @@ export component EditorWindow inherits Window {
                     }
                     if self.has-focus && root.selection.node && !root.selection.multiple && e.text == Key.F2 && !e.modifiers.alt && root.start-typing("") { return accept; }
                     // A shape that was just dragged in takes what is typed as its label.
-                    if self.has-focus && root.selection.node && !root.selection.multiple && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.name-new(e.text) { return accept; }
+                    if self.has-focus && root.selection.node && !root.selection.multiple && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && root.desk == root.landed-desk && root.name-new(e.text) { return accept; }
                     if e.text == Key.Delete { root.command(Command.remove); return accept; }
                     if e.modifiers.alt && !root.has-inline-focus {
                         if e.modifiers.shift && root.selection.node {
