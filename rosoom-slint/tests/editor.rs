@@ -1920,8 +1920,7 @@ fn typing_a_label_is_one_step_to_undo() {
 
 #[test]
 fn a_png_is_exported_as_drawn_or_in_4k_or_8k() {
-    i_slint_backend_testing::init_no_event_loop();
-    let ui = rosoom_slint::editor(None).unwrap();
+    let ui = window();
     ui.invoke_insert(0);
     ui.invoke_insert(2);
     let dir = tempfile::tempdir().unwrap();
