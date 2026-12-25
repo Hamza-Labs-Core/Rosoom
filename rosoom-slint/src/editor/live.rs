@@ -40,11 +40,20 @@ pub(super) struct Live {
     soon: bool,
     /// Leave the window some time before the next frame.
     next: Option<Instant>,
+    /// The last frame was a slow one.
+    slow: bool,
 }
 
 impl Live {
     pub(super) fn is_on(&self) -> bool {
         self.stage.is_some()
+    }
+
+    /// Does the drawing itself show where everything is? Not in the pause after
+    /// a slow frame: then marks go on with the pointer, over the last frame.
+    pub(super) fn keeps_up(&self) -> bool {
+        let resting = self.slow && self.next.is_some_and(|at| Instant::now() < at);
+        self.is_on() && !resting
     }
 }
 
@@ -223,6 +232,7 @@ impl Editor {
             return;
         }
         let begun = Instant::now();
+        self.live.next = None;
         let was_on = self.live.is_on();
         let shown = self.live_frame(ui);
         let shapes = self.drags_shapes();
@@ -254,7 +264,9 @@ impl Editor {
         if !shapes {
             self.show_marks(ui);
         }
-        self.live.next = Some(Instant::now() + pause(begun.elapsed()));
+        let took = begun.elapsed();
+        self.live.slow = took > SLOW;
+        self.live.next = Some(Instant::now() + pause(took));
     }
 
     /// Draw what changes, and return the connectors that do.
@@ -321,5 +333,67 @@ mod tests {
             // At most a quarter of the time goes into drawing.
             assert!(pause(ms(took)) >= ms(took) * 3);
         }
+    }
+
+    #[test]
+    fn marks_follow_the_pointer_in_the_pause_after_a_slow_frame() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        ui.set_guides(false);
+        let xml = r#"<mxGraphModel pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" vertex="1" parent="1"><mxGeometry x="60" y="60" width="120" height="60" as="geometry"/></mxCell><mxCell id="b" vertex="1" parent="1"><mxGeometry x="400" y="300" width="120" height="60" as="geometry"/></mxCell><mxCell id="e" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>"#;
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let line = |ui: &EditorWindow| ui.get_route_line().commands.to_string();
+
+        // A shape with a connector.
+        let mut s = Editor::new(session.clone(), None, None, None);
+        s.sync(&ui).unwrap();
+        s.pointer(&ui, Gesture::Down, (430., 320.), false).unwrap();
+        let drag = s.cursor.drag.expect("the shape is held");
+        let to = |s: &mut Editor, p: Point| {
+            s.at = Some(p);
+            let b = s.guided(&ui, drag, p);
+            s.follow(&ui, &drag, b);
+        };
+        to(&mut s, (470., 380.));
+        s.follow_now(&ui);
+        assert!(s.live.is_on() && line(&ui).is_empty());
+        // The drawing keeps up, so there is no mark over it.
+        s.live.slow = false;
+        to(&mut s, (480., 390.));
+        assert!(line(&ui).is_empty());
+        let rest = |s: &mut Editor| {
+            s.live.slow = true;
+            s.next_follow = None;
+            s.live.next = Some(Instant::now() + Duration::from_secs(600));
+        };
+        rest(&mut s);
+        to(&mut s, (500., 400.));
+        let first = line(&ui);
+        assert!(!first.is_empty(), "the line follows");
+        s.next_follow = None;
+        to(&mut s, (540., 440.));
+        assert_ne!(line(&ui), first);
+        // The frame after the pause takes the marks away.
+        s.follow_now(&ui);
+        assert!(s.live.is_on() && line(&ui).is_empty());
+
+        // An end of the connector.
+        let mut s = Editor::new(session, None, None, None);
+        s.sync(&ui).unwrap();
+        let id = s.active().edges[0].id;
+        let end = *s.active().route(id).unwrap().points.last().unwrap();
+        s.cursor.edge = Some(id);
+        s.at = Some(end);
+        s.pointer(&ui, Gesture::Down, end, false).unwrap();
+        s.at = Some((300., 480.));
+        assert!(s.link_drag(&ui, (300., 480.)));
+        s.follow_now(&ui);
+        assert!(s.live.is_on() && line(&ui).is_empty());
+        rest(&mut s);
+        s.at = Some((250., 500.));
+        assert!(s.link_drag(&ui, (250., 500.)));
+        assert!(!line(&ui).is_empty(), "the line follows");
+        s.follow_now(&ui);
+        assert!(s.live.is_on() && line(&ui).is_empty());
     }
 }

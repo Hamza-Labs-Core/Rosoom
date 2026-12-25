@@ -21,8 +21,29 @@ pub(crate) const SIDE: u32 = 8000;
 const UNIT: i64 = 256;
 /// A curve is drawn with straight steps, at most so far from it, in pixels.
 const FLAT: f64 = 1. / 64.;
-/// More places than this are too much for one path.
-const MOST: usize = 2_000_000;
+/// More places than this are too much for one path. They take about 40 MiB.
+pub(crate) const MOST: usize = 500_000;
+/// After so many places it asks whether to go on.
+const ASK: usize = 1 << 14;
+
+/// How many places may still be made.
+pub(crate) struct Count<'a> {
+    pub left: usize,
+    pub cancel: &'a dyn Fn() -> bool,
+}
+
+impl Count<'_> {
+    fn take(&mut self, places: usize) -> Result<()> {
+        let before = self.left;
+        let Some(left) = before.checked_sub(places) else {
+            self.left = 0;
+            return Err(WorkLimit.into());
+        };
+        self.left = left;
+        ensure!(before / ASK == left / ASK || !(self.cancel)(), "cancelled");
+        Ok(())
+    }
+}
 
 /// A place on the page in units.
 type Spot = (i64, i64);
@@ -74,7 +95,7 @@ fn stops(a: i64, b: i64, (low, high): (i64, i64), step: i64) -> impl Iterator<It
 
 impl Grid {
     /// Straight lines instead of the path, on the page.
-    fn lines(&self, path: &Path, tr: Transform) -> Result<Vec<Line>> {
+    fn lines(&self, path: &Path, tr: Transform, count: &mut Count) -> Result<Vec<Line>> {
         // Without the place of the canvas, so that it is the same on each.
         let (tx, ty) = (
             f64::from(tr.tx) - f64::from(self.origin.0),
@@ -95,7 +116,6 @@ impl Grid {
         let mut lines = Vec::new();
         let mut line: Vec<Spot> = Vec::new();
         let (mut start, mut last) = ((0., 0.), (0., 0.));
-        let mut count = 0;
         let mut end = |line: &mut Vec<Spot>, closed: bool| {
             let spots = std::mem::take(line);
             if spots.len() > 1 {
@@ -113,11 +133,12 @@ impl Grid {
                 PathSegment::LineTo(p) => {
                     last = at(p);
                     put(&mut line, spot(last));
-                    count += 1;
+                    count.take(1)?;
                 }
                 PathSegment::QuadTo(b, c) => {
                     let (a, b, c) = (last, at(b), at(c));
                     let n = steps(turn(a, b, c) / 4.);
+                    count.take(n)?;
                     for i in 1..n {
                         let t = i as f64 / n as f64;
                         let u = 1. - t;
@@ -126,11 +147,11 @@ impl Grid {
                     }
                     put(&mut line, spot(c));
                     last = c;
-                    count += n;
                 }
                 PathSegment::CubicTo(b, c, d) => {
                     let (a, b, c, d) = (last, at(b), at(c), at(d));
                     let n = steps(turn(a, b, c).max(turn(b, c, d)) * 0.75);
+                    count.take(n)?;
                     for i in 1..n {
                         let t = i as f64 / n as f64;
                         let u = 1. - t;
@@ -144,7 +165,6 @@ impl Grid {
                     }
                     put(&mut line, spot(d));
                     last = d;
-                    count += n;
                 }
                 PathSegment::Close => {
                     put(&mut line, spot(start));
@@ -152,9 +172,6 @@ impl Grid {
                     last = start;
                     line.push(spot(start));
                 }
-            }
-            if count > MOST {
-                return Err(WorkLimit.into());
             }
         }
         end(&mut line, false);
@@ -176,7 +193,14 @@ impl Grid {
     /// Go from `a` to `b` with a stop at each border of a cell. A thin line
     /// stops only along its longer side, where the rasterizer takes it up
     /// again without a trace.
-    fn cut(&self, a: Spot, b: Spot, thin: bool, cuts: &mut Vec<(f64, Spot)>, out: &mut Vec<Spot>) {
+    fn cut(
+        &self,
+        (a, b): (Spot, Spot),
+        thin: bool,
+        cuts: &mut Vec<(f64, Spot)>,
+        out: &mut Vec<Spot>,
+        count: &mut Count,
+    ) -> Result<()> {
         let [wide, high] = self.reach();
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
         let beside = |a: i64, b: i64, (low, high): (i64, i64)| a.max(b) < low || a.min(b) > high;
@@ -198,6 +222,7 @@ impl Grid {
                     (t, (a.0 + (t * dx as f64).round() as i64, y))
                 }));
             }
+            count.take(cuts.len())?;
             if !thin {
                 cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
             }
@@ -206,6 +231,7 @@ impl Grid {
             }
         }
         put(out, b);
+        Ok(())
     }
 
     /// Back on the canvas. This is exact wherever something can be seen.
@@ -214,12 +240,18 @@ impl Grid {
         (on(x, self.origin.0), on(y, self.origin.1))
     }
 
-    fn pieces(&self, line: &Line, thin: bool, cuts: &mut Vec<(f64, Spot)>) -> Vec<Spot> {
+    fn pieces(
+        &self,
+        line: &Line,
+        thin: bool,
+        cuts: &mut Vec<(f64, Spot)>,
+        count: &mut Count,
+    ) -> Result<Vec<Spot>> {
         let mut out = vec![line.spots[0]];
         for pair in line.spots.windows(2) {
-            self.cut(pair[0], pair[1], thin, cuts, &mut out);
+            self.cut((pair[0], pair[1]), thin, cuts, &mut out, count)?;
         }
-        out
+        Ok(out)
     }
 
     fn push(&self, builder: &mut PathBuilder, spots: &[Spot]) {
@@ -235,13 +267,13 @@ impl Grid {
 
     /// A path to fill on the canvas, without a transform. None when it has no
     /// area.
-    pub fn filled(&self, path: &Path, tr: Transform) -> Result<Option<Path>> {
+    pub fn filled(&self, path: &Path, tr: Transform, count: &mut Count) -> Result<Option<Path>> {
         let (mut builder, mut cuts) = (PathBuilder::new(), Vec::new());
-        for mut line in self.lines(path, tr)? {
+        for mut line in self.lines(path, tr, count)? {
             // The rasterizer would close it with an edge that is not cut.
             let first = line.spots[0];
             put(&mut line.spots, first);
-            let spots = self.pieces(&line, false, &mut cuts);
+            let spots = self.pieces(&line, false, &mut cuts, count)?;
             self.push(&mut builder, &spots);
         }
         Ok(builder.finish())
@@ -249,18 +281,24 @@ impl Grid {
 
     /// Paths to draw as thin lines, each with at most `most` places if it can
     /// be taken apart, and whether it is closed and so has no ends.
-    pub fn thin(&self, path: &Path, tr: Transform, most: usize) -> Result<Vec<(Path, bool)>> {
+    pub fn thin(
+        &self,
+        path: &Path,
+        tr: Transform,
+        most: usize,
+        count: &mut Count,
+    ) -> Result<Vec<(Path, bool)>> {
         let mut out = Vec::new();
         let mut cuts = Vec::new();
         let mut builder = PathBuilder::new();
         let mut of = false;
-        for line in self.lines(path, tr)? {
+        for line in self.lines(path, tr, count)? {
             if !builder.is_empty() && (of != line.closed || builder.len() > most) {
                 let full = std::mem::replace(&mut builder, PathBuilder::new());
                 out.extend(full.finish().map(|p| (p, of)));
             }
             of = line.closed;
-            let spots = self.pieces(&line, true, &mut cuts);
+            let spots = self.pieces(&line, true, &mut cuts, count)?;
             self.push(&mut builder, &spots);
         }
         out.extend(builder.finish().map(|p| (p, of)));
@@ -323,8 +361,18 @@ mod tests {
         page
     }
 
-    fn tile(page: &Page, (x, y, w, h): (i32, i32, u32, u32), scale: f32) -> Pixmap {
-        let there = Transform::from_row(scale, 0., 0., scale, -(x as f32), -(y as f32));
+    fn tile(page: &Page, place: (i32, i32, u32, u32), scale: f32) -> Pixmap {
+        tile_from(page, place, scale, 0.)
+    }
+
+    /// With the page starting so far from its place.
+    fn tile_from(
+        page: &Page,
+        (x, y, w, h): (i32, i32, u32, u32),
+        scale: f32,
+        start: f32,
+    ) -> Pixmap {
+        let there = Transform::from_row(scale, 0., 0., scale, start - x as f32, start - y as f32);
         render_tile(page, w, h, there, &LocalText, &|| false, false)
             .unwrap()
             .pixmap
@@ -354,6 +402,197 @@ mod tests {
                 }
             }
             assert!(ink > 10_000);
+        }
+    }
+
+    /// The largest difference between a picture and its tiles, of 255 levels.
+    fn seam(page: &Page, side: u32, scale: f32, start: f32) -> u8 {
+        let whole = tile_from(page, (0, 0, side, side), scale, start);
+        let mut most = 0;
+        let mut ink = 0;
+        for (w, h) in [(side, 101), (97, side)] {
+            for top in (0..side).step_by(h as usize) {
+                for left in (0..side).step_by(w as usize) {
+                    let place = (
+                        left as i32,
+                        top as i32,
+                        w.min(side - left),
+                        h.min(side - top),
+                    );
+                    let part = tile_from(page, place, scale, start);
+                    let row = 4 * place.2 as usize;
+                    for (y, line) in part.data().chunks_exact(row).enumerate() {
+                        let from = 4 * ((top as usize + y) * side as usize + left as usize);
+                        for (a, b) in line.iter().zip(&whole.data()[from..from + row]) {
+                            most = most.max(a.abs_diff(*b));
+                            ink += usize::from(*a > 0);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            ink > 1000 || !cfg!(feature = "bundled-fonts"),
+            "nothing drawn"
+        );
+        most
+    }
+
+    #[test]
+    fn a_page_that_starts_half_a_pixel_aside_has_no_seams() {
+        for start in [0.5, -0.5, 3.5] {
+            assert_eq!(seam(&page(), 700, 1., start), 0, "{start}");
+        }
+    }
+
+    #[test]
+    fn every_paint_goes_on_in_the_next_picture() {
+        let round = |b: Box2, fill: Fill| {
+            let mut shape = preset("ellipse", b, &[]).unwrap().remove(0);
+            shape.fill = Some(fill);
+            Item::Shape(shape)
+        };
+        let (b, c) = (
+            Box2::new(20.3, 30.7, 330., 290.),
+            Box2::new(90.2, 60.4, 280., 300.),
+        );
+        let stops = || vec![(0., [255, 80, 0, 255]), (1., [0, 90, 255, 120])];
+        let solid = Fill::Solid([20, 160, 90, 130]);
+        let group = |opacity, clip, items| Item::Group {
+            opacity,
+            transform: Transform::from_rotate_at(7., 200., 200.),
+            clip,
+            items,
+        };
+        let clip = preset("diamond", c, &[]).unwrap().remove(0).path;
+        let rgba: Vec<u8> = (0..32 * 32)
+            .flat_map(|i| [(i % 32 * 8) as u8, (i / 32 * 8) as u8, 90, 255])
+            .collect();
+        let image = |repeat| Fill::Image {
+            width: 32,
+            height: 32,
+            rgba: rgba.clone().into(),
+            repeat,
+        };
+        let linear = Fill::Linear {
+            start: (20., 30.),
+            end: (350., 320.),
+            stops: stops(),
+        };
+        let radial = Fill::Radial {
+            center: (180., 170.),
+            radius: 170.,
+            stops: stops(),
+        };
+        let hatch = Fill::Hatch {
+            foreground: INK,
+            background: [240, 243, 247, 255],
+            tile: rosoom_core::hatch::FALLING,
+        };
+        let text = Item::Text(TextBox {
+            bounds: Box2::new(15., 20., 350., 330.),
+            text: "Payment الدفع ".repeat(60),
+            size: 17.,
+            color: INK,
+            ..Default::default()
+        });
+        // Colors that change from place to place are worked out from where a
+        // pixel is on its canvas. That number has 24 bits, so the last level
+        // of 255 may be another one. Nobody can see that.
+        for (name, item, most) in [
+            ("see-through", round(b, solid.clone()), 0),
+            (
+                "clip",
+                group(1., Some(clip), vec![round(b, solid.clone())]),
+                0,
+            ),
+            (
+                "group",
+                group(
+                    0.6,
+                    None,
+                    vec![round(b, solid.clone()), round(c, solid.clone())],
+                ),
+                0,
+            ),
+            ("shadow", Item::Shadow(vec![round(c, solid)]), 0),
+            ("text", text, 0),
+            ("linear", round(b, linear), 1),
+            ("radial", round(b, radial), 1),
+            ("picture", round(b, image(false)), 1),
+            ("repeated picture", round(b, image(true)), 1),
+            ("hatch", round(b, hatch), 1),
+        ] {
+            let mut page = Page::new("p", 400., 400.);
+            page.items.push(item);
+            for scale in [1., 1.5] {
+                let seen = seam(&page, (400. * scale) as u32, scale, 0.);
+                assert!(seen <= most, "{name} at {scale}: {seen} levels");
+            }
+        }
+    }
+
+    /// A line that goes from side to side so often, nearly level.
+    fn zigzag(points: usize, w: f32, h: f32) -> Path {
+        let mut line = PathBuilder::new();
+        line.move_to(0., 1.);
+        for i in 1..points {
+            let x = if i % 2 == 0 { 0. } else { w };
+            line.line_to(x, 1. + (h - 2.) * i as f32 / points as f32);
+        }
+        line.finish().unwrap()
+    }
+
+    #[test]
+    fn a_path_with_too_many_cuts_is_drawn_without_them() {
+        let path = zigzag(149_000, 7600., 1000.);
+        let grid = Grid {
+            origin: (0, 0),
+            size: (7680, 1092),
+        };
+        let asked = std::cell::Cell::new(0);
+        let go_on = || {
+            asked.set(asked.get() + 1);
+            false
+        };
+        let mut count = Count {
+            left: MOST,
+            cancel: &go_on,
+        };
+        let cut = grid.filled(&path, Transform::identity(), &mut count);
+        assert!(cut.unwrap_err().is::<WorkLimit>());
+        assert!(count.left == 0 && asked.get() >= MOST / ASK - 1);
+        // It ends soon when nobody waits for it any more.
+        let mut count = Count {
+            left: MOST,
+            cancel: &|| true,
+        };
+        let cut = grid.thin(&path, Transform::identity(), 4096, &mut count);
+        assert!(!cut.unwrap_err().is::<WorkLimit>() && count.left > MOST - 3 * ASK);
+
+        // The page still opens, and looks as it does on one canvas.
+        let mut page = Page::new("p", 1000., 400.);
+        for width in [None, Some(2.)] {
+            page.items = vec![Item::Shape(Shape {
+                path: zigzag(20_000, 990., 390.),
+                fill: width.is_none().then_some(Fill::Solid(INK)),
+                stroke: width.map(|width| Stroke {
+                    width,
+                    color: INK,
+                    ..Default::default()
+                }),
+                rule: rosoom_core::FillRule::EvenOdd,
+                role: rosoom_core::PresetPathFill::Normal,
+            })];
+            let there = Transform::identity();
+            let usual = render_whole(&page, 1000, 400, there, &LocalText, &|| false).unwrap();
+            let grid = tile(&page, (0, 0, 1000, 400), 1.);
+            let sum = |p: &Pixmap| p.pixels().iter().map(|p| u64::from(p.alpha())).sum::<u64>();
+            let (a, b) = (sum(&usual), sum(&grid));
+            assert!(
+                a > 1_000_000 && a.abs_diff(b) * 50 < a,
+                "{width:?}: {a}, {b}"
+            );
         }
     }
 

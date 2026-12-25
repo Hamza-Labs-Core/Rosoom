@@ -577,7 +577,7 @@ impl Editor {
             (n.bounds, turn)
         };
         if let Some(link) = self.cursor.link {
-            marks.live = self.live.is_on();
+            marks.live = self.live.keeps_up();
             let to = if let Some(id) = self.cursor.pick {
                 Some(Terminal::Node(id, Port::Floating))
             } else if link.moved {
@@ -623,7 +623,7 @@ impl Editor {
         if let Some(bend) = self.cursor.bend.filter(|bend| bend.moved)
             && let Some(p) = self.at
         {
-            marks.live = self.live.is_on();
+            marks.live = self.live.keeps_up();
             if let Some((route, held)) = self.bend_preview(ui, &bend, p) {
                 marks.route = vec![route.points];
                 marks.bends = held.into_iter().collect();

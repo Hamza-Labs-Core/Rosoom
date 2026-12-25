@@ -395,7 +395,7 @@ impl Editor {
     /// Show where the connectors go while a shape is dragged to `b`.
     pub(super) fn follow(&mut self, ui: &EditorWindow, drag: &Drag, b: Box2) {
         // The drawing itself shows them.
-        if self.live.is_on() {
+        if self.live.keeps_up() {
             return;
         }
         if self.cursor.duplicate || !self.active().has_followers(&self.cursor.nodes) {

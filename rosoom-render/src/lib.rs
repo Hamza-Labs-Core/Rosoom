@@ -521,9 +521,13 @@ fn paint_canvas(
         layers: 0,
         alpha: 1.,
         cancel,
-        grid: canvas
-            .beside
-            .then(|| (tr.tx.round() as i32, tr.ty.round() as i32)),
+        // Halfway it is always the next pixel, whatever the sign, so that all
+        // pictures of a page agree on it.
+        grid: canvas.beside.then(|| {
+            let whole = |v: f32| (v + 0.5).floor() as i32;
+            (whole(tr.tx), whole(tr.ty))
+        }),
+        cuts: WORK * canvas.room as f64,
     };
     painter.draw(&p.items, tr, None, 0)?;
     let partial = painter.partial;
@@ -547,11 +551,45 @@ struct Painter<'a> {
     cancel: &'a dyn Fn() -> bool,
     /// Where the page starts on the canvas, for a picture beside others.
     grid: Option<(i32, i32)>,
+    /// The work that cutting edges on the grid may take. It is apart from the
+    /// rest, so that a page is never refused for it.
+    cuts: f64,
 }
 impl Painter<'_> {
     fn on_grid(&self) -> Option<grid::Grid> {
         let size = (self.pix.width(), self.pix.height());
         self.grid.map(|origin| grid::Grid { origin, size })
+    }
+    /// Cut a path of so many `points` that is then drawn at this cost. None when
+    /// that takes too many places: then it is drawn as in a picture alone, and
+    /// may be a little different on both sides of a border.
+    fn cut<T>(
+        &mut self,
+        points: usize,
+        cost: &[f32],
+        cut: impl FnOnce(&grid::Grid, &mut grid::Count) -> Result<T>,
+    ) -> Result<Option<T>> {
+        let Some(grid) = self.on_grid() else {
+            return Ok(None);
+        };
+        // Each band walks the cut path again.
+        let total: f64 = cost.iter().map(|c| f64::from(*c)).sum();
+        let each = f64::from(POINT) * (total / f64::from(BAND)).ceil().max(1.);
+        // A cost that is not a number leaves nothing.
+        let most = ((self.cuts / each) as usize).min(grid::MOST);
+        if points > most {
+            return Ok(None);
+        }
+        let mut count = grid::Count {
+            left: most,
+            cancel: self.cancel,
+        };
+        let made = cut(&grid, &mut count);
+        self.cuts -= (most - count.left) as f64 * each;
+        match made {
+            Err(e) if e.is::<WorkLimit>() => Ok(None),
+            made => made.map(Some),
+        }
     }
     /// Where a transform puts something on the page, without the place of the
     /// canvas on it, and the way back.
@@ -785,12 +823,14 @@ impl Painter<'_> {
         tr: Transform,
         mask: Option<&Mask>,
     ) -> Result<()> {
-        let Some(grid) = self.on_grid() else {
+        let cut = self.cut(path.len(), cost, |grid, count| grid.filled(path, tr, count))?;
+        let Some(cut) = cut else {
             return self.bands(top, cost, path.len(), false, mask, |pix, t, m| {
                 pix.fill_path(path, paint, rule, tr.post_concat(t), m)
             });
         };
-        let Some(cut) = grid.filled(path, tr)? else {
+        // Without an area there is nothing to fill.
+        let Some(cut) = cut else {
             return Ok(());
         };
         let mut paint = paint.clone();
@@ -800,14 +840,14 @@ impl Painter<'_> {
         })
     }
     /// A thin line on the grid. It is never cut into bands, which would show.
+    /// False when it has to be drawn in the usual way.
     fn thin(
         &mut self,
-        grid: &grid::Grid,
         cost: &[f32],
         (path, paint, stroke): (&Path, &Paint, &sk::Stroke),
         tr: Transform,
         mask: Option<&Mask>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut total = 0.;
         for c in cost {
             if c.is_nan() || *c > BAND {
@@ -816,6 +856,13 @@ impl Painter<'_> {
             total += f64::from(*c);
         }
         let parts = (total / f64::from(BAND)).ceil().max(1.);
+        let most = ((path.len() as f64 / parts).ceil() as usize).max(4096);
+        let pieces = self.cut(path.len(), &[], |grid, count| {
+            grid.thin(path, tr, most, count)
+        })?;
+        let Some(pieces) = pieces else {
+            return Ok(false);
+        };
         self.charge(total + parts * f64::from(2000. + path.len() as f32 * POINT))?;
         let mut paint = paint.clone();
         paint.shader.transform(tr);
@@ -823,14 +870,14 @@ impl Painter<'_> {
         let mut stroke = stroke.clone();
         stroke.width = thin_width(stroke.width, tr);
         let cap = stroke.line_cap;
-        let most = (path.len() as f64 / parts).ceil() as usize;
-        for (path, closed) in grid.thin(path, tr, most.max(4096))? {
+        for (path, closed) in pieces {
             self.check()?;
             stroke.line_cap = if closed { LineCap::Butt } else { cap };
             self.pix
                 .stroke_path(&path, &paint, &stroke, Transform::identity(), mask);
         }
-        self.check()
+        self.check()?;
+        Ok(true)
     }
     // Stroke exactly as tiny-skia does, but dash and outline the path once
     // and fill the outline in bands.
@@ -890,8 +937,8 @@ impl Painter<'_> {
                     pad: 1.,
                 }],
             );
-            if let Some(grid) = self.on_grid() {
-                return self.thin(&grid, &cost, (path, paint, &plain), tr, mask);
+            if self.grid.is_some() && self.thin(&cost, (path, paint, &plain), tr, mask)? {
+                return Ok(());
             }
             return self.bands(top, &cost, path.len(), false, mask, |pix, t, m| {
                 pix.stroke_path(path, paint, &plain, tr.post_concat(t), m)
@@ -1136,12 +1183,13 @@ impl Painter<'_> {
             m
         };
         self.check()?;
-        match self.on_grid() {
+        let cut = self.cut(path.len(), &[], |grid, count| grid.filled(path, tr, count))?;
+        match cut {
             None => m.intersect_path(path, FillRule::Winding, true, tr),
-            Some(grid) => match grid.filled(path, tr)? {
-                Some(cut) => m.intersect_path(&cut, FillRule::Winding, true, Transform::identity()),
-                None => m.clear(),
-            },
+            Some(None) => m.clear(),
+            Some(Some(cut)) => {
+                m.intersect_path(&cut, FillRule::Winding, true, Transform::identity())
+            }
         }
         self.clip_depth += 1;
         let result = self.draw(items, tr, Some(&m), depth + 1);
@@ -1270,15 +1318,19 @@ impl Painter<'_> {
                 self.check()?;
                 std::mem::swap(self.pix, &mut tile);
                 self.move_grid(x, y);
-                let cut = self.on_grid().map(|grid| grid.filled(&frame, local));
-                match cut {
-                    None => clip.fill_path(&frame, FillRule::Winding, true, local),
-                    Some(Ok(Some(cut))) => {
-                        clip.fill_path(&cut, FillRule::Winding, true, Transform::identity())
+                let cut = self.cut(frame.len(), &[], |grid, count| {
+                    grid.filled(&frame, local, count)
+                });
+                let result = cut.and_then(|cut| {
+                    match cut {
+                        None => clip.fill_path(&frame, FillRule::Winding, true, local),
+                        Some(None) => {}
+                        Some(Some(cut)) => {
+                            clip.fill_path(&cut, FillRule::Winding, true, Transform::identity())
+                        }
                     }
-                    Some(_) => {}
-                }
-                let result = self.draw(&outlines, local, Some(&clip), depth + 1);
+                    self.draw(&outlines, local, Some(&clip), depth + 1)
+                });
                 self.move_grid(-x, -y);
                 std::mem::swap(self.pix, &mut tile);
                 result?;

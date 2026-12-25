@@ -6,17 +6,44 @@ use slint::{ComponentHandle, Model, PhysicalSize};
 use std::fmt::Write;
 use std::time::Instant;
 
-/// With `routed` the connectors find their way around the shapes.
-fn drawing(routed: bool) -> String {
-    let fixed = if routed { "" } else { "rosoomRoute=0;" };
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Simple,
+    /// The connectors find their way around the shapes.
+    Routed,
+    /// All the shapes are in four containers, one in the other, which fill the
+    /// page.
+    Nested,
+}
+
+fn drawing(kind: Kind) -> String {
+    let fixed = if kind == Kind::Routed {
+        ""
+    } else {
+        "rosoomRoute=0;"
+    };
     let mut xml = String::from(
         r#"<mxGraphModel pageWidth="5000" pageHeight="4000"><root><mxCell id="0"/><mxCell id="1" parent="0"/>"#,
     );
+    // Each of them starts 2 to the right of and below the one around it.
+    let (mut parent, mut start) = (String::from("1"), 0);
+    if kind == Kind::Nested {
+        for i in 0..4 {
+            let style = ["swimlane;startSize=4;", "rounded=1;container=1;"][i % 2];
+            let (w, h) = (4990 - 4 * i, 3990 - 4 * i);
+            let _ = write!(
+                xml,
+                r##"<mxCell id="c{i}" value="" style="{style}fillColor=#DAE8FC;swimlaneFillColor=#F5F9FF;" vertex="1" parent="{parent}"><mxGeometry x="2" y="2" width="{w}" height="{h}" as="geometry"/></mxCell>"##
+            );
+            parent = format!("c{i}");
+            start += 2;
+        }
+    }
     for i in 0..2000 {
-        let (x, y) = (i % 50 * 98 + 10, i / 50 * 98 + 10);
+        let (x, y) = (i % 50 * 98 + 10 - start, i / 50 * 98 + 10 - start);
         let _ = write!(
             xml,
-            r#"<mxCell id="s{i}" value="Box" style="rounded=0;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="70" height="50" as="geometry"/></mxCell>"#
+            r#"<mxCell id="s{i}" value="Box" style="rounded=0;" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="70" height="50" as="geometry"/></mxCell>"#
         );
     }
     for i in (0..2000).filter(|i| i % 50 != 49) {
@@ -64,16 +91,19 @@ fn a_drag_keeps_up_with_the_pointer_in_a_large_drawing() {
     println!("live |---|---|---|---|---|---|");
     let mut slow = Vec::new();
     // The most that a frame may take, in milliseconds.
-    for (routed, most) in [(false, 50.), (true, 100.)] {
-        let file = dir.path().join(format!("large-{routed}.drawio"));
-        std::fs::write(&file, drawing(routed)).unwrap();
-        measure(&file, routed, most, &mut slow);
+    for (kind, lines, most) in [
+        (Kind::Simple, "simple", 50.),
+        (Kind::Routed, "find their way", 100.),
+        (Kind::Nested, "simple, in 4 nested containers", 100.),
+    ] {
+        let file = dir.path().join("large.drawio");
+        std::fs::write(&file, drawing(kind)).unwrap();
+        measure(&file, lines, most, &mut slow);
     }
     assert!(slow.is_empty(), "too slow: {slow:?}");
 }
 
-fn measure(file: &std::path::Path, routed: bool, most: f64, slow: &mut Vec<String>) {
-    let lines = if routed { "find their way" } else { "simple" };
+fn measure(file: &std::path::Path, lines: &str, most: f64, slow: &mut Vec<String>) {
     for (w, h) in [(1440, 900), (3840, 2160)] {
         for dark in [false, true] {
             let ui = editor(Some(file)).unwrap();
