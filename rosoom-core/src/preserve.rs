@@ -441,31 +441,6 @@ fn relative_edits(node: Node, mut edits: Edits) -> Result<String> {
     }
     apply(raw(node), edits)
 }
-/// Where a cell of the writer is on the page, or one end of a connector.
-fn place_of(cells: &HashMap<&str, Node>, cell: Node, end: Option<&str>) -> Option<(f32, f32)> {
-    let at = |n: Node| {
-        let side = |k: &str| n.attribute(k).and_then(|v| v.parse::<f32>().ok());
-        (side("x").unwrap_or(0.), side("y").unwrap_or(0.))
-    };
-    let g = geometry(cell)?;
-    let (mut x, mut y) = match end {
-        Some(end) => at(g.children().find(|p| p.attribute("as") == Some(end))?),
-        None => at(g),
-    };
-    let above = |cell: Node| {
-        cell.attribute("parent")
-            .and_then(|id| cells.get(id).copied())
-    };
-    let mut next = above(cell);
-    for _ in 0..64 {
-        let Some(parent) = next else { break };
-        let (dx, dy) = geometry(parent).map_or((0., 0.), at);
-        x += dx;
-        y += dy;
-        next = above(parent);
-    }
-    Some((x, y))
-}
 fn update_geometry(
     changes: &mut Edits,
     cell: Node,
@@ -473,13 +448,11 @@ fn update_geometry(
     new: Node,
     offset: (f32, f32),
     reparented: bool,
-    // Free ends whose place the file has to say now.
-    loose: &[&str],
 ) -> Result<()> {
     let (Some(a), Some(b)) = (geometry(old), geometry(new)) else {
         return Ok(());
     };
-    if raw(a) == raw(b) && !reparented && loose.is_empty() {
+    if raw(a) == raw(b) && !reparented {
         return Ok(());
     }
     let Some(g) = geometry(cell) else {
@@ -511,7 +484,7 @@ fn update_geometry(
         }
         let previous = child(a, role).map(raw);
         let next = child(b, role);
-        if previous == next.map(raw) && !reparented && !loose.contains(&role) {
+        if previous == next.map(raw) && !reparented {
             continue;
         }
         let shift = if role == "offset" { (0., 0.) } else { offset };
@@ -718,49 +691,8 @@ impl Source {
                 ))
             })
             .collect();
-        let keyed = |n: Node| self.keys.get(&n.range().start).map(String::as_str);
-        // What the editor has of the content of each skipped group.
-        let mut inside: HashMap<usize, Vec<&str>> = HashMap::new();
-        // Content that stays in its skipped group though the group around both
-        // was taken apart, and that outer group.
-        let mut stays: HashMap<&str, Node> = HashMap::new();
-        let mut alive: HashSet<usize> = HashSet::new();
-        for &(c, k) in &original {
-            let mut passed = Vec::new();
-            let mut outer = None;
-            let mut cursor = c;
-            for _ in 0..64 {
-                let Some(&parent) = cursor.attribute("parent").and_then(|id| cells.get(id)) else {
-                    break;
-                };
-                if let Some(key) = keyed(parent) {
-                    outer = Some((parent, key));
-                    break;
-                }
-                if parent.attribute("vertex") != Some("1") {
-                    break;
-                }
-                passed.push(parent.range().start);
-                cursor = parent;
-            }
-            if passed.is_empty() {
-                continue;
-            }
-            if let Some((outer, key)) = outer
-                && !new.contains_key(key)
-                && let (Some(was), Some(now)) = (old.get(key), new.get(k))
-                && was.attribute("parent") == now.attribute("parent")
-            {
-                alive.extend(&passed);
-                stays.insert(k, outer);
-            }
-            for start in passed {
-                inside.entry(start).or_default().push(k);
-            }
-        }
         // A skipped group has no editor node to delete. Remove its wrapper
         // when the editable container holding it was deleted with its contents.
-        let mut gone: HashSet<usize> = HashSet::new();
         for &c in cells.values().filter(|c| {
             c.attribute("vertex") == Some("1") && !self.keys.contains_key(&c.range().start)
         }) {
@@ -771,13 +703,7 @@ impl Source {
                 };
                 if let Some(k) = self.keys.get(&parent.range().start) {
                     if !new.contains_key(k.as_str()) {
-                        let start = c.range().start;
-                        if !alive.contains(&start) {
-                            changes.push((container(c).range(), String::new()));
-                            gone.insert(start);
-                        } else if cursor == c {
-                            attribute(&mut changes, c, "parent", parent.attribute("parent"));
-                        }
+                        changes.push((container(c).range(), String::new()));
                     }
                     break;
                 }
@@ -807,63 +733,17 @@ impl Source {
             }
             Ok(offset)
         };
-        // The editor has a free end where the file names a skipped group. Was
-        // that end taken away from what is in the group?
-        let left = |group: Node, a: Node, b: Node, end: &str| {
-            let held = inside.get(&group.range().start);
-            let rest: Vec<(Node, Node)> = held
-                .into_iter()
-                .flatten()
-                .filter_map(|k| Some((*k, *old.get(k)?, *new.get(k)?)))
-                .filter(|(_, a, _)| a.attribute("vertex") == Some("1"))
-                .filter(|(k, a, b)| {
-                    a.attribute("parent") == b.attribute("parent") || stays.contains_key(k)
-                })
-                .map(|(_, a, b)| (a, b))
-                .collect();
-            if held.is_some() && rest.is_empty() {
-                return true;
-            }
-            let way = |a: Node, b: Node, end: Option<&str>| {
-                let (a, b) = (place_of(&old, a, end)?, place_of(&new, b, end)?);
-                Some((b.0 - a.0, b.1 - a.1))
-            };
-            let near =
-                |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05;
-            let Some(by) = way(a, b, Some(end)) else {
-                return false;
-            };
-            // One that went along with the group still ends there.
-            let along = |(a, b): &(Node, Node)| way(*a, *b, None).is_some_and(|w| near(w, by));
-            !near(by, (0., 0.)) && (rest.is_empty() || !rest.iter().all(along))
-        };
         for (c, k) in original {
             let Some(&a) = old.get(k) else { continue };
             let Some(&b) = new.get(k) else {
                 changes.push((container(c).range(), String::new()));
                 continue;
             };
-            let mut loose = Vec::new();
-            for (end, point) in [("source", "sourcePoint"), ("target", "targetPoint")] {
-                if let Some(&group) = c.attribute(end).and_then(|id| cells.get(id))
-                    && c.attribute("edge") == Some("1")
-                    && keyed(group).is_none()
-                    && a.attribute(end).is_none()
-                    && b.attribute(end).is_none()
-                    && (gone.contains(&group.range().start) || left(group, a, b, point))
-                {
-                    attribute(&mut changes, c, end, None);
-                    loose.push(point);
-                }
-            }
-            if raw(container(a)) == raw(container(b)) && loose.is_empty() {
+            if raw(container(a)) == raw(container(b)) {
                 continue;
             }
             update_data(&mut changes, c, a, b);
             for name in ["visible", "collapsed", "source", "target", "parent"] {
-                if name == "parent" && stays.contains_key(k) {
-                    continue;
-                }
                 if a.attribute(name) != b.attribute(name) {
                     let v = b.attribute(name).map(|v| {
                         if matches!(name, "visible" | "collapsed") {
@@ -877,15 +757,8 @@ impl Source {
             }
             update_style(&mut changes, c, a, b);
             let reparented = a.attribute("parent") != b.attribute("parent");
-            let offset = if let Some(&outer) = stays.get(k) {
-                let ((x, y), (dx, dy)) = (skipped(c)?, skipped(outer)?);
-                (x + dx, y + dy)
-            } else if reparented {
-                (0., 0.)
-            } else {
-                skipped(c)?
-            };
-            update_geometry(&mut changes, c, a, b, offset, reparented, &loose)?;
+            let offset = if reparented { (0., 0.) } else { skipped(c)? };
+            update_geometry(&mut changes, c, a, b, offset, reparented)?;
         }
         let mut added = String::new();
         for cell in pending {

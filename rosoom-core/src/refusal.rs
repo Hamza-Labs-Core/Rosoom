@@ -22,6 +22,10 @@ pub enum Refusal {
     SameId,
     /// A connector to a shape that is not there, or to no place at all.
     NoEnd,
+    /// A connector to a group whose size is not in the file.
+    BareEnd,
+    /// The label of such a group, where an edit could lose it.
+    BareLabel,
     LongStyle,
     /// A size of letters or lines that the editor has not, or a long label.
     Unusual,
@@ -32,7 +36,7 @@ pub enum Refusal {
 
 impl Refusal {
     /// Every one, for the tests of those who show them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::Hidden,
         Self::OnConnector,
         Self::Relative,
@@ -42,6 +46,8 @@ impl Refusal {
         Self::LayerName,
         Self::SameId,
         Self::NoEnd,
+        Self::BareEnd,
+        Self::BareLabel,
         Self::LongStyle,
         Self::Unusual,
         Self::Large,
@@ -99,6 +105,14 @@ impl Refusal {
             Self::NoEnd => (
                 "One end of a connector is missing.",
                 "فيه موصل ينقصه أحد طرفيه.",
+            ),
+            Self::BareEnd => (
+                "A connector ends at a group that has no size of its own.",
+                "فيه موصل ينتهي عند مجموعة ليس لها مقاس خاص بها.",
+            ),
+            Self::BareLabel => (
+                "A group with a label has no size of its own, so an edit could lose the label.",
+                "فيه مجموعة لها تسمية وليس لها مقاس خاص بها، وقد يضيّع التحرير تسميتها.",
             ),
             Self::LongStyle => (
                 "The style of a shape is too long.",

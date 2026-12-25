@@ -3,7 +3,7 @@
 //! open for editing, and why another file is not is said in two languages.
 use rosoom_core::{
     Align, Anchor, Box2, Fill, Item, Page, Transform,
-    edit::{DiagramNode, DiagramSession, Lettering, Motion, Port, Retype, Terminal},
+    edit::{DiagramNode, DiagramSession, Lettering, Motion, Port, Retype},
     refusal::Refusal,
     write::write_drawio,
 };
@@ -478,118 +478,6 @@ fn a_group_with_nothing_to_see_is_removed_when_it_is_ungrouped() {
     }
 }
 
-/// A connector from a shape to a group without a size, which is in another
-/// group, or the other way round.
-fn to_bare(start: bool) -> String {
-    let (from, to) = if start { ("g", "o") } else { ("o", "g") };
-    [
-        cell("out", "1", "Out", "group;", [100, 100, 300, 200]),
-        r#"<mxCell id="g" value="Bare" style="group;transparentBounds=1;" vertex="1" parent="out"><mxGeometry as="geometry"/></mxCell>"#.into(),
-        cell("a", "g", "A", BOX, [30, 40, 60, 20]),
-        cell("o", "1", "O", BOX, [500, 140, 60, 20]),
-        format!(
-            r#"<mxCell id="l" style="html=0;endArrow=none;" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
-        ),
-    ]
-    .concat()
-}
-
-/// The editor shows the same after a save. The viewer also shows the label of
-/// the group without a size.
-fn settled(s: &DiagramSession) -> String {
-    let xml = saved(s);
-    assert_eq!(edited(&open(&xml)), edited(s), "{xml}");
-    xml
-}
-
-#[test]
-fn an_end_at_a_group_without_a_size_goes_where_it_is_put() {
-    for start in [true, false] {
-        let names = if start {
-            r#"source="g""#
-        } else {
-            r#"target="g""#
-        };
-        let mut s = open(&file(&to_bare(start)));
-        let first = saved(&s);
-        assert!(first.contains(names));
-        let line = s.pages()[0].edges[0].id;
-        let end = |s: &DiagramSession| {
-            let page = &s.pages()[0];
-            let way = page.outline(&page.edges[0]);
-            if start { way[0] } else { *way.last().unwrap() }
-        };
-        let near = |a: (f32, f32), b: (f32, f32)| {
-            assert!(
-                (a.0 - b.0).abs() < 0.1 && (a.1 - b.1).abs() < 0.1,
-                "{a:?} {b:?}"
-            );
-        };
-        let before = end(&s);
-        near(before, (190., 150.));
-        let undone = |s: &mut DiagramSession| {
-            while s.undo() {}
-            assert_eq!(saved(s), first);
-        };
-
-        // To an empty place.
-        let empty = (300., 320.);
-        s.set_terminal(0, line, start, Terminal::Point(empty.0, empty.1))
-            .unwrap();
-        let xml = settled(&s);
-        assert!(!xml.contains(names), "{xml}");
-        near(end(&open(&xml)), empty);
-        undone(&mut s);
-
-        // The outer group is deleted, and all in it.
-        s.remove_selection(0, &[node(&s, "Out").id]).unwrap();
-        let xml = settled(&s);
-        assert!(!xml.contains(r#"id="g""#) && !xml.contains(names), "{xml}");
-        near(end(&open(&xml)), before);
-        undone(&mut s);
-
-        // Only what is in the inner one.
-        s.remove_selection(0, &[node(&s, "A").id]).unwrap();
-        let xml = settled(&s);
-        assert!(!xml.contains(names), "{xml}");
-        near(end(&open(&xml)), before);
-        undone(&mut s);
-
-        // Taken apart, the inner group and its label are still there.
-        let a = bounds(&s, "A");
-        s.ungroup_selection(0, &[node(&s, "Out").id]).unwrap();
-        let xml = settled(&s);
-        assert!(xml.contains(names) && !xml.contains(r#"id="out""#), "{xml}");
-        assert!(xml.contains(r#"value="Bare""#), "{xml}");
-        let again = open(&xml);
-        assert!(again.pages()[0].hides_a_label());
-        assert_eq!(bounds(&again, "A"), a);
-        near(end(&again), before);
-        undone(&mut s);
-
-        // It goes along with the shape, or the shape moves alone.
-        s.move_node(0, node(&s, "A").id, 0., 30.).unwrap();
-        assert!(settled(&s).contains(names));
-        s.move_edge(0, line, 0., 30.).unwrap();
-        assert!(settled(&s).contains(names));
-        undone(&mut s);
-
-        // A copy has a free end in the same place.
-        let o = node(&s, "O").id;
-        let copied = s.pages()[0].clipboard_xml(&[o], [line]).unwrap();
-        assert!(!copied.contains(names), "{copied}");
-        near(end(&open(&copied)), before);
-        s.duplicate_selection(0, 0, &[o], [line], (0., 100.))
-            .unwrap();
-        let xml = settled(&s);
-        assert_eq!(xml.matches(names).count(), 1, "{xml}");
-        let again = open(&xml);
-        assert_eq!(again.pages()[0].edges.len(), 2);
-        near(end(&again), before);
-        undone(&mut s);
-    }
-}
-
 #[test]
 fn a_named_group_in_another_is_edited_and_deleted() {
     let cells = [
@@ -626,37 +514,210 @@ fn a_named_group_in_another_is_edited_and_deleted() {
     assert_eq!(saved(&s), first);
 }
 
+/// A group without a size, with this label.
+fn bare(id: &str, parent: &str, label: &str) -> String {
+    format!(
+        r#"<mxCell id="{id}" value="{label}" style="group;transparentBounds=1;" vertex="1" parent="{parent}"><mxGeometry as="geometry"/></mxCell>"#
+    )
+}
+
+fn joined(id: &str, from: &str, to: &str) -> String {
+    format!(
+        r#"<mxCell id="{id}" value="{id}" style="html=0;endArrow=none;" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
+    )
+}
+
 #[test]
-fn a_connector_to_a_group_without_a_size_is_kept() {
-    let bare = |label: &str| {
-        format!(
-            r#"<mxCell id="g" value="{label}" style="group;transparentBounds=1;" vertex="1" parent="1"><mxGeometry as="geometry"/></mxCell>"#
-        )
+fn a_group_without_a_size_is_not_edited_where_something_could_be_lost() {
+    let why = |cells: &[String]| {
+        let error = DiagramSession::from_drawio(file(&cells.concat()).as_bytes()).err();
+        error.map(|e| Refusal::of(&e).unwrap_or_else(|| panic!("{e:#}")))
     };
-    let line = r#"<mxCell id="l" style="html=0;endArrow=none;" edge="1" parent="1" source="o" target="g"><mxGeometry relative="1" as="geometry"/></mxCell>"#;
-    let o = cell("o", "1", "O", BOX, [400, 40, 60, 20]);
-    let inside = cell("a", "g", "A", BOX, [30, 40, 60, 20]);
-    for (cells, end) in [
-        // It ends at the side of the shape in the group.
-        (bare("Bare") + &inside + &o + line, (90., 50.)),
-        // One with nothing in it.
-        (bare("") + &o + line, (0., 0.)),
-    ] {
-        let mut s = open(&file(&cells));
-        let page = &s.pages()[0];
-        assert_eq!(page.hides_a_label(), cells.contains("Bare"));
-        let (x, y) = *page.outline(&page.edges[0]).last().unwrap();
-        assert!(
-            (x - end.0).abs() < 0.1 && (y - end.1).abs() < 0.1,
-            "{x} {y}"
-        );
-        s.move_node(0, node(&s, "O").id, 0., 40.).unwrap();
-        let xml = saved(&s);
-        assert!(xml.contains(line), "{xml}");
-        assert_eq!(open(&xml).pages()[0].edges.len(), 1);
+    let shape = |id: &str, parent: &str| cell(id, parent, id, BOX, [30, 40, 60, 20]);
+    let sized = |id: &str, parent: &str| cell(id, parent, "", "group;", [100, 100, 300, 200]);
+    let (a, o) = (shape("a", "g"), shape("o", "1"));
+    for label in ["Bare", ""] {
+        let g = bare("g", "1", label);
+        for (from, to) in [("o", "g"), ("g", "o")] {
+            let cells = [g.clone(), a.clone(), o.clone(), joined("l", from, to)];
+            assert_eq!(why(&cells), Some(Refusal::BareEnd), "{label} {from}");
+        }
+        // A connector to what is in it is no reason.
+        let cells = [g.clone(), a.clone(), o.clone(), joined("l", "o", "a")];
+        assert_eq!(why(&cells), None);
+        // In a group with a size or without one, or in a shape, or around one.
+        let refused = (!label.is_empty()).then_some(Refusal::BareLabel);
+        let inner = bare("g", "out", label);
+        for outer in [sized("out", "1"), bare("out", "1", ""), shape("out", "1")] {
+            assert_eq!(why(&[outer, inner.clone(), a.clone()]), refused);
+        }
+        for inner in [sized("in", "g"), bare("in", "g", "")] {
+            assert_eq!(why(&[g.clone(), inner, shape("a", "in")]), refused);
+        }
     }
+    // Pasting would leave the label out, so it is refused too.
+    let source = open(&file(&(bare("g", "1", "Bare") + &a)));
+    assert!(source.pages()[0].hides_a_label());
+    let mut s = DiagramSession::new_blank(850., 500.).unwrap();
+    let error = s.paste_page(0, 0, &source.pages()[0], 0., 0.).unwrap_err();
+    assert_eq!(Refusal::of(&error), Some(Refusal::BareLabel));
+    assert!(s.pages()[0].nodes.is_empty());
     // A label that is shown is not said to be hidden.
     assert!(!open(&drawing()).pages()[0].hides_a_label());
+}
+
+/// A shape or a group: its label, that of its group, whether it is one, and
+/// where it is.
+type Part = (String, String, bool, [f32; 5]);
+
+/// All shapes and groups, and what every connector joins.
+fn parts(s: &DiagramSession) -> (Vec<Part>, Vec<[String; 3]>) {
+    let page = &s.pages()[0];
+    let name = |id: Option<u64>| {
+        let n = id.map(|id| {
+            page.nodes
+                .iter()
+                .find(|n| n.id == id)
+                .expect("a lost shape")
+        });
+        n.map_or("nothing".to_owned(), |n| n.label.clone())
+    };
+    let nodes = page.nodes.iter().map(|n| {
+        let b = n.bounds;
+        let place = [b.x, b.y, b.w, b.h, n.rotation_deg];
+        (n.label.clone(), name(n.group_id), n.group, place)
+    });
+    let mut lines: Vec<_> = page
+        .edges
+        .iter()
+        .map(|e| {
+            let ends = [e.from_node, e.to_node].map(|end| name(end.map(|(id, _)| id)));
+            let [from, to] = ends;
+            [e.label.clone(), from, to]
+        })
+        .collect();
+    lines.sort();
+    (nodes.collect(), lines)
+}
+
+/// Nothing is missing, new or somewhere else.
+fn same(a: &DiagramSession, b: &DiagramSession, when: &str) {
+    let ((a, lines), (mut b, others)) = (parts(a), parts(b));
+    assert_eq!(lines, others, "{when}");
+    for part in &a {
+        let found = b.iter().position(|other| {
+            let near = |(x, y): (&f32, &f32)| {
+                let away = (x - y).abs();
+                // A whole turn is no turn.
+                away < 0.1 || (away - 360.).abs() < 0.1
+            };
+            (&part.0, &part.1, part.2) == (&other.0, &other.1, other.2)
+                && part.3.iter().zip(&other.3).all(near)
+        });
+        let found = found.unwrap_or_else(|| panic!("{when}: {part:?} is not in {b:?}"));
+        b.remove(found);
+    }
+    assert!(b.is_empty(), "{when}: new {b:?}");
+}
+
+#[test]
+fn no_edit_of_groups_loses_anything_in_the_file() {
+    let shape =
+        |id: &str, parent: &str, [x, y]: [i32; 2]| cell(id, parent, id, BOX, [x, y, 60, 30]);
+    let xml = file(
+        &[
+            // Groups with a size in each other, and some without one.
+            cell("Outer", "1", "Outer", TEAM, [40, 40, 400, 300]),
+            cell("Inner", "Outer", "Inner", TURNED, [20, 20, 200, 100]),
+            shape("A", "Inner", [10, 10]),
+            shape("B", "Inner", [100, 40]),
+            bare("h", "Outer", ""),
+            shape("C", "h", [240, 40]),
+            bare("k", "h", ""),
+            shape("D", "k", [240, 140]),
+            // One with a label of its own that is not shown.
+            bare("g", "1", "Bare"),
+            shape("E", "g", [500, 60]),
+            shape("F", "g", [500, 160]),
+            shape("O", "1", [640, 100]),
+            joined("one", "A", "D"),
+            joined("two", "O", "Inner"),
+            joined("three", "O", "E"),
+        ]
+        .concat(),
+    );
+    let labels = |s: &DiagramSession| {
+        let mut labels: Vec<_> = s.pages()[0].nodes.iter().map(|n| n.label.clone()).collect();
+        labels.sort();
+        labels
+    };
+    for start in 1..=12_u32 {
+        let mut dice = start.wrapping_mul(0x9e37_79b9) | 1;
+        let mut roll = |sides: usize| {
+            dice ^= dice << 13;
+            dice ^= dice >> 17;
+            dice ^= dice << 5;
+            dice as usize % sides
+        };
+        let mut s = open(&xml);
+        for step in 0..30 {
+            let ids: Vec<u64> = s.pages()[0].nodes.iter().map(|n| n.id).collect();
+            let mut chosen = vec![ids[roll(ids.len())]];
+            let other = ids[roll(ids.len())];
+            if roll(2) == 0 && other != chosen[0] {
+                chosen.push(other);
+            }
+            let before = s.clone();
+            let what = roll(9);
+            // One that is not possible, such as grouping what is in two
+            // groups, is refused and changes nothing.
+            let done = match what {
+                0 | 1 => s.group_selection(0, &chosen).map(|_| ()),
+                2 | 3 => s.ungroup_selection(0, &chosen).map(|_| ()),
+                4 if ids.len() > 8 => s.remove_selection(0, &chosen),
+                4 | 5 if ids.len() < 30 => s
+                    .duplicate_selection(0, 0, &chosen, None, (15., 10.))
+                    .map(|_| ()),
+                6 => s.move_selection(0, &chosen, 20., -10.),
+                7 => s.stir_nodes(0, &chosen, Motion::FlipAcross).map(|_| ()),
+                _ => s.stir_nodes(0, &chosen, Motion::TurnRight).map(|_| ()),
+            };
+            let when = format!("run {start}, step {step}, action {what} {done:?}");
+            let (was, now) = (labels(&before), labels(&s));
+            let changed = parts(&before) != parts(&s);
+            if done.is_err() {
+                same(&before, &s, &when);
+            } else if what >= 6 {
+                assert_eq!(was, now, "{when}");
+                assert_eq!(parts(&before).1, parts(&s).1, "{when}");
+            } else if what == 2 || what == 3 {
+                // Only groups go. Every shape is where it was.
+                let shapes = |s: &DiagramSession| {
+                    let nodes = s.pages()[0].nodes.iter().filter(|n| !n.group);
+                    nodes.map(|n| (n.id, n.bounds)).collect::<Vec<_>>()
+                };
+                assert_eq!(shapes(&before), shapes(&s), "{when}");
+                assert_eq!(parts(&before).1, parts(&s).1, "{when}");
+            }
+            let xml = saved(&s);
+            assert!(xml.contains(r#"value="Bare""#), "{when}: {xml}");
+            let again = open(&xml);
+            same(&s, &again, &when);
+            assert!(again.pages()[0].hides_a_label(), "{when}");
+            match roll(4) {
+                0 if done.is_ok() && s.undo() => {
+                    // A turn that changes nothing is no step of its own.
+                    if changed {
+                        same(&before, &s, &format!("{when}, undone"));
+                    }
+                    let xml = saved(&s);
+                    same(&s, &open(&xml), &format!("{when}, undone"));
+                }
+                1 => s = again,
+                _ => {}
+            }
+        }
+    }
 }
 
 #[test]
@@ -771,6 +832,11 @@ fn a_file_that_is_refused_says_why() {
         ),
         (Refusal::SameId, shape("a", "1", "") + &shape("a", "1", "")),
         (Refusal::NoEnd, line(r#" source="gone""#)),
+        (Refusal::BareEnd, bare("bare", "1", "") + &line(r#" source="bare""#)),
+        (
+            Refusal::BareLabel,
+            shape("out", "1", "group;") + &bare("bare", "out", "Team"),
+        ),
         (
             Refusal::LongStyle,
             shape("a", "1", &format!("myKey={};", "x".repeat(5000))),

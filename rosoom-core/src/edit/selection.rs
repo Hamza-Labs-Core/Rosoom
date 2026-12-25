@@ -237,6 +237,8 @@ impl DiagramSession {
         dx: f32,
         dy: f32,
     ) -> Result<Vec<u64>> {
+        // It is not among the nodes, so it would be left out.
+        ensure!(!source.hides_a_label(), Refusal::BareLabel);
         let ids = self.paste_cells(
             page,
             layer,
@@ -482,7 +484,7 @@ impl DiagramSession {
             .map(|n| (n.id, n.group_id))
             .collect();
         // One that is seen without its shapes stays, as in draw.io.
-        let kept: Vec<u64> = p
+        let mut kept: Vec<u64> = p
             .origin
             .styles_of(|id| groups.contains_key(&id))
             .into_iter()
@@ -506,19 +508,28 @@ impl DiagramSession {
         let p = &mut self.pages[page];
         p.nodes
             .retain(|n| !groups.contains_key(&n.id) || kept.contains(&n.id));
+        // Several around each other can be taken apart at once.
+        let above = |group: u64| {
+            let mut parent = *groups.get(&group)?;
+            while let Some(&next) = parent.and_then(|id| groups.get(&id)) {
+                parent = next;
+            }
+            Some(parent)
+        };
         let mut children = Vec::new();
         for n in &mut p.nodes {
-            if let Some(&parent) = n.group_id.and_then(|i| groups.get(&i)) {
+            if let Some(parent) = n.group_id.and_then(above) {
                 n.group_id = parent;
                 n.local_position = None;
                 children.push(n.id);
             }
         }
         for e in &mut p.edges {
-            if let Some(&parent) = e.group_id.and_then(|i| groups.get(&i)) {
+            if let Some(parent) = e.group_id.and_then(above) {
                 e.reparent_selection(parent);
             }
         }
+        kept.retain(|id| !children.contains(id));
         children.extend(kept);
         Ok(children)
     }

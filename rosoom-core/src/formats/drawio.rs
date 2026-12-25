@@ -2527,7 +2527,9 @@ fn editable_groups(
             bail!(Refusal::Nested)
         };
         let mut ids = HashMap::new();
-        // Groups without a size. They stay in the file, out of the editor.
+        let mut groups = Vec::new();
+        // Those with a label but no size. They stay in the file, out of the
+        // editor.
         let mut bare: std::collections::HashSet<&str> = Default::default();
         let mut captions: HashMap<&str, Vec<(Node, crate::edit::EdgeLabel)>> = HashMap::new();
         let parents: std::collections::HashSet<&str> =
@@ -2582,6 +2584,7 @@ fn editable_groups(
             // A group that is left out can't hide or lock what is in it.
             let plain = state == CellState::default();
             if key == "group" {
+                groups.push(c);
                 let geom = c
                     .children()
                     .find(|n| tag(*n) == "mxGeometry")
@@ -2595,7 +2598,7 @@ fn editable_groups(
                 {
                     ensure!(plain, Refusal::Sizeless);
                     simplified = true;
-                    bare.extend(cell_id(c));
+                    bare.extend(cell_id(c).filter(|_| is_named_group(c)));
                     continue;
                 }
             }
@@ -2650,7 +2653,7 @@ fn editable_groups(
                 Ok(b) => b,
                 Err(_) if group && plain => {
                     simplified = true;
-                    bare.extend(cell_id(c));
+                    bare.extend(cell_id(c).filter(|_| is_named_group(c)));
                     continue;
                 }
                 Err(err) => return Err(err),
@@ -2661,7 +2664,7 @@ fn editable_groups(
             if group && crate::edit::validate_box(b).is_err() {
                 ensure!(plain, Refusal::Sizeless);
                 simplified = true;
-                bare.extend(cell_id(c));
+                bare.extend(cell_id(c).filter(|_| is_named_group(c)));
                 continue;
             }
             ensure!(
@@ -2827,32 +2830,21 @@ fn editable_groups(
                 node.group_id = editable_parent(c);
             }
         }
-        // As draw.io shows them: around what is in them.
-        let mut around: HashMap<&str, Box2> = HashMap::new();
-        if !bare.is_empty() {
-            for (id, &(_, b)) in &ids {
-                let above = |id: &str| indexed.get(id).and_then(|c| field(*c, "parent"));
-                for holder in std::iter::successors(above(id), |id| above(id)).take(64) {
-                    if bare.contains(holder) {
-                        let all = around.entry(holder).or_insert(b);
-                        let (x, y) = (all.x.min(b.x), all.y.min(b.y));
-                        let right = (all.x + all.w).max(b.x + b.w);
-                        let bottom = (all.y + all.h).max(b.y + b.h);
-                        *all = Box2::new(x, y, right - x, bottom - y);
-                    }
-                }
-            }
-            for &id in &bare {
-                if !around.contains_key(id) {
-                    let group = indexed[id];
-                    let (mut x, mut y, _) = parent_offset(group)?;
-                    if let Some(g) = group.children().find(|n| tag(*n) == "mxGeometry") {
-                        x += val(g, "x", 0.).unwrap_or(0.);
-                        y += val(g, "y", 0.).unwrap_or(0.);
-                    }
-                    around.insert(id, Box2::new(x, y, 0., 0.));
-                }
-            }
+        // Its label would be left behind when the groups around it or in it are
+        // taken apart or moved.
+        for group in groups {
+            let above = |c: Node| {
+                let parent = *indexed.get(field(c, "parent")?)?;
+                (field(parent, "vertex") == Some("1")).then_some(parent)
+            };
+            let mut around = std::iter::successors(above(group), |c| above(*c)).take(64);
+            // Without an ID it is never in the editor.
+            let named =
+                |c: Node| cell_id(c).map_or_else(|| is_named_group(c), |id| bare.contains(id));
+            ensure!(
+                !(named(group) && above(group).is_some()) && !around.any(named),
+                Refusal::BareLabel
+            );
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
             let st = edge_style(field(c, "style").unwrap_or_default());
@@ -2914,42 +2906,15 @@ fn editable_groups(
                 );
                 Ok((x, y))
             };
-            // An end at a group without a size is drawn at the side of what is
-            // in the group. The file still says which group it is.
-            let beside = |key: &str, b: Box2| -> Result<(f32, f32)> {
-                let (other, terminal) = match key {
-                    "source" => ("target", "targetPoint"),
-                    _ => ("source", "sourcePoint"),
-                };
-                let mut bends = c
-                    .descendants()
-                    .filter(|n| tag(*n) == "mxPoint" && field(*n, "as").is_none());
-                let bend = if key == "source" {
-                    bends.next()
-                } else {
-                    bends.next_back()
-                };
-                let shape = field(c, other).and_then(|id| {
-                    let shape = ids.get(id).map(|(_, b)| b);
-                    shape.or_else(|| around.get(id))
-                });
-                let free = || c.descendants().find(|n| field(*n, "as") == Some(terminal));
-                let (mx, my) = b.center();
-                let (tx, ty) = match (bend, shape) {
-                    (Some(bend), _) => point(bend)?,
-                    (None, Some(shape)) => shape.center(),
-                    (None, None) => free().map_or(Ok((mx, my)), point)?,
-                };
-                let (dx, dy) = (tx - mx, ty - my);
-                let part = |half: f32, way: f32| if way == 0. { 1. } else { half / way.abs() };
-                let share = part(b.w / 2., dx).min(part(b.h / 2., dy)).min(1.);
-                Ok((mx + dx * share, my + dy * share))
-            };
             let endpoint = |key: &str, terminal: &str, x: &str, y: &str| -> Result<_> {
-                if let Some(&b) = field(c, key).and_then(|id| around.get(id)) {
-                    Ok((None, Some(beside(key, b)?)))
-                } else if let Some(id) = field(c, key) {
-                    let &(node, b) = ids.get(id).context(Refusal::NoEnd)?;
+                if let Some(id) = field(c, key) {
+                    let &(node, b) = ids.get(id).with_context(|| {
+                        let raw = indexed.get(id).and_then(|end| field(*end, "style"));
+                        match raw.map(crate::shapes::key) {
+                            Some("group") => Refusal::BareEnd,
+                            _ => Refusal::NoEnd,
+                        }
+                    })?;
                     let port = if let (Some(rx), Some(ry)) = (st.get(x), st.get(y)) {
                         match (num(rx)?, num(ry)?) {
                             (0.5, 0.) => Port::North,
