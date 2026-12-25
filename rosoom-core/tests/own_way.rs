@@ -333,3 +333,146 @@ fn a_curve_in_a_group_is_still_automatic() {
     assert!(edge(&loose).waypoints.is_empty());
     assert_same(&loose, &again, "ungrouped");
 }
+
+/// Two shapes and a curve between these sides of them, made here and saved.
+fn made(from: Port, to: Port) -> String {
+    let mut s = DiagramSession::new_blank(1000., 800.).unwrap();
+    let [a, b] = [(100., 20.), (420., 220.)].map(|(x, y)| {
+        s.add_node(0, NodeKind::Rectangle, Box2::new(x, y, 120., 80.), "")
+            .unwrap()
+    });
+    let (from, to) = (Terminal::Node(a, from), Terminal::Node(b, to));
+    s.connect(0, 0, from, to, RouteKind::Curved, "").unwrap();
+    write_drawio(&s).unwrap()
+}
+
+/// The same file as a version without the mark wrote it.
+fn unmarked(xml: &str) -> String {
+    let (start, rest) = xml.split_once("rosoomCurve=").unwrap();
+    format!("{start}{}", rest.split_once(';').unwrap().1)
+}
+
+fn array([a, b]: [Point; 2]) -> String {
+    format!(
+        r#"<Array as="points"><mxPoint x="{}" y="{}"/><mxPoint x="{}" y="{}"/></Array>"#,
+        a.0, a.1, b.0, b.1
+    )
+}
+
+/// Points in the middle, from side to side and from bottom to bottom. An
+/// earlier version wrote its own points there.
+const HALFWAY: [(Port, Port, [Point; 2]); 2] = [
+    (Port::East, Port::West, [(320., 60.), (320., 260.)]),
+    (Port::South, Port::South, [(160., 200.), (480., 200.)]),
+];
+
+#[test]
+fn points_that_somebody_put_halfway_are_kept() {
+    for (from, to, halfway) in HALFWAY {
+        let made = made(from, to);
+        // Also in a line that is not Rosoom's own.
+        for xml in [made.replace("rosoomAutoCurve=1;", ""), made] {
+            assert!(edge(&open(&xml)).waypoints.is_empty(), "{from:?}");
+            let xml = with_points(&xml, &array(halfway));
+            assert_eq!(edge(&open(&xml)).waypoints, halfway, "{from:?}");
+            assert_ne!(viewed(&xml), viewed(&with_points(&xml, "")), "{from:?}");
+        }
+    }
+}
+
+#[test]
+fn an_older_file_of_our_own_is_read_as_before() {
+    for (from, to, halfway) in HALFWAY {
+        let xml = unmarked(&made(from, to));
+        for xml in [with_points(&xml, &array(halfway)), xml] {
+            let mut s = open(&xml);
+            assert!(edge(&s).waypoints.is_empty(), "{from:?}");
+            assert_eq!(viewed(&xml), viewed(&with_points(&xml, "")), "{from:?}");
+            assert_eq!(write_drawio(&s).unwrap(), xml, "{from:?}");
+            // Changed, it gets the mark.
+            let b = s.pages()[0].nodes[1].id;
+            s.move_node(0, b, 40., 30.).unwrap();
+            let xml = write_drawio(&s).unwrap();
+            assert!(xml.contains("rosoomCurve="), "{from:?}");
+            assert_same(&open(&xml), &s, &format!("{from:?}"));
+        }
+    }
+}
+
+/// Move the first of the two points by this much, as draw.io does.
+fn one_moved(xml: &str, by: f32) -> String {
+    let (start, points) = xml.split_once(r#"<Array as="points">"#).unwrap();
+    let (space, point) = points.split_once(r#"<mxPoint x=""#).unwrap();
+    let (x, rest) = point.split_once('"').unwrap();
+    let x = x.parse::<f32>().unwrap() + by;
+    format!(r#"{start}<Array as="points">{space}<mxPoint x="{x}"{rest}"#)
+}
+
+#[test]
+fn one_point_that_was_moved_keeps_both() {
+    for ends in ENDS {
+        for by in [-3., 40.] {
+            let xml = one_moved(&saved(ends), by);
+            let mut s = open(&xml);
+            let theirs = edge(&s).waypoints.clone();
+            assert_eq!(theirs.len(), 2, "{ends:?}");
+            assert_ne!(viewed(&xml), viewed(&with_points(&xml, "")), "{ends:?}");
+            // Bent on here, the old mark goes.
+            let e = edge(&s).id;
+            let to = (theirs[0].0, theirs[0].1 + 80.);
+            assert!(s.bend(0, e, Grip::Bend(0), to, 0., false).unwrap());
+            let xml = write_drawio(&s).unwrap();
+            assert!(!xml.contains("rosoomCurve"), "{ends:?}: {xml}");
+            assert_same(&open(&xml), &s, &format!("{ends:?}"));
+        }
+    }
+}
+
+#[test]
+fn a_flipped_curve_is_still_automatic() {
+    let own = made(Port::East, Port::North);
+    for xml in ENDS.map(saved).into_iter().chain([own]) {
+        let mut s = open(&xml);
+        let e = edge(&s).id;
+        s.reverse_edge(0, e).unwrap();
+        let xml = write_drawio(&s).unwrap();
+        let again = open(&xml);
+        assert!(edge(&again).waypoints.is_empty(), "{xml}");
+        assert_same(&again, &s, &xml);
+        assert_eq!(viewed(&xml), viewed(&with_points(&xml, "")));
+    }
+}
+
+#[test]
+fn the_mark_and_its_points_are_written_together() {
+    let shape = |id: &str, parent: &str, [x, y, w, h]: [i32; 4]| {
+        format!(
+            r#"<mxCell id="{id}" style="html=1;container={};" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#,
+            i32::from(id == "g")
+        )
+    };
+    let style = "curved=1;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;";
+    let xml = format!(
+        r#"<mxfile><diagram id="p" name="P"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{}{}{}{}</root></mxGraphModel></diagram></mxfile>"#,
+        shape("g", "1", [40, 40, 600, 400]),
+        shape("a", "g", [10, 20, 80, 40]),
+        shape("b", "g", [200, 20, 80, 40]),
+        line(style, "").replace(r#"parent="1""#, r#"parent="g""#),
+    );
+    let mut s = open(&xml);
+    let a = s.pages()[0].nodes[1].id;
+    s.move_node(0, a, 30., 140.).unwrap();
+    let xml = write_drawio(&s).unwrap();
+    // draw.io moves a shape and leaves the points. The curve follows here.
+    let moved = xml.replace(r#"x="200" y="20""#, r#"x="300" y="90""#);
+    assert_ne!(moved, xml);
+    let mut s = open(&moved);
+    assert!(edge(&s).waypoints.is_empty());
+    // Nothing changes inside the group when it moves, but the mark does.
+    let g = s.pages()[0].nodes[0].id;
+    s.move_node(0, g, 50., 60.).unwrap();
+    let xml = write_drawio(&s).unwrap();
+    let again = open(&xml);
+    assert!(edge(&again).waypoints.is_empty(), "{xml}");
+    assert_same(&again, &s, "group moved");
+}

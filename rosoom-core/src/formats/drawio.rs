@@ -1855,10 +1855,11 @@ fn model(
             // Rosoom's own two points for a curve, if they are still there.
             let met = [0, 1].map(|i| meet(&[], i, None));
             let ways = met.map(|end| (end.1, end.2));
-            if crate::edit::is_route(mark, &waypoints)
-                || crate::edit::own_curve(&waypoints, met[0].0, met[1].0, ways)
-            {
+            if crate::edit::own_curve(Some(mark), &waypoints, met[0].0, met[1].0, ways) {
                 waypoints.clear();
+            } else {
+                // Bent by hand.
+                is_auto_curve = false;
             }
         }
         if right_angled && waypoints.is_empty() && !own && !one && st.get("curved") != Some(&"1") {
@@ -1911,7 +1912,7 @@ fn model(
         }
         if is_auto_curve && !waypoints.is_empty() {
             let ways = met.map(|end| (end.1, end.2));
-            if !crate::edit::own_curve(&waypoints, met[0].0, met[1].0, ways) {
+            if !crate::edit::own_curve(None, &waypoints, met[0].0, met[1].0, ways) {
                 // Bent by hand.
                 is_auto_curve = false;
                 met = [0, 1].map(|i| meet(&waypoints, i, None));
@@ -3078,7 +3079,7 @@ fn editable_groups(
                 },
                 data: crate::placeholders::data(c),
             };
-            let mark = st.get(crate::edit::CURVE_MARK);
+            let mark = st.get(crate::edit::CURVE_MARK).copied();
             if (is_sleek || mark.is_some()) && edge.curved && edge.waypoints.len() == 2 {
                 // Rosoom wrote these two points for a curve it shapes itself,
                 // unless another program has moved them since.
@@ -3089,8 +3090,7 @@ fn editable_groups(
                 if let (Some(a), Some(b)) = (
                     met[0].map(|e| e.at).or(free.from_point),
                     met[1].map(|e| e.at).or(free.to_point),
-                ) && (mark.is_some_and(|mark| crate::edit::is_route(mark, &edge.waypoints))
-                    || crate::edit::own_curve(&edge.waypoints, a, b, ways))
+                ) && crate::edit::own_curve(mark, &edge.waypoints, a, b, ways)
                 {
                     edge = free;
                 }
