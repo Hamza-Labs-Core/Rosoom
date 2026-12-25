@@ -4,8 +4,9 @@ use super::*;
 use std::time::Duration;
 
 /// A longer time without a move starts a new step. It is longer than any
-/// system waits before a key that is held down repeats for the first time.
-const PAUSE: Duration = Duration::from_secs(2);
+/// system waits before a key that is held down repeats: up to two seconds,
+/// also between repeats with the filter keys of Windows.
+const PAUSE: Duration = Duration::from_secs(3);
 
 /// An arrow key, and what it moves.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,5 +137,84 @@ impl DiagramSession {
         }
         self.history_bytes = self.history_bytes.saturating_sub(was).saturating_add(now);
         self.trim_history();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shape, and a frame painted after it with this much markup.
+    fn into_a_frame(markup: usize) -> (DiagramSession, u64) {
+        let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" style="html=0;" vertex="1" parent="1"><mxGeometry x="20" y="200" width="60" height="40" as="geometry"/></mxCell><mxCell id="f" value="Frame" style="swimlane;startSize=20;" vertex="1" parent="1"><mxGeometry x="200" y="100" width="400" height="300" as="geometry"/></mxCell></root></mxGraphModel>"#;
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        s.pages[0].nodes[1].html_label = Some("x".repeat(markup).into());
+        let a = s.pages[0].nodes[0].id;
+        (s, a)
+    }
+
+    fn hold(s: &mut DiagramSession, id: u64) {
+        for i in 0..60u64 {
+            let held = Held {
+                way: (1, 0),
+                page: 0,
+                cells: vec![Cell::Shape(id)],
+            };
+            s.press(held, i > 0, Duration::from_millis(33 * i));
+            s.move_node(0, id, 5., 0.).unwrap();
+            s.pressed();
+        }
+    }
+
+    fn assert_counted(s: &DiagramSession) {
+        let steps = s.undo_stack.iter().chain(&s.redo_stack);
+        assert_eq!(
+            s.history_bytes,
+            steps.map(|e| e.approx_bytes).sum::<usize>()
+        );
+        assert!(s.history_bytes <= MAX_HISTORY_BYTES);
+    }
+
+    #[test]
+    fn whole_pages_push_older_steps_out_and_not_their_own() {
+        // Two copies of the pages are too much, one is not.
+        let (mut s, a) = into_a_frame(MAX_HISTORY_BYTES * 5 / 8);
+        s.checkpoint();
+        let before = s.clone();
+        hold(&mut s, a);
+        assert!(matches!(
+            s.undo_stack.back().unwrap().change,
+            Change::Pages(_)
+        ));
+        assert_eq!(s.undo_stack.len(), 1);
+        assert_counted(&s);
+        let after = s.pages.clone();
+        assert!(s.undo());
+        assert!(s.pages == before.pages);
+        assert_counted(&s);
+        assert!(s.redo());
+        assert!(s.pages == after);
+        assert_counted(&s);
+    }
+
+    #[test]
+    fn pages_too_large_for_the_history_leave_a_sound_one() {
+        let (mut s, a) = into_a_frame(MAX_HISTORY_BYTES + 1);
+        s.move_node(0, a, 0., 5.).unwrap();
+        let start = s.pages[0].nodes[0].bounds.x;
+        hold(&mut s, a);
+        // As without a key, nothing from before the frame can be undone. What
+        // the key did inside it is one step.
+        assert_eq!(s.undo_stack.len(), 1);
+        assert_counted(&s);
+        let after = s.pages.clone();
+        assert!(s.undo());
+        let node = s.pages[0].nodes.iter().find(|n| n.id == a).unwrap();
+        assert!(node.group_id.is_some());
+        assert!(node.bounds.x > start && node.bounds.x < start + 300.);
+        assert!(!s.undo());
+        assert!(s.redo());
+        assert!(s.pages == after);
+        assert_counted(&s);
     }
 }

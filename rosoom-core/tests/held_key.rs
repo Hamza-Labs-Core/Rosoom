@@ -117,9 +117,9 @@ fn what_starts_a_new_step() {
     keys.send(&mut s, DOWN, &ba, true, 33, move_on);
     assert_eq!(steps(&s), had + 4);
     // A pause.
-    keys.send(&mut s, DOWN, &ba, true, 2001, move_on);
+    keys.send(&mut s, DOWN, &ba, true, 3001, move_on);
     assert_eq!(steps(&s), had + 5);
-    keys.send(&mut s, DOWN, &ba, true, 2000, move_on);
+    keys.send(&mut s, DOWN, &ba, true, 3000, move_on);
     assert_eq!(steps(&s), had + 5);
     // The pointer was used.
     s.let_go();
@@ -213,4 +213,34 @@ fn a_shape_that_enters_a_frame_on_the_way() {
     assert!(node.group_id.is_some());
     assert_eq!(page.nodes[1].id, a);
     assert_one_step(&mut s, &before, "into the frame");
+}
+
+#[test]
+fn a_save_while_the_key_is_held() {
+    let (mut s, [a, _]) = two();
+    s.mark_saved();
+    let before = s.clone();
+    let mut keys = Keys::default();
+    let cells = [Cell::Shape(a)];
+    for i in 0..10 {
+        keys.send(&mut s, RIGHT, &cells, i > 0, 33, |s| {
+            s.move_selection(0, &[a], 5., 0.).unwrap();
+        });
+        assert!(s.is_dirty());
+        if i == 4 {
+            s.mark_saved();
+            assert!(!s.is_dirty());
+        }
+    }
+    // It is still one step. What was saved is on neither side of it, so the
+    // diagram has unsaved changes on both.
+    assert_one_step(&mut s, &before, "saved on the way");
+    assert!(s.is_dirty());
+    assert!(s.undo());
+    assert!(s.is_dirty());
+    // Saved at the end, it is clean there again.
+    assert!(s.redo());
+    s.mark_saved();
+    assert!(s.undo() && s.is_dirty());
+    assert!(s.redo() && !s.is_dirty());
 }
