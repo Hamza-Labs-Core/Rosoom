@@ -234,7 +234,7 @@ fn walk<'a>(
         Item::Text(text) if text.plain_ink => {
             text.plain_ink = false;
             if let Some(under) = under {
-                let (x, y) = text.bounds.center();
+                let (x, y) = text.letters_middle();
                 let mut middle = Point::from_xy(x, y);
                 at.map_point(&mut middle);
                 // On a picture they stay black, as in draw.io.

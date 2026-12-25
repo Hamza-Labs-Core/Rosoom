@@ -52,16 +52,16 @@
         <mxCell id="mon" parent="r" vertex="1" value="Monitoring" style="shape=image;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij48cGF0aCBzdHJva2Utb3BhY2l0eT0iMS4wMDAwIiBkPSJNMyA0SDIxVjE3SDNaTTggMjFIMTZNMTIgMTdWMjFNNiAxM0wxMCA5TDEzIDEyTDE4IDciIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzQ2OGVhZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNjUiLz48L3N2Zz4=;rosoomSign=Monitor;fillColor=none;strokeColor=none;rosoomStroke=#468ead;verticalLabelPosition=bottom;verticalAlign=top;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="871" y="730" width="52" height="52" as="geometry" />
         </mxCell>
-        <mxCell id="t0" parent="pub" vertex="1" value="HTTPS" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
+        <mxCell id="t0" parent="pub" vertex="1" value="HTTPS" style="text;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="-117" y="238" width="84" height="32" as="geometry" />
         </mxCell>
-        <mxCell id="t1" parent="k" vertex="1" value="manages" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
+        <mxCell id="t1" parent="k" vertex="1" value="manages" style="text;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="282" y="202" width="84" height="32" as="geometry" />
         </mxCell>
-        <mxCell id="t2" parent="r" vertex="1" value="metrics" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
+        <mxCell id="t2" parent="r" vertex="1" value="metrics" style="text;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="795" y="718" width="84" height="32" as="geometry" />
         </mxCell>
-        <mxCell id="t3" parent="priv" vertex="1" value="sync" style="text;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
+        <mxCell id="t3" parent="priv" vertex="1" value="sync" style="text;align=center;verticalAlign=middle;strokeColor=none;fillColor=none;html=0;fontSize=15;fontFamily=Alexandria;">
           <mxGeometry x="572" y="118" width="84" height="32" as="geometry" />
         </mxCell>
         <mxCell id="u-lb" edge="1" parent="1" source="u" target="lb" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#048CAA;strokeWidth=1.8;endArrow=block;dashed=0;html=0;">

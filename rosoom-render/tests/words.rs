@@ -211,13 +211,13 @@ fn the_name_of_an_actor_shows_below_the_figure() {
         })
     };
     let life = "shape=umlLifeline;participant=umlActor;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;verticalAlign=top;strokeColor=none;fillColor=none;";
-    let plain = shown("text;whiteSpace=wrap;html=1;verticalAlign=top;");
+    let plain = shown("text;align=center;whiteSpace=wrap;html=1;verticalAlign=top;");
     assert!(plain[0].1 > 50, "{plain:?}");
     assert_eq!(plain.map(|(lines, _)| lines), [2; 2]);
     assert_eq!(shown(&format!("{life}spacingTop=36;")), plain);
     // Without room in the head, a name in its middle grows both ways.
     let middle = life.replace("verticalAlign=top;", "size=10;");
-    let whole = shown("text;whiteSpace=wrap;html=1;verticalAlign=middle;");
+    let whole = shown("text;align=center;whiteSpace=wrap;html=1;verticalAlign=middle;");
     assert_eq!(shown(&middle), whole);
 }
 

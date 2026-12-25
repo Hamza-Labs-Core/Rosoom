@@ -902,7 +902,13 @@ pub(crate) fn canonical_page(
             "strokeColor={sh};strokeWidth={};fontSize={};",
             node.stroke_width, node.font_size
         ));
-        if !node.source_style.has_spacing() {
+        // A new cell with a style of its own, such as a copy, shows the spacing
+        // of that style. One that the file has keeps what is written there.
+        let styled =
+            !node.source_style.is_empty() || (node.picture.is_some() && node.cloud_style.is_none());
+        let copied =
+            saving && styled && node.frame.is_none() && !page.origin.contains_node(node.id);
+        if !node.source_style.has_spacing() && !copied {
             style.push_str(if node.frame.is_some() {
                 "spacing=12;"
             } else {
@@ -1126,15 +1132,24 @@ pub(crate) fn canonical_page(
             )
         };
         if let Some(extra) = edge.extra.as_deref() {
+            let mut extra = std::borrow::Cow::Borrowed(extra);
             if extra.contains("=inherit") {
-                let mut extra = extra.to_owned();
                 for key in ["strokeColor", "fontColor"] {
-                    crate::edit::set_style(&mut extra, key, None);
+                    crate::edit::set_style(extra.to_mut(), key, None);
                 }
-                edge_style.push_str(&extra);
-            } else {
-                edge_style.push_str(extra);
             }
+            // A name such as `blue;` would count more than a colour before it.
+            let mut names = String::new();
+            for part in extra.split(';').filter(|p| !p.is_empty()) {
+                let to = if part.contains('=') {
+                    &mut edge_style
+                } else {
+                    &mut names
+                };
+                to.push_str(part);
+                to.push(';');
+            }
+            edge_style.insert_str(0, &names);
         }
         if !edge.font_family.is_empty() {
             edge_style.push_str(&format!("fontFamily={};", edge.font_family));

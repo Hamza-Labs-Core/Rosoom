@@ -133,10 +133,6 @@ impl Retype {
     }
 }
 
-fn font_bits(style: &str) -> Option<u8> {
-    style_value(style, "fontStyle").map(|v| v.trim().parse().unwrap_or(0))
-}
-
 impl DiagramNode {
     /// The style that its look is read from.
     pub(super) fn own_style(&self) -> &str {
@@ -215,11 +211,12 @@ impl DiagramNode {
             _ => None,
         };
         if let Some((key, side, usual)) = side.filter(|_| self.aligns())
-            && style_value(&style, key).unwrap_or(usual) != side
+            && crate::formats::drawio::said(&style, key).unwrap_or(usual) != side
         {
             set_style(&mut style, key, Some(side));
-            if !self.source_style.has_spacing() {
-                // The room at the border that a saved shape has.
+            if self.source_style.is_empty() {
+                // The room at the border that a new shape has in its file. One
+                // with a style keeps the spacing of that style.
                 set_style(&mut style, "spacing", Some("6"));
             }
         }
@@ -269,7 +266,7 @@ impl DiagramEdge {
             .iter_mut()
             .find(|l| l.id == id)
             .context("label not found")?;
-        let bits = font_bits(&l.style).unwrap_or(0);
+        let bits = crate::formats::drawio::font_bits(&l.style).unwrap_or(0);
         if let Some(bits) = change.bits(bits).filter(|new| *new != bits) {
             set_style(&mut l.style, "fontStyle", Some(&bits.to_string()));
         }
@@ -375,6 +372,16 @@ impl DiagramSession {
                     let mut node = sheet.nodes[at].clone();
                     for change in changes {
                         node.retype(change)?;
+                    }
+                    if sheet.nodes[at].source_style.is_empty()
+                        && sheet.origin.contains_node(id)
+                        && node.source_style.has_spacing()
+                    {
+                        // The file has this shape without a spacing, and a save
+                        // adds none.
+                        let mut style = node.source_style.to_string();
+                        set_style(&mut style, "spacing", None);
+                        node.source_style = style.into();
                     }
                     if node != sheet.nodes[at] {
                         nodes.push((at, node));

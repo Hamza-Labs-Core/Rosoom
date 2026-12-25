@@ -109,11 +109,16 @@ fn coordinates() {
     {
         assert!(points[0].0.abs() <= 100000., "extreme EMU")
     }
-    let cells=(1..=20).map(|i|format!("<mxCell id='{i}' parent='{}' vertex='1' style='text' value='x'><mxGeometry x='100000'/></mxCell>",i-1)).collect::<String>();
-    if let Ok(p) = preview(&format!("<mxGraphModel>{cells}</mxGraphModel>")) {
-        for i in p.items {
-            if let Item::Text(t) = i {
-                assert!(t.bounds.x <= 100000., "parent accumulation")
+    // The limit is for where a cell stands. What is in it can go further, as the
+    // right side of this one does. draw.io's `text` stands at the left of its
+    // cell, after a spacing of 2 px.
+    for (style, spacing) in [("text", 2.), ("text;align=center", 0.)] {
+        let cells=(1..=20).map(|i|format!("<mxCell id='{i}' parent='{}' vertex='1' style='{style}' value='x'><mxGeometry x='100000'/></mxCell>",i-1)).collect::<String>();
+        if let Ok(p) = preview(&format!("<mxGraphModel>{cells}</mxGraphModel>")) {
+            for i in p.items {
+                if let Item::Text(t) = i {
+                    assert!(t.bounds.x <= 100000. + spacing, "parent accumulation")
+                }
             }
         }
     }

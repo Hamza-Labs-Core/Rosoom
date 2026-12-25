@@ -2,9 +2,10 @@
 //! Letters without a colour in the file, in a PNG of a page that is dark itself.
 #![cfg(feature = "bundled-fonts")]
 use rosoom_core::{
-    Box2,
+    Box2, Color, Item,
     edit::DiagramSession,
     picture::{Background, PictureOptions},
+    write::write_svg_with_options,
 };
 use rosoom_render::{LocalText, picture_region};
 
@@ -56,4 +57,127 @@ fn titles_are_dark_on_a_light_bar_and_letters_on_the_page_are_white() {
             assert!(dark >= 0x1F && light > 230, "{label}: {dark} to {light}");
         }
     }
+}
+
+/// The colour of every text of a page.
+fn inks(items: &[Item], found: &mut Vec<Color>) {
+    for item in items {
+        match item {
+            Item::Text(t) => found.push(t.color),
+            Item::Group { items, .. } => inks(items, found),
+            _ => {}
+        }
+    }
+}
+
+/// Letters are black where they are seen on white, and white on the dark page:
+/// in the viewer, the editor, a PNG and an SVG.
+fn check(case: &str, cells: &str, black: bool) {
+    let xml = format!(
+        r##"<mxGraphModel background="#1C1F24" pageWidth="640" pageHeight="480"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"##
+    );
+    let color = if black { [0, 0, 0, 255] } else { [255; 4] };
+    let viewer = rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0);
+    let s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    for (name, page) in [
+        ("viewer", viewer),
+        ("editor", s.pages()[0].lower().unwrap()),
+    ] {
+        let mut found = Vec::new();
+        inks(&page.items, &mut found);
+        assert_eq!(found, [color], "{case}: {name}");
+    }
+    // Nothing but black letters is darker than the page, whose green is 0x1F.
+    let (dark, _) = tones(&s, Background::Any, Box2::new(0., 0., 640., 480.));
+    assert_eq!(dark < 0x1F, black, "{case}: PNG, {dark}");
+    let options = PictureOptions {
+        target: Background::Any,
+    };
+    let svg = write_svg_with_options(&s, 0, options).unwrap();
+    let texts: Vec<_> = svg.split("<text ").skip(1).collect();
+    assert!(!texts.is_empty(), "{case}: SVG");
+    let fill = if black { "000000" } else { "FFFFFF" };
+    for text in texts {
+        let (_, rest) = text.split_once("fill=\"#").unwrap();
+        assert!(
+            rest[..6].eq_ignore_ascii_case(fill),
+            "{case}: SVG, {}",
+            &rest[..6]
+        );
+    }
+}
+
+fn cell(value: &str, style: &str, [x, y, w, h]: [i32; 4]) -> String {
+    format!(
+        r#"<mxCell id="c{x}-{y}-{w}" value="{value}" style="html=0;strokeColor=none;{style}" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/></mxCell>"#
+    )
+}
+
+const LINES: &str =
+    "one&#10;two&#10;three&#10;four&#10;five&#10;six&#10;seven&#10;eight&#10;nine&#10;ten";
+const LONG: &str =
+    "A name of many words that goes on and on, far past both of the sides of the shape";
+
+#[test]
+fn letters_that_are_cut_off_do_not_count() {
+    let shape = [200, 100, 120, 60];
+    for style in [
+        "",
+        "align=left;",
+        "align=right;",
+        "rotation=90;",
+        "rotation=30;",
+    ] {
+        for side in ["top", "middle", "bottom"] {
+            let style = format!("{style}verticalAlign={side};");
+            check(&style, &cell(LINES, &style, shape), true);
+            let wrapped = format!("{style}whiteSpace=wrap;");
+            check(&wrapped, &cell(LONG, &wrapped, shape), true);
+            let one = format!("{style}whiteSpace=nowrap;");
+            check(&one, &cell(LONG, &one, shape), true);
+        }
+    }
+}
+
+#[test]
+fn letters_beside_their_shape_and_on_connectors_count_where_they_are() {
+    let white = |place| cell("", "fillColor=#FFFFFF;", place);
+    // Turned with its shape: the letters come to the upper right.
+    let turned = cell("Turned", "text;rotation=90;", [100, 60, 400, 300]);
+    check("turned", &(white([410, 2, 50, 70]) + &turned), true);
+    check("turned away", &(white([260, 190, 80, 40]) + &turned), false);
+    let upright = cell("Up", "horizontal=0;verticalAlign=top;", [200, 100, 120, 60]);
+    check("written upwards", &upright, true);
+
+    for words in ["Below", LINES] {
+        let style = "verticalLabelPosition=bottom;verticalAlign=top;";
+        let below = cell(words, style, [200, 100, 120, 60]);
+        check("below", &below, false);
+        check(
+            "below, on white",
+            &(white([190, 162, 140, 200]) + &below),
+            true,
+        );
+    }
+
+    let line = |value: &str| {
+        format!(
+            r##"<mxCell id="line" value="{value}" style="html=0;strokeColor=#FFFFFF;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="40" y="240" as="sourcePoint"/><mxPoint x="400" y="240" as="targetPoint"/></mxGeometry></mxCell>"##
+        )
+    };
+    check(
+        "connector",
+        &(white([170, 220, 100, 40]) + &line("Yes")),
+        true,
+    );
+    check(
+        "connector away",
+        &(white([170, 270, 100, 40]) + &line("Yes")),
+        false,
+    );
+    // This label begins at the middle of the line, and does not lie on it.
+    let label = line("")
+        + r#"<mxCell id="label" value="Often" style="edgeLabel;html=0;" vertex="1" connectable="0" parent="line"><mxGeometry relative="1" as="geometry"/></mxCell>"#;
+    check("label", &(white([222, 243, 80, 40]) + &label), true);
+    check("label away", &(white([120, 200, 99, 80]) + &label), false);
 }

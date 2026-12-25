@@ -1057,7 +1057,7 @@ pub(super) fn name_in(n: &DiagramNode, title: Box2) -> Box2 {
     let (w, h) = if upright { (high, long) } else { (long, high) };
     let (w, h) = (w.min(title.w), h.min(title.h));
     let (x, y) = title.center();
-    let x = match style_value(&n.source_style, "align") {
+    let x = match crate::formats::drawio::said(&n.source_style, "align") {
         Some("left") if !upright => title.x + w / 2.,
         Some("right") if !upright => title.x + title.w - w / 2.,
         _ => x,
@@ -1320,7 +1320,9 @@ impl<'a> Scene<'a> {
         } else {
             match crate::shapes::key(style) {
                 "rectangle" | "text" | "partialRectangle" | "process" | "internalStorage"
-                | "swimlane" | "table" => style_value(style, "rounded") == Some("1"),
+                | "swimlane" | "table" => {
+                    crate::formats::drawio::said(style, "rounded") == Some("1")
+                }
                 _ => return true,
             }
         };
