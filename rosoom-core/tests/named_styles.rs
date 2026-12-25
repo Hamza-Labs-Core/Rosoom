@@ -99,6 +99,15 @@ fn text(page: &Page, words: &str) -> TextBox {
     found.unwrap_or_else(|| panic!("no text {words}: {:?}", page.items))
 }
 
+/// Some machines that run the tests have no fonts to measure with.
+fn has_fonts() -> bool {
+    let text = TextBox {
+        text: "a".into(),
+        ..Default::default()
+    };
+    text.shaped_lines().is_ok()
+}
+
 /// All that can be seen of a page.
 fn seen(page: &Page) -> Vec<&Item> {
     let shown = |i: &&Item| !matches!(i, Item::Shape(s) if s.fill.is_none() && s.stroke.is_none());
@@ -194,12 +203,40 @@ fn text_is_where_drawio_puts_it() {
                 // In the middle of a title of 23 px.
                 assert!((t.bounds.center().1 - 51.5).abs() < 0.01, "{t:?}");
             }
-            assert!(!t.shaped_lines().unwrap().is_empty(), "{style}");
+            if has_fonts() {
+                assert!(!t.shaped_lines().unwrap().is_empty(), "{style}");
+            }
         }
     }
     // The editor has no label for a group.
     let t = text(&viewer(&file("group;", "Shape")), "Shape");
     assert_eq!((t.align, t.anchor, corner(&t).1), (Center, Top, 47.));
+}
+
+#[test]
+fn a_named_style_does_not_move_what_is_in_it() {
+    for holder in ["group;", "text;", "label;", "swimlane;", "blue;", "html=0;"] {
+        let cell = |id: &str, parent: &str, style: &str| {
+            format!(
+                r#"<mxCell id="{id}" value="" style="{style}" vertex="1" parent="{parent}"><mxGeometry x="30" y="20" width="200" height="150" as="geometry"/></mxCell>"#
+            )
+        };
+        let cells =
+            cell("a", "1", holder) + &cell("b", "a", holder) + &cell("c", "b", "rounded=0;");
+        let xml = format!(
+            r#"<mxGraphModel pageWidth="640" pageHeight="400"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
+        );
+        for page in both(&xml) {
+            let last = page.items.iter().rev().find_map(|i| match i {
+                Item::Shape(s) => Some(s.path.bounds()),
+                _ => None,
+            });
+            let b = last.expect("the inner box");
+            for (is, want) in [(b.left(), 90.), (b.top(), 60.), (b.right(), 290.)] {
+                assert!((is - want).abs() < 0.1, "{holder}: {b:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -209,7 +246,9 @@ fn a_flat_line_shows_its_name() {
         let xml = file("line;", "Phase").replace(r#"height="60""#, &size);
         for page in both(&xml) {
             let t = text(&page, "Phase");
-            assert_eq!(t.shaped_lines().unwrap().len(), 1, "{height}");
+            if has_fonts() {
+                assert_eq!(t.shaped_lines().unwrap().len(), 1, "{height}");
+            }
             assert!((corner(&t).1 - 55.).abs() < 0.01, "{height}");
         }
     }
