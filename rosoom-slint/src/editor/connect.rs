@@ -55,6 +55,35 @@ fn page_line(lines: &[&[Point]]) -> LineView {
     }
 }
 
+/// The same line with fewer points, nowhere further than `off` from it.
+fn with_fewer_points(line: &[Point], off: f32) -> Vec<Point> {
+    let gap = |p: Point, a: Point, b: Point| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let along = (p.0 - a.0) * dx + (p.1 - a.1) * dy;
+        let t = (along / (dx * dx + dy * dy).max(1e-6)).clamp(0., 1.);
+        distance(p, (a.0 + dx * t, a.1 + dy * t))
+    };
+    let mut few = Vec::new();
+    // In parts, so that a line of very many points takes no longer for each.
+    for part in line.chunks(255) {
+        let mut kept = vec![false; part.len()];
+        let mut spans = vec![(0, part.len() - 1)];
+        while let Some((a, b)) = spans.pop() {
+            (kept[a], kept[b]) = (true, true);
+            let far = (a + 1..b)
+                .map(|i| (gap(part[i], part[a], part[b]), i))
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((d, i)) = far
+                && d > off
+            {
+                spans.extend([(a, i), (i, b)]);
+            }
+        }
+        few.extend(part.iter().zip(kept).filter(|(_, k)| *k).map(|(p, _)| *p));
+    }
+    few
+}
+
 /// Show connectors while they are being drawn or changed.
 pub(super) fn show_route(ui: &EditorWindow, routes: &[&[Point]]) {
     let points = routes.iter().flat_map(|r| r.iter());
@@ -86,6 +115,8 @@ pub(super) struct Offer {
 pub(super) struct Marks {
     /// The lines, one after the other.
     route: Vec<Vec<Point>>,
+    /// The drawing itself shows the line, so no mark is drawn on it.
+    live: bool,
     /// Several lines are only shaded, so their colours and labels show.
     shaded: bool,
     labels: Vec<Box2>,
@@ -479,6 +510,9 @@ impl Editor {
         };
         let lines: Vec<_> = marks.route.iter().map(Vec::as_slice).collect();
         show_route(ui, &lines);
+        if marks.live {
+            ui.set_route_line(Default::default());
+        }
         ui.set_route_shaded(marks.shaded);
         ui.set_label_boxes(model(marks.labels.iter().map(|b| box_view(*b, 0.))));
         ui.set_held_label(marks.text.as_str().into());
@@ -543,6 +577,7 @@ impl Editor {
             (n.bounds, turn)
         };
         if let Some(link) = self.cursor.link {
+            marks.live = self.live.keeps_up();
             let to = if let Some(id) = self.cursor.pick {
                 Some(Terminal::Node(id, Port::Floating))
             } else if link.moved {
@@ -588,6 +623,7 @@ impl Editor {
         if let Some(bend) = self.cursor.bend.filter(|bend| bend.moved)
             && let Some(p) = self.at
         {
+            marks.live = self.live.keeps_up();
             if let Some((route, held)) = self.bend_preview(ui, &bend, p) {
                 marks.route = vec![route.points];
                 marks.bends = held.into_iter().collect();
@@ -737,14 +773,13 @@ impl Editor {
             .flat_map(|r| self.beside_labels(r, scale))
             .collect();
         // The stage draws every piece by itself. A very long selection is
-        // shown with fewer.
-        if lines.iter().map(Vec::len).sum::<usize>() > 4000 {
+        // shown with fewer, but its curves stay curves.
+        for off in [0.25, 0.5, 1.] {
+            if lines.iter().map(Vec::len).sum::<usize>() <= 4000 {
+                break;
+            }
             for line in &mut lines {
-                let step = line.len().div_ceil(3).max(1);
-                let end = line.last().copied();
-                let mut few: Vec<_> = line.iter().step_by(step).copied().collect();
-                few.extend(end);
-                *line = few;
+                *line = with_fewer_points(line, off / scale);
             }
         }
         lines
@@ -941,6 +976,30 @@ impl Editor {
             self.select_down(ui, link.pressed, false)?;
         }
         Ok(())
+    }
+
+    /// Is a connector being drawn, or its end being moved, and shows it?
+    pub(super) fn link_shows(&self) -> bool {
+        self.cursor
+            .link
+            .is_some_and(|link| link.moved || self.cursor.pick.is_some())
+    }
+
+    /// End a connector that no letting go of the pointer ends: one drawn with
+    /// two clicks, or from the keyboard. False when there is none.
+    pub(super) fn settle_link(&mut self, ui: &EditorWindow) -> Result<bool> {
+        let Some(link) = self.cursor.link else {
+            return Ok(false);
+        };
+        if let Some(id) = self.cursor.pick {
+            self.join(ui, link, Terminal::Node(id, Port::Floating))?;
+        } else if self.cursor.connecting {
+            let p = self.at.context("the pointer is away")?;
+            self.finish(ui, link, self.aligned(&link, p, self.shift))?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     fn finish(&mut self, ui: &EditorWindow, link: Link, p: Point) -> Result<()> {
@@ -1416,5 +1475,31 @@ impl Editor {
             ui.set_offer_above(above);
         }
         ui.set_offer_open(offer.is_some());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_with_fewer_points_still_follows_its_curve() {
+        let curve: Vec<Point> = (0..=1000)
+            .map(|i| {
+                let t = i as f32 / 1000. * std::f32::consts::PI;
+                (200. * t.cos(), 200. * t.sin())
+            })
+            .collect();
+        for off in [0.25, 1.] {
+            let few = with_fewer_points(&curve, off);
+            assert!(few.len() < 80 && few.len() > 10, "{}", few.len());
+            assert_eq!((few[0], few.last()), (curve[0], curve.last()));
+            let line = rosoom_core::edit::Route { id: 1, points: few };
+            assert!(curve.iter().all(|p| line.distance(*p) <= off + 0.01));
+        }
+        // Corners stay corners, and a straight line needs only its ends.
+        let square = [(0., 0.), (50., 0.), (100., 0.), (100., 80.)];
+        let few = with_fewer_points(&square, 1.);
+        assert_eq!(few, [(0., 0.), (100., 0.), (100., 80.)]);
     }
 }

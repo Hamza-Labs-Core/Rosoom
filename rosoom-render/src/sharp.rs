@@ -33,8 +33,14 @@ pub(crate) fn snap_center(v: f32, dev_w: f32) -> f32 {
     if !(dev_w.max(1.0) as u32).is_multiple_of(2) {
         v.floor() + 0.5
     } else {
-        v.round()
+        whole(v)
     }
+}
+
+/// The nearest whole pixel. Halfway it is always the next one, also left of the
+/// canvas, so that a line has the same place in every part of a picture.
+fn whole(v: f32) -> f32 {
+    (v + 0.5).floor()
 }
 
 /// Check if `path` is an axis-aligned rectangle or rounded rectangle (has straight horizontal and
@@ -230,15 +236,15 @@ pub(crate) fn snap_orthogonal_line_in_device(
         }
         if cap == LineCap::Butt {
             if first_horiz.unwrap_or(true) {
-                sub[0].x = sub[0].x.round();
+                sub[0].x = whole(sub[0].x);
             } else {
-                sub[0].y = sub[0].y.round();
+                sub[0].y = whole(sub[0].y);
             }
             let last = sub.len() - 1;
             if last_horiz {
-                sub[last].x = sub[last].x.round();
+                sub[last].x = whole(sub[last].x);
             } else {
-                sub[last].y = sub[last].y.round();
+                sub[last].y = whole(sub[last].y);
             }
         }
         pb.move_to(sub[0].x, sub[0].y);

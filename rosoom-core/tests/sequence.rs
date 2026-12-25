@@ -184,6 +184,38 @@ fn a_message_stays_level_when_its_bar_moves() {
 }
 
 #[test]
+fn a_message_bent_by_hand_keeps_its_shape_while_it_is_dragged() {
+    let style = format!("{LEVEL}edgeStyle=sequenceEdgeStyle;");
+    let shape = [(160., 170.), (240., 210.)];
+    for more in [&[][..], &[(260., 230.)]] {
+        let bends = [&shape[..], more].concat();
+        let xml = file(&message(&style, ("p", "q"), &bends));
+        let mut s = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let id = s.pages()[0].edges[0].id;
+        let (grip, at) = s.pages()[0].grips(id)[0];
+        let to = (at.0 + 10., at.1 + 15.);
+        assert!(s.bend(0, id, grip, to, 0., false).unwrap());
+        let moved = line(&s.pages()[0].lower().unwrap());
+        // Two bends share one handle and move together. Of more bends each has
+        // its own, and the others stay where they were put.
+        let together = bends.len() == 2;
+        assert_eq!(at, if together { (200., 190.) } else { bends[0] });
+        let wanted: Vec<_> = bends
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match together || i == 0 {
+                true => (p.0 + 10., p.1 + 15.),
+                false => *p,
+            })
+            .collect();
+        assert_eq!(moved[1..moved.len() - 1], wanted[..]);
+        let file = write_drawio(&s).unwrap();
+        let again = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+        assert_eq!(line(&again.pages()[0].lower().unwrap()), moved);
+    }
+}
+
+#[test]
 fn a_message_can_be_dragged_up_and_down() {
     let style = format!("{LEVEL}edgeStyle=sequenceEdgeStyle;");
     let open = |style: &str, ends| {

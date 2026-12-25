@@ -4,10 +4,12 @@ use anyhow::{Context, Result, ensure};
 pub use resvg::tiny_skia as sk;
 use rosoom_core::*;
 use sk::{FillRule, Mask, Paint, Pixmap, Point, SpreadMode};
+mod grid;
 mod hatch;
 mod ink;
 mod links;
 mod page;
+mod patch;
 mod pdf;
 pub use ink::{drawio_bounds, ink_bounds};
 pub use links::word_links;
@@ -17,6 +19,7 @@ mod text;
 mod words;
 pub use nosos_text::{FontRegistry, Glyph, Line};
 pub use page::{Drawn, Ink, Pen, Surface, draw_page};
+pub use patch::{Parts, changed_places};
 pub use pdf::export_pdf;
 pub use picture::{picture, picture_region};
 pub use text::LocalText;
@@ -182,6 +185,18 @@ fn hairline(aa: bool, width: f32, mut t: Transform) -> bool {
     };
     len(p[0]) <= 1. && len(p[1]) <= 1.
 }
+/// The width of such a stroke in pixels, as tiny-skia takes it.
+fn thin_width(width: f32, mut t: Transform) -> f32 {
+    t.tx = 0.;
+    t.ty = 0.;
+    let mut p = [Point::from_xy(width, 0.), Point::from_xy(0., width)];
+    t.map_points(&mut p);
+    let len = |p: Point| {
+        let (x, y) = (p.x.abs(), p.y.abs());
+        x.max(y) + x.min(y) / 2.
+    };
+    ((len(p[0]) + len(p[1])) / 2.).min(1.)
+}
 // Visit each segment with its start point and control polygon.
 fn walk(path: &Path, mut f: impl FnMut(&[Point])) {
     use usvg::tiny_skia_path::PathSegment::*;
@@ -327,6 +342,7 @@ pub fn viewport_report(
     let canvas = Canvas {
         background: Some([255; 4]),
         room: 1,
+        beside: false,
     };
     paint_viewport(p, w, h, tr, text, cancel, canvas)
 }
@@ -343,6 +359,7 @@ pub fn render_surface(
     let canvas = Canvas {
         background: (!transparent).then_some([255; 4]),
         room: 1,
+        beside: false,
     };
     paint_viewport(p, w, h, tr, text, cancel, canvas)
 }
@@ -359,15 +376,39 @@ pub fn render_whole(
     let canvas = Canvas {
         background: None,
         room: WHOLE,
+        beside: false,
     };
     let output = paint_viewport(p, w, h, tr, text, cancel, canvas)?;
     ensure!(!output.partial, "incomplete preview");
     Ok(output.pixmap)
 }
+/// Render one of several pictures that are shown side by side: each line goes
+/// on from one into the next without a step. Their transforms may differ only
+/// by whole pixels. Something may be left out only when it `may_be_partial`.
+pub fn render_tile(
+    p: &Page,
+    w: u32,
+    h: u32,
+    tr: Transform,
+    text: &dyn TextEngine,
+    cancel: &dyn Fn() -> bool,
+    may_be_partial: bool,
+) -> Result<Preview> {
+    let canvas = Canvas {
+        background: None,
+        room: if may_be_partial { 1 } else { WHOLE },
+        beside: true,
+    };
+    let output = paint_viewport(p, w, h, tr, text, cancel, canvas)?;
+    ensure!(may_be_partial || !output.partial, "incomplete preview");
+    Ok(output)
+}
 /// What a page is drawn on, and how many times the usual work it may take.
 struct Canvas {
     background: Option<Color>,
     room: usize,
+    /// Others are shown beside it: see [`grid`].
+    beside: bool,
 }
 fn paint_viewport(
     p: &Page,
@@ -383,36 +424,10 @@ fn paint_viewport(
             w <= 8192 && h <= 8192 && u64::from(w) * u64::from(h) <= PIXELS && tr.is_valid(),
             "invalid viewport"
         );
-        let mut pix = Pixmap::new(w, h).context("empty canvas")?;
-        if let Some(color) = canvas.background {
-            pix.fill(rgba(color));
+        if canvas.beside {
+            return paint_beside(p, w, h, tr, text, cancel, &canvas);
         }
-        if let Some(bg) = p.background
-            && let Some(rect) = sk::Rect::from_xywh(0., 0., p.width, p.height)
-        {
-            let mut paint = Paint::default();
-            paint.set_color(rgba(bg));
-            pix.fill_rect(rect, &paint, tr, None);
-        }
-        let mut painter = Painter {
-            pix: &mut pix,
-            text,
-            budget: 2_000_000 * canvas.room,
-            work: WORK * canvas.room as f64,
-            spare: (200_000, WORK / 4.),
-            partial: false,
-            clip_depth: 0,
-            layers: 0,
-            alpha: 1.,
-            cancel,
-        };
-        painter.draw(&p.items, tr, None, 0)?;
-        let partial = painter.partial;
-        ensure!(!cancel(), "cancelled");
-        Ok(Preview {
-            pixmap: pix,
-            partial,
-        })
+        paint_canvas(p, w, h, tr, text, cancel, &canvas)
     };
 
     #[cfg(panic = "unwind")]
@@ -423,6 +438,104 @@ fn paint_viewport(
     // Abort builds (including default wasm32-unknown-unknown) cannot catch panics.
     #[cfg(not(panic = "unwind"))]
     paint()
+}
+/// Put `from` on `to` with its left and top there, as far as it fits. Skip so
+/// many of its columns and rows.
+fn put_pixels(from: &Pixmap, skip: u32, to: &mut Pixmap, (left, top): (u32, u32)) {
+    let (stride, wide) = (4 * from.width() as usize, 4 * to.width() as usize);
+    let skip = skip as usize;
+    let w = (stride - 8 * skip).min(wide - 4 * left as usize);
+    let rows = from.data().chunks_exact(stride).skip(skip);
+    let height = from.height() as usize - 2 * skip;
+    let into = to
+        .data_mut()
+        .chunks_exact_mut(wide)
+        .skip(top as usize)
+        .take(height);
+    for (to, from) in into.zip(rows) {
+        let left = 4 * left as usize;
+        to[left..left + w].copy_from_slice(&from[4 * skip..4 * skip + w]);
+    }
+}
+/// Paint with a margin that is then left out, and in two parts when the
+/// rasterizer does not take one that large.
+fn paint_beside(
+    p: &Page,
+    w: u32,
+    h: u32,
+    tr: Transform,
+    text: &dyn TextEngine,
+    cancel: &dyn Fn() -> bool,
+    canvas: &Canvas,
+) -> Result<Preview> {
+    let mut pixmap = Pixmap::new(w, h).context("empty canvas")?;
+    if w.max(h) > grid::SIDE {
+        let (x, y) = if w > h { (w / 2, 0) } else { (0, h / 2) };
+        let mut partial = false;
+        let first = (0, 0, if x > 0 { x } else { w }, if y > 0 { y } else { h });
+        for (left, top, w, h) in [first, (x, y, w - x, h - y)] {
+            let there = tr.post_translate(-(left as f32), -(top as f32));
+            let part = paint_beside(p, w, h, there, text, cancel, canvas)?;
+            put_pixels(&part.pixmap, 0, &mut pixmap, (left, top));
+            partial |= part.partial;
+        }
+        return Ok(Preview { pixmap, partial });
+    }
+    let more = grid::MARGIN;
+    let there = tr.post_translate(more as f32, more as f32);
+    let large = paint_canvas(p, w + 2 * more, h + 2 * more, there, text, cancel, canvas)?;
+    put_pixels(&large.pixmap, more, &mut pixmap, (0, 0));
+    Ok(Preview {
+        pixmap,
+        partial: large.partial,
+    })
+}
+fn paint_canvas(
+    p: &Page,
+    w: u32,
+    h: u32,
+    tr: Transform,
+    text: &dyn TextEngine,
+    cancel: &dyn Fn() -> bool,
+    canvas: &Canvas,
+) -> Result<Preview> {
+    let mut pix = Pixmap::new(w, h).context("empty canvas")?;
+    if let Some(color) = canvas.background {
+        pix.fill(rgba(color));
+    }
+    if let Some(bg) = p.background
+        && let Some(rect) = sk::Rect::from_xywh(0., 0., p.width, p.height)
+    {
+        let mut paint = Paint::default();
+        paint.set_color(rgba(bg));
+        pix.fill_rect(rect, &paint, tr, None);
+    }
+    let mut painter = Painter {
+        pix: &mut pix,
+        text,
+        budget: 2_000_000 * canvas.room,
+        work: WORK * canvas.room as f64,
+        spare: (200_000, WORK / 4.),
+        partial: false,
+        clip_depth: 0,
+        layers: 0,
+        alpha: 1.,
+        cancel,
+        // Halfway it is always the next pixel, whatever the sign, so that all
+        // pictures of a page agree on it.
+        grid: canvas.beside.then(|| {
+            let whole = |v: f32| (v + 0.5).floor() as i32;
+            (whole(tr.tx), whole(tr.ty))
+        }),
+        cuts: WORK * canvas.room as f64,
+    };
+    painter.draw(&p.items, tr, None, 0)?;
+    let partial = painter.partial;
+    ensure!(!cancel(), "cancelled");
+    Ok(Preview {
+        pixmap: pix,
+        partial,
+    })
 }
 struct Painter<'a> {
     pix: &'a mut Pixmap,
@@ -436,8 +549,81 @@ struct Painter<'a> {
     layers: u8,
     alpha: f32,
     cancel: &'a dyn Fn() -> bool,
+    /// Where the page starts on the canvas, for a picture beside others.
+    grid: Option<(i32, i32)>,
+    /// The work that cutting edges on the grid may take. It is apart from the
+    /// rest, so that a page is never refused for it.
+    cuts: f64,
 }
 impl Painter<'_> {
+    fn on_grid(&self) -> Option<grid::Grid> {
+        let size = (self.pix.width(), self.pix.height());
+        self.grid.map(|origin| grid::Grid { origin, size })
+    }
+    /// Cut a path of so many `points` that is then drawn at this cost. None when
+    /// that takes too many places: then it is drawn as in a picture alone, and
+    /// may be a little different on both sides of a border.
+    fn cut<T>(
+        &mut self,
+        points: usize,
+        cost: &[f32],
+        cut: impl FnOnce(&grid::Grid, &mut grid::Count) -> Result<T>,
+    ) -> Result<Option<T>> {
+        let Some(grid) = self.on_grid() else {
+            return Ok(None);
+        };
+        // Each band walks the cut path again.
+        let total: f64 = cost.iter().map(|c| f64::from(*c)).sum();
+        let each = f64::from(POINT) * (total / f64::from(BAND)).ceil().max(1.);
+        // A cost that is not a number leaves nothing.
+        let most = ((self.cuts / each) as usize).min(grid::MOST);
+        if points > most {
+            return Ok(None);
+        }
+        let mut count = grid::Count {
+            left: most,
+            cancel: self.cancel,
+        };
+        let made = cut(&grid, &mut count);
+        self.cuts -= (most - count.left) as f64 * each;
+        match made {
+            Err(e) if e.is::<WorkLimit>() => Ok(None),
+            made => made.map(Some),
+        }
+    }
+    /// Where a transform puts something on the page, without the place of the
+    /// canvas on it, and the way back.
+    fn on_page(&self, tr: Transform) -> (Transform, Transform) {
+        let (x, y) = self.grid.unwrap_or_default();
+        let (x, y) = (x as f32, y as f32);
+        (tr.post_translate(-x, -y), Transform::from_translate(x, y))
+    }
+    /// The way back for something at such a place on the page. The place is kept
+    /// to 1/256 of a pixel: added to that of the canvas, a finer one would be
+    /// rounded differently on each canvas, and its edges with it.
+    fn to_canvas(&self, mut on_page: Transform) -> Transform {
+        let Some((x, y)) = self.grid else {
+            return on_page;
+        };
+        let fine = |v: f32| (v * 256.).round() / 256.;
+        on_page.tx = fine(on_page.tx) + x as f32;
+        on_page.ty = fine(on_page.ty) + y as f32;
+        on_page
+    }
+    /// The transform of what lies in a group that has its own.
+    fn inside(&self, tr: Transform, own: Transform) -> Transform {
+        if own.is_identity() {
+            return tr;
+        }
+        self.to_canvas(self.on_page(tr).0.pre_concat(own))
+    }
+    /// Paint on another canvas that starts at `x`, `y` of this one.
+    fn move_grid(&mut self, x: f32, y: f32) {
+        if let Some(origin) = &mut self.grid {
+            origin.0 -= x as i32;
+            origin.1 -= y as i32;
+        }
+    }
     fn charge(&mut self, work: f64) -> Result<()> {
         if work.is_nan() || work > self.work {
             return Err(WorkLimit.into());
@@ -567,13 +753,16 @@ impl Painter<'_> {
         let setup = 2000. + points as f32 * POINT;
         let mut plan = vec![];
         let (mut start, mut sum, mut total) = (0, 0f32, 0f64);
+        let grid = self.on_grid();
         for (r, c) in cost.iter().enumerate() {
             if c.is_nan() || *c > BAND {
                 return Err(WorkLimit.into());
             }
             sum += c;
             total += f64::from(*c);
-            if sum >= BAND {
+            // On a grid it ends where the edges are cut anyway.
+            let ends = || grid.as_ref().is_none_or(|grid| grid.ends_at(top + r));
+            if sum >= BAND && (ends() || sum >= 4. * BAND) {
                 plan.push((start, r + 1));
                 start = r + 1;
                 sum = 0.
@@ -640,9 +829,74 @@ impl Painter<'_> {
             0.,
             &[Load::Edges(path)],
         );
-        self.bands(top, &cost, path.len(), false, mask, |pix, t, m| {
-            pix.fill_path(path, paint, rule, tr.post_concat(t), m)
+        self.fill_bands(top, &cost, path, paint, rule, tr, mask)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn fill_bands(
+        &mut self,
+        top: usize,
+        cost: &[f32],
+        path: &Path,
+        paint: &Paint,
+        rule: FillRule,
+        tr: Transform,
+        mask: Option<&Mask>,
+    ) -> Result<()> {
+        let cut = self.cut(path.len(), cost, |grid, count| grid.filled(path, tr, count))?;
+        let Some(cut) = cut else {
+            return self.bands(top, cost, path.len(), false, mask, |pix, t, m| {
+                pix.fill_path(path, paint, rule, tr.post_concat(t), m)
+            });
+        };
+        // Without an area there is nothing to fill.
+        let Some(cut) = cut else {
+            return Ok(());
+        };
+        let mut paint = paint.clone();
+        paint.shader.transform(tr);
+        self.bands(top, cost, path.len(), false, mask, |pix, t, m| {
+            pix.fill_path(&cut, &paint, rule, t, m)
         })
+    }
+    /// A thin line on the grid. It is never cut into bands, which would show.
+    /// False when it has to be drawn in the usual way.
+    fn thin(
+        &mut self,
+        cost: &[f32],
+        (path, paint, stroke): (&Path, &Paint, &sk::Stroke),
+        tr: Transform,
+        mask: Option<&Mask>,
+    ) -> Result<bool> {
+        let mut total = 0.;
+        for c in cost {
+            if c.is_nan() || *c > BAND {
+                return Err(WorkLimit.into());
+            }
+            total += f64::from(*c);
+        }
+        let parts = (total / f64::from(BAND)).ceil().max(1.);
+        let most = ((path.len() as f64 / parts).ceil() as usize).max(4096);
+        let pieces = self.cut(path.len(), &[], |grid, count| {
+            grid.thin(path, tr, most, count)
+        })?;
+        let Some(pieces) = pieces else {
+            return Ok(false);
+        };
+        self.charge(total + parts * f64::from(2000. + path.len() as f32 * POINT))?;
+        let mut paint = paint.clone();
+        paint.shader.transform(tr);
+        // The path is in pixels now, and so is the line.
+        let mut stroke = stroke.clone();
+        stroke.width = thin_width(stroke.width, tr);
+        let cap = stroke.line_cap;
+        for (path, closed) in pieces {
+            self.check()?;
+            stroke.line_cap = if closed { LineCap::Butt } else { cap };
+            self.pix
+                .stroke_path(&path, &paint, &stroke, Transform::identity(), mask);
+        }
+        self.check()?;
+        Ok(true)
     }
     // Stroke exactly as tiny-skia does, but dash and outline the path once
     // and fill the outline in bands.
@@ -702,6 +956,9 @@ impl Painter<'_> {
                     pad: 1.,
                 }],
             );
+            if self.grid.is_some() && self.thin(&cost, (path, paint, &plain), tr, mask)? {
+                return Ok(());
+            }
             return self.bands(top, &cost, path.len(), false, mask, |pix, t, m| {
                 pix.stroke_path(path, paint, &plain, tr.post_concat(t), m)
             });
@@ -729,9 +986,7 @@ impl Painter<'_> {
                 },
             ],
         );
-        self.bands(top, &cost, outline.len(), false, mask, |pix, t, m| {
-            pix.fill_path(&outline, paint, FillRule::Winding, tr.post_concat(t), m)
-        })
+        self.fill_bands(top, &cost, &outline, paint, FillRule::Winding, tr, mask)
     }
     // Composite a prepaid tile whose top-left device corner is (x, y).
     fn composite(
@@ -791,16 +1046,18 @@ impl Painter<'_> {
         let old = self.alpha;
         self.alpha = 1.;
         std::mem::swap(self.pix, &mut tile);
+        self.move_grid(x, y);
         self.layers += 1;
         let result = draw(self, tr.post_translate(-x, -y), None);
         self.layers -= 1;
+        self.move_grid(-x, -y);
         std::mem::swap(self.pix, &mut tile);
         self.alpha = old;
         result?;
         self.composite(&tile, x, y, opacity * self.alpha, mask)
     }
     fn svg(&mut self, g: &usvg::Group, parent: Transform, mask: Option<&Mask>) -> Result<()> {
-        let tr = parent.pre_concat(g.transform());
+        let tr = self.inside(parent, g.transform());
         let opacity = g.opacity().get();
         if opacity == 0. {
             return Ok(());
@@ -945,7 +1202,14 @@ impl Painter<'_> {
             m
         };
         self.check()?;
-        m.intersect_path(path, FillRule::Winding, true, tr);
+        let cut = self.cut(path.len(), &[], |grid, count| grid.filled(path, tr, count))?;
+        match cut {
+            None => m.intersect_path(path, FillRule::Winding, true, tr),
+            Some(None) => m.clear(),
+            Some(Some(cut)) => {
+                m.intersect_path(&cut, FillRule::Winding, true, Transform::identity())
+            }
+        }
         self.clip_depth += 1;
         let result = self.draw(items, tr, Some(&m), depth + 1);
         self.clip_depth -= 1;
@@ -1016,7 +1280,7 @@ impl Painter<'_> {
                 clip,
                 opacity,
             } => {
-                let t = tr.pre_concat(*transform);
+                let t = self.inside(tr, *transform);
                 if *opacity <= 0. {
                     return Ok(());
                 }
@@ -1068,16 +1332,25 @@ impl Painter<'_> {
                 self.charge(f64::from(w) * f64::from(h) * f64::from(COMPOSITE + 6.))?;
                 let local = tr.post_translate(-x, -y);
                 let mut clip = Mask::new(w, h).context("text clip")?;
-                clip.fill_path(
-                    &PathBuilder::from_rect(rect),
-                    FillRule::Winding,
-                    true,
-                    local,
-                );
+                let frame = PathBuilder::from_rect(rect);
                 let mut tile = Pixmap::new(w, h).context("text tile")?;
                 self.check()?;
                 std::mem::swap(self.pix, &mut tile);
-                let result = self.draw(&outlines, local, Some(&clip), depth + 1);
+                self.move_grid(x, y);
+                let cut = self.cut(frame.len(), &[], |grid, count| {
+                    grid.filled(&frame, local, count)
+                });
+                let result = cut.and_then(|cut| {
+                    match cut {
+                        None => clip.fill_path(&frame, FillRule::Winding, true, local),
+                        Some(None) => {}
+                        Some(Some(cut)) => {
+                            clip.fill_path(&cut, FillRule::Winding, true, Transform::identity())
+                        }
+                    }
+                    self.draw(&outlines, local, Some(&clip), depth + 1)
+                });
+                self.move_grid(-x, -y);
                 std::mem::swap(self.pix, &mut tile);
                 result?;
                 self.composite(&tile, x, y, 1., mask)
@@ -1200,6 +1473,7 @@ impl Painter<'_> {
         paint.set_color(rgba(stroke.color));
         paint.shader.apply_opacity(self.alpha);
         let px = self.solid(stroke.color[3]);
+        let (page, back) = self.on_page(tr);
 
         for path in &built.shaft_paths {
             self.budget = self.budget.checked_sub(path.len()).ok_or(WorkLimit)?;
@@ -1209,7 +1483,7 @@ impl Painter<'_> {
             );
             if !built.is_curved
                 && let Some((dev_path, dev_w)) =
-                    sharp::snap_orthogonal_line_in_device(path, stroke.width, built.shaft_cap, tr)
+                    sharp::snap_orthogonal_line_in_device(path, stroke.width, built.shaft_cap, page)
             {
                 let st = sk::Stroke {
                     width: dev_w,
@@ -1218,7 +1492,7 @@ impl Painter<'_> {
                     line_join: built.shaft_join,
                     miter_limit: stroke.miter.clamp(1., 32.),
                 };
-                self.stroke(&dev_path, &paint, px, &st, Transform::identity(), mask)?;
+                self.stroke(&dev_path, &paint, px, &st, back, mask)?;
             } else {
                 let st = sk::Stroke {
                     width: stroke.width,
@@ -1273,10 +1547,11 @@ impl Painter<'_> {
         // Whole-pixel sharpness for axis-aligned straight borders (rects & roundRects):
         // snap both fill and stroke together so straight edges have zero grey fuzz while
         // rounded corners remain smoothly anti-aliased.
+        let (page, back) = self.on_page(tr);
         let snapped = stroke
             .filter(|s| !s.preserve_border && s.dash.is_empty() && !s.start_arrow && !s.end_arrow)
-            .and_then(|s| sharp::snap_rect_transform(path, s.width, tr));
-        let draw_tr = snapped.map_or(tr, |(t, _)| t);
+            .and_then(|s| sharp::snap_rect_transform(path, s.width, page));
+        let draw_tr = snapped.map_or(tr, |(t, _)| self.to_canvas(t));
         if let Some(f) = fill {
             let place = path.bounds().transform(draw_tr);
             let tile = if let Fill::Hatch {
@@ -1440,7 +1715,7 @@ impl Painter<'_> {
         }
         let (stroke_width, stroke_tr, stroke_path_owned) = if let Some((s_tr, dev_w)) = snapped {
             if let Some(dev_path) = path.clone().transform(s_tr) {
-                (dev_w, Transform::identity(), Some(dev_path))
+                (dev_w, back, Some(dev_path))
             } else {
                 (s.width, draw_tr, None)
             }

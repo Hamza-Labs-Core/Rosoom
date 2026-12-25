@@ -39,6 +39,7 @@ pub fn picture_region(
     let canvas = Canvas {
         background: options.background(page),
         room: WHOLE,
+        beside: false,
     };
     let output = paint_viewport(&p, w, h, transform, text, &|| false, canvas)?;
     ensure!(!output.partial, "incomplete picture export");

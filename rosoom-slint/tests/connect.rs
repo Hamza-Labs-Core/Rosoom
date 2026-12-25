@@ -4,7 +4,7 @@ use rosoom_core::{
     Box2,
     edit::{DiagramSession, Port},
 };
-use rosoom_slint::{Command, EditorWindow, Field, editor};
+use rosoom_slint::{Command, EditorWindow, Field, editor, finish_painting};
 use slint::{
     ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString,
     platform::{Key, PointerEventButton, WindowEvent},
@@ -610,6 +610,12 @@ fn lines_follow_a_shape_while_it_is_dragged() {
     h.hover(670., 510.);
     let shown = h.route();
     assert!(shown.len() >= 2, "the line shows on the way");
+    // The next frame draws the page itself with that line, and no mark on it.
+    finish_painting(&h.0);
+    assert!(h.0.get_live_tiles().row_count() > 0);
+    assert_eq!(h.route(), shown);
+    assert_eq!(h.0.get_route_line().commands, "");
+    assert_eq!(h.0.get_drag_art().size().width, 0);
     h.release(670., 510.);
     assert!(h.route().is_empty());
     h.click(445., 290.);
@@ -621,6 +627,53 @@ fn lines_follow_a_shape_while_it_is_dragged() {
         h.click(middle.0, middle.1);
     }
     assert_eq!(h.route(), shown, "and is the line drawn");
+}
+
+#[test]
+fn a_drag_that_is_given_up_leaves_the_drawing_as_it_was() {
+    let h = Hand::joined(Command::RouteCurved);
+    let before = h.saved();
+    let tiles = h.0.get_tiles();
+    let undo = h.0.get_can_undo();
+    let end = h.0.get_link_ends().iter().last().unwrap();
+    h.press(end.x, end.y);
+    h.hover(500., 450.);
+    h.hover(520., 480.);
+    assert_eq!(h.0.get_live_tiles().row_count(), 0);
+    assert_ne!(
+        h.0.get_route_line().commands,
+        "",
+        "a mark until it is drawn"
+    );
+    finish_painting(&h.0);
+    assert!(h.0.get_live_tiles().row_count() > 0);
+    assert_eq!(h.0.get_route_line().commands, "");
+    assert!(h.route().len() > 2);
+    // The page at rest is still there and nothing has been changed yet.
+    assert_eq!(h.saved().pages()[0].edges, before.pages()[0].edges);
+    assert_eq!(h.0.get_can_undo(), undo);
+    h.key(Key::Escape);
+    assert_eq!(h.0.get_live_tiles().row_count(), 0);
+    assert_eq!(h.0.get_tiles(), tiles);
+    h.release(520., 480.);
+    assert_eq!(h.saved().pages()[0].edges, before.pages()[0].edges);
+}
+
+#[test]
+fn a_connector_drawn_with_two_clicks_shows_as_it_will_be() {
+    let h = Hand::with_two();
+    h.0.invoke_command(Command::Connect);
+    h.click(A_EAST.0, A_EAST.1);
+    h.hover(450., 420.);
+    finish_painting(&h.0);
+    let shown = h.route();
+    assert!(shown.len() >= 2);
+    assert!(h.0.get_live_tiles().row_count() > 0);
+    assert_eq!(h.0.get_route_line().commands, "");
+    assert_eq!(h.0.get_edges(), 0, "not before the second click");
+    h.click(450., 420.);
+    assert_eq!(h.0.get_live_tiles().row_count(), 0);
+    assert_eq!(h.0.get_edges(), 1);
 }
 
 #[test]
@@ -2006,4 +2059,67 @@ fn one_arrow_goes_over_english_and_arabic_rows() {
     }
     h.keys("!");
     assert_eq!(h.0.get_selection().label, "ab\nبح\ncd!");
+}
+
+/// Shown while a target is picked with the keyboard, A to B.
+fn picking() -> Hand {
+    let h = Hand::with_two();
+    h.key(Key::RightArrow);
+    h.key("c");
+    h.key(Key::RightArrow);
+    finish_painting(&h.0);
+    assert!(h.0.get_connecting() && h.0.get_live_tiles().row_count() > 0);
+    h
+}
+
+#[test]
+fn another_document_never_stays_under_the_picture_of_the_last_one() {
+    let clean = |h: &Hand| {
+        // Also when a frame that was asked for before comes only now.
+        for _ in 0..2 {
+            assert_eq!(h.0.get_live_tiles().row_count(), 0);
+            assert!(h.0.get_tiles().row_count() > 0, "the page is shown");
+            finish_painting(&h.0);
+        }
+        assert!(h.route().is_empty());
+    };
+    let h = picking();
+    h.0.invoke_open_templates();
+    let card = h.0.get_template_cards().row_data(0).unwrap();
+    h.0.invoke_choose_template(card.index, true);
+    assert!(!h.0.get_templates_open() && !h.0.get_can_undo());
+    clean(&h);
+
+    let dir = tempfile::tempdir().unwrap();
+    let svg = dir.path().join("plain.svg");
+    std::fs::write(&svg, "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='60'><rect width='20' height='20'/></svg>").unwrap();
+    let h = picking();
+    h.0.invoke_open_file(svg.to_str().unwrap().into());
+    assert_eq!(h.0.get_live_tiles().row_count(), 0);
+    finish_painting(&h.0);
+    assert!(h.0.get_view_only(), "{}", h.0.get_error());
+    clean(&h);
+}
+
+#[test]
+fn a_shape_dragged_back_to_its_start_is_shown_there() {
+    let h = Hand::joined(Command::RouteAngled);
+    let before = h.saved().pages()[0].clone();
+    h.press(670., 310.);
+    for _ in 0..2 {
+        h.hover(670., 400.);
+        h.hover(670., 510.);
+        finish_painting(&h.0);
+        assert!(h.0.get_live_tiles().row_count() > 0);
+        // Back to the very point, and the pointer rests there.
+        h.hover(670., 310.);
+        finish_painting(&h.0);
+        assert_eq!(h.0.get_live_tiles().row_count(), 0);
+        assert!(h.route().is_empty() && h.0.get_route_line().commands.is_empty());
+    }
+    h.release(670., 310.);
+    let after = h.saved().pages()[0].clone();
+    assert_eq!(after.nodes[1].bounds, before.nodes[1].bounds);
+    let line = |p: &rosoom_core::edit::DiagramPage| p.route(p.edges[0].id).unwrap().points;
+    assert_eq!(line(&after), line(&before));
 }

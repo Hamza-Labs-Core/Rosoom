@@ -140,7 +140,22 @@ pub fn symbol(name: &str, dark: bool) -> Result<SvgTree> {
     colored_symbol(name, if dark { DARK_SIGN_INK } else { SIGN_INK })
 }
 pub fn colored_symbol(name: &str, color: crate::Color) -> Result<SvgTree> {
-    read_svg(symbol_svg(name, color)?.as_bytes())
+    // A page is drawn many times with the same few signs.
+    type Read = std::collections::HashMap<(String, crate::Color), SvgTree>;
+    static READ: std::sync::LazyLock<std::sync::Mutex<Read>> =
+        std::sync::LazyLock::new(Default::default);
+    let key = (name.to_owned(), color);
+    let read = || READ.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(tree) = read().get(&key) {
+        return Ok(tree.clone());
+    }
+    let tree = read_svg(symbol_svg(name, color)?.as_bytes())?;
+    let mut read = read();
+    if read.len() >= 256 {
+        read.clear();
+    }
+    read.insert(key, tree.clone());
+    Ok(tree)
 }
 pub(crate) fn symbol_svg(name: &str, color: crate::Color) -> Result<String> {
     let (_, path) = SIGNS

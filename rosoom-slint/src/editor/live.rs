@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The drawing as it will be after letting go, shown while something is
+//! dragged. The edit is made on a copy by the code that makes it on release,
+//! and drawn by the code that draws the page at rest. Only what changes is
+//! drawn again.
+use super::*;
+use rosoom_render::{LocalText, Parts, changed_places};
+use std::time::{Duration, Instant};
+
+/// The page is drawn again in squares of this many pixels.
+const CELL: i32 = 256;
+/// A frame that takes longer is a slow one.
+const SLOW: Duration = Duration::from_millis(100);
+
+/// How long the window is left alone after a frame that took so long. The
+/// marks go on with the pointer meanwhile, and the frame after the pause is of
+/// where the pointer is by then.
+fn pause(took: Duration) -> Duration {
+    if took > SLOW { took * 3 } else { took }
+}
+
+/// A picture of the page at rest: its left, top, width and height.
+type Place = (i32, i32, u32, u32);
+
+/// The stage while something is dragged.
+struct Stage {
+    /// The squares of the page at rest. They share its pictures.
+    rest: Vec<LiveTile>,
+    /// Those pictures, and which of the squares are in each.
+    pictures: Vec<(Place, std::ops::Range<usize>)>,
+    shown: Rc<VecModel<LiveTile>>,
+    /// The squares that now differ from the page at rest.
+    changed: Vec<usize>,
+}
+
+#[derive(Default)]
+pub(super) struct Live {
+    stage: Option<Stage>,
+    /// A frame has been asked for.
+    soon: bool,
+    /// Leave the window some time before the next frame.
+    next: Option<Instant>,
+    /// The last frame was a slow one.
+    slow: bool,
+}
+
+impl Live {
+    pub(super) fn is_on(&self) -> bool {
+        self.stage.is_some()
+    }
+
+    /// Does the drawing itself show where everything is? Not in the pause after
+    /// a slow frame: then marks go on with the pointer, over the last frame.
+    pub(super) fn keeps_up(&self) -> bool {
+        let resting = self.slow && self.next.is_some_and(|at| Instant::now() < at);
+        self.is_on() && !resting
+    }
+}
+
+impl Stage {
+    fn new(tiles: &ModelRc<RasterTile>) -> Self {
+        let mut rest = Vec::new();
+        let mut pictures = Vec::new();
+        for tile in tiles.iter() {
+            let first = rest.len();
+            let size = tile.art.size();
+            let (w, h) = (size.width as i32, size.height as i32);
+            for y in (0..h).step_by(CELL as usize) {
+                for x in (0..w).step_by(CELL as usize) {
+                    rest.push(LiveTile {
+                        left: tile.left + x,
+                        top: tile.top + y,
+                        w: CELL.min(w - x),
+                        h: CELL.min(h - y),
+                        clip_x: x,
+                        clip_y: y,
+                        art: tile.art.clone(),
+                    });
+                }
+            }
+            let place = (tile.left, tile.top, size.width, size.height);
+            pictures.push((place, first..rest.len()));
+        }
+        Self {
+            shown: Rc::new(VecModel::from(rest.clone())),
+            rest,
+            pictures,
+            changed: Vec::new(),
+        }
+    }
+
+    /// The squares that meet these places of the page.
+    fn under(&self, places: &[Box2], scale: f32) -> Vec<usize> {
+        // A pixel more, for lines that are moved to whole pixels.
+        let places: Vec<_> = places
+            .iter()
+            .map(|b| {
+                let low = |v: f32| (v * scale - 2.).floor() as i32;
+                let high = |v: f32| (v * scale + 2.).ceil() as i32;
+                [low(b.x), low(b.y), high(b.x + b.w), high(b.y + b.h)]
+            })
+            .collect();
+        let meets = |t: &LiveTile| {
+            places.iter().any(|[l, top, r, b]| {
+                t.left < *r && t.left + t.w > *l && t.top < *b && t.top + t.h > *top
+            })
+        };
+        let cells = self.rest.iter().enumerate();
+        cells.filter(|(_, t)| meets(t)).map(|(i, _)| i).collect()
+    }
+
+    /// Show the page with these places changed.
+    fn show(&mut self, page: &rosoom_core::Page, places: &[Box2], scale: f32) -> Result<()> {
+        let changed = self.under(places, scale);
+        let parts = Parts::of(page).beside_others(self.pictures.len() > 1);
+        let mut drawn = Vec::with_capacity(changed.len());
+        // A square has the canvas of the picture it is a part of, and so the
+        // same pixels as the page at rest.
+        for (place, squares) in &self.pictures {
+            let inside: Vec<_> = changed
+                .iter()
+                .filter(|i| squares.contains(*i))
+                .map(|i| &self.rest[*i])
+                .collect();
+            if inside.is_empty() {
+                continue;
+            }
+            let places: Vec<Place> = inside
+                .iter()
+                .map(|t| (t.left, t.top, t.w as u32, t.h as u32))
+                .collect();
+            let pixels = parts.draw(*place, &places, scale, &LocalText)?;
+            let stride = 4 * place.2 as usize;
+            for t in inside {
+                let mut art = SharedPixelBuffer::<slint::Rgba8Pixel>::new(t.w as u32, t.h as u32);
+                let (from, row) = (4 * t.clip_x as usize, 4 * t.w as usize);
+                let lines = pixels.data().chunks_exact(stride).skip(t.clip_y as usize);
+                for (to, line) in art.make_mut_bytes().chunks_exact_mut(row).zip(lines) {
+                    to.copy_from_slice(&line[from..from + row]);
+                }
+                drawn.push(LiveTile {
+                    clip_x: 0,
+                    clip_y: 0,
+                    art: Image::from_rgba8_premultiplied(art),
+                    ..t.clone()
+                });
+            }
+        }
+        for i in self.changed.iter().filter(|i| !changed.contains(i)) {
+            self.shown.set_row_data(*i, self.rest[*i].clone());
+        }
+        for (i, tile) in changed.iter().zip(drawn) {
+            self.shown.set_row_data(*i, tile);
+        }
+        self.changed = changed;
+        Ok(())
+    }
+}
+
+/// A page as the stage shows it.
+pub(super) fn lowered(
+    session: &DiagramSession,
+    page: usize,
+    key: &PaintKey,
+    lower: impl FnOnce(&DiagramPage) -> Result<rosoom_core::Page>,
+) -> Result<rosoom_core::Page> {
+    let shown = session.shown_page_with(page, key.4);
+    let Some(look) = key.2 else {
+        return lower(&shown);
+    };
+    let mut page = lower(&dark_page(&shown, look))?;
+    dark::readable(&mut page, look);
+    Ok(page)
+}
+
+impl Editor {
+    /// Is something dragged that takes connectors with it?
+    fn drags_lines(&self) -> bool {
+        let c = &self.cursor;
+        if self.view.is_some() || c.held.is_some() {
+            return false;
+        }
+        self.link_shows()
+            || c.bend.is_some_and(|bend| bend.moved)
+            || self.drags_shapes() && self.active().has_followers(&c.nodes)
+    }
+
+    fn drags_shapes(&self) -> bool {
+        let moved = |d: Drag| self.at.is_some_and(|p| p != d.origin);
+        !self.cursor.duplicate && self.cursor.drag.is_some_and(moved)
+    }
+
+    /// Ask for a new frame. Many pointer events may ask for the same one, and
+    /// the last of them always gets it.
+    pub(super) fn follow_soon(&mut self, ui: &EditorWindow) {
+        // One that is on is drawn once more when nothing is dragged any more,
+        // as for a shape that is back where it was.
+        if self.live.soon || !(self.live.is_on() || self.drags_lines()) {
+            return;
+        }
+        self.live.soon = true;
+        let now = Instant::now();
+        let wait = self.live.next.map(|at| at.saturating_duration_since(now));
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(wait.unwrap_or_default(), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_follow_ready();
+            }
+        });
+    }
+
+    /// Show the page at rest again. True when it was not shown. What is on may
+    /// also be of the document that this one takes the place of.
+    pub(super) fn end_live(&mut self, ui: &EditorWindow) -> bool {
+        self.live.stage = None;
+        let was_on = ui.get_live_tiles().row_count() > 0;
+        if was_on {
+            ui.set_live_tiles(Default::default());
+        }
+        was_on
+    }
+
+    /// Show the drawing as it will be when the pointer lets go here.
+    pub(super) fn follow_now(&mut self, ui: &EditorWindow) {
+        self.live.soon = false;
+        if !self.drags_lines() {
+            if self.end_live(ui) && self.cursor.drag.is_some() {
+                // No connector is elsewhere now.
+                Self::show_routes(ui, &[]);
+                self.shown = None;
+            }
+            return;
+        }
+        let begun = Instant::now();
+        self.live.next = None;
+        let was_on = self.live.is_on();
+        let shown = self.live_frame(ui);
+        let shapes = self.drags_shapes();
+        match shown {
+            Ok(routes) if shapes => {
+                // The shapes are in the drawing now.
+                ui.set_drag_art(Default::default());
+                Self::show_routes(ui, &routes);
+                ui.set_route_line(Default::default());
+                self.shown = None;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::debug!(%error, "the drag is shown by marks only");
+                self.end_live(ui);
+                if let Some(d) = self.cursor.drag.filter(|_| shapes)
+                    && let Some(p) = self.at
+                {
+                    if was_on && d.handle == (0., 0.) {
+                        ui.set_drag_art(self.drag_image(ui, d.bounds).unwrap_or_default());
+                    }
+                    // The place where the pointer rests is never left out.
+                    self.next_follow = None;
+                    let b = self.guided(ui, d, p);
+                    self.follow(ui, &d, b);
+                }
+            }
+        }
+        if !shapes {
+            self.show_marks(ui);
+        }
+        let took = begun.elapsed();
+        self.live.slow = took > SLOW;
+        self.live.next = Some(Instant::now() + pause(took));
+    }
+
+    /// Draw what changes, and return the connectors that do.
+    fn live_frame(&mut self, ui: &EditorWindow) -> Result<Vec<rosoom_core::edit::Route>> {
+        let rest = self.rendered.clone().context("nothing drawn yet")?;
+        ensure!(
+            !ui.get_zoom_preview()
+                && rest.scale == ui.get_raster_scale()
+                && rest.key == self.paint_key(ui, self.page),
+            "the page itself is being drawn"
+        );
+        let after = self.tried(ui)?;
+        let page = lowered(&after, self.page, &rest.key, DiagramPage::lower)?;
+        let places = changed_places(&rest.page, &page).context("the page changes as a whole")?;
+        let mut stage = match self.live.stage.take() {
+            Some(stage) => stage,
+            None => Stage::new(&ui.get_tiles()),
+        };
+        let shown = stage.show(&page, &places, rest.scale);
+        if ui.get_live_tiles().row_count() == 0 {
+            ui.set_live_tiles(ModelRc::from(stage.shown.clone()));
+        }
+        self.live.stage = Some(stage);
+        shown?;
+        Ok(if self.drags_shapes() {
+            self.active().changed_routes(&after.pages()[self.page])
+        } else {
+            Vec::new()
+        })
+    }
+
+    /// The document after letting go here. Nothing is changed by it.
+    fn tried(&mut self, ui: &EditorWindow) -> Result<DiagramSession> {
+        let copy = self.session.trial_copy(self.page);
+        let session = std::mem::replace(&mut self.session, copy);
+        let cursor = self.cursor.clone();
+        // They are of a revision that the copy may come to as well.
+        let lines = self.lines.take();
+        let done = self.let_go(ui);
+        self.lines = lines;
+        self.cursor = cursor;
+        let after = std::mem::replace(&mut self.session, session);
+        done.map(|()| after)
+    }
+
+    fn let_go(&mut self, ui: &EditorWindow) -> Result<()> {
+        if self.settle_link(ui)? {
+            return Ok(());
+        }
+        let p = self.at.context("the pointer is away")?;
+        self.pointer(ui, Gesture::Up, p, self.shift)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_drawing_leaves_the_window_most_of_the_time() {
+        let ms = Duration::from_millis;
+        assert_eq!(pause(ms(12)), ms(12));
+        for took in [150, 2000, 9000] {
+            // At most a quarter of the time goes into drawing.
+            assert!(pause(ms(took)) >= ms(took) * 3);
+        }
+    }
+
+    #[test]
+    fn marks_follow_the_pointer_in_the_pause_after_a_slow_frame() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = EditorWindow::new().unwrap();
+        ui.set_guides(false);
+        let xml = r#"<mxGraphModel pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" vertex="1" parent="1"><mxGeometry x="60" y="60" width="120" height="60" as="geometry"/></mxCell><mxCell id="b" vertex="1" parent="1"><mxGeometry x="400" y="300" width="120" height="60" as="geometry"/></mxCell><mxCell id="e" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>"#;
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let line = |ui: &EditorWindow| ui.get_route_line().commands.to_string();
+
+        // A shape with a connector.
+        let mut s = Editor::new(session.clone(), None, None, None);
+        s.sync(&ui).unwrap();
+        s.pointer(&ui, Gesture::Down, (430., 320.), false).unwrap();
+        let drag = s.cursor.drag.expect("the shape is held");
+        let to = |s: &mut Editor, p: Point| {
+            s.at = Some(p);
+            let b = s.guided(&ui, drag, p);
+            s.follow(&ui, &drag, b);
+        };
+        to(&mut s, (470., 380.));
+        s.follow_now(&ui);
+        assert!(s.live.is_on() && line(&ui).is_empty());
+        // The drawing keeps up, so there is no mark over it.
+        s.live.slow = false;
+        to(&mut s, (480., 390.));
+        assert!(line(&ui).is_empty());
+        let rest = |s: &mut Editor| {
+            s.live.slow = true;
+            s.next_follow = None;
+            s.live.next = Some(Instant::now() + Duration::from_secs(600));
+        };
+        rest(&mut s);
+        to(&mut s, (500., 400.));
+        let first = line(&ui);
+        assert!(!first.is_empty(), "the line follows");
+        s.next_follow = None;
+        to(&mut s, (540., 440.));
+        assert_ne!(line(&ui), first);
+        // The frame after the pause takes the marks away.
+        s.follow_now(&ui);
+        assert!(s.live.is_on() && line(&ui).is_empty());
+
+        // An end of the connector.
+        let mut s = Editor::new(session, None, None, None);
+        s.sync(&ui).unwrap();
+        let id = s.active().edges[0].id;
+        let end = *s.active().route(id).unwrap().points.last().unwrap();
+        s.cursor.edge = Some(id);
+        s.at = Some(end);
+        s.pointer(&ui, Gesture::Down, end, false).unwrap();
+        s.at = Some((300., 480.));
+        assert!(s.link_drag(&ui, (300., 480.)));
+        s.follow_now(&ui);
+        assert!(s.live.is_on() && line(&ui).is_empty());
+        rest(&mut s);
+        s.at = Some((250., 500.));
+        assert!(s.link_drag(&ui, (250., 500.)));
+        assert!(!line(&ui).is_empty(), "the line follows");
+        s.follow_now(&ui);
+        assert!(s.live.is_on() && line(&ui).is_empty());
+    }
+}

@@ -1451,7 +1451,7 @@ impl ArcCurve {
 }
 
 /// The line as it is drawn, with curves and rounded corners as short segments.
-pub(crate) fn drawn_points(points: &[(f32, f32)], curve: ConnectorCurve) -> Vec<(f32, f32)> {
+pub fn drawn_points(points: &[(f32, f32)], curve: ConnectorCurve) -> Vec<(f32, f32)> {
     flatten_connector(points, curve).pts
 }
 

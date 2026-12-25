@@ -37,6 +37,8 @@ export enum Nav { left, right, up, down, next, previous, accept, later, earlier 
 export enum Field { outline, subtitle, title, radius, dash, label, direction, x, y, width, height, rotation, weight, fill, stroke, ink, opacity, start-size, end-size, font, text-size, text-align, text-anchor }
 export struct HeadTile { name:string, art:image }
 export struct RasterTile { left:int, top:int, art:image }
+/// A square of the page while something is dragged: a part of a picture.
+export struct LiveTile { left:int, top:int, w:int, h:int, clip-x:int, clip-y:int, art:image }
 export struct Crop { left:int, top:int, w:int, h:int }
 export struct BoxView { left: float, top: float, w: float, h: float, angle: float }
 /// A gap or a size that a smart guide found equal to another one.
@@ -1434,6 +1436,8 @@ export component EditorWindow inherits Window {
     in property <bool> connecting;
     in property <bool> awaiting-target;
     in property <[RasterTile]> tiles;
+    /// Shown instead of `tiles` while connectors are dragged.
+    in property <[LiveTile]> live-tiles;
     out property <image> frame: tiles[0].art;
     in property <float> doc-width: 960;
     in property <float> doc-height: 640;
@@ -1631,6 +1635,7 @@ export component EditorWindow inherits Window {
     out property <Crop> crop: page-crop(doc-width,doc-height,raster-scale);
     callback refresh-view();
     callback zoom-ready();
+    callback follow-ready();
     in-out property <bool> zoom-preview;
     in property <float> painted-scale: 1;
     private property <float> image-scale: raster-scale / max(0.000001,painted-scale);
@@ -2851,6 +2856,13 @@ export component EditorWindow inherits Window {
                                     x:tile.left * root.pixel * root.image-scale; y:tile.top * root.pixel * root.image-scale;
                                     width:tile.art.width * root.pixel * root.image-scale; height:tile.art.height * root.pixel * root.image-scale;
                                     source:tile.art; image-fit:fill;
+                                    visible:root.live-tiles.length == 0;
+                                }
+                                for tile in root.live-tiles: Image {
+                                    x:tile.left * root.pixel * root.image-scale; y:tile.top * root.pixel * root.image-scale;
+                                    width:tile.w * root.pixel * root.image-scale; height:tile.h * root.pixel * root.image-scale;
+                                    source:tile.art; image-fit:fill;
+                                    source-clip-x:tile.clip-x; source-clip-y:tile.clip-y; source-clip-width:tile.w; source-clip-height:tile.h;
                                 }
                                 if root.grid && !root.view-only: Rectangle {
                                     property <length> step: root.grid-spacing * root.scale * 1px;
