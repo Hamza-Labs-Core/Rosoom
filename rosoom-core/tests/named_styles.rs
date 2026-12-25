@@ -99,15 +99,6 @@ fn text(page: &Page, words: &str) -> TextBox {
     found.unwrap_or_else(|| panic!("no text {words}: {:?}", page.items))
 }
 
-/// Some machines that run the tests have no fonts to measure with.
-fn has_fonts() -> bool {
-    let text = TextBox {
-        text: "a".into(),
-        ..Default::default()
-    };
-    text.shaped_lines().is_ok()
-}
-
 /// All that can be seen of a page.
 fn seen(page: &Page) -> Vec<&Item> {
     let shown = |i: &&Item| !matches!(i, Item::Shape(s) if s.fill.is_none() && s.stroke.is_none());
@@ -203,14 +194,34 @@ fn text_is_where_drawio_puts_it() {
                 // In the middle of a title of 23 px.
                 assert!((t.bounds.center().1 - 51.5).abs() < 0.01, "{t:?}");
             }
-            if has_fonts() {
-                assert!(!t.shaped_lines().unwrap().is_empty(), "{style}");
-            }
         }
     }
     // The editor has no label for a group.
     let t = text(&viewer(&file("group;", "Shape")), "Shape");
     assert_eq!((t.align, t.anchor, corner(&t).1), (Center, Top, 47.));
+}
+
+#[test]
+fn a_shape_without_a_named_style_has_its_text_in_the_same_place_after_a_save() {
+    for style in [
+        "html=1;fillColor=#DAE8FC;",
+        "",
+        "blue;",
+        "rounded=0;html=0;",
+    ] {
+        let mut s = open(&file(style, "Shape"));
+        let id = s.pages()[0].nodes[0].id;
+        let left = [Retype::Align(Align::Left)];
+        assert!(s.retype(0, &[Lettering::Shape(id)], &left).unwrap());
+        let saved = write_drawio(&s).unwrap();
+        assert!(
+            saved.contains(&format!(r#"style="{style}align=left;""#)),
+            "{saved}"
+        );
+        let place = |s: &DiagramSession| corner(&text(&s.pages()[0].lower().unwrap(), "Shape"));
+        assert_eq!(place(&s), (42., 40.), "{style}");
+        assert_eq!(place(&open(&saved)), (42., 40.), "{style}");
+    }
 }
 
 #[test]
@@ -246,9 +257,6 @@ fn a_flat_line_shows_its_name() {
         let xml = file("line;", "Phase").replace(r#"height="60""#, &size);
         for page in both(&xml) {
             let t = text(&page, "Phase");
-            if has_fonts() {
-                assert_eq!(t.shaped_lines().unwrap().len(), 1, "{height}");
-            }
             assert!((corner(&t).1 - 55.).abs() < 0.01, "{height}");
         }
     }

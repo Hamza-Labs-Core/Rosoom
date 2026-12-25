@@ -109,6 +109,7 @@ impl TextBox {
     }
 
     /// The middle of its letters, which can be far from the middle of its box.
+    /// What is cut off at the box does not count.
     pub(crate) fn letters_middle(&self) -> (f32, f32) {
         let room = self.content_box();
         let (mut x, mut y) = room.center();
@@ -117,21 +118,26 @@ impl TextBox {
             return (x, y);
         }
         let drawn = self.drawn();
-        if let Some((left, right)) = self.sides() {
-            x = (left + right) / 2.;
-        } else {
-            match align {
-                Align::Left => x = room.x + drawn.width / 2.,
-                Align::Center => {}
-                Align::Right => x = room.x + room.w - drawn.width / 2.,
-            }
-        }
+        let seen = self.clip_box();
+        let middle = |from: f32, to: f32, least: f32, most: f32| {
+            (from.max(least).min(most) + to.max(least).min(most)) / 2.
+        };
+        let (left, right) = self.sides().unwrap_or_else(|| {
+            let left = match align {
+                Align::Left => room.x,
+                Align::Center => x - drawn.width / 2.,
+                Align::Right => room.x + room.w - drawn.width,
+            };
+            (left, left + drawn.width)
+        });
+        x = middle(left, right, seen.x, seen.x + seen.w);
         let height = drawn.sizes.iter().sum::<f32>() * 1.3;
-        match self.anchor {
-            Anchor::Top => y = room.y + height / 2.,
-            Anchor::Middle => {}
-            Anchor::Bottom => y = room.y + room.h - height / 2.,
-        }
+        let top = match self.anchor {
+            Anchor::Top => room.y,
+            Anchor::Middle => y - height / 2.,
+            Anchor::Bottom => room.y + room.h - height,
+        };
+        y = middle(top, top + height, seen.y, seen.y + seen.h);
         (x, y)
     }
 

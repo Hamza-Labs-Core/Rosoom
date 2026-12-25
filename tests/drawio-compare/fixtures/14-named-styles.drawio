@@ -40,7 +40,7 @@
         <mxCell id="s11" value="orange" style="html=1;plain-orange;" vertex="1" parent="1">
           <mxGeometry x="640" y="320" width="140" height="70" as="geometry"/>
         </mxCell>
-        <mxCell id="s12" value="group" style="group;" vertex="1" parent="1">
+        <mxCell id="s12" value="" style="group;" vertex="1" parent="1">
           <mxGeometry x="40" y="600" width="140" height="70" as="geometry"/>
         </mxCell>
         <mxCell id="s13" value="round" style="roundImage;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz48L3N2Zz4=;" vertex="1" parent="1">

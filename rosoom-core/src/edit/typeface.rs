@@ -373,6 +373,16 @@ impl DiagramSession {
                     for change in changes {
                         node.retype(change)?;
                     }
+                    if sheet.nodes[at].source_style.is_empty()
+                        && sheet.origin.contains_node(id)
+                        && node.source_style.has_spacing()
+                    {
+                        // The file has this shape without a spacing, and a save
+                        // adds none.
+                        let mut style = node.source_style.to_string();
+                        set_style(&mut style, "spacing", None);
+                        node.source_style = style.into();
+                    }
                     if node != sheet.nodes[at] {
                         nodes.push((at, node));
                     }
