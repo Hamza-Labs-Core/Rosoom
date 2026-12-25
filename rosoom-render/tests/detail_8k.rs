@@ -51,8 +51,10 @@ fn drawing(arabic: bool, dark: bool) -> DiagramSession {
     for (i, head) in HEADS.iter().enumerate() {
         let (x, y) = (i % 6 * 160, i / 6 * 135);
         let style = LOOKS[i % LOOKS.len()];
+        // Its plus shows only when it is not filled, as in draw.io.
+        let filled = u8::from(*head != "circlePlus");
         cells += &format!(
-            r#"<mxCell id="x{i}" style="endArrow=none;strokeColor={ink};" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{}" y="{}" as="sourcePoint"/><mxPoint x="{}" y="{}" as="targetPoint"/></mxGeometry></mxCell><mxCell id="e{i}" style="{style}startArrow={head};endArrow={head};jumpStyle=arc;strokeColor={ink};" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{}" y="{}" as="sourcePoint"/><mxPoint x="{}" y="{}" as="targetPoint"/><Array as="points"><mxPoint x="{}" y="{}"/><mxPoint x="{}" y="{}"/></Array></mxGeometry></mxCell>"#,
+            r#"<mxCell id="x{i}" style="endArrow=none;strokeColor={ink};" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{}" y="{}" as="sourcePoint"/><mxPoint x="{}" y="{}" as="targetPoint"/></mxGeometry></mxCell><mxCell id="e{i}" style="{style}startArrow={head};endArrow={head};startFill={filled};jumpStyle=arc;strokeColor={ink};" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{}" y="{}" as="sourcePoint"/><mxPoint x="{}" y="{}" as="targetPoint"/><Array as="points"><mxPoint x="{}" y="{}"/><mxPoint x="{}" y="{}"/></Array></mxGeometry></mxCell>"#,
             x + 80,
             y + 20,
             x + 80,
