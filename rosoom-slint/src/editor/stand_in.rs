@@ -279,3 +279,14 @@ impl Editor {
         }
     }
 }
+
+pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>) {
+    let (weak, state) = (ui.as_weak(), state.clone());
+    ui.on_letters_ready(move || {
+        if let Some(w) = weak.upgrade()
+            && let Ok(mut s) = state.try_borrow_mut()
+        {
+            s.look_again(&w);
+        }
+    });
+}

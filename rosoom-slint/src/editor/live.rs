@@ -497,6 +497,35 @@ mod tests {
     }
 
     #[test]
+    fn a_pointer_at_rest_gets_the_right_letters_when_the_wait_is_over() {
+        i_slint_backend_testing::init_no_event_loop();
+        let (ui, s) = on_dark();
+        let state = Rc::new(RefCell::new(s));
+        stand_in::wire(&ui, &state);
+        {
+            let mut s = state.borrow_mut();
+            s.live.rest();
+            s.pointer(&ui, Gesture::Down, (90., 85.), false).unwrap();
+            drag_to(&ui, &mut s, (110., 100.));
+            s.cursor.stand_in.as_mut().unwrap().wait(true);
+            // Out on the dark page, and no move after this one.
+            drag_to(&ui, &mut s, (560., 450.));
+            assert!(s.live.looks_soon);
+        }
+        // Only the timers of the window go on, without real waiting.
+        let pass = |secs| i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(secs));
+        pass(300);
+        assert!(letters(&ui).is_some_and(|c| c < 100), "not yet");
+        assert!(state.borrow().live.looks_soon);
+        look_now(&mut state.borrow_mut());
+        pass(301);
+        assert!(letters(&ui).is_some_and(|c| c > 180), "without a move");
+        let s = state.borrow();
+        assert!(!s.live.looks_soon);
+        assert_eq!(s.cursor.stand_in.as_ref().unwrap().count(), (2, 2));
+    }
+
+    #[test]
     fn many_letters_on_a_dark_page_are_not_drawn_again_at_every_move() {
         i_slint_backend_testing::init_no_event_loop();
         let (ui, _) = on_dark();

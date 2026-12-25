@@ -3272,16 +3272,7 @@ fn editor_internal(
             }
         });
     }
-    {
-        let (weak, state) = (ui.as_weak(), state.clone());
-        ui.on_letters_ready(move || {
-            if let Some(w) = weak.upgrade()
-                && let Ok(mut s) = state.try_borrow_mut()
-            {
-                s.look_again(&w);
-            }
-        });
-    }
+    stand_in::wire(&ui, &state);
     let weak = ui.as_weak();
     let installing_ptr = installing.clone();
     let (can_paste_ui, can_paste_installing) = (ui.as_weak(), installing.clone());
