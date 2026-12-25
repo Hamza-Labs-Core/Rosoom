@@ -2319,13 +2319,18 @@ impl DiagramSession {
         next.push_str(&format!(";{name}={value};"));
         ensure!(next.len() <= 4096, "style limit");
         self.checkpoint();
-        let node = &mut self.pages[page].nodes[pos];
+        let sheet = &self.pages[page];
+        let mut node = sheet.nodes[pos].clone();
         if name == "arcSize" && node.radius.is_some() {
             node.source_style = node.source_style.to_string().into();
             node.radius = Some(value * 0.5);
-            return Ok(());
+        } else {
+            sheet.restyle(&mut node, |n| {
+                n.put_style(next);
+                Ok(())
+            })?;
         }
-        node.source_style = next.into();
+        self.pages[page].nodes[pos] = node;
         Ok(())
     }
 

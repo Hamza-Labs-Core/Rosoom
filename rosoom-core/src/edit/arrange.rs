@@ -126,7 +126,7 @@ impl DiagramNode {
             for (key, value) in keys(&style) {
                 set_style(&mut style, key, value);
             }
-            self.source_style = style.into();
+            self.put_style(style);
         }
         // A turned shape leans the other way in a mirror.
         self.rotation_deg = (-self.rotation_deg).rem_euclid(360.);
@@ -192,7 +192,7 @@ impl DiagramPage {
             let id = self.nodes[root].id;
             let inside = self.below(vec![id]);
             if inside.is_empty() && !self.nodes[root].group && self.nodes[root].frame.is_none() {
-                if page.nodes[root].stir(motion) {
+                if self.restyle(&mut page.nodes[root], |n| Ok(n.stir(motion)))? {
                     touched.push(id);
                 }
                 continue;
@@ -218,7 +218,7 @@ impl DiagramPage {
                     n.bounds = upended(n.bounds);
                     n.source_style = n.source_style.to_string().into();
                 }
-                if holder || !n.stir(motion) {
+                if holder || !self.restyle(n, |n| Ok(n.stir(motion)))? {
                     still.insert(n.id);
                 }
                 validate_box(n.bounds)?;

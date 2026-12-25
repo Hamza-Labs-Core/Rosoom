@@ -477,7 +477,10 @@ impl DiagramNode {
                     let mut style = self.own_style().to_owned();
                     let dash = drawio::dash_style(&e.stroke.dash);
                     copy_keys(&mut style, &dash, ["dashed", "dashPattern", "fixDash"]);
-                    self.set_source(style)?;
+                    if style != self.own_style() {
+                        ensure!(style.len() <= MAX_STYLE, LongStyle);
+                        self.put_style(style);
+                    }
                 }
                 return Ok(());
             }
@@ -1075,7 +1078,7 @@ impl DiagramSession {
                 continue;
             }
             let mut new = n.clone();
-            if let Err(error) = shape(&mut new) {
+            if let Err(error) = sheet.restyle(&mut new, &shape) {
                 failed.push(Unworn::of(&error));
             } else if new != *n {
                 nodes.push((at, new));

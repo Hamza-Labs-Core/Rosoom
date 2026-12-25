@@ -482,6 +482,18 @@ fn a_save_writes_no_default_into_a_named_style() {
         let xml = labelled("html=0;blue;", label);
         assert!(write_drawio(&open(&xml)).unwrap().contains(&xml), "{label}");
     }
+    // A wide arrow, on a connector as in draw.io and on a shape.
+    for style in ["arrow;", "html=1;arrow;endSize=30;"] {
+        let line = file("html=0;", "Shape").replacen(
+            r#"id="e" style="html=0;""#,
+            &format!(r#"id="e" style="{style}""#),
+            1,
+        );
+        for xml in [line, file(style, "Shape")] {
+            assert_eq!(xml.matches(style).count(), 1);
+            assert!(write_drawio(&open(&xml)).unwrap().contains(&xml), "{xml}");
+        }
+    }
 }
 
 #[test]

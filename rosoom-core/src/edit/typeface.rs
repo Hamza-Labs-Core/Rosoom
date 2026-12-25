@@ -214,21 +214,48 @@ impl DiagramNode {
             && crate::formats::drawio::said(&style, key).unwrap_or(usual) != side
         {
             set_style(&mut style, key, Some(side));
-            if self.source_style.is_empty() {
-                // The room at the border that a new shape has in its file. One
-                // with a style keeps the spacing of that style.
-                set_style(&mut style, "spacing", Some("6"));
-            }
         }
         if style != before {
             ensure!(style.len() <= crate::MAX_DOCUMENT_BYTES, "style limit");
             if cloud {
                 self.cloud_style = Some(style.into());
             } else {
-                self.source_style = style.into();
+                self.put_style(style);
             }
         }
         Ok(())
+    }
+
+    /// Give it a style of its own. A shape without one has 6 px of room at its
+    /// border when it is saved, and keeps that whatever is changed first.
+    pub(super) fn put_style(&mut self, mut style: String) {
+        let new = self.source_style.is_empty() && self.aligns();
+        if new && crate::formats::drawio::said(&style, "spacing").is_none() {
+            set_style(&mut style, "spacing", Some("6"));
+        }
+        self.source_style = style.into();
+    }
+}
+
+impl DiagramPage {
+    /// Change the style of a shape of this page. One that the file has without
+    /// a style is no new shape: it keeps draw.io's room at the border, as a
+    /// save writes none.
+    pub(super) fn restyle<T>(
+        &self,
+        node: &mut DiagramNode,
+        change: impl FnOnce(&mut DiagramNode) -> Result<T>,
+    ) -> Result<T> {
+        let filed =
+            node.source_style.is_empty() && !node.group && self.origin.contains_node(node.id);
+        if filed {
+            node.source_style = node.kind.drawio_style().to_owned().into();
+        }
+        let done = change(node)?;
+        if filed && *node.source_style == *node.kind.drawio_style() {
+            node.source_style = Default::default();
+        }
+        Ok(done)
     }
 }
 
@@ -370,19 +397,7 @@ impl DiagramSession {
                         continue;
                     }
                     let mut node = sheet.nodes[at].clone();
-                    for change in changes {
-                        node.retype(change)?;
-                    }
-                    if sheet.nodes[at].source_style.is_empty()
-                        && sheet.origin.contains_node(id)
-                        && node.source_style.has_spacing()
-                    {
-                        // The file has this shape without a spacing, and a save
-                        // adds none.
-                        let mut style = node.source_style.to_string();
-                        set_style(&mut style, "spacing", None);
-                        node.source_style = style.into();
-                    }
+                    sheet.restyle(&mut node, |n| changes.iter().try_for_each(|c| n.retype(c)))?;
                     if node != sheet.nodes[at] {
                         nodes.push((at, node));
                     }

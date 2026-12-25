@@ -203,7 +203,7 @@ impl DiagramSession {
         let old = &sheet.nodes[at];
         ensure_whole(old.html_label.as_deref(), true)?;
         let mut node = old.clone();
-        change(&mut node)?;
+        sheet.restyle(&mut node, change)?;
         if node == *old {
             return Ok(false);
         }
