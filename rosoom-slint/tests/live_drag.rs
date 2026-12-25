@@ -314,5 +314,12 @@ fn a_dragged_connector_looks_as_it_will_after_letting_go() {
             }
         }
     }
+    for arabic in [false, true] {
+        let stage = Stage::open(&file, arabic, arabic);
+        stage.ui.set_picture_size(2);
+        stage.ui.invoke_file_dialog(true);
+        let name = if arabic { "ar" } else { "en" };
+        keep(&format!("export-window-{name}"), &stage.shot());
+    }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

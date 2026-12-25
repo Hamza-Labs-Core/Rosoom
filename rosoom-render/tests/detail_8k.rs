@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Arrows and pictures at 8K. With ROSOOM_8K_OUT the pictures and crops of
+//! them at full size are kept.
+#![cfg(feature = "bundled-fonts")]
+use rosoom_core::{
+    Box2, ConnectorCurve, Stroke,
+    arrow::{build_connector_detailed, curve_detail},
+    edit::DiagramSession,
+    picture::{Background, PictureOptions},
+    usvg::tiny_skia_path::PathSegment,
+};
+use rosoom_render::{LONGEST_SIDE, LocalText, picture_png, picture_region, sk};
+
+const HEADS: [&str; 22] = [
+    "block",
+    "classic",
+    "open",
+    "oval",
+    "diamond",
+    "diamondThin",
+    "blockThin",
+    "classicThin",
+    "openThin",
+    "box",
+    "cross",
+    "circle",
+    "circlePlus",
+    "dash",
+    "async",
+    "halfCircle",
+    "ERone",
+    "ERmandOne",
+    "ERmany",
+    "ERoneToMany",
+    "ERzeroToOne",
+    "ERzeroToMany",
+];
+const LOOKS: [&str; 5] = [
+    "curved=1;",
+    "rounded=1;",
+    "curved=1;dashed=1;",
+    "rounded=1;strokeWidth=5;",
+    "curved=1;strokeWidth=0.75;",
+];
+
+/// Every head, on curved, rounded, dashed, thick and thin lines, some of which
+/// jump over another line, and a shape with a shadow. 960 by 540.
+fn drawing(arabic: bool, dark: bool) -> DiagramSession {
+    let ink = if dark { "#C2D7F6" } else { "#1A3A6B" };
+    let mut cells = String::new();
+    for (i, head) in HEADS.iter().enumerate() {
+        let (x, y) = (i % 6 * 160, i / 6 * 135);
+        let style = LOOKS[i % LOOKS.len()];
+        cells += &format!(
+            r#"<mxCell id="x{i}" style="endArrow=none;strokeColor={ink};" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{}" y="{}" as="sourcePoint"/><mxPoint x="{}" y="{}" as="targetPoint"/></mxGeometry></mxCell><mxCell id="e{i}" style="{style}startArrow={head};endArrow={head};jumpStyle=arc;strokeColor={ink};" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="{}" y="{}" as="sourcePoint"/><mxPoint x="{}" y="{}" as="targetPoint"/><Array as="points"><mxPoint x="{}" y="{}"/><mxPoint x="{}" y="{}"/></Array></mxGeometry></mxCell>"#,
+            x + 80,
+            y + 20,
+            x + 80,
+            y + 120,
+            x + 15,
+            y + 110,
+            x + 145,
+            y + 30,
+            x + 60,
+            y + 110,
+            x + 100,
+            y + 30,
+        );
+    }
+    let label = if arabic { "الدفع" } else { "Payment" };
+    cells += &format!(
+        r#"<mxCell id="s" value="{label}" style="rounded=1;shadow=1;fillColor=#DBEAFE;strokeColor=#1A3A6B;fontColor=#1A3A6B;" vertex="1" parent="1"><mxGeometry x="670" y="430" width="120" height="60" as="geometry"/></mxCell><mxCell id="o" value="" style="ellipse;fillColor=#FFF2CC;strokeColor=#1A3A6B;" vertex="1" parent="1"><mxGeometry x="820" y="430" width="100" height="60" as="geometry"/></mxCell>"#
+    );
+    let xml = format!(
+        r#"<mxGraphModel pageWidth="960" pageHeight="540"><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
+    );
+    DiagramSession::from_drawio(xml.as_bytes()).unwrap()
+}
+
+const PAGE: Box2 = Box2 {
+    x: 0.,
+    y: 0.,
+    w: 960.,
+    h: 540.,
+};
+
+fn crop(from: &sk::Pixmap, (x, y, w, h): (u32, u32, u32, u32)) -> sk::Pixmap {
+    from.clone_rect(sk::IntRect::from_xywh(x as i32, y as i32, w, h).unwrap())
+        .unwrap()
+}
+
+/// `picture` on the paper of a dark page, to look at.
+fn on_paper(picture: &sk::Pixmap, dark: bool) -> sk::Pixmap {
+    let mut out = sk::Pixmap::new(picture.width(), picture.height()).unwrap();
+    out.fill(if dark {
+        sk::Color::from_rgba8(27, 30, 37, 255)
+    } else {
+        sk::Color::WHITE
+    });
+    let same = sk::Transform::identity();
+    out.draw_pixmap(0, 0, picture.as_ref(), &Default::default(), same, None);
+    out
+}
+
+#[test]
+fn an_8k_picture_has_no_seams() {
+    let keep = std::env::var_os("ROSOOM_8K_OUT").map(std::path::PathBuf::from);
+    if let Some(dir) = &keep {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for (name, arabic, dark) in [("light-en", false, false), ("dark-ar", true, true)] {
+        let session = drawing(arabic, dark);
+        let page = &session.pages()[0];
+        let options = PictureOptions {
+            target: if dark {
+                Background::Dark
+            } else {
+                Background::White
+            },
+        };
+        let png = picture_png(page, options, PAGE, (7680, 4320), &LocalText).unwrap();
+        let whole = sk::Pixmap::decode_png(&png).unwrap();
+        assert_eq!((whole.width(), whole.height()), (7680, 4320));
+        // It is drawn in strips of this height. Each border again in one piece.
+        let strip = 8_388_608 / 7680;
+        let mut ink = 0;
+        for border in (strip..4320).step_by(strip as usize) {
+            let top = border - 8;
+            let view = Box2::new(0., top as f32 / 8., 960., 2.);
+            let piece = picture_region(page, options, view, 7680, 16, &LocalText).unwrap();
+            let there = &whole.pixels()[(top * 7680) as usize..][..16 * 7680];
+            for (i, (a, b)) in piece.pixels().iter().zip(there).enumerate() {
+                let near = |a: u8, b: u8| a.abs_diff(b) <= 6;
+                assert!(
+                    near(a.alpha(), b.alpha())
+                        && near(a.red(), b.red())
+                        && near(a.green(), b.green())
+                        && near(a.blue(), b.blue()),
+                    "{name}: {a:?} is not {b:?} at {}, {}",
+                    i % 7680,
+                    top as usize + i / 7680
+                );
+                ink += usize::from(*a != piece.pixels()[0]);
+            }
+        }
+        assert!(ink > 1000, "{name}: something crosses the borders");
+        let Some(dir) = &keep else { continue };
+        std::fs::write(dir.join(format!("{name}-8k.png")), &png).unwrap();
+        let small = picture_region(page, options, PAGE, 960, 540, &LocalText).unwrap();
+        for (i, head) in HEADS.iter().enumerate() {
+            let (x, y) = (i as u32 % 6 * 1280, i as u32 / 6 * 1080);
+            on_paper(&crop(&whole, (x, y, 1280, 1080)), dark)
+                .save_png(dir.join(format!("{name}-{i:02}-{head}.png")))
+                .unwrap();
+        }
+        // The same place of a picture as large as the drawing, enlarged.
+        let mut before = sk::Pixmap::new(1280, 1080).unwrap();
+        before.draw_pixmap(
+            0,
+            0,
+            crop(&small, (0, 0, 160, 135)).as_ref(),
+            &Default::default(),
+            sk::Transform::from_scale(8., 8.),
+            None,
+        );
+        on_paper(&before, dark)
+            .save_png(dir.join(format!("{name}-00-block-before.png")))
+            .unwrap();
+        on_paper(&crop(&whole, (5280, 3360, 2400, 960)), dark)
+            .save_png(dir.join(format!("{name}-shapes.png")))
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_picture_beyond_the_bound_is_refused() {
+    let session = drawing(false, false);
+    let page = &session.pages()[0];
+    for size in [(LONGEST_SIDE + 1, 100), (100, LONGEST_SIDE + 1), (0, 100)] {
+        assert!(picture_png(page, Default::default(), PAGE, size, &LocalText).is_err());
+    }
+    assert!(
+        picture_png(
+            page,
+            Default::default(),
+            PAGE,
+            (LONGEST_SIDE, 8),
+            &LocalText
+        )
+        .is_ok()
+    );
+}
+
+/// The farthest place of the true curve from the drawn one, in pixels.
+fn gap(points: [(f32, f32); 3], curve: ConnectorCurve, detail: usize, scale: f32) -> f32 {
+    let stroke = Stroke {
+        curve,
+        ..Default::default()
+    };
+    let built = build_connector_detailed(&points, &stroke, None, detail).unwrap();
+    let mut line = Vec::new();
+    for segment in built.shaft_paths[0].segments() {
+        if let PathSegment::MoveTo(p) | PathSegment::LineTo(p) = segment {
+            line.push((p.x, p.y));
+        }
+    }
+    let line = rosoom_core::edit::Route {
+        id: 1,
+        points: line,
+    };
+    let mut most = 0f32;
+    for i in 0..=5000 {
+        let t = i as f32 / 5000.;
+        let u = 1. - t;
+        let at = |a: f32, c: f32, b: f32| u * u * a + 2. * u * t * c + t * t * b;
+        let [a, c, b] = points;
+        most = most.max(line.distance((at(a.0, c.0, b.0), at(a.1, c.1, b.1))));
+    }
+    most * scale
+}
+
+#[test]
+fn no_step_of_a_curve_can_be_seen() {
+    let wide = [(0., 0.), (1000., 0.), (1000., 800.)];
+    for scale in [1., 2., 3., 8., 10., 24.] {
+        let off = gap(wide, ConnectorCurve::Curved, curve_detail(scale), scale);
+        assert!(off < 0.15, "{off} pixels at {scale}");
+    }
+    // With the usual number of steps they could.
+    assert!(gap(wide, ConnectorCurve::Curved, 1, 24.) > 0.5);
+}

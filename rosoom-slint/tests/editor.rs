@@ -1917,3 +1917,24 @@ fn typing_a_label_is_one_step_to_undo() {
     ui.invoke_command(Command::Undo);
     assert_eq!(ui.get_selection().label, old);
 }
+
+#[test]
+fn a_png_is_exported_as_drawn_or_in_4k_or_8k() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = rosoom_slint::editor(None).unwrap();
+    ui.invoke_insert(0);
+    ui.invoke_insert(2);
+    let dir = tempfile::tempdir().unwrap();
+    let mut sizes = Vec::new();
+    for choice in 0..3 {
+        ui.set_picture_size(choice);
+        let file = dir.path().join(format!("{choice}.png"));
+        ui.invoke_write_file(file.to_str().unwrap().into(), true);
+        assert_eq!(ui.get_error(), "");
+        let picture = rosoom_render::sk::Pixmap::load_png(file).unwrap();
+        sizes.push((picture.width(), picture.height()));
+    }
+    assert!(sizes[0].0.max(sizes[0].1) < 2000, "{sizes:?}");
+    assert_eq!(sizes[1].0.max(sizes[1].1), 3840);
+    assert_eq!(sizes[2].0.max(sizes[2].1), 7680);
+}

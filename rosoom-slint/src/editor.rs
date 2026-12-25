@@ -333,19 +333,23 @@ fn raster_tiles(
     let drawn: Vec<_> = if let [place] = places[..] {
         vec![draw(place)]
     } else {
-        // Only a very large screen needs several, and each core draws one.
-        std::thread::scope(|scope| {
-            let draw = &draw;
-            let tasks: Vec<_> = places
-                .into_iter()
-                .map(|place| scope.spawn(move || draw(place)))
-                .collect();
-            let failed = || Err(anyhow::anyhow!("a part of the page could not be drawn"));
-            tasks
-                .into_iter()
-                .map(|task| task.join().unwrap_or_else(|_| failed()))
-                .collect()
-        })
+        // Only a very large screen needs several. Four at a time, as each one
+        // takes 32 MiB more while it is drawn.
+        let draw = &draw;
+        let four = |places: &[_]| -> Vec<_> {
+            std::thread::scope(|scope| {
+                let tasks: Vec<_> = places
+                    .iter()
+                    .map(|&place| scope.spawn(move || draw(place)))
+                    .collect();
+                let failed = || Err(anyhow::anyhow!("a part of the page could not be drawn"));
+                tasks
+                    .into_iter()
+                    .map(|task| task.join().unwrap_or_else(|_| failed()))
+                    .collect()
+            })
+        };
+        places.chunks(4).flat_map(four).collect()
     };
     let mut tiles = Vec::with_capacity(drawn.len());
     let mut partial = false;
