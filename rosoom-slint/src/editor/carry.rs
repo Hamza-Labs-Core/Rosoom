@@ -26,6 +26,9 @@ pub(super) struct Carried {
     /// All that can be seen of the shape there, and its picture.
     seen: Box2,
     art: Image,
+    catalog: SharedCatalog,
+    /// Where its middle lands. None while it is not over the drawing.
+    at: Option<Point>,
 }
 
 /// A shape that has just landed, and the drawing then. What is typed next is
@@ -57,7 +60,7 @@ impl Editor {
         let made = self.add(ui, &item, middle, catalog).and_then(|()| {
             let seen = self.active().visible_selection_bounds(&self.cursor.nodes);
             let seen = seen.context("nothing to drag")?;
-            Ok((seen, self.drag_image(ui, seen)?))
+            Ok((seen, self.drag_image(ui, seen, None)?))
         });
         let session = std::mem::replace(&mut self.session, session);
         let cursor = std::mem::replace(&mut self.cursor, cursor);
@@ -70,6 +73,8 @@ impl Editor {
             middle,
             seen,
             art,
+            catalog: catalog.clone(),
+            at: None,
         });
         ui.set_carrying(true);
         Ok(())
@@ -118,8 +123,41 @@ impl Editor {
         }
         ui.set_drag_box(box_view(b, 0.));
         let middle = (c.middle.0 + by.0, c.middle.1 + by.1);
+        c.at = Some(middle);
         self.carried = Some(c);
+        self.follow_soon(ui);
         Some(middle)
+    }
+
+    /// Where the middle of what is dragged from a pane lands.
+    pub(super) fn landing_place(&self) -> Option<Point> {
+        self.carried.as_ref()?.at
+    }
+
+    /// Let it land here, on a copy of the drawing.
+    pub(super) fn land(&mut self, ui: &EditorWindow, at: Point) -> Result<()> {
+        let c = self.carried.take().context("nothing is dragged")?;
+        let done = self.add(ui, &c.item, at, &c.catalog);
+        self.carried = Some(c);
+        done
+    }
+
+    /// Show its picture where it lands, while the drawing cannot show it.
+    pub(super) fn show_carried(&self, ui: &EditorWindow) {
+        if let Some(c) = &self.carried
+            && ui.get_drag_art().size().width == 0
+        {
+            ui.set_drag_art(c.art.clone());
+        }
+    }
+
+    /// It is not over the drawing any more.
+    fn carry_away(&mut self, ui: &EditorWindow) {
+        if let Some(c) = &mut self.carried {
+            c.at = None;
+        }
+        clear_drag(ui);
+        self.end_live(ui);
     }
 
     /// Let the shape land.
@@ -174,7 +212,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
         if over {
             s.borrow_mut().aim(&w, (x, y));
         } else {
-            clear_drag(&w);
+            s.borrow_mut().carry_away(&w);
         }
     });
     let (weak, s) = (ui.as_weak(), state.clone());
@@ -183,6 +221,7 @@ pub(super) fn wire(ui: &EditorWindow, state: &Rc<RefCell<Editor>>, installing: &
         // Another document may be opening, which leaves nothing of this one.
         if let Ok(mut s) = s.try_borrow_mut() {
             s.carried = None;
+            s.end_live(&w);
         }
         w.set_carrying(false);
         w.set_carry_art(Default::default());

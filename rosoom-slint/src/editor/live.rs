@@ -174,20 +174,20 @@ pub(super) fn lowered(
 }
 
 impl Editor {
-    /// Is something dragged that takes connectors with it?
-    fn drags_lines(&self) -> bool {
+    /// Is something dragged that would change the drawing?
+    fn drags(&self) -> bool {
         let c = &self.cursor;
-        if self.view.is_some() || c.held.is_some() {
-            return false;
-        }
-        self.link_shows()
-            || c.bend.is_some_and(|bend| bend.moved)
-            || self.drags_shapes() && self.active().has_followers(&c.nodes)
+        self.view.is_none()
+            && (self.landing_place().is_some()
+                || self.link_shows()
+                || c.bend.is_some_and(|bend| bend.moved)
+                || c.held.is_some_and(|held| held.moved)
+                || self.drags_shapes())
     }
 
     fn drags_shapes(&self) -> bool {
         let moved = |d: Drag| self.at.is_some_and(|p| p != d.origin);
-        !self.cursor.duplicate && self.cursor.drag.is_some_and(moved)
+        self.cursor.drag.is_some_and(moved)
     }
 
     /// Ask for a new frame. Many pointer events may ask for the same one, and
@@ -195,7 +195,7 @@ impl Editor {
     pub(super) fn follow_soon(&mut self, ui: &EditorWindow) {
         // One that is on is drawn once more when nothing is dragged any more,
         // as for a shape that is back where it was.
-        if self.live.soon || !(self.live.is_on() || self.drags_lines()) {
+        if self.live.soon || !(self.live.is_on() || self.drags()) {
             return;
         }
         self.live.soon = true;
@@ -223,7 +223,7 @@ impl Editor {
     /// Show the drawing as it will be when the pointer lets go here.
     pub(super) fn follow_now(&mut self, ui: &EditorWindow) {
         self.live.soon = false;
-        if !self.drags_lines() {
+        if !self.drags() {
             if self.end_live(ui) && self.cursor.drag.is_some() {
                 // No connector is elsewhere now.
                 Self::show_routes(ui, &[]);
@@ -233,10 +233,12 @@ impl Editor {
         }
         let begun = Instant::now();
         self.live.next = None;
-        let was_on = self.live.is_on();
         let shown = self.live_frame(ui);
-        let shapes = self.drags_shapes();
+        let carries = self.landing_place().is_some();
+        let shapes = !carries && self.drags_shapes();
         match shown {
+            // The new shape is in the drawing now.
+            Ok(_) if carries => ui.set_drag_art(Default::default()),
             Ok(routes) if shapes => {
                 // The shapes are in the drawing now.
                 ui.set_drag_art(Default::default());
@@ -248,11 +250,17 @@ impl Editor {
             Err(error) => {
                 tracing::debug!(%error, "the drag is shown by marks only");
                 self.end_live(ui);
+                if carries {
+                    self.show_carried(ui);
+                }
                 if let Some(d) = self.cursor.drag.filter(|_| shapes)
                     && let Some(p) = self.at
                 {
-                    if was_on && d.handle == (0., 0.) {
-                        ui.set_drag_art(self.drag_image(ui, d.bounds).unwrap_or_default());
+                    if d.handle == (0., 0.) && ui.get_drag_art().size().width == 0 {
+                        let key = self.paint_key(ui, self.page);
+                        let page = self.rendered.as_ref().filter(|r| r.key == key);
+                        let art = self.drag_image(ui, d.bounds, page.map(|r| &*r.page));
+                        ui.set_drag_art(art.unwrap_or_default());
                     }
                     // The place where the pointer rests is never left out.
                     self.next_follow = None;
@@ -261,7 +269,7 @@ impl Editor {
                 }
             }
         }
-        if !shapes {
+        if !shapes && !carries {
             self.show_marks(ui);
         }
         let took = begun.elapsed();
@@ -291,7 +299,7 @@ impl Editor {
         }
         self.live.stage = Some(stage);
         shown?;
-        Ok(if self.drags_shapes() {
+        Ok(if self.landing_place().is_none() && self.drags_shapes() {
             self.active().changed_routes(&after.pages()[self.page])
         } else {
             Vec::new()
@@ -305,7 +313,10 @@ impl Editor {
         let cursor = self.cursor.clone();
         // They are of a revision that the copy may come to as well.
         let lines = self.lines.take();
-        let done = self.let_go(ui);
+        let done = match self.landing_place() {
+            Some(at) => self.land(ui, at),
+            None => self.let_go(ui),
+        };
         self.lines = lines;
         self.cursor = cursor;
         let after = std::mem::replace(&mut self.session, session);

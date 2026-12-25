@@ -1610,21 +1610,28 @@ impl Editor {
         }
     }
 
-    // Paint once per drag. Subsequent pointer events translate the cached image.
-    fn drag_image(&self, ui: &EditorWindow, b: Box2) -> Result<Image> {
-        let mut page = self
-            .session
-            .shown_page(self.page)
-            .fragment(&self.cursor.nodes, None)?;
-        let dark = dark_look(ui).filter(|_| page.background_color().is_none());
-        if let Some(look) = dark {
-            page = dark_page(&page, look);
-        }
+    /// A picture of the selected shapes alone. It moves with the pointer while
+    /// the drawing itself cannot be drawn again. On the dark page its letters
+    /// are for what the shapes lie on in `around`, the page as it is shown.
+    fn drag_image(
+        &self,
+        ui: &EditorWindow,
+        b: Box2,
+        around: Option<&rosoom_core::Page>,
+    ) -> Result<Image> {
+        let whole = self.session.shown_page(self.page);
+        let nodes = &self.cursor.nodes;
+        let dark = dark_look(ui).filter(|_| whole.background_color().is_none());
+        let page = match dark {
+            Some(look) if around.is_some() => dark_page(&whole, look).fragment(nodes, None)?,
+            Some(look) => dark_page(&whole.fragment(nodes, None)?, look),
+            None => whole.fragment(nodes, None)?,
+        };
         // Its letters are for the page of the file, which is not in the picture.
         let mut page = page.lower()?;
         page.background = None;
         if let Some(look) = dark {
-            dark::readable(&mut page, look);
+            dark::readable_on(&mut page, around, look);
         }
         // As sharp as the screen, up to 4096 pixels and what one drawing may have.
         let (w, h) = (b.w + 8., b.h + 8.);
@@ -3347,9 +3354,6 @@ fn editor_internal(
                     }
                     w.set_selection(selection);
                     if d.handle == (0., 0.) {
-                        if w.get_drag_box().w == 0. {
-                            w.set_drag_art(s.drag_image(&w, d.bounds).unwrap_or_default());
-                        }
                         w.set_drag_box(box_view(b, 0.));
                         s.show_landing(&w, (b.x - d.bounds.x, b.y - d.bounds.y));
                         w.set_boxes(model(

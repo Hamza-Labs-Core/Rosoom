@@ -755,11 +755,20 @@ fn line_color(
 /// page to 4.5:1 and 3:1. What lies on a shape or a picture with colours of
 /// its own is left alone.
 pub(crate) fn readable(page: &mut Page, look: Dark) {
-    lift(
-        &mut page.items,
-        Transform::identity(),
-        &mut Painted::on(look),
-    );
+    readable_on(page, None, look);
+}
+
+/// The same for a part of a drawing that lies on `around`.
+pub(crate) fn readable_on(page: &mut Page, around: Option<&Page>, look: Dark) {
+    let mut painted = Painted::on(look);
+    if let Some(around) = around {
+        lift(
+            &mut around.items.clone(),
+            Transform::identity(),
+            &mut painted,
+        );
+    }
+    lift(&mut page.items, Transform::identity(), &mut painted);
 }
 
 /// A small picture of a page as it is shown on the dark page.
@@ -1360,6 +1369,30 @@ mod tests {
         format!(
             r#"<mxCell id="{id}" value="{id}" style="{style}" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="20" y="{y}" as="sourcePoint"/><mxPoint x="400" y="{y}" as="targetPoint"/></mxGeometry></mxCell>"#
         )
+    }
+
+    #[test]
+    fn a_shape_drawn_alone_has_letters_for_what_it_lies_on() {
+        let text = "text;html=1;";
+        let cells = cell("sheet", "fillColor=#DAE8FC;", 0, 0, 300, 200)
+            + &cell("on it", text, 40, 40, 100, 30)
+            + &cell("beside", text, 400, 40, 100, 30);
+        let file = format!(
+            r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel>"#
+        );
+        let session = DiagramSession::from_drawio(file.as_bytes()).unwrap();
+        let source = &session.pages()[0];
+        for look in looks() {
+            let whole = on_page(source, look);
+            for name in ["on it", "beside"] {
+                let id = source.nodes.iter().find(|n| n.label == name).unwrap().id;
+                let part = dark_page(source, look).fragment(&[id], None).unwrap();
+                let mut part = part.lower().unwrap();
+                readable_on(&mut part, Some(&whole), look);
+                assert_eq!(text_color(&part, name), text_color(&whole, name), "{name}");
+            }
+            assert_ne!(text_color(&whole, "on it"), text_color(&whole, "beside"));
+        }
     }
 
     #[test]

@@ -1677,7 +1677,10 @@ fn selection_tools() {
             ui.invoke_pointer(Gesture::Down, reflect(194.), 100., false);
             ui.invoke_pointer(Gesture::Drag, reflect(194.), 191., false);
             assert!(ui.get_guide_y() >= 0.);
-            assert!(ui.get_drag_art().size().width > 0);
+            // The drawing itself shows the shapes, and no picture is over it.
+            finish_painting(&ui);
+            assert!(ui.get_live_tiles().row_count() > 0);
+            assert_eq!(ui.get_drag_art().size().width, 0);
             assert!(ui.get_selection().top > 140.);
             save(
                 &ui,
