@@ -242,3 +242,38 @@ fn a_colour_someone_chooses_stays() {
     let again = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
     assert_eq!(again.pages()[0].lower().unwrap().items, shown.items);
 }
+
+/// An editor can tell letters without a colour from black ones.
+#[test]
+fn letters_without_a_colour_are_told_from_black_ones() {
+    let open = |xml: &str| DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+    let plain = |s: &DiagramSession, label: &str| {
+        let page = &s.pages()[0];
+        let node = page.nodes.iter().find(|n| n.label == label);
+        let line = || page.edges.iter().find(|e| e.label == label).unwrap();
+        node.map_or_else(|| line().plain_ink(), |n| n.plain_ink())
+    };
+    for background in [LIGHT, DARK] {
+        let mut s = open(&file(background));
+        for (label, is_plain) in [
+            ("Free", true),
+            ("Revise", true),
+            ("Named text", false),
+            ("Named line", false),
+        ] {
+            assert_eq!(plain(&s, label), is_plain, "{label} {background}");
+        }
+        let page = &s.pages()[0];
+        let free = page.nodes.iter().find(|n| n.label == "Free").unwrap().id;
+        s.set_node_ink(0, free, BLACK).unwrap();
+        assert!(!plain(&s, "Free"), "{background}");
+        let saved = write_drawio(&s).unwrap();
+        assert_eq!(saved.matches("fontColor=#000000;").count(), 1, "{saved}");
+        let again = open(&saved);
+        assert!(!plain(&again, "Free") && plain(&again, "Revise"));
+        // One step back it has none again, also in the file.
+        assert!(s.undo());
+        assert!(plain(&s, "Free"), "{background}");
+        assert!(!write_drawio(&s).unwrap().contains("fontColor=#000000"));
+    }
+}

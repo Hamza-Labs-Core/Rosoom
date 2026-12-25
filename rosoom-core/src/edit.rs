@@ -4124,8 +4124,10 @@ impl DiagramNode {
     }
 
     /// The file names no colour for its letters, and they have been given none
-    /// since. They are draw.io's black, or white where the page is dark.
-    pub(crate) fn plain_ink(&self) -> bool {
+    /// since. They are draw.io's black, or white where the page is dark, so
+    /// `text_color` does not tell how they look. `set_node_ink` gives them one,
+    /// black too.
+    pub fn plain_ink(&self) -> bool {
         self.plain_ink && self.text_color[..3] == crate::plain_ink::BLACK[..3]
     }
 
