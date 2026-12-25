@@ -122,7 +122,7 @@ Click the line. The inspector shows its properties.
 - **Straight**, **Right-angled** and **Curved** choose how the line runs. The next connector you draw runs the same way.
 - **Rounded corners** rounds the corners of a line that is not curved.
 - **Line jumps** makes the line jump over the lines below it.
-- **Reset route** removes the bends you made.
+- **Reset route** removes the bends you made. It also lets a curve that an older version saved with fixed bends find its own way again.
 - Under **Arrowheads**, click **Start** or **End** and choose one of 35 heads. The numbers beside them set their size.
 - Under **Line**, pick a color and a kind of dash, and type a **Width** and an **Opacity %**.
 
