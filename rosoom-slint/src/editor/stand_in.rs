@@ -34,15 +34,14 @@ fn after(begun: Instant) -> Instant {
 }
 
 /// Is there something with a colour at this place in it? One that is turned
-/// counts in the upright box around it too, since that is what the letters of a
-/// dark page go by.
+/// counts in the upright box around it as it is seen, since that is what the
+/// letters of a dark page go by.
 fn is_ground(n: &DiagramNode, (x, y): Point) -> bool {
-    let own = n.bounds.contains(x, y);
     if n.is_artwork() {
-        return own || n.seen_bounds().contains(x, y);
+        return n.seen_bounds().contains(x, y);
     }
     if n.rotation_deg.abs() > 0.01 {
-        return (own || n.seen_bounds().contains(x, y)) && n.fills().any(|(_, c)| c[3] > 0);
+        return n.seen_bounds().contains(x, y) && n.fills().any(|(_, c)| c[3] > 0);
     }
     n.fill_at(x, y).is_some_and(|c| c[3] > 0)
 }

@@ -476,6 +476,27 @@ mod tests {
     }
 
     #[test]
+    fn a_turned_shape_is_no_ground_where_it_would_lie_unturned() {
+        i_slint_backend_testing::init_no_event_loop();
+        let (ui, _) = on_dark();
+        // The bar stands upright at 380 to 420. Unturned it would lie from 100
+        // to 700, over the light shape and under the way of the text.
+        let xml = r##"<mxGraphModel pageWidth="800" pageHeight="600"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="s" style="fillColor=#DAE8FC;" vertex="1" parent="1"><mxGeometry x="450" y="240" width="250" height="120" as="geometry"/></mxCell><mxCell id="b" style="fillColor=#DAE8FC;rotation=90;" vertex="1" parent="1"><mxGeometry x="100" y="280" width="600" height="40" as="geometry"/></mxCell><mxCell id="t" value="Inside" style="text;html=1;" vertex="1" parent="1"><mxGeometry x="140" y="280" width="120" height="40" as="geometry"/></mxCell></root></mxGraphModel>"##;
+        let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+        let mut s = Editor::new(session, None, None, None);
+        s.sync(&ui).unwrap();
+        s.live.rest();
+        s.pointer(&ui, Gesture::Down, (200., 300.), false).unwrap();
+        drag_to(&ui, &mut s, (210., 300.));
+        let light = letters(&ui).expect("the picture follows");
+        assert!(light > 180, "light letters on the dark page: {light}");
+        look_now(&mut s);
+        drag_to(&ui, &mut s, (575., 300.));
+        let dark = letters(&ui).expect("the picture follows");
+        assert!(dark < 100, "dark letters on the light shape: {dark}");
+    }
+
+    #[test]
     fn many_letters_on_a_dark_page_are_not_drawn_again_at_every_move() {
         i_slint_backend_testing::init_no_event_loop();
         let (ui, _) = on_dark();
