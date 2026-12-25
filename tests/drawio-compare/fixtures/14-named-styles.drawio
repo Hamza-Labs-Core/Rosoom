@@ -1,6 +1,6 @@
 <mxfile>
   <diagram name="Named styles">
-    <mxGraphModel dx="860" dy="600" grid="1" gridSize="10" page="1" pageScale="1" pageWidth="860" pageHeight="600" background="#ffffff">
+    <mxGraphModel dx="860" dy="600" grid="1" gridSize="10" page="1" pageScale="1" pageWidth="860" pageHeight="740" background="#ffffff">
       <root>
         <mxCell id="0"/>
         <mxCell id="1" parent="0"/>
@@ -39,6 +39,18 @@
         </mxCell>
         <mxCell id="s11" value="orange" style="html=1;plain-orange;" vertex="1" parent="1">
           <mxGeometry x="640" y="320" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s12" value="group" style="group;" vertex="1" parent="1">
+          <mxGeometry x="40" y="600" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s13" value="round" style="roundImage;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz48L3N2Zz4=;" vertex="1" parent="1">
+          <mxGeometry x="240" y="600" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s14" value="rhombus" style="rhombusImage;image=data:image/svg+xml,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz48L3N2Zz4=;" vertex="1" parent="1">
+          <mxGeometry x="440" y="600" width="140" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="s15" value="fancy" style="fancy;" vertex="1" parent="1">
+          <mxGeometry x="640" y="600" width="140" height="70" as="geometry"/>
         </mxCell>
         <mxCell id="e0" style="html=1;" edge="1" parent="1">
           <mxGeometry relative="1" as="geometry">

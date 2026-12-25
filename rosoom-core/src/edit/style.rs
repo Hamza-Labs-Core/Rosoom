@@ -229,7 +229,8 @@ impl CellStyle {
 fn shape_look(style: &str) -> String {
     use crate::shapes;
     let key = shapes::key(style);
-    let strange = shapes::unknown(style).is_some() && !shapes::titled(style);
+    // Nothing else can become a group.
+    let strange = key == "group" || shapes::unknown(style).is_some() && !shapes::titled(style);
     let named = style_value(style, "shape").is_some();
     let mut out = String::new();
     if strange {

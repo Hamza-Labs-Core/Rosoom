@@ -261,7 +261,9 @@ fn outlines_and_colours_are_those_of_the_name() {
     for (style, fill, border) in [
         ("text;", None, None),
         ("edgeLabel;", None, None),
+        ("group;", None, None),
         ("html=0;group;", None, None),
+        ("html=1;group;", None, None),
         ("label;", Some(white), Some((black, 1.))),
         ("icon;", Some(white), Some((black, 1.))),
         ("html=0;ellipse;", Some(white), Some((black, 1.))),
@@ -505,29 +507,61 @@ fn a_change_writes_only_its_own_key() {
 
 #[test]
 fn a_copy_of_a_named_style_looks_the_same() {
-    for name in ["label;", "icon;", "line;", "swimlane;", "blue;"] {
-        let mut s = open(&file(name, "Shape"));
-        let id = s.pages()[0].nodes[0].id;
-        s.duplicate_selection(0, 0, &[id], [], (0., 200.)).unwrap();
-        let again = open(&write_drawio(&s).unwrap());
-        let page = again.pages()[0].lower().unwrap();
-        let places: Vec<_> = page
-            .items
-            .iter()
-            .filter_map(|i| match i {
-                Item::Text(t) => Some((t.align, t.anchor, t.bold, corner(t))),
-                _ => None,
-            })
-            .collect();
-        let [(align, anchor, bold, (x, y)), copy] = places[..] else {
-            panic!("{name}: {places:?}")
-        };
-        assert_eq!(copy.0, align, "{name}");
-        assert_eq!((copy.1, copy.2), (anchor, bold), "{name}");
-        if name == "label;" || name == "icon;" {
-            let (u, v) = copy.3;
-            let near = (u - x).abs() < 0.01 && (v - y - 200.).abs() < 0.01;
-            assert!(near, "{name}: {places:?}");
+    let places = |s: &DiagramSession| -> Vec<_> {
+        let page = s.pages()[0].lower().unwrap();
+        let texts = page.items.iter().filter_map(|i| match i {
+            Item::Text(t) => Some((t.align, t.anchor, t.bold, t.size, corner(t))),
+            _ => None,
+        });
+        texts.collect()
+    };
+    for (name, _) in styles() {
+        for picture in ["", SVG] {
+            if !picture.is_empty() && !matches!(&*name, "label" | "icon") && !name.ends_with("mage")
+            {
+                continue;
+            }
+            let name = format!("{name};{picture}");
+            let mut s = open(&file(&name, "Shape"));
+            let id = s.pages()[0].nodes[0].id;
+            s.duplicate_selection(0, 0, &[id], [], (0., 200.)).unwrap();
+            // On the screen, and in the file.
+            for places in [places(&s), places(&open(&write_drawio(&s).unwrap()))] {
+                let [(align, anchor, bold, size, (x, y)), copy] = places[..] else {
+                    panic!("{name}: {places:?}")
+                };
+                assert_eq!((copy.0, copy.1), (align, anchor), "{name}");
+                assert_eq!((copy.2, copy.3), (bold, size), "{name}");
+                let (u, v) = copy.4;
+                let near = (u - x).abs() < 0.01 && (v - y - 200.).abs() < 0.01;
+                assert!(near, "{name}: {places:?}");
+            }
         }
+    }
+}
+
+#[test]
+fn undo_brings_a_named_style_back_as_it_was() {
+    for (name, _) in styles() {
+        let xml = file(&format!("{name};"), "Shape");
+        let mut s = open(&xml);
+        let (page, first) = (s.pages()[0].clone(), write_drawio(&s).unwrap());
+        assert!(first.contains(&xml), "{name}");
+        let id = page.nodes[0].id;
+        let changes = [Retype::Italic(true), Retype::Align(Align::Right)];
+        s.move_node(0, id, 10., 10.).unwrap();
+        assert!(s.retype(0, &[Lettering::Shape(id)], &changes).unwrap());
+        if !matches!(&*name, "text" | "edgeLabel") {
+            s.set_node_style(0, id, None, Some([0, 128, 0, 255]), None)
+                .unwrap();
+        }
+        s.duplicate_selection(0, 0, &[id], [], (0., 200.)).unwrap();
+        let changed = write_drawio(&s).unwrap();
+        assert_ne!(changed, first, "{name}");
+        while s.undo() {}
+        assert_eq!(s.pages()[0], page, "{name}");
+        assert_eq!(write_drawio(&s).unwrap(), first, "{name}");
+        while s.redo() {}
+        assert_eq!(write_drawio(&s).unwrap(), changed, "{name}");
     }
 }

@@ -160,6 +160,30 @@ fn letters_without_a_colour_are_white_on_a_dark_page() {
     }
 }
 
+/// The letters of a large box count, not the middle of the box.
+#[test]
+fn letters_have_the_colour_for_what_is_under_them() {
+    for (style, [x, y]) in [
+        ("text;html=0;", [40, 40]),
+        ("text;html=0;align=right;verticalAlign=bottom;", [360, 300]),
+        ("text;html=0;align=center;", [200, 40]),
+        ("text;html=0;verticalAlign=middle;", [40, 170]),
+    ] {
+        // A white shape under the middle of the box, then one under the letters.
+        for ([x, y], color) in [([200, 170], WHITE), ([x, y], BLACK)] {
+            let xml = format!(
+                r##"<mxGraphModel{DARK} pageWidth="640" pageHeight="480"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="under" value="" style="html=0;fillColor=#FFFFFF;" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="80" height="40" as="geometry"/></mxCell><mxCell id="a" value="Free" style="{style}" vertex="1" parent="1"><mxGeometry x="40" y="40" width="400" height="300" as="geometry"/></mxCell></root></mxGraphModel>"##
+            );
+            let viewer = rosoom_core::parse(xml.as_bytes()).unwrap().pages.remove(0);
+            let session = DiagramSession::from_drawio(xml.as_bytes()).unwrap();
+            let editor = session.pages()[0].lower().unwrap();
+            for page in [viewer, editor] {
+                assert_eq!(ink(&page.items, "Free"), Some(color), "{style} {x} {y}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_picture_has_the_same_letters_as_the_screen() {
     let s = DiagramSession::from_drawio(file(DARK).as_bytes()).unwrap();

@@ -3250,10 +3250,7 @@ impl DiagramPage {
             }
             let label =
                 if node.label.is_empty() && node.cloud_style.is_none() && node.picture.is_none() {
-                    // `group` names no shape. It is left when it was not the first part.
-                    crate::shapes::unknown(style)
-                        .filter(|name| *name != "group")
-                        .unwrap_or("")
+                    crate::shapes::unknown(style).unwrap_or("")
                 } else {
                     &node.label
                 };

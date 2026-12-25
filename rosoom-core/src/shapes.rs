@@ -748,8 +748,11 @@ pub fn key(raw: &str) -> &str {
 }
 pub fn unknown(raw: &str) -> Option<&str> {
     let k = key(raw);
-    (k != "text" && !LIBRARY.iter().any(|e| e.key == k) && !figures::NAMES.contains(&k))
-        .then(|| &k[..k.floor_char_boundary(96)])
+    // `text` and `group` are draw.io's names for boxes without an outline.
+    (!matches!(k, "text" | "group")
+        && !LIBRARY.iter().any(|e| e.key == k)
+        && !figures::NAMES.contains(&k))
+    .then(|| &k[..k.floor_char_boundary(96)])
 }
 /// The shape of the library that a saved style shows. draw.io has several
 /// names for some of them.

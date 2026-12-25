@@ -108,6 +108,33 @@ impl TextBox {
         (first - drawn.up, last + drawn.down)
     }
 
+    /// The middle of its letters, which can be far from the middle of its box.
+    pub(crate) fn letters_middle(&self) -> (f32, f32) {
+        let room = self.content_box();
+        let (mut x, mut y) = room.center();
+        let align = self.align_at(0);
+        if align == Align::Center && self.anchor == Anchor::Middle && self.paragraphs.is_empty() {
+            return (x, y);
+        }
+        let drawn = self.drawn();
+        if let Some((left, right)) = self.sides() {
+            x = (left + right) / 2.;
+        } else {
+            match align {
+                Align::Left => x = room.x + drawn.width / 2.,
+                Align::Center => {}
+                Align::Right => x = room.x + room.w - drawn.width / 2.,
+            }
+        }
+        let height = drawn.sizes.iter().sum::<f32>() * 1.3;
+        match self.anchor {
+            Anchor::Top => y = room.y + height / 2.,
+            Anchor::Middle => {}
+            Anchor::Bottom => y = room.y + room.h - height / 2.,
+        }
+        (x, y)
+    }
+
     /// Its size without wrapping.
     fn natural(&self) -> Natural {
         let measure = || {

@@ -214,8 +214,9 @@ impl DiagramNode {
             && crate::formats::drawio::said(&style, key).unwrap_or(usual) != side
         {
             set_style(&mut style, key, Some(side));
-            if !self.source_style.has_spacing() {
-                // The room at the border that a saved shape has.
+            if self.source_style.is_empty() {
+                // The room at the border that a new shape has in its file. One
+                // with a style keeps the spacing of that style.
                 set_style(&mut style, "spacing", Some("6"));
             }
         }

@@ -636,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-core"
-version = "0.1.80"
+version = "0.1.81"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "rosoom-render"
-version = "0.1.80"
+version = "0.1.81"
 dependencies = [
  "anyhow",
  "flate2",
