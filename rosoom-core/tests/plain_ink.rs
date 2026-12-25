@@ -312,6 +312,32 @@ fn heirs() -> String {
     )
 }
 
+/// The words that ask for a colour: as a file has them, and as a person writes it into
+/// their style. A file keeps its own `inherit` as it is, the other one is written anew.
+fn asking() -> [DiagramSession; 2] {
+    let from_file = DiagramSession::from_drawio(heirs().as_bytes()).unwrap();
+    let silent = heirs().replace("text;html=0;fontColor=inherit;", "text;html=0;");
+    let silent = silent.replace(
+        r#"value="Arrow" style="html=0;fontColor=inherit;"#,
+        r#"value="Arrow" style="html=0;"#,
+    );
+    assert_eq!(silent.matches("inherit").count(), 1);
+    let mut written = DiagramSession::from_drawio(silent.as_bytes()).unwrap();
+    for word in HEIRS.into_iter().chain(["Black"]) {
+        let cell = cell_of(&written, word);
+        let style = written.pages()[0].style_text(cell).unwrap() + "fontColor=inherit;";
+        assert!(written.set_style_text(0, cell, &style).unwrap(), "{word}");
+    }
+    [from_file, written]
+}
+
+fn cell_of(s: &DiagramSession, word: &str) -> Cell {
+    match letters_of(s, word) {
+        Lettering::Shape(id) => Cell::Shape(id),
+        Lettering::Line(id, _) => Cell::Line(id),
+    }
+}
+
 /// The colour that is shown, and whether the letters have none of their own.
 fn seen(s: &DiagramSession, word: &str) -> (Color, bool) {
     let page = &s.pages()[0];
@@ -334,8 +360,7 @@ fn reopened(s: &DiagramSession) -> DiagramSession {
 
 #[test]
 fn a_chosen_black_is_kept_where_there_was_no_colour_to_inherit() {
-    for word in HEIRS {
-        let mut s = DiagramSession::from_drawio(heirs().as_bytes()).unwrap();
+    for (word, mut s) in HEIRS.into_iter().flat_map(|w| asking().map(|s| (w, s))) {
         assert_eq!(seen(&s, word), (WHITE, true), "{word}");
         let letters = letters_of(&s, word);
         assert!(s.retype(0, &[letters], &[Retype::Color(BLACK)]).unwrap());
@@ -354,22 +379,24 @@ fn a_chosen_black_is_kept_where_there_was_no_colour_to_inherit() {
 
 #[test]
 fn a_black_that_is_inherited_stays_so() {
-    let mut s = DiagramSession::from_drawio(heirs().as_bytes()).unwrap();
-    assert_eq!(seen(&s, "Black"), (BLACK, false));
-    let node = s.pages()[0].nodes.iter().find(|n| n.label == "Black");
-    let id = node.unwrap().id;
-    s.move_node(0, id, 5., 5.).unwrap();
-    let saved = write_drawio(&s).unwrap();
-    let cell = &saved[saved.find(r#"value="Black""#).unwrap()..];
-    let style = &cell[..cell.find('>').unwrap()];
-    assert!(style.contains("fontColor=inherit;"), "{style}");
-    assert_eq!(seen(&reopened(&s), "Black"), (BLACK, false));
+    for mut s in asking() {
+        assert_eq!(seen(&s, "Black"), (BLACK, false));
+        let Lettering::Shape(id) = letters_of(&s, "Black") else {
+            panic!("a shape");
+        };
+        s.move_node(0, id, 5., 5.).unwrap();
+        let saved = write_drawio(&s).unwrap();
+        let cell = &saved[saved.find(r#"value="Black""#).unwrap()..];
+        let style = &cell[..cell.find('>').unwrap()];
+        assert!(style.contains("fontColor=inherit;"), "{style}");
+        assert_eq!(seen(&reopened(&s), "Black"), (BLACK, false));
+    }
 }
 
-/// The colour of a holder is not passed on to letters that had none.
+/// Written here, `inherit` stands for what was there then.
 #[test]
 fn letters_without_a_colour_stay_so_when_their_holder_gets_black() {
-    let mut s = DiagramSession::from_drawio(heirs().as_bytes()).unwrap();
+    let [_, mut s] = asking();
     let boxed = s.pages()[0].nodes.iter().find(|n| n.label == "Boxed");
     let holder = boxed.unwrap().group_id.unwrap();
     s.set_node_ink(0, holder, BLACK).unwrap();
@@ -381,10 +408,7 @@ fn letters_without_a_colour_stay_so_when_their_holder_gets_black() {
 fn a_style_that_asks_for_a_colour_that_is_not_there_has_none() {
     for word in ["Alone", "Boxed", "Twice", "Arrow"] {
         let mut s = DiagramSession::from_drawio(heirs().as_bytes()).unwrap();
-        let cell = match letters_of(&s, word) {
-            Lettering::Shape(id) => Cell::Shape(id),
-            Lettering::Line(id, _) => Cell::Line(id),
-        };
+        let cell = cell_of(&s, word);
         let asked = s.pages()[0].style_text(cell).unwrap();
         s.retype(0, &[letters_of(&s, word)], &[Retype::Color(NAMED)])
             .unwrap();
