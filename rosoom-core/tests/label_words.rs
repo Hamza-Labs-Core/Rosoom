@@ -185,15 +185,72 @@ fn an_emptied_label_goes_on_with_its_first_look() {
 }
 
 #[test]
-fn a_table_that_cannot_stay_is_reported() {
-    for (html, new, bold_words) in [
-        (
-            "<table><tr><td><b>To do</b></td><td>One</td></tr></table>",
-            "To do\nOne",
-            "To do",
-        ),
-        ("<b>To do</b><hr>One", "To do One", "To do"),
+fn unsafe_table_edits_leave_history_and_all_three_labels_intact() {
+    let html = "<table><tr><td><b>To do</b></td><td>One</td></tr></table>";
+    let mut s = open(html);
+    let id = node(&s);
+    let edge = &s.pages()[0].edges[0];
+    let (line, more) = (edge.id, edge.labels[0].id);
+    s.set_node_label(0, id, "To do Two", None).unwrap();
+    assert!(s.undo());
+    let before = s.revision();
+    let new = "To do\nOne";
+    for error in [
+        s.set_node_label(0, id, new, Some(true)).unwrap_err(),
+        s.set_label(0, line, None, new.into(), Some(true))
+            .unwrap_err(),
+        s.set_label(0, line, Some(more), new.into(), Some(true))
+            .unwrap_err(),
     ] {
+        assert!(error.is::<rosoom_core::label::UnsafeEdit>());
+        assert!(!error.to_string().contains("To do"));
+    }
+    assert_eq!(s.revision(), before);
+    assert!(!s.can_undo() && !s.lost_label_formatting());
+    assert_eq!(write_drawio(&s).unwrap().matches(&escaped(html)).count(), 3);
+    assert!(s.redo());
+    assert_eq!(markup(&s), html.replace("One", "Two"));
+}
+
+#[test]
+fn escaping_pasted_text_cannot_force_a_plain_text_fallback() {
+    let mut s = open(LINK);
+    let id = node(&s);
+    // Fits the visible text budget, but &amp; would exceed the markup budget.
+    let error = s.set_node_label(0, id, "&".repeat(3500), None).unwrap_err();
+    assert!(error.is::<rosoom_core::label::UnsafeEdit>());
+    assert_eq!(markup(&s), LINK);
+    assert!(!s.can_undo() && !s.lost_label_formatting());
+}
+
+#[test]
+fn mixed_direction_link_in_a_table_survives_history_and_drawio() {
+    let html = r##"<table dir="rtl"><tr><td><b>المشروع</b></td><td><span dir="ltr"><a href="https://example.org/Old"><font face="Arial" color="#cc1122" style="font-size: 17px"><i><u>Old</u></i></font></a></span><br>التالي</td></tr></table>"##;
+    let mut s = open(html);
+    let id = node(&s);
+    let new = s.pages()[0].nodes[0].label.replace("Old", "New");
+    let expected = html.replace(">Old<", ">New<");
+    s.set_node_label(0, id, new.clone(), Some(true)).unwrap();
+    assert_eq!(markup(&s), expected);
+    assert!(s.undo());
+    assert_eq!(markup(&s), html);
+    assert!(s.redo());
+    let saved = write_drawio(&s).unwrap();
+    let reopened = DiagramSession::from_drawio(saved.as_bytes()).unwrap();
+    assert_eq!(markup(&reopened), expected);
+    let n = &reopened.pages()[0].nodes[0];
+    assert_eq!(n.label, new);
+    assert_eq!(n.rtl, Some(true));
+    assert_eq!(
+        n.link_at(new.find("New").unwrap()).unwrap().1,
+        "https://example.org/Old"
+    );
+}
+
+#[test]
+fn joining_across_a_rule_is_reported() {
+    {
+        let (html, new, bold_words) = ("<b>To do</b><hr>One", "To do One", "To do");
         let mut s = open(html);
         let id = node(&s);
         s.set_node_label(0, id, new, None).unwrap();
@@ -271,8 +328,16 @@ fn a_table_or_comment_that_goes_with_its_words_is_reported() {
         for new in ["", "Something else"] {
             let mut s = open(html);
             let id = node(&s);
-            s.set_node_label(0, id, new, None).unwrap();
+            if let Err(error) = s.set_node_label(0, id, new, None) {
+                assert!(html.contains("<table>") && error.is::<rosoom_core::label::UnsafeEdit>());
+                assert_eq!(markup(&s), html);
+                assert!(!s.can_undo());
+                continue;
+            }
             assert_eq!(s.pages()[0].nodes[0].label, new);
+            if html.contains("<table>") {
+                assert!(markup(&s).contains("<table>"));
+            }
             let kept = ["<table>", "<!--"]
                 .iter()
                 .all(|part| markup(&s).contains(part) == html.contains(part));

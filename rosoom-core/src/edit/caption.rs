@@ -614,20 +614,16 @@ impl DiagramSession {
             .position(|l| l.id == id)
             .context("label not found")?;
         self.check_label(&text, labels[at].text.len())?;
-        ensure_whole(labels[at].html.as_deref(), labels[at].text != text)?;
+        let edit = prepare_label(labels[at].html.as_deref(), &labels[at].text, text)?;
         self.checkpoint();
         let l = &mut self.pages[page].edges[index].labels[at];
-        let rich = l.html.is_some();
         update_label(
             &mut l.text,
             &mut l.html,
             &mut l.runs,
             &mut l.lost_formatting,
-            text,
+            edit,
         );
-        if rich && l.html.is_none() {
-            set_style(&mut l.style, "html", Some("0"));
-        }
         if l.rtl() != rtl {
             let value = rtl.map(|rtl| if rtl { "rtl" } else { "ltr" });
             set_style(&mut l.style, "textDirection", value);

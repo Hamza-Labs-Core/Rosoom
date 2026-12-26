@@ -2258,7 +2258,6 @@ impl DiagramSession {
             })
             .ok_or_else(|| anyhow::anyhow!("node not found"))?;
         let old = &self.pages[page_idx].nodes[pos];
-        ensure_whole(old.html_label.as_deref(), old.label != label)?;
         let old_len = old.label.len();
         let next_total = session_text_bytes(&self.pages)
             .saturating_sub(old_len)
@@ -2267,19 +2266,21 @@ impl DiagramSession {
             next_total <= MAX_SESSION_TEXT_BYTES,
             "session text budget exceeded"
         );
+        let has_text = !label.is_empty();
+        let edit = prepare_label(old.html_label.as_deref(), &old.label, label)?;
         self.checkpoint_node(page_idx, pos);
         let node = &mut self.pages[page_idx].nodes[pos];
-        if node.is_mute() && !label.is_empty() {
+        if node.is_mute() && has_text {
             // Where draw.io puts the label of a group.
             node.source_style = "group;".to_owned().into();
         }
-        node.html_edited |= node.label != label;
+        node.html_edited |= !matches!(edit, LabelEdit::Same);
         update_label(
             &mut node.label,
             &mut node.html_label,
             &mut node.runs,
             &mut node.lost_formatting,
-            label,
+            edit,
         );
         node.rtl = rtl;
         Ok(())
@@ -2734,7 +2735,7 @@ impl DiagramSession {
             "text limit"
         );
         let old = &self.pages[page].edges[index];
-        ensure_whole(old.html_label.as_deref(), old.label != label)?;
+        let edit = prepare_label(old.html_label.as_deref(), &old.label, label)?;
         self.checkpoint();
         let edge = &mut self.pages[page].edges[index];
         update_label(
@@ -2742,7 +2743,7 @@ impl DiagramSession {
             &mut edge.html_label,
             &mut edge.runs,
             &mut edge.lost_formatting,
-            label,
+            edit,
         );
         edge.rtl = rtl;
         Ok(())
@@ -4047,28 +4048,47 @@ fn ensure_whole(html: Option<&str>, changes: bool) -> Result<()> {
     Ok(())
 }
 
+// Resolve markup before taking an undo checkpoint. A failed rewrite must
+// leave both the retained source and any redo steps untouched.
+enum LabelEdit {
+    Same,
+    Plain(String),
+    Rich(crate::label::Changed, bool),
+}
+
+fn prepare_label(html: Option<&str>, old: &str, new: String) -> Result<LabelEdit> {
+    if old == new {
+        return Ok(LabelEdit::Same);
+    }
+    let Some(raw) = html else {
+        return Ok(LabelEdit::Plain(new));
+    };
+    ensure_whole(Some(raw), true)?;
+    let (changed, dropped) =
+        crate::label::replace_text(raw, old, &new).ok_or(crate::label::UnsafeEdit)?;
+    if dropped && crate::label::inside(raw).table {
+        return Err(crate::label::UnsafeEdit.into());
+    }
+    Ok(LabelEdit::Rich(changed, dropped))
+}
+
 fn update_label(
     plain: &mut String,
     html: &mut Option<std::sync::Arc<str>>,
     runs: &mut std::sync::Arc<[crate::label::Run]>,
     lost: &mut bool,
-    new: String,
+    edit: LabelEdit,
 ) {
-    if *plain == new {
-        return;
-    }
-    if let Some(raw) = html.take() {
-        if let Some((changed, dropped)) = crate::label::replace_text(&raw, plain, &new) {
+    match edit {
+        LabelEdit::Same => (),
+        LabelEdit::Plain(new) => *plain = new,
+        LabelEdit::Rich(changed, dropped) => {
             *lost |= dropped;
             *html = Some(changed.html);
             *runs = changed.runs.into();
             *plain = changed.text;
-            return;
         }
-        *lost = true;
-        *runs = Default::default();
     }
-    *plain = new;
 }
 
 // The editing budget counts visible text. Retained source markup is bounded

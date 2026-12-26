@@ -440,7 +440,7 @@ impl Editor {
         };
         let blank = t.text.trim().is_empty();
         match t.label {
-            Some(label) if blank => {
+            Some(label) if blank && !edge.label_inside(label).table => {
                 self.cursor.label = None;
                 self.session.remove_label(page, t.edge, label)
             }

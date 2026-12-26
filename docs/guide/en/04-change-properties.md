@@ -23,7 +23,7 @@ Under **Text**, choose how the letters look. It works for one shape or connector
 - **Text left**, **Text center** and **Text right**, and **Text at the top**, **in the middle** and **at the bottom**, place the text in its shape. They are not shown for text that has its own place, such as the name under an icon or the label of a connector.
 - A swatch colors the text.
 
-A change is for the whole label. Where the selected labels differ, the field is empty. With one connector selected, it changes the label you clicked. With several, it changes all their labels.
+Select words while writing on a shape to change their font, size, color or emphasis. With no words selected, the change applies to the whole label. Where the selected labels differ, the field is empty. With one connector selected, it changes the label you clicked. With several, it changes all their labels.
 
 ## Size and position
 

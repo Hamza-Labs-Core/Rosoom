@@ -1064,27 +1064,37 @@ impl DiagramSession {
             }
             plans.push((table, p.box_of(rows[0])?.y, kept, height.max(1.)));
         }
-        let texts = p
+        let mut edits = std::collections::HashMap::new();
+        for n in p
             .nodes
             .iter()
-            .any(|n| wiped.contains(&n.id) && !n.label.is_empty());
+            .filter(|n| wiped.contains(&n.id) && !n.label.is_empty())
+        {
+            edits.insert(
+                n.id,
+                prepare_label(n.html_label.as_deref(), &n.label, String::new())?,
+            );
+        }
         if !gone.is_empty() {
             self.take_away(page, &gone)?;
-        } else if texts || !lines.is_empty() {
+        } else if !edits.is_empty() || !lines.is_empty() {
             self.checkpoint();
         } else {
             return Ok(true);
         }
         let p = &mut self.pages[page];
         p.edges.retain(|e| !lines.contains(&e.id));
-        for n in p.nodes.iter_mut().filter(|n| wiped.contains(&n.id)) {
-            n.html_edited |= !n.label.is_empty();
+        for n in &mut p.nodes {
+            let Some(edit) = edits.remove(&n.id) else {
+                continue;
+            };
+            n.html_edited = true;
             update_label(
                 &mut n.label,
                 &mut n.html_label,
                 &mut n.runs,
                 &mut n.lost_formatting,
-                String::new(),
+                edit,
             );
         }
         for (table, top, rows, height) in plans {

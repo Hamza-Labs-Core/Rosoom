@@ -380,7 +380,9 @@ impl Editor {
         let caret = follow(text, &label, caret.max(0) as usize);
         let after = self.session.revision();
         if let Some(w) = &mut self.cursor.writing {
-            w.typed = Some(after);
+            if done.is_ok() {
+                w.typed = Some(after);
+            }
             w.picked = caret..caret;
             w.text = Some(label.clone());
         }
@@ -520,8 +522,13 @@ pub(super) fn wire(
         w.set_error(Default::default());
         match s.write_words(&w, &text, caret) {
             Ok(edit) => edit,
-            Err(_) => {
-                w.set_error(too_long(w.get_rtl()).into());
+            Err(error) => {
+                let message = if error.is::<rosoom_core::label::UnsafeEdit>() {
+                    unsafe_label_edit(w.get_rtl())
+                } else {
+                    too_long(w.get_rtl())
+                };
+                w.set_error(message.into());
                 // The field shows what the label is.
                 let label = s.node().map(|n| n.label.clone()).unwrap_or_default();
                 ListEdit {

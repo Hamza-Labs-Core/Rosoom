@@ -55,7 +55,7 @@ export struct Selection {
     subject:string,
     multiple:bool, has-group:bool, can-group:bool, mixed-width:bool, mixed-height:bool, mixed-angle:bool,
     dark-preview:bool, dark-white:color, headline:bool, long-label:bool, listed:bool,
-    // What a label can lose when it is written anew: the sum of 1 for a table, 2 for a
+    // Structures in a formatted label: the sum of 1 for a table, 2 for a
     // line and 4 for a picture.
     label-holds:int, first-line:string, subtitle:string, kind:int, outline:string, radius:float,
     // 0 straight, 1 right-angled, 2 curved.
@@ -123,6 +123,7 @@ component PropertyRow inherits Rectangle {
 }
 
 component Inspector inherits Rectangle {
+    out property <string> table-hint: Math.mod(root.item.label-holds, 2) == 0 ? "" : Tokens.rtl ? " عدّل الكلمات داخل كل خلية على حدة. يرفض رسوم أي تعديل يزيل الجدول." : " Edit one cell at a time. Rosoom blocks changes that would remove the table.";
     in property <Selection> item;
     in property <int> count;
     in property <bool> frozen: false;
@@ -343,7 +344,7 @@ component Inspector inherits Rectangle {
                 Caption { text: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label"); accessible-role: none; }
                 label-entry := Entry {
                     live: true; multi-line: !root.item.headline; lists: root.item.listed && !root.item.headline; subject: root.item.subject;
-                    accessible-name: root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label");
+                    accessible-name: (root.item.edge ? (Tokens.rtl ? "تسمية الموصل" : "Connector label") : (Tokens.rtl ? "تسمية الشكل" : "Shape label")) + root.table-hint;
                     value: root.item.headline ? root.item.first-line : root.item.label; rtl: root.item.rtl;
                     // Its end is not read, and a change would lose it.
                     disabled-reason: !root.item.long-label ? "" : Tokens.rtl ? "هذه التسمية أطول من أن يعدّلها رسوم." : "This label is too long to edit in Rosoom.";
@@ -355,7 +356,7 @@ component Inspector inherits Rectangle {
                 if root.item.label-holds > 0 && !root.item.long-label && !root.letters-frozen: Caption {
                     font-size: 11.5px; font-weight: 400; wrap: word-wrap; color: Tokens.ink-secondary;
                     // A sentence for each thing that the label has.
-                    property <string> table: Math.mod(root.item.label-holds, 2) == 0 ? "" : Tokens.rtl ? "عدّل النص داخل الخلايا. دمج صفوف الجدول يزيله. " : "Edit the words in the cells. Joining the rows of the table removes it. ";
+                    property <string> table: root.table-hint == "" ? "" : root.table-hint + " ";
                     property <string> line: Math.mod(root.item.label-holds, 4) < 2 ? "" : Tokens.rtl ? "دمج الجزأين يزيل الخط بينهما. " : "Joining the parts removes the line between them. ";
                     text: self.table + self.line + (root.item.label-holds < 4 ? "" : Tokens.rtl ? "إعادة كتابة التسمية كلها تزيل صورتها." : "Rewriting the whole label removes its picture.");
                 }
@@ -632,6 +633,7 @@ export global LabelText {
 /// The label of a shape while it is written: the drawing shows its letters, and
 /// this adds the caret, the selection and the keys.
 component ShapeText inherits Rectangle {
+    in property <string> table-hint;
     in property <float> zoom;
     in property <length> page-x;
     in property <length> page-y;
@@ -722,7 +724,7 @@ component ShapeText inherits Rectangle {
         width: 1px; height: max(1px,root.caret.h * root.zoom * 1px);
         single-line: false; wrap: no-wrap; font-size: 12px;
         color: transparent; selection-background-color: transparent; selection-foreground-color: transparent; text-cursor-width: 0px;
-        accessible-label: Tokens.rtl ? "تسمية الشكل" : "Shape label";
+        accessible-label: (Tokens.rtl ? "تسمية الشكل" : "Shape label") + root.table-hint;
         text: root.text;
         property <int> anchor: self.anchor-position-byte-offset;
         changed anchor => { if self.has-focus { root.keep(); } }
@@ -3336,7 +3338,7 @@ export component EditorWindow inherits Window {
                                     x: 12px; width: parent.width - 24px; height: parent.height;
                                     single-line: false; wrap: no-wrap; font-size: 13px; color: Tokens.ink;
                                     horizontal-alignment: center; vertical-alignment: center;
-                                    accessible-label: root.typing-cell ? (root.rtl ? "نص الخلية" : "Cell text") : root.rtl ? "تسمية الموصل" : "Connector label";
+                                    accessible-label: (root.typing-cell ? (root.rtl ? "نص الخلية" : "Cell text") : root.rtl ? "تسمية الموصل" : "Connector label") + inspector.table-hint;
                                     text <=> root.typing-text;
                                     init => { root.composing("","",0,0); self.focus(); self.set-selection-offsets(root.typing-from,root.typing-to); root.writing = 3; }
                                     changed preedit-text => { root.composing(self.text,self.preedit-text,self.anchor-position-byte-offset,self.cursor-position-byte-offset); }
@@ -3375,6 +3377,7 @@ export component EditorWindow inherits Window {
                                 }
                             }
                             if root.text-open: ShapeText {
+                                table-hint: inspector.table-hint;
                                 x: 0px; y: 0px; width: stage.width; height: stage.height;
                                 zoom: root.scale; page-x: sheet.x; page-y: sheet.y;
                                 area: root.text-area; version: root.text-version; listed: root.text-listed;

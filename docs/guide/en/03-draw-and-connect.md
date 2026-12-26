@@ -44,7 +44,7 @@ The labels of connectors and the cells of a table are formatted as a whole.
 
 ### Labels from draw.io
 
-A label from draw.io can have bold words, colors, sizes and links. The words that you leave alone keep how they look, and new words look like the ones they replace. <kbd>Ctrl+Z</kbd> takes back all that you typed in one step. A table inside a label can still be lost. See [What can be lost](02-open-and-save.md#what-can-be-lost).
+Press <kbd>F2</kbd> on a shape and select just the word to correct. The replacement keeps the font, size, color, bold, italic, underline and link of that word. Other lines and mixed Arabic and English text keep their order. In a table, edit one cell at a time. Rosoom rejects changes that would remove the table. <kbd>Ctrl+Z</kbd> undoes the typing in one step.
 
 A list stays a list:
 
