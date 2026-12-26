@@ -549,14 +549,16 @@ fn names_of_the_file_can_have_spaces() {
 fn data_that_would_make_the_file_too_large_is_refused() {
     let mut s = open(FILE);
     let c = s.pages()[0].nodes[2].id;
-    let long = "x".repeat(16 * 1024);
+    // Each legal 16 KiB value becomes 80 KiB of &amp; in the saved XML.
+    // 205 entries cross 16 MiB without hitting the 1,000-entry limit.
+    let long = "&".repeat(16 * 1024);
     let many = |count: usize| CellData {
         fills: false,
         entries: (0..count)
             .map(|i| (format!("n{i}"), long.clone()))
             .collect(),
     };
-    let error = s.set_data(0, cell(c, many(130))).unwrap_err();
+    let error = s.set_data(0, cell(c, many(205))).unwrap_err();
     assert_eq!(error.downcast::<BadData>().unwrap(), BadData::TooLarge);
     assert_eq!(s.cell_data(0, c), Some(CellData::default()));
     assert!(!s.is_dirty() && !s.can_undo());

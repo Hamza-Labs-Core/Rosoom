@@ -398,3 +398,22 @@ fn the_words_are_arabic_from_right_to_left() {
     assert_eq!(hand.said(), "شكل «Box»، مطوي");
     hand.button("توسيع");
 }
+
+#[test]
+fn screen_reader_names_the_shape_and_isolates_the_page_in_both_languages() {
+    let file = format!(r#"<mxfile><diagram name="Plan خطة">{FILE}</diagram></mxfile>"#);
+    for rtl in [false, true] {
+        let hand = Hand::with_file(rtl, &file);
+        hand.click(FIXED);
+        let page = if rtl { "الصفحة" } else { "Page" };
+        assert_eq!(
+            hand.0.get_page_context().as_str(),
+            format!("{page} «\u{2068}Plan خطة\u{2069}»")
+        );
+        assert!(
+            hand.0
+                .get_selection_text()
+                .contains("\u{2068}Fixed\u{2069}")
+        );
+    }
+}

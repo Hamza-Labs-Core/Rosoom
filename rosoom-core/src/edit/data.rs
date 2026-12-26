@@ -564,9 +564,12 @@ mod tests {
             let error = crate::parse(xml.as_bytes()).err().unwrap();
             refused(error.context("serialized")).downcast::<BadData>()
         };
-        let many = format!("<mxfile>{}</mxfile>", "<a/>".repeat(30_001));
+        let many = format!(
+            "<mxfile>{}</mxfile>",
+            "<a/>".repeat(crate::formats::USUAL.nodes as usize + 1)
+        );
         assert_eq!(reason(many).unwrap(), BadData::TooManyParts);
-        let long = format!("<mxfile a='{}'/>", "x".repeat(crate::formats::XML_LIMIT));
+        let long = format!("<mxfile a='{}'/>", "x".repeat(crate::formats::USUAL.xml));
         assert_eq!(reason(long).unwrap(), BadData::TooLarge);
         // Any other one stays what it is.
         assert!(reason("<mxfile".into()).is_err());

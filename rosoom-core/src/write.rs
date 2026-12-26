@@ -841,6 +841,7 @@ pub(crate) fn canonical_page(
         escape_xml_attr(&l.name, &mut out);
         out.push_str("\"/>\n");
     }
+    let by_id: std::collections::HashMap<_, _> = page.nodes.iter().map(|n| (n.id, n)).collect();
     for node in page.parent_first()? {
         ensure!(
             node.label.len() <= crate::edit::MAX_LABEL_BYTES,
@@ -1045,10 +1046,7 @@ pub(crate) fn canonical_page(
             None => "/>".to_owned(),
         };
         let mut parent = (node.layer + 1).to_string();
-        if let Some(container) = node
-            .group_id
-            .and_then(|id| page.nodes.iter().find(|n| n.id == id))
-        {
+        if let Some(container) = node.group_id.and_then(|id| by_id.get(&id).copied()) {
             parent = format!("n{}", container.id);
             // The stored position belongs to the logical node. The fitted
             // image inside it still needs the inset in parent coordinates.
@@ -1219,8 +1217,8 @@ pub(crate) fn canonical_page(
             if controls.is_empty() {
                 // diagrams.net needs explicit control points even for automatic
                 // curves. The mark says that nobody made them by hand.
-                let met = crate::edit::ends(edge, |id| page.nodes.iter().find(|n| n.id == id));
-                let ways = crate::edit::ways(met, |id| page.nodes.iter().find(|n| n.id == id));
+                let met = crate::edit::ends(edge, |id| by_id.get(&id).copied());
+                let ways = crate::edit::ways(met, |id| by_id.get(&id).copied());
                 if let (Some(a), Some(b)) = (
                     met[0].map(|e| e.at).or(edge.from_point),
                     met[1].map(|e| e.at).or(edge.to_point),
@@ -1341,10 +1339,7 @@ pub(crate) fn canonical_page(
         let state = edge.state.attributes();
         let mut parent = (edge.layer + 1).to_string();
         let mut origin = (0., 0.);
-        if let Some(n) = edge
-            .group_id
-            .and_then(|id| page.nodes.iter().find(|n| n.id == id))
-        {
+        if let Some(n) = edge.group_id.and_then(|id| by_id.get(&id).copied()) {
             parent = format!("n{}", n.id);
             origin = (n.bounds.x, n.bounds.y);
         }
@@ -1526,8 +1521,7 @@ fn compress_page(page: &mut String) -> Result<()> {
     Ok(())
 }
 /// Serialize all pages of `session` into a standards-compliant `.drawio` (`<mxfile>`) XML document.
-/// Fails closed if the output would exceed Rosoom's reader limits (4,096-byte label cap,
-/// 2 MiB structural XML limit plus picture data, 30,000 XML node limit, or 600,000 expanded scene budget).
+/// Fails closed if the output would exceed Rosoom's reader limits for labels, XML or expanded scenes.
 pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     const MAX_DRAWIO_XML_BYTES: usize = crate::MAX_DOCUMENT_BYTES;
     ensure!(!session.pages().is_empty(), "diagram has no pages");
@@ -1553,7 +1547,6 @@ pub fn write_drawio(session: &DiagramSession) -> Result<String> {
     }
     session.around.close(&mut out);
     ensure!(out.len() <= MAX_DRAWIO_XML_BYTES, crate::FILE_TOO_LARGE);
-    // Validate reader compatibility (XML nodes <= 30,000 and expanded scene <= 600,000) before returning.
     // Validate the complete output with the same scene limits. Exact matches
     // already have their decoded text, which is what the scene budget counts.
     let mut labels = std::collections::HashMap::new();
@@ -1985,7 +1978,8 @@ mod tests {
         );
         // Fill nearly all of MAX_SESSION_TEXT_BYTES, then verify add_page cannot exceed it.
         let chunk = "x".repeat(4096);
-        for i in 0..31 {
+        let chunks = crate::edit::MAX_SESSION_TEXT_BYTES / chunk.len() - 1;
+        for i in 0..chunks {
             bs.add_node(
                 0,
                 NodeKind::Rectangle,
@@ -1995,7 +1989,7 @@ mod tests {
             .unwrap();
         }
         // Remaining budget < 4096; add exact filler to leave < 20 bytes remaining.
-        let used = 6 + 31 * 4096; // "Page 1" (6) + 31 * 4096
+        let used = 6 + chunks * 4096;
         let fill_len = crate::edit::MAX_SESSION_TEXT_BYTES - used - 5;
         bs.add_node(
             0,
@@ -2009,7 +2003,7 @@ mod tests {
                 .is_err(),
             "add_page must enforce aggregate session text budget"
         );
-        // Verify full 128 KiB session still serializes cleanly and passes reader validation!
+        // Verify full session still serializes cleanly and passes reader validation!
         assert!(write_drawio(&bs).is_ok());
     }
 

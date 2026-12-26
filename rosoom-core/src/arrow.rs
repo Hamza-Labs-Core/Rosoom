@@ -689,6 +689,22 @@ impl<'a> SpatialIndex<'a> {
         }
     }
 
+    /// Test nearby obstacles in front-to-back order. The predicate makes
+    /// the exact hit test and can stop at the first opaque shape.
+    pub(crate) fn covered(&self, query: Box2, index: usize, hit: impl Fn(usize) -> bool) -> bool {
+        let (x0, y0, x1, y1) = Self::cell_range(query);
+        let near = |ids: &[usize]| {
+            ids.iter()
+                .rev()
+                .take_while(|&&i| i > index)
+                .any(|&i| hit(i))
+        };
+        near(&self.obs_overflow)
+            || (y0..=y1).any(|y| {
+                (x0..=x1).any(|x| self.obs_cells.get(&(x, y)).is_some_and(|ids| near(ids)))
+            })
+    }
+
     /// Collect candidate obstacle and edge indices whose AABB overlaps `query`.
     fn query(
         &self,

@@ -1041,7 +1041,7 @@ fn wrapper<'a, 'b>(cell: Node<'a, 'b>) -> Node<'a, 'b> {
 
 /// Whether the cell is locked, hidden or folded.
 fn cell_state(cell: Node, style: &str) -> Result<CellState> {
-    let folded = field(cell, "collapsed") == Some("1");
+    let folded = matches!(field(cell, "collapsed"), Some("1" | "true"));
     let other = cell
         .children()
         .find(|n| tag(*n) == "mxGeometry")
@@ -1058,7 +1058,7 @@ fn cell_state(cell: Node, style: &str) -> Result<CellState> {
     };
     Ok(CellState {
         locked: matches!(field(cell, "locked"), Some("1" | "true")) || CellState::locks(style),
-        hidden: field(cell, "visible") == Some("0"),
+        hidden: matches!(field(cell, "visible"), Some("0" | "false")),
         fold: (!style.contains("rosoomFrame=") && (folded || other.is_some()))
             .then_some(Fold { folded, other }),
     })
@@ -1124,7 +1124,7 @@ fn edge_caption(cell: Node, raw: &str, st: &Style) -> Option<crate::edit::EdgeLa
         || st
             .get("shape")
             .is_some_and(|s| !matches!(*s, "text" | "label"))
-        || field(cell, "visible") == Some("0")
+        || matches!(field(cell, "visible"), Some("0" | "false"))
         || value.trim().is_empty()
         // Markup is read as far as there is room, like that of a shape.
         || !html && value.len() > crate::edit::MAX_LABEL_BYTES
@@ -1184,9 +1184,8 @@ fn model(
     ensure!(
         m.descendants()
             .filter(|n| tag(*n) == "mxCell")
-            .take(5001)
-            .count()
-            <= 5000,
+            .nth(USUAL.cells)
+            .is_none(),
         "cell limit"
     );
     let mut boxes = HashMap::new();
@@ -1207,7 +1206,7 @@ fn model(
         let Some(id) = cell_id(c) else {
             continue;
         };
-        if field(c, "visible") == Some("0") {
+        if matches!(field(c, "visible"), Some("0" | "false")) {
             hidden.insert(id);
         }
         let mut cursor = field(c, "parent");
@@ -1216,8 +1215,8 @@ fn model(
             let Some(parent) = cursor.and_then(|k| parents.get(k)).copied() else {
                 break;
             };
-            if field(parent, "visible") == Some("0")
-                || field(parent, "collapsed") == Some("1")
+            if matches!(field(parent, "visible"), Some("0" | "false"))
+                || matches!(field(parent, "collapsed"), Some("1" | "true"))
                 || field(parent, "style").is_some_and(|raw| {
                     // A plain group is never one of Rosoom's own frames.
                     raw.split(';').any(|p| p == "rosoomFrame=1")
@@ -1594,7 +1593,7 @@ fn model(
                 p.items.push(Item::Shape(painted_lines(path, ink, width)));
             }
         }
-        ensure!(p.items.len() < 10000, "shape limit");
+        ensure!(p.items.len() <= USUAL.scene / 32, "shape limit");
     }
     let mut vertex_num_ids: HashMap<&str, u64> = HashMap::new();
     for (next_vid, &id) in (1u64..).zip(boxes.keys()) {
@@ -2143,7 +2142,7 @@ fn model(
         }
     }
     crate::plain_ink::settle(&mut p);
-    push_page(d, p)?;
+    push_page_with_limit(d, p, USUAL.scene)?;
     Ok(())
 }
 
@@ -2466,9 +2465,14 @@ fn editable_groups(
                 layers.insert(cell_id(c).context("layer id")?, page.layers.len());
                 page.layers.push(crate::edit::Layer {
                     name: name.to_owned(),
-                    hidden: field(c, "visible") == Some("0"),
+                    hidden: matches!(field(c, "visible"), Some("0" | "false")),
                     locked: matches!(field(c, "locked"), Some("1" | "true"))
-                        || style(field(c, "style").unwrap_or_default()).get("locked") == Some(&"1"),
+                        || matches!(
+                            style(field(c, "style").unwrap_or_default())
+                                .get("locked")
+                                .copied(),
+                            Some("1" | "true")
+                        ),
                 });
             }
             if let Some(id) = cell_id(c) {
@@ -2479,7 +2483,8 @@ fn editable_groups(
             ensure!(
                 layer
                     || ["vertex", "edge"].iter().any(|k| field(c, k) == Some("1"))
-                    || (field(c, "visible") != Some("0") && field(c, "collapsed") != Some("1")),
+                    || (!matches!(field(c, "visible"), Some("0" | "false"))
+                        && !matches!(field(c, "collapsed"), Some("1" | "true"))),
                 Refusal::Hidden
             );
             simplified |= (field(c, "edge") == Some("1")
@@ -2510,6 +2515,19 @@ fn editable_groups(
                 locked: false,
             });
         }
+        // Keep connector decorations and their descendants together in the
+        // source overlay. Only direct text captions have editable geometry.
+        let attached = |cell: Node| {
+            let mut parent = field(cell, "parent");
+            for depth in 1..=64 {
+                let ancestor = *indexed.get(parent?)?;
+                if field(ancestor, "edge") == Some("1") {
+                    return Some(depth);
+                }
+                parent = field(ancestor, "parent");
+            }
+            None
+        };
         let parent_offset = |cell: Node| -> Result<(f32, f32, usize)> {
             let mut parent = field(cell, "parent");
             let (mut x, mut y) = (0., 0.);
@@ -2524,7 +2542,6 @@ fn editable_groups(
                     ensure!(matches!(id, "0" | "1"), "missing parent");
                     return Ok((x, y, 0));
                 };
-                ensure!(field(p, "edge") != Some("1"), Refusal::OnConnector);
                 if field(p, "vertex") == Some("1") {
                     let geom = p
                         .children()
@@ -2569,12 +2586,12 @@ fn editable_groups(
                 .get("shape")
                 .copied()
                 .unwrap_or(raw.split(';').next().unwrap_or_default());
-            if field(c, "parent")
-                .and_then(|id| indexed.get(id))
-                .is_some_and(|p| field(*p, "edge") == Some("1"))
-            {
+            if let Some(depth) = attached(c) {
+                if depth > 1 {
+                    simplified = true;
+                    continue;
+                }
                 let label = edge_caption(c, raw, st)
-                    .filter(|_| field(c, "visible") != Some("0"))
                     .filter(|l| {
                         let id = cell_id(c);
                         spare_text >= l.text.len()
@@ -2800,7 +2817,7 @@ fn editable_groups(
                 frame: st
                     .get("rosoomFrame")
                     .filter(|_| !group)
-                    .map(|v| *v == "1" || field(c, "collapsed") == Some("1")),
+                    .map(|v| *v == "1" || matches!(field(c, "collapsed"), Some("1" | "true"))),
                 layer,
                 data: crate::placeholders::data(c),
                 subtitle_color: None,
@@ -2834,9 +2851,15 @@ fn editable_groups(
             }
             None
         };
+        let positions: HashMap<_, _> = page
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id, i))
+            .collect();
         for c in cells.clone().filter(|c| field(*c, "vertex") == Some("1")) {
             if let Some(&(id, _)) = cell_id(c).and_then(|k| ids.get(k))
-                && let Some(node) = page.nodes.iter_mut().find(|n| n.id == id)
+                && let Some(node) = positions.get(&id).and_then(|&i| page.nodes.get_mut(i))
             {
                 node.group_id = editable_parent(c);
             }
@@ -2858,6 +2881,10 @@ fn editable_groups(
             );
         }
         for c in cells.filter(|c| field(*c, "edge") == Some("1")) {
+            if attached(c).is_some() {
+                simplified = true;
+                continue;
+            }
             let st = edge_style(field(c, "style").unwrap_or_default());
             let (dx, dy, layer) = parent_offset(c)?;
             simplified |= field(c, "parent")
@@ -2920,6 +2947,11 @@ fn editable_groups(
             let endpoint = |key: &str, terminal: &str, x: &str, y: &str| -> Result<_> {
                 if let Some(id) = field(c, key) {
                     let &(node, b) = ids.get(id).with_context(|| {
+                        // A decoration retained in the source has no editable
+                        // bounds where another connector could terminate.
+                        if indexed.get(id).is_some_and(|end| attached(*end).is_some()) {
+                            return Refusal::OnConnector;
+                        }
                         let raw = indexed.get(id).and_then(|end| field(*end, "style"));
                         match raw.map(crate::shapes::key) {
                             Some("group") => Refusal::BareEnd,
@@ -3085,8 +3117,9 @@ fn editable_groups(
                 // unless another program has moved them since.
                 let mut free = edge.clone();
                 free.waypoints.clear();
-                let met = crate::edit::ends(&free, |id| page.nodes.iter().find(|n| n.id == id));
-                let ways = crate::edit::ways(met, |id| page.nodes.iter().find(|n| n.id == id));
+                let met =
+                    crate::edit::ends(&free, |id| positions.get(&id).map(|&i| &page.nodes[i]));
+                let ways = crate::edit::ways(met, |id| positions.get(&id).map(|&i| &page.nodes[i]));
                 if let (Some(a), Some(b)) = (
                     met[0].map(|e| e.at).or(free.from_point),
                     met[1].map(|e| e.at).or(free.to_point),
