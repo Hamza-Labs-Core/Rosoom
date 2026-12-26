@@ -1,11 +1,16 @@
 # اختصارات لوحة المفاتيح
 
-على Mac استخدم <kbd>Cmd</kbd> بدل <kbd>Ctrl</kbd>. وفي الرسم المفتوح للعرض فقط لا يعمل إلا <kbd>F1</kbd> و<kbd>Ctrl+,</kbd> و<kbd>Ctrl+K</kbd> و<kbd>Ctrl+F</kbd> و<kbd>Ctrl+N</kbd> و<kbd>Ctrl+O</kbd> و<kbd>Ctrl+P</kbd> و<kbd>Ctrl+0</kbd> و<kbd>Ctrl+Shift+9</kbd>.
+على Mac استخدم <kbd>Cmd</kbd> بدل <kbd>Ctrl</kbd>. وفي الرسم المفتوح للعرض فقط تعمل اختصارات الخريطة وملء الشاشة أدناه إضافةً إلى <kbd>F1</kbd> و<kbd>Ctrl+,</kbd> و<kbd>Ctrl+K</kbd> و<kbd>Ctrl+F</kbd> و<kbd>Ctrl+N</kbd> و<kbd>Ctrl+O</kbd> و<kbd>Ctrl+P</kbd> و<kbd>Ctrl+0</kbd> و<kbd>Ctrl+Shift+9</kbd>.
 
 ## في أي مكان في النافذة
 
 | المفاتيح | ما تفعله |
 | --- | --- |
+| <kbd>F7</kbd> | إظهار الخريطة العامة أو إخفاؤها |
+| <kbd>Alt</kbd> مع الأسهم | التحريك عند فتح الخريطة |
+| <kbd>F9</kbd> | البحث في مخطط الأشكال في رسم قابل للتحرير |
+| <kbd>F11</kbd> | التبديل إلى ملء الشاشة والخروج منه بمفتاح Esc |
+| <kbd>Page Up</kbd> / <kbd>Page Down</kbd> | الصفحة السابقة أو التالية في وضع ملء الشاشة |
 | <kbd>Ctrl+K</kbd> | فتح حقل الأوامر |
 | <kbd>F1</kbd> | فتح المساعدة |
 | <kbd>Ctrl+,</kbd> | فتح الإعدادات |

@@ -139,6 +139,14 @@ impl DiagramNode {
 }
 
 impl DiagramPage {
+    /// Shapes in the visible hierarchy, computing folded and hidden descendants once.
+    pub fn visible_nodes(&self) -> impl Iterator<Item = &DiagramNode> {
+        let hidden = self.hidden();
+        self.nodes
+            .iter()
+            .filter(move |node| !hidden.contains(&node.id))
+    }
+
     pub(crate) fn hidden(&self) -> Hidden {
         // Every move asks for this, and on most pages nothing is hidden.
         let (mut nodes, mut folded, mut roots) = (HashSet::new(), HashSet::new(), Vec::new());
