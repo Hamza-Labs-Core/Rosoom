@@ -1045,6 +1045,35 @@ impl Editor {
                 selection.top = b.y;
             }
         }
+        let adjustments = self
+            .node()
+            .filter(|n| {
+                !selection.multiple
+                    && !n.locked
+                    && page.layers[n.layer].editable()
+                    && !n.group
+                    && !n.source_style.is_empty()
+            })
+            .map(|n| {
+                model(
+                    rosoom_core::shapes::adjustments(&n.source_style, n.bounds).map(|a| {
+                        let [(x, y), (end_x, end_y)] = a.track(n.bounds, n.rotation_deg);
+                        ShapeAdjustment {
+                            x,
+                            y,
+                            dx: end_x - x,
+                            dy: end_y - y,
+                            key: a.name.into(),
+                            en: a.en.into(),
+                            ar: a.ar.into(),
+                            current: a.value,
+                            limit: a.maximum,
+                        }
+                    }),
+                )
+            })
+            .unwrap_or_default();
+        ui.set_adjustments(adjustments);
         ui.set_selection(selection);
         ui.set_boxes(model(
             members
@@ -1157,6 +1186,7 @@ impl Editor {
         ui.set_connecting(false);
         ui.set_painting(0);
         ui.set_awaiting_target(false);
+        ui.set_adjustments(Default::default());
         ui.set_selection(Selection::default());
         let found = self.cursor.found.filter(|(page, _)| *page == target);
         ui.set_boxes(model(found.iter().map(|(_, place)| box_view(*place, 0.))));
@@ -3056,6 +3086,47 @@ fn editor_internal(
             if let Some(w) = weak.upgrade() {
                 let s = &mut *state.borrow_mut();
                 let _ = s.sync(&w);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        let installing_adjust = installing.clone();
+        ui.on_adjust_shape(move |name, value| {
+            let Some(w) = weak.upgrade() else { return };
+            if is_frozen(&installing_adjust, &w) {
+                return;
+            }
+            let s = &mut *state.borrow_mut();
+            let &[id] = s.cursor.nodes.as_slice() else {
+                return;
+            };
+            let page = s.page;
+            if !w
+                .get_adjustments()
+                .iter()
+                .any(|a| a.key == name && a.current != value)
+            {
+                return;
+            }
+            let result = s
+                .flush()
+                .and_then(|()| s.session.set_shape_handle(page, id, name.as_str(), value))
+                .and_then(|()| s.sync(&w));
+            tracing::debug!(success = result.is_ok(), "shape adjustment");
+            if result.is_err() {
+                let _ = s.sync(&w);
+                w.set_error(
+                    if w.get_rtl() {
+                        "تعذر تعديل الشكل."
+                    } else {
+                        "Could not adjust the shape."
+                    }
+                    .into(),
+                );
+            } else {
+                w.set_error(Default::default());
             }
         });
     }

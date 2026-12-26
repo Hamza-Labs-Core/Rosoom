@@ -1478,6 +1478,10 @@ impl DiagramSession {
         ) {
             node.fill = Some(node.stroke);
         }
+        if crate::shapes::key(&style).starts_with("mxgraph.signs.") {
+            node.fill = Some(node.stroke);
+            node.stroke[3] = 0;
+        }
         node.source_style = style.into();
         self.dress_last(page);
         Ok(id)
@@ -2311,6 +2315,10 @@ impl DiagramSession {
         let style = &node.source_style;
         let flag = |s: &str| style.split(';').any(|v| v == s);
         let short = b.w.min(b.h);
+        let handle = crate::shapes::adjustments(style, b).find(|a| a.name == name);
+        if let Some(handle) = handle {
+            return self.set_shape_handle(page, id, name, handle.at((x, y)));
+        }
         let value = match name {
             "startSize" if flag("horizontal=0") => {
                 if flag("flipH=1") {
@@ -2376,6 +2384,9 @@ impl DiagramSession {
             ("size", _) if flag("fixedSize=1") => b.w / 2.,
             _ => 0.5,
         };
+        let limit = crate::shapes::adjustments(style, b)
+            .find(|a| a.name == name)
+            .map_or(limit, |a| a.maximum);
         let value = value.min(limit);
         let mut next = style
             .split(';')
