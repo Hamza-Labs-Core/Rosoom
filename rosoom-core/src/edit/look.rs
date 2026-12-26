@@ -56,7 +56,7 @@ impl DiagramEdge {
         }
     }
 
-    fn restyle(&mut self, change: &Restyle) -> Result<()> {
+    pub(super) fn restyle(&mut self, change: &Restyle) -> Result<()> {
         match change {
             Restyle::Color([r, g, b, _]) => {
                 let new = [*r, *g, *b, self.stroke.color[3]];

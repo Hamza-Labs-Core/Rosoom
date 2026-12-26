@@ -4656,6 +4656,7 @@ mod outline;
 mod photo;
 mod route;
 mod selection;
+mod source;
 mod state;
 mod style;
 pub(crate) mod table;

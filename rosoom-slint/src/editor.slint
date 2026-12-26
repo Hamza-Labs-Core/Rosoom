@@ -1062,12 +1062,17 @@ export component EditorWindow inherits Window {
     /// New shapes or connectors get a style that someone has set.
     in property <bool> has-default-style;
     /// The style of the selected shape or connector is open as text.
+    // Share the multiline dialog, focus and validation announcements.
+    in-out property <bool> diagram-mode;
+    in-out property <bool> replacing-page;
+    callback open-source();
     in-out property <bool> style-open;
     in-out property <string> style-text;
     in-out property <string> style-problem;
     callback apply-style(string) -> bool;
     function close-style() {
         root.style-open = false;
+        root.diagram-mode = false;
         root.style-problem = "";
         root.focus-editor();
     }
@@ -1995,6 +2000,7 @@ export component EditorWindow inherits Window {
         if root.style-open || root.data-open { root.finish-composing(); }
         if !root.settle-fields() { return false; }
         if root.style-open {
+            if root.diagram-mode { return false; }
             if !root.apply-style(root.style-text) { return false; }
             root.close-style();
         }
@@ -2154,6 +2160,7 @@ export component EditorWindow inherits Window {
         { id: 95, ar: "تحرير البيانات", en: "Edit data", keys: "Ctrl+M" },
         { id: 96, ar: "نسخ البيانات", en: "Copy data", keys: "" },
         { id: 97, ar: "لصق البيانات", en: "Paste data", keys: "" },
+        { id: 108, ar: "رسم من نص SQL أو PlantUML أو Mermaid", en: "Diagram from text · SQL, PlantUML, Mermaid", keys: "" },
         { id: 99, ar: "التعليقات", en: "Comments", keys: "F8" },
         { id: 98, ar: root.view-only ? "بحث في نصوص الرسم" : "بحث في التسميات والبيانات", en: root.view-only ? "Find text" : "Find in labels and data", keys: "Ctrl+F" },
         { id: 32, ar: "تبديل المظهر الداكن والفاتح", en: "Switch dark and light appearance", keys: "" },
@@ -2286,6 +2293,10 @@ export component EditorWindow inherits Window {
         else if id == 95 { root.command(Command.edit-data); }
         else if id == 96 { if root.selection.can-copy-data { root.command(Command.copy-data); } }
         else if id == 97 { if root.data-copied && (root.selection.node || root.selection.edge) { root.command(Command.paste-data); } }
+        else if id == 108 && !root.view-only {
+            root.finish-composing();
+            if root.settle-fields() { root.open-source(); }
+        }
         else if id == 99 { root.command(Command.comments); }
         else if id == 98 { root.command(Command.find); }
         else if id >= 50 && id <= 55 {
@@ -3994,9 +4005,12 @@ export component EditorWindow inherits Window {
                     VerticalLayout {
                         padding:16px; spacing:12px;
                         style-title := Text { font-size:13.5px; font-weight:600; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left;
-                            text:root.rtl ? "تحرير النمط" : "Edit style"; }
+                            text:root.diagram-mode ? (root.rtl ? "رسم من نص" : "Diagram from text") : root.rtl ? "تحرير النمط" : "Edit style"; }
                         Text { font-size:12.5px; color:Tokens.ink; horizontal-alignment:root.rtl ? right : left; wrap:word-wrap;
-                            text:root.rtl ? "هذا هو النمط كما يكتبه draw.io. افصل بين الأجزاء بفاصلة منقوطة (;)." : "This is the style as draw.io writes it. Separate the parts with semicolons (;)."; }
+                            text:root.diagram-mode ? (root.replacing-page
+                                ? (root.rtl ? "إعادة الإنشاء تستبدل كل الأشكال والتعديلات في هذه الصفحة." : "Regenerating replaces all shapes and edits on this page.")
+                                : (root.rtl ? "ألصق نص SQL أو PlantUML أو Mermaid لإنشاء صفحة جديدة. يُحفظ النص في الملف." : "Paste SQL, PlantUML or Mermaid to create a new page. The file will contain your source."))
+                                : root.rtl ? "هذا هو النمط كما يكتبه draw.io. افصل بين الأجزاء بفاصلة منقوطة (;)." : "This is the style as draw.io writes it. Separate the parts with semicolons (;)."; }
                         style-field := TextEdit {
                             accessible-label:style-title.text;
                             text <=> root.style-text;
@@ -4010,7 +4024,7 @@ export component EditorWindow inherits Window {
                         HorizontalLayout {
                             alignment:root.rtl ? start : end; spacing:8px;
                             Tool { ghost:true; label:root.rtl ? "إلغاء" : "Cancel"; clicked => {root.close-style();} }
-                            Tool { primary:true; enabled:!root.update-installing; label:root.rtl ? "تطبيق" : "Apply"; clicked => {root.use-style();} }
+                            Tool { primary:true; enabled:!root.update-installing; label:root.diagram-mode ? (root.replacing-page ? (root.rtl ? "إعادة الإنشاء" : "Regenerate") : (root.rtl ? "إنشاء" : "Generate")) : root.rtl ? "تطبيق" : "Apply"; clicked => {root.use-style();} }
                         }
                     }
                 }
